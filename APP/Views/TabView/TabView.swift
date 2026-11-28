@@ -146,22 +146,31 @@ struct TabbarView: View {
     }
 
     private var assassinStyleRoot: some View {
-        let config = tabBarStyleManager.floatingConfig
+        let config = tabBarStyleManager.activeConfig
         let floating = tabBarStyleManager.currentStyle.usesFloatingTabBar
         let tabHeight = max(config.height, floating ? 60 : 56)
-        let reserved = tabHeight + (floating ? max(0, config.bottomOffset) + 6 : 0)
+        // Bottom offset applies to both Default (push dock up) and Floating Card.
+        let reserved = tabHeight + max(0, config.bottomOffset) + (floating ? 6 : 0)
         return ZStack(alignment: .bottom) {
             FlatChrome.canvas.ignoresSafeArea()
 
-            tabPage(for: selectedTab)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .id(selectedTab)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    Color.clear.frame(height: reserved)
+            // Keep every tab page alive so style switches don't remount
+            // NavigationStacks (and dismiss Settings → Tab Bar).
+            ZStack {
+                ForEach(tabOrder.order, id: \.self) { tab in
+                    tabPage(for: tab)
+                        .opacity(selectedTab == tab ? 1 : 0)
+                        .allowsHitTesting(selectedTab == tab)
+                        .accessibilityHidden(selectedTab != tab)
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: reserved)
+            }
 
             floatingTabBarContent
-                .padding(.bottom, floating ? max(0, config.bottomOffset) : 0)
+                .padding(.bottom, max(0, config.bottomOffset))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -221,7 +230,7 @@ struct TabbarView: View {
     }
 
     private var floatingTabBarContent: some View {
-        let config = tabBarStyleManager.floatingConfig
+        let config = tabBarStyleManager.activeConfig
         let floating = tabBarStyleManager.currentStyle.usesFloatingTabBar
         let tabHeight = max(config.height, floating ? 60 : 56)
 
@@ -255,7 +264,7 @@ struct TabbarView: View {
                     }
                     .padding(.horizontal, max(config.horizontalPadding, 12))
             } else {
-                // Default: full-width frosted dock (user's current look).
+                // Default: frosted dock — optional side inset via horizontal padding.
                 tabs
                     .background {
                         ZStack {
@@ -269,6 +278,7 @@ struct TabbarView: View {
                             .fill(Color.white.opacity(0.14))
                             .frame(height: 0.5)
                     }
+                    .padding(.horizontal, max(0, config.horizontalPadding))
             }
         }
     }

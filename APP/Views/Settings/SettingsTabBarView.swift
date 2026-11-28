@@ -5,6 +5,10 @@ struct SettingsTabBarView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
 
+    private var isFloating: Bool {
+        tabBarStyleManager.currentStyle == .floatingCard
+    }
+
     var body: some View {
         List {
             Section {
@@ -19,15 +23,11 @@ struct SettingsTabBarView: View {
             Section("settings_tab_bar".localized) {
                 ForEach(TabBarStyle.allCases, id: \.id) { style in
                     Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                            tabBarStyleManager.currentStyle = style
-                            UserDefaults.standard.set(style == .systemDefault, forKey: "TabBarStyle.userChoseSystem")
-                            if style == .floatingCard {
-                                tabBarStyleManager.floatingConfig = .floatingPill
-                            } else {
-                                tabBarStyleManager.floatingConfig = .docked
-                            }
-                        }
+                        // Style only — do not reset per-style custom values, and avoid
+                        // animations that rebuild the parent NavigationStack.
+                        guard tabBarStyleManager.currentStyle != style else { return }
+                        tabBarStyleManager.currentStyle = style
+                        UserDefaults.standard.set(style == .systemDefault, forKey: "TabBarStyle.userChoseSystem")
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     } label: {
                         HStack(alignment: .center, spacing: 16) {
@@ -58,58 +58,55 @@ struct SettingsTabBarView: View {
                 }
             }
 
-            if tabBarStyleManager.currentStyle == .floatingCard {
-                Section {
-                    floatingSlider(
-                        title: "floating_tabbar_horizontal_padding".localized,
-                        value: Binding(
-                            get: { tabBarStyleManager.floatingConfig.horizontalPadding },
-                            set: { tabBarStyleManager.floatingConfig.horizontalPadding = $0 }
-                        ),
-                        range: FloatingTabBarConfig.minHorizontalPadding...FloatingTabBarConfig.maxHorizontalPadding
-                    )
-                    floatingSlider(
-                        title: "floating_tabbar_bottom_offset".localized,
-                        value: Binding(
-                            get: { tabBarStyleManager.floatingConfig.bottomOffset },
-                            set: { tabBarStyleManager.floatingConfig.bottomOffset = $0 }
-                        ),
-                        range: FloatingTabBarConfig.minBottomOffset...FloatingTabBarConfig.maxBottomOffset
-                    )
-                    floatingSlider(
-                        title: "floating_tabbar_height".localized,
-                        value: Binding(
-                            get: { tabBarStyleManager.floatingConfig.height },
-                            set: { tabBarStyleManager.floatingConfig.height = $0 }
-                        ),
-                        range: FloatingTabBarConfig.minHeight...FloatingTabBarConfig.maxHeight
-                    )
+            Section {
+                floatingSlider(
+                    title: "floating_tabbar_horizontal_padding".localized,
+                    value: activeBinding(\.horizontalPadding),
+                    range: FloatingTabBarConfig.minHorizontalPadding...FloatingTabBarConfig.maxHorizontalPadding
+                )
+                floatingSlider(
+                    title: "floating_tabbar_bottom_offset".localized,
+                    value: activeBinding(\.bottomOffset),
+                    range: FloatingTabBarConfig.minBottomOffset...FloatingTabBarConfig.maxBottomOffset
+                )
+                floatingSlider(
+                    title: "floating_tabbar_height".localized,
+                    value: activeBinding(\.height),
+                    range: FloatingTabBarConfig.minHeight...FloatingTabBarConfig.maxHeight
+                )
+                if isFloating {
                     floatingSlider(
                         title: "floating_tabbar_corner_radius".localized,
-                        value: Binding(
-                            get: { tabBarStyleManager.floatingConfig.cornerRadius },
-                            set: { tabBarStyleManager.floatingConfig.cornerRadius = $0 }
-                        ),
+                        value: activeBinding(\.cornerRadius),
                         range: FloatingTabBarConfig.minCornerRadius...FloatingTabBarConfig.maxCornerRadius
                     )
-                } header: {
-                    HStack {
-                        Text("floating_tabbar_customize".localized)
-                        Spacer()
-                        Button("reset".localized) {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                                tabBarStyleManager.resetFloatingConfig()
-                            }
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(themeManager.accentColor)
+                }
+            } header: {
+                HStack {
+                    Text(isFloating ? "floating_tabbar_customize".localized : "default_tabbar_customize".localized)
+                    Spacer()
+                    Button("reset".localized) {
+                        tabBarStyleManager.resetActiveConfig()
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(themeManager.accentColor)
                 }
             }
         }
         .navigationTitle("settings_tab_bar".localized)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func activeBinding(_ keyPath: WritableKeyPath<FloatingTabBarConfig, CGFloat>) -> Binding<CGFloat> {
+        Binding(
+            get: { tabBarStyleManager.activeConfig[keyPath: keyPath] },
+            set: { newValue in
+                var config = tabBarStyleManager.activeConfig
+                config[keyPath: keyPath] = newValue
+                tabBarStyleManager.activeConfig = config
+            }
+        )
     }
 
     private func floatingSlider(title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>) -> some View {
@@ -185,7 +182,6 @@ struct SettingsTabBarView: View {
                                     .minimumScaleFactor(0.5)
                             }
                             .frame(maxWidth: .infinity)
-                            // No selection chip in the preview either.
                             .background(Color.clear)
                         }
                     }

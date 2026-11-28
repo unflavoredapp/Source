@@ -88,6 +88,7 @@
 "tab_style_floating" = "Floating Card";
 "tab_style_floating_desc" = "Floating frosted pill dock + matching floating top bar. No selection chip.";
 "floating_tabbar_customize" = "Floating Bar Customize";
+"default_tabbar_customize" = "Default Bar Customize";
 "floating_tabbar_horizontal_padding" = "Horizontal Padding";
 "floating_tabbar_bottom_offset" = "Bottom Offset";
 "floating_tabbar_height" = "Height";
