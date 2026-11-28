@@ -25,9 +25,9 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
 /// Local install fingerprint + license code minted once per sideload.
 /// Never includes Apple ID or password.
 struct InstallFingerprintLog: Codable, Equatable {
-    /// Public license / tracking code, e.g. `UnL-A3F21-7C1-9E-1A2B3C4D-5E6F7890`
+    /// Public license / tracking code — exactly `UnL-xxxxx-xxx-xx` (ends at the 2-char hex).
     let code: String
-    /// Human core without seal: `UnL-A3F21-7C1-9E`
+    /// Same as `code` (kept for older payloads that stored a separate core).
     let core: String
     let mintedAt: Date
     let bundleID: String
@@ -40,7 +40,7 @@ struct InstallFingerprintLog: Codable, Equatable {
     let timezone: String
     let seedA: String
     let seedB: String
-    /// HMAC seal hex pair used in the public code.
+    /// Internal sealed hex (not shown in the public UnL code).
     let sealA: String
     let sealB: String
 
@@ -54,12 +54,42 @@ struct InstallFingerprintLog: Codable, Equatable {
             ("Device", deviceModel),
             ("iOS", systemVersion),
             ("Locale", localeIdentifier),
-            ("Timezone", timezone),
-            ("Seed A", seedA),
-            ("Seed B", seedB),
-            ("Seal A", sealA),
-            ("Seal B", sealB)
+            ("Timezone", timezone)
         ]
+    }
+
+    /// Collapse any longer minted form down to `UnL-xxxxx-xxx-xx`.
+    func normalized() -> InstallFingerprintLog {
+        let short = Self.shortCode(from: code) ?? code
+        guard short != code || short != core else { return self }
+        return InstallFingerprintLog(
+            code: short,
+            core: short,
+            mintedAt: mintedAt,
+            bundleID: bundleID,
+            version: version,
+            build: build,
+            vendorID: vendorID,
+            deviceModel: deviceModel,
+            systemVersion: systemVersion,
+            localeIdentifier: localeIdentifier,
+            timezone: timezone,
+            seedA: seedA,
+            seedB: seedB,
+            sealA: sealA,
+            sealB: sealB
+        )
+    }
+
+    static func shortCode(from value: String) -> String? {
+        // UnL-XXXXX-XXX-XX  (optional trailing junk trimmed)
+        let parts = value.split(separator: "-").map(String.init)
+        guard parts.count >= 4, parts[0] == "UnL" else { return nil }
+        let a = String(parts[1].prefix(5)).uppercased()
+        let b = String(parts[2].prefix(3)).uppercased()
+        let c = String(parts[3].prefix(2)).uppercased()
+        guard a.count == 5, b.count == 3, c.count == 2 else { return nil }
+        return "UnL-\(a)-\(b)-\(c)"
     }
 }
 
@@ -80,7 +110,11 @@ final class InstallFingerprintStore: ObservableObject {
 
     private init() {
         if let existing = Self.loadLog() {
-            self.log = existing
+            let normalized = existing.normalized()
+            if normalized != existing {
+                Self.saveLog(normalized)
+            }
+            self.log = normalized
         } else {
             let minted = Self.mint()
             Self.saveLog(minted)
@@ -159,12 +193,10 @@ final class InstallFingerprintStore: ObservableObject {
     // MARK: - Mint
 
     private static func mint() -> InstallFingerprintLog {
-        let seedA = randomHex(bytes: 4) // 8 hex chars
+        // Two random seeds → encrypted into the trailing xxx-xx of UnL-xxxxx-xxx-xx.
+        let seedA = randomHex(bytes: 4)
         let seedB = randomHex(bytes: 4)
-        let coreSeg5 = String(randomHex(bytes: 3).prefix(5)) // UnL-xxxxx
-        let coreSeg3 = String(randomHex(bytes: 2).prefix(3)) // xxx
-        let coreSeg2 = randomHex(bytes: 1)                   // xx
-        let core = "UnL-\(coreSeg5)-\(coreSeg3)-\(coreSeg2)"
+        let head = String(randomHex(bytes: 3).prefix(5)) // xxxxx
 
         let bundleID = Bundle.main.bundleIdentifier ?? "cc.unlicense.app"
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -178,7 +210,7 @@ final class InstallFingerprintStore: ObservableObject {
 
         // Payload used for the seal — never Apple ID / password.
         let material = [
-            core,
+            head,
             seedA,
             seedB,
             bundleID,
@@ -193,11 +225,14 @@ final class InstallFingerprintStore: ObservableObject {
         ].joined(separator: "|")
 
         let (sealA, sealB) = sealedHexPair(material: material, seedA: seedA, seedB: seedB)
-        let code = "\(core)-\(sealA)-\(sealB)"
+        // Public code ends at the 2-char hex (e.g. …-9E) — no longer trailing blocks.
+        let mid = String(sealA.prefix(3))
+        let tail = String(sealB.prefix(2))
+        let code = "UnL-\(head)-\(mid)-\(tail)"
 
         return InstallFingerprintLog(
             code: code,
-            core: core,
+            core: code,
             mintedAt: mintedAt,
             bundleID: bundleID,
             version: version,
@@ -214,7 +249,7 @@ final class InstallFingerprintStore: ObservableObject {
         )
     }
 
-    /// Encrypt/HMAC the two random seeds into the trailing seal hex pair.
+    /// Encrypt/HMAC the two random seeds; truncated into the xxx / xx public segments.
     private static func sealedHexPair(material: String, seedA: String, seedB: String) -> (String, String) {
         let key = SymmetricKey(data: SHA256.hash(data: sealMaterial))
         var payload = Data(material.utf8)
