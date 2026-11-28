@@ -87,8 +87,6 @@ struct SettingsView: View {
                             divider
                             installLogRow
                         }
-
-                        versionFooter
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -299,30 +297,7 @@ struct SettingsView: View {
         LanguageManager.shared.locale.localizedString(forRegionCode: code) ?? code.uppercased()
     }
 
-    private var versionFooter: some View {
-        VStack(spacing: 3) {
-            Text("UNlicense")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            Text(UpdateChecker.shared.currentVersion)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(.secondary)
-
-            Text(installFingerprint.code)
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary.opacity(0.85))
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
-                .onTapGesture {
-                    installFingerprint.copyCode()
-                }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-    }
-
+    /// Single-line minted UnL license row (replaces the old UNlicense/version footer).
     private var installLogRow: some View {
         NavigationLink(
             destination: InstallLogView()
@@ -331,22 +306,13 @@ struct SettingsView: View {
             HStack(alignment: .center, spacing: 12) {
                 settingsGlyph("qrcode")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("unl_install_log_title".localized)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.primary)
-                    Text(installFingerprint.code)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                }
+                Text(installFingerprint.code)
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
 
                 Spacer(minLength: 8)
-
-                Text(installFingerprint.privilege.title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(themeManager.accentColor)
 
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 12, weight: .semibold))
@@ -354,6 +320,14 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button {
+                    installFingerprint.copyCode()
+                } label: {
+                    Label("unl_copy_code".localized, systemImage: "doc.on.doc")
+                }
+            }
         }
         .buttonStyle(.plain)
     }
