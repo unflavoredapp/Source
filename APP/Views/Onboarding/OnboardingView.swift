@@ -48,21 +48,39 @@ struct OnboardingView: View {
                 Text("UNlicense")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                    .padding(.top, 28)
+                    .padding(.top, 24)
                     .opacity(copyAppeared ? 1 : 0)
                     .offset(y: copyAppeared ? 0 : 12)
 
-                Text("onboarding_pitch".localized)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3)
-                    .padding(.horizontal, 36)
-                    .padding(.top, 12)
+                Text("onboarding_pitch_lead".localized)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.top, 10)
                     .opacity(copyAppeared ? 1 : 0)
-                    .offset(y: copyAppeared ? 0 : 10)
 
-                Spacer(minLength: 28)
+                VStack(alignment: .leading, spacing: 14) {
+                    pitchStep(
+                        icon: "person.crop.circle.badge.checkmark",
+                        title: "onboarding_step_login_title".localized,
+                        detail: "onboarding_step_login_detail".localized
+                    )
+                    pitchStep(
+                        icon: "lock.open.fill",
+                        title: "onboarding_step_store_title".localized,
+                        detail: "onboarding_step_store_detail".localized
+                    )
+                    pitchStep(
+                        icon: "shippingbox.fill",
+                        title: "onboarding_step_repo_title".localized,
+                        detail: "onboarding_step_repo_detail".localized
+                    )
+                }
+                .padding(.horizontal, 32)
+                .padding(.top, 22)
+                .opacity(copyAppeared ? 1 : 0)
+                .offset(y: copyAppeared ? 0 : 10)
+
+                Spacer(minLength: 24)
 
                 VStack(spacing: 10) {
                     Text("onboarding_minting".localized)
@@ -143,6 +161,27 @@ struct OnboardingView: View {
 
     private var placeholderCode: String {
         String(repeating: "•", count: max(fingerprint.code.count, 14))
+    }
+
+    private func pitchStep(icon: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(themeManager.accentColor)
+                .frame(width: 28, height: 28)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(detail)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.58))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func runIntro() {
