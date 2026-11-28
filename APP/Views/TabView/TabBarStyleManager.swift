@@ -40,15 +40,16 @@ struct FloatingTabBarConfig: Equatable {
         cornerRadius: 0
     )
 
-    /// Floating pill defaults (matches reference card).
+    /// Floating pill defaults (AirShare-style dock).
     static let floatingPill = FloatingTabBarConfig(
         horizontalPadding: 16,
-        bottomOffset: 10,
-        height: 64,
-        cornerRadius: 28
+        bottomOffset: 12,
+        height: 66,
+        cornerRadius: 30
     )
 
-    static let `default` = docked
+    /// Product default is the floating pill.
+    static let `default` = floatingPill
 
     static let minHorizontalPadding: CGFloat = 0
     static let maxHorizontalPadding: CGFloat = 100
@@ -91,23 +92,28 @@ final class TabBarStyleManager: ObservableObject {
     }
 
     private init() {
-        let style: TabBarStyle
+        let userChoseSystem = UserDefaults.standard.bool(forKey: "TabBarStyle.userChoseSystem")
+        var style: TabBarStyle = .floatingCard
+
         if let saved = UserDefaults.standard.string(forKey: "TabBarStyle"),
            let parsed = TabBarStyle(rawValue: saved) {
             style = parsed
-        } else {
-            style = .systemDefault
+        }
+
+        // v4: Floating dock + floating top bar is the product default on every tab.
+        // Keep system/docked only if the user explicitly chose it.
+        if UserDefaults.standard.object(forKey: "APP.tabChrome.v4") == nil {
+            UserDefaults.standard.set(true, forKey: "APP.tabChrome.v4")
+            if !userChoseSystem {
+                style = .floatingCard
+            }
+        } else if !userChoseSystem, UserDefaults.standard.object(forKey: "TabBarStyle") == nil {
+            style = .floatingCard
         }
 
         self.currentStyle = style
         self.dockedConfig = Self.loadConfig(prefix: "DockedTabBar", fallback: .docked)
-        // Migrate legacy single FloatingTabBar_* keys into floating config once.
-        if UserDefaults.standard.object(forKey: "FloatingTabBar_horizontalPadding") != nil,
-           UserDefaults.standard.object(forKey: "APP.tabChrome.v3") == nil {
-            self.floatingConfig = Self.loadConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
-        } else {
-            self.floatingConfig = Self.loadConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
-        }
+        self.floatingConfig = Self.loadConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
         UserDefaults.standard.set(style.rawValue, forKey: "TabBarStyle")
         UserDefaults.standard.set(true, forKey: "APP.tabChrome.v3")
     }
