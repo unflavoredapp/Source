@@ -66,17 +66,27 @@ final class TabBarStyleManager: ObservableObject {
     @Published var currentStyle: TabBarStyle {
         didSet {
             UserDefaults.standard.set(currentStyle.rawValue, forKey: "TabBarStyle")
-            // Swap to style-appropriate defaults when switching unless user tuned floating.
-            if currentStyle == .floatingCard,
-               floatingConfig.cornerRadius == 0 && floatingConfig.horizontalPadding == 0 {
-                floatingConfig = .floatingPill
-            }
         }
     }
 
+    /// Per-style customization — switching styles keeps each set of values.
+    @Published var dockedConfig: FloatingTabBarConfig {
+        didSet { saveConfig(dockedConfig, prefix: "DockedTabBar") }
+    }
+
     @Published var floatingConfig: FloatingTabBarConfig {
-        didSet {
-            saveFloatingConfig()
+        didSet { saveConfig(floatingConfig, prefix: "FloatingTabBar") }
+    }
+
+    /// Active metrics for the current style.
+    var activeConfig: FloatingTabBarConfig {
+        get { currentStyle == .floatingCard ? floatingConfig : dockedConfig }
+        set {
+            if currentStyle == .floatingCard {
+                floatingConfig = newValue
+            } else {
+                dockedConfig = newValue
+            }
         }
     }
 
@@ -86,58 +96,55 @@ final class TabBarStyleManager: ObservableObject {
            let parsed = TabBarStyle(rawValue: saved) {
             style = parsed
         } else {
-            // Default = docked frosted bar (user's current look).
             style = .systemDefault
         }
 
         self.currentStyle = style
-        self.floatingConfig = style == .floatingCard ? .floatingPill : .docked
-        UserDefaults.standard.set(style.rawValue, forKey: "TabBarStyle")
-
-        // One-time migrate away from the old "always floatingCard + zero insets" reset.
-        if UserDefaults.standard.object(forKey: "APP.tabChrome.v2") == nil {
-            UserDefaults.standard.set(true, forKey: "APP.tabChrome.v2")
-            if style == .floatingCard {
-                // Preserve custom floats; otherwise seed pill defaults.
-                loadFloatingConfig()
-                if floatingConfig.cornerRadius < 8 {
-                    floatingConfig = .floatingPill
-                }
-            } else {
-                floatingConfig = .docked
-            }
+        self.dockedConfig = Self.loadConfig(prefix: "DockedTabBar", fallback: .docked)
+        // Migrate legacy single FloatingTabBar_* keys into floating config once.
+        if UserDefaults.standard.object(forKey: "FloatingTabBar_horizontalPadding") != nil,
+           UserDefaults.standard.object(forKey: "APP.tabChrome.v3") == nil {
+            self.floatingConfig = Self.loadConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
         } else {
-            loadFloatingConfig()
+            self.floatingConfig = Self.loadConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
         }
+        UserDefaults.standard.set(style.rawValue, forKey: "TabBarStyle")
+        UserDefaults.standard.set(true, forKey: "APP.tabChrome.v3")
     }
 
-    private func saveFloatingConfig() {
-        UserDefaults.standard.set(Float(floatingConfig.horizontalPadding), forKey: "FloatingTabBar_horizontalPadding")
-        UserDefaults.standard.set(Float(floatingConfig.bottomOffset), forKey: "FloatingTabBar_bottomOffset")
-        UserDefaults.standard.set(Float(floatingConfig.height), forKey: "FloatingTabBar_height")
-        UserDefaults.standard.set(Float(floatingConfig.cornerRadius), forKey: "FloatingTabBar_cornerRadius")
+    private static func loadConfig(prefix: String, fallback: FloatingTabBarConfig) -> FloatingTabBarConfig {
+        var config = fallback
+        if UserDefaults.standard.object(forKey: "\(prefix)_horizontalPadding") != nil {
+            config.horizontalPadding = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_horizontalPadding"))
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix)_bottomOffset") != nil {
+            config.bottomOffset = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_bottomOffset"))
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix)_height") != nil {
+            config.height = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_height"))
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix)_cornerRadius") != nil {
+            config.cornerRadius = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_cornerRadius"))
+        }
+        return config
     }
 
-    private func loadFloatingConfig() {
-        var config = currentStyle == .floatingCard ? FloatingTabBarConfig.floatingPill : .docked
+    private func saveConfig(_ config: FloatingTabBarConfig, prefix: String) {
+        UserDefaults.standard.set(Float(config.horizontalPadding), forKey: "\(prefix)_horizontalPadding")
+        UserDefaults.standard.set(Float(config.bottomOffset), forKey: "\(prefix)_bottomOffset")
+        UserDefaults.standard.set(Float(config.height), forKey: "\(prefix)_height")
+        UserDefaults.standard.set(Float(config.cornerRadius), forKey: "\(prefix)_cornerRadius")
+    }
 
-        if UserDefaults.standard.object(forKey: "FloatingTabBar_horizontalPadding") != nil {
-            config.horizontalPadding = CGFloat(UserDefaults.standard.float(forKey: "FloatingTabBar_horizontalPadding"))
+    func resetActiveConfig() {
+        if currentStyle == .floatingCard {
+            floatingConfig = .floatingPill
+        } else {
+            dockedConfig = .docked
         }
-        if UserDefaults.standard.object(forKey: "FloatingTabBar_bottomOffset") != nil {
-            config.bottomOffset = CGFloat(UserDefaults.standard.float(forKey: "FloatingTabBar_bottomOffset"))
-        }
-        if UserDefaults.standard.object(forKey: "FloatingTabBar_height") != nil {
-            config.height = CGFloat(UserDefaults.standard.float(forKey: "FloatingTabBar_height"))
-        }
-        if UserDefaults.standard.object(forKey: "FloatingTabBar_cornerRadius") != nil {
-            config.cornerRadius = CGFloat(UserDefaults.standard.float(forKey: "FloatingTabBar_cornerRadius"))
-        }
-
-        self.floatingConfig = config
     }
 
     func resetFloatingConfig() {
-        floatingConfig = currentStyle == .floatingCard ? .floatingPill : .docked
+        resetActiveConfig()
     }
 }

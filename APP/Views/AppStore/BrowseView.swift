@@ -15,34 +15,13 @@ struct BrowseView: View {
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
     var body: some View {
+        // Keep NavigationStack stable across style switches so pushed Sources
+        // (and Settings → Tab Bar) are never dismissed by chrome changes.
         NavigationStack(path: $path) {
             ZStack {
                 FlatChrome.canvas.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    if floatingTop && path.isEmpty {
-                        ChromeTopBar(title: "sources_title".localized) {
-                            HStack(spacing: 14) {
-                                Button(isEditing ? "done".localized : "edit".localized) {
-                                    withAnimation { isEditing.toggle() }
-                                }
-                                .foregroundStyle(themeManager.accentColor)
-
-                                Button {
-                                    showAddSource = true
-                                } label: {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(themeManager.accentColor)
-                                }
-                                .accessibilityLabel("sources_add".localized)
-                            }
-                        }
-                        .environmentObject(themeManager)
-                        .padding(.top, 6)
-                        .padding(.bottom, 8)
-                    }
-
+                Group {
                     if store.sources.isEmpty {
                         emptyState
                     } else {
@@ -66,31 +45,39 @@ struct BrowseView: View {
                     }
                 }
             }
-            .navigationTitle(floatingTop && path.isEmpty ? "" : "sources_title".localized)
-            .navigationBarTitleDisplayMode(floatingTop && path.isEmpty ? .inline : .large)
-            .toolbar(floatingTop && path.isEmpty ? .hidden : .automatic, for: .navigationBar)
+            .navigationTitle("sources_title".localized)
+            .navigationBarTitleDisplayMode(floatingTop ? .inline : .large)
+            .toolbar(.automatic, for: .navigationBar)
             .navigationDestination(for: IPASource.self) { source in
                 RepoBrowseView(source: source)
                     .environmentObject(themeManager)
                     .environmentObject(appStore)
             }
             .toolbar {
-                if !(floatingTop && path.isEmpty) {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        HStack(spacing: 14) {
-                            Button(isEditing ? "done".localized : "edit".localized) {
-                                withAnimation { isEditing.toggle() }
-                            }
-                            .foregroundStyle(.secondary)
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 14) {
+                        Button(isEditing ? "done".localized : "edit".localized) {
+                            withAnimation { isEditing.toggle() }
+                        }
+                        .foregroundStyle(floatingTop ? themeManager.accentColor : .secondary)
 
-                            Button {
-                                showAddSource = true
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .accessibilityLabel("sources_add".localized)
+                        Button {
+                            showAddSource = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(floatingTop ? themeManager.accentColor : .secondary)
+                        }
+                        .accessibilityLabel("sources_add".localized)
+                    }
+                    .padding(.horizontal, floatingTop ? 10 : 0)
+                    .padding(.vertical, floatingTop ? 6 : 0)
+                    .background {
+                        if floatingTop {
+                            Capsule(style: .continuous)
+                                .fill(.ultraThinMaterial)
+                                .overlay(Capsule().fill(Color.black.opacity(0.28)))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
                         }
                     }
                 }
