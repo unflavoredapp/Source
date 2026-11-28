@@ -161,7 +161,7 @@
 "library_status_downloaded" = "Downloaded";
 "settings_section_general" = "General";
 "settings_section_install" = "Install";
-"onboarding_pitch" = "Search the App Store, decrypt FairPlay IPAs, sign, and install — your sideload, your UnL license.";
+"onboarding_pitch" = "All you need is to log in with your Apple ID and add a certificate. Pull App Store apps, decrypt them, and install — or pull apps from a repo, sign, and install over OTA or native.";
 "onboarding_minting" = "Decrypting install license";
 "onboarding_continue" = "Continue";
 "unl_install_log_title" = "Install Log";
