@@ -20,6 +20,10 @@ enum TabBarStyle: String, CaseIterable, Identifiable {
         case .floatingCard: return "square.stack.3d.up"
         }
     }
+
+    /// Top chrome follows the same Default / Floating Card switch.
+    var usesFloatingTopBar: Bool { self == .floatingCard }
+    var usesFloatingTabBar: Bool { self == .floatingCard }
 }
 
 struct FloatingTabBarConfig: Equatable {
@@ -28,13 +32,23 @@ struct FloatingTabBarConfig: Equatable {
     var height: CGFloat
     var cornerRadius: CGFloat
 
-    /// Flat full-width MSIGN-style bar (not a floating glass pill).
-    static let `default` = FloatingTabBarConfig(
+    /// Docked full-width Default bar.
+    static let docked = FloatingTabBarConfig(
         horizontalPadding: 0,
         bottomOffset: 0,
-        height: 54,
+        height: 56,
         cornerRadius: 0
     )
+
+    /// Floating pill defaults (matches reference card).
+    static let floatingPill = FloatingTabBarConfig(
+        horizontalPadding: 16,
+        bottomOffset: 10,
+        height: 64,
+        cornerRadius: 28
+    )
+
+    static let `default` = docked
 
     static let minHorizontalPadding: CGFloat = 0
     static let maxHorizontalPadding: CGFloat = 100
@@ -52,6 +66,11 @@ final class TabBarStyleManager: ObservableObject {
     @Published var currentStyle: TabBarStyle {
         didSet {
             UserDefaults.standard.set(currentStyle.rawValue, forKey: "TabBarStyle")
+            // Swap to style-appropriate defaults when switching unless user tuned floating.
+            if currentStyle == .floatingCard,
+               floatingConfig.cornerRadius == 0 && floatingConfig.horizontalPadding == 0 {
+                floatingConfig = .floatingPill
+            }
         }
     }
 
@@ -62,32 +81,34 @@ final class TabBarStyleManager: ObservableObject {
     }
 
     private init() {
-        // Always prefer the Assassin full-bleed floating shell. Users can still
-        // switch to the system tab bar from Settings if they want it back.
-        // Resolve style into a local first — `self.currentStyle` cannot be read
-        // until every stored property is initialized.
         let style: TabBarStyle
         if let saved = UserDefaults.standard.string(forKey: "TabBarStyle"),
-           let parsed = TabBarStyle(rawValue: saved),
-           parsed == .systemDefault,
-           UserDefaults.standard.bool(forKey: "TabBarStyle.userChoseSystem") {
-            style = .systemDefault
+           let parsed = TabBarStyle(rawValue: saved) {
+            style = parsed
         } else {
-            style = .floatingCard
+            // Default = docked frosted bar (user's current look).
+            style = .systemDefault
         }
 
         self.currentStyle = style
-        self.floatingConfig = .default
+        self.floatingConfig = style == .floatingCard ? .floatingPill : .docked
         UserDefaults.standard.set(style.rawValue, forKey: "TabBarStyle")
-        // Reset legacy floating-pill insets once so the bar matches flat MSIGN chrome.
-        if UserDefaults.standard.object(forKey: "APP.flatTabBar.v1") == nil {
-            UserDefaults.standard.set(true, forKey: "APP.flatTabBar.v1")
-            UserDefaults.standard.removeObject(forKey: "FloatingTabBar_horizontalPadding")
-            UserDefaults.standard.removeObject(forKey: "FloatingTabBar_bottomOffset")
-            UserDefaults.standard.removeObject(forKey: "FloatingTabBar_height")
-            UserDefaults.standard.removeObject(forKey: "FloatingTabBar_cornerRadius")
+
+        // One-time migrate away from the old "always floatingCard + zero insets" reset.
+        if UserDefaults.standard.object(forKey: "APP.tabChrome.v2") == nil {
+            UserDefaults.standard.set(true, forKey: "APP.tabChrome.v2")
+            if style == .floatingCard {
+                // Preserve custom floats; otherwise seed pill defaults.
+                loadFloatingConfig()
+                if floatingConfig.cornerRadius < 8 {
+                    floatingConfig = .floatingPill
+                }
+            } else {
+                floatingConfig = .docked
+            }
+        } else {
+            loadFloatingConfig()
         }
-        self.loadFloatingConfig()
     }
 
     private func saveFloatingConfig() {
@@ -98,7 +119,7 @@ final class TabBarStyleManager: ObservableObject {
     }
 
     private func loadFloatingConfig() {
-        var config = FloatingTabBarConfig.default
+        var config = currentStyle == .floatingCard ? FloatingTabBarConfig.floatingPill : .docked
 
         if UserDefaults.standard.object(forKey: "FloatingTabBar_horizontalPadding") != nil {
             config.horizontalPadding = CGFloat(UserDefaults.standard.float(forKey: "FloatingTabBar_horizontalPadding"))
@@ -117,6 +138,6 @@ final class TabBarStyleManager: ObservableObject {
     }
 
     func resetFloatingConfig() {
-        floatingConfig = .default
+        floatingConfig = currentStyle == .floatingCard ? .floatingPill : .docked
     }
 }

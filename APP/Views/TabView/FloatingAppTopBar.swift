@@ -1,15 +1,21 @@
 import SwiftUI
 
-/// App Store floating chrome only (not used on DELvEK repo Browse).
-/// Centered name + magnifying glass that expands into a search field.
+/// App chrome top bar — flat (edge-to-edge) or floating pill, matching Tab Bar style.
 struct FloatingAppTopBar: View {
     let title: String
     @Binding var searchText: String
     @Binding var isSearchExpanded: Bool
     var onSubmitSearch: () -> Void
+    /// When nil, follows `TabBarStyleManager.shared.currentStyle`.
+    var floatingOverride: Bool? = nil
 
     @FocusState private var fieldFocused: Bool
     @EnvironmentObject private var themeManager: ThemeManager
+    @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
+
+    private var floating: Bool {
+        floatingOverride ?? tabBarStyleManager.currentStyle.usesFloatingTopBar
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,7 +32,6 @@ struct FloatingAppTopBar: View {
                 Spacer(minLength: 0)
 
                 if isSearchExpanded {
-                    // Magnify glass disappears while the search field is open.
                     Button {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                             isSearchExpanded = false
@@ -51,7 +56,7 @@ struct FloatingAppTopBar: View {
                     } label: {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(floating ? themeManager.accentColor : .white)
                             .frame(width: 36, height: 36)
                     }
                     .buttonStyle(.plain)
@@ -59,7 +64,7 @@ struct FloatingAppTopBar: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, floating ? 12 : 10)
 
             if isSearchExpanded {
                 HStack(spacing: 10) {
@@ -97,15 +102,86 @@ struct FloatingAppTopBar: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(FlatChrome.tabBar.opacity(0.94))
+        .background { topBarBackground }
+        .padding(.horizontal, floating ? 12 : 0)
+    }
+
+    @ViewBuilder
+    private var topBarBackground: some View {
+        if floating {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color.black.opacity(0.28))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+            )
+        } else {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Color.black.opacity(0.22)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(height: 0.5)
+            }
+        }
+    }
+}
+
+/// Compact floating / flat title chrome for screens that aren't SearchView.
+struct ChromeTopBar<Trailing: View>: View {
+    let title: String
+    var leading: AnyView? = nil
+    @ViewBuilder var trailing: () -> Trailing
+
+    @EnvironmentObject private var themeManager: ThemeManager
+    @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
+
+    private var floating: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let leading {
+                leading
+            }
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            trailing()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, floating ? 12 : 10)
+        .background {
+            if floating {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(Color.black.opacity(0.28))
+                }
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(FlatChrome.hairline, lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
-        )
-        .padding(.horizontal, 12)
+            } else {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    Color.black.opacity(0.22)
+                }
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.14))
+                        .frame(height: 0.5)
+                }
+            }
+        }
+        .padding(.horizontal, floating ? 12 : 0)
     }
 }
