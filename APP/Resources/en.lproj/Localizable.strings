@@ -161,6 +161,9 @@
 "library_status_downloaded" = "Downloaded";
 "settings_section_general" = "General";
 "settings_section_install" = "Install";
+"onboarding_pitch" = "Search the App Store, decrypt FairPlay IPAs, sign, and install — your sideload, your UnL license.";
+"onboarding_minting" = "Decrypting install license";
+"onboarding_continue" = "Continue";
 "unl_install_log_title" = "Install Log";
 "unl_code_title" = "UnL License Code";
 "unl_code_footer" = "Minted once when this IPA was sideloaded. Share it for support or privilege assignment. Never includes your Apple ID or password.";
