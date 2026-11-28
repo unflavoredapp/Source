@@ -70,6 +70,35 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'unl-license-api' });
 });
 
+// App update feed — Settings → Check for Updates hits this via https://unlicense.cc/updates
+app.get('/updates', (req, res) => {
+  const version = process.env.UNL_APP_VERSION || '0.0.2';
+  const ipa = process.env.UNL_IPA_URL || null;
+  const payload = {
+    version,
+    name: process.env.UNL_APP_NAME || `UNlicense ${version}`,
+    notes: process.env.UNL_APP_NOTES || 'Latest build from unlicense.cc.',
+    html_url: 'https://unlicense.cc/updates',
+    url: 'https://unlicense.cc/updates',
+    ipa
+  };
+  // Soft-record sighting when the app checks with X-UnL-Code.
+  const code = normalizeCode(req.get('x-unl-code') || '');
+  if (isUnL(code)) {
+    const db = loadDb();
+    if (!db.sightings) db.sightings = {};
+    const prev = db.sightings[code] || { count: 0 };
+    db.sightings[code] = {
+      count: (prev.count || 0) + 1,
+      lastSeenAt: new Date().toISOString(),
+      userAgent: req.get('user-agent') || null,
+      version: req.get('user-agent') || null
+    };
+    saveDb(db);
+  }
+  res.type('application/json').json(payload);
+});
+
 // App lookup: GET /license/UnL-xxxxx-xxx-xx  (also /UnL-... when mounted at /license)
 app.get(['/license/:code', '/:code'], (req, res) => {
   const code = normalizeCode(req.params.code);

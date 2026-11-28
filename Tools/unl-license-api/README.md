@@ -9,6 +9,7 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/license/..
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
 | `GET` | `/health` | no | `{ ok: true }` |
+| `GET` | `/updates` | no | App update feed JSON (`version`, `ipa`, …) |
 | `GET` | `/license/:code` | no | Role lookup (unknown → `standard`) |
 | `GET` | `/admin/licenses` | bearer | List assignments |
 | `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note" }` |
