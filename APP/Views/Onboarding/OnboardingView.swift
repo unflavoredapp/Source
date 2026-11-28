@@ -17,85 +17,96 @@ struct OnboardingView: View {
 
     private let scrambleAlphabet = Array("0123456789ABCDEF")
 
+    private var steps: [(icon: String, title: String, detail: String)] {
+        [
+            ("person.crop.circle.badge.checkmark", "onboarding_step_login_title".localized, "onboarding_step_login_detail".localized),
+            ("lock.fill", "onboarding_step_store_title".localized, "onboarding_step_store_detail".localized),
+            ("cube", "onboarding_step_repo_title".localized, "onboarding_step_repo_detail".localized)
+        ]
+    }
+
     var body: some View {
         ZStack {
             FlatChrome.canvas.ignoresSafeArea()
 
-            // Soft atmosphere — not a flat slab.
             RadialGradient(
                 colors: [
-                    themeManager.accentColor.opacity(0.18),
+                    themeManager.accentColor.opacity(0.22),
                     Color.clear
                 ],
-                center: .top,
-                startRadius: 40,
-                endRadius: 420
+                center: UnitPoint(x: 0.5, y: 0.18),
+                startRadius: 20,
+                endRadius: 280
             )
             .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                Spacer(minLength: 40)
+                Spacer(minLength: 28)
 
-                Image("AppLogo")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 84, height: 84)
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
-                    .scaleEffect(iconAppeared ? 1 : 0.82)
-                    .opacity(iconAppeared ? 1 : 0)
+                // Real UNlicense.app icon with soft accent bloom.
+                ZStack {
+                    Circle()
+                        .fill(themeManager.accentColor.opacity(0.35))
+                        .frame(width: 150, height: 150)
+                        .blur(radius: 36)
+                        .opacity(iconAppeared ? 1 : 0)
+
+                    Image("AppLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 108, height: 108)
+                        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                        )
+                        .shadow(color: themeManager.accentColor.opacity(0.45), radius: 22, y: 10)
+                        .shadow(color: .black.opacity(0.5), radius: 16, y: 10)
+                }
+                .scaleEffect(iconAppeared ? 1 : 0.86)
+                .opacity(iconAppeared ? 1 : 0)
 
                 Text("UNlicense")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.top, 16)
+                    .padding(.top, 22)
                     .opacity(copyAppeared ? 1 : 0)
-                    .offset(y: copyAppeared ? 0 : 12)
+                    .offset(y: copyAppeared ? 0 : 10)
 
                 Text("onboarding_pitch_lead".localized)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(.white.opacity(0.55))
-                    .padding(.top, 10)
+                    .padding(.top, 6)
                     .opacity(copyAppeared ? 1 : 0)
 
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                         pitchStep(
-                            kind: .login,
-                            title: "onboarding_step_login_title".localized,
-                            detail: "onboarding_step_login_detail".localized
-                        )
-                        pitchStep(
-                            kind: .store,
-                            title: "onboarding_step_store_title".localized,
-                            detail: "onboarding_step_store_detail".localized
-                        )
-                        pitchStep(
-                            kind: .repo,
-                            title: "onboarding_step_repo_title".localized,
-                            detail: "onboarding_step_repo_detail".localized
+                            number: index + 1,
+                            icon: step.icon,
+                            title: step.title,
+                            detail: step.detail
                         )
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 18)
-                    .padding(.bottom, 8)
                 }
-                .frame(maxHeight: 340)
+                .padding(.horizontal, 28)
+                .padding(.top, 28)
                 .opacity(copyAppeared ? 1 : 0)
-                .offset(y: copyAppeared ? 0 : 10)
+                .offset(y: copyAppeared ? 0 : 12)
 
-                Spacer(minLength: 24)
+                Spacer(minLength: 20)
 
                 VStack(spacing: 10) {
                     Text("onboarding_minting".localized)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.45))
                         .textCase(.uppercase)
-                        .tracking(0.8)
+                        .tracking(1.0)
                         .opacity(revealStarted ? 1 : 0)
 
                     Text(displayedCode.isEmpty ? placeholderCode : displayedCode)
-                        .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 20, weight: .semibold, design: .monospaced))
                         .foregroundStyle(
                             continueEnabled
                                 ? themeManager.accentColor
@@ -104,13 +115,13 @@ struct OnboardingView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.55)
                         .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
                         .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(FlatChrome.elevated.opacity(0.9))
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white.opacity(0.06))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
                                 )
                         )
@@ -119,7 +130,7 @@ struct OnboardingView: View {
                         .blur(radius: continueEnabled ? 0 : max(0, 4.5 * (1 - revealProgress)))
                 }
 
-                Spacer(minLength: 24)
+                Spacer(minLength: 18)
 
                 Button {
                     SoundEffects.play(.tap)
@@ -141,7 +152,7 @@ struct OnboardingView: View {
                 .buttonStyle(.plain)
                 .disabled(!continueEnabled)
                 .padding(.horizontal, 28)
-                .padding(.bottom, 36)
+                .padding(.bottom, 34)
                 .opacity(continueEnabled ? 1 : 0.55)
             }
         }
@@ -167,20 +178,28 @@ struct OnboardingView: View {
         String(repeating: "•", count: max(fingerprint.code.count, 14))
     }
 
-    private func pitchStep(kind: OnboardingStepKind, title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            OnboardingStepDiagram(kind: kind, accent: themeManager.accentColor)
+    private func pitchStep(number: Int, icon: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(themeManager.accentColor)
+                .frame(width: 28, height: 28)
+                .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 1, height: 42)
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(number)) \(title)")
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                 Text(detail)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.58))
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -192,10 +211,9 @@ struct OnboardingView: View {
         withAnimation(.easeOut(duration: 0.45).delay(0.22)) {
             copyAppeared = true
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
             revealStarted = true
             displayedCode = scrambledFrame(target: fingerprint.code, progress: 0, tick: 0)
-            // Decrypt reveal: scramble clears into the minted UnL code.
             withAnimation(.easeInOut(duration: 1.65)) {
                 revealProgress = 1
             }
@@ -208,7 +226,6 @@ struct OnboardingView: View {
         }
     }
 
-    /// Scramble → clear: left side locks to real UnL chars as progress rises.
     private func scrambledFrame(target: String, progress: Double, tick: Int) -> String {
         let chars = Array(target)
         guard !chars.isEmpty else { return "" }
