@@ -39,16 +39,16 @@ struct OnboardingView: View {
                 Image("AppLogo")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 112, height: 112)
-                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+                    .frame(width: 84, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
                     .scaleEffect(iconAppeared ? 1 : 0.82)
                     .opacity(iconAppeared ? 1 : 0)
 
                 Text("UNlicense")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                    .padding(.top, 24)
+                    .padding(.top, 16)
                     .opacity(copyAppeared ? 1 : 0)
                     .offset(y: copyAppeared ? 0 : 12)
 
@@ -58,25 +58,29 @@ struct OnboardingView: View {
                     .padding(.top, 10)
                     .opacity(copyAppeared ? 1 : 0)
 
-                VStack(alignment: .leading, spacing: 14) {
-                    pitchStep(
-                        icon: "person.crop.circle.badge.checkmark",
-                        title: "onboarding_step_login_title".localized,
-                        detail: "onboarding_step_login_detail".localized
-                    )
-                    pitchStep(
-                        icon: "lock.open.fill",
-                        title: "onboarding_step_store_title".localized,
-                        detail: "onboarding_step_store_detail".localized
-                    )
-                    pitchStep(
-                        icon: "shippingbox.fill",
-                        title: "onboarding_step_repo_title".localized,
-                        detail: "onboarding_step_repo_detail".localized
-                    )
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        pitchStep(
+                            kind: .login,
+                            title: "onboarding_step_login_title".localized,
+                            detail: "onboarding_step_login_detail".localized
+                        )
+                        pitchStep(
+                            kind: .store,
+                            title: "onboarding_step_store_title".localized,
+                            detail: "onboarding_step_store_detail".localized
+                        )
+                        pitchStep(
+                            kind: .repo,
+                            title: "onboarding_step_repo_title".localized,
+                            detail: "onboarding_step_repo_detail".localized
+                        )
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 18)
+                    .padding(.bottom, 8)
                 }
-                .padding(.horizontal, 32)
-                .padding(.top, 22)
+                .frame(maxHeight: 340)
                 .opacity(copyAppeared ? 1 : 0)
                 .offset(y: copyAppeared ? 0 : 10)
 
@@ -163,23 +167,20 @@ struct OnboardingView: View {
         String(repeating: "•", count: max(fingerprint.code.count, 14))
     }
 
-    private func pitchStep(icon: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(themeManager.accentColor)
-                .frame(width: 28, height: 28)
-                .padding(.top, 1)
+    private func pitchStep(kind: OnboardingStepKind, title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            OnboardingStepDiagram(kind: kind, accent: themeManager.accentColor)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                 Text(detail)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(.white.opacity(0.58))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.horizontal, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
