@@ -153,10 +153,17 @@ final class InstallFingerprintStore: ObservableObject {
         }
     }
 
-    /// Ask unlicense.cc to map this UnL code → role (JSON: `{ "role": "vip", "note": "..." }`).
+    /// Ask unlicense.cc to map this UnL code → role.
+    /// Expected JSON: `{ "role": "vip", "note": "..." }`.
     func refreshPrivilegeFromServer() async {
+        struct Payload: Decodable {
+            let role: String?
+            let privilege: String?
+            let note: String?
+        }
+
         var request = URLRequest(url: licenseEndpoint.appendingPathComponent(log.code))
-        request.timeoutInterval = 15
+        request.timeoutInterval = 12
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("UNlicense/\(log.version)", forHTTPHeaderField: "User-Agent")
@@ -166,11 +173,6 @@ final class InstallFingerprintStore: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return
-            }
-            struct Payload: Decodable {
-                let role: String?
-                let privilege: String?
-                let note: String?
             }
             let payload = try JSONDecoder().decode(Payload.self, from: data)
             let raw = (payload.role ?? payload.privilege ?? "").lowercased()
