@@ -10,6 +10,7 @@ struct App: SwiftUI.App {
     @StateObject private var languageManager = LanguageManager.shared
     @State private var languageToggle = false
     @State private var isAppInitialized = false
+    @State private var showOnboarding = !OnboardingView.isCompleted
 
     init() {
         CrashLogger.install()
@@ -33,7 +34,19 @@ struct App: SwiftUI.App {
     var body: some SwiftUI.Scene {
         WindowGroup {
             Group {
-                if isAppInitialized {
+                if !isAppInitialized {
+                    LaunchScreenView()
+                        .environmentObject(themeManager)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if showOnboarding {
+                    OnboardingView {
+                        withAnimation(.easeInOut(duration: 0.35)) {
+                            showOnboarding = false
+                        }
+                    }
+                    .environmentObject(themeManager)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
                     TabbarView()
                         .environmentObject(themeManager)
                         .environmentObject(tabBarStyleManager)
@@ -45,10 +58,6 @@ struct App: SwiftUI.App {
                             languageToggle.toggle()
                         }
                         .appPresentationHost()
-                } else {
-                    LaunchScreenView()
-                        .environmentObject(themeManager)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,9 +97,17 @@ struct App: SwiftUI.App {
             }
         }
 
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            Task { @MainActor in
+                // Mint UnL install fingerprint once per sideload (Keychain-backed).
+                _ = InstallFingerprintStore.shared
+            }
+        }
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             Task { @MainActor in
                 await UpdateChecker.shared.autoCheckIfNeeded()
+                await InstallFingerprintStore.shared.refreshPrivilegeFromServer()
             }
         }
 

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
 
     @ObservedObject private var updateChecker = UpdateChecker.shared
+    @ObservedObject private var installFingerprint = InstallFingerprintStore.shared
     @State private var showAccountSheet = false
     @State private var showUpdateSheet = false
     @State private var showingIconSuccess = false
@@ -83,6 +84,8 @@ struct SettingsView: View {
                             telegramWorkerRow
                             divider
                             updateRow
+                            divider
+                            installLogRow
                         }
 
                         versionFooter
@@ -305,10 +308,54 @@ struct SettingsView: View {
             Text(UpdateChecker.shared.currentVersion)
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(.secondary)
+
+            Text(installFingerprint.code)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary.opacity(0.85))
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+                .onTapGesture {
+                    installFingerprint.copyCode()
+                }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 6)
         .padding(.bottom, 4)
+    }
+
+    private var installLogRow: some View {
+        NavigationLink(
+            destination: InstallLogView()
+                .environmentObject(themeManager)
+        ) {
+            HStack(alignment: .center, spacing: 12) {
+                settingsGlyph("qrcode")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("unl_install_log_title".localized)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(.primary)
+                    Text(installFingerprint.code)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+
+                Spacer(minLength: 8)
+
+                Text(installFingerprint.privilege.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.secondary.opacity(0.55))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+        .buttonStyle(.plain)
     }
 
     private var installMethodRow: some View {

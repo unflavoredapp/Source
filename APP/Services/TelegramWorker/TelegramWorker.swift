@@ -316,8 +316,12 @@ final class TelegramWorker: ObservableObject {
         let relay = TelegramIPARelay.isConfigured
             ? "configured (channel forward for >~50 MB)"
             : "off (IPAs >~50 MB stay on-device)"
+        let unl = InstallFingerprintStore.shared.code
+        let role = InstallFingerprintStore.shared.privilege.title
         return """
         Worker: \(isRunning ? "running" : "stopped") (\(busy))
+        UnL: \(unl)
+        Role: \(role)
         Account: \(account)
         Decrypt: \(FairPlayDecryptor.isAvailable ? "ready" : "unavailable")
         IPA relay: \(relay)

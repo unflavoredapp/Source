@@ -87,7 +87,8 @@ struct TabbarView: View {
            TabEnum.barTabs.contains(tab) || tab == .decrypt {
             return tab
         }
-        return .browse
+        // Fresh installs (post-onboarding) land on Search.
+        return .search
     }()
     @ObservedObject private var tabOrder = TabOrderStore.shared
     @ObservedObject private var router = TabRouter.shared
