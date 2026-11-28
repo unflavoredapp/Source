@@ -959,31 +959,31 @@ struct DownloadView: SwiftUI.View {
     }
 
     var body: some SwiftUI.View {
+        // Keep nav chrome stable across Default ↔ Floating so sheets/pushes stay put.
         ZStack {
             FlatChrome.canvas.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                if floatingTop {
-                    ChromeTopBar(title: "tab_library".localized) {
-                        libraryTrailingActions
-                    }
-                    .environmentObject(themeManager)
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
-                }
-
                 downloadManagementSegmentView
             }
         }
 
-        .navigationTitle(floatingTop ? "" : "tab_library".localized)
+        .navigationTitle("tab_library".localized)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(.automatic, for: .navigationBar)
         .toolbar {
-            if !floatingTop {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    libraryTrailingActions
-                }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                libraryTrailingActions
+                    .padding(.horizontal, floatingTop ? 8 : 0)
+                    .padding(.vertical, floatingTop ? 6 : 0)
+                    .background {
+                        if floatingTop {
+                            Capsule(style: .continuous)
+                                .fill(.ultraThinMaterial)
+                                .overlay(Capsule().fill(Color.black.opacity(0.28)))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                        }
+                    }
             }
         }
         .overlay(
