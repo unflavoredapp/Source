@@ -983,15 +983,30 @@ struct DownloadView: SwiftUI.View {
             FlatChrome.canvas.ignoresSafeArea()
 
             VStack(spacing: 0) {
+                if floatingTop {
+                    ChromeTopBar(
+                        title: "tab_library".localized,
+                        leadingSystemImage: "square.grid.2x2.fill"
+                    ) {
+                        libraryTrailingActions
+                    }
+                    .environmentObject(themeManager)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
+                }
+
                 downloadManagementSegmentView
             }
         }
-        .navigationTitle("tab_library".localized)
+        .navigationTitle(floatingTop ? "" : "tab_library".localized)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.automatic, for: .navigationBar)
+        .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
+        .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                libraryToolbarTrailing
+            if !floatingTop {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    libraryToolbarTrailing
+                }
             }
         }
         .overlay(

@@ -266,75 +266,93 @@ struct SignView: SwiftUI.View {
         certificate != nil && profile != nil && selectedIPA != nil && certificatePassword != nil && !hasBlockingIssues && !session.isRunning
     }
 
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+
     var body: some SwiftUI.View {
         ZStack {
             FlatChrome.canvas.ignoresSafeArea()
 
-            ScrollView {
-                VStack(spacing: 14) {
-                    heroCard
-                    identityCardView
-                    SigningIPACard(
-                        selectedIPA: selectedIPA,
-                        isLoading: isLoadingIPA,
-                        accent: accent,
-                        colorScheme: colorScheme,
-                        onPick: { showIPAPicker = true },
-                        onImportFiles: { showIPAImporter = true },
-                        onClear: {
-                            selectedIPA = nil
-                            bundleID = ""
-                            extensionChoices = [:]
-                            displayName = ""
-                            version = ""
-                        }
-                    )
-                    if selectedIPA != nil {
-                        ipaPreflightCard
+            VStack(spacing: 0) {
+                if floatingTop {
+                    ChromeTopBar(
+                        title: "tab_signed".localized,
+                        leadingSystemImage: "signature"
+                    ) {
+                        Color.clear.frame(width: 28, height: 28)
                     }
-                    if selectedIPA != nil, profile != nil {
-                        provisioningAuditCard
-                    }
-                    optionsCardView
-                    extensionCardView
-                    if !canSign && !session.isRunning {
-                        signingPreflight
-                    }
-                    signActionView
-
-                    if session.isActive {
-                        SigningConsoleView(
-                            session: session,
-                            certificateName: certificate?.commonName ?? "—",
-                            profileName: profile?.displayName ?? "—",
-                            onCancel: { session.cancel() },
-                            onShare: { shareOutput() },
-                            onInstall: { installOutput() }
-                        )
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
-                    }
-
-                    if session.outcome == .completed, let output = session.outputURL {
-                        SigningResultCard(
-                            output: output,
-                            onShare: { shareOutput() },
-                            onInstall: { installOutput() }
-                        )
-                    }
-
-                    if installPhase != .idle {
-                        SigningInstallCard(phase: installPhase, accent: accent)
-                    }
-
-                    historyCardView
+                    .environmentObject(themeManager)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, tabBarStyleManager.currentStyle == .floatingCard ? 110 : 28)
+
+                ScrollView {
+                    VStack(spacing: 14) {
+                        heroCard
+                        identityCardView
+                        SigningIPACard(
+                            selectedIPA: selectedIPA,
+                            isLoading: isLoadingIPA,
+                            accent: accent,
+                            colorScheme: colorScheme,
+                            onPick: { showIPAPicker = true },
+                            onImportFiles: { showIPAImporter = true },
+                            onClear: {
+                                selectedIPA = nil
+                                bundleID = ""
+                                extensionChoices = [:]
+                                displayName = ""
+                                version = ""
+                            }
+                        )
+                        if selectedIPA != nil {
+                            ipaPreflightCard
+                        }
+                        if selectedIPA != nil, profile != nil {
+                            provisioningAuditCard
+                        }
+                        optionsCardView
+                        extensionCardView
+                        if !canSign && !session.isRunning {
+                            signingPreflight
+                        }
+                        signActionView
+
+                        if session.isActive {
+                            SigningConsoleView(
+                                session: session,
+                                certificateName: certificate?.commonName ?? "—",
+                                profileName: profile?.displayName ?? "—",
+                                onCancel: { session.cancel() },
+                                onShare: { shareOutput() },
+                                onInstall: { installOutput() }
+                            )
+                            .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
+                        }
+
+                        if session.outcome == .completed, let output = session.outputURL {
+                            SigningResultCard(
+                                output: output,
+                                onShare: { shareOutput() },
+                                onInstall: { installOutput() }
+                            )
+                        }
+
+                        if installPhase != .idle {
+                            SigningInstallCard(phase: installPhase, accent: accent)
+                        }
+
+                        historyCardView
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, tabBarStyleManager.currentStyle == .floatingCard ? 110 : 28)
+                }
             }
         }
-        .navigationTitle("tab_signed".localized)
+        .navigationTitle(floatingTop ? "" : "tab_signed".localized)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
+        .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
         .sheet(isPresented: $showCertificateImporter) {
             DocumentPicker(types: [.item], allowsMultipleSelection: true) { urls in
                 showCertificateImporter = false

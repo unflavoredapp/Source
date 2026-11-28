@@ -13,62 +13,89 @@ struct DecryptView: SwiftUI.View {
     @State private var logJob: DecryptJob?
     @State private var showClearConfirm = false
 
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+
+    private var decryptTrailingActions: some SwiftUI.View {
+        HStack(spacing: 16) {
+            if store.readyCount > 0 {
+                Button {
+                    store.startAll()
+                } label: {
+                    Image(systemName: "play.circle")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(floatingTop ? themeManager.accentColor : .primary)
+                }
+                .accessibilityLabel("decrypt_action_start_all".localized)
+            }
+
+            Button {
+                showDecryptedFiles = true
+            } label: {
+                Image(systemName: "folder")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(floatingTop ? themeManager.accentColor : .primary)
+            }
+            .accessibilityLabel("decrypted_files_title".localized)
+
+            if store.jobs.contains(where: { $0.state.isFinished }) {
+                Menu {
+                    Button(role: .destructive) {
+                        showClearConfirm = true
+                    } label: {
+                        Label("decrypt_clear_finished".localized, systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(floatingTop ? themeManager.accentColor : .primary)
+                }
+            }
+        }
+    }
+
     var body: some SwiftUI.View {
         ZStack {
             LiquidGlassBackdrop()
                 .environmentObject(themeManager)
                 .ignoresSafeArea()
 
-            List {
-                importSection
-
-                if store.jobs.isEmpty {
-                    emptySection
-                } else {
-                    jobsSection
+            VStack(spacing: 0) {
+                if floatingTop {
+                    ChromeTopBar(
+                        title: "tab_decrypt".localized,
+                        leadingSystemImage: "lock.fill"
+                    ) {
+                        decryptTrailingActions
+                    }
+                    .environmentObject(themeManager)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
                 }
+
+                List {
+                    importSection
+
+                    if store.jobs.isEmpty {
+                        emptySection
+                    } else {
+                        jobsSection
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(Color.clear)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(Color.clear)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("tab_decrypt".localized)
+        .navigationTitle(floatingTop ? "" : "tab_decrypt".localized)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
+        .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 16) {
-                    if store.readyCount > 0 {
-                        Button {
-                            store.startAll()
-                        } label: {
-                            Image(systemName: "play.circle")
-                                .font(.system(size: 17, weight: .semibold))
-                        }
-                        .accessibilityLabel("decrypt_action_start_all".localized)
-                    }
-
-                    Button {
-                        showDecryptedFiles = true
-                    } label: {
-                        Image(systemName: "folder")
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    .accessibilityLabel("decrypted_files_title".localized)
-
-                    if store.jobs.contains(where: { $0.state.isFinished }) {
-                        Menu {
-                            Button(role: .destructive) {
-                                showClearConfirm = true
-                            } label: {
-                                Label("decrypt_clear_finished".localized, systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .font(.system(size: 16, weight: .semibold))
-                        }
-                    }
+            if !floatingTop {
+                ToolbarItem(placement: .topBarTrailing) {
+                    decryptTrailingActions
                 }
             }
         }

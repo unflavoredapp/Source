@@ -16,89 +16,106 @@ struct SettingsView: View {
     @State private var showingIconError = false
     @State private var iconErrorMessage = ""
 
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+
     var body: some View {
-        // Keep NavigationStack chrome stable across style switches so pushed
-        // screens (e.g. Tab Bar) are not dismissed when Default ↔ Floating flips.
         NavigationStack {
             ZStack {
                 FlatChrome.canvas.ignoresSafeArea()
 
-                ScrollView {
-                    VStack(spacing: 22) {
-                        accountHeaderSection
-
-                        settingsSection(header: "settings_section_general".localized, trailing: "UNlicense \(UpdateChecker.shared.currentVersion)") {
-                            settingsLink(
-                                title: "settings_appearance_color".localized,
-                                subtitle: "settings_appearance_hint".localized,
-                                systemImage: "paintbrush.fill",
-                                destination: AppearanceView()
-                                    .environmentObject(themeManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "language".localized,
-                                subtitle: LanguageManager.shared.currentLanguage.nativeName,
-                                systemImage: "globe",
-                                destination: LanguageSettingsView()
-                                    .environmentObject(themeManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "settings_tab_bar".localized,
-                                subtitle: "settings_tab_bar_hint".localized,
-                                systemImage: "rectangle.bottomthird.inset.filled",
-                                destination: SettingsTabBarView()
-                                    .environmentObject(themeManager)
-                                    .environmentObject(tabBarStyleManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "settings_sound".localized,
-                                subtitle: "settings_sound_hint".localized,
-                                systemImage: "speaker.wave.2.fill",
-                                destination: SettingsSoundView()
-                                    .environmentObject(themeManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "settings_island".localized,
-                                subtitle: "settings_island_hint".localized,
-                                systemImage: "dot.radiowaves.left.and.right",
-                                destination: SettingsIslandView()
-                                    .environmentObject(themeManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "settings_app_icon".localized,
-                                subtitle: "settings_app_icon_hint".localized,
-                                systemImage: "app.fill",
-                                destination: AppIconView(currentIcon: $currentIcon)
-                                    .environmentObject(themeManager)
-                            )
+                VStack(spacing: 0) {
+                    if floatingTop {
+                        ChromeTopBar(
+                            title: "tab_settings".localized,
+                            leadingSystemImage: "paintpalette.fill",
+                            subtitle: installFingerprint.code
+                        ) {
+                            Text("UNlicense \(UpdateChecker.shared.currentVersion)")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.secondary)
                         }
-
-                        settingsSection(header: "settings_section_install".localized) {
-                            installMethodRow
-                            divider
-                            telegramWorkerRow
-                            divider
-                            updateRow
-                            divider
-                            installLogRow
-                        }
+                        .environmentObject(themeManager)
+                        .padding(.top, 6)
+                        .padding(.bottom, 8)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 120)
+
+                    ScrollView {
+                        VStack(spacing: 22) {
+                            accountHeaderSection
+
+                            settingsSection(header: "settings_section_general".localized, trailing: floatingTop ? nil : "UNlicense \(UpdateChecker.shared.currentVersion)") {
+                                settingsLink(
+                                    title: "settings_appearance_color".localized,
+                                    subtitle: "settings_appearance_hint".localized,
+                                    systemImage: "paintbrush.fill",
+                                    destination: AppearanceView()
+                                        .environmentObject(themeManager)
+                                )
+                                divider
+                                settingsLink(
+                                    title: "language".localized,
+                                    subtitle: LanguageManager.shared.currentLanguage.nativeName,
+                                    systemImage: "globe",
+                                    destination: LanguageSettingsView()
+                                        .environmentObject(themeManager)
+                                )
+                                divider
+                                settingsLink(
+                                    title: "settings_tab_bar".localized,
+                                    subtitle: "settings_tab_bar_hint".localized,
+                                    systemImage: "rectangle.bottomthird.inset.filled",
+                                    destination: SettingsTabBarView()
+                                        .environmentObject(themeManager)
+                                        .environmentObject(tabBarStyleManager)
+                                )
+                                divider
+                                settingsLink(
+                                    title: "settings_sound".localized,
+                                    subtitle: "settings_sound_hint".localized,
+                                    systemImage: "speaker.wave.2.fill",
+                                    destination: SettingsSoundView()
+                                        .environmentObject(themeManager)
+                                )
+                                divider
+                                settingsLink(
+                                    title: "settings_island".localized,
+                                    subtitle: "settings_island_hint".localized,
+                                    systemImage: "dot.radiowaves.left.and.right",
+                                    destination: SettingsIslandView()
+                                        .environmentObject(themeManager)
+                                )
+                                divider
+                                settingsLink(
+                                    title: "settings_app_icon".localized,
+                                    subtitle: "settings_app_icon_hint".localized,
+                                    systemImage: "app.fill",
+                                    destination: AppIconView(currentIcon: $currentIcon)
+                                        .environmentObject(themeManager)
+                                )
+                            }
+
+                            settingsSection(header: "settings_section_install".localized) {
+                                installMethodRow
+                                divider
+                                telegramWorkerRow
+                                divider
+                                updateRow
+                                divider
+                                installLogRow
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 120)
+                    }
+                    .background(Color.clear)
                 }
-                .background(Color.clear)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("tab_settings".localized)
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar(.automatic, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
+            .navigationTitle(floatingTop ? "" : "tab_settings".localized)
+            .navigationBarTitleDisplayMode(floatingTop ? .inline : .large)
+            .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
+            .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
             .onAppear {
                 currentIcon = AppIconManager.shared.currentAlternateIconName
             }

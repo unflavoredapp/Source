@@ -21,64 +21,58 @@ struct BrowseView: View {
             ZStack {
                 FlatChrome.canvas.ignoresSafeArea()
 
-                Group {
-                    if store.sources.isEmpty {
-                        emptyState
-                    } else {
-                        List {
-                            ForEach(store.sources) { source in
-                                Button {
-                                    path.append(source)
-                                } label: {
-                                    SourceRowView(source: source)
-                                }
-                                .buttonStyle(.plain)
-                                .listRowBackground(FlatChrome.canvas)
-                                .listRowSeparatorTint(FlatChrome.hairline)
-                            }
-                            .onDelete(perform: store.remove)
-                            .onMove(perform: store.move)
+                VStack(spacing: 0) {
+                    if floatingTop && path.isEmpty {
+                        ChromeTopBar(
+                            title: "sources_title".localized,
+                            leadingSystemImage: "square.grid.3x3.fill"
+                        ) {
+                            browseTrailingActions(accented: true)
                         }
-                        .listStyle(.plain)
-                        .scrollContentBackground(.hidden)
-                        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+                        .environmentObject(themeManager)
+                        .padding(.top, 6)
+                        .padding(.bottom, 8)
+                    }
+
+                    Group {
+                        if store.sources.isEmpty {
+                            emptyState
+                        } else {
+                            List {
+                                ForEach(store.sources) { source in
+                                    Button {
+                                        path.append(source)
+                                    } label: {
+                                        SourceRowView(source: source)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .listRowBackground(FlatChrome.canvas)
+                                    .listRowSeparatorTint(FlatChrome.hairline)
+                                }
+                                .onDelete(perform: store.remove)
+                                .onMove(perform: store.move)
+                            }
+                            .listStyle(.plain)
+                            .scrollContentBackground(.hidden)
+                            .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+                        }
                     }
                 }
             }
-            .navigationTitle("sources_title".localized)
+            .navigationTitle(floatingTop && path.isEmpty ? "" : "sources_title".localized)
             .navigationBarTitleDisplayMode(floatingTop ? .inline : .large)
-            .toolbar(.automatic, for: .navigationBar)
+            .toolbar(floatingTop && path.isEmpty ? .hidden : .automatic, for: .navigationBar)
+            .toolbarBackground(floatingTop && path.isEmpty ? .hidden : .visible, for: .navigationBar)
             .navigationDestination(for: IPASource.self) { source in
                 RepoBrowseView(source: source)
                     .environmentObject(themeManager)
                     .environmentObject(appStore)
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 14) {
-                        Button(isEditing ? "done".localized : "edit".localized) {
-                            withAnimation { isEditing.toggle() }
-                        }
-                        .foregroundStyle(floatingTop ? themeManager.accentColor : .secondary)
-
-                        Button {
-                            showAddSource = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(floatingTop ? themeManager.accentColor : .secondary)
-                        }
-                        .accessibilityLabel("sources_add".localized)
-                    }
-                    .padding(.horizontal, floatingTop ? 10 : 0)
-                    .padding(.vertical, floatingTop ? 6 : 0)
-                    .background {
-                        if floatingTop {
-                            Capsule(style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .overlay(Capsule().fill(Color.black.opacity(0.28)))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
-                        }
+                // Docked root only — floating root uses ChromeTopBar; pushed repos own their chrome.
+                if !floatingTop, path.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        browseTrailingActions(accented: false)
                     }
                 }
             }
@@ -89,6 +83,24 @@ struct BrowseView: View {
                 .environmentObject(themeManager)
                 .presentationDetents([.medium])
             }
+        }
+    }
+
+    private func browseTrailingActions(accented: Bool) -> some View {
+        HStack(spacing: 14) {
+            Button(isEditing ? "done".localized : "edit".localized) {
+                withAnimation { isEditing.toggle() }
+            }
+            .foregroundStyle(accented ? themeManager.accentColor : .secondary)
+
+            Button {
+                showAddSource = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(accented ? themeManager.accentColor : .secondary)
+            }
+            .accessibilityLabel("sources_add".localized)
         }
     }
 

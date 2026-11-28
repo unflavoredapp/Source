@@ -133,10 +133,11 @@ struct FloatingAppTopBar: View {
     }
 }
 
-/// Compact floating / flat title chrome for screens that aren't SearchView.
+/// Floating / flat title chrome for Browse, Library, Signed, Settings roots.
 struct ChromeTopBar<Trailing: View>: View {
     let title: String
-    var leading: AnyView? = nil
+    var leadingSystemImage: String? = nil
+    var subtitle: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     @EnvironmentObject private var themeManager: ThemeManager
@@ -145,43 +146,77 @@ struct ChromeTopBar<Trailing: View>: View {
     private var floating: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
     var body: some View {
-        HStack(spacing: 10) {
-            if let leading {
-                leading
+        VStack(spacing: floating ? 10 : 0) {
+            HStack(spacing: 10) {
+                if let leadingSystemImage {
+                    Image(systemName: leadingSystemImage)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+                        .frame(width: 28, height: 28)
+                } else {
+                    Color.clear.frame(width: 28, height: 28)
+                }
+
+                Spacer(minLength: 0)
+
+                Text(title)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+
+                trailing()
+                    .frame(minWidth: 28, alignment: .trailing)
             }
-            Text(title)
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            trailing()
+
+            if floating, let subtitle, !subtitle.isEmpty {
+                HStack {
+                    Spacer(minLength: 0)
+                    Text(subtitle)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(themeManager.accentColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.black.opacity(0.35))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+                        )
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, floating ? 12 : 10)
-        .background {
-            if floating {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(Color.black.opacity(0.28))
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-                )
-            } else {
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                    Color.black.opacity(0.22)
-                }
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.14))
-                        .frame(height: 0.5)
-                }
+        .background { chromeBackground }
+        .padding(.horizontal, floating ? 12 : 0)
+    }
+
+    @ViewBuilder
+    private var chromeBackground: some View {
+        if floating {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color.black.opacity(0.28))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+            )
+        } else {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Color.black.opacity(0.22)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(height: 0.5)
             }
         }
-        .padding(.horizontal, floating ? 12 : 0)
     }
 }
