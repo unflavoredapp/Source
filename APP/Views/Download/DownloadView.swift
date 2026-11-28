@@ -910,7 +910,8 @@ struct DownloadView: SwiftUI.View {
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
-    private var libraryTrailingActions: some View {
+    // Qualify SwiftUI.View — this file also imports Vapor, which defines View.
+    private var libraryTrailingActions: some SwiftUI.View {
         HStack(spacing: 12) {
             Button {
                 SoundEffects.play(.tap)
@@ -958,8 +959,26 @@ struct DownloadView: SwiftUI.View {
         }
     }
 
+    private var libraryToolbarTrailing: some SwiftUI.View {
+        libraryTrailingActions
+            .padding(.horizontal, floatingTop ? 8 : 0)
+            .padding(.vertical, floatingTop ? 6 : 0)
+            .background {
+                if floatingTop {
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(Capsule().fill(Color.black.opacity(0.28)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                }
+            }
+    }
+
     var body: some SwiftUI.View {
-        // Keep nav chrome stable across Default ↔ Floating so sheets/pushes stay put.
+        // Split chrome vs lifecycle so the type checker stays under budget.
+        withLibraryLifecycle(libraryChrome)
+    }
+
+    private var libraryChrome: some SwiftUI.View {
         ZStack {
             FlatChrome.canvas.ignoresSafeArea()
 
@@ -967,76 +986,68 @@ struct DownloadView: SwiftUI.View {
                 downloadManagementSegmentView
             }
         }
-
         .navigationTitle("tab_library".localized)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.automatic, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                libraryTrailingActions
-                    .padding(.horizontal, floatingTop ? 8 : 0)
-                    .padding(.vertical, floatingTop ? 6 : 0)
-                    .background {
-                        if floatingTop {
-                            Capsule(style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .overlay(Capsule().fill(Color.black.opacity(0.28)))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
-                        }
-                    }
+                libraryToolbarTrailing
             }
         }
         .overlay(
             FloatingThemeSelector(isPresented: $showThemeSelector)
         )
+    }
 
-        .onAppear {
-            vm.syncDownloadStatus()
-            refreshDecryptedCount()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            handleAppEnteredBackground()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-            handleAppBecameActive()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("DecryptedFilesChanged"))) { _ in
-            refreshDecryptedCount()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("OpenDecryptTool"))) { _ in
-            activeSheet = .decryptTool
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("CloseDecryptSheet"))) { _ in
-            activeSheet = nil
-        }
-        .environmentObject(GlobalInstallationManager.shared)
-        .overlay {
-            if showFloatingDecryptMenu {
-                decryptFullScreenMenu
+    private func withLibraryLifecycle<Content: SwiftUI.View>(_ content: Content) -> some SwiftUI.View {
+        content
+            .onAppear {
+                vm.syncDownloadStatus()
+                refreshDecryptedCount()
             }
-        }
-        .sheet(item: $activeSheet, onDismiss: { handleSheetDismissed() }) { sheet in
-            sheetContent(sheet)
-        }
-        .confirmationDialog(
-            "delete".localized,
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { request in
-            Button("delete_all".localized, role: .destructive) {
-                deleteDownload(request)
-                pendingDelete = nil
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                handleAppEnteredBackground()
             }
-            Button("cancel".localized, role: .cancel) {
-                pendingDelete = nil
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                handleAppBecameActive()
             }
-        } message: { _ in
-            Text("delete_decrypted_hint".localized)
-        }
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("DecryptedFilesChanged"))) { _ in
+                refreshDecryptedCount()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("OpenDecryptTool"))) { _ in
+                activeSheet = .decryptTool
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("CloseDecryptSheet"))) { _ in
+                activeSheet = nil
+            }
+            .environmentObject(GlobalInstallationManager.shared)
+            .overlay {
+                if showFloatingDecryptMenu {
+                    decryptFullScreenMenu
+                }
+            }
+            .sheet(item: $activeSheet, onDismiss: { handleSheetDismissed() }) { sheet in
+                sheetContent(sheet)
+            }
+            .confirmationDialog(
+                "delete".localized,
+                isPresented: Binding(
+                    get: { pendingDelete != nil },
+                    set: { if !$0 { pendingDelete = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDelete
+            ) { request in
+                Button("delete_all".localized, role: .destructive) {
+                    deleteDownload(request)
+                    pendingDelete = nil
+                }
+                Button("cancel".localized, role: .cancel) {
+                    pendingDelete = nil
+                }
+            } message: { _ in
+                Text("delete_decrypted_hint".localized)
+            }
     }
 
     @ViewBuilder
