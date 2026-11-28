@@ -61,7 +61,7 @@ struct InstallLogView: View {
                     Text("unl_role_current".localized)
                     Spacer()
                     Text(store.privilege.title)
-                        .foregroundStyle(themeManager.accentColor)
+                        .foregroundStyle(store.privilege.titleColor)
                         .fontWeight(.semibold)
                 }
                 if let note = store.privilegeNote, !note.isEmpty {

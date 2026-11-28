@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import SwiftUI
 import CryptoKit
 import Security
 
@@ -18,6 +19,16 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
         case .vip: return "unl_role_vip".localized
         case .operatorRole: return "unl_role_operator".localized
         case .licensed: return "unl_role_licensed".localized
+        }
+    }
+
+    /// Accent for role chips — Administration renders in red.
+    var titleColor: Color {
+        switch self {
+        case .operatorRole: return .red
+        case .vip: return Color(red: 1.0, green: 0.84, blue: 0.0)
+        case .licensed: return .cyan
+        case .standard: return .secondary
         }
     }
 }
@@ -179,7 +190,7 @@ final class InstallFingerprintStore: ObservableObject {
             let mapped: UnLPrivilege?
             switch raw {
             case "vip": mapped = .vip
-            case "operator", "ops", "admin": mapped = .operatorRole
+            case "operator", "ops", "admin", "administration", "administrator": mapped = .operatorRole
             case "licensed", "license": mapped = .licensed
             case "standard", "user", "": mapped = raw.isEmpty ? nil : .standard
             default: mapped = UnLPrivilege(rawValue: raw)

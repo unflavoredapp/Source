@@ -331,6 +331,13 @@ struct SettingsView: View {
 
                 Spacer(minLength: 8)
 
+                if installFingerprint.privilege != .standard {
+                    Text(installFingerprint.privilege.title)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(installFingerprint.privilege.titleColor)
+                        .lineLimit(1)
+                }
+
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.55))

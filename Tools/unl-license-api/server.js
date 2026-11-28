@@ -9,7 +9,23 @@ const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
 
-const ALLOWED = new Set(['standard', 'vip', 'operator', 'licensed']);
+const ALLOWED = new Set([
+  'standard',
+  'vip',
+  'operator',
+  'administration',
+  'administrator',
+  'admin',
+  'licensed'
+]);
+
+/** Canonical role stored in the DB (aliases collapse here). */
+function canonicalizeRole(role) {
+  if (role === 'administration' || role === 'administrator' || role === 'admin') {
+    return 'operator';
+  }
+  return role;
+}
 
 function loadDb() {
   try {
@@ -97,14 +113,17 @@ app.put('/admin/licenses/:code', (req, res) => {
   if (!isUnL(code)) {
     return res.status(400).json({ error: 'invalid_code' });
   }
-  const role = String(req.body?.role || req.body?.privilege || '').toLowerCase();
-  if (!ALLOWED.has(role)) {
+  const rawRole = String(req.body?.role || req.body?.privilege || '').toLowerCase();
+  if (!ALLOWED.has(rawRole)) {
     return res.status(400).json({
       error: 'invalid_role',
       allowed: Array.from(ALLOWED)
     });
   }
-  const note = req.body?.note != null ? String(req.body.note) : null;
+  const role = canonicalizeRole(rawRole);
+  const note = req.body?.note != null
+    ? String(req.body.note)
+    : (rawRole === 'administration' || rawRole === 'administrator' ? 'Administration' : null);
   const db = loadDb();
   db.licenses[code] = {
     role,
