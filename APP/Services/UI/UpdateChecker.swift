@@ -119,11 +119,12 @@ final class UpdateChecker: ObservableObject {
         guard state != .checking else { return }
         state = .checking
 
+        // Always hit the unlicense.cc backend update API (not GitHub).
         var request = URLRequest(url: updatesFeed)
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         // Minted sideload fingerprint — lets unlicense.cc see install logs (no Apple ID).
         let unl = InstallFingerprintStore.shared.code
         request.setValue(unl, forHTTPHeaderField: "X-UnL-Code")
@@ -140,7 +141,9 @@ final class UpdateChecker: ObservableObject {
                 return
             }
 
-            let visible = try decodeReleases(from: data)
+            // Strip BOM / leading whitespace so static or proxied JSON always parses.
+            let trimmed = Self.trimJSONPayload(data)
+            let visible = try decodeReleases(from: trimmed)
             releases = visible
             lastCheckedAt = Date()
             UserDefaults.standard.set(Date(), forKey: lastCheckKey)
@@ -158,6 +161,13 @@ final class UpdateChecker: ObservableObject {
         } catch {
             state = .failed(error.localizedDescription)
         }
+    }
+
+    private static func trimJSONPayload(_ data: Data) -> Data {
+        guard var text = String(data: data, encoding: .utf8) else { return data }
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Data(text.utf8)
     }
 
     func autoCheckIfNeeded() async {

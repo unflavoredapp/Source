@@ -100,15 +100,17 @@ struct SettingsView: View {
                                 telegramWorkerRow
                                 divider
                                 updateRow
-                                divider
-                                installLogRow
                             }
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
-                        .padding(.bottom, 120)
+                        .padding(.bottom, 28)
                     }
                     .background(Color.clear)
+
+                    // Floating center footer — UnL only, no row chrome / chevron.
+                    unlFloatingFooter
+                        .padding(.bottom, tabBarStyleManager.currentStyle.usesFloatingTabBar ? 8 : 12)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -118,6 +120,10 @@ struct SettingsView: View {
             .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
             .onAppear {
                 currentIcon = AppIconManager.shared.currentAlternateIconName
+                Task {
+                    await updateChecker.check()
+                    await installFingerprint.refreshPrivilegeFromServer()
+                }
             }
             .fullScreenCover(isPresented: $showAccountSheet) {
                 AccountSheetView()
@@ -314,22 +320,18 @@ struct SettingsView: View {
         LanguageManager.shared.locale.localizedString(forRegionCode: code) ?? code.uppercased()
     }
 
-    /// Single-line minted UnL license row (replaces the old UNlicense/version footer).
-    private var installLogRow: some View {
+    /// Centered floating UnL footer — no card background, no chevron.
+    private var unlFloatingFooter: some View {
         NavigationLink(
             destination: InstallLogView()
                 .environmentObject(themeManager)
         ) {
-            HStack(alignment: .center, spacing: 12) {
-                settingsGlyph("qrcode")
-
+            HStack(spacing: 8) {
                 Text(installFingerprint.code)
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.primary)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-
-                Spacer(minLength: 8)
+                    .minimumScaleFactor(0.7)
 
                 if installFingerprint.privilege != .standard {
                     Text(installFingerprint.privilege.title)
@@ -337,13 +339,10 @@ struct SettingsView: View {
                         .foregroundStyle(installFingerprint.privilege.titleColor)
                         .lineLimit(1)
                 }
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.secondary.opacity(0.55))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
             .contextMenu {
                 Button {
@@ -354,6 +353,7 @@ struct SettingsView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(installFingerprint.code)
     }
 
     private var installMethodRow: some View {
@@ -441,7 +441,7 @@ struct SettingsView: View {
                     Text("check_updates".localized)
                         .font(.system(size: 16, weight: .medium))
                         .foregroundColor(.primary)
-                    Text("unlicense.cc/updates")
+                    Text(updateSubtitle)
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                 }
@@ -458,11 +458,24 @@ struct SettingsView: View {
         .disabled(updateChecker.state == .checking)
     }
 
+    private var updateSubtitle: String {
+        switch updateChecker.state {
+        case .failed(let message):
+            return message
+        case .available(let version, _):
+            return "unlicense.cc/updates · v\(version)"
+        case .upToDate(let version):
+            return "unlicense.cc/updates · v\(version)"
+        default:
+            return "unlicense.cc/updates"
+        }
+    }
+
     @ViewBuilder
     private var updateStatusView: some View {
         switch updateChecker.state {
         case .idle:
-            Image(systemName: "chevron.right")
+            Image(systemName: "arrow.clockwise")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.tertiary)
         case .checking:
@@ -476,17 +489,14 @@ struct SettingsView: View {
             HStack(spacing: 4) {
                 Text("v\(version)")
                     .font(.system(size: 13, weight: .semibold))
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 11, weight: .semibold))
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
             }
             .foregroundStyle(themeManager.accentColor)
-        case .failed(let message):
-            Text(message)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 150, alignment: .trailing)
+        case .failed:
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.orange)
         }
     }
 }
