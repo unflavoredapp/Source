@@ -15,7 +15,9 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/license/..
 | `DELETE` | `/admin/licenses/:code` | bearer | Clear assignment |
 | `POST` | `/sightings` | no | Optional install telemetry |
 
-Roles: `standard` | `vip` | `operator` | `licensed`
+Roles: `standard` | `vip` | `operator` (aliases: `administration` / `admin`) | `licensed`
+
+In the app, `operator` displays as **Administration** in red.
 
 ## Deploy (VPS)
 
