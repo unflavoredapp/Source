@@ -162,7 +162,7 @@
 "settings_section_general" = "General";
 "settings_section_install" = "Install";
 "onboarding_pitch" = "All you need is to log in with your Apple ID and add a certificate. Pull App Store apps, decrypt them, and install — or pull apps from a repo, sign, and install over OTA or native.";
-"onboarding_pitch_lead" = "All you need";
+"onboarding_pitch_lead" = "All you need is to log in with your Apple ID and add a certificate.";
 "onboarding_step_login_title" = "Apple ID + certificate";
 "onboarding_step_login_detail" = "Sign in once and drop in your signing cert.";
 "onboarding_step_store_title" = "App Store → decrypt → install";

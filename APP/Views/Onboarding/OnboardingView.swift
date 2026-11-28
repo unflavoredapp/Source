@@ -75,9 +75,12 @@ struct OnboardingView: View {
                     .offset(y: copyAppeared ? 0 : 10)
 
                 Text("onboarding_pitch_lead".localized)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .padding(.top, 6)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.58))
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2)
+                    .padding(.horizontal, 36)
+                    .padding(.top, 8)
                     .opacity(copyAppeared ? 1 : 0)
 
                 VStack(alignment: .leading, spacing: 18) {
