@@ -5,13 +5,6 @@ struct SettingsTabBarView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
 
-    private var availableTabStyles: [TabBarStyle] {
-        if #available(iOS 18.0, *) {
-            return TabBarStyle.allCases
-        }
-        return TabBarStyle.allCases.filter { $0 != .floatingCard }
-    }
-
     var body: some View {
         List {
             Section {
@@ -24,11 +17,16 @@ struct SettingsTabBarView: View {
             }
 
             Section("settings_tab_bar".localized) {
-                ForEach(availableTabStyles, id: \.id) { style in
+                ForEach(TabBarStyle.allCases, id: \.id) { style in
                     Button {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                             tabBarStyleManager.currentStyle = style
                             UserDefaults.standard.set(style == .systemDefault, forKey: "TabBarStyle.userChoseSystem")
+                            if style == .floatingCard {
+                                tabBarStyleManager.floatingConfig = .floatingPill
+                            } else {
+                                tabBarStyleManager.floatingConfig = .docked
+                            }
                         }
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     } label: {
@@ -45,7 +43,7 @@ struct SettingsTabBarView: View {
                                 Text(styleDescription(for: style))
                                     .font(.system(size: 12))
                                     .foregroundColor(.secondary)
-                                    .lineLimit(2)
+                                    .lineLimit(3)
                             }
 
                             Spacer(minLength: 0)
@@ -142,7 +140,7 @@ struct SettingsTabBarView: View {
     @ViewBuilder
     private func tabBarStylePreview(style: TabBarStyle) -> some View {
         ZStack {
-            Color(.systemBackground)
+            Color.black
             switch style {
             case .systemDefault:
                 VStack(spacing: 0) {
@@ -151,11 +149,11 @@ struct SettingsTabBarView: View {
                         ForEach(TabEnum.barTabs, id: \.self) { tab in
                             VStack(spacing: 3) {
                                 Image(systemName: tab.icon)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(tab == .settings ? themeManager.accentColor : .secondary.opacity(0.6))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(tab == .settings ? Color.white : .white.opacity(0.4))
                                 Text(tab.title)
-                                    .font(.system(size: 7, weight: .regular))
-                                    .foregroundStyle(tab == .settings ? themeManager.accentColor : .secondary.opacity(0.6))
+                                    .font(.system(size: 6, weight: .medium))
+                                    .foregroundStyle(tab == .settings ? Color.white : .white.opacity(0.4))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.5)
                             }
@@ -163,45 +161,42 @@ struct SettingsTabBarView: View {
                         }
                     }
                     .padding(.top, 6)
-                    .padding(.bottom, 8)
-                    .background(Color(.systemBackground))
+                    .padding(.bottom, 10)
+                    .background(
+                        ZStack {
+                            Rectangle().fill(.ultraThinMaterial)
+                            Color.black.opacity(0.35)
+                        }
+                    )
                 }
             case .floatingCard:
                 VStack {
                     Spacer()
-                    HStack(spacing: 6) {
-                        HStack(spacing: 0) {
-                            ForEach(TabEnum.barTabs, id: \.self) { tab in
-                                VStack(spacing: 1) {
-                                    Image(systemName: tab.icon)
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(tab == .settings ? themeManager.accentColor : .secondary.opacity(0.6))
-                                    Text(tab.title)
-                                        .font(.system(size: 5.5, weight: .regular))
-                                        .foregroundStyle(tab == .settings ? themeManager.accentColor : .secondary.opacity(0.6))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.5)
-                                }
-                                .frame(width: 22)
+                    HStack(spacing: 0) {
+                        ForEach(TabEnum.barTabs, id: \.self) { tab in
+                            VStack(spacing: 2) {
+                                Image(systemName: tab.icon)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(tab == .settings ? themeManager.accentColor : .white.opacity(0.45))
+                                Text(tab.title)
+                                    .font(.system(size: 5.5, weight: .medium))
+                                    .foregroundStyle(tab == .settings ? themeManager.accentColor : .white.opacity(0.45))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.5)
                             }
+                            .frame(maxWidth: .infinity)
+                            // No selection chip in the preview either.
+                            .background(Color.clear)
                         }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(.ultraThinMaterial)
-                        )
-
-                        Circle()
-                            .fill(themeManager.accentColor)
-                            .frame(width: 26, height: 26)
-                            .overlay(
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.white)
-                            )
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(.ultraThinMaterial)
+                            .overlay(Capsule().fill(Color.black.opacity(0.35)))
+                    )
+                    .padding(.horizontal, 10)
                     .padding(.bottom, 8)
                 }
             }

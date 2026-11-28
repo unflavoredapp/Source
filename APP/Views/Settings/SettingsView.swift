@@ -15,10 +15,22 @@ struct SettingsView: View {
     @State private var showingIconError = false
     @State private var iconErrorMessage = ""
 
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 FlatChrome.canvas.ignoresSafeArea()
+
+                VStack(spacing: 0) {
+                    if floatingTop {
+                        ChromeTopBar(title: "tab_settings".localized) {
+                            EmptyView()
+                        }
+                        .environmentObject(themeManager)
+                        .padding(.top, 6)
+                        .padding(.bottom, 8)
+                    }
 
                 ScrollView {
                     VStack(spacing: 22) {
@@ -90,11 +102,13 @@ struct SettingsView: View {
                     .padding(.bottom, 120)
                 }
                 .background(Color.clear)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("tab_settings".localized)
-            .navigationBarTitleDisplayMode(.large)
-            .toolbarBackground(.visible, for: .navigationBar)
+            .navigationTitle(floatingTop ? "" : "tab_settings".localized)
+            .navigationBarTitleDisplayMode(floatingTop ? .inline : .large)
+            .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
+            .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
             .onAppear {
                 currentIcon = AppIconManager.shared.currentAlternateIconName
             }

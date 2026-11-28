@@ -111,11 +111,8 @@ struct TabbarView: View {
 
     @ViewBuilder
     private var rootContent: some View {
-        if tabBarStyleManager.currentStyle == .floatingCard {
-            assassinStyleRoot
-        } else {
-            standardTabView
-        }
+        // Both Default (docked) and Floating Card use the custom chrome shell.
+        assassinStyleRoot
     }
 
     private func withLifecycle<Content: View>(_ content: Content) -> some View {
@@ -149,19 +146,22 @@ struct TabbarView: View {
     }
 
     private var assassinStyleRoot: some View {
-        let tabHeight = max(tabBarStyleManager.floatingConfig.height, 56)
+        let config = tabBarStyleManager.floatingConfig
+        let floating = tabBarStyleManager.currentStyle.usesFloatingTabBar
+        let tabHeight = max(config.height, floating ? 60 : 56)
+        let reserved = tabHeight + (floating ? max(0, config.bottomOffset) + 6 : 0)
         return ZStack(alignment: .bottom) {
             FlatChrome.canvas.ignoresSafeArea()
 
             tabPage(for: selectedTab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(selectedTab)
-                // Reserve space so list content can still scroll under the frosted bar.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    Color.clear.frame(height: tabHeight)
+                    Color.clear.frame(height: reserved)
                 }
 
             floatingTabBarContent
+                .padding(.bottom, floating ? max(0, config.bottomOffset) : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -222,36 +222,62 @@ struct TabbarView: View {
 
     private var floatingTabBarContent: some View {
         let config = tabBarStyleManager.floatingConfig
-        let tabHeight = max(config.height, 56)
+        let floating = tabBarStyleManager.currentStyle.usesFloatingTabBar
+        let tabHeight = max(config.height, floating ? 60 : 56)
 
-        // MSIGN-style dock: roomier equal tabs + frosted transparent blur.
-        return HStack(spacing: 0) {
+        let tabs = HStack(spacing: 0) {
             ForEach(tabOrder.order, id: \.self) { tab in
-                tabButton(for: tab, height: tabHeight)
+                tabButton(for: tab, height: tabHeight, floating: floating)
                     .frame(minWidth: Self.floatingTabMinWidth, maxWidth: .infinity)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, floating ? 10 : 16)
+        // Push icons/labels up inside the dock / pill.
+        .padding(.top, floating ? 10 : 8)
+        .padding(.bottom, floating ? 10 : 12)
         .frame(height: tabHeight)
         .frame(maxWidth: .infinity)
-        .background {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Color.black.opacity(0.22)
+
+        return Group {
+            if floating {
+                tabs
+                    .background {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: max(config.cornerRadius, 22), style: .continuous)
+                                .fill(.ultraThinMaterial)
+                            RoundedRectangle(cornerRadius: max(config.cornerRadius, 22), style: .continuous)
+                                .fill(Color.black.opacity(0.28))
+                        }
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: max(config.cornerRadius, 22), style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                    }
+                    .padding(.horizontal, max(config.horizontalPadding, 12))
+            } else {
+                // Default: full-width frosted dock (user's current look).
+                tabs
+                    .background {
+                        ZStack {
+                            Rectangle().fill(.ultraThinMaterial)
+                            Color.black.opacity(0.22)
+                        }
+                        .ignoresSafeArea(edges: .bottom)
+                    }
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.14))
+                            .frame(height: 0.5)
+                    }
             }
-            .ignoresSafeArea(edges: .bottom)
-        }
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Color.white.opacity(0.14))
-                .frame(height: 0.5)
         }
     }
 
-    private func tabButton(for tab: TabEnum, height: CGFloat) -> some View {
+    private func tabButton(for tab: TabEnum, height: CGFloat, floating: Bool) -> some View {
         let active = selectedTab == tab
+        // Floating uses accent; Default uses white. Never paint a selection chip behind the icon.
+        let activeColor = floating ? themeManager.accentColor : Color.white
+        let inactiveColor = Color.white.opacity(0.42)
         return Button(action: {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.65)) {
                 selectedTab = tab
@@ -262,58 +288,40 @@ struct TabbarView: View {
                 Image(systemName: tab.icon)
                     .font(.system(size: 19, weight: .regular))
                     .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.42))
+                    .foregroundStyle(active ? activeColor : inactiveColor)
 
                 Text(tab.title)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.42))
+                    .foregroundStyle(active ? activeColor : inactiveColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Explicitly no selection background / capsule.
+            .background(Color.clear)
         }
         .buttonStyle(PlainButtonStyle())
     }
 
     private func updateTabBarAppearance() {
+        // Custom chrome always owns the dock — keep UIKit tab bars hidden.
         let appearance = UITabBarAppearance()
-        let style = tabBarStyleManager.currentStyle
-
-        switch style {
-        case .systemDefault:
-            if themeManager.liquidGlassEnabled {
-                appearance.configureWithTransparentBackground()
-                appearance.backgroundColor = .clear
-                appearance.shadowImage = UIImage()
-                appearance.backgroundImage = UIImage()
-            } else {
-                appearance.configureWithOpaqueBackground()
-            }
-            UITabBar.appearance().isHidden = false
-        case .floatingCard:
-            appearance.configureWithTransparentBackground()
-            appearance.backgroundColor = .clear
-            appearance.shadowImage = UIImage()
-            appearance.backgroundImage = UIImage()
-            UITabBar.appearance().isHidden = true
-        }
-
-        appearance.stackedLayoutAppearance.selected.iconColor = UIColor(themeManager.accentColor)
-        appearance.stackedLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: UIColor(themeManager.accentColor)]
-
+        appearance.configureWithTransparentBackground()
+        appearance.backgroundColor = .clear
+        appearance.shadowImage = UIImage()
+        appearance.backgroundImage = UIImage()
+        UITabBar.appearance().isHidden = true
         UITabBar.appearance().standardAppearance = appearance
         if #available(iOS 15.0, *) {
             UITabBar.appearance().scrollEdgeAppearance = appearance
         }
-
-        let hidden = style == .floatingCard
         DispatchQueue.main.async {
             for bar in Self.liveTabBars() {
                 bar.standardAppearance = appearance
                 bar.scrollEdgeAppearance = appearance
-                bar.isHidden = hidden
+                bar.isHidden = true
                 bar.setNeedsLayout()
             }
         }

@@ -908,62 +908,82 @@ struct DownloadView: SwiftUI.View {
 
     @StateObject private var decryptCoordinator = DecryptCoordinator.shared
 
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+
+    private var libraryTrailingActions: some View {
+        HStack(spacing: 12) {
+            Button {
+                SoundEffects.play(.tap)
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
+                    showFloatingDecryptMenu.toggle()
+                }
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image("XcodeIcon")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 28, height: 28)
+
+                    if decryptedCount > 0 {
+                        Text(decryptedCount > 99 ? "99+" : "\(decryptedCount)")
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3)
+                            .frame(minWidth: 15, minHeight: 15)
+                            .background(
+                                Capsule()
+                                    .fill(Color.red)
+                                    .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
+                            )
+                            .offset(x: 6, y: -5)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("decrypted_files_title".localized)
+
+            Button(action: {
+                let impactMed = UIImpactFeedbackGenerator(style: .light)
+                impactMed.impactOccurred()
+                SoundEffects.play(.tick)
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    showThemeSelector.toggle()
+                }
+            }) {
+                Image(systemName: themeManager.selectedTheme == .light ? "sun.max.fill" : "moon.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(themeManager.selectedTheme == .light ? .orange : .blue)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     var body: some SwiftUI.View {
         ZStack {
             FlatChrome.canvas.ignoresSafeArea()
 
             VStack(spacing: 0) {
+                if floatingTop {
+                    ChromeTopBar(title: "tab_library".localized) {
+                        libraryTrailingActions
+                    }
+                    .environmentObject(themeManager)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
+                }
+
                 downloadManagementSegmentView
             }
         }
 
-        .navigationTitle("tab_library".localized)
+        .navigationTitle(floatingTop ? "" : "tab_library".localized)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    SoundEffects.play(.tap)
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
-                        showFloatingDecryptMenu.toggle()
-                    }
-                } label: {
-                    ZStack(alignment: .topTrailing) {
-                        Image("XcodeIcon")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 28, height: 28)
-
-                        if decryptedCount > 0 {
-                            Text(decryptedCount > 99 ? "99+" : "\(decryptedCount)")
-                                .font(.system(size: 9, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 3)
-                                .frame(minWidth: 15, minHeight: 15)
-                                .background(
-                                    Capsule()
-                                        .fill(Color.red)
-                                        .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
-                                )
-                                .offset(x: 6, y: -5)
-                        }
-                    }
+            if !floatingTop {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    libraryTrailingActions
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("decrypted_files_title".localized)
-
-                Button(action: {
-                    let impactMed = UIImpactFeedbackGenerator(style: .light)
-                    impactMed.impactOccurred()
-                    SoundEffects.play(.tick)
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        showThemeSelector.toggle()
-                    }
-                }) {
-                    Image(systemName: themeManager.selectedTheme == .light ? "sun.max.fill" : "moon.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(themeManager.selectedTheme == .light ? .orange : .blue)
-                }
-                .buttonStyle(.plain)
             }
         }
         .overlay(

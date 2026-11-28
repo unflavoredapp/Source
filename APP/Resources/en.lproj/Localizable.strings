@@ -84,9 +84,9 @@
 "icon_set_success" = "Icon set successfully";
 "system_language" = "System Language";
 "tab_style_default" = "Default";
-"tab_style_default_desc" = "System standard tab bar";
+"tab_style_default_desc" = "Full-width frosted dock — tabs pushed up. Top bar stays flat.";
 "tab_style_floating" = "Floating Card";
-"tab_style_floating_desc" = "Elegant frosted glass effect";
+"tab_style_floating_desc" = "Floating frosted pill dock + matching floating top bar. No selection chip.";
 "floating_tabbar_customize" = "Floating Bar Customize";
 "floating_tabbar_horizontal_padding" = "Horizontal Padding";
 "floating_tabbar_bottom_offset" = "Bottom Offset";
