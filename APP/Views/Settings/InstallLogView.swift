@@ -56,7 +56,7 @@ struct InstallLogView: View {
                 Text("unl_code_footer".localized)
             }
 
-            Section("unl_role_section".localized) {
+            Section {
                 HStack {
                     Text("unl_role_current".localized)
                     Spacer()
@@ -85,11 +85,13 @@ struct InstallLogView: View {
                     }
                 }
                 .disabled(refreshing)
+            } header: {
+                Text("unl_role_section".localized)
             } footer: {
                 Text("unl_role_footer".localized)
             }
 
-            Section("unl_log_section".localized) {
+            Section {
                 ForEach(store.log.displayLines, id: \.0) { row in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(row.0)
@@ -101,6 +103,8 @@ struct InstallLogView: View {
                     }
                     .padding(.vertical, 2)
                 }
+            } header: {
+                Text("unl_log_section".localized)
             } footer: {
                 Text("unl_log_footer".localized)
             }
