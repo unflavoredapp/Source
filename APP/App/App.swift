@@ -88,9 +88,17 @@ struct App: SwiftUI.App {
             }
         }
 
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            Task { @MainActor in
+                // Mint UnL install fingerprint once per sideload (Keychain-backed).
+                _ = InstallFingerprintStore.shared
+            }
+        }
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             Task { @MainActor in
                 await UpdateChecker.shared.autoCheckIfNeeded()
+                await InstallFingerprintStore.shared.refreshPrivilegeFromServer()
             }
         }
 

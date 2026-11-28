@@ -124,6 +124,10 @@ final class UpdateChecker: ObservableObject {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("UNlicense/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        // Minted sideload fingerprint — lets unlicense.cc see install logs (no Apple ID).
+        let unl = InstallFingerprintStore.shared.code
+        request.setValue(unl, forHTTPHeaderField: "X-UnL-Code")
+        request.setValue("UNlicense/\(currentVersion) (\(unl))", forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
