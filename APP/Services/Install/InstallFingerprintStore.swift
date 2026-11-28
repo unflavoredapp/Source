@@ -103,7 +103,11 @@ final class InstallFingerprintStore: ObservableObject {
 
     private let privilegeKey = "UnL.privilege.v1"
     private let privilegeNoteKey = "UnL.privilege.note.v1"
-    private let licenseEndpoint = URL(string: "https://unlicense.cc/license")!
+    /// Primary (unlicense.cc) then interim VPS host until DNS A record cuts over.
+    private let licenseBases: [URL] = [
+        URL(string: "https://unlicense.cc/license")!,
+        URL(string: "https://delvek.bot/license")!
+    ]
 
     /// App-local seal key — not a user secret; binds the code to this build family.
     private static let sealMaterial = Data("UNlicense.cc/UnL-seal/v1".utf8)
@@ -153,41 +157,48 @@ final class InstallFingerprintStore: ObservableObject {
         }
     }
 
-    /// Ask unlicense.cc to map this UnL code → role (JSON: `{ "role": "vip", "note": "..." }`).
+    /// Ask unlicense.cc (fallback: delvek.bot) to map this UnL code → role.
+    /// Expected JSON: `{ "role": "vip", "note": "..." }`.
     func refreshPrivilegeFromServer() async {
-        var request = URLRequest(url: licenseEndpoint.appendingPathComponent(log.code))
-        request.timeoutInterval = 15
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(log.version)", forHTTPHeaderField: "User-Agent")
-        request.setValue(log.code, forHTTPHeaderField: "X-UnL-Code")
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                return
-            }
-            struct Payload: Decodable {
-                let role: String?
-                let privilege: String?
-                let note: String?
-            }
-            let payload = try JSONDecoder().decode(Payload.self, from: data)
-            let raw = (payload.role ?? payload.privilege ?? "").lowercased()
-            let mapped: UnLPrivilege?
-            switch raw {
-            case "vip": mapped = .vip
-            case "operator", "ops", "admin": mapped = .operatorRole
-            case "licensed", "license": mapped = .licensed
-            case "standard", "user", "": mapped = raw.isEmpty ? nil : .standard
-            default: mapped = UnLPrivilege(rawValue: raw)
-            }
-            if let mapped {
-                setPrivilege(mapped, note: payload.note)
-            }
-        } catch {
-            // Offline / feed not ready — keep local privilege.
+        struct Payload: Decodable {
+            let role: String?
+            let privilege: String?
+            let note: String?
         }
+
+        for base in licenseBases {
+            var request = URLRequest(url: base.appendingPathComponent(log.code))
+            request.timeoutInterval = 12
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("UNlicense/\(log.version)", forHTTPHeaderField: "User-Agent")
+            request.setValue(log.code, forHTTPHeaderField: "X-UnL-Code")
+
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    continue
+                }
+                let payload = try JSONDecoder().decode(Payload.self, from: data)
+                let raw = (payload.role ?? payload.privilege ?? "").lowercased()
+                let mapped: UnLPrivilege?
+                switch raw {
+                case "vip": mapped = .vip
+                case "operator", "ops", "admin": mapped = .operatorRole
+                case "licensed", "license": mapped = .licensed
+                case "standard", "user", "": mapped = raw.isEmpty ? nil : .standard
+                default: mapped = UnLPrivilege(rawValue: raw)
+                }
+                if let mapped {
+                    setPrivilege(mapped, note: payload.note)
+                }
+                return
+            } catch {
+                // Try next host.
+                continue
+            }
+        }
+        // Offline / feed not ready — keep local privilege.
     }
 
     // MARK: - Mint
