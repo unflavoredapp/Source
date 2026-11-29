@@ -15,7 +15,6 @@ struct AppActionSheet: View {
     let bundle: String
     let icon: Data?
     let actions: [Action]
-    var footer: String = "UNlicense"
 
     @EnvironmentObject private var themeManager: ThemeManager
 
@@ -64,9 +63,7 @@ struct AppActionSheet: View {
             }
             .padding(.horizontal, 20)
 
-            Text(footer)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.secondary)
+            UnLCreditFooter(accent: themeManager.accentColor)
                 .padding(.top, 18)
                 .padding(.bottom, 8)
 
