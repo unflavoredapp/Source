@@ -64,12 +64,10 @@ struct SignView: SwiftUI.View {
     @AppStorage("signingDeviceUDID") private var deviceUDID = ""
     @AppStorage("signingUDIDServiceURL") private var udidServiceURL = "https://udid.my/"
 
-    @State private var showCertificateImporter = false
-    @State private var showProfileImporter = false
     @State private var pendingCertificateQueue: [URL] = []
     @State private var showIPAImporter = false
     @State private var showIPAPicker = false
-    @State private var showCertificateSheet = false
+    @State private var pendingCertificateImport: PendingCertificateImport?
     @State private var pendingCertificateData: Data?
     @State private var pendingCertificateName = ""
 
@@ -460,18 +458,8 @@ struct SignView: SwiftUI.View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .sheet(isPresented: $showCertificateImporter) {
-            DocumentPicker(types: [.item], allowsMultipleSelection: true) { urls in
-                showCertificateImporter = false
-                handleIdentityImport(urls)
-            }
-        }
-        .sheet(isPresented: $showProfileImporter) {
-            DocumentPicker(types: [.item], allowsMultipleSelection: true) { urls in
-                showProfileImporter = false
-                handleIdentityImport(urls)
-            }
-        }
+        // Certificate / profile pickers use UIKit over the signing fullScreenCover —
+        // a nested SwiftUI .sheet{DocumentPicker} often presents as a blank dark page.
         .onAppear { consumeSigningHandoff() }
         .onChange(of: handoff.pendingIPA) { _, _ in consumeSigningHandoff() }
         .task(id: selectedIPA?.url.path) {
@@ -557,23 +545,21 @@ struct SignView: SwiftUI.View {
         .fileImporter(isPresented: $showFrameworkImporter, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
             handleFrameworkImport(result)
         }
-        .sheet(isPresented: $showCertificateSheet, onDismiss: {
+        .sheet(item: $pendingCertificateImport, onDismiss: {
             pendingCertificateData = nil
             pendingCertificateName = ""
             advanceCertificateQueue()
-        }) {
-            if let data = pendingCertificateData {
-                CertificateImportSheet(fileName: pendingCertificateName) { password, name in
-                    _ = try store.importCertificate(
-                        data: data,
-                        originalFileName: pendingCertificateName,
-                        password: password,
-                        displayName: name
-                    )
-                    SoundEffects.play(.rise)
-                }
-                .environmentObject(themeManager)
+        }) { pending in
+            CertificateImportSheet(fileName: pending.fileName) { password, name in
+                _ = try store.importCertificate(
+                    data: pending.data,
+                    originalFileName: pending.fileName,
+                    password: password,
+                    displayName: name
+                )
+                SoundEffects.play(.rise)
             }
+            .environmentObject(themeManager)
         }
         .sheet(isPresented: $showIPAPicker) {
             SigningIPAPickerSheet(
@@ -758,7 +744,7 @@ struct SignView: SwiftUI.View {
                         showIdentityImportMenu = false
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 250_000_000)
-                            showCertificateImporter = true
+                            presentCertificateFilePicker()
                         }
                     }
                     CenteredChoiceRow(
@@ -770,7 +756,7 @@ struct SignView: SwiftUI.View {
                         showIdentityImportMenu = false
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 250_000_000)
-                            showProfileImporter = true
+                            presentProfileFilePicker()
                         }
                     }
                 }
@@ -877,8 +863,18 @@ struct SignView: SwiftUI.View {
                 autoSelectProfileForCurrentIPA(preferredCertificate: item)
             },
             onSelectProfile: { id in store.selectProfile(id) },
-            onImportCertificate: { showCertificateImporter = true },
-            onImportProfile: { showProfileImporter = true },
+            onImportCertificate: {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    presentCertificateFilePicker()
+                }
+            },
+            onImportProfile: {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    presentProfileFilePicker()
+                }
+            },
             onDeleteCertificate: { if let certificate { store.deleteCertificate(certificate) } },
             onDeleteProfile: { if let profile { store.deleteProfile(profile) } }
         )
@@ -1752,17 +1748,17 @@ struct SignView: SwiftUI.View {
     private var preflightFix: PreflightFix? {
         if certificate == nil {
             return PreflightFix(title: "sign_preflight_import_cert".localized) {
-                showCertificateImporter = true
+                presentCertificateFilePicker()
             }
         }
         if certificatePassword == nil {
             return PreflightFix(title: "sign_preflight_reimport_cert".localized) {
-                showCertificateImporter = true
+                presentCertificateFilePicker()
             }
         }
         if profile == nil {
             return PreflightFix(title: "sign_preflight_import_profile".localized) {
-                showProfileImporter = true
+                presentProfileFilePicker()
             }
         }
         if selectedIPA == nil {
@@ -2125,19 +2121,21 @@ struct SignView: SwiftUI.View {
     private func handleCertificateImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            guard let url = urls.first else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try Data(contentsOf: url)
-                pendingCertificateData = data
-                pendingCertificateName = url.lastPathComponent
-                showCertificateSheet = true
-            } catch {
-                presentError(error)
-            }
+            handleIdentityImport(urls)
         case .failure(let error):
             presentError(error)
+        }
+    }
+
+    private func presentCertificateFilePicker() {
+        DocumentPickerPresenter.pickFiles(types: [p12Type, .data], multiple: true) { urls in
+            handleIdentityImport(urls)
+        }
+    }
+
+    private func presentProfileFilePicker() {
+        DocumentPickerPresenter.pickFiles(types: [profileType, .data], multiple: true) { urls in
+            handleIdentityImport(urls)
         }
     }
 
@@ -2220,7 +2218,9 @@ struct SignView: SwiftUI.View {
     }
 
     private func advanceCertificateQueue() {
-        guard pendingCertificateData == nil, !pendingCertificateQueue.isEmpty else { return }
+        guard pendingCertificateImport == nil,
+              pendingCertificateData == nil,
+              !pendingCertificateQueue.isEmpty else { return }
         let url = pendingCertificateQueue.removeFirst()
         guard let data = try? Data(contentsOf: url) else {
             advanceCertificateQueue()
@@ -2228,7 +2228,13 @@ struct SignView: SwiftUI.View {
         }
         pendingCertificateName = url.lastPathComponent
         pendingCertificateData = data
-        showCertificateSheet = true
+        pendingCertificateImport = PendingCertificateImport(data: data, fileName: pendingCertificateName)
+    }
+
+    private struct PendingCertificateImport: Identifiable {
+        let id = UUID()
+        let data: Data
+        let fileName: String
     }
 
     /// Sheet chrome (tab Signed uses `SignedHomeView`).
@@ -2274,7 +2280,15 @@ struct SignView: SwiftUI.View {
                         }
                         .buttonStyle(.plain)
                     } else {
-                        Button { clearSelectedIPA() } label: {
+                        Button {
+                            // Sheet mode: X dismisses the whole signing cover (don't leave
+                            // an empty Sign IPA sheet underneath). Tab mode: clear IPA only.
+                            if presentedAsSheet {
+                                onSheetDismiss?()
+                            } else {
+                                clearSelectedIPA()
+                            }
+                        } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.85))
@@ -2282,7 +2296,7 @@ struct SignView: SwiftUI.View {
                                 .background(Color.clear)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("sign_clear".localized)
+                        .accessibilityLabel(presentedAsSheet ? "Close" : "sign_clear".localized)
                     }
                 }
             }

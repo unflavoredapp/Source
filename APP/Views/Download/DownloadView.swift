@@ -1260,8 +1260,9 @@ struct DownloadView: SwiftUI.View {
                                 actionsTarget = nil
                                 guard let path = request.localFilePath else { return }
                                 let url = URL(fileURLWithPath: path)
-                                SigningHandoff.shared.send(url)
-                                activeSheet = .sign(url)
+                                // Only the global Tabbar fullScreenCover — stacking a
+                                // second SignView sheet left an empty "No IPA" sheet under X.
+                                SigningHandoff.shared.send(url, presentSheet: true)
                             }
                         )
                     }
