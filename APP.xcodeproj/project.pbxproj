@@ -514,7 +514,7 @@
 					"DEBUG=1",
 					"IDEVICE=1",
 					"CAPSTONE_HAS_AARCH64=1",
-					"$(inherited)"",
+					"$(inherited)",
 				);
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
@@ -617,7 +617,7 @@
 					"IDEVICE=1",
 					"DEBUG=1",
 					"CAPSTONE_HAS_AARCH64=1",
-					"$(inherited)"",
+					"$(inherited)",
 				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -684,7 +684,7 @@
 					"SERVER=1",
 					"IDEVICE=1",
 					"CAPSTONE_HAS_AARCH64=1",
-					"$(inherited)"",
+					"$(inherited)",
 				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
