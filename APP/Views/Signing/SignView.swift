@@ -1842,7 +1842,7 @@ struct SignView: SwiftUI.View {
         }
     }
 
-    private func applyIPA(_ url: URL) {
+    private func applyIPA(_ url: URL, seededInjections: [SigningInjection] = []) {
         isLoadingIPA = true
         Task {
             do {
@@ -1859,6 +1859,10 @@ struct SignView: SwiftUI.View {
                     displayName = info.displayName
                     version = info.version
                     targets = scanned.isEmpty ? [SigningTarget.mainFallback(info: info)] : scanned
+                    if !seededInjections.isEmpty {
+                        injections = seededInjections
+                        didSeedDefaultInjection = true
+                    }
                     normalizeInjectionTargets()
                     isLoadingIPA = false
                     if let record = pendingRefreshRecord {
@@ -2075,8 +2079,10 @@ struct SignView: SwiftUI.View {
         guard let url = handoff.pendingIPA else { return }
         // Tab SignView ignores IPAs reserved for the sheet; the sheet consumes them.
         if handoff.presentSheet && !presentedAsSheet { return }
+        let seeded = handoff.pendingInjections
         handoff.pendingIPA = nil
-        applyIPA(url)
+        handoff.pendingInjections = []
+        applyIPA(url, seededInjections: seeded)
     }
 
     private var availableTargets: [SigningTarget] {
