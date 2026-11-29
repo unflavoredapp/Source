@@ -277,6 +277,65 @@ struct SignView: SwiftUI.View {
            (profile.entitlementKeys ?? []).contains("com.apple.developer.kernel.increased-memory-limit") == false {
             issues.append(SigningIssue(text: "sign_ent_increased_memory_unauthorized".localized, isError: false))
         }
+        issues.append(contentsOf: extensionCredentialBlockingIssues)
+        return issues
+    }
+
+    /// Fail closed when a per-extension cert/profile choice can't actually be used for signing.
+    private var extensionCredentialBlockingIssues: [SigningIssue] {
+        guard profile != nil else { return [] }
+        let removed = Set(targetsToRemove.map(\.bundlePath))
+        var issues: [SigningIssue] = []
+        for target in targets {
+            guard target.kind != .main else { continue }
+            if removeWatchApp && target.kind == .watchApp { continue }
+            if removed.contains(target.bundlePath) { continue }
+
+            let selected = choice(for: target)
+            let selectedCertificate = certificateForChoice(selected) ?? certificate
+            let hasCustomChoice = selected.certificateID != nil || selected.profileID != nil
+
+            if hasCustomChoice {
+                guard let selectedCertificate else {
+                    issues.append(SigningIssue(
+                        text: "Extension “\(target.displayName)” is missing a signing certificate.",
+                        isError: true
+                    ))
+                    continue
+                }
+                if store.password(for: selectedCertificate) == nil {
+                    issues.append(SigningIssue(
+                        text: "Extension “\(target.displayName)” certificate needs a password.",
+                        isError: true
+                    ))
+                }
+                if let profileID = selected.profileID,
+                   let chosen = store.profiles.first(where: { $0.id == profileID }),
+                   !profileMatchesCertificate(chosen, certificate: selectedCertificate) {
+                    issues.append(SigningIssue(
+                        text: "Extension “\(target.displayName)” profile does not match its certificate.",
+                        isError: true
+                    ))
+                }
+            }
+
+            if useTargetProfiles,
+               let indep = independentProfile(for: target),
+               indep.id != profile?.id,
+               let cert = selectedCertificate {
+                if store.password(for: cert) == nil {
+                    issues.append(SigningIssue(
+                        text: "Extension “\(target.displayName)” certificate needs a password.",
+                        isError: true
+                    ))
+                } else if !profileMatchesCertificate(indep, certificate: cert) {
+                    issues.append(SigningIssue(
+                        text: "Extension “\(target.displayName)” profile does not match its certificate.",
+                        isError: true
+                    ))
+                }
+            }
+        }
         return issues
     }
 
@@ -946,34 +1005,39 @@ struct SignView: SwiftUI.View {
     private var targetSigningCredentials: [SigningTargetCredentials] {
         guard let mainProfile = profile else { return [] }
         let removedPaths = Set(targetsToRemove.map(\.bundlePath))
-        return targets.compactMap { target in
-            guard target.kind != .main else { return nil }
-            if removeWatchApp && target.kind == .watchApp { return nil }
-            if removedPaths.contains(target.bundlePath) { return nil }
+        var credentials: [SigningTargetCredentials] = []
+        for target in targets {
+            guard target.kind != .main else { continue }
+            if removeWatchApp && target.kind == .watchApp { continue }
+            if removedPaths.contains(target.bundlePath) { continue }
             let matched = independentProfile(for: target) ?? mainProfile
             let selectedCertificate = certificateForChoice(choice(for: target)) ?? certificate
+            // Fail closed: skip only when preflight already blocks signing (password/mismatch).
             guard let selectedCertificate,
-                  let password = store.password(for: selectedCertificate) else { return nil }
+                  let password = store.password(for: selectedCertificate) else { continue }
             let entitlements: Data?
             if matched.id == mainProfile.id {
                 entitlements = extensionEntitlements(for: target, profile: mainProfile)
             } else {
-                guard profileMatchesCertificate(matched, certificate: selectedCertificate) else { return nil }
+                guard profileMatchesCertificate(matched, certificate: selectedCertificate) else { continue }
                 entitlements = matched.entitlementsData
             }
-            return SigningTargetCredentials(
-                targetID: target.id,
-                bundlePath: target.bundlePath,
-                originalBundleIdentifier: target.bundleIdentifier,
-                bundleIdentifier: effectiveExtensionID(for: target),
-                certificate: selectedCertificate,
-                certificateURL: store.certificateURL(for: selectedCertificate),
-                password: password,
-                profile: matched,
-                profileURL: store.profileURL(for: matched),
-                entitlementsPlist: entitlements
+            credentials.append(
+                SigningTargetCredentials(
+                    targetID: target.id,
+                    bundlePath: target.bundlePath,
+                    originalBundleIdentifier: target.bundleIdentifier,
+                    bundleIdentifier: effectiveExtensionID(for: target),
+                    certificate: selectedCertificate,
+                    certificateURL: store.certificateURL(for: selectedCertificate),
+                    password: password,
+                    profile: matched,
+                    profileURL: store.profileURL(for: matched),
+                    entitlementsPlist: entitlements
+                )
             )
         }
+        return credentials
     }
 
     private func extensionEntitlements(for target: SigningTarget, profile targetProfile: SigningProfile) -> Data? {
