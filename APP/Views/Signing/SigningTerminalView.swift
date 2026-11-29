@@ -251,7 +251,10 @@ struct SigningTerminalView: SwiftUI.View {
                 UnLCreditFooter(
                     accent: .white.opacity(0.55),
                     titleColor: .white.opacity(0.92),
-                    monospaced: true
+                    monospaced: true,
+                    titleSize: 11,
+                    subtitleSize: 8,
+                    compact: true
                 )
                 .frame(maxWidth: .infinity)
 
@@ -288,7 +291,7 @@ struct SigningTerminalView: SwiftUI.View {
                 }
             }
             .padding(.top, 12)
-            .padding(.bottom, 6)
+            .padding(.bottom, 10)
             .background(Color(white: 0.06))
         }
     }

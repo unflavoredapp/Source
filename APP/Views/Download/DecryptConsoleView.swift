@@ -43,7 +43,12 @@ struct DecryptConsoleView: SwiftUI.View {
     var body: some SwiftUI.View {
         Group {
             if fillsScreen {
-                terminalChrome.ignoresSafeArea()
+                // Black edge-to-edge; keep header / bottom bar inside the safe area
+                // so they aren't clipped by the status bar or home indicator.
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    terminalChrome
+                }
             } else {
                 terminalChrome
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -57,15 +62,14 @@ struct DecryptConsoleView: SwiftUI.View {
     }
 
     private var terminalChrome: some SwiftUI.View {
-        ZStack {
-            Color.black
-            VStack(spacing: 0) {
-                header
-                Divider().overlay(Color.white.opacity(0.08))
-                logScroll
-                if done || outcome == .running { bottomBar }
-            }
+        VStack(spacing: 0) {
+            header
+            Divider().overlay(Color.white.opacity(0.08))
+            logScroll
+            if done || outcome == .running { bottomBar }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
         .task(id: decryptedURL?.path) { await refreshIcon() }
         .onAppear { Task { await refreshIcon() } }
     }
@@ -286,7 +290,10 @@ struct DecryptConsoleView: SwiftUI.View {
                 UnLCreditFooter(
                     accent: .white.opacity(0.55),
                     titleColor: .white.opacity(0.92),
-                    monospaced: true
+                    monospaced: true,
+                    titleSize: 11,
+                    subtitleSize: 8,
+                    compact: true
                 )
                 .frame(maxWidth: .infinity)
 
@@ -326,7 +333,7 @@ struct DecryptConsoleView: SwiftUI.View {
                 }
             }
             .padding(.top, 12)
-            .padding(.bottom, 6)
+            .padding(.bottom, fillsScreen ? 10 : 6)
             .background(Color(white: 0.06))
         }
     }
