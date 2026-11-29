@@ -615,12 +615,23 @@ bool UN::SlotBuildCMSSignature(UNAsset* pSignAsset,
 	string strCDHashesPlist;
 	string strCodeDirectorySlotSHA1;
 	string strAltnateCodeDirectorySlot256;
-	ZSHA::SHA1(strCodeDirectorySlot, strCodeDirectorySlotSHA1);
-	ZSHA::SHA256(strAltnateCodeDirectorySlot, strAltnateCodeDirectorySlot256);
 
-	size_t cdHashSize = strCodeDirectorySlotSHA1.size();
-	jvHashes["cdhashes"][0].assign_data(strCodeDirectorySlotSHA1.data(), cdHashSize);
-	jvHashes["cdhashes"][1].assign_data(strAltnateCodeDirectorySlot256.data(), cdHashSize);
+	// Primary CD hash always goes in cdhashes[0]. Prefer SHA-1 of a SHA-1 CD;
+	// when only a SHA-256 CD exists, store the truncated SHA-256 digest instead.
+	if (!strAltnateCodeDirectorySlot.empty()) {
+		ZSHA::SHA1(strCodeDirectorySlot, strCodeDirectorySlotSHA1);
+		ZSHA::SHA256(strAltnateCodeDirectorySlot, strAltnateCodeDirectorySlot256);
+		size_t cdHashSize = strCodeDirectorySlotSHA1.size();
+		jvHashes["cdhashes"][0].assign_data(strCodeDirectorySlotSHA1.data(), cdHashSize);
+		jvHashes["cdhashes"][1].assign_data(strAltnateCodeDirectorySlot256.data(), cdHashSize);
+	} else {
+		// SHA256-only: do NOT invent a second cdhash from an empty alternate slot
+		// (that previously hashed "" and broke installd integrity checks).
+		ZSHA::SHA256(strCodeDirectorySlot, strAltnateCodeDirectorySlot256);
+		string strTrunc = strAltnateCodeDirectorySlot256.substr(0, 20);
+		jvHashes["cdhashes"][0].assign_data(strTrunc.data(), strTrunc.size());
+		strCodeDirectorySlotSHA1 = strTrunc;
+	}
 	jvHashes.style_write_plist(strCDHashesPlist);
 
 	string strCMSData;

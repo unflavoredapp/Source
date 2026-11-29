@@ -42,10 +42,15 @@ public:
 	bool			m_bWeakInject;
 	UNAsset*		m_pSignAsset;
 	vector<string>	m_arrInjectDylibs;
+	/// Entitlements before per-bundle wildcard resolution (Fix #7 / #13).
+	string			m_strEntitleTemplate;
 
 public:
 	static std::set<std::string> s_skipSignPaths;
 	static bool IsSignPathSkipped(const std::string& path);
 	string			m_strAppFolder;
 	string signFailedFiles;
+
+private:
+	void ApplyEntitlementsForBundle(const string& strBundleId);
 };

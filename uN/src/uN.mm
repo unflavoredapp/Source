@@ -191,7 +191,10 @@ int un_sign(
 	bool bForce = true;
 	bool bWeakInject = false;
 	bool bAdhoc = adhoc;
-	bool bSHA256Only = true;
+	// Dual SHA-1 + SHA-256 code directories. SHA256-only leaves the alternate CD
+	// empty while CMS still embeds a second cdhash (hash of ""), which makes
+	// iOS reject the IPA at install with "integrity could not be verified".
+	bool bSHA256Only = false;
 	
 	string strCertFile;
 	string strPKeyFile;
