@@ -284,10 +284,10 @@ struct DecryptConsoleView: SwiftUI.View {
                 .accessibilityLabel("Export decrypted IPA")
 
                 VStack(spacing: 2) {
-                    Text("UNlicense")
+                    Text("Made by uNlicense")
                         .font(.system(size: 14, weight: .bold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.92))
-                    Text("Powered by DELvEK.NET")
+                    Text("Powered by people’s UnL license")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.55))
                 }

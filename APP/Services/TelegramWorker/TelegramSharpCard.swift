@@ -4,7 +4,7 @@ import UIKit
 enum TelegramSharpCard {
     static let brandHandle = "unlicense.cc"
     static let madeBy = "Made by UNlicense.cc"
-    static let delvekName = "DELvEK"
+    static let delvekName = "DELvEK.net"
     static let patchURL = URL(string: "https://delvek.net")!
     static let vipURL = URL(string: "https://delvek.net")!
 

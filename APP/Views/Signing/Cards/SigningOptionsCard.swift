@@ -83,7 +83,9 @@ struct SigningOptionsCard: SwiftUI.View {
                 extensionIDOverride
             }
 
-            if !validationIssues.isEmpty {
+            // Soft provisioning / profile warnings stay hidden on the sheet;
+            // only blocking errors remain visible.
+            if validationIssues.contains(where: \.isError) {
                 validationBlock
             }
         }
@@ -237,16 +239,17 @@ struct SigningOptionsCard: SwiftUI.View {
     }
 
     private var validationBlock: some SwiftUI.View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(validationIssues) { issue in
+        let blocking = validationIssues.filter(\.isError)
+        return VStack(alignment: .leading, spacing: 5) {
+            ForEach(blocking) { issue in
                 HStack(alignment: .top, spacing: 5) {
-                    Image(systemName: issue.isError ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                    Image(systemName: "xmark.octagon.fill")
                         .font(.system(size: 9))
-                        .foregroundStyle(issue.isError ? .red : .orange)
+                        .foregroundStyle(.red)
                         .padding(.top, 1)
                     Text(issue.text)
                         .font(.system(size: 10))
-                        .foregroundStyle(issue.isError ? .red : .orange)
+                        .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }

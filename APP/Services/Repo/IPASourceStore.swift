@@ -22,7 +22,7 @@ struct IPASource: Identifiable, Codable, Hashable {
     static let defaults: [IPASource] = [
         IPASource(
             id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000001")!,
-            name: "DELvEK",
+            name: "DELvEK.net",
             subtitle: "Trusted IPA Daily Uploads!",
             iconAsset: "DelvekIcon",
             monogram: nil,
@@ -55,9 +55,15 @@ final class IPASourceStore: ObservableObject {
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode([IPASource].self, from: data),
+           var decoded = try? JSONDecoder().decode([IPASource].self, from: data),
            !decoded.isEmpty {
+            var changed = false
+            for i in decoded.indices where decoded[i].name == "DELvEK" || decoded[i].name == "Delvek" {
+                decoded[i].name = "DELvEK.net"
+                changed = true
+            }
             sources = decoded
+            if changed { persist() }
         } else {
             sources = IPASource.defaults
             persist()

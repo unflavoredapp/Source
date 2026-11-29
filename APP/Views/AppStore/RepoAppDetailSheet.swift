@@ -481,11 +481,11 @@ struct RepoAppDetailSheet: View {
             .disabled(downloading || patchRunning || (app.downloadURL == nil && !IPAInbox.has(app)))
 
             VStack(spacing: 2) {
-                Text(source.author ?? "UNlicense")
+                Text("Made by uNlicense")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.orange)
                     .lineLimit(1)
-                Text("Powered by \((source.url.host ?? source.name).uppercased())")
+                Text("Powered by people’s UnL license")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(accent)
                     .lineLimit(1)
