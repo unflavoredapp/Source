@@ -320,10 +320,26 @@ struct SearchView: SwiftUI.View {
                                 searchChromeTrailing
                             },
                             accountAccessory: {
-                                SettingsAccountChip {
-                                    showUnLLog = true
+                                decryptChromeAccountStrip
+                            },
+                            titleLeading: {
+                                Image("AppLogo")
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 26, height: 26)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            },
+                            underTitle: {
+                                Button {
+                                    showDirectSheet = true
+                                } label: {
+                                    Text("delisted_apps_short".localized)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(themeManager.accentColor)
+                                        .lineLimit(1)
                                 }
-                                .environmentObject(themeManager)
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("legacy_apps_delisted".localized)
                             }
                         )
                         .environmentObject(themeManager)
@@ -336,10 +352,6 @@ struct SearchView: SwiftUI.View {
                             .padding(.horizontal, 16)
                             .padding(.bottom, 8)
                             .transition(.move(edge: .top).combined(with: .opacity))
-                    } else {
-                        modernSearchBarFiltersOnly
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 4)
                     }
 
                     ScrollView(.vertical, showsIndicators: false) {
@@ -467,7 +479,40 @@ struct SearchView: SwiftUI.View {
     }
 
     private var searchChromeTrailing: some SwiftUI.View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
+            Menu {
+                ForEach(DeviceFamily.allCases, id: \.self) { type in
+                    Button {
+                        searchType = type
+                    } label: {
+                        HStack {
+                            Image(systemName: "iphone")
+                            Text(type.displayName)
+                            if searchType == type {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "iphone")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+                    .frame(width: 28, height: 28)
+            }
+            .accessibilityLabel(searchType.displayName)
+
+            Button {
+                showPurchasedSheet = true
+            } label: {
+                Image(systemName: "bag.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("tab_purchased".localized)
+
             Button {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                     storeTopSearchExpanded.toggle()
@@ -661,9 +706,6 @@ struct SearchView: SwiftUI.View {
     var searchResultsSection: some SwiftUI.View {
         VStack(spacing: 16) {
             if !searchResult.isEmpty {
-
-                currentAccountIndicator
-
                 HStack {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(String(format: "x_results_found".localized, String(searchResult.count)))
@@ -1065,20 +1107,7 @@ struct SearchView: SwiftUI.View {
     }
 
     var emptyStateView: some SwiftUI.View {
-        VStack(spacing: 24) {
-            decryptPromoCard
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-
-            Image("AppLogo")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 120, height: 120)
-                .cornerRadius(24)
-            Text("app_downgrade".localized)
-                .font(.title)
-                .foregroundColor(.primary)
-
+        VStack(spacing: 20) {
             if !searchHistory.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
@@ -1154,6 +1183,9 @@ struct SearchView: SwiftUI.View {
                     }
                     .padding(.horizontal, 24)
                 }
+                .padding(.top, 12)
+            } else {
+                Color.clear.frame(height: 8)
             }
 
             if showSearchSuggestions && !searchSuggestions.isEmpty {
@@ -2022,53 +2054,49 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    private var currentAccountIndicator: some SwiftUI.View {
-        HStack(spacing: 12) {
-
-            VStack(alignment: .leading, spacing: 2) {
-                if let account = appStore.selectedAccount {
-                    Text("current_account".localized)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-
-                    HStack(spacing: 8) {
-                        Text(account.email)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.primary)
-
-                        Text(flag(country: account.countryCode))
-                            .font(.caption)
-
-                        Text(RegionNames.localizedName(for: account.countryCode))
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
+    /// Compact Apple ID + UnL chip for the chrome strip under the title row.
+    private var decryptChromeAccountStrip: some SwiftUI.View {
+        HStack(spacing: 10) {
+            Button {
+                showAccountSheet = true
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    if let account = appStore.selectedAccount {
+                        Text("current_account".localized)
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 5) {
+                            Text(account.email)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                            Text(flag(country: account.countryCode))
+                                .font(.system(size: 10))
+                            Text(RegionNames.localizedName(for: account.countryCode))
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Text("current_account".localized)
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("SIGN IN")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor)
                     }
-                } else {
-                    Image(systemName: "person.circle")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
-            Spacer()
-
-            if appStore.hasMultipleAccounts {
-                Button("switch_account".localized) {
-                    showAccountSheet = true
-                }
-                .font(.caption)
-                .foregroundColor(themeManager.accentColor)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(themeManager.accentColor.opacity(0.1))
-                )
+            SettingsAccountChip {
+                showUnLLog = true
             }
+            .environmentObject(themeManager)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 16)
     }
 
     private var versionPickerAccountIndicator: some SwiftUI.View {
