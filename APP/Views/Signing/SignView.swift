@@ -1944,7 +1944,8 @@ struct SignView: SwiftUI.View {
     }
 
     private func consumeSigningHandoff() {
-        guard let url = handoff.pendingIPA else { return }
+        // AirShare sheet owns the IPA when presentSheet is true.
+        guard let url = handoff.pendingIPA, !handoff.presentSheet else { return }
         handoff.pendingIPA = nil
         applyIPA(url)
     }

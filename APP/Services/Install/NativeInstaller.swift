@@ -29,12 +29,82 @@ final class NativeInstaller: ObservableObject {
         return "install_native_missing_idevice".localized
     }
 
+    /// Original (compressed) IPA each signed IPA was made from, so the upload can reuse its compressed bytes.
+    /// Set by whoever signs, keyed by the signed IPA's path. In memory only.
+    private nonisolated(unsafe) static var originals: [String: URL] = [:]
+    private static let originalsLock = NSLock()
+
+    nonisolated static func original(forSigned url: URL) -> URL? {
+        originalsLock.lock()
+        defer { originalsLock.unlock() }
+        return originals[url.path]
+    }
+
+    nonisolated static func registerOriginal(_ original: URL, forSigned signed: URL) {
+        originalsLock.lock()
+        originals[signed.path] = original
+        originalsLock.unlock()
+    }
+
+    /// A re-signed copy keeps the same unsigned original for the fast repack.
+    nonisolated static func carryOriginal(from old: URL, to new: URL) {
+        originalsLock.lock()
+        defer { originalsLock.unlock() }
+        if let o = originals[old.path] { originals[new.path] = o }
+    }
+
     enum Stage: Equatable, Hashable {
         case idle, packing, connecting, uploading, installing, done, failed(String)
+
+        var label: String {
+            switch self {
+            case .idle: return ""
+            case .packing: return "Compressing for a faster upload…"
+            case .connecting: return "Connecting to this device…"
+            case .uploading: return "Sending IPA…"
+            case .installing: return "Installing…"
+            case .done: return "Installed"
+            case .failed(let m): return m
+            }
+        }
     }
 
     @Published private(set) var stage: Stage = .idle
     @Published private(set) var progress: Double = 0
+    /// Per-stage seconds of the last finished install, e.g. [("Connect", 1.2), ("Upload", 4.0), ("Install", 6.1)].
+    @Published private(set) var timings: [(label: String, seconds: Double)] = []
+    private var marks: [(stage: Stage, at: Date)] = []
+
+    /// "Connect 1.2s · Upload 4.0s · Install 6.1s · Total 11.3s"
+    var timingSummary: String {
+        guard !timings.isEmpty else { return "" }
+        let total = timings.reduce(0) { $0 + $1.seconds }
+        return (timings.map { String(format: "%@ %.1fs", $0.label, $0.seconds) } + [String(format: "Total %.1fs", total)])
+            .joined(separator: " · ")
+    }
+
+    private func enter(_ new: Stage) {
+        guard stage != new else { return }
+        stage = new
+        if !marks.contains(where: { $0.stage == new }) { marks.append((new, Date())) }
+    }
+
+    private func finishTimings() {
+        let end = Date()
+        let labels: [Stage: String] = [
+            .packing: "Pack",
+            .connecting: "Connect",
+            .uploading: "Upload",
+            .installing: "Install"
+        ]
+        let ordered = marks.compactMap { m in labels[m.stage].map { (label: $0, at: m.at) } }
+        var out: [(label: String, seconds: Double)] = []
+        for (idx, e) in ordered.enumerated() {
+            let next = idx + 1 < ordered.count ? ordered[idx + 1].at : end
+            out.append((e.label, max(0, next.timeIntervalSince(e.at))))
+        }
+        timings = out
+    }
 
     var isActive: Bool {
         switch stage {
@@ -102,7 +172,9 @@ final class NativeInstaller: ObservableObject {
         let viewModel = InstallerStatusViewModel(isIdevice: true)
         let id = UUID()
         workflowID = id
-        stage = .packing
+        timings = []
+        marks = []
+        enter(.packing)
         progress = 0
         onPhase?(.preparing)
 
@@ -112,10 +184,10 @@ final class NativeInstaller: ObservableObject {
                 self.progress = viewModel.overallProgress
                 switch viewModel.status {
                 case .sendingManifest, .sendingPayload:
-                    self.stage = .uploading
+                    self.enter(.uploading)
                     onPhase?(.transferring(viewModel.overallProgress))
                 case .installing:
-                    self.stage = .installing
+                    self.enter(.installing)
                     onPhase?(.awaitingSystem)
                 default:
                     break
@@ -136,13 +208,15 @@ final class NativeInstaller: ObservableObject {
         defer { if let packedDir { try? FileManager.default.removeItem(at: packedDir) } }
 
         do {
+            // Prefer ZipDelta when the unsigned original is registered; otherwise
+            // fall back to a full recompress, then the signed IPA as-is.
             var sendURL = ipaURL
-            if let packed = try await Self.packedCopy(of: ipaURL) {
+            if let packed = try await Self.packedCopy(of: ipaURL, original: Self.original(forSigned: ipaURL)) {
                 sendURL = packed
                 packedDir = packed.deletingLastPathComponent()
             }
             try Task.checkCancellation()
-            stage = .connecting
+            enter(.connecting)
             onPhase?(.connecting)
             try await manager.install(
                 at: sendURL,
@@ -153,6 +227,7 @@ final class NativeInstaller: ObservableObject {
                 isCurrent: { true }
             )
             progress = 1
+            finishTimings()
             stage = .done
             onPhase?(.delivered)
         } catch is CancellationError {
@@ -168,12 +243,36 @@ final class NativeInstaller: ObservableObject {
         #endif
     }
 
-    /// Compress the signer’s often-uncompressed IPA when it meaningfully shrinks.
-    private static func packedCopy(of ipa: URL) async throws -> URL? {
+    /// Smaller copy of a signed IPA in a temp folder, or nil if it's small / not worth it.
+    /// Fast path: copy the original's compressed bytes for unchanged files (ZipDelta).
+    /// Fallback: unpack and deflate everything.
+    nonisolated static func packedCopy(of ipa: URL, original: URL?) async throws -> URL? {
         try await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             let size = (try? fm.attributesOfItem(atPath: ipa.path)[.size] as? Int64) ?? 0
             guard size > 8_000_000 else { return nil }
+            // Already compressed (the signer's fast packer): nothing to gain.
+            if let list = try? ZipDelta.entries(of: ipa) {
+                let u = list.reduce(UInt64(0)) { $0 + UInt64($1.uncomp) }
+                let c = list.reduce(UInt64(0)) { $0 + UInt64($1.comp) }
+                if u > 0, c * 10 < u * 9 { return nil }
+            }
+            if let original, fm.fileExists(atPath: original.path) {
+                let root = fm.temporaryDirectory.appendingPathComponent(
+                    "native-pack-\(UUID().uuidString)",
+                    isDirectory: true
+                )
+                try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+                let out = root.appendingPathComponent("app.ipa")
+                do {
+                    try ZipDelta.repack(signed: ipa, original: original, to: out)
+                    let newSize = (try? fm.attributesOfItem(atPath: out.path)[.size] as? Int64) ?? size
+                    if newSize < size * 9 / 10 { return out }
+                } catch {
+                    // Fall through to the full recompress.
+                }
+                try? fm.removeItem(at: root)
+            }
             let root = fm.temporaryDirectory.appendingPathComponent(
                 "native-pack-\(UUID().uuidString)",
                 isDirectory: true

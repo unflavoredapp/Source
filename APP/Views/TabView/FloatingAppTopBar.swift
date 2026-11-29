@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// AirShare glass surface — material + soft fill + gradient stroke + shadow.
-struct GlassSurface: ViewModifier {
+/// AirShare floating chrome glass — material + soft fill + gradient stroke + shadow.
+/// Named apart from `GlassSurface` (Views/Common) to avoid a type clash.
+struct FloatingGlassChrome: ViewModifier {
     var cornerRadius: CGFloat = 26
 
     func body(content: Content) -> some View {
@@ -28,13 +29,13 @@ struct GlassSurface: ViewModifier {
 }
 
 extension View {
-    func liquidGlass(cornerRadius: CGFloat = 26) -> some View {
-        modifier(GlassSurface(cornerRadius: cornerRadius))
+    func floatingGlassChrome(cornerRadius: CGFloat = 26) -> some View {
+        modifier(FloatingGlassChrome(cornerRadius: cornerRadius))
     }
 
     /// Floating glass bar inset from the screen edges (AirShare `floatingGlassBar`).
     func floatingGlassBar(edge: Edge = .bottom, cornerRadius: CGFloat = 26) -> some View {
-        self.liquidGlass(cornerRadius: cornerRadius)
+        self.floatingGlassChrome(cornerRadius: cornerRadius)
             .padding(.horizontal, 12)
             .padding(edge == .top ? .bottom : .top, 6)
             .padding(edge == .top ? .top : .bottom, 2)

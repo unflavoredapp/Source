@@ -301,6 +301,8 @@ enum SigningEngine {
         }
         try? fileManager.removeItem(at: outputURL)
         try fileManager.moveItem(at: outputTemp, to: outputURL)
+        // Keep the unsigned IPA handy so native install can ZipDelta-repack without recompressing everything.
+        NativeInstaller.registerOriginal(task.ipa.url, forSigned: outputURL)
         let size = (try? fileManager.attributesOfItem(atPath: outputURL.path)[.size] as? Int64) ?? 0
 
         onUpdate(SigningUpdate(phase: .completed, progress: 1.0, text: "output  \(outputURL.lastPathComponent)  \(formatBytes(size))", level: .success))
