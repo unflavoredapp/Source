@@ -1,330 +1,322 @@
+// Brand: uN · UNlicense
 #include "json.h"
-#include "base64.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
-#include <math.h>
 #include <assert.h>
 #include <stdarg.h>
-#include <limits>
-using namespace std;
+#include <inttypes.h>
+#include <math.h>
+#include <sys/stat.h>
+#include "base64.h"
 
-#ifdef _WIN32
-
-#define _fopen64(fp, path, mode)	{ fopen_s(&fp, path, mode); }
-#define PRId64						"lld"
-
-#else
-
-#ifdef __APPLE__
-#define PRId64						"lld"
-#else
-#define PRId64						"ld"
+#ifndef WIN32
+#define _atoi64(val) strtoll(val, NULL, 10)
 #endif
 
-#define _fseeki64					fseeko
-#define _ftelli64					ftello
-#define _atoi64(val)				strtoll(val, NULL, 10)
-#define sscanf_s 					sscanf
-#define _fopen64(fp, path, mode)	{fp = fopen(path, mode); }
+const JValue JValue::null;
+const string JValue::nullData;
 
-#endif
-
-
-const jvalue jvalue::null;
-const string jvalue::null_data;
-
-jvalue::jvalue(jtype type)
+JValue::JValue(TYPE type) : m_eType(type)
 {
-	m_type = type;
-	m_value.v_double = 0;
+	m_Value.vFloat = 0;
 }
 
-jvalue::jvalue(int val)
+JValue::JValue(int val) : m_eType(E_INT)
 {
-	m_type = E_INT;
-	m_value.v_int64 = val;
+	m_Value.vInt64 = val;
 }
 
-jvalue::jvalue(int64_t val)
+JValue::JValue(int64_t val) : m_eType(E_INT)
 {
-	m_type = E_INT;
-	m_value.v_int64 = val;
+	m_Value.vInt64 = val;
 }
 
-jvalue::jvalue(bool val)
+JValue::JValue(bool val) : m_eType(E_BOOL)
 {
-	m_type = E_BOOL;
-	m_value.v_bool = val;
+	m_Value.vBool = val;
 }
 
-jvalue::jvalue(double val)
+JValue::JValue(double val) : m_eType(E_FLOAT)
 {
-	m_type = E_FLOAT;
-	m_value.v_double = val;
+	m_Value.vFloat = val;
 }
 
-jvalue::jvalue(const char* val)
+JValue::JValue(const char *val) : m_eType(E_STRING)
 {
-	m_type = E_STRING;
-	m_value.p_string = _new_string(val);
+	m_Value.vString = NewString(val);
 }
 
-jvalue::jvalue(const string& val)
+JValue::JValue(const string &val) : m_eType(E_STRING)
 {
-	m_type = E_STRING;
-	m_value.p_string = _new_string(val.c_str());
+	m_Value.vString = NewString(val.c_str());
 }
 
-jvalue::jvalue(const jvalue& other)
+JValue::JValue(const JValue &other)
 {
-	_copy_value(other);
+	CopyValue(other);
 }
 
-jvalue::jvalue(const char* val, size_t len)
+JValue::JValue(const char *val, size_t len) : m_eType(E_DATA)
 {
-	m_type = E_DATA;
-	m_value.p_data = new string();
-	m_value.p_data->append(val, len);
+	m_Value.vData = new string();
+	m_Value.vData->append(val, len);
 }
 
-jvalue::~jvalue()
+JValue::~JValue()
 {
-	_free();
+	Free();
 }
 
-void jvalue::clear()
+void JValue::clear()
 {
-	_free();
+	Free();
 }
 
-bool jvalue::is_int() const
+bool JValue::isInt() const
 {
-	return (E_INT == m_type);
+	return (E_INT == m_eType);
 }
 
-bool jvalue::is_null() const
+bool JValue::isNull() const
 {
-	return (E_NULL == m_type);
+	return (E_NULL == m_eType);
 }
 
-bool jvalue::is_bool() const
+bool JValue::isBool() const
 {
-	return (E_BOOL == m_type);
+	return (E_BOOL == m_eType);
 }
 
-bool jvalue::is_double() const
+bool JValue::isFloat() const
 {
-	return (E_FLOAT == m_type);
+	return (E_FLOAT == m_eType);
 }
 
-bool jvalue::is_string() const
+bool JValue::isString() const
 {
-	return (E_STRING == m_type);
+	return (E_STRING == m_eType);
 }
 
-bool jvalue::is_array() const
+bool JValue::isArray() const
 {
-	return (E_ARRAY == m_type);
+	return (E_ARRAY == m_eType);
 }
 
-bool jvalue::is_object() const
+bool JValue::isObject() const
 {
-	return (E_OBJECT == m_type);
+	return (E_OBJECT == m_eType);
 }
 
-bool jvalue::is_empty() const
+bool JValue::isEmpty() const
 {
-	switch (m_type) {
+	switch (m_eType)
+	{
 	case E_NULL:
 		return true;
 		break;
 	case E_INT:
-		return (0 == m_value.v_int64);
+		return (0 == m_Value.vInt64);
 		break;
 	case E_BOOL:
-		return (false == m_value.v_bool);
+		return (false == m_Value.vBool);
 		break;
 	case E_FLOAT:
-		return (0 == m_value.v_double);
+		return (0 == m_Value.vFloat);
 		break;
 	case E_ARRAY:
 	case E_OBJECT:
 		return (0 == size());
 		break;
 	case E_STRING:
-		return (0 == strlen(as_cstr()));
+		return (0 == strlen(asCString()));
 	case E_DATE:
-		return (0 == m_value.v_date);
+		return (0 == m_Value.vDate);
 		break;
 	case E_DATA:
-		return (NULL == m_value.p_data) ? true : m_value.p_data->empty();
+		return (NULL == m_Value.vData) ? true : m_Value.vData->empty();
 		break;
 	}
 	return true;
 }
 
-jvalue::operator const char* () const
+JValue::operator const char *() const
 {
-	return as_cstr();
+	return asCString();
 }
 
-jvalue::operator int() const
+JValue::operator int() const
 {
-	return as_int();
+	return asInt();
 }
 
-jvalue::operator int64_t() const
+JValue::operator int64_t() const
 {
-	return as_int64();
+	return asInt64();
 }
 
-jvalue::operator double() const
+JValue::operator double() const
 {
-	return as_double();
+	return asFloat();
 }
 
-jvalue::operator string() const
+JValue::operator string() const
 {
-	return as_cstr();
+	return asCString();
 }
 
-jvalue::operator bool() const
+JValue::operator bool() const
 {
-	return as_bool();
+	return asBool();
 }
 
-char* jvalue::_new_string(const char* cstr)
+char *JValue::NewString(const char *cstr)
 {
-	char* str = NULL;
-	if (NULL != cstr) {
+	char *str = NULL;
+	if (NULL != cstr)
+	{
 		size_t len = (strlen(cstr) + 1) * sizeof(char);
-		str = (char*)::malloc(len);
-		if (NULL != str) {
-			::memcpy(str, cstr, len);
-		}
+		str = (char *)malloc(len);
+		memcpy(str, cstr, len);
 	}
 	return str;
 }
 
-void jvalue::_copy_value(const jvalue& src)
+void JValue::CopyValue(const JValue &src)
 {
-	m_type = src.m_type;
-	switch (m_type) {
+	m_eType = src.m_eType;
+	switch (m_eType)
+	{
 	case E_ARRAY:
-		m_value.p_array = (NULL == src.m_value.p_array) ? NULL : new array(*(src.m_value.p_array));
+		m_Value.vArray = (NULL == src.m_Value.vArray) ? NULL : new vector<JValue>(*(src.m_Value.vArray));
 		break;
 	case E_OBJECT:
-	{
-		m_value.p_object = (NULL == src.m_value.p_object) ? NULL : new object();
-		if (NULL != m_value.p_object) {
-			*m_value.p_object = *src.m_value.p_object;
-		}
-	}
-	break;
+		m_Value.vObject = (NULL == src.m_Value.vObject) ? NULL : new map<string, JValue>(*(src.m_Value.vObject));
+		break;
 	case E_STRING:
-		m_value.p_string = (NULL == src.m_value.p_string) ? NULL : _new_string(src.m_value.p_string);
+		m_Value.vString = (NULL == src.m_Value.vString) ? NULL : NewString(src.m_Value.vString);
 		break;
 	case E_DATA:
 	{
-		if (NULL != src.m_value.p_data) {
-			m_value.p_data = new string();
-			*m_value.p_data = *src.m_value.p_data;
-		} else {
-			m_value.p_data = NULL;
+		if (NULL != src.m_Value.vData)
+		{
+			m_Value.vData = new string();
+			*m_Value.vData = *src.m_Value.vData;
+		}
+		else
+		{
+			m_Value.vData = NULL;
 		}
 	}
 	break;
 	default:
-		m_value = src.m_value;
+		m_Value = src.m_Value;
 		break;
 	}
 }
 
-void jvalue::_free()
+void JValue::Free()
 {
-	switch (m_type) {
+	switch (m_eType)
+	{
 	case E_INT:
 	{
-		m_value.v_int64 = 0;
+		m_Value.vInt64 = 0;
 	}
 	break;
 	case E_BOOL:
 	{
-		m_value.v_bool = false;
+		m_Value.vBool = false;
 	}
 	break;
 	case E_FLOAT:
 	{
-		m_value.v_double = 0.0;
+		m_Value.vFloat = 0.0;
 	}
 	break;
 	case E_STRING:
 	{
-		if (NULL != m_value.p_string) {
-			::free(m_value.p_string);
-			m_value.p_string = NULL;
+		if (NULL != m_Value.vString)
+		{
+			free(m_Value.vString);
+			m_Value.vString = NULL;
 		}
 	}
 	break;
 	case E_ARRAY:
 	{
-		if (NULL != m_value.p_array) {
-			delete m_value.p_array;
-			m_value.p_array = NULL;
+		if (NULL != m_Value.vArray)
+		{
+			delete m_Value.vArray;
+			m_Value.vArray = NULL;
 		}
 	}
 	break;
 	case E_OBJECT:
 	{
-		if (NULL != m_value.p_object) {
-			delete m_value.p_object;
-			m_value.p_object = NULL;
+		if (NULL != m_Value.vObject)
+		{
+			delete m_Value.vObject;
+			m_Value.vObject = NULL;
 		}
-
 	}
 	break;
 	case E_DATE:
 	{
-		m_value.v_date = 0;
+		m_Value.vDate = 0;
 	}
 	break;
 	case E_DATA:
 	{
-		if (NULL != m_value.p_data) {
-			delete m_value.p_data;
-			m_value.p_data = NULL;
+		if (NULL != m_Value.vData)
+		{
+			delete m_Value.vData;
+			m_Value.vData = NULL;
 		}
 	}
 	break;
 	default:
 		break;
 	}
-	m_type = E_NULL;
+	m_eType = E_NULL;
 }
 
-jvalue::jtype jvalue::type() const
+JValue &JValue::operator=(const JValue &other)
 {
-	return m_type;
+	if (this != &other)
+	{
+		Free();
+		CopyValue(other);
+	}
+	return (*this);
 }
 
-int jvalue::as_int() const
+JValue::TYPE JValue::type() const
 {
-	return (int)as_int64();
+	return m_eType;
 }
 
-int64_t	jvalue::as_int64() const
+int JValue::asInt() const
 {
-	switch (m_type) {
+	return (int)asInt64();
+}
+
+int64_t JValue::asInt64() const
+{
+	switch (m_eType)
+	{
 	case E_INT:
-		return m_value.v_int64;
+		return m_Value.vInt64;
 		break;
 	case E_BOOL:
-		return m_value.v_bool ? 1 : 0;
+		return m_Value.vBool ? 1 : 0;
 		break;
 	case E_FLOAT:
-		return int(m_value.v_double);
+		return int(m_Value.vFloat);
 		break;
 	case E_STRING:
-		return _atoi64(as_cstr());
+		return _atoi64(asCString());
 		break;
 	default:
 		break;
@@ -332,20 +324,21 @@ int64_t	jvalue::as_int64() const
 	return 0;
 }
 
-double jvalue::as_double() const
+double JValue::asFloat() const
 {
-	switch (m_type) {
+	switch (m_eType)
+	{
 	case E_INT:
-		return double(m_value.v_int64);
+		return double(m_Value.vInt64);
 		break;
 	case E_BOOL:
-		return m_value.v_bool ? 1.0 : 0.0;
+		return m_Value.vBool ? 1.0 : 0.0;
 		break;
 	case E_FLOAT:
-		return m_value.v_double;
+		return m_Value.vFloat;
 		break;
 	case E_STRING:
-		return atof(as_cstr());
+		return atof(asCString());
 		break;
 	default:
 		break;
@@ -353,32 +346,33 @@ double jvalue::as_double() const
 	return 0.0;
 }
 
-bool jvalue::as_bool() const
+bool JValue::asBool() const
 {
-	switch (m_type) {
+	switch (m_eType)
+	{
 	case E_BOOL:
-		return m_value.v_bool;
+		return m_Value.vBool;
 		break;
 	case E_INT:
-		return (0 != m_value.v_int64);
+		return (0 != m_Value.vInt64);
 		break;
 	case E_FLOAT:
-		return (0.0 != m_value.v_double);
+		return (0.0 != m_Value.vFloat);
 		break;
 	case E_ARRAY:
-		return (NULL == m_value.p_array) ? false : (m_value.p_array->size() > 0);
+		return (NULL == m_Value.vArray) ? false : (m_Value.vArray->size() > 0);
 		break;
 	case E_OBJECT:
-		return (NULL == m_value.p_object) ? false : (m_value.p_object->size() > 0);
+		return (NULL == m_Value.vObject) ? false : (m_Value.vObject->size() > 0);
 		break;
 	case E_STRING:
-		return (NULL == m_value.p_string) ? false : (strlen(m_value.p_string) > 0);
+		return (NULL == m_Value.vString) ? false : (strlen(m_Value.vString) > 0);
 		break;
 	case E_DATE:
-		return (m_value.v_date > 0);
+		return (m_Value.vDate > 0);
 		break;
 	case E_DATA:
-		return (NULL == m_value.p_data) ? false : (m_value.p_data->size() > 0);
+		return (NULL == m_Value.vData) ? false : (m_Value.vData->size() > 0);
 		break;
 	default:
 		break;
@@ -386,23 +380,24 @@ bool jvalue::as_bool() const
 	return false;
 }
 
-string jvalue::as_string() const
+string JValue::asString() const
 {
-	switch (m_type) {
+	switch (m_eType)
+	{
 	case E_BOOL:
-		return m_value.v_bool ? "true" : "false";
+		return m_Value.vBool ? "true" : "false";
 		break;
 	case E_INT:
 	{
-		char buf[32];
-		::snprintf(buf, 32, "%" PRId64, m_value.v_int64);
+		char buf[256];
+		sprintf(buf, "%" PRId64, m_Value.vInt64);
 		return buf;
 	}
 	break;
 	case E_FLOAT:
 	{
 		char buf[256];
-		::snprintf(buf, 256, "%lf", m_value.v_double);
+		sprintf(buf, "%lf", m_Value.vFloat);
 		return buf;
 	}
 	break;
@@ -413,21 +408,13 @@ string jvalue::as_string() const
 		return "object";
 		break;
 	case E_STRING:
-		return (NULL == m_value.p_string) ? "" : m_value.p_string;
+		return (NULL == m_Value.vString) ? "" : m_Value.vString;
 		break;
 	case E_DATE:
-	{
-		char buf[256];
-#ifdef _WIN32
-		::snprintf(buf, 256, "%lld", m_value.v_date);
-#else
-		::snprintf(buf, 256, "%ld", m_value.v_date);	
-#endif
-		return buf;
-	}
-	break;
+		return "date";
+		break;
 	case E_DATA:
-		return as_data();
+		return "data";
 		break;
 	default:
 		break;
@@ -435,25 +422,27 @@ string jvalue::as_string() const
 	return "";
 }
 
-const char* jvalue::as_cstr() const
+const char *JValue::asCString() const
 {
-	if (E_STRING == m_type && NULL != m_value.p_string) {
-		return m_value.p_string;
+	if (E_STRING == m_eType && NULL != m_Value.vString)
+	{
+		return m_Value.vString;
 	}
 	return "";
 }
 
-size_t jvalue::size() const
+size_t JValue::size() const
 {
-	switch (m_type) {
+	switch (m_eType)
+	{
 	case E_ARRAY:
-		return (NULL == m_value.p_array) ? 0 : m_value.p_array->size();
+		return (NULL == m_Value.vArray) ? 0 : m_Value.vArray->size();
 		break;
 	case E_OBJECT:
-		return (NULL == m_value.p_object) ? 0 : m_value.p_object->size();
+		return (NULL == m_Value.vObject) ? 0 : m_Value.vObject->size();
 		break;
 	case E_DATA:
-		return (NULL == m_value.p_data) ? 0 : m_value.p_data->size();
+		return (NULL == m_Value.vData) ? 0 : m_Value.vData->size();
 		break;
 	default:
 		break;
@@ -461,283 +450,286 @@ size_t jvalue::size() const
 	return 0;
 }
 
-jvalue& jvalue::operator=(const jvalue& other)
-{
-	if (this != &other) {
-		_free();
-		_copy_value(other);
-	}
-	return (*this);
-}
-
-jvalue& jvalue::operator[](int index)
+JValue &JValue::operator[](int index)
 {
 	return (*this)[(size_t)(index < 0 ? 0 : index)];
 }
 
-const jvalue& jvalue::operator[](int index) const
+const JValue &JValue::operator[](int index) const
 {
 	return (*this)[(size_t)(index < 0 ? 0 : index)];
 }
 
-jvalue& jvalue::operator[](int64_t index)
+JValue &JValue::operator[](int64_t index)
 {
 	return (*this)[(size_t)(index < 0 ? 0 : index)];
 }
 
-const jvalue& jvalue::operator[](int64_t index) const
+const JValue &JValue::operator[](int64_t index) const
 {
 	return (*this)[(size_t)(index < 0 ? 0 : index)];
 }
 
-jvalue& jvalue::operator[](size_t index)
+JValue &JValue::operator[](size_t index)
 {
-	if (E_ARRAY != m_type || NULL == m_value.p_array) {
-		_free();
-		m_type = E_ARRAY;
-		m_value.p_array = new array();
+	if (E_ARRAY != m_eType || NULL == m_Value.vArray)
+	{
+		Free();
+		m_eType = E_ARRAY;
+		m_Value.vArray = new vector<JValue>();
 	}
 
-	size_t sum = m_value.p_array->size();
-	if (sum <= index) {
+	size_t sum = m_Value.vArray->size();
+	if (sum <= index)
+	{
 		size_t fill = index - sum;
-		for (size_t i = 0; i <= fill; i++) {
-			m_value.p_array->push_back(null);
+		for (size_t i = 0; i <= fill; i++)
+		{
+			m_Value.vArray->push_back(null);
 		}
 	}
 
-	return m_value.p_array->at(index);
+	return m_Value.vArray->at(index);
 }
 
-const jvalue& jvalue::operator[](size_t index) const
+const JValue &JValue::operator[](size_t index) const
 {
-	if (E_ARRAY == m_type && NULL != m_value.p_array) {
-		if (index < m_value.p_array->size()) {
-			return m_value.p_array->at(index);
+	if (E_ARRAY == m_eType && NULL != m_Value.vArray)
+	{
+		if (index < m_Value.vArray->size())
+		{
+			return m_Value.vArray->at(index);
 		}
 	}
 	return null;
 }
 
-jvalue& jvalue::operator[](const string& key)
+JValue &JValue::operator[](const string &key)
 {
 	return (*this)[key.c_str()];
 }
 
-const jvalue& jvalue::operator[](const string& key) const
+const JValue &JValue::operator[](const string &key) const
 {
 	return (*this)[key.c_str()];
 }
 
-jvalue& jvalue::operator[](const char* key)
+JValue &JValue::operator[](const char *key)
 {
-	if (E_OBJECT != m_type || NULL == m_value.p_object) {
-		_free();
-		m_type = E_OBJECT;
-		m_value.p_object = new object();
-	} else {
-		auto it = m_value.p_object->find(key);
-		if (it != m_value.p_object->end()) {
+	map<string, JValue>::iterator it;
+	if (E_OBJECT != m_eType || NULL == m_Value.vObject)
+	{
+		Free();
+		m_eType = E_OBJECT;
+		m_Value.vObject = new map<string, JValue>();
+	}
+	else
+	{
+		it = m_Value.vObject->find(key);
+		if (it != m_Value.vObject->end())
+		{
 			return it->second;
 		}
 	}
-	auto it = m_value.p_object->insert(m_value.p_object->end(), make_pair(key, null));
+	it = m_Value.vObject->insert(m_Value.vObject->end(), make_pair(key, null));
 	return it->second;
 }
 
-const jvalue& jvalue::operator[](const char* key) const
+const JValue &JValue::operator[](const char *key) const
 {
-	if (E_OBJECT == m_type && NULL != m_value.p_object) {
-		auto it = m_value.p_object->find(key);
-		if (it != m_value.p_object->end()) {
+	if (E_OBJECT == m_eType && NULL != m_Value.vObject)
+	{
+		map<string, JValue>::const_iterator it = m_Value.vObject->find(key);
+		if (it != m_Value.vObject->end())
+		{
 			return it->second;
 		}
 	}
 	return null;
 }
 
-bool jvalue::has(int index) const
+bool JValue::has(const char *key) const
 {
-	if (index >= 0) {
-		return has((size_t)index);
-	}
-	return false;
-}
-
-bool jvalue::has(size_t index) const
-{
-	if (E_ARRAY == m_type && NULL != m_value.p_array) {
-		if (index < size()) {
+	if (E_OBJECT == m_eType && NULL != m_Value.vObject)
+	{
+		if (m_Value.vObject->end() != m_Value.vObject->find(key))
+		{
 			return true;
 		}
 	}
+
 	return false;
 }
 
-bool jvalue::has(const char* key) const
+int JValue::index(const char *ele) const
 {
-	if (E_OBJECT == m_type && NULL != m_value.p_object) {
-		if (m_value.p_object->end() != m_value.p_object->find(key)) {
-			return true;
+	if (E_ARRAY == m_eType && NULL != m_Value.vArray)
+	{
+		for (size_t i = 0; i < m_Value.vArray->size(); i++)
+		{
+			if (ele == (*m_Value.vArray)[i].asString())
+			{
+				return (int)i;
+			}
 		}
 	}
-	return false;
+
+	return -1;
 }
 
-bool jvalue::has(const string& key) const
-{
-	return has(key.c_str());
-}
-
-const jvalue& jvalue::at(int index) const
-{
-	return (*this)[(size_t)(index < 0 ? 0 : index)];
-}
-
-const jvalue& jvalue::at(size_t index) const
+JValue &JValue::at(int index)
 {
 	return (*this)[index];
 }
 
-const jvalue& jvalue::at(const char* key) const
+JValue &JValue::at(size_t index)
+{
+	return (*this)[index];
+}
+
+JValue &JValue::at(const char *key)
 {
 	return (*this)[key];
 }
 
-bool jvalue::erase(int index)
+bool JValue::remove(int index)
 {
-	if (index >= 0) {
-		return erase((size_t)index);
+	if (index >= 0)
+	{
+		return remove((size_t)index);
 	}
 	return false;
 }
 
-bool jvalue::erase(size_t index)
+bool JValue::remove(size_t index)
 {
-	if (E_ARRAY == m_type && NULL != m_value.p_array) {
-		if (index < m_value.p_array->size()) {
-			m_value.p_array->erase(m_value.p_array->begin() + index);
+	if (E_ARRAY == m_eType && NULL != m_Value.vArray)
+	{
+		if (index < m_Value.vArray->size())
+		{
+			m_Value.vArray->erase(m_Value.vArray->begin() + index);
 			return true;
 		}
 	}
 	return false;
 }
 
-bool jvalue::erase(const char* key)
+bool JValue::remove(const char *key)
 {
-	if (E_OBJECT == m_type && NULL != m_value.p_object) {
-		if (m_value.p_object->end() != m_value.p_object->find(key)) {
-			m_value.p_object->erase(key);
+	if (E_OBJECT == m_eType && NULL != m_Value.vObject)
+	{
+		if (m_Value.vObject->end() != m_Value.vObject->find(key))
+		{
+			m_Value.vObject->erase(key);
 			return !has(key);
 		}
 	}
 	return false;
 }
 
-bool jvalue::get_keys(vector<string>& keys) const
+bool JValue::keys(vector<string> &arrKeys) const
 {
-	if (E_OBJECT == m_type && NULL != m_value.p_object) {
-		return _map_keys(keys);
-	}
-	return false;
-}
-
-bool jvalue::_map_keys(vector<string>& keys) const
-{
-	if (E_OBJECT == m_type && NULL != m_value.p_object) {
-		keys.reserve(m_value.p_object->size());
-		auto itbeg = m_value.p_object->begin();
-		auto itend = m_value.p_object->end();
-		for (; itbeg != itend; itbeg++) {
-			keys.push_back((itbeg->first).c_str());
+	if (E_OBJECT == m_eType && NULL != m_Value.vObject)
+	{
+		arrKeys.reserve(m_Value.vObject->size());
+		map<string, JValue>::iterator itbeg = m_Value.vObject->begin();
+		map<string, JValue>::iterator itend = m_Value.vObject->end();
+		for (; itbeg != itend; itbeg++)
+		{
+			arrKeys.push_back((itbeg->first).c_str());
 		}
 		return true;
 	}
 	return false;
 }
 
-int jvalue::index(const char* elem) const
+string JValue::write() const
 {
-	if (E_ARRAY == m_type && NULL != m_value.p_array) {
-		for (size_t i = 0; i < m_value.p_array->size(); i++) {
-			if (elem == (*m_value.p_array)[i].as_string()) {
-				return (int)i;
-			}
-		}
-	}
-	return -1;
+	string strDoc;
+	return write(strDoc);
 }
 
-string jvalue::write() const
+const char *JValue::write(string &strDoc) const
 {
-	string strdoc;
-	return write(strdoc);
+	strDoc.clear();
+	JWriter::FastWrite((*this), strDoc);
+	return strDoc.c_str();
 }
 
-const char* jvalue::write(string& strdoc) const
-{
-	strdoc.clear();
-	jwriter::write((*this), strdoc);
-	return strdoc.c_str();
-}
-
-bool jvalue::read(const string& strdoc, string* pstrerr)
+bool JValue::read(const string &strdoc, string *pstrerr)
 {
 	return read(strdoc.c_str(), pstrerr);
 }
 
-bool jvalue::read(const char* pdoc, string* pstrerr)
+bool JValue::read(const char *pdoc, string *pstrerr)
 {
-	jreader reader;
+	JReader reader;
 	bool bret = reader.parse(pdoc, *this);
-	if (!bret) {
-		if (NULL != pstrerr) {
+	if (!bret)
+	{
+		if (NULL != pstrerr)
+		{
 			reader.error(*pstrerr);
 		}
 	}
 	return bret;
 }
 
-jvalue& jvalue::front()
+JValue &JValue::front()
 {
-	if (E_ARRAY == m_type) {
-		if (size() > 0) {
-			return *(m_value.p_array->begin());
+	if (E_ARRAY == m_eType)
+	{
+		if (size() > 0)
+		{
+			return *(m_Value.vArray->begin());
 		}
-	} else if (E_OBJECT == m_type) {
-		if (size() > 0) {
-			return m_value.p_object->begin()->second;
+	}
+	else if (E_OBJECT == m_eType)
+	{
+		if (size() > 0)
+		{
+			return m_Value.vObject->begin()->second;
 		}
 	}
 	return (*this);
 }
 
-jvalue& jvalue::back()
+JValue &JValue::back()
 {
-	if (E_ARRAY == m_type) {
-		if (size() > 0) {
-			return *(m_value.p_array->rbegin());
+	if (E_ARRAY == m_eType)
+	{
+		if (size() > 0)
+		{
+			return *(m_Value.vArray->rbegin());
 		}
-	} else if (E_OBJECT == m_type) {
-		if (size() > 0) {
-			return prev(m_value.p_object->end())->second;
+	}
+	else if (E_OBJECT == m_eType)
+	{
+		if (size() > 0)
+		{
+			return m_Value.vObject->rbegin()->second;
 		}
 	}
 	return (*this);
 }
 
-bool jvalue::append(jvalue& jv)
+bool JValue::join(JValue &jv)
 {
-	if ((E_OBJECT == m_type || E_NULL == m_type) && E_OBJECT == jv.type()) {
-		vector<string> keys;
-		jv.get_keys(keys);
-		for (size_t i = 0; i < keys.size(); i++) {
-			(*this)[keys[i]] = jv[keys[i]];
+	if ((E_OBJECT == m_eType || E_NULL == m_eType) && E_OBJECT == jv.type())
+	{
+		vector<string> arrKeys;
+		jv.keys(arrKeys);
+		for (size_t i = 0; i < arrKeys.size(); i++)
+		{
+			(*this)[arrKeys[i]] = jv[arrKeys[i]];
 		}
 		return true;
-	} else if ((E_ARRAY == m_type || E_NULL == m_type) && E_ARRAY == jv.type()) {
+	}
+	else if ((E_ARRAY == m_eType || E_NULL == m_eType) && E_ARRAY == jv.type())
+	{
 		size_t count = this->size();
-		for (size_t i = 0; i < jv.size(); i++) {
+		for (size_t i = 0; i < jv.size(); i++)
+		{
 			(*this)[count] = jv[i];
 			count++;
 		}
@@ -747,206 +739,169 @@ bool jvalue::append(jvalue& jv)
 	return false;
 }
 
-bool jvalue::push_back(int val)
+bool JValue::append(JValue &jv)
 {
-	return push_back(jvalue(val));
+	if (E_ARRAY == m_eType || E_NULL == m_eType)
+	{
+		(*this)[((this->size() > 0) ? this->size() : 0)] = jv;
+		return true;
+	}
+	return false;
 }
 
-bool jvalue::push_back(bool val)
+bool JValue::push_back(int val)
 {
-	return push_back(jvalue(val));
+	return push_back(JValue(val));
 }
 
-bool jvalue::push_back(double val)
+bool JValue::push_back(bool val)
 {
-	return push_back(jvalue(val));
+	return push_back(JValue(val));
 }
 
-bool jvalue::push_back(int64_t val)
+bool JValue::push_back(double val)
 {
-	return push_back(jvalue(val));
+	return push_back(JValue(val));
 }
 
-bool jvalue::push_back(const char* val)
+bool JValue::push_back(int64_t val)
 {
-	return push_back(jvalue(val));
+	return push_back(JValue(val));
 }
 
-bool jvalue::push_back(const string& val)
+bool JValue::push_back(const char *val)
 {
-	return push_back(jvalue(val));
+	return push_back(JValue(val));
 }
 
-bool jvalue::push_back(const jvalue& jval)
+bool JValue::push_back(const string &val)
 {
-	if (E_ARRAY == m_type || E_NULL == m_type) {
+	return push_back(JValue(val));
+}
+
+bool JValue::push_back(const JValue &jval)
+{
+	if (E_ARRAY == m_eType || E_NULL == m_eType)
+	{
 		(*this)[size()] = jval;
 		return true;
 	}
 	return false;
 }
 
-bool jvalue::push_back(const char* val, size_t len)
+bool JValue::push_back(const char *val, size_t len)
 {
-	return push_back(jvalue(val, len));
+	return push_back(JValue(val, len));
 }
 
-string jvalue::style_write() const
+std::string JValue::styleWrite() const
 {
-	string strdoc;
-	return style_write(strdoc);
+	string strDoc;
+	return styleWrite(strDoc);
 }
 
-const char* jvalue::style_write(string& strdoc) const
+const char *JValue::styleWrite(string &strDoc) const
 {
-	strdoc.clear();
-	jwriter jw;
-	strdoc = jw.style_write(*this);
-	return strdoc.c_str();
+	strDoc.clear();
+	JWriter jw;
+	strDoc = jw.StyleWrite(*this);
+	return strDoc.c_str();
 }
 
-void jvalue::assign_date(time_t val)
+void JValue::assignDate(time_t val)
 {
-	_free();
-	m_type = E_DATE;
-	m_value.v_date = val;
+	Free();
+	m_eType = E_DATE;
+	m_Value.vDate = val;
 }
 
-void jvalue::assign_data(const uint8_t* data, size_t size)
+void JValue::assignData(const char *val, size_t size)
 {
-	_free();
-	m_type = E_DATA;
-	m_value.p_data = new string();
-	m_value.p_data->append((const char*)data, size);
+	Free();
+	m_eType = E_DATA;
+	m_Value.vData = new string();
+	m_Value.vData->append(val, size);
 }
 
-void jvalue::assign_data(const char* base64)
+void JValue::assignDateString(time_t val)
 {
-	jbase64 b64;
-	string output;
-	b64.decode(base64, output);
-	assign_data(output);
+	Free();
+	m_eType = E_STRING;
+	m_Value.vString = NewString(JWriter::d2s(val).c_str());
 }
 
-void jvalue::assign_data(const string& data)
+time_t JValue::asDate() const
 {
-	return assign_data(data.data(), data.size());
-}
-
-void jvalue::assign_data(const char* data, size_t size)
-{
-	return assign_data((const uint8_t*)data, size);
-}
-
-void jvalue::assign_date_string(time_t val)
-{
-	_free();
-	m_type = E_STRING;
-	m_value.p_string = _new_string(jwriter::d2s(val).c_str());
-}
-
-time_t jvalue::as_date() const
-{
-	switch (m_type) {
+	switch (m_eType)
+	{
 	case E_DATE:
-		return m_value.v_date;
+		return m_Value.vDate;
 		break;
 	case E_STRING:
 	{
-		if (is_date_string()) {
-			tm ft = { 0 };
-			sscanf_s(m_value.p_string + 5, "%04d-%02d-%02dT%02d:%02d:%02dZ", &ft.tm_year, &ft.tm_mon, &ft.tm_mday, &ft.tm_hour, &ft.tm_min, &ft.tm_sec);
+		if (isDateString())
+		{
+			tm ft = {0};
+			sscanf(m_Value.vString + 5, "%04d-%02d-%02dT%02d:%02d:%02dZ", &ft.tm_year, &ft.tm_mon, &ft.tm_mday, &ft.tm_hour, &ft.tm_min, &ft.tm_sec);
 			ft.tm_mon -= 1;
 			ft.tm_year -= 1900;
 			return mktime(&ft);
 		}
 	}
 	break;
-	case E_NULL:
-	case E_INT:
-	case E_FLOAT:
-	case E_BOOL:
-	case E_ARRAY:
-	case E_OBJECT:
-	case E_DATA:
+	default:
 		break;
 	}
 	return 0;
 }
 
-string jvalue::as_data() const
+string JValue::asData() const
 {
-	switch (m_type) {
+	switch (m_eType)
+	{
 	case E_DATA:
-		return (NULL == m_value.p_data) ? null_data : *m_value.p_data;
+		return (NULL == m_Value.vData) ? nullData : *m_Value.vData;
 		break;
 	case E_STRING:
 	{
-		string data;
-		as_data(data);
-		return data;
-	}
-	break;
-	case E_NULL:
-	case E_INT:
-	case E_FLOAT:
-	case E_BOOL:
-	case E_ARRAY:
-	case E_OBJECT:
-	case E_DATE:
-		break;
-	}
-	return null_data;
-}
-
-bool jvalue::as_data(string& data) const
-{
-	switch (m_type) {
-	case E_DATA:
-	{
-		data = (NULL == m_value.p_data) ? null_data : *m_value.p_data;
-		return true;
-	}
-	break;
-	case E_STRING:
-	{
-		if (is_data_string()) {
-			jbase64 b64;
-			int data_len = 0;
-			const char* pdata = b64.decode(m_value.p_string + 5, 0, &data_len);
-			data.append(pdata, data_len);
-			return true;
+		if (isDataString())
+		{
+			ZBase64 b64;
+			int nDataLen = 0;
+			const char *pdata = b64.Decode(m_Value.vString + 5, 0, &nDataLen);
+			string strdata;
+			strdata.append(pdata, nDataLen);
+			return strdata;
 		}
 	}
 	break;
-	case E_NULL:
-	case E_INT:
-	case E_FLOAT:
-	case E_BOOL:
-	case E_ARRAY:
-	case E_OBJECT:
-	case E_DATE:
+	default:
 		break;
 	}
-	return false;
+
+	return nullData;
 }
 
-bool jvalue::is_data() const
+bool JValue::isData() const
 {
-	return (E_DATA == m_type);
+	return (E_DATA == m_eType);
 }
 
-bool jvalue::is_date() const
+bool JValue::isDate() const
 {
-	return (E_DATE == m_type);
+	return (E_DATE == m_eType);
 }
 
-bool jvalue::is_data_string() const
+bool JValue::isDataString() const
 {
-	if (E_STRING == m_type) {
-		if (NULL != m_value.p_string) {
-			if (strlen(m_value.p_string) >= 5) {
-				if (0 == memcmp(m_value.p_string, "data:", 5)) {
+	if (E_STRING == m_eType)
+	{
+		if (NULL != m_Value.vString)
+		{
+			if (strlen(m_Value.vString) >= 5)
+			{
+				if (0 == memcmp(m_Value.vString, "data:", 5))
+				{
 					return true;
 				}
 			}
@@ -956,14 +911,19 @@ bool jvalue::is_data_string() const
 	return false;
 }
 
-bool jvalue::is_date_string() const
+bool JValue::isDateString() const
 {
-	if (E_STRING == m_type) {
-		if (NULL != m_value.p_string) {
-			if (25 == strlen(m_value.p_string)) {
-				if (0 == memcmp(m_value.p_string, "date:", 5)) {
-					const char* pdate = m_value.p_string + 5;
-					if ('T' == pdate[10] && 'Z' == pdate[19]) {
+	if (E_STRING == m_eType)
+	{
+		if (NULL != m_Value.vString)
+		{
+			if (25 == strlen(m_Value.vString))
+			{
+				if (0 == memcmp(m_Value.vString, "date:", 5))
+				{
+					const char *pdate = m_Value.vString + 5;
+					if ('T' == pdate[10] && 'Z' == pdate[19])
+					{
 						return true;
 					}
 				}
@@ -974,25 +934,29 @@ bool jvalue::is_date_string() const
 	return false;
 }
 
-bool jvalue::read_plist(const string& strdoc, string* pstrerr /*= NULL*/, bool* is_binary /*= NULL*/)
+bool JValue::readPList(const string &strdoc, string *pstrerr /*= NULL*/)
 {
-	return read_plist(strdoc.data(), strdoc.size(), pstrerr, is_binary);
+	return readPList(strdoc.data(), strdoc.size(), pstrerr);
 }
 
-bool jvalue::read_plist(const char* pdoc, size_t len /*= 0*/, string* pstrerr /*= NULL*/, bool* is_binary /*= NULL*/)
+bool JValue::readPList(const char *pdoc, size_t len /*= 0*/, string *pstrerr /*= NULL*/)
 {
-	if (NULL == pdoc) {
+	if (NULL == pdoc)
+	{
 		return false;
 	}
 
-	if (0 == len) {
+	if (0 == len)
+	{
 		len = strlen(pdoc);
 	}
 
-	jpreader reader;
-	bool bret = reader.parse(pdoc, len, *this, is_binary);
-	if (!bret) {
-		if (NULL != pstrerr) {
+	PReader reader;
+	bool bret = reader.parse(pdoc, len, *this);
+	if (!bret)
+	{
+		if (NULL != pstrerr)
+		{
 			reader.error(*pstrerr);
 		}
 	}
@@ -1000,292 +964,282 @@ bool jvalue::read_plist(const char* pdoc, size_t len /*= 0*/, string* pstrerr /*
 	return bret;
 }
 
-bool jvalue::_read_data_from_file(const char* path, string& data)
+bool JValue::readFile(const char *file, string *pstrerr /*= NULL*/)
 {
-	data.clear();
-	FILE* fp = NULL;
-	_fopen64(fp, path, "rb");
-	if (NULL != fp) {
-		_fseeki64(fp, 0, SEEK_END);
-		int64_t to_read = _ftelli64(fp);
-		_fseeki64(fp, 0, SEEK_SET);
-		to_read = (to_read > 0 ? to_read : 0);
-		data.resize(to_read);
-		if (data.capacity() >= (size_t)to_read) {
-			int64_t readed = 0;
-			while (readed < to_read) {
-				size_t ret = fread(&(data[readed]), 1, to_read - readed, fp);
-				if (ret <= 0) {
-					break;
+	if (NULL != file)
+	{
+		FILE *fp = fopen(file, "rb");
+		if (NULL != fp)
+		{
+			string strdata;
+			struct stat stbuf;
+			if (0 == fstat(fileno(fp), &stbuf))
+			{
+				if (S_ISREG(stbuf.st_mode))
+				{
+					strdata.reserve(stbuf.st_size);
 				}
-				readed += ret;
 			}
+
+			char buf[4096] = {0};
+			int nread = (int)fread(buf, 1, 4096, fp);
+			while (nread > 0)
+			{
+				strdata.append(buf, nread);
+				nread = (int)fread(buf, 1, 4096, fp);
+			}
+			fclose(fp);
+			return read(strdata, pstrerr);
 		}
-		fclose(fp);
-		return (data.size() == to_read);
 	}
+
 	return false;
 }
 
-bool jvalue::read_from_file(const char* path, ...)
+bool JValue::readPListFile(const char *file, string *pstrerr /*= NULL*/)
 {
-	char file[1024] = { 0 };
-	va_list args;
-	va_start(args, path);
-	vsnprintf(file, 1024, path, args);
-	va_end(args);
+	if (NULL != file)
+	{
+		FILE *fp = fopen(file, "rb");
+		if (NULL != fp)
+		{
+			string strdata;
+			struct stat stbuf;
+			if (0 == fstat(fileno(fp), &stbuf))
+			{
+				if (S_ISREG(stbuf.st_mode))
+				{
+					strdata.reserve(stbuf.st_size);
+				}
+			}
 
-	string data;
-	if (_read_data_from_file(file, data)) {
-		return read(data);
+			char buf[4096] = {0};
+			int nread = (int)fread(buf, 1, 4096, fp);
+			while (nread > 0)
+			{
+				strdata.append(buf, nread);
+				nread = (int)fread(buf, 1, 4096, fp);
+			}
+			fclose(fp);
+			return readPList(strdata, pstrerr);
+		}
 	}
+
 	return false;
 }
 
-bool jvalue::read_plist_from_file(const char* path, ...)
+bool JValue::WriteDataToFile(const char *file, const char *data, size_t len)
 {
-	char file[1024] = { 0 };
-	va_list args;
-	va_start(args, path);
-	vsnprintf(file, 1024, path, args);
-	va_end(args);
-
-	string data;
-	if (_read_data_from_file(file, data)) {
-		return read_plist(data);
+	if (NULL == file || NULL == data || len <= 0)
+	{
+		return false;
 	}
-	return false;
-}
 
-bool jvalue::_write_data_to_file(const char* path, string& data)
-{
-	FILE* fp = NULL;
-	_fopen64(fp, path, "wb");
-	if (NULL != fp) {
-		size_t written = 0;
-		size_t to_write = data.size();
-		while (written < to_write) {
-			size_t ret = fwrite(data.data() + written, 1, to_write - written, fp);
-			if (ret <= 0) {
+	FILE *fp = fopen(file, "wb");
+	if (NULL != fp)
+	{
+		int towrite = (int)len;
+		while (towrite > 0)
+		{
+			int nwrite = (int)fwrite(data + (len - towrite), 1, towrite, fp);
+			if (nwrite <= 0)
+			{
 				break;
 			}
-			written += ret;
+			towrite -= nwrite;
 		}
+
 		fclose(fp);
-		return (written == to_write);
+		return (towrite > 0) ? false : true;
 	}
+
 	return false;
 }
 
-bool jvalue::write_to_file(const char* path, ...)
+bool JValue::writeFile(const char *file)
 {
-	char file[1024] = { 0 };
+	string strdata;
+	write(strdata);
+	return WriteDataToFile(file, strdata.data(), strdata.size());
+}
+
+bool JValue::writePListFile(const char *file)
+{
+	string strdata;
+	writePList(strdata);
+	return WriteDataToFile(file, strdata.data(), strdata.size());
+}
+
+bool JValue::styleWriteFile(const char *file)
+{
+	string strdata;
+	styleWrite(strdata);
+	return WriteDataToFile(file, strdata.data(), strdata.size());
+}
+
+bool JValue::readPath(const char *path, ...)
+{
+	char file[1024] = {0};
 	va_list args;
 	va_start(args, path);
 	vsnprintf(file, 1024, path, args);
 	va_end(args);
 
-	string data;
-	write(data);
-	return _write_data_to_file(file, data);
+	return readFile(file);
 }
 
-bool jvalue::write_plist_to_file(const char* path, ...)
+bool JValue::readPListPath(const char *path, ...)
 {
-	char file[1024] = { 0 };
+	char file[1024] = {0};
 	va_list args;
 	va_start(args, path);
 	vsnprintf(file, 1024, path, args);
 	va_end(args);
 
-	string data;
-	write_plist(data);
-	return _write_data_to_file(file, data);
+	return readPListFile(file);
 }
 
-bool jvalue::write_bplist_to_file(const char* path, ...)
+bool JValue::writePath(const char *path, ...)
 {
-	char file[1024] = { 0 };
+	char file[1024] = {0};
 	va_list args;
 	va_start(args, path);
 	vsnprintf(file, 1024, path, args);
 	va_end(args);
 
-	string data;
-	write_bplist(data);
-	return _write_data_to_file(file, data);
+	return writeFile(file);
 }
 
-bool jvalue::style_write_to_file(const char* path, ...)
+bool JValue::writePListPath(const char *path, ...)
 {
-	char file[1024] = { 0 };
+	char file[1024] = {0};
 	va_list args;
 	va_start(args, path);
 	vsnprintf(file, 1024, path, args);
 	va_end(args);
 
-	string data;
-	style_write(data);
-	return _write_data_to_file(file, data);
+	return writePListFile(file);
 }
 
-bool jvalue::style_write_plist_to_file(const char* path, ...)
+bool JValue::styleWritePath(const char *path, ...)
 {
-	char file[1024] = { 0 };
+	char file[1024] = {0};
 	va_list args;
 	va_start(args, path);
 	vsnprintf(file, 1024, path, args);
 	va_end(args);
 
-	string data;
-	style_write_plist(data);
-	return _write_data_to_file(file, data);
+	return styleWriteFile(file);
 }
 
-string jvalue::write_plist() const
+string JValue::writePList() const
 {
-	string strdoc;
-	return write_plist(strdoc);
+	string strDoc;
+	return writePList(strDoc);
 }
 
-const char* jvalue::write_plist(string& strdoc) const
+const char *JValue::writePList(string &strDoc) const
 {
-	strdoc.clear();
-	jpwriter pw;
-	pw.write((*this), strdoc);
-	return strdoc.c_str();
+	strDoc.clear();
+	PWriter::FastWrite((*this), strDoc);
+	return strDoc.c_str();
 }
-
-string jvalue::style_write_plist() const
-{
-	string strdoc;
-	return style_write_plist(strdoc);
-}
-
-const char* jvalue::style_write_plist(string& strdoc) const
-{
-	strdoc.clear();
-	jpwriter pw;
-	strdoc = pw.style_write(*this);
-	return strdoc.c_str();
-}
-
-bool jvalue::write_bplist(string& strdoc) const
-{
-	strdoc.clear();
-	jpwriter pw;
-	pw.write_to_binary((*this), strdoc);
-	return !strdoc.empty();
-}
-
-string jvalue::write_to_html() const
-{
-	string strdoc;
-	jwriter::write_to_html((*this), strdoc);
-	return strdoc;
-}
-
 
 // Class Reader
 // //////////////////////////////////////////////////////////////////
-jreader::jreader()
+bool JReader::parse(const char *pdoc, JValue &root)
 {
-	m_pbegin = NULL;
-	m_pend = NULL;
-	m_pcursor = NULL;
-	m_perror = NULL;
-}
-
-bool jreader::parse(const char* pdoc, jvalue& root)
-{
-	if (NULL != pdoc) {
-		m_pbegin = pdoc;
-		m_pend = m_pbegin + strlen(pdoc);
-		m_pcursor = m_pbegin;
-		m_perror = m_pbegin;
-		m_strerr = "null";
-
-		root.clear();
-		return _read_value(root);
+	root.clear();
+	if (NULL != pdoc)
+	{
+		m_pBeg = pdoc;
+		m_pEnd = m_pBeg + strlen(pdoc);
+		m_pCur = m_pBeg;
+		m_pErr = m_pBeg;
+		m_strErr = "null";
+		return readValue(root);
 	}
 	return false;
 }
 
-bool jreader::_read_value(jvalue& jval)
+bool JReader::readValue(JValue &jval)
 {
-	jtoken token;
-	_read_token(token);
-	switch (token.type) {
-	case jtoken::E_JTOKEN_TRUE:
+	Token token;
+	readToken(token);
+	switch (token.type)
+	{
+	case Token::E_True:
 		jval = true;
 		break;
-	case jtoken::E_JTOKEN_FALSE:
+	case Token::E_False:
 		jval = false;
 		break;
-	case jtoken::E_JTOKEN_NULL:
-		jval = jvalue();
+	case Token::E_Null:
+		jval = JValue();
 		break;
-	case jtoken::E_JTOKEN_NUMBER:
-		return _decode_number(token, jval);
+	case Token::E_Number:
+		return decodeNumber(token, jval);
 		break;
-	case jtoken::E_JTOKEN_ARRAY_BEGIN:
-		return _read_array(jval);
+	case Token::E_ArrayBegin:
+		return readArray(jval);
 		break;
-	case jtoken::E_JTOKEN_OBJECT_BEGIN:
-		return _read_object(jval);
+	case Token::E_ObjectBegin:
+		return readObject(jval);
 		break;
-	case jtoken::E_JTOKEN_STRING:
+	case Token::E_String:
 	{
 		string strval;
-		bool bok = _decode_string(token, strval);
-		if (bok) {
+		bool bok = decodeString(token, strval);
+		if (bok)
+		{
 			jval = strval.c_str();
 		}
 		return bok;
 	}
 	break;
 	default:
-		return _add_error("Syntax error: value, object or array expected.", token.pbegin);
+		return addError("Syntax error: value, object or array expected.", token.pbeg);
 		break;
 	}
 	return true;
 }
 
-bool jreader::_read_token(jtoken& token)
+bool JReader::readToken(Token &token)
 {
-	_skip_spaces();
-	token.pbegin = m_pcursor;
-	switch (_get_next_char()) {
+	skipSpaces();
+	token.pbeg = m_pCur;
+	switch (GetNextChar())
+	{
 	case '{':
-		token.type = jtoken::E_JTOKEN_OBJECT_BEGIN;
+		token.type = Token::E_ObjectBegin;
 		break;
 	case '}':
-		token.type = jtoken::E_JTOKEN_OBJECT_END;
+		token.type = Token::E_ObjectEnd;
 		break;
 	case '[':
-		token.type = jtoken::E_JTOKEN_ARRAY_BEGIN;
+		token.type = Token::E_ArrayBegin;
 		break;
 	case ']':
-		token.type = jtoken::E_JTOKEN_ARRAY_END;
+		token.type = Token::E_ArrayEnd;
 		break;
 	case ',':
-		token.type = jtoken::E_JTOKEN_ARRAY_SEPARATOR;
+		token.type = Token::E_ArraySeparator;
 		break;
 	case ':':
-		token.type = jtoken::E_JTOKEN_MEMBER_SEPARATOR;
+		token.type = Token::E_MemberSeparator;
 		break;
 	case 0:
-		token.type = jtoken::E_JTOKEN_END;
+		token.type = Token::E_End;
 		break;
 	case '"':
-		token.type = _read_string() ? jtoken::E_JTOKEN_STRING : jtoken::E_JTOKEN_ERROR;
+		token.type = readString() ? Token::E_String : Token::E_Error;
 		break;
 	case '/':
 	case '#':
 	case ';':
 	{
-		_skip_comment();
-		return _read_token(token);
+		skipComment();
+		return readToken(token);
 	}
 	break;
 	case '0':
@@ -1300,189 +1254,227 @@ bool jreader::_read_token(jtoken& token)
 	case '9':
 	case '-':
 	{
-		token.type = jtoken::E_JTOKEN_NUMBER;
-		_read_number();
+		token.type = Token::E_Number;
+		readNumber();
 	}
 	break;
 	case 't':
-		token.type = _match("rue", 3) ? jtoken::E_JTOKEN_TRUE : jtoken::E_JTOKEN_ERROR;
+		token.type = match("rue", 3) ? Token::E_True : Token::E_Error;
 		break;
 	case 'f':
-		token.type = _match("alse", 4) ? jtoken::E_JTOKEN_FALSE : jtoken::E_JTOKEN_ERROR;
+		token.type = match("alse", 4) ? Token::E_False : Token::E_Error;
 		break;
 	case 'n':
-		token.type = _match("ull", 3) ? jtoken::E_JTOKEN_NULL : jtoken::E_JTOKEN_ERROR;
+		token.type = match("ull", 3) ? Token::E_Null : Token::E_Error;
 		break;
 	default:
-		token.type = jtoken::E_JTOKEN_ERROR;
+		token.type = Token::E_Error;
 		break;
 	}
-	token.pend = m_pcursor;
+	token.pend = m_pCur;
 	return true;
 }
 
-void jreader::_skip_spaces()
+void JReader::skipSpaces()
 {
-	while (m_pcursor != m_pend) {
-		char c = *m_pcursor;
-		if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-			m_pcursor++;
-		} else {
+	while (m_pCur != m_pEnd)
+	{
+		char c = *m_pCur;
+		if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+		{
+			m_pCur++;
+		}
+		else
+		{
 			break;
 		}
 	}
 }
 
-bool jreader::_match(const char* pattern, int pattern_length)
+bool JReader::match(const char *pattern, int patternLength)
 {
-	if (m_pend - m_pcursor < pattern_length) {
+	if (m_pEnd - m_pCur < patternLength)
+	{
 		return false;
 	}
-	int index = pattern_length;
-	while (index--) {
-		if (m_pcursor[index] != pattern[index]) {
+	int index = patternLength;
+	while (index--)
+	{
+		if (m_pCur[index] != pattern[index])
+		{
 			return false;
 		}
 	}
-	m_pcursor += pattern_length;
+	m_pCur += patternLength;
 	return true;
 }
 
-void jreader::_skip_comment()
+void JReader::skipComment()
 {
-	char c = _get_next_char();
-	if (c == '*') {
-		while (m_pcursor != m_pend) {
-			char c = _get_next_char();
-			if (c == '*' && *m_pcursor == '/') {
+	char c = GetNextChar();
+	if (c == '*')
+	{
+		while (m_pCur != m_pEnd)
+		{
+			char c = GetNextChar();
+			if (c == '*' && *m_pCur == '/')
+			{
 				break;
 			}
 		}
-	} else if (c == '/') {
-		while (m_pcursor != m_pend) {
-			char c = _get_next_char();
-			if (c == '\r' || c == '\n') {
+	}
+	else if (c == '/')
+	{
+		while (m_pCur != m_pEnd)
+		{
+			char c = GetNextChar();
+			if (c == '\r' || c == '\n')
+			{
 				break;
 			}
 		}
 	}
 }
 
-void jreader::_read_number()
+void JReader::readNumber()
 {
-	while (m_pcursor != m_pend) {
-		char c = *m_pcursor;
-		if ((c >= '0' && c <= '9') || (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-')) {
-			++m_pcursor;
-		} else {
+	while (m_pCur != m_pEnd)
+	{
+		char c = *m_pCur;
+		if ((c >= '0' && c <= '9') || (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-'))
+		{
+			++m_pCur;
+		}
+		else
+		{
 			break;
 		}
 	}
 }
 
-bool jreader::_read_string()
+bool JReader::readString()
 {
 	char c = 0;
-	while (m_pcursor != m_pend) {
-		c = _get_next_char();
-		if ('\\' == c) {
-			_get_next_char();
-		} else if ('"' == c) {
+	while (m_pCur != m_pEnd)
+	{
+		c = GetNextChar();
+		if ('\\' == c)
+		{
+			GetNextChar();
+		}
+		else if ('"' == c)
+		{
 			break;
 		}
 	}
 	return ('"' == c);
 }
 
-bool jreader::_read_object(jvalue& jval)
+bool JReader::readObject(JValue &jval)
 {
 	string name;
-	jtoken token_name;
-	if (jvalue::E_OBJECT != jval.type()) {
-		jval = jvalue(jvalue::E_OBJECT);
-	}
-	while (_read_token(token_name)) {
-		if (jtoken::E_JTOKEN_OBJECT_END == token_name.type) {//empty
+	Token tokenName;
+	jval = JValue(JValue::E_OBJECT);
+	while (readToken(tokenName))
+	{
+		if (Token::E_ObjectEnd == tokenName.type)
+		{ //empty
 			return true;
 		}
 
-		if (jtoken::E_JTOKEN_STRING != token_name.type) {
+		if (Token::E_String != tokenName.type)
+		{
 			break;
 		}
 
-		if (!_decode_string(token_name, name)) {
+		if (!decodeString(tokenName, name))
+		{
 			return false;
 		}
 
-		jtoken colon;
-		_read_token(colon);
-		if (jtoken::E_JTOKEN_MEMBER_SEPARATOR != colon.type) {
-			return _add_error("missing ':' after object member name", colon.pbegin);
+		Token colon;
+		readToken(colon);
+		if (Token::E_MemberSeparator != colon.type)
+		{
+			return addError("Missing ':' after object member name", colon.pbeg);
 		}
 
-		if (!_read_value(jval[name.c_str()])) {// error already set
+		if (!readValue(jval[name.c_str()]))
+		{ // error already set
 			return false;
 		}
 
-		jtoken comma;
-		_read_token(comma);
-		if (jtoken::E_JTOKEN_OBJECT_END == comma.type) {
+		Token comma;
+		readToken(comma);
+		if (Token::E_ObjectEnd == comma.type)
+		{
 			return true;
 		}
 
-		if (jtoken::E_JTOKEN_ARRAY_SEPARATOR != comma.type) {
-			return _add_error("missing ',' or '}' in object declaration", comma.pbegin);
+		if (Token::E_ArraySeparator != comma.type)
+		{
+			return addError("Missing ',' or '}' in object declaration", comma.pbeg);
 		}
 	}
-	return _add_error("missing '}' or object member name", token_name.pbegin);
+	return addError("Missing '}' or object member name", tokenName.pbeg);
 }
 
-
-bool jreader::_read_array(jvalue& jval)
+bool JReader::readArray(JValue &jval)
 {
-	jval = jvalue(jvalue::E_ARRAY);
-	_skip_spaces();
-	if (']' == *m_pcursor) // empty array
+	jval = JValue(JValue::E_ARRAY);
+	skipSpaces();
+	if (']' == *m_pCur) // empty array
 	{
-		jtoken endArray;
-		_read_token(endArray);
+		Token endArray;
+		readToken(endArray);
 		return true;
 	}
 
 	size_t index = 0;
-	while (true) {
-		if (!_read_value(jval[index++])) {//error already set
+	while (true)
+	{
+		if (!readValue(jval[index++]))
+		{ //error already set
 			return false;
 		}
 
-		jtoken token;
-		_read_token(token);
-		if (jtoken::E_JTOKEN_ARRAY_END == token.type) {
+		Token token;
+		readToken(token);
+		if (Token::E_ArrayEnd == token.type)
+		{
 			break;
 		}
-		if (jtoken::E_JTOKEN_ARRAY_SEPARATOR != token.type) {
-			return _add_error("missing ',' or ']' in array declaration", token.pbegin);
+		if (Token::E_ArraySeparator != token.type)
+		{
+			return addError("Missing ',' or ']' in array declaration", token.pbeg);
 		}
 	}
 	return true;
 }
 
-bool jreader::_decode_number(jtoken& token, jvalue& jval)
+bool JReader::decodeNumber(Token &token, JValue &jval)
 {
 	int64_t val = 0;
 	bool isNeg = false;
-	const char* pcur = token.pbegin;
-	if ('-' == *pcur) {
+	const char *pcur = token.pbeg;
+	if ('-' == *pcur)
+	{
 		pcur++;
 		isNeg = true;
 	}
-	for (const char* p = pcur; p != token.pend; p++) {
+	for (const char *p = pcur; p != token.pend; p++)
+	{
 		char c = *p;
-		if ('.' == c || 'e' == c || 'E' == c) {
-			return _decode_double(token, jval);
-		} else if (c < '0' || c > '9') {
-			return _add_error("'" + string(token.pbegin, token.pend) + "' is not a number.", token.pbegin);
-		} else {
+		if ('.' == c || 'e' == c || 'E' == c)
+		{
+			return decodeDouble(token, jval);
+		}
+		else if (c < '0' || c > '9')
+		{
+			return addError("'" + string(token.pbeg, token.pend) + "' is not a number.", token.pbeg);
+		}
+		else
+		{
 			val = val * 10 + (c - '0');
 		}
 	}
@@ -1490,35 +1482,41 @@ bool jreader::_decode_number(jtoken& token, jvalue& jval)
 	return true;
 }
 
-bool jreader::_decode_double(jtoken& token, jvalue& jval)
+bool JReader::decodeDouble(Token &token, JValue &jval)
 {
-	const size_t buf_len = 64;
-	size_t len = size_t(token.pend - token.pbegin);
-	if (len < buf_len) {
-		char buf[buf_len] = { 0 };
-		::memcpy(buf, token.pbegin, len);
+	const size_t szbuf = 512;
+	size_t len = size_t(token.pend - token.pbeg);
+	if (len <= szbuf)
+	{
+		char buf[szbuf];
+		memcpy(buf, token.pbeg, len);
 		buf[len] = 0;
 		double val = 0;
-		if (1 == sscanf_s(buf, "%lf", &val)) {
+		if (1 == sscanf(buf, "%lf", &val))
+		{
 			jval = val;
 			return true;
 		}
 	}
-	return _add_error("'" + string(token.pbegin, token.pend) + "' is too large or not a number.", token.pbegin);
+	return addError("'" + string(token.pbeg, token.pend) + "' is too large or not a number.", token.pbeg);
 }
 
-bool jreader::_decode_string(jtoken& token, string& strdec)
+bool JReader::decodeString(Token &token, string &strdec)
 {
 	strdec = "";
-	const char* pcur = token.pbegin + 1;
-	const char* pend = token.pend - 1;
-	strdec.reserve(size_t(token.pend - token.pbegin));
-	while (pcur != pend) {
+	const char *pcur = token.pbeg + 1;
+	const char *pend = token.pend - 1;
+	strdec.reserve(size_t(token.pend - token.pbeg));
+	while (pcur != pend)
+	{
 		char c = *pcur++;
-		if ('\\' == c) {
-			if (pcur != pend) {
+		if ('\\' == c)
+		{
+			if (pcur != pend)
+			{
 				char escape = *pcur++;
-				switch (escape) {
+				switch (escape)
+				{
 				case '"':
 					strdec += '"';
 					break;
@@ -1544,7 +1542,7 @@ bool jreader::_decode_string(jtoken& token, string& strdec)
 					strdec += '/';
 					break;
 				case 'u':
-				{// based on description from http://en.wikipedia.org/wiki/UTF-8
+				{ // based on description from http://en.wikipedia.org/wiki/UTF-8
 
 					string strUnic;
 					strUnic.append(pcur, 4);
@@ -1552,25 +1550,33 @@ bool jreader::_decode_string(jtoken& token, string& strdec)
 					pcur += 4;
 
 					unsigned int cp = 0;
-					if (1 != sscanf_s(strUnic.c_str(), "%x", &cp)) {
-						return _add_error("Bad escape sequence in string", pcur);
+					if (1 != sscanf(strUnic.c_str(), "%x", &cp))
+					{
+						return addError("Bad escape sequence in string", pcur);
 					}
 
 					string strUTF8;
 
-					if (cp <= 0x7f) {
+					if (cp <= 0x7f)
+					{
 						strUTF8.resize(1);
 						strUTF8[0] = static_cast<char>(cp);
-					} else if (cp <= 0x7FF) {
+					}
+					else if (cp <= 0x7FF)
+					{
 						strUTF8.resize(2);
 						strUTF8[1] = static_cast<char>(0x80 | (0x3f & cp));
 						strUTF8[0] = static_cast<char>(0xC0 | (0x1f & (cp >> 6)));
-					} else if (cp <= 0xFFFF) {
+					}
+					else if (cp <= 0xFFFF)
+					{
 						strUTF8.resize(3);
 						strUTF8[2] = static_cast<char>(0x80 | (0x3f & cp));
 						strUTF8[1] = 0x80 | static_cast<char>((0x3f & (cp >> 6)));
 						strUTF8[0] = 0xE0 | static_cast<char>((0xf & (cp >> 12)));
-					} else if (cp <= 0x10FFFF) {
+					}
+					else if (cp <= 0x10FFFF)
+					{
 						strUTF8.resize(4);
 						strUTF8[3] = static_cast<char>(0x80 | (0x3f & cp));
 						strUTF8[2] = static_cast<char>(0x80 | (0x3f & (cp >> 6)));
@@ -1582,294 +1588,325 @@ bool jreader::_decode_string(jtoken& token, string& strdec)
 				}
 				break;
 				default:
-					return _add_error("Bad escape sequence in string", pcur);
+					return addError("Bad escape sequence in string", pcur);
 					break;
 				}
-			} else {
-				return _add_error("Empty escape sequence in string", pcur);
 			}
-		} else if ('"' == c) {
+			else
+			{
+				return addError("Empty escape sequence in string", pcur);
+			}
+		}
+		else if ('"' == c)
+		{
 			break;
-		} else {
+		}
+		else
+		{
 			strdec += c;
 		}
 	}
 	return true;
 }
 
-bool jreader::_add_error(const string& message, const char* ploc)
+bool JReader::addError(const string &message, const char *ploc)
 {
-	m_perror = ploc;
-	m_strerr = message;
+	m_pErr = ploc;
+	m_strErr = message;
 	return false;
 }
 
-char jreader::_get_next_char()
+char JReader::GetNextChar()
 {
-	return (m_pcursor == m_pend) ? 0 : *m_pcursor++;
+	return (m_pCur == m_pEnd) ? 0 : *m_pCur++;
 }
 
-void jreader::error(string& strmsg) const
+void JReader::error(string &strmsg) const
 {
 	strmsg = "";
 	int row = 1;
-	const char* pcur = m_pbegin;
-	const char* plast = m_pbegin;
-	while (pcur < m_perror && pcur <= m_pend) {
+	const char *pcur = m_pBeg;
+	const char *plast = m_pBeg;
+	while (pcur < m_pErr && pcur <= m_pEnd)
+	{
 		char c = *pcur++;
-		if (c == '\r' || c == '\n') {
-			if (c == '\r' && *pcur == '\n') {
+		if (c == '\r' || c == '\n')
+		{
+			if (c == '\r' && *pcur == '\n')
+			{
 				pcur++;
 			}
 			row++;
 			plast = pcur;
 		}
 	}
-	char msg[64] = { 0 };
-	::snprintf(msg, 64, "error: line %d, column %d, ", row, int(m_perror - plast) + 1);
-	strmsg += msg + m_strerr + "\n";
-}
-
-jwriter::jwriter()
-{
-	m_tab = "\t";
-	m_add_child = false;
+	char msg[64];
+	sprintf(msg, "Error: Line %d, Column %d, ", row, int(m_pErr - plast) + 1);
+	strmsg += msg + m_strErr + "\n";
 }
 
 // Class Writer
 // //////////////////////////////////////////////////////////////////
-void jwriter::write(const jvalue& jval, string& strdoc)
+void JWriter::FastWrite(const JValue &jval, string &strDoc)
 {
-	strdoc = "";
-	_write_value(jval, strdoc);
+	strDoc = "";
+	FastWriteValue(jval, strDoc);
+	//strDoc += "\n";
 }
 
-void jwriter::_write_value(const jvalue& jval, string& strdoc)
+void JWriter::FastWriteValue(const JValue &jval, string &strDoc)
 {
-	switch (jval.type()) {
-	case jvalue::E_NULL:
-		strdoc += "null";
-		break;
-	case jvalue::E_INT:
-		strdoc += v2s(jval.as_int64());
-		break;
-	case jvalue::E_BOOL:
-		strdoc += jval.as_bool() ? "true" : "false";
-		break;
-	case jvalue::E_FLOAT:
-		strdoc += v2s(jval.as_double());
-		break;
-	case jvalue::E_STRING:
-		strdoc += v2s(jval.as_cstr());
-		break;
-	case jvalue::E_ARRAY:
+	switch (jval.type())
 	{
-		strdoc += "[";
+	case JValue::E_NULL:
+		strDoc += "null";
+		break;
+	case JValue::E_INT:
+		strDoc += v2s(jval.asInt64());
+		break;
+	case JValue::E_BOOL:
+		strDoc += jval.asBool() ? "true" : "false";
+		break;
+	case JValue::E_FLOAT:
+		strDoc += v2s(jval.asFloat());
+		break;
+	case JValue::E_STRING:
+		strDoc += v2s(jval.asCString());
+		break;
+	case JValue::E_ARRAY:
+	{
+		strDoc += "[";
 		size_t usize = jval.size();
-		for (size_t i = 0; i < usize; i++) {
-			strdoc += (i > 0) ? "," : "";
-			_write_value(jval[i], strdoc);
+		for (size_t i = 0; i < usize; i++)
+		{
+			strDoc += (i > 0) ? "," : "";
+			FastWriteValue(jval[i], strDoc);
 		}
-		strdoc += "]";
+		strDoc += "]";
 	}
 	break;
-	case jvalue::E_OBJECT:
+	case JValue::E_OBJECT:
 	{
-		strdoc += "{";
-		vector<string> keys;
-		jval.get_keys(keys);
-		size_t num_key = keys.size();
-		for (size_t i = 0; i < num_key; i++) {
-			const string& key_name = keys[i];
-			strdoc += (i > 0) ? "," : "";
-			strdoc += v2s(key_name.c_str()) + ":";
-			_write_value(jval[key_name.c_str()], strdoc);
+		strDoc += "{";
+		vector<string> arrKeys;
+		jval.keys(arrKeys);
+		size_t usize = arrKeys.size();
+		for (size_t i = 0; i < usize; i++)
+		{
+			const string &name = arrKeys[i];
+			strDoc += (i > 0) ? "," : "";
+			strDoc += v2s(name.c_str()) + ":";
+			FastWriteValue(jval[name.c_str()], strDoc);
 		}
-		strdoc += "}";
+		strDoc += "}";
 	}
 	break;
-	case jvalue::E_DATE:
+	case JValue::E_DATE:
 	{
-		strdoc += "\"date:";
-		strdoc += d2s(jval.as_date());
-		strdoc += "\"";
+		strDoc += "\"date:";
+		strDoc += d2s(jval.asDate());
+		strDoc += "\"";
 	}
 	break;
-	case jvalue::E_DATA:
+	case JValue::E_DATA:
 	{
-		strdoc += "\"data:";
-		const string& data = jval.as_data();
-		jbase64 b64;
-		strdoc += b64.encode(data.data(), (int)data.size());
-		strdoc += "\"";
+		strDoc += "\"data:";
+		const string &strData = jval.asData();
+		ZBase64 b64;
+		strDoc += b64.Encode(strData.data(), (int)strData.size());
+		strDoc += "\"";
 	}
 	break;
 	}
 }
 
-const string& jwriter::style_write(const jvalue& jval)
+const string &JWriter::StyleWrite(const JValue &jval)
 {
-	m_strdoc = "";
-	m_indent = "";
-	m_add_child = false;
-	_style_write_value(jval);
-	m_strdoc += "\n";
-	return m_strdoc;
+	m_strDoc = "";
+	m_strTab = "";
+	m_bAddChild = false;
+	StyleWriteValue(jval);
+	m_strDoc += "\n";
+	return m_strDoc;
 }
 
-void jwriter::_style_write_value(const jvalue& jval)
+void JWriter::StyleWriteValue(const JValue &jval)
 {
-	switch (jval.type()) {
-	case jvalue::E_NULL:
-		_push_value("null");
-		break;
-	case jvalue::E_INT:
-		_push_value(v2s(jval.as_int64()));
-		break;
-	case jvalue::E_BOOL:
-		_push_value(jval.as_bool() ? "true" : "false");
-		break;
-	case jvalue::E_FLOAT:
-		_push_value(v2s(jval.as_double()));
-		break;
-	case jvalue::E_STRING:
-		_push_value(v2s(jval.as_cstr()));
-		break;
-	case jvalue::E_ARRAY:
-		_style_write_array_value(jval);
-		break;
-	case jvalue::E_OBJECT:
+	switch (jval.type())
 	{
-		vector<string> keys;
-		jval.get_keys(keys);
-		if (!keys.empty()) {
-			m_strdoc += "{";
-			m_indent += m_tab;
-			size_t num_key = keys.size();
-			for (size_t i = 0; i < num_key; i++) {
-				const string& key_name = keys[i];
-				m_strdoc += (i > 0) ? "," : "";
-				m_strdoc += '\n' + m_indent + v2s(key_name.c_str()) + ": ";
-				_style_write_value(jval[key_name]);
+	case JValue::E_NULL:
+		PushValue("null");
+		break;
+	case JValue::E_INT:
+		PushValue(v2s(jval.asInt64()));
+		break;
+	case JValue::E_BOOL:
+		PushValue(jval.asBool() ? "true" : "false");
+		break;
+	case JValue::E_FLOAT:
+		PushValue(v2s(jval.asFloat()));
+		break;
+	case JValue::E_STRING:
+		PushValue(v2s(jval.asCString()));
+		break;
+	case JValue::E_ARRAY:
+		StyleWriteArrayValue(jval);
+		break;
+	case JValue::E_OBJECT:
+	{
+		vector<string> arrKeys;
+		jval.keys(arrKeys);
+		if (!arrKeys.empty())
+		{
+			m_strDoc += '\n' + m_strTab + "{";
+			m_strTab += '\t';
+			size_t usize = arrKeys.size();
+			for (size_t i = 0; i < usize; i++)
+			{
+				const string &name = arrKeys[i];
+				m_strDoc += (i > 0) ? "," : "";
+				m_strDoc += '\n' + m_strTab + v2s(name.c_str()) + " : ";
+				StyleWriteValue(jval[name]);
 			}
-			m_indent.resize(m_indent.size() - 1);
-			m_strdoc += '\n' + m_indent + "}";
-		} else {
-			_push_value("{}");
+			m_strTab.resize(m_strTab.size() - 1);
+			m_strDoc += '\n' + m_strTab + "}";
+		}
+		else
+		{
+			PushValue("{}");
 		}
 	}
 	break;
-	case jvalue::E_DATE:
+	case JValue::E_DATE:
 	{
-		string strdoc;
-		strdoc += "\"date:";
-		strdoc += d2s(jval.as_date());
-		strdoc += "\"";
-		_push_value(strdoc);
+		string strDoc;
+		strDoc += "\"date:";
+		strDoc += d2s(jval.asDate());
+		strDoc += "\"";
+		PushValue(strDoc);
 	}
 	break;
-	case jvalue::E_DATA:
+	case JValue::E_DATA:
 	{
-		string strdoc;
-		strdoc += "\"data:";
-		const string& data = jval.as_data();
-		jbase64 b64;
-		strdoc += b64.encode(data.data(), (int)data.size());
-		strdoc += "\"";
-		_push_value(strdoc);
+		string strDoc;
+		strDoc += "\"data:";
+		const string &strData = jval.asData();
+		ZBase64 b64;
+		strDoc += b64.Encode(strData.data(), (int)strData.size());
+		strDoc += "\"";
+		PushValue(strDoc);
 	}
 	break;
 	}
 }
 
-void jwriter::_style_write_array_value(const jvalue& jval)
+void JWriter::StyleWriteArrayValue(const JValue &jval)
 {
 	size_t usize = jval.size();
-	if (usize > 0) {
-		bool isArrayMultiLine = _is_multiline_array(jval);
-		if (isArrayMultiLine) {
-			m_strdoc += "[";
-			m_indent += m_tab;
-			bool hasChildValue = !m_child_values.empty();
-			for (size_t i = 0; i < usize; i++) {
-				m_strdoc += (i > 0) ? "," : "";
-				if (hasChildValue) {
-					m_strdoc += '\n' + m_indent + m_child_values[i];
-				} else {
-					m_strdoc += '\n' + m_indent;
-					_style_write_value(jval[i]);
+	if (usize > 0)
+	{
+		bool isArrayMultiLine = isMultineArray(jval);
+		if (isArrayMultiLine)
+		{
+			m_strDoc += '\n' + m_strTab + "[";
+			m_strTab += '\t';
+			bool hasChildValue = !m_childValues.empty();
+			for (size_t i = 0; i < usize; i++)
+			{
+				m_strDoc += (i > 0) ? "," : "";
+				if (hasChildValue)
+				{
+					m_strDoc += '\n' + m_strTab + m_childValues[i];
+				}
+				else
+				{
+					m_strDoc += '\n' + m_strTab;
+					StyleWriteValue(jval[i]);
 				}
 			}
-			m_indent.resize(m_indent.size() - 1);
-			m_strdoc += '\n' + m_indent + "]";
-		} else {
-			m_strdoc += "[ ";
-			for (size_t i = 0; i < usize; ++i) {
-				m_strdoc += (i > 0) ? ", " : "";
-				m_strdoc += m_child_values[i];
-			}
-			m_strdoc += " ]";
+			m_strTab.resize(m_strTab.size() - 1);
+			m_strDoc += '\n' + m_strTab + "]";
 		}
-	} else {
-		_push_value("[]");
+		else
+		{
+			m_strDoc += "[ ";
+			for (size_t i = 0; i < usize; ++i)
+			{
+				m_strDoc += (i > 0) ? ", " : "";
+				m_strDoc += m_childValues[i];
+			}
+			m_strDoc += " ]";
+		}
+	}
+	else
+	{
+		PushValue("[]");
 	}
 }
 
-bool jwriter::_is_multiline_array(const jvalue& jval)
+bool JWriter::isMultineArray(const JValue &jval)
 {
-	m_child_values.clear();
+	m_childValues.clear();
 	size_t usize = jval.size();
-	bool is_multiline = (usize >= 25);
-	if (!is_multiline) {
-		for (size_t i = 0; i < usize; i++) {
-			if (jval[i].size() > 0) {
-				is_multiline = true;
+	bool isMultiLine = (usize >= 25);
+	if (!isMultiLine)
+	{
+		for (size_t i = 0; i < usize; i++)
+		{
+			if (jval[i].size() > 0)
+			{
+				isMultiLine = true;
 				break;
 			}
 		}
 	}
-	if (!is_multiline) {
-		m_add_child = true;
-		m_child_values.reserve(usize);
+	if (!isMultiLine)
+	{
+		m_bAddChild = true;
+		m_childValues.reserve(usize);
 		size_t lineLength = 4 + (usize - 1) * 2; // '[ ' + ', '*n + ' ]'
-		for (size_t i = 0; i < usize; i++) {
-			_style_write_value(jval[i]);
-			lineLength += m_child_values[i].length();
+		for (size_t i = 0; i < usize; i++)
+		{
+			StyleWriteValue(jval[i]);
+			lineLength += m_childValues[i].length();
 		}
-		m_add_child = false;
-		is_multiline = lineLength >= 75;
+		m_bAddChild = false;
+		isMultiLine = lineLength >= 75;
 	}
-	return is_multiline;
+	return isMultiLine;
 }
 
-void jwriter::_push_value(const string& strval)
+void JWriter::PushValue(const string &strval)
 {
-	if (!m_add_child) {
-		m_strdoc += strval;
-	} else {
-		m_child_values.push_back(strval);
+	if (!m_bAddChild)
+	{
+		m_strDoc += strval;
+	}
+	else
+	{
+		m_childValues.push_back(strval);
 	}
 }
 
-string jwriter::v2s(int64_t val)
+string JWriter::v2s(int64_t val)
 {
-	char buf[32] = { 0 };
-	snprintf(buf, 32, "%" PRId64, val);
+	char buf[32];
+	sprintf(buf, "%" PRId64, val);
 	return buf;
 }
 
-string jwriter::v2s(double val)
+string JWriter::v2s(double val)
 {
-	char buf[128] = { 0 };
-	snprintf(buf, 128, "%g", val);
+	char buf[512];
+	sprintf(buf, "%g", val);
 	return buf;
 }
 
-string jwriter::d2s(time_t t)
+string JWriter::d2s(time_t t)
 {
-	t = (t > 0x7933F8EFF) ? (0x7933F8EFF - 1) : t;
+	//t = (t > 0x7933F8EFF) ? (0x7933F8EFF - 1) : t;
 
-	tm ft = { 0 };
+	tm ft = {0};
 
 #ifdef _WIN32
 	localtime_s(&ft, &t);
@@ -1884,37 +1921,46 @@ string jwriter::d2s(time_t t)
 	ft.tm_min = (ft.tm_min < 0) ? 0 : ft.tm_min;
 	ft.tm_sec = (ft.tm_sec < 0) ? 0 : ft.tm_sec;
 
-	char date[64] = { 0 };
-	snprintf(date, 64, "%04d-%02d-%02dT%02d:%02d:%02dZ", ft.tm_year + 1900, ft.tm_mon + 1, ft.tm_mday, ft.tm_hour, ft.tm_min, ft.tm_sec);
-	return date;
+	char szDate[64] = {0};
+	sprintf(szDate, "%04d-%02d-%02dT%02d:%02d:%02dZ", ft.tm_year + 1900, ft.tm_mon + 1, ft.tm_mday, ft.tm_hour, ft.tm_min, ft.tm_sec);
+	return szDate;
 }
 
-string jwriter::v2s(const char* pstr)
+string JWriter::v2s(const char *pstr)
 {
-	if (NULL != strpbrk(pstr, "\"\\\b\f\n\r\t")) {
+	if (NULL != strpbrk(pstr, "\"\\\b\f\n\r\t"))
+	{
 		string ret;
 		ret.reserve(strlen(pstr) * 2 + 3);
 		ret += "\"";
-		for (const char* c = pstr; 0 != *c; c++) {
-			switch (*c) {
+		for (const char *c = pstr; 0 != *c; c++)
+		{
+			switch (*c)
+			{
 			case '\\':
 			{
 				c++;
-				bool is_unicode = false;
-				if ('u' == *c) {
+				bool bUnicode = false;
+				if ('u' == *c)
+				{
 					bool bFlag = true;
-					for (int i = 1; i <= 4; i++) {
-						if (!isdigit(*(c + i))) {
+					for (int i = 1; i <= 4; i++)
+					{
+						if (!isdigit(*(c + i)))
+						{
 							bFlag = false;
 							break;
 						}
 					}
-					is_unicode = bFlag;
+					bUnicode = bFlag;
 				}
 
-				if (true == is_unicode) {
+				if (true == bUnicode)
+				{
 					ret += "\\u";
-				} else {
+				}
+				else
+				{
 					ret += "\\\\";
 					c--;
 				}
@@ -1945,251 +1991,152 @@ string jwriter::v2s(const char* pstr)
 		}
 		ret += "\"";
 		return ret;
-	} else {
+	}
+	else
+	{
 		return string("\"") + pstr + "\"";
 	}
 }
 
-void jwriter::write_to_html(const jvalue& jval, string& strdoc)
-{
-	strdoc = "";
-	_write_value_to_html(jval, strdoc);
-	strdoc += "\n";
-}
-
-void jwriter::_write_value_to_html(const jvalue& jval, string& strdoc)
-{
-
-	switch (jval.type()) {
-	case jvalue::E_NULL:
-		strdoc += "null";
-		break;
-	case jvalue::E_INT:
-		strdoc += v2s(jval.as_int64());
-		break;
-	case jvalue::E_BOOL:
-		strdoc += jval.as_bool() ? "true" : "false";
-		break;
-	case jvalue::E_FLOAT:
-		strdoc += v2s(jval.as_double());
-		break;
-	case jvalue::E_STRING:
-		strdoc += vstring2s(jval.as_cstr()); //don't escape here, escape before
-		break;
-	case jvalue::E_ARRAY:
-	{
-		strdoc += "[";
-		size_t usize = jval.size();
-		for (size_t i = 0; i < usize; i++) {
-			strdoc += (i > 0) ? "," : "";
-			_write_value_to_html(jval[i], strdoc);
-		}
-		strdoc += "]";
-	}
-	break;
-	case jvalue::E_OBJECT:
-	{
-		strdoc += "{";
-		vector<string> keys;
-		jval.get_keys(keys);
-		size_t num_key = keys.size();
-		for (size_t i = 0; i < num_key; i++) {
-			const string& key_name = keys[i];
-			strdoc += (i > 0) ? "," : "";
-			strdoc += vstring2s(key_name.c_str()) + ":";
-			_write_value_to_html(jval[key_name.c_str()], strdoc);
-		}
-		strdoc += "}";
-	}
-	break;
-	case jvalue::E_DATE:
-	{
-		strdoc += "\\\"date:";
-		strdoc += d2s(jval.as_date());
-		strdoc += "\\\"";
-	}
-	break;
-	case jvalue::E_DATA:
-	{
-		strdoc += "\\\"data:";
-		const string& data = jval.as_data();
-		jbase64 b64;
-		strdoc += b64.encode(data.data(), (int)data.size());
-		strdoc += "\\\"";
-	}
-	break;
-	}
-}
-
-string jwriter::vstring2s(const char* pstr)
+std::string JWriter::vstring2s(const char *pstr)
 {
 	return string("\\\"") + pstr + "\\\"";
-
-}
-
-string jwriter::vstring2html(const char* pstr)
-{
-
-	if (NULL != strpbrk(pstr, "<>\"")) {
-		string ret;
-		ret.reserve(strlen(pstr) * 2 + 3);
-		ret += "\\\"";
-		for (const char* c = pstr; 0 != *c; c++) {
-			switch (*c) {
-			case '<':
-				ret += "&lt;";
-				break;
-			case '>':
-				ret += "&gt;";
-				break;
-			case '\"':
-				ret += "&quot;";
-				break;
-				//	case '&':	ret += "&amp;";	break;
-			default:
-				ret += *c;
-				break;
-			}
-		}
-		ret += "\\\"";
-		return ret;
-	} else {
-		return string("\\\"") + pstr + "\\\"";
-	}
-
 }
 
 //////////////////////////////////////////////////////////////////////////
-jpreader::jpreader()
+//////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////
+
+#define BE16TOH(x) ((((x)&0xFF00) >> 8) | (((x)&0x00FF) << 8))
+
+#define BE32TOH(x) ((((x)&0xFF000000) >> 24) | (((x)&0x00FF0000) >> 8) | (((x)&0x0000FF00) << 8) | (((x)&0x000000FF) << 24))
+
+#define BE64TOH(x) ((((x)&0xFF00000000000000ull) >> 56) | (((x)&0x00FF000000000000ull) >> 40) | (((x)&0x0000FF0000000000ull) >> 24) | (((x)&0x000000FF00000000ull) >> 8) | (((x)&0x00000000FF000000ull) << 8) | (((x)&0x0000000000FF0000ull) << 24) | (((x)&0x000000000000FF00ull) << 40) | (((x)&0x00000000000000FFull) << 56))
+
+//////////////////////////////////////////////////////////////////////////
+PReader::PReader()
 {
 	//xml
-	m_pbegin = NULL;
-	m_pend = NULL;
-	m_pcursor = NULL;
-	m_perror = NULL;
+	m_pBeg = NULL;
+	m_pEnd = NULL;
+	m_pCur = NULL;
+	m_pErr = NULL;
 
 	//binary
-	m_ptrailer = NULL;
-	m_num_objects = 0;
-	m_offset_table_offset_size = 0;
-	m_poffset_table = 0;
-	m_object_ref_size = 0;
-	m_top_object_offset = 0;
+	m_pTrailer = NULL;
+	m_uObjects = 0;
+	m_uOffsetSize = 0;
+	m_pOffsetTable = 0;
+	m_uDictParamSize = 0;
 }
 
-bool jpreader::parse(const char* pdoc, size_t len, jvalue& root, bool* is_binary)
+bool PReader::parse(const char *pdoc, size_t len, JValue &root)
 {
 	root.clear();
-	if (NULL == pdoc) {
+	if (NULL == pdoc)
+	{
 		return false;
 	}
 
-	if (len < 30) {
+	if (len < 30)
+	{
 		return false;
 	}
 
-	if (0 == ::memcmp(pdoc, "bplist00", 8)) {
-		if (NULL != is_binary) {
-			*is_binary = true;
-		}
-		return parse_binary(pdoc, len, root);
-	} else {
-		if (NULL != is_binary) {
-			*is_binary = false;
-		}
-		m_pbegin = pdoc;
-		m_pend = m_pbegin + len;
-		m_pcursor = m_pbegin;
-		m_perror = m_pbegin;
-		m_strerr = "null";
+	if (0 == memcmp(pdoc, "bplist00", 8))
+	{
+		return parseBinary(pdoc, len, root);
+	}
+	else
+	{
+		m_pBeg = pdoc;
+		m_pEnd = m_pBeg + len;
+		m_pCur = m_pBeg;
+		m_pErr = m_pBeg;
+		m_strErr = "null";
 
-		ptoken token;
-		_read_token(token);
-		return _read_value(root, token);
+		Token token;
+		readToken(token);
+		return readValue(root, token);
 	}
 }
 
-bool jpreader::_read_value(jvalue& pval, ptoken& token)
+bool PReader::readValue(JValue &pval, Token &token)
 {
-	switch (token.type) {
-	case ptoken::E_PTOKEN_TRUE:
+	switch (token.type)
+	{
+	case Token::E_True:
 		pval = true;
 		break;
-	case ptoken::E_PTOKEN_FALSE:
+	case Token::E_False:
 		pval = false;
 		break;
-	case ptoken::E_PTOKEN_NULL:
-		pval = jvalue();
+	case Token::E_Null:
+		pval = JValue();
 		break;
-	case ptoken::E_PTOKEN_STRING_NULL:
-		pval = jvalue(jvalue::E_STRING);
+	case Token::E_Integer:
+		return decodeNumber(token, pval);
 		break;
-	case ptoken::E_PTOKEN_DICTIONARY_NULL:
-		pval = jvalue(jvalue::E_OBJECT);
+	case Token::E_Real:
+		return decodeDouble(token, pval);
 		break;
-	case ptoken::E_PTOKEN_ARRAY_NULL:
-		pval = jvalue(jvalue::E_ARRAY);
+	case Token::E_ArrayNull:
+		pval = JValue(JValue::E_ARRAY);
 		break;
-	case ptoken::E_PTOKEN_DATA_NULL:
-		pval = jvalue(jvalue::E_DATA);
+	case Token::E_ArrayBegin:
+		return readArray(pval);
 		break;
-	case ptoken::E_PTOKEN_DATE_NULL:
-		pval = jvalue(jvalue::E_DATE);
+	case Token::E_DictionaryNull:
+		pval = JValue(JValue::E_OBJECT);
 		break;
-	case ptoken::E_PTOKEN_INTEGER_NULL:
-		pval = jvalue(jvalue::E_INT);
+	case Token::E_DictionaryBegin:
+		return readDictionary(pval);
 		break;
-	case ptoken::E_PTOKEN_REAL_NULL:
-		pval = jvalue(jvalue::E_FLOAT);
-		break;
-	case ptoken::E_PTOKEN_NUMBER:
-		return _decode_number(token, pval);
-		break;
-	case ptoken::E_PTOKEN_ARRAY_BEGIN:
-		return _read_array(pval);
-		break;
-	case ptoken::E_PTOKEN_DICTIONARY_BEGIN:
-		return _read_dictionary(pval);
-		break;
-	case ptoken::E_PTOKEN_DATE:
+	case Token::E_Date:
 	{
 		string strval;
-		_decode_string(token, strval);
+		decodeString(token, strval);
 
-		tm ft = { 0 };
-		::sscanf_s(strval.c_str(), "%04d-%02d-%02dT%02d:%02d:%02dZ", &ft.tm_year, &ft.tm_mon, &ft.tm_mday, &ft.tm_hour, &ft.tm_min, &ft.tm_sec);
+		tm ft = {0};
+		sscanf(strval.c_str(), "%04d-%02d-%02dT%02d:%02d:%02dZ", &ft.tm_year, &ft.tm_mon, &ft.tm_mday, &ft.tm_hour, &ft.tm_min, &ft.tm_sec);
 		ft.tm_mon -= 1;
 		ft.tm_year -= 1900;
-		pval.assign_date(mktime(&ft));
+		pval.assignDate(mktime(&ft));
 	}
 	break;
-	case ptoken::E_PTOKEN_DATA:
+	case Token::E_Data:
 	{
 		string strval;
-		_decode_string(token, strval);
-		pval.assign_data(strval.c_str());
+		decodeString(token, strval);
+
+		ZBase64 b64;
+		int nDecLen = 0;
+		const char *data = b64.Decode(strval.data(), (int)strval.size(), &nDecLen);
+		pval.assignData(data, nDecLen);
 	}
 	break;
-	case ptoken::E_PTOKEN_STRING:
+	case Token::E_String:
 	{
 		string strval;
-		_decode_string(token, strval);
+		decodeString(token, strval, false);
+		XMLUnescape(strval);
 		pval = strval.c_str();
 	}
 	break;
 	default:
-		return _add_error("Syntax error: value, dictionary or array expected.", token.pbegin);
+		return addError("Syntax error: value, dictionary or array expected.", token.pbeg);
 		break;
 	}
 	return true;
 }
 
-bool jpreader::_read_label(string& label)
+bool PReader::readLabel(string &label)
 {
-	_skip_spaces();
+	skipSpaces();
 
-	char c = *m_pcursor++;
-	if ('<' != c) {
+	char c = *m_pCur++;
+	if ('<' != c)
+	{
 		return false;
 	}
 
@@ -2198,23 +2145,31 @@ bool jpreader::_read_label(string& label)
 	label += c;
 
 	bool bEnd = false;
-	while (m_pcursor != m_pend) {
-		c = *m_pcursor++;
-		if ('>' == c) {
-			if ('/' == *(m_pcursor - 1) || '?' == *(m_pcursor - 1)) {
-				label += *(m_pcursor - 1);
+	while (m_pCur != m_pEnd)
+	{
+		c = *m_pCur++;
+		if ('>' == c)
+		{
+			if ('/' == *(m_pCur - 1) || '?' == *(m_pCur - 1))
+			{
+				label += *(m_pCur - 1);
 			}
 
 			label += c;
 			break;
-		} else if (' ' == c) {
+		}
+		else if (' ' == c)
+		{
 			bEnd = true;
-		} else if (!bEnd) {
+		}
+		else if (!bEnd)
+		{
 			label += c;
 		}
 	}
 
-	if ('>' != c) {
+	if ('>' != c)
+	{
 		label.clear();
 		return false;
 	}
@@ -2222,610 +2177,363 @@ bool jpreader::_read_label(string& label)
 	return (!label.empty());
 }
 
-void jpreader::_end_label(ptoken& token, const char* end_label)
+void PReader::endLabel(Token &token, const char *szLabel)
 {
 	string label;
-	_read_label(label);
-	if (end_label != label) {
-		token.type = ptoken::E_PTOKEN_ERROR;
+	readLabel(label);
+	if (szLabel != label)
+	{
+		token.type = Token::E_Error;
 	}
 }
 
-bool jpreader::_read_token(ptoken& token)
+bool PReader::readToken(Token &token)
 {
 	string label;
-	if (!_read_label(label)) {
-		token.type = ptoken::E_PTOKEN_ERROR;
+	if (!readLabel(label))
+	{
+		token.type = Token::E_Error;
 		return false;
 	}
 
-	if ('?' == label.at(1) || '!' == label.at(1)) {
-		return _read_token(token);
+	if ('?' == label.at(1) || '!' == label.at(1))
+	{
+		return readToken(token);
 	}
 
-	if ("<dict>" == label) {
-		token.type = ptoken::E_PTOKEN_DICTIONARY_BEGIN;
-	} else if ("</dict>" == label) {
-		token.type = ptoken::E_PTOKEN_DICTIONARY_END;
-	} else if ("<array>" == label) {
-		token.type = ptoken::E_PTOKEN_ARRAY_BEGIN;
-	} else if ("</array>" == label) {
-		token.type = ptoken::E_PTOKEN_ARRAY_END;
-	} else if ("<key>" == label) {
-		token.pbegin = m_pcursor;
-		token.type = _read_string() ? ptoken::E_PTOKEN_KEY : ptoken::E_PTOKEN_ERROR;
-		token.pend = m_pcursor;
-		_end_label(token, "</key>");
-	} else if ("<string>" == label) {
-		token.pbegin = m_pcursor;
-		token.type = _read_string() ? ptoken::E_PTOKEN_STRING : ptoken::E_PTOKEN_ERROR;
-		token.pend = m_pcursor;
-		_end_label(token, "</string>");
-	} else if ("<date>" == label) {
-		token.pbegin = m_pcursor;
-		token.type = _read_string() ? ptoken::E_PTOKEN_DATE : ptoken::E_PTOKEN_ERROR;
-		token.pend = m_pcursor;
-		_end_label(token, "</date>");
-	} else if ("<data>" == label) {
-		token.pbegin = m_pcursor;
-		token.type = _read_string() ? ptoken::E_PTOKEN_DATA : ptoken::E_PTOKEN_ERROR;
-		token.pend = m_pcursor;
-		_end_label(token, "</data>");
-	} else if ("<integer>" == label) {
-		token.pbegin = m_pcursor;
-		token.type = _read_number() ? ptoken::E_PTOKEN_NUMBER : ptoken::E_PTOKEN_ERROR;
-		token.pend = m_pcursor;
-		_end_label(token, "</integer>");
-	} else if ("<real>" == label) {
-		token.pbegin = m_pcursor;
-		token.type = _read_number() ? ptoken::E_PTOKEN_NUMBER : ptoken::E_PTOKEN_ERROR;
-		token.pend = m_pcursor;
-		_end_label(token, "</real>");
-	} else if ("<true/>" == label) {
-		token.type = ptoken::E_PTOKEN_TRUE;
-	} else if ("<false/>" == label) {
-		token.type = ptoken::E_PTOKEN_FALSE;
-	} else if ("<dict/>" == label) {
-		token.type = ptoken::E_PTOKEN_DICTIONARY_NULL;
-	} else if ("<array/>" == label) {
-		token.type = ptoken::E_PTOKEN_ARRAY_NULL;
-	} else if ("<data/>" == label) {
-		token.type = ptoken::E_PTOKEN_DATA_NULL;
-	} else if ("<date/>" == label) {
-		token.type = ptoken::E_PTOKEN_DATE_NULL;
-	} else if ("<integer/>" == label) {
-		token.type = ptoken::E_PTOKEN_INTEGER_NULL;
-	} else if ("<real/>" == label) {
-		token.type = ptoken::E_PTOKEN_REAL_NULL;
-	} else if ("<string/>" == label) {
-		token.type = ptoken::E_PTOKEN_STRING_NULL;
-	} else if ("<plist>" == label) {
-		return _read_token(token);
-	} else if ("</plist>" == label || "<plist/>" == label) {
-		token.type = ptoken::E_PTOKEN_END;
-	} else {
-		token.type = ptoken::E_PTOKEN_ERROR;
+	if ("<dict>" == label)
+	{
+		token.type = Token::E_DictionaryBegin;
+	}
+	else if ("</dict>" == label)
+	{
+		token.type = Token::E_DictionaryEnd;
+	}
+	else if ("<array>" == label)
+	{
+		token.type = Token::E_ArrayBegin;
+	}
+	else if ("</array>" == label)
+	{
+		token.type = Token::E_ArrayEnd;
+	}
+	else if ("<key>" == label)
+	{
+		token.pbeg = m_pCur;
+		token.type = readString() ? Token::E_Key : Token::E_Error;
+		token.pend = m_pCur;
+
+		endLabel(token, "</key>");
+	}
+	else if ("<key/>" == label)
+	{
+		token.type = Token::E_Key;
+	}
+	else if ("<string>" == label)
+	{
+		token.pbeg = m_pCur;
+		token.type = readString() ? Token::E_String : Token::E_Error;
+		token.pend = m_pCur;
+
+		endLabel(token, "</string>");
+	}
+	else if ("<date>" == label)
+	{
+		token.pbeg = m_pCur;
+		token.type = readString() ? Token::E_Date : Token::E_Error;
+		token.pend = m_pCur;
+
+		endLabel(token, "</date>");
+	}
+	else if ("<data>" == label)
+	{
+		token.pbeg = m_pCur;
+		token.type = readString() ? Token::E_Data : Token::E_Error;
+		token.pend = m_pCur;
+
+		endLabel(token, "</data>");
+	}
+	else if ("<integer>" == label)
+	{
+		token.pbeg = m_pCur;
+		token.type = readNumber() ? Token::E_Integer : Token::E_Error;
+		token.pend = m_pCur;
+
+		endLabel(token, "</integer>");
+	}
+	else if ("<real>" == label)
+	{
+		token.pbeg = m_pCur;
+		token.type = readNumber() ? Token::E_Real : Token::E_Error;
+		token.pend = m_pCur;
+
+		endLabel(token, "</real>");
+	}
+	else if ("<true/>" == label)
+	{
+		token.type = Token::E_True;
+	}
+	else if ("<false/>" == label)
+	{
+		token.type = Token::E_False;
+	}
+	else if ("<array/>" == label)
+	{
+		token.type = Token::E_ArrayNull;
+	}
+	else if ("<dict/>" == label)
+	{
+		token.type = Token::E_DictionaryNull;
+	}
+	else if ("<data/>" == label || "<date/>" == label || "<string/>" == label || "<integer/>" == label || "<real/>" == label)
+	{
+		token.type = Token::E_Null;
+	}
+	else if ("<plist>" == label)
+	{
+		return readToken(token);
+	}
+	else if ("</plist>" == label || "<plist/>" == label)
+	{
+		token.type = Token::E_End;
+	}
+	else
+	{
+		token.type = Token::E_Error;
 	}
 
 	return true;
 }
 
-void jpreader::_skip_spaces()
+void PReader::skipSpaces()
 {
-	while (m_pcursor != m_pend) {
-		char c = *m_pcursor;
-		if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-			m_pcursor++;
-		} else {
+	while (m_pCur != m_pEnd)
+	{
+		char c = *m_pCur;
+		if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+		{
+			m_pCur++;
+		}
+		else
+		{
 			break;
 		}
 	}
 }
 
-bool jpreader::_read_number()
+bool PReader::readNumber()
 {
-	while (m_pcursor != m_pend) {
-		char c = *m_pcursor;
-		if ((c >= '0' && c <= '9') || (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-')) {
-			++m_pcursor;
-		} else {
+	while (m_pCur != m_pEnd)
+	{
+		char c = *m_pCur;
+		if ((c >= '0' && c <= '9') || (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-'))
+		{
+			++m_pCur;
+		}
+		else
+		{
 			break;
 		}
 	}
 	return true;
 }
 
-bool jpreader::_read_string()
+bool PReader::readString()
 {
-	while (m_pcursor != m_pend) {
-		if ('<' == *m_pcursor) {
+	while (m_pCur != m_pEnd)
+	{
+		if ('<' == *m_pCur)
+		{
 			break;
 		}
-		m_pcursor++;
+		m_pCur++;
 	}
-	return ('<' == *m_pcursor);
+	return ('<' == *m_pCur);
 }
 
-bool jpreader::_read_dictionary(jvalue& pval)
+bool PReader::readDictionary(JValue &pval)
 {
-	ptoken key;
-	string strkey;
-	if (jvalue::E_OBJECT != pval.type()) {
-		pval = jvalue(jvalue::E_OBJECT);
-	}
-	while (_read_token(key)) {
-		if (ptoken::E_PTOKEN_DICTIONARY_END == key.type) {//empty
+	Token key;
+	string strKey;
+	pval = JValue(JValue::E_OBJECT);
+	while (readToken(key))
+	{
+		if (Token::E_DictionaryEnd == key.type)
+		{ //empty
 			return true;
 		}
 
-		if (ptoken::E_PTOKEN_KEY != key.type) {
+		if (Token::E_Key != key.type)
+		{
 			break;
 		}
 
-		strkey = "";
-		if (!_decode_string(key, strkey)) {
+		strKey = "";
+		if (!decodeString(key, strKey))
+		{
 			return false;
 		}
+		XMLUnescape(strKey);
 
-		ptoken val;
-		_read_token(val);
-		if (!_read_value(pval[strkey.c_str()], val)) {
+		Token val;
+		readToken(val);
+		if (!readValue(pval[strKey.c_str()], val))
+		{
 			return false;
 		}
 	}
-	return _add_error("missing '</dict>' or dictionary member name", key.pbegin);
+	return addError("Missing '</dict>' or dictionary member name", key.pbeg);
 }
 
-bool jpreader::_read_array(jvalue& pval)
+bool PReader::readArray(JValue &pval)
 {
-	pval = jvalue(jvalue::E_ARRAY);
+	pval = JValue(JValue::E_ARRAY);
 
 	size_t index = 0;
-	while (true) {
-		ptoken elem;
-		_read_token(elem);
-		if (ptoken::E_PTOKEN_ARRAY_END == elem.type) {
+	while (true)
+	{
+		Token token;
+		readToken(token);
+		if (Token::E_ArrayEnd == token.type)
+		{
 			return true;
-		} else if (ptoken::E_PTOKEN_KEY == elem.type) { //dictionary, found in ipod nano 1
-			string strkey = "";
-			if (!_decode_string(elem, strkey)) {
-				return false;
-			}
-			ptoken tval;
-			_read_token(tval);
-			if (!_read_value(pval[index++][strkey.c_str()], tval)) {
-				return false;
-			}
-		} else {
-			if (!_read_value(pval[index++], elem)) {
-				return false;
-			}
+		}
+
+		if (!readValue(pval[index++], token))
+		{
+			return false;
 		}
 	}
 
 	return true;
 }
 
-bool jpreader::_decode_number(ptoken& token, jvalue& pval)
+bool PReader::decodeNumber(Token &token, JValue &pval)
 {
 	int64_t val = 0;
-	bool is_negative = false;
-	const char* pcursor = token.pbegin;
-	if ('-' == *pcursor) {
-		pcursor++;
-		is_negative = true;
+	bool isNeg = false;
+	const char *pcur = token.pbeg;
+	if ('-' == *pcur)
+	{
+		pcur++;
+		isNeg = true;
 	}
-	for (const char* p = pcursor; p != token.pend; p++) {
+	for (const char *p = pcur; p != token.pend; p++)
+	{
 		char c = *p;
-		if ('.' == c || 'e' == c || 'E' == c) {
-			return _decode_double(token, pval);
-		} else if (c < '0' || c > '9') {
-			return _add_error("'" + string(token.pbegin, token.pend) + "' is not a number.", token.pbegin);
-		} else {
+		if ('.' == c || 'e' == c || 'E' == c)
+		{
+			return decodeDouble(token, pval);
+		}
+		else if (c < '0' || c > '9')
+		{
+			return addError("'" + string(token.pbeg, token.pend) + "' is not a number.", token.pbeg);
+		}
+		else
+		{
 			val = val * 10 + (c - '0');
 		}
 	}
-	pval = is_negative ? -val : val;
+	pval = isNeg ? -val : val;
 	return true;
 }
 
-bool jpreader::_decode_double(ptoken& token, jvalue& pval)
+bool PReader::decodeDouble(Token &token, JValue &pval)
 {
-	const size_t buf_len = 64;
-	size_t len = size_t(token.pend - token.pbegin);
-	if (len < buf_len) {
-		char buf[buf_len] = { 0 };
-		::memcpy(buf, token.pbegin, len);
+	const size_t szbuf = 512;
+	size_t len = size_t(token.pend - token.pbeg);
+	if (len <= szbuf)
+	{
+		char buf[szbuf];
+		memcpy(buf, token.pbeg, len);
 		buf[len] = 0;
 		double val = 0;
-		if (1 == sscanf_s(buf, "%lf", &val)) {
+		if (1 == sscanf(buf, "%lf", &val))
+		{
 			pval = val;
 			return true;
 		}
 	}
-	return _add_error("'" + string(token.pbegin, token.pend) + "' is too large or not a number.", token.pbegin);
+	return addError("'" + string(token.pbeg, token.pend) + "' is too large or not a number.", token.pbeg);
 }
 
-bool jpreader::_decode_string(ptoken& token, string& strdec)
+bool PReader::decodeString(Token &token, string &strdec, bool filter)
 {
-	const char* pcursor = token.pbegin;
-	const char* pend = token.pend;
-	strdec.reserve(size_t(token.pend - token.pbegin) + 6);
-	while (pcursor != pend) {
-		char c = *pcursor++;
-		if ('\n' != c && '\r' != c && '\t' != c) {
-			strdec += c;
+	const char *pcur = token.pbeg;
+	const char *pend = token.pend;
+	strdec.reserve(size_t(token.pend - token.pbeg) + 6);
+	while (pcur != pend)
+	{
+		char c = *pcur++;
+		if (filter && ('\n' == c || '\r' == c || '\t' == c)) 
+		{
+			continue;
 		}
+		strdec += c;
 	}
 	return true;
 }
 
-bool jpreader::_add_error(const string& message, const char* ploc)
+bool PReader::addError(const string &message, const char *ploc)
 {
-	m_perror = ploc;
-	m_strerr = message;
+	m_pErr = ploc;
+	m_strErr = message;
 	return false;
 }
 
-void jpreader::error(string& strmsg) const
+void PReader::error(string &strmsg) const
 {
 	strmsg = "";
 	int row = 1;
-	const char* pcursor = m_pbegin;
-	const char* plast = m_pbegin;
-	while (pcursor < m_perror && pcursor <= m_pend) {
-		char c = *pcursor++;
-		if (c == '\r' || c == '\n') {
-			if (c == '\r' && *pcursor == '\n') {
-				pcursor++;
+	const char *pcur = m_pBeg;
+	const char *plast = m_pBeg;
+	while (pcur < m_pErr && pcur <= m_pEnd)
+	{
+		char c = *pcur++;
+		if (c == '\r' || c == '\n')
+		{
+			if (c == '\r' && *pcur == '\n')
+			{
+				pcur++;
 			}
 			row++;
-			plast = pcursor;
+			plast = pcur;
 		}
 	}
-	char msg[64] = { 0 };
-	::snprintf(msg, 64, "error: line %d, column %d, ", row, int(m_perror - plast) + 1);
-	strmsg += msg + m_strerr + "\n";
+	char msg[64];
+	sprintf(msg, "Error: Line %d, Column %d, ", row, int(m_pErr - plast) + 1);
+	strmsg += msg + m_strErr + "\n";
 }
 
 //////////////////////////////////////////////////////////////////////////
-uint32_t jpreader::_get_uint24_from_be(const char* v)
+uint32_t PReader::getUInt24FromBE(const char *v)
 {
 	uint32_t ret = 0;
-	::memcpy(&ret, v, 3);
-	jpwriter::_byte_convert((uint8_t*)&ret, sizeof(ret));
+	uint8_t *tmp = (uint8_t *)&ret;
+	memcpy(tmp, v, 3 * sizeof(char));
+	byteConvert(tmp, sizeof(uint32_t));
 	return ret;
 }
 
-uint64_t jpreader::_get_uint_val(const char* v, size_t size)
+uint64_t PReader::getUIntVal(const char *v, size_t size)
 {
 	if (8 == size)
-		return jpwriter::_swap(*((uint64_t*)v));
+		return BE64TOH(*((uint64_t *)v));
 	else if (4 == size)
-		return jpwriter::_swap(*((uint32_t*)v));
+		return BE32TOH(*((uint32_t *)v));
 	else if (3 == size)
-		return _get_uint24_from_be(v);
+		return getUInt24FromBE(v);
 	else if (2 == size)
-		return jpwriter::_swap(*((uint16_t*)v));
+		return BE16TOH(*((uint16_t *)v));
 	else
-		return *((uint8_t*)v);
+		return *((uint8_t *)v);
 }
 
-bool jpreader::_read_uint_size(const char*& pcur, size_t& size)
-{
-	jvalue temp;
-	_read_binary_value(pcur, temp);
-	if (temp.is_int()) {
-		size = (size_t)temp.as_int64();
-		return true;
-	}
-	assert(0);
-	return false;
-}
-
-bool jpreader::_read_unicode(const char* pcursor, size_t size, jvalue& pv)
-{
-	if (0 == size) {
-		pv = "";
-		return false;
-	}
-
-	uint16_t* unistr = (uint16_t*)::malloc(2 * size);
-	if (NULL == unistr) {
-		return false;
-	}
-
-	::memcpy(unistr, pcursor, 2 * size);
-	for (size_t i = 0; i < size; i++) {
-		jpwriter::_byte_convert((uint8_t*)(unistr + i), 2);
-	}
-
-	char* outbuf = (char*)::malloc(3 * (size + 1));
-	if (NULL == outbuf) {
-		return false;
-	}
-
-	size_t p = 0;
-	size_t i = 0;
-	uint16_t wc = 0;
-	while (i < size) {
-		wc = unistr[i++];
-		if (wc >= 0x800) {
-			outbuf[p++] = (char)(0xE0 + ((wc >> 12) & 0xF));
-			outbuf[p++] = (char)(0x80 + ((wc >> 6) & 0x3F));
-			outbuf[p++] = (char)(0x80 + (wc & 0x3F));
-		} else if (wc >= 0x80) {
-			outbuf[p++] = (char)(0xC0 + ((wc >> 6) & 0x1F));
-			outbuf[p++] = (char)(0x80 + (wc & 0x3F));
-		} else {
-			outbuf[p++] = (char)(wc & 0x7F);
-		}
-	}
-
-	outbuf[p] = 0;
-	pv = outbuf;
-	::free(outbuf);
-	outbuf = NULL;
-
-	::free(unistr);
-	unistr = NULL;
-	return true;
-}
-
-bool jpreader::_read_binary_value(const char*& pcursor, jvalue& pv)
-{
-	uint8_t c = *pcursor++;
-	uint8_t type = c & 0xF0;
-	uint8_t	value = c & 0x0F;
-
-	switch (type) {
-	case BPLIST_NULL:
-	{
-		switch (value) {
-		case BPLIST_NULL:
-			pv = jvalue(jvalue::E_NULL);
-			break;
-		case NS_NUMBER_FALSE:
-			pv = false;
-			break;
-		case NS_NUMBER_TRUE:
-			pv = true;
-			break;
-		case NS_URL_BASE_STRING:
-		case NS_URL_STRING:
-		case NS_UUID:
-			pv = jvalue(jvalue::E_NULL);
-			break;
-		default:
-			pv = jvalue(jvalue::E_NULL);
-			break;
-		}
-	}
-	break;
-	case NS_NUMBER_INT:
-	{
-		uint8_t size = 1 << value;
-		switch (size) {
-			case sizeof(uint8_t) :
-				case sizeof(uint16_t) :
-				case sizeof(uint32_t) :
-				case sizeof(uint64_t) :
-				pv = (int64_t)_get_uint_val(pcursor, size);
-				break;
-				default:
-					pv = 0;
-					break;
-		};
-		pcursor += size;
-	}
-	break;
-	case NS_NUMBER_REAL:
-	{
-		if (2 == value) {
-			float real = 0;
-			::memcpy(&real, pcursor, sizeof(float));
-			pv = (double)jpwriter::_swap(real);
-		} else if (3 == value) {
-			double real = 0;
-			::memcpy(&real, pcursor, sizeof(double));
-			pv = jpwriter::_swap(real);
-		} else {
-			return false;
-		}
-	}
-	break;
-	case NS_DATE:
-	{
-		if (3 == value) {
-			double date = 0;
-			::memcpy(&date, pcursor, sizeof(double));
-			date = jpwriter::_swap(date);
-			pv.assign_date(((time_t)date) + 978278400);
-		}
-	}
-	break;
-	case NS_DATA:
-	{
-		size_t size = value;
-		if (0x0F == value) {
-			if (!_read_uint_size(pcursor, size)) {
-				return false;
-			}
-		}
-		pv.assign_data((const uint8_t*)pcursor, size);
-	}
-	break;
-	case NS_STRING_ASCII:
-	case NS_STRING_UTF8:
-	{
-		size_t size = value;
-		if (0x0F == value) {
-			if (!_read_uint_size(pcursor, size)) {
-				return false;
-			}
-		}
-
-		string strval;
-		strval.append(pcursor, size);
-		strval.append(1, 0);
-		pv = strval.c_str();
-	}
-	break;
-	case NS_STRING_UNICODE:
-	{
-		size_t size = value;
-		if (0x0F == value) {
-			if (!_read_uint_size(pcursor, size)) {
-				return false;
-			}
-		}
-
-		_read_unicode(pcursor, size, pv);
-	}
-	break;
-	case NS_ARRAY:
-	case NS_SET:
-	{
-		size_t size = value;
-		if (0x0F == value) {
-			if (!_read_uint_size(pcursor, size)) {
-				return false;
-			}
-		}
-
-		pv = jvalue(jvalue::E_ARRAY);
-		for (size_t i = 0; i < size; i++) {
-			uint64_t index = _get_uint_val((const char*)pcursor + i * m_object_ref_size, m_object_ref_size);
-			if (index < m_num_objects) {
-				const char* paddr = (m_pbegin + _get_uint_val(m_poffset_table + index * m_offset_table_offset_size, m_offset_table_offset_size));
-				_read_binary_value(paddr, pv[i]);
-			} else {
-				assert(0);
-				return false;
-			}
-		}
-	}
-	break;
-	case NS_DICTIONARY:
-	{
-		size_t size = value;
-		if (0x0F == value) {
-			if (!_read_uint_size(pcursor, size)) {
-				return false;
-			}
-		}
-
-		if (jvalue::E_OBJECT != pv.type()) {
-			pv = jvalue(jvalue::E_OBJECT);
-		}
-
-		for (size_t i = 0; i < size; i++) {
-			jvalue jkey;
-			jvalue jval;
-
-			uint64_t key_index = _get_uint_val((const char*)pcursor + i * m_object_ref_size, m_object_ref_size);
-			uint64_t value_index = _get_uint_val((const char*)pcursor + (i + size) * m_object_ref_size, m_object_ref_size);
-
-			if (key_index < m_num_objects) {
-				const char* paddr = (m_pbegin + _get_uint_val(m_poffset_table + key_index * m_offset_table_offset_size, m_offset_table_offset_size));
-				_read_binary_value(paddr, jkey);
-			}
-
-			if (value_index < m_num_objects) {
-				const char* paddr = (m_pbegin + _get_uint_val(m_poffset_table + value_index * m_offset_table_offset_size, m_offset_table_offset_size));
-				_read_binary_value(paddr, jval);
-			}
-
-			if (jkey.is_string() && !jval.is_null()) {
-				pv[jkey.as_cstr()] = jval;
-			}
-		}
-	}
-	break;
-	case BPLIST_UID:
-	{
-		uint8_t size = value + 1;
-		switch (size) {
-			case sizeof(uint8_t) :
-				case sizeof(uint16_t) :
-				case sizeof(uint32_t) :
-				case sizeof(uint64_t) :
-				pv = (int64_t)_get_uint_val(pcursor, size);
-				break;
-				default:
-					pv = 0;
-					break;
-		};
-		pcursor += size;
-	}
-	break;
-	case BPLIST_FILL:
-	{
-
-	}
-	break;
-	default:
-	{
-		assert(0);
-		return false;
-	}
-	break;
-	}
-
-	return true;
-}
-
-bool jpreader::parse_binary(const char* pbdoc, size_t len, jvalue& pv)
-{
-	m_pbegin = pbdoc;
-
-	m_ptrailer = m_pbegin + len - 26;
-
-	m_offset_table_offset_size = m_ptrailer[0];
-	m_object_ref_size = m_ptrailer[1];
-	m_num_objects = _get_uint_val(m_ptrailer + 2, 8);
-	m_top_object_offset = _get_uint_val(m_ptrailer + 10, 8);
-
-	if (0 == m_num_objects) {
-		return false;
-	}
-
-	m_poffset_table = m_pbegin + _get_uint_val(m_ptrailer + 18, 8);
-	const char* pval = (m_pbegin + _get_uint_val(m_poffset_table + m_offset_table_offset_size * m_top_object_offset, m_offset_table_offset_size));
-	return _read_binary_value(pval, pv);
-}
-
-jpwriter::jpwriter()
-{
-	m_tab = "\t";
-	m_line = "\n";
-}
-
-//////////////////////////////////////////////////////////////////////////
-void jpwriter::write(const jvalue& pval, string& strdoc)
-{
-	m_tab = "";
-	m_line = "";
-	strdoc = _style_write(pval);
-}
-
-uint8_t jpwriter::_get_integer_length(int64_t value)
-{
-	if (value > 0 && value < (1 << 8)) {
-		return 0;
-	} else if (value > 0 && value < (1 << 16)) {
-		return 1;
-	} else if (value > 0 && value < ((int64_t)1 << 32)) {
-		return 2;
-	} else {
-		return 3;
-	}
-}
-
-void jpwriter::_byte_convert(uint8_t* v, size_t size)
+void PReader::byteConvert(uint8_t *v, size_t size)
 {
 	uint8_t tmp = 0;
-	for (size_t i = 0, j = 0; i < (size / 2); i++) {
+	for (size_t i = 0, j = 0; i < (size / 2); i++)
+	{
 		tmp = v[i];
 		j = (size - 1) - i;
 		v[i] = v[j];
@@ -2833,548 +2541,522 @@ void jpwriter::_byte_convert(uint8_t* v, size_t size)
 	}
 }
 
-uint16_t jpwriter::_swap(uint16_t value)
+bool PReader::readUIntSize(const char *&pcur, size_t &size)
 {
-	return ((((value) & 0xFF00) >> 8) | (((value) & 0x00FF) << 8));
-}
-
-uint32_t jpwriter::_swap(uint32_t value)
-{
-	return ((((value) & 0xFF000000) >> 24) |
-		(((value) & 0x00FF0000) >> 8) |
-		(((value) & 0x0000FF00) << 8) |
-		(((value) & 0x000000FF) << 24));
-}
-
-uint64_t jpwriter::_swap(uint64_t value)
-{
-	return  ((((value) & 0xFF00000000000000ull) >> 56) |
-		(((value) & 0x00FF000000000000ull) >> 40) |
-		(((value) & 0x0000FF0000000000ull) >> 24) |
-		(((value) & 0x000000FF00000000ull) >> 8) |
-		(((value) & 0x00000000FF000000ull) << 8) |
-		(((value) & 0x0000000000FF0000ull) << 24) |
-		(((value) & 0x000000000000FF00ull) << 40) |
-		(((value) & 0x00000000000000FFull) << 56));
-}
-
-float jpwriter::_swap(float value)
-{
-	_byte_convert((uint8_t*)&value, sizeof(value));
-	return value;
-}
-
-double jpwriter::_swap(double value)
-{
-	_byte_convert((uint8_t*)&value, sizeof(value));
-	return value;
-}
-
-uint8_t jpwriter::_get_integer_bytes(int64_t value)
-{
-	if (value > 0 && value < (1 << 8)) {
-		return 1;
-	} else if (value > 0 && value < (1 << 16)) {
-		return 2;
-	} else if (value > 0 && value < ((int64_t)1 << 32)) {
-		return 4;
-	} else {
-		return 8;
-	}
-}
-
-int jpwriter::_get_serialize_integer(uint8_t* data, uint8_t length, int64_t value)
-{
-	switch (length) {
-	case 1:
-		data[0] = (uint8_t)value;
-		break;
-	case 2:
-		data[0] = (uint8_t)(value >> 8);
-		data[1] = (uint8_t)value;
-		break;
-	case 4:
-		data[0] = (uint8_t)(value >> 24);
-		data[1] = (uint8_t)(value >> 16);
-		data[2] = (uint8_t)(value >> 8);
-		data[3] = (uint8_t)value;
-		break;
-	case 8:
-		data[0] = (uint8_t)(value >> 56);
-		data[1] = (uint8_t)(value >> 48);
-		data[2] = (uint8_t)(value >> 40);
-		data[3] = (uint8_t)(value >> 32);
-		data[4] = (uint8_t)(value >> 24);
-		data[5] = (uint8_t)(value >> 16);
-		data[6] = (uint8_t)(value >> 8);
-		data[7] = (uint8_t)value;
-		break;
-	default:
-		return -1;
-	}
-	return length;
-}
-
-void jpwriter::write_to_binary(const jvalue& pval, string& strdoc)
-{
-	strdoc.clear();
-
-	vector<bplist_object> array_objects;
-	vector<uint64_t> array_offset_indexes;
-	_write_value_to_binary(pval, array_objects, array_offset_indexes);
-
-	//check object ref size
-	uint8_t object_ref_size = 1;
-	uint64_t offset_table_size = array_offset_indexes.size();
-	if (offset_table_size < (1 << 8)) {
-		object_ref_size = 1;
-	} else  if (offset_table_size < (1 << 16)) {
-		object_ref_size = 2;
-	} else if (offset_table_size < ((int64_t)1 << 32)) {
-		object_ref_size = 4;
-	} else {
-		object_ref_size = 8;
+	JValue temp;
+	readBinaryValue(pcur, temp);
+	if (temp.isInt())
+	{
+		size = (size_t)temp.asInt64();
+		return true;
 	}
 
-	//rebuild dictionary and array object data ad build address
-	uint64_t start_address = 0x08;
-	vector<uint64_t> array_offset_addresses;
-	for (size_t i = 0; i < array_objects.size(); i++) {
-
-		//rebuild dictionary and array object data
-		bplist_object& object = array_objects[i];
-		if (jpreader::NS_DICTIONARY == object.type || jpreader::NS_ARRAY == object.type) {
-
-			object.data.clear();
-			if (jpreader::NS_ARRAY == object.type) {
-				_serialize_object_size(object.data, jpreader::NS_ARRAY, object.indexes.size());
-			} else if (jpreader::NS_DICTIONARY == object.type) {
-				_serialize_object_size(object.data, jpreader::NS_DICTIONARY, (object.indexes.size() / 2));
-			}
-			for (size_t j = 0; j < object.indexes.size(); j++) {
-				if (1 == object_ref_size) {
-					uint8_t index = (uint8_t)object.indexes[j];
-					object.data.append((const char*)&index, sizeof(index));
-				} else if (2 == object_ref_size) {
-					uint16_t index = _swap((uint16_t)object.indexes[j]);
-					object.data.append((const char*)&index, sizeof(index));
-				} else if (4 == object_ref_size) {
-					uint32_t index = _swap((uint32_t)object.indexes[j]);
-					object.data.append((const char*)&index, sizeof(index));
-				} else {
-					uint64_t index = _swap((uint64_t)object.indexes[j]);
-					object.data.append((const char*)&index, sizeof(index));
-				}
-			}
-
-		}
-
-		//build offset table address
-		array_offset_addresses.push_back(start_address);
-		start_address += object.data.size();
-	}
-
-	//header
-	strdoc.append("bplist00", 8);
-
-	//objects
-	for (size_t i = 0; i < array_objects.size(); i++) {
-		strdoc.append(array_objects[i].data);
-	}
-
-	uint64_t offset_table_start = strdoc.size();
-
-	//offset table
-	uint8_t offset_table_offset_size = 1;
-	if (start_address < (1 << 8)) {
-		offset_table_offset_size = 1;
-
-		uint8_t root = (uint8_t)array_offset_addresses[(size_t)array_offset_indexes.back()];
-		strdoc.append((const char*)&root, sizeof(root));
-
-		for (size_t i = 0; i < array_offset_indexes.size() - 1; i++) {
-			uint8_t index = (uint8_t)array_offset_addresses[(size_t)array_offset_indexes[i]];
-			strdoc.append((const char*)&index, sizeof(index));
-		}
-
-	} else if (start_address < (1 << 16)) {
-		offset_table_offset_size = 2;
-
-		uint16_t root = _swap((uint16_t)array_offset_addresses[(size_t)array_offset_indexes.back()]);
-		strdoc.append((const char*)&root, sizeof(root));
-
-		for (size_t i = 0; i < array_offset_indexes.size() - 1; i++) {
-			uint16_t index = _swap((uint16_t)array_offset_addresses[(size_t)array_offset_indexes[i]]);
-			strdoc.append((const char*)&index, sizeof(index));
-		}
-
-	} else if (start_address < ((int64_t)1 << 32)) {
-		offset_table_offset_size = 4;
-
-		uint32_t root = _swap((uint32_t)array_offset_addresses[(size_t)array_offset_indexes.back()]);
-		strdoc.append((const char*)&root, sizeof(root));
-
-		for (size_t i = 0; i < array_offset_indexes.size() - 1; i++) {
-			uint32_t index = _swap((uint32_t)array_offset_addresses[(size_t)array_offset_indexes[i]]);
-			strdoc.append((const char*)&index, sizeof(index));
-		}
-	} else {
-		offset_table_offset_size = 8;
-
-		uint64_t root = _swap((uint64_t)array_offset_addresses[(size_t)array_offset_indexes.back()]);
-		strdoc.append((const char*)&root, sizeof(root));
-
-		for (size_t i = 0; i < array_offset_indexes.size() - 1; i++) {
-			uint64_t index = _swap((uint64_t)array_offset_addresses[(size_t)array_offset_indexes[i]]);
-			strdoc.append((const char*)&index, sizeof(index));
-		}
-	}
-
-	//tailer
-	strdoc.append(6, '\0');
-
-	uint8_t val[2] = { 0 };
-	val[0] = offset_table_offset_size;
-	val[1] = object_ref_size;
-
-	strdoc.append((const char*)val, 2);
-
-	uint64_t num_objects = array_objects.size();
-	num_objects = _swap(num_objects);
-	strdoc.append((const char*)&num_objects, sizeof(uint64_t));
-
-	uint64_t top_object_offset = 0;
-	top_object_offset = _swap(top_object_offset);
-	strdoc.append((const char*)&top_object_offset, sizeof(uint64_t));
-
-	offset_table_start = _swap(offset_table_start);
-	strdoc.append((const char*)&offset_table_start, sizeof(uint64_t));
-}
-
-void jpwriter::_serialize_object_size(string& data, jpreader::bplist_object_type object_type, int64_t object_size)
-{
-	if (jpreader::NS_NUMBER_INT != object_type) {
-		if (object_size < 15) {
-			uint8_t type = (uint8_t)(object_type | object_size);
-			data.append((const char*)&type, sizeof(type));
-			return;
-		} else {
-			uint8_t type = object_type | 0x0F;
-			data.append((const char*)&type, sizeof(type));
-		}
-	}
-
-	uint8_t value[9] = { 0 };
-	value[0] = jpreader::NS_NUMBER_INT | _get_integer_length(object_size);
-
-	uint8_t length = _get_integer_bytes(object_size);
-	_get_serialize_integer(value + 1, length, object_size);
-	data.append((const char*)value, length + 1);
-}
-
-bool jpwriter::_contains_unicode_char(const char* str, size_t len)
-{
-	for (size_t i = 0; i < len; i++) {
-		uint8_t c = (uint8_t)str[i];
-		if (c & 0x80) {
-			return true;
-		}
-	}
+	assert(0);
 	return false;
 }
 
-bool jpwriter::_utf8_to_utf16(const char* utf8, size_t len, string& utf16)
+bool PReader::readUnicode(const char *pcur, size_t size, JValue &pv)
 {
+	if (0 == size)
+	{
+		pv = "";
+		return false;
+	}
+
+	uint16_t *unistr = (uint16_t *)malloc(2 * size);
+	memcpy(unistr, pcur, 2 * size);
+	for (size_t i = 0; i < size; i++)
+	{
+		byteConvert((uint8_t *)(unistr + i), 2);
+	}
+
+	char *outbuf = (char *)malloc(3 * (size + 1));
+
+	size_t p = 0;
 	size_t i = 0;
-	while (i < len) {
-		uint32_t codepoint = 0;
-		size_t extra_bytes = 0;
-		uint8_t first = (uint8_t)utf8[i];
-		if (first <= 0x7F) {
-			codepoint = first;
-			extra_bytes = 0;
-		} else if ((first & 0xE0) == 0xC0) {
-			codepoint = first & 0x1F;
-			extra_bytes = 1;
-		} else if ((first & 0xF0) == 0xE0) {
-			codepoint = first & 0x0F;
-			extra_bytes = 2;
-		} else if ((first & 0xF8) == 0xF0) {
-			codepoint = first & 0x07;
-			extra_bytes = 3;
-		} else {
+	uint16_t wc = 0;
+	while (i < size)
+	{
+		wc = unistr[i++];
+		if (wc >= 0x800)
+		{
+			outbuf[p++] = (char)(0xE0 + ((wc >> 12) & 0xF));
+			outbuf[p++] = (char)(0x80 + ((wc >> 6) & 0x3F));
+			outbuf[p++] = (char)(0x80 + (wc & 0x3F));
+		}
+		else if (wc >= 0x80)
+		{
+			outbuf[p++] = (char)(0xC0 + ((wc >> 6) & 0x1F));
+			outbuf[p++] = (char)(0x80 + (wc & 0x3F));
+		}
+		else
+		{
+			outbuf[p++] = (char)(wc & 0x7F);
+		}
+	}
+
+	outbuf[p] = 0;
+
+	pv = outbuf;
+
+	free(outbuf);
+	outbuf = NULL;
+	free(unistr);
+	unistr = NULL;
+
+	return true;
+}
+
+bool PReader::readBinaryValue(const char *&pcur, JValue &pv)
+{
+	enum
+	{
+		BPLIST_NULL = 0x00,
+		BPLIST_FALSE = 0x08,
+		BPLIST_TRUE = 0x09,
+		BPLIST_FILL = 0x0F,
+		BPLIST_UINT = 0x10,
+		BPLIST_REAL = 0x20,
+		BPLIST_DATE = 0x30,
+		BPLIST_DATA = 0x40,
+		BPLIST_STRING = 0x50,
+		BPLIST_UNICODE = 0x60,
+		BPLIST_UNK_0x70 = 0x70,
+		BPLIST_UID = 0x80,
+		BPLIST_ARRAY = 0xA0,
+		BPLIST_SET = 0xC0,
+		BPLIST_DICT = 0xD0,
+		BPLIST_MASK = 0xF0
+	};
+
+	uint8_t c = *pcur++;
+	uint8_t key = c & 0xF0;
+	uint8_t val = c & 0x0F;
+
+	switch (key)
+	{
+	case BPLIST_NULL:
+	{
+		switch (val)
+		{
+		case BPLIST_TRUE:
+		{
+			pv = true;
+		}
+		break;
+		case BPLIST_FALSE:
+		{
+			pv = false;
+		}
+		break;
+		case BPLIST_NULL:
+		{
+		}
+		break;
+		default:
+		{
+			assert(0);
 			return false;
 		}
-
-		if (i + extra_bytes >= len) {
+		break;
+		}
+	}
+	break;
+	case BPLIST_UID:
+	case BPLIST_UINT:
+	{
+		size_t size = 1 << val;
+		switch (size)
+		{
+		case sizeof(uint8_t):
+		case sizeof(uint16_t):
+		case sizeof(uint32_t):
+		case sizeof(uint64_t):
+		{
+			pv = (int64_t)getUIntVal(pcur, size);
+		}
+		break;
+		default:
+		{
+			assert(0);
 			return false;
 		}
+		break;
+		};
 
-		for (size_t j = 1; j <= extra_bytes; ++j) {
-			codepoint = (codepoint << 6) | (((uint8_t)utf8[i + j]) & 0x3F);
+		pcur += size;
+	}
+	break;
+	case BPLIST_REAL:
+	{
+		size_t size = 1 << val;
+
+		uint8_t *buf = (uint8_t *)malloc(size);
+		memcpy(buf, pcur, size);
+		byteConvert(buf, size);
+
+		switch (size)
+		{
+		case sizeof(float):
+			pv = (double)(*(float *)buf);
+		case sizeof(double):
+			pv = (*(double *)buf);
+			break;
+		default:
+		{
+			assert(0);
+			free(buf);
+			return false;
+		}
+		break;
 		}
 
-		uint16_t uc = 0;
-		if (codepoint <= 0xFFFF) {
-			uc = _swap(static_cast<uint16_t>(codepoint));
-			utf16.append((const char*)&uc, sizeof(uc));
-		} else {
-			codepoint -= 0x10000;
-			uc = _swap(static_cast<uint16_t>(0xD800 + (codepoint >> 10)));
-			utf16.append((const char*)&uc, sizeof(uc));
-			uc = _swap(static_cast<uint16_t>(0xDC00 + (codepoint & 0x3FF)));
-			utf16.append((const char*)&uc, sizeof(uc));
+		free(buf);
+	}
+	break;
+
+	case BPLIST_DATE:
+	{
+		if (3 == val)
+		{
+			size_t size = 1 << val;
+			uint8_t *buf = (uint8_t *)malloc(size);
+			memcpy(buf, pcur, size);
+			byteConvert(buf, size);
+			pv.assignDate(((time_t)(*(double *)buf)) + 978278400);
+			free(buf);
+		}
+		else
+		{
+			assert(0);
+			return false;
+		}
+	}
+	break;
+
+	case BPLIST_DATA:
+	{
+		size_t size = val;
+		if (0x0F == val)
+		{
+			if (!readUIntSize(pcur, size))
+			{
+				return false;
+			}
+		}
+		pv.assignData(pcur, size);
+	}
+	break;
+
+	case BPLIST_STRING:
+	{
+		size_t size = val;
+		if (0x0F == val)
+		{
+			if (!readUIntSize(pcur, size))
+			{
+				return false;
+			}
 		}
 
-		i += extra_bytes + 1;
+		string strval;
+		strval.append(pcur, size);
+		strval.append(1, 0);
+		pv = strval.c_str();
+	}
+	break;
+
+	case BPLIST_UNICODE:
+	{
+		size_t size = val;
+		if (0x0F == val)
+		{
+			if (!readUIntSize(pcur, size))
+			{
+				return false;
+			}
+		}
+
+		readUnicode(pcur, size, pv);
+	}
+	break;
+	case BPLIST_ARRAY:
+	case BPLIST_UNK_0x70:
+	{
+		size_t size = val;
+		if (0x0F == val)
+		{
+			if (!readUIntSize(pcur, size))
+			{
+				return false;
+			}
+		}
+
+		for (size_t i = 0; i < size; i++)
+		{
+			uint64_t uIndex = getUIntVal((const char *)pcur + i * m_uDictParamSize, m_uDictParamSize);
+			if (uIndex < m_uObjects)
+			{
+				const char *pval = (m_pBeg + getUIntVal(m_pOffsetTable + uIndex * m_uOffsetSize, m_uOffsetSize));
+				readBinaryValue(pval, pv[i]);
+			}
+			else
+			{
+				assert(0);
+				return false;
+			}
+		}
+	}
+	break;
+
+	case BPLIST_SET:
+	case BPLIST_DICT:
+	{
+		size_t size = val;
+		if (0x0F == val)
+		{
+			if (!readUIntSize(pcur, size))
+			{
+				return false;
+			}
+		}
+
+		for (size_t i = 0; i < size; i++)
+		{
+			JValue pvKey;
+			JValue pvVal;
+
+			uint64_t uKeyIndex = getUIntVal((const char *)pcur + i * m_uDictParamSize, m_uDictParamSize);
+			uint64_t uValIndex = getUIntVal((const char *)pcur + (i + size) * m_uDictParamSize, m_uDictParamSize);
+
+			if (uKeyIndex < m_uObjects)
+			{
+				const char *pval = (m_pBeg + getUIntVal(m_pOffsetTable + uKeyIndex * m_uOffsetSize, m_uOffsetSize));
+				readBinaryValue(pval, pvKey);
+			}
+
+			if (uValIndex < m_uObjects)
+			{
+				const char *pval = (m_pBeg + getUIntVal(m_pOffsetTable + uValIndex * m_uOffsetSize, m_uOffsetSize));
+				readBinaryValue(pval, pvVal);
+			}
+
+			if (pvKey.isString() && !pvVal.isNull())
+			{
+				pv[pvKey.asCString()] = pvVal;
+			}
+		}
+	}
+	break;
+	default:
+	{
+		assert(0);
+		return false;
+	}
 	}
 
 	return true;
 }
 
-int64_t jpwriter::_write_value_to_binary(const jvalue& pval, vector<bplist_object>& array_objects, vector<uint64_t>& array_offset_indexes)
+bool PReader::parseBinary(const char *pbdoc, size_t len, JValue &pv)
 {
-	bplist_object object;
-	if (pval.is_object()) {
-		object.type = jpreader::NS_DICTIONARY;
-		vector<string> keys;
-		pval.get_keys(keys);
-		size_t obj_size = keys.size();
-		_serialize_object_size(object.data, jpreader::NS_DICTIONARY, obj_size);
+	m_pBeg = pbdoc;
 
-		vector<int64_t> key_indexes;
-		vector<int64_t> val_indexes;
-		for (size_t i = 0; i < obj_size; i++) {
-			int64_t key_index = _write_value_to_binary(keys[i].c_str(), array_objects, array_offset_indexes);
-			int64_t val_index = _write_value_to_binary(pval[keys[i].c_str()], array_objects, array_offset_indexes);
-			key_indexes.push_back(key_index);
-			val_indexes.push_back(val_index);
-		}
+	m_pTrailer = m_pBeg + len - 26;
 
-		for (size_t i = 0; i < key_indexes.size(); i++) {
-			int64_t& index = key_indexes[i];
-			object.indexes.push_back(index);
-			object.data.append((const char*)&index, sizeof(index));
-		}
-		for (size_t i = 0; i < val_indexes.size(); i++) {
-			int64_t& index = val_indexes[i];
-			object.indexes.push_back(index);
-			object.data.append((const char*)&index, sizeof(index));
-		}
+	m_uOffsetSize = m_pTrailer[0];
+	m_uDictParamSize = m_pTrailer[1];
+	m_uObjects = getUIntVal(m_pTrailer + 2, 8);
 
-	} else if (pval.is_array()) {
-		object.type = jpreader::NS_ARRAY;
-		size_t obj_size = pval.size();
-		_serialize_object_size(object.data, jpreader::NS_ARRAY, obj_size);
-		for (size_t i = 0; i < obj_size; i++) {
-			int64_t index = _write_value_to_binary(pval[i], array_objects, array_offset_indexes);
-			object.indexes.push_back(index);
-			object.data.append((const char*)&index, sizeof(index));
-		}
-	} else if (pval.is_date()) {
-		object.type = jpreader::NS_DATE;
-		double dval = _swap((double)(pval.as_date() - 978278400));
-		uint8_t type = jpreader::NS_DATE | 3;
-		object.data.append((const char*)&type, 1);
-		object.data.append((const char*)&dval, sizeof(double));
-	} else if (pval.is_data()) {
-		object.type = jpreader::NS_DATA;
-		string strData = pval.as_data();
-		size_t obj_size = strData.size();
-		_serialize_object_size(object.data, jpreader::NS_DATA, obj_size);
-		object.data.append(strData.data(), obj_size);
-	} else if (pval.is_string()) { //must behind date and data
-		const char* szVal = pval.as_cstr();
-		size_t obj_size = strlen(szVal);
-		bool unicode = false;
-		if (_contains_unicode_char(szVal, obj_size)) {
-			string utf16;
-			if (_utf8_to_utf16(szVal, obj_size, utf16)) {
-				unicode = true;
-				object.type = jpreader::NS_STRING_UNICODE;
-				obj_size = utf16.size() / 2;
-				_serialize_object_size(object.data, jpreader::NS_STRING_UNICODE, obj_size);
-				object.data.append(utf16);
-			}
-		}
-		if (!unicode) {
-			object.type = jpreader::NS_STRING_ASCII;
-			_serialize_object_size(object.data, jpreader::NS_STRING_ASCII, obj_size);
-			object.data.append((const char*)szVal, obj_size);
-		}
-	} else if (pval.is_bool()) {
-		object.type = jpreader::BPLIST_NULL;
-		uint8_t type = jpreader::BPLIST_NULL | (pval.as_bool() ? jpreader::NS_NUMBER_TRUE : jpreader::NS_NUMBER_FALSE);
-		object.data.append((const char*)&type, 1);
-	} else if (pval.is_int()) {
-		object.type = jpreader::NS_NUMBER_INT;
-		_serialize_object_size(object.data, jpreader::NS_NUMBER_INT, pval.as_int64());
-	} else if (pval.is_double()) {
-		object.type = jpreader::NS_NUMBER_REAL;
-		double dval = _swap(pval.as_double());
-		uint8_t type = jpreader::NS_NUMBER_REAL | 3;
-		object.data.append((const char*)&type, 1);
-		object.data.append((const char*)&dval, sizeof(double));
-	} else if (pval.is_null()) {
-		object.type = jpreader::BPLIST_NULL;
-		object.data.append(1, '\0');
-	} else {
-		assert(0);
-		object.type = jpreader::BPLIST_NULL;
-		object.data.append(1, '\0');
+	if (0 == m_uObjects)
+	{
+		return false;
 	}
 
-	int64_t offset_index = -1;
-	size_t object_size = object.data.size();
-	for (size_t i = 0; i < array_objects.size(); i++) {
-		if (array_objects[i].type == object.type) {
-			if (array_objects[i].data.size() == object_size) {
-				if (0 == ::memcmp(array_objects[i].data.data(), object.data.data(), object_size)) {
-					offset_index = i;
+	m_pOffsetTable = m_pBeg + getUIntVal(m_pTrailer + 18, 8);
+	const char *pval = (m_pBeg + getUIntVal(m_pOffsetTable, m_uOffsetSize));
+	return readBinaryValue(pval, pv);
+}
+
+void PReader::XMLUnescape(string &strval)
+{
+	PWriter::StringReplace(strval, "&amp;", "&");
+	PWriter::StringReplace(strval, "&lt;", "<");
+	//PWriter::StringReplace(strval,"&gt;", ">");		//optional
+	//PWriter::StringReplace(strval, "&apos;", "'");	//optional
+	//PWriter::StringReplace(strval, "&quot;", "\"");	//optional
+}
+
+//////////////////////////////////////////////////////////////////////////
+void PWriter::FastWrite(const JValue &pval, string &strdoc)
+{
+	strdoc.clear();
+	strdoc = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+			 "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+			 "<plist version=\"1.0\">\n";
+
+	string strindent;
+	FastWriteValue(pval, strdoc, strindent);
+
+	strdoc += "</plist>";
+}
+
+void PWriter::FastWriteValue(const JValue &pval, string &strdoc, string &strindent)
+{
+	if (pval.isObject())
+	{
+		strdoc += strindent;
+		if (pval.isEmpty())
+		{
+			strdoc += "<dict/>\n";
+			return;
+		}
+		strdoc += "<dict>\n";
+		vector<string> arrKeys;
+		if (pval.keys(arrKeys))
+		{
+			strindent.push_back('\t');
+			for (size_t i = 0; i < arrKeys.size(); i++)
+			{
+				if (!pval[arrKeys[i].c_str()].isNull())
+				{
+					string strkey = arrKeys[i];
+					XMLEscape(strkey);
+					strdoc += strindent;
+					strdoc += "<key>";
+					strdoc += strkey;
+					strdoc += "</key>\n";
+					FastWriteValue(pval[arrKeys[i].c_str()], strdoc, strindent);
 				}
 			}
+			strindent.erase(strindent.end() - 1);
+		}
+		strdoc += strindent;
+		strdoc += "</dict>\n";
+	}
+	else if (pval.isArray())
+	{
+		strdoc += strindent;
+		if (pval.isEmpty())
+		{
+			strdoc += "<array/>\n";
+			return;
+		}
+		strdoc += "<array>\n";
+		strindent.push_back('\t');
+		for (size_t i = 0; i < pval.size(); i++)
+		{
+			FastWriteValue(pval[i], strdoc, strindent);
+		}
+		strindent.erase(strindent.end() - 1);
+		strdoc += strindent;
+		strdoc += "</array>\n";
+	}
+	else if (pval.isDate())
+	{
+		strdoc += strindent;
+		strdoc += "<date>";
+		strdoc += JWriter::d2s(pval.asDate());
+		strdoc += "</date>\n";
+	}
+	else if (pval.isData())
+	{
+		ZBase64 b64;
+		string strdata = pval.asData();
+		strdoc += strindent;
+		strdoc += "<data>\n";
+		strdoc += strindent;
+		strdoc += b64.Encode(strdata.data(), (int)strdata.size());
+		strdoc += "\n";
+		strdoc += strindent;
+		strdoc += "</data>\n";
+	}
+	else if (pval.isString())
+	{
+		strdoc += strindent;
+		if (pval.isDateString())
+		{
+			strdoc += "<date>";
+			strdoc += pval.asString().c_str() + 5;
+			strdoc += "</date>\n";
+		}
+		else if (pval.isDataString())
+		{
+			strdoc += "<data>\n";
+			strdoc += strindent;
+			strdoc += pval.asString().c_str() + 5;
+			strdoc += "\n";
+			strdoc += strindent;
+			strdoc += "</data>\n";
+		}
+		else
+		{
+			string strval = pval.asCString();
+			XMLEscape(strval);
+			strdoc += "<string>";
+			strdoc += strval;
+			strdoc += "</string>\n";
 		}
 	}
-
-	if (offset_index < 0) {
-		array_objects.push_back(object);
-		offset_index = array_objects.size() - 1;
-		array_offset_indexes.push_back(offset_index);
+	else if (pval.isBool())
+	{
+		strdoc += strindent;
+		strdoc += (pval.asBool() ? "<true/>\n" : "<false/>\n");
 	}
+	else if (pval.isInt())
+	{
+		strdoc += strindent;
+		strdoc += "<integer>";
+		char temp[32] = {0};
+		sprintf(temp, "%" PRId64, pval.asInt64());
+		strdoc += temp;
+		strdoc += "</integer>\n";
+	}
+	else if (pval.isFloat())
+	{
+		strdoc += strindent;
+		strdoc += "<real>";
 
-	return offset_index + 1;
-}
+		double v = pval.asFloat();
+		if (numeric_limits<double>::infinity() == v)
+		{
+			strdoc += "+infinity";
+		}
+		else
+		{
+			char temp[32] = {0};
+			if (floor(v) == v)
+			{
+				sprintf(temp, "%" PRId64, (int64_t)v);
+			}
+			else
+			{
+				sprintf(temp, "%.15lf", v);
+			}
+			strdoc += temp;
+		}
 
-const string& jpwriter::style_write(const jvalue& pval)
-{
-	m_tab = "\t";
-	m_line = "\n";
-	return _style_write(pval);
-}
-
-const string& jpwriter::_style_write(const jvalue& pval)
-{
-	m_indent = "";
-	m_strdoc = "";
-	m_strdoc += "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + m_line;
-	m_strdoc += "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">" + m_line;
-	m_strdoc += "<plist version=\"1.0\">" + m_line;
-	_style_write_value(pval);
-	m_strdoc += "</plist>" + m_line;
-	return m_strdoc;
-}
-
-void jpwriter::_style_write_value(const jvalue& pval)
-{
-	if (pval.is_object()) {
-		vector<string> keys;
-		pval.get_keys(keys);
-		if (!keys.empty()) {
-			m_strdoc += m_indent + "<dict>" + m_line;
-			m_indent += m_tab;
-			for (size_t i = 0; i < keys.size(); i++) {
-				string strkey = keys[i];
-				_xml_escape(strkey);
-				m_strdoc += m_indent + "<key>";
-				m_strdoc += strkey;
-				m_strdoc += "</key>" + m_line;
-				_style_write_value(pval[keys[i].c_str()]);
-			}
-			if (!m_indent.empty()) {
-				m_indent.resize(m_indent.size() - 1);
-			}
-			m_strdoc += m_indent + "</dict>" + m_line;
-		} else {
-			m_strdoc += m_indent + "<dict/>" + m_line;
-		}
-	} else if (pval.is_array()) {
-		if (pval.size() > 0) {
-			m_strdoc += m_indent + "<array>" + m_line;
-			m_indent += m_tab;
-			for (size_t i = 0; i < pval.size(); i++) {
-				_style_write_value(pval[i]);
-			}
-			if (!m_indent.empty()) {
-				m_indent.resize(m_indent.size() - 1);
-			}
-			m_strdoc += m_indent + "</array>" + m_line;
-		} else {
-			m_strdoc += m_indent + "<array/>" + m_line;
-		}
-	} else if (pval.is_date()) {
-		m_strdoc += m_indent + "<date>";
-		m_strdoc += jwriter::d2s(pval.as_date());
-		m_strdoc += "</date>" + m_line;
-	} else if (pval.is_data()) {
-		m_strdoc += m_indent + "<data>" + m_line;
-		m_strdoc += m_indent;
-		jbase64 b64;
-		string strdata = pval.as_data();
-		m_strdoc += b64.encode(strdata.data(), (int32_t)strdata.size());
-		m_strdoc += m_line;
-		m_strdoc += m_indent + "</data>" + m_line;
-	} else if (pval.is_string()) {
-		if (pval.is_date_string()) {
-			m_strdoc += m_indent + "<date>";
-			m_strdoc += pval.as_string().c_str() + 5;
-			m_strdoc += "</date>" + m_line;
-		} else if (pval.is_data_string()) {
-			m_strdoc += m_indent + "<data>" + m_line;
-			m_strdoc += m_indent;
-			m_strdoc += pval.as_string().c_str() + 5;
-			m_strdoc += m_line;
-			m_strdoc += m_indent + "</data>" + m_line;
-		} else {
-			string strval = pval.as_cstr();
-			_xml_escape(strval);
-			m_strdoc += m_indent + "<string>";
-			m_strdoc += strval;
-			m_strdoc += "</string>" + m_line;
-		}
-	} else if (pval.is_bool()) {
-		m_strdoc += m_indent + (pval.as_bool() ? "<true/>" : "<false/>") + m_line;
-	} else if (pval.is_int()) {
-		m_strdoc += m_indent + "<integer>";
-		char temp[32];
-		snprintf(temp, 32, "%" PRId64, pval.as_int64());
-		m_strdoc += temp;
-		m_strdoc += "</integer>" + m_line;
-	} else if (pval.is_double()) {
-		m_strdoc += m_indent + "<real>";
-		double v = pval.as_double();
-		if (numeric_limits<double>::infinity() == v) {
-			m_strdoc += "+infinity";
-		} else {
-			char temp[32];
-			if (floor(v) == v) {
-				snprintf(temp, sizeof(temp), "%" PRId64, (int64_t)v);
-			} else {
-				snprintf(temp, sizeof(temp), "%.15lf", v);
-			}
-			m_strdoc += temp;
-		}
-		m_strdoc += "</real>" + m_line;
-	} else {
-		m_strdoc += m_indent + "<integer>0</integer>" + m_line;
+		strdoc += "</real>\n";
 	}
 }
 
-void jpwriter::_xml_escape(string& str)
+void PWriter::XMLEscape(string &strval)
 {
-	_string_replace(str, "&", "&amp;");
-	_string_replace(str, "<", "&lt;");
-	//_string_replace(str, ">", "&gt;");	//optional
-	//_string_replace(str, "'", "&apos;");	//optional
-	//_string_replace(str, "\"", "&quot;");	//optional
+	StringReplace(strval, "&", "&amp;");
+	StringReplace(strval, "<", "&lt;");
+	//StringReplace(strval, ">", "&gt;");		//option
+	//StringReplace(strval, "'", "&apos;");		//option
+	//StringReplace(strval, "\"", "&quot;");	//option
 }
 
-string& jpwriter::_string_replace(string& context, const string& from, const string& to)
+string &PWriter::StringReplace(string &context, const string &from, const string &to)
 {
-	size_t query = 0;
-	size_t found = 0;
-	while ((found = context.find(from, query)) != string::npos) {
-		context.replace(found, from.size(), to);
-		query = found + to.size();
+	size_t lookHere = 0;
+	size_t foundHere;
+	while ((foundHere = context.find(from, lookHere)) != string::npos)
+	{
+		context.replace(foundHere, from.size(), to);
+		lookHere = foundHere + to.size();
 	}
 	return context;
 }

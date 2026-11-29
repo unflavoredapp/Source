@@ -1,18 +1,13 @@
 //
 //  uN.mm
-//  feather
-//
-//  Created by HAHALOSAH on 5/22/24.
+//  Brand: uN · UNlicense
 //
 
 #include "uN.hpp"
-#include "common.h"
+#include "common/common.h"
 #include "openssl.h"
 #include "macho.h"
 #include "bundle.h"
-#include "openssl.h"
-#include "timer.h"
-#include "archive.h"
 
 #include <openssl/ocsp.h>
 #include <openssl/x509.h>
@@ -28,18 +23,17 @@ bool CheckIfSigned(NSString *filePath) {
 	ZTimer gtimer;
 	@autoreleasepool {
 		std::string filePathStr = [filePath UTF8String];
-		
+
 		ZMachO machO;
 		bool initSuccess = machO.Init(filePathStr.c_str());
 		if (!initSuccess) {
 			gtimer.Print(">>> Failed to initialize ZMachO.");
 			return false;
 		}
-		
+
 		bool success = machO.CheckSignature();
-		
 		machO.Free();
-		
+
 		if (success) {
 			gtimer.Print(">>> MachO is signed!");
 			return true;
@@ -55,18 +49,18 @@ bool InjectDyLib(NSString *filePath, NSString *dylibPath, bool weakInject) {
 	@autoreleasepool {
 		std::string filePathStr = [filePath UTF8String];
 		std::string dylibPathStr = [dylibPath UTF8String];
-		
+
 		ZMachO machO;
 		bool initSuccess = machO.Init(filePathStr.c_str());
 		if (!initSuccess) {
 			gtimer.Print(">>> Failed to initialize ZMachO.");
 			return false;
 		}
-		
-		bool success = machO.InjectDylib(weakInject, dylibPathStr.c_str());
-		
+
+		bool bCreate = false;
+		bool success = machO.InjectDyLib(weakInject, dylibPathStr.c_str(), bCreate);
 		machO.Free();
-		
+
 		if (success) {
 			gtimer.Print(">>> Dylib injected successfully!");
 			return true;
@@ -82,22 +76,21 @@ bool UninstallDylibs(NSString *filePath, NSArray<NSString *> *dylibPathsArray) {
 	@autoreleasepool {
 		std::string filePathStr = [filePath UTF8String];
 		std::set<std::string> dylibsToRemove;
-		
+
 		for (NSString *dylibPath in dylibPathsArray) {
 			dylibsToRemove.insert([dylibPath UTF8String]);
 		}
-		
+
 		ZMachO machO;
 		bool initSuccess = machO.Init(filePathStr.c_str());
 		if (!initSuccess) {
 			gtimer.Print(">>> Failed to initialize ZMachO.");
 			return false;
 		}
-		
+
 		machO.RemoveDylib(dylibsToRemove);
-		
 		machO.Free();
-		
+
 		gtimer.Print(">>> Dylibs uninstalled successfully!");
 		return true;
 	}
@@ -107,18 +100,18 @@ NSArray<NSString *> *ListDylibs(NSString *filePath) {
 	ZTimer gtimer;
 	@autoreleasepool {
 		NSMutableArray<NSString *> *dylibPathsArray = [NSMutableArray array];
-		
+
 		std::string filePathStr = [filePath UTF8String];
-		
+
 		ZMachO machO;
 		bool initSuccess = machO.Init(filePathStr.c_str());
 		if (!initSuccess) {
 			gtimer.Print(">>> Failed to initialize ZMachO.");
 			return nil;
 		}
-		
+
 		std::vector<std::string> dylibPaths = machO.ListDylibs();
-		
+
 		if (!dylibPaths.empty()) {
 			gtimer.Print(">>> List of dylibs in the Mach-O file:");
 			for (const std::string &dylibPath : dylibPaths) {
@@ -128,18 +121,17 @@ NSArray<NSString *> *ListDylibs(NSString *filePath) {
 		} else {
 			gtimer.Print(">>> No dylibs found in the Mach-O file.");
 		}
-		
+
 		machO.Free();
-		
 		return [dylibPathsArray copy];
 	}
 }
 
 void SetSkipSignPaths(NSArray<NSString *> *paths) {
-	ZBundle::s_skipSignPaths.clear();
+	ZAppBundle::s_skipSignPaths.clear();
 	for (NSString *path in paths) {
 		if (path.length > 0) {
-			ZBundle::s_skipSignPaths.insert([path UTF8String]);
+			ZAppBundle::s_skipSignPaths.insert([path UTF8String]);
 		}
 	}
 }
@@ -150,18 +142,17 @@ bool ChangeDylibPath(NSString *filePath, NSString *oldPath, NSString *newPath) {
 		std::string filePathStr = [filePath UTF8String];
 		std::string oldPathStr = [oldPath UTF8String];
 		std::string newPathStr = [newPath UTF8String];
-		
+
 		ZMachO machO;
 		bool initSuccess = machO.Init(filePathStr.c_str());
 		if (!initSuccess) {
 			gtimer.Print(">>> Failed to initialize ZMachO.");
 			return false;
 		}
-		
+
 		bool success = machO.ChangeDylibPath(oldPathStr.c_str(), newPathStr.c_str());
-		
 		machO.Free();
-		
+
 		if (success) {
 			gtimer.Print(">>> Dylib path changed successfully!");
 			return true;
@@ -182,20 +173,16 @@ int un_sign(
 	NSString *displayname,
 	NSString *bundleversion,
 	bool adhoc,
-	bool excludeprovion,
+	bool dontGenerateEmbeddedMobileProvision,
 	void(^completionHandler)(BOOL success, NSError *error)
 ) {
 	ZTimer atimer;
 	ZTimer gtimer;
-	
+
 	bool bForce = true;
 	bool bWeakInject = false;
-	bool bAdhoc = adhoc;
-	// Dual SHA-1 + SHA-256 code directories. SHA256-only leaves the alternate CD
-	// empty while CMS still embeds a second cdhash (hash of ""), which makes
-	// iOS reject the IPA at install with "integrity could not be verified".
-	bool bSHA256Only = false;
-	
+	(void)adhoc; // AirShare engine does not support ad-hoc; API retained for SigningService
+
 	string strCertFile;
 	string strPKeyFile;
 	string strProvFile;
@@ -204,18 +191,17 @@ int un_sign(
 	string strBundleVersion;
 	string strDisplayName;
 	string strEntitleFile;
-	vector<string> arrDylibFiles;
-	vector<string> arrDisDylibFiles;
-	
-	strPKeyFile = [key cStringUsingEncoding:NSUTF8StringEncoding];
-	strProvFile = [prov cStringUsingEncoding:NSUTF8StringEncoding];
-	strPassword = [pass cStringUsingEncoding:NSUTF8StringEncoding];
-	strEntitleFile = [entitlement cStringUsingEncoding:NSUTF8StringEncoding];
-	
-	strBundleId = [bundleid cStringUsingEncoding:NSUTF8StringEncoding];
-	strDisplayName = [displayname cStringUsingEncoding:NSUTF8StringEncoding];
-	strBundleVersion = [bundleversion cStringUsingEncoding:NSUTF8StringEncoding];
-	
+	string strDyLibFile;
+
+	strPKeyFile = [key cStringUsingEncoding:NSUTF8StringEncoding] ?: "";
+	strProvFile = [prov cStringUsingEncoding:NSUTF8StringEncoding] ?: "";
+	strPassword = [pass cStringUsingEncoding:NSUTF8StringEncoding] ?: "";
+	strEntitleFile = [entitlement cStringUsingEncoding:NSUTF8StringEncoding] ?: "";
+
+	strBundleId = [bundleid cStringUsingEncoding:NSUTF8StringEncoding] ?: "";
+	strDisplayName = [displayname cStringUsingEncoding:NSUTF8StringEncoding] ?: "";
+	strBundleVersion = [bundleversion cStringUsingEncoding:NSUTF8StringEncoding] ?: "";
+
 	auto finish = ^(BOOL success, NSString *message) {
 		NSError *signError = nil;
 		if (message.length > 0) {
@@ -228,28 +214,29 @@ int un_sign(
 		}
 	};
 
-	string strPath = [app cStringUsingEncoding:NSUTF8StringEncoding];
-	if (!ZFile::IsFileExists(strPath.c_str())) {
+	string strPath = [app cStringUsingEncoding:NSUTF8StringEncoding] ?: "";
+	if (!IsFileExists(strPath.c_str())) {
 		ZLog::ErrorV(">>> Invalid path! %s\n", strPath.c_str());
 		finish(NO, [NSString stringWithFormat:@"Invalid path: %@", app ?: @"(nil)"]);
 		return -1;
 	}
-	
-	UNAsset zsa;
-	if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword, bAdhoc, bSHA256Only, false)) {
+
+	ZSignAsset zsa;
+	if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword)) {
 		finish(NO, @"Unable to initialize signing asset. Check certificate, profile, and password.");
 		return -1;
 	}
-	
+
 	bool bEnableCache = true;
 	string strFolder = strPath;
-	
+
 	atimer.Reset();
-	ZBundle bundle;
-	bool bRet = bundle.SignFolder(&zsa, strFolder, strBundleId, strBundleVersion, strDisplayName, arrDylibFiles, bForce, bWeakInject, bEnableCache, excludeprovion);
-	ZLog::PrintV(">>> Signing:\t%s %s\n", strPath.c_str(), (bAdhoc ? " (Ad-hoc)" : ""));
+	ZAppBundle bundle;
+	// dontGenerateEmbeddedMobileProvision naming is inverted: true writes embedded.mobileprovision
+	bool bRet = bundle.SignFolder(&zsa, strFolder, strBundleId, strBundleVersion, strDisplayName, strDyLibFile, bForce, bWeakInject, bEnableCache, dontGenerateEmbeddedMobileProvision, false);
+	ZLog::PrintV(">>> Signing:\t%s\n", strPath.c_str());
 	atimer.PrintResult(bRet, ">>> Signed %s!", bRet ? "OK" : "Failed");
-	
+
 	if (!bRet || !bundle.signFailedFiles.empty()) {
 		NSString *detail = bundle.signFailedFiles.empty()
 			? @"uN SignFolder failed"
@@ -263,7 +250,6 @@ int un_sign(
 	gtimer.Print(">>> Done.");
 	return 0;
 }
-
 
 int checkCert(
 	NSString *prov,
@@ -284,9 +270,9 @@ int checkCert(
 	string strPassword = [pass cStringUsingEncoding:NSUTF8StringEncoding];
 	string strEntitleFile;
 
-	__block UNAsset zsa;
+	__block ZSignAsset zsa;
 
-	if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword, false, false, false)) {
+	if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword)) {
 		completionHandler(2, nil, @"Unable to initialize certificate. Please check your password.");
 		return -1;
 	}
@@ -300,9 +286,9 @@ int checkCert(
 	BIO *brother1;
 	unsigned long issuerHash = X509_issuer_name_hash(cert);
 	if (0x817d2f7a == issuerHash) {
-		brother1 = BIO_new_mem_buf(UNAsset::s_szAppleDevCACert, (int)strlen(UNAsset::s_szAppleDevCACert));
+		brother1 = BIO_new_mem_buf(appleDevCACert, (int)strlen(appleDevCACert));
 	} else if (0x9b16b75c == issuerHash) {
-		brother1 = BIO_new_mem_buf(UNAsset::s_szAppleDevCACertG3, (int)strlen(UNAsset::s_szAppleDevCACertG3));
+		brother1 = BIO_new_mem_buf(appleDevCACertG3, (int)strlen(appleDevCACertG3));
 	} else {
 		completionHandler(2, nil, @"Unable to determine issuer of the certificate. It is signed by Apple Developer?");
 		return -2;
@@ -490,7 +476,5 @@ int checkCert(
 	[task resume];
 	return 1;
 }
-
-
 
 }

@@ -1,720 +1,908 @@
+// Brand: uN · UNlicense
 #include "bundle.h"
-#include "base64.h"
-#include "common.h"
 #include "macho.h"
 #include "sys/stat.h"
 #include "sys/types.h"
-#include <set>
-#include <algorithm>
+#include "common/base64.h"
+#include "common/common.h"
+#include <vector>
+#include <atomic>
+#include <dispatch/dispatch.h>
+#include "verify.h"
 
-std::set<std::string> ZBundle::s_skipSignPaths;
+std::set<std::string> ZAppBundle::s_skipSignPaths;
 
-bool ZBundle::IsSignPathSkipped(const std::string& path)
+bool ZAppBundle::IsSignPathSkipped(const std::string &path)
 {
-	if (path.empty()) return false;
-	for (const std::string& skipPath : s_skipSignPaths) {
-		if (path == skipPath) return true;
-		if (path.size() > skipPath.size() &&
-			path.compare(0, skipPath.size(), skipPath) == 0 &&
-			path[skipPath.size()] == '/') {
-			return true;
-		}
-	}
-	return false;
+    if (path.empty()) return false;
+    for (const std::string &skipPath : s_skipSignPaths) {
+        if (path == skipPath) return true;
+        if (path.size() > skipPath.size() &&
+            path.compare(0, skipPath.size(), skipPath) == 0 &&
+            path[skipPath.size()] == '/') {
+            return true;
+        }
+    }
+    return false;
 }
 
-ZBundle::ZBundle()
+ZAppBundle::ZAppBundle()
 {
-	m_pSignAsset = NULL;
-	m_bForceSign = false;
-	m_bWeakInject = false;
-	signFailedFiles = "";
+    m_pSignAsset = NULL;
+    m_bForceSign = false;
+    m_bWeakInject = false;
+    m_bParallel = false;
+    signFailedFiles = "";
 }
 
-bool ZBundle::FindAppFolder(const string& strFolder, string& strAppFolder)
+bool ZAppBundle::FindAppFolder(const string &strFolder, string &strAppFolder)
 {
-	if (ZFile::IsPathSuffix(strFolder, ".app") || ZFile::IsPathSuffix(strFolder, ".appex")) {
-		strAppFolder = strFolder;
-		return true;
-	}
+    if (IsPathSuffix(strFolder, ".app") || IsPathSuffix(strFolder, ".appex"))
+    {
+        strAppFolder = strFolder;
+        return true;
+    }
 
-	ZFile::EnumFolder(strFolder.c_str(), true, [&](bool bFolder, const string& strPath) {
-		string strName = ZUtil::GetBaseName(strPath.c_str());
-		if ("__MACOSX" == strName) {
-			return true;
-		}
-		return false;
-	}, [&](bool bFolder, const string& strPath) {
-		if (bFolder) {
-			if (ZFile::IsPathSuffix(strPath, ".app") || ZFile::IsPathSuffix(strPath, ".appex")) {
-				strAppFolder = strPath;
-				return true;
-			}
-		}
-		return false;
-	});
-
-	return (!strAppFolder.empty());
+    DIR *dir = opendir(strFolder.c_str());
+    if (NULL != dir)
+    {
+        dirent *ptr = readdir(dir);
+        while (NULL != ptr)
+        {
+            if (0 != strcmp(ptr->d_name, ".") && 0 != strcmp(ptr->d_name, "..") && 0 != strcmp(ptr->d_name, "__MACOSX"))
+            {
+                bool isdir = false;
+                if (DT_DIR == ptr->d_type)
+                {
+                    isdir = true;
+                }
+                else if (DT_UNKNOWN == ptr->d_type)
+                {
+                    // Entry type can be unknown depending on the underlying file system
+                    ZLog::DebugV(">>> Unknown directory entry type for %s, falling back to POSIX-compatible check\n", strFolder.c_str());
+                    struct stat statbuf;
+                    stat(strFolder.c_str(), &statbuf);
+                    if (S_ISDIR(statbuf.st_mode))
+                    {
+                        isdir = true;
+                    }
+                }
+                if (isdir)
+                {
+                    string strSubFolder = strFolder;
+                    strSubFolder += "/";
+                    strSubFolder += ptr->d_name;
+                    if (FindAppFolder(strSubFolder, strAppFolder))
+                    {
+                        return true;
+                    }
+                }
+            }
+            ptr = readdir(dir);
+        }
+        closedir(dir);
+    }
+    return false;
 }
 
-bool ZBundle::GetSignFolderInfo(const string& strFolder, jvalue& jvNode, bool bGetName)
+bool ZAppBundle::GetSignFolderInfo(const string &strFolder, JValue &jvNode, bool bGetName)
 {
-	string strInfoPlistData;
-	string strInfoPlistPath = strFolder + "/Info.plist";
-	ZFile::ReadFile(strInfoPlistPath.c_str(), strInfoPlistData);
+    JValue jvInfo;
+    string strInfoPlistData;
+    string strInfoPlistPath = strFolder + "/Info.plist";
+    ReadFile(strInfoPlistPath.c_str(), strInfoPlistData);
+    jvInfo.readPList(strInfoPlistData);
+    string strBundleId = jvInfo["CFBundleIdentifier"];
+    string strBundleExe = jvInfo["CFBundleExecutable"];
+    string strBundleVersion = jvInfo["CFBundleVersion"];
+    if (strBundleId.empty() || strBundleExe.empty())
+    {
+        return false;
+    }
 
-	jvalue jvInfo;
-	jvInfo.read_plist(strInfoPlistData);
-	string strBundleId = jvInfo["CFBundleIdentifier"];
-	string strBundleExe = jvInfo["CFBundleExecutable"];
-	string strBundleVersion = jvInfo["CFBundleVersion"];
-	if (strBundleId.empty() || strBundleExe.empty()) {
-		return false;
-	}
+    string strInfoPlistSHA1Base64;
+    string strInfoPlistSHA256Base64;
+    SHASumBase64(strInfoPlistData, strInfoPlistSHA1Base64, strInfoPlistSHA256Base64);
 
-	string strInfoSHA1;
-	string strInfoSHA256;
-	ZSHA::SHABase64(strInfoPlistData, strInfoSHA1, strInfoSHA256);
+    jvNode["bid"] = strBundleId;
+    jvNode["bver"] = strBundleVersion;
+    jvNode["exec"] = strBundleExe;
+    jvNode["sha1"] = strInfoPlistSHA1Base64;
+    jvNode["sha2"] = strInfoPlistSHA256Base64;
 
-	jvNode["bundle_id"] = strBundleId;
-	jvNode["bundle_version"] = strBundleVersion;
-	jvNode["bundle_executable"] = strBundleExe;
-	jvNode["sha1"] = strInfoSHA1;
-	jvNode["sha256"] = strInfoSHA256;
-	if (!jvNode.has("path")) {
-		jvNode["path"] = strFolder.substr(m_strAppFolder.size() + 1);
-	}
+    if (bGetName)
+    {
+        string strBundleName = jvInfo["CFBundleDisplayName"];
+        if (strBundleName.empty())
+        {
+            strBundleName = jvInfo["CFBundleName"].asCString();
+        }
+        jvNode["name"] = strBundleName;
+    }
 
-	if (bGetName) {
-		string strBundleName = jvInfo["CFBundleDisplayName"];
-		if (strBundleName.empty()) {
-			strBundleName = jvInfo["CFBundleName"].as_cstr();
-		}
-		jvNode["name"] = strBundleName;
-	}
-
-	return true;
+    return true;
 }
 
-bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
+bool ZAppBundle::GetObjectsToSign(const string &strFolder, JValue &jvInfo)
 {
-	// Flat approach (from uN): collect ALL sub-bundles recursively into a
-	// single vector, sort deepest-first, then sign in order. This guarantees
-	// inner bundles are signed before parents without a recursive tree.
-	// The MachO magic number scan (not extension matching) prevents double-signing
-	// framework-embedded dylibs that the old recursive approach would add to both
-	// the root ["files"] list AND the framework's own signing pass.
-	vector<string> allBundles;
-
-	std::function<void(const string&)> findAllBundles = [&](const string& currentPath) {
-		ZFile::EnumFolder(currentPath.c_str(), false, NULL, [&](bool bFolder, const string& strPath) {
-			if (bFolder) {
-				if (ZFile::IsPathSuffix(strPath, ".app") ||
-					ZFile::IsPathSuffix(strPath, ".appex") ||
-					ZFile::IsPathSuffix(strPath, ".framework") ||
-					ZFile::IsPathSuffix(strPath, ".xctest")) {
-					allBundles.push_back(strPath);
-					findAllBundles(strPath);
-				} else {
-					findAllBundles(strPath);
-				}
-			}
-			return false;
-		});
-	};
-
-	findAllBundles(strFolder);
-
-	// Deepest paths first — children signed before parents
-	sort(allBundles.begin(), allBundles.end(), [](const string& a, const string& b) {
-		size_t depthA = count(a.begin(), a.end(), '/');
-		size_t depthB = count(b.begin(), b.end(), '/');
-		return depthA > depthB;
-	});
-
-	for (const string& bundlePath : allBundles) {
-		jvalue jvNode;
-		if (GetSignFolderInfo(bundlePath, jvNode)) {
-			jvInfo["folders"].push_back(jvNode);
-		}
-	}
-
-	// Read the bundle executable name so we can exclude it from the ["files"] scan.
-	// The main exe lives directly in strFolder and is a MachO — without this exclusion
-	// it gets signed early as a loose file, then signed again (correctly) by SignNode.
-	// The second sign is fine but the first corrupts the CodeResources hash ordering.
-	string strBundleExe;
-	{
-		jvalue jvI;
-		jvI.read_plist_from_file("%s/Info.plist", strFolder.c_str());
-		strBundleExe = jvI["CFBundleExecutable"].as_cstr();
-	}
-
-	// Scan for loose MachO binaries (e.g. dylibs in Frameworks/ not inside a sub-bundle).
-	// Magic number check avoids extension guessing. Skip anything inside a sub-bundle —
-	// those are owned by that bundle's own signing pass. Also skip the bundle executable
-	// itself — it is signed by SignNode after CodeResources is written.
-	ZFile::EnumFolder(strFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
-		if (bFolder || string::npos != strPath.find(".dSYM")) {
-			return false;
-		}
-		string strRel = strPath.substr(strFolder.size() + 1);
-		// Skip the bundle's own executable
-		if (!strBundleExe.empty() && strRel == strBundleExe) {
-			return false;
-		}
-		bool bInBundle = (strRel.find(".framework/") != string::npos ||
-		                  strRel.find(".app/")        != string::npos ||
-		                  strRel.find(".appex/")       != string::npos ||
-		                  strRel.find(".xctest/")      != string::npos);
-		if (bInBundle) {
-			return false;
-		}
-		bool bMachO = false;
-		FILE* fp = fopen(strPath.c_str(), "rb");
-		if (fp) {
-			uint32_t magic = 0;
-			if (1 == fread(&magic, sizeof(magic), 1, fp)) {
-				bMachO = (magic == MH_MAGIC    || magic == MH_CIGAM    ||
-				          magic == MH_MAGIC_64 || magic == MH_CIGAM_64 ||
-				          magic == FAT_MAGIC   || magic == FAT_CIGAM);
-			}
-			fclose(fp);
-		}
-		if (bMachO) {
-			jvInfo["files"].push_back(strPath.substr(m_strAppFolder.size() + 1));
-		}
-		return false;
-	});
-
-	return true;
+    DIR *dir = opendir(strFolder.c_str());
+    if (NULL != dir)
+    {
+        dirent *ptr = readdir(dir);
+        while (NULL != ptr)
+        {
+            if (0 != strcmp(ptr->d_name, ".") && 0 != strcmp(ptr->d_name, ".."))
+            {
+                string strNode = strFolder + "/" + ptr->d_name;
+                if (DT_DIR == ptr->d_type)
+                {
+                    if (IsPathSuffix(strNode, ".app") || IsPathSuffix(strNode, ".appex") || IsPathSuffix(strNode, ".framework") || IsPathSuffix(strNode, ".xctest"))
+                    {
+                        JValue jvNode;
+                        jvNode["path"] = strNode.substr(m_strAppFolder.size() + 1);
+                        if (GetSignFolderInfo(strNode, jvNode))
+                        {
+                            if (GetObjectsToSign(strNode, jvNode))
+                            {
+                                jvInfo["folders"].push_back(jvNode);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        GetObjectsToSign(strNode, jvInfo);
+                    }
+                }
+                else if (DT_REG == ptr->d_type)
+                {
+                    if (IsPathSuffix(strNode, ".dylib"))
+                    {
+                        jvInfo["files"].push_back(strNode.substr(m_strAppFolder.size() + 1));
+                    }
+                }
+            }
+            ptr = readdir(dir);
+        }
+        closedir(dir);
+    }
+    return true;
 }
 
-bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
+void ZAppBundle::GetFolderFiles(const string &strFolder, const string &strBaseFolder, set<string> &setFiles)
 {
-	set<string> setFiles;
-	ZFile::EnumFolder(strFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
-		if (!bFolder) {
-			string strNode = strPath.substr(strFolder.size() + 1);
-			ZUtil::StringReplace(strNode, "\\", "/");
-			setFiles.insert(strNode);
-		}
-		return false;
-	});
-
-	jvalue jvInfo;
-	jvInfo.read_plist_from_file("%s/Info.plist", strFolder.c_str());
-	string strBundleExe = jvInfo["CFBundleExecutable"];
-
-#ifdef _WIN32
-	iconv ic;
-	strBundleExe = ic.U82A(strBundleExe);
-#endif
-
-	setFiles.erase("_CodeSignature/CodeResources");
-	setFiles.erase(strBundleExe);
-	
-	jvCodeRes.clear();
-	jvCodeRes["files"] = jvalue(jvalue::E_OBJECT);
-	jvCodeRes["files2"] = jvalue(jvalue::E_OBJECT);
-
-	for (string strKey : setFiles) {
-		string strFile = strFolder + "/" + strKey;
-		string strSHA1Base64;
-		string strSHA256Base64;
-		ZSHA::SHABase64File(strFile.c_str(), strSHA1Base64, strSHA256Base64);
-
-#ifdef _WIN32
-		strKey = ic.A2U8(strKey);
-#endif
-
-		bool bomit1 = false;
-		bool bomit2 = false;
-
-		if (ZFile::IsPathSuffix(strKey, ".lproj/locversion.plist")) {
-			bomit1 = true;
-			bomit2 = true;
-		}
-
-		if (ZFile::IsPathSuffix(strKey, ".DS_Store") || "Info.plist" == strKey || "PkgInfo" == strKey) {
-			bomit2 = true;
-		}
-
-		if (!bomit1) {
-			if (string::npos != strKey.rfind(".lproj/")) {
-				jvCodeRes["files"][strKey]["hash"] = "data:" + strSHA1Base64;
-				jvCodeRes["files"][strKey]["optional"] = true;
-			} else {
-				jvCodeRes["files"][strKey] = "data:" + strSHA1Base64;
-			}
-		}
-
-		if (!bomit2) {
-			jvCodeRes["files2"][strKey]["hash"] = "data:" + strSHA1Base64;
-			jvCodeRes["files2"][strKey]["hash2"] = "data:" + strSHA256Base64;
-			if (string::npos != strKey.rfind(".lproj/")) {
-				jvCodeRes["files2"][strKey]["optional"] = true;
-			}
-		}
-	}
-
-	jvCodeRes["rules"]["^.*"] = true;
-	jvCodeRes["rules"]["^.*\\.lproj/"]["optional"] = true;
-	jvCodeRes["rules"]["^.*\\.lproj/"]["weight"] = 1000.0;
-	jvCodeRes["rules"]["^.*\\.lproj/locversion.plist$"]["omit"] = true;
-	jvCodeRes["rules"]["^.*\\.lproj/locversion.plist$"]["weight"] = 1100.0;
-	jvCodeRes["rules"]["^Base\\.lproj/"]["weight"] = 1010.0;
-	jvCodeRes["rules"]["^version.plist$"] = true;
-
-	jvCodeRes["rules2"]["^.*"] = true;
-	jvCodeRes["rules2"][".*\\.dSYM($|/)"]["weight"] = 11.0;
-	jvCodeRes["rules2"]["^(.*/)?\\.DS_Store$"]["omit"] = true;
-	jvCodeRes["rules2"]["^(.*/)?\\.DS_Store$"]["weight"] = 2000.0;
-	jvCodeRes["rules2"]["^.*\\.lproj/"]["optional"] = true;
-	jvCodeRes["rules2"]["^.*\\.lproj/"]["weight"] = 1000.0;
-	jvCodeRes["rules2"]["^.*\\.lproj/locversion.plist$"]["omit"] = true;
-	jvCodeRes["rules2"]["^.*\\.lproj/locversion.plist$"]["weight"] = 1100.0;
-	jvCodeRes["rules2"]["^Base\\.lproj/"]["weight"] = 1010.0;
-	jvCodeRes["rules2"]["^Info\\.plist$"]["omit"] = true;
-	jvCodeRes["rules2"]["^Info\\.plist$"]["weight"] = 20.0;
-	jvCodeRes["rules2"]["^PkgInfo$"]["omit"] = true;
-	jvCodeRes["rules2"]["^PkgInfo$"]["weight"] = 20.0;
-	jvCodeRes["rules2"]["^embedded\\.provisionprofile$"]["weight"] = 20.0;
-	jvCodeRes["rules2"]["^version\\.plist$"]["weight"] = 20.0;
-
-	return true;
+    DIR *dir = opendir(strFolder.c_str());
+    if (NULL != dir)
+    {
+        dirent *ptr = readdir(dir);
+        while (NULL != ptr)
+        {
+            if (0 != strcmp(ptr->d_name, ".") && 0 != strcmp(ptr->d_name, ".."))
+            {
+                string strNode = strFolder;
+                strNode += "/";
+                strNode += ptr->d_name;
+                if (DT_DIR == ptr->d_type)
+                {
+                    GetFolderFiles(strNode, strBaseFolder, setFiles);
+                }
+                else if (DT_REG == ptr->d_type)
+                {
+                    setFiles.insert(strNode.substr(strBaseFolder.size() + 1));
+                }
+            }
+            ptr = readdir(dir);
+        }
+        closedir(dir);
+    }
 }
 
-void ZBundle::GetChangedFiles(jvalue& jvNode, vector<string>& arrChangedFiles)
+bool ZAppBundle::GenerateCodeResources(const string &strFolder, JValue &jvCodeRes)
 {
-	// Collect loose MachO files (dylibs etc.) at this node
-	if (jvNode.has("files")) {
-		for (size_t i = 0; i < jvNode["files"].size(); i++) {
-			arrChangedFiles.push_back(jvNode["files"][i]);
-		}
-	}
+    jvCodeRes.clear();
 
-	// With the flat signing model, ["folders"] is a flat list on the root node only.
-	// Each entry is a leaf — add its CodeResources and executable as changed files.
-	if (jvNode.has("folders")) {
-		for (size_t i = 0; i < jvNode["folders"].size(); i++) {
-			jvalue& jvSubNode = jvNode["folders"][i];
-			string strPath = jvSubNode["path"];
-			arrChangedFiles.push_back(strPath + "/_CodeSignature/CodeResources");
-			arrChangedFiles.push_back(strPath + "/" + jvSubNode["bundle_executable"].as_string());
-		}
-	}
+    set<string> setFiles;
+    GetFolderFiles(strFolder, strFolder, setFiles);
+
+    JValue jvInfo;
+    string strInfoPlistPath = strFolder + "/Info.plist";
+    jvInfo.readPListFile(strInfoPlistPath.c_str());
+    string strBundleExe = jvInfo["CFBundleExecutable"];
+    setFiles.erase(strBundleExe);
+    setFiles.erase("_CodeSignature/CodeResources");
+
+    jvCodeRes["files"] = JValue(JValue::E_OBJECT);
+    jvCodeRes["files2"] = JValue(JValue::E_OBJECT);
+
+    for (set<string>::iterator it = setFiles.begin(); it != setFiles.end(); it++)
+    {
+        string strKey = *it;
+        string strFile = strFolder + "/" + strKey;
+        string strFileSHA1Base64;
+        string strFileSHA256Base64;
+        if (!SHASumBase64File(strFile.c_str(), strFileSHA1Base64, strFileSHA256Base64))
+        {
+            ZLog::ErrorV(">>> Can't hash file for CodeResources: %s\n", strFile.c_str());
+            return false;
+        }
+
+        bool bomit1 = false;
+        bool bomit2 = false;
+
+        if ("Info.plist" == strKey || "PkgInfo" == strKey)
+        {
+            bomit2 = true;
+        }
+
+        if (IsPathSuffix(strKey, ".DS_Store"))
+        {
+            bomit2 = true;
+        }
+
+        if (IsPathSuffix(strKey, ".lproj/locversion.plist"))
+        {
+            bomit1 = true;
+            bomit2 = true;
+        }
+
+        if (!bomit1)
+        {
+            if (string::npos != strKey.rfind(".lproj/"))
+            {
+                jvCodeRes["files"][strKey]["hash"] = "data:" + strFileSHA1Base64;
+                jvCodeRes["files"][strKey]["optional"] = true;
+            }
+            else
+            {
+                jvCodeRes["files"][strKey] = "data:" + strFileSHA1Base64;
+            }
+        }
+
+        if (!bomit2)
+        {
+            jvCodeRes["files2"][strKey]["hash"] = "data:" + strFileSHA1Base64;
+            jvCodeRes["files2"][strKey]["hash2"] = "data:" + strFileSHA256Base64;
+            if (string::npos != strKey.rfind(".lproj/"))
+            {
+                jvCodeRes["files2"][strKey]["optional"] = true;
+            }
+        }
+    }
+
+    jvCodeRes["rules"]["^.*"] = true;
+    jvCodeRes["rules"]["^.*\\.lproj/"]["optional"] = true;
+    jvCodeRes["rules"]["^.*\\.lproj/"]["weight"] = 1000.0;
+    jvCodeRes["rules"]["^.*\\.lproj/locversion.plist$"]["omit"] = true;
+    jvCodeRes["rules"]["^.*\\.lproj/locversion.plist$"]["weight"] = 1100.0;
+    jvCodeRes["rules"]["^Base\\.lproj/"]["weight"] = 1010.0;
+    jvCodeRes["rules"]["^version.plist$"] = true;
+
+    jvCodeRes["rules2"]["^.*"] = true;
+    jvCodeRes["rules2"][".*\\.dSYM($|/)"]["weight"] = 11.0;
+    jvCodeRes["rules2"]["^(.*/)?\\.DS_Store$"]["omit"] = true;
+    jvCodeRes["rules2"]["^(.*/)?\\.DS_Store$"]["weight"] = 2000.0;
+    jvCodeRes["rules2"]["^.*\\.lproj/"]["optional"] = true;
+    jvCodeRes["rules2"]["^.*\\.lproj/"]["weight"] = 1000.0;
+    jvCodeRes["rules2"]["^.*\\.lproj/locversion.plist$"]["omit"] = true;
+    jvCodeRes["rules2"]["^.*\\.lproj/locversion.plist$"]["weight"] = 1100.0;
+    jvCodeRes["rules2"]["^Base\\.lproj/"]["weight"] = 1010.0;
+    jvCodeRes["rules2"]["^Info\\.plist$"]["omit"] = true;
+    jvCodeRes["rules2"]["^Info\\.plist$"]["weight"] = 20.0;
+    jvCodeRes["rules2"]["^PkgInfo$"]["omit"] = true;
+    jvCodeRes["rules2"]["^PkgInfo$"]["weight"] = 20.0;
+    jvCodeRes["rules2"]["^embedded\\.provisionprofile$"]["weight"] = 20.0;
+    jvCodeRes["rules2"]["^version\\.plist$"]["weight"] = 20.0;
+
+    return true;
 }
 
-void ZBundle::GetNodeChangedFiles(jvalue& jvNode, bool excludeProvisioning)
+void ZAppBundle::GetChangedFiles(JValue &jvNode, vector<string> &arrChangedFiles)
 {
-	// Flat model: no nested folders, just populate root node's changed list
-	vector<string> arrChangedFiles;
-	GetChangedFiles(jvNode, arrChangedFiles);
-	for (size_t i = 0; i < arrChangedFiles.size(); i++) {
-		jvNode["changed"].push_back(arrChangedFiles[i]);
-	}
+    if (jvNode.has("files"))
+    {
+        for (size_t i = 0; i < jvNode["files"].size(); i++)
+        {
+            arrChangedFiles.push_back(jvNode["files"][i]);
+        }
+    }
 
-	if (excludeProvisioning) {
-		if ("/" == jvNode["path"]) { // root
-			jvNode["changed"].push_back("embedded.mobileprovision");
-		}
-	}
+    if (jvNode.has("folders"))
+    {
+        for (size_t i = 0; i < jvNode["folders"].size(); i++)
+        {
+            JValue &jvSubNode = jvNode["folders"][i];
+            GetChangedFiles(jvSubNode, arrChangedFiles);
+            string strPath = jvSubNode["path"];
+            arrChangedFiles.push_back(strPath + "/_CodeSignature/CodeResources");
+            arrChangedFiles.push_back(strPath + "/" + jvSubNode["exec"].asString());
+        }
+    }
 }
 
-bool ZBundle::SignNode(jvalue& jvNode)
+void ZAppBundle::GetNodeChangedFiles(JValue &jvNode, bool dontGenerateEmbeddedMobileProvision)
 {
-	string strNodePath = jvNode["path"];
-	if (!strNodePath.empty() && ZBundle::IsSignPathSkipped(strNodePath)) {
-		ZLog::PrintV(">>> Skip independently signed bundle: \t%s\n", strNodePath.c_str());
-		return true;
-	}
+    if (jvNode.has("folders"))
+    {
+        for (size_t i = 0; i < jvNode["folders"].size(); i++)
+        {
+            GetNodeChangedFiles(jvNode["folders"][i], dontGenerateEmbeddedMobileProvision);
+        }
+    }
 
-	// Resolve entitlements for this node before signing any of its Mach-Os.
-	string strNodeBundleId = jvNode["bundle_id"].as_string();
-	if (!strNodeBundleId.empty()) {
-		ApplyEntitlementsForBundle(strNodeBundleId);
-	}
-
-	// Sign loose MachO files at this node (e.g. dylibs in Frameworks/ not in a sub-bundle)
-	if (jvNode.has("files")) {
-		for (size_t i = 0; i < jvNode["files"].size(); i++) {
-			string strFile = jvNode["files"][i];
-			if (ZBundle::IsSignPathSkipped(strFile)) {
-				ZLog::PrintV(">>> Skip independently signed file: \t%s\n", strFile.c_str());
-				continue;
-			}
-			ZLog::PrintV(">>> SignFile: \t%s\n", strFile.c_str());
-			ZMachO macho;
-			if (macho.InitV("%s/%s", m_strAppFolder.c_str(), strFile.c_str())) {
-				if (!macho.Sign(m_pSignAsset, m_bForceSign, "", "", "", "")) {
-					signFailedFiles += strFile;
-					signFailedFiles += "\n";
-					return false;
-				}
-			} else {
-				signFailedFiles += strFile;
-				signFailedFiles += "\n";
-				ZLog::ErrorV(">>> Can't parse loose Mach-O: %s\n", strFile.c_str());
-				return false;
-			}
-		}
-	}
-
-	// Sign sub-bundles serially in deepest-first order (GetObjectsToSign already sorted).
-	// Parallel sibling signing races parent CodeResources against child signatures; keep
-	// one bundle at a time so nested PlugIns/Frameworks stay consistent.
-	if (jvNode.has("folders")) {
-		jvalue& folders = jvNode["folders"];
-		for (size_t i = 0; i < folders.size(); i++) {
-			if (!SignNode(folders[i])) {
-				return false;
-			}
-		}
-	}
-
-	jbase64 b64;
-	string strInfoSHA1;
-	string strInfoSHA256;
-	string strFolder = jvNode["path"];
-	string strBundleId = jvNode["bundle_id"];
-	string strBundleExe = jvNode["bundle_executable"];
-	b64.decode(jvNode["sha1"].as_cstr(), strInfoSHA1);
-	b64.decode(jvNode["sha256"].as_cstr(), strInfoSHA256);
-	if (strBundleId.empty() || strBundleExe.empty() || strInfoSHA1.empty() ||
-		strInfoSHA256.empty()) {
-		ZLog::ErrorV(">>> Can't get BundleID or BundleExecute or Info.plist SHASum in Info.plist! %s\n", strFolder.c_str());
-		return false;
-	}
-
-#ifdef _WIN32
-	iconv ic;
-	strBundleExe = ic.U82A(strBundleExe);
-#endif
-
-	string strBaseFolder = m_strAppFolder;
-	if ("/" != strFolder) {
-		strBaseFolder += "/";
-		strBaseFolder += strFolder;
-	}
-
-	string strExePath = strBaseFolder + "/" + strBundleExe;
-	ZLog::PrintV(">>> SignFolder: %s, (%s)\n", ("/" == strFolder) ? ZUtil::GetBaseName(m_strAppFolder.c_str()) : strFolder.c_str(), strBundleExe.c_str());
-
-	ZMachO macho;
-	if (!macho.Init(strExePath.c_str())) {
-		ZLog::ErrorV(">>> Can't parse BundleExecute file! %s\n", strExePath.c_str());
-		signFailedFiles += strExePath;
-		signFailedFiles += "\n";
-		return false;
-	}
-
-	ZFile::CreateFolderV("%s/_CodeSignature", strBaseFolder.c_str());
-	string strCodeResFile = strBaseFolder + "/_CodeSignature/CodeResources";
-
-	jvalue jvCodeRes;
-	if (!m_bForceSign) {
-		jvCodeRes.read_plist_from_file(strCodeResFile.c_str());
-	}
-
-	if (m_bForceSign || jvCodeRes.is_null()) { // create
-		if (!GenerateCodeResources(strBaseFolder, jvCodeRes)) {
-			ZLog::ErrorV(">>> Create CodeResources failed! %s\n", strBaseFolder.c_str());
-			return false;
-		}
-	} else if (jvNode.has("changed")) { // use existsed
-		for (size_t i = 0; i < jvNode["changed"].size(); i++) {
-			string strFile = jvNode["changed"][i].as_cstr();
-			string strRealFile = m_strAppFolder + "/" + strFile;
-
-			string strFileSHA1;
-			string strFileSHA256;
-			if (!ZSHA::SHABase64File(strRealFile.c_str(), strFileSHA1, strFileSHA256)) {
-				ZLog::ErrorV(">>> Can't get changed file SHASum! %s", strFile.c_str());
-				return false;
-			}
-
-			string strKey = strFile;
-			if ("/" != strFolder) {
-				strKey = strFile.substr(strFolder.size() + 1);
-			}
-
-			jvCodeRes["files"][strKey] = "data:" + strFileSHA1;
-			jvCodeRes["files2"][strKey]["hash"] = "data:" + strFileSHA1;
-			jvCodeRes["files2"][strKey]["hash2"] = "data:" + strFileSHA256;
-
-			ZLog::DebugV("\t\tChanged file: %s, %s\n", strFileSHA1.c_str(), strKey.c_str());
-		}
-	}
-
-	string strCodeResData;
-	jvCodeRes.style_write_plist(strCodeResData);
-	if (!ZFile::WriteFile(strCodeResFile.c_str(), strCodeResData)) {
-		ZLog::ErrorV("\tWriting CodeResources failed! %s\n", strCodeResFile.c_str());
-		return false;
-	}
-
-	bool bForceSign = m_bForceSign;
-	if ("/" == strFolder) { // inject dylib
-		for (const string& strDylibFile : m_arrInjectDylibs) {
-			if (macho.InjectDylib(m_bWeakInject, strDylibFile.c_str())) {
-				bForceSign = true;
-			}
-		}
-	}
-
-	// Entitlements already applied for this node above (before loose files / children).
-	ApplyEntitlementsForBundle(strBundleId);
-	if (!macho.Sign(m_pSignAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
-		return false;
-	}
-
-	return true;
+    vector<string> arrChangedFiles;
+    GetChangedFiles(jvNode, arrChangedFiles);
+    for (size_t i = 0; i < arrChangedFiles.size(); i++)
+    {
+        jvNode["changed"].push_back(arrChangedFiles[i]);
+    }
+// TODO: try
+    if (dontGenerateEmbeddedMobileProvision) {
+        if ("/" == jvNode["path"])
+        { //root
+            jvNode["changed"].push_back("embedded.mobileprovision");
+        }
+    }
 }
 
-void ZBundle::ApplyEntitlementsForBundle(const string& strBundleId)
+bool ZAppBundle::SignNode(JValue &jvNode)
 {
-	if (NULL == m_pSignAsset || strBundleId.empty() || m_pSignAsset->m_strTeamId.empty()) {
-		return;
-	}
-	const string& src = m_strEntitleTemplate.empty() ? m_pSignAsset->m_strEntitleData : m_strEntitleTemplate;
-	if (src.empty()) {
-		return;
-	}
-	string resolved = src;
-	string strWildcardAppId = m_pSignAsset->m_strTeamId + ".*";
-	string strFullAppId = m_pSignAsset->m_strTeamId + "." + strBundleId;
-	ZUtil::StringReplace(resolved, strWildcardAppId, strFullAppId);
-	m_pSignAsset->m_strEntitleData = resolved;
-	ZLog::PrintV(">>> Entitlements: Resolved wildcards (%s → %s)\n",
-		strWildcardAppId.c_str(), strFullAppId.c_str());
+    string strNodePath = jvNode["path"];
+    if (!strNodePath.empty() && ZAppBundle::IsSignPathSkipped(strNodePath)) {
+        ZLog::PrintV(">>> Skip independently signed bundle: \t%s\n", strNodePath.c_str());
+        return true;
+    }
+
+    // Resolve TeamID.* → TeamID.<bundleId> for this node before signing.
+    string strNodeBundleId = jvNode["bid"].asString();
+    if (!strNodeBundleId.empty()) {
+        ApplyEntitlementsForBundle(strNodeBundleId);
+    }
+
+    if (jvNode.has("folders"))
+    {
+        // Snapshot child pointers serially — JValue access on the shared parent
+        // isn't thread-safe; each child is a disjoint subtree, safe in parallel.
+        size_t nFolders = jvNode["folders"].size();
+        std::vector<JValue *> folders;
+        folders.reserve(nFolders);
+        for (size_t i = 0; i < nFolders; i++) folders.push_back(&jvNode["folders"][i]);
+
+        if (m_bParallel && nFolders > 1)
+        {
+            std::atomic<bool> ok(true);
+            std::atomic<bool> *okp = &ok;
+            JValue **fp = folders.data();
+            ZAppBundle *self = this;
+            dispatch_apply(nFolders, DISPATCH_APPLY_AUTO, ^(size_t i) {
+                if (!okp->load(std::memory_order_relaxed)) return;
+                if (!self->SignNode(*fp[i])) okp->store(false, std::memory_order_relaxed);
+            });
+            if (!ok.load()) return false;
+        }
+        else
+        {
+            for (size_t i = 0; i < nFolders; i++)
+                if (!SignNode(*folders[i])) return false;
+        }
+    }
+
+    if (jvNode.has("files"))
+    {
+        size_t nFiles = jvNode["files"].size();
+        std::vector<string> files;
+        files.reserve(nFiles);
+        for (size_t i = 0; i < nFiles; i++) files.push_back(jvNode["files"][i].asCString());
+
+        if (m_bParallel && nFiles > 1)
+        {
+            std::atomic<bool> ok(true);
+            std::atomic<bool> *okp = &ok;
+            const string *pf = files.data();
+            ZAppBundle *self = this;
+            dispatch_apply(nFiles, DISPATCH_APPLY_AUTO, ^(size_t i) {
+                if (!okp->load(std::memory_order_relaxed)) return;
+                const string &szFile = pf[i];
+                if (ZAppBundle::IsSignPathSkipped(szFile)) {
+                    ZLog::PrintV(">>> Skip independently signed file: \t%s\n", szFile.c_str());
+                    return;
+                }
+                ZLog::PrintV(">>> SignFile: \t%s\n", szFile.c_str());
+                ZMachO macho;
+                if (!macho.InitV("%s/%s", self->m_strAppFolder.c_str(), szFile.c_str())) {
+                    self->signFailedFiles += szFile;
+                    self->signFailedFiles += "\n";
+                    okp->store(false, std::memory_order_relaxed);
+                    return;
+                }
+                if (!macho.Sign(self->m_pSignAsset, self->m_bForceSign, "", "", "", "")) {
+                    self->signFailedFiles += szFile;
+                    self->signFailedFiles += "\n";
+                    okp->store(false, std::memory_order_relaxed);
+                    return;
+                }
+                string strVerifyErr;
+                if (!TCVerifyMachOFile(self->m_strAppFolder + "/" + szFile, "", "", strVerifyErr))
+                {
+                    ZLog::ErrorV(">>> uN verify FAILED: %s: %s\n", szFile.c_str(), strVerifyErr.c_str());
+                    self->signFailedFiles += szFile;
+                    self->signFailedFiles += "\n";
+                    okp->store(false, std::memory_order_relaxed);
+                    return;
+                }
+            });
+            if (!ok.load()) return false;
+        }
+        else
+        {
+            for (size_t i = 0; i < nFiles; i++)
+            {
+                const string &szFile = files[i];
+                if (ZAppBundle::IsSignPathSkipped(szFile)) {
+                    ZLog::PrintV(">>> Skip independently signed file: \t%s\n", szFile.c_str());
+                    continue;
+                }
+                ZLog::PrintV(">>> SignFile: \t%s\n", szFile.c_str());
+                ZMachO macho;
+                if (!macho.InitV("%s/%s", m_strAppFolder.c_str(), szFile.c_str())) {
+                    signFailedFiles += szFile;
+                    signFailedFiles += "\n";
+                    return false;
+                }
+                if (!macho.Sign(m_pSignAsset, m_bForceSign, "", "", "", "")) {
+                    signFailedFiles += szFile;
+                    signFailedFiles += "\n";
+                    return false;
+                }
+                string strVerifyErr;
+                if (!TCVerifyMachOFile(m_strAppFolder + "/" + szFile, "", "", strVerifyErr))
+                {
+                    ZLog::ErrorV(">>> uN verify FAILED: %s: %s\n", szFile.c_str(), strVerifyErr.c_str());
+                    signFailedFiles += szFile;
+                    signFailedFiles += "\n";
+                    return false;
+                }
+            }
+        }
+    }
+
+    ZBase64 b64;
+    string strInfoPlistSHA1;
+    string strInfoPlistSHA256;
+    string strFolder = jvNode["path"];
+    string strBundleId = jvNode["bid"];
+    string strBundleExe = jvNode["exec"];
+    b64.Decode(jvNode["sha1"].asCString(), strInfoPlistSHA1);
+    b64.Decode(jvNode["sha2"].asCString(), strInfoPlistSHA256);
+    if (strBundleId.empty() || strBundleExe.empty() || strInfoPlistSHA1.empty() || strInfoPlistSHA256.empty())
+    {
+        ZLog::ErrorV(">>> Can't Get BundleID or BundleExecute or Info.plist SHASum in Info.plist! %s\n", strFolder.c_str());
+        return false;
+    }
+
+    string strBaseFolder = m_strAppFolder;
+    if ("/" != strFolder)
+    {
+        strBaseFolder += "/";
+        strBaseFolder += strFolder;
+    }
+
+    string strExePath = strBaseFolder + "/" + strBundleExe;
+    ZLog::PrintV(">>> SignFolder: %s, (%s)\n", ("/" == strFolder) ? basename((char *)m_strAppFolder.c_str()) : strFolder.c_str(), strBundleExe.c_str());
+
+    ZMachO macho;
+    if (!macho.Init(strExePath.c_str()))
+    {
+        ZLog::ErrorV(">>> Can't Parse BundleExecute File! %s\n", strExePath.c_str());
+        signFailedFiles += strExePath;
+        signFailedFiles += "\n";
+        return false;
+    }
+    if (macho.IsEncrypted())
+    {
+        if ("/" == strFolder)
+        {
+            ZLog::ErrorV(">>> Main executable is still FairPlay-encrypted (cryptid=1). Use a decrypted IPA. %s\n", strExePath.c_str());
+            return false;
+        }
+        ZLog::WarnV(">>> Warning: %s is still FairPlay-encrypted; that extension/framework will not run.\n", strExePath.c_str());
+    }
+    
+    RemoveFolderV("%s/_CodeSignature", strBaseFolder.c_str());
+    if (!CreateFolderV("%s/_CodeSignature", strBaseFolder.c_str()))
+    {
+        ZLog::ErrorV(">>> Can't create _CodeSignature in %s (%s)\n", strBaseFolder.c_str(), strerror(errno));
+        return false;
+    }
+    string strCodeResFile = strBaseFolder + "/_CodeSignature/CodeResources";
+
+    JValue jvCodeRes;
+    if (!m_bForceSign)
+    {
+        jvCodeRes.readPListFile(strCodeResFile.c_str());
+    }
+
+    if (m_bForceSign || jvCodeRes.isNull())
+    { //create
+        if (!GenerateCodeResources(strBaseFolder, jvCodeRes))
+        {
+            ZLog::ErrorV(">>> Create CodeResources Failed! %s\n", strBaseFolder.c_str());
+            return false;
+        }
+    }
+    else if (jvNode.has("changed"))
+    { //use existsed
+        for (size_t i = 0; i < jvNode["changed"].size(); i++)
+        {
+            string strFile = jvNode["changed"][i].asCString();
+            string strRealFile = m_strAppFolder + "/" + strFile;
+
+            string strFileSHA1Base64;
+            string strFileSHA256Base64;
+            if (!SHASumBase64File(strRealFile.c_str(), strFileSHA1Base64, strFileSHA256Base64))
+            {
+                ZLog::ErrorV(">>> Can't Get Changed File SHASumBase64! %s", strFile.c_str());
+                return false;
+            }
+
+            string strKey = strFile;
+            if ("/" != strFolder)
+            {
+                strKey = strFile.substr(strFolder.size() + 1);
+            }
+            jvCodeRes["files"][strKey] = "data:" + strFileSHA1Base64;
+            jvCodeRes["files2"][strKey]["hash"] = "data:" + strFileSHA1Base64;
+            jvCodeRes["files2"][strKey]["hash2"] = "data:" + strFileSHA256Base64;
+
+            ZLog::DebugV("\t\tChanged File: %s, %s\n", strFileSHA1Base64.c_str(), strKey.c_str());
+        }
+    }
+
+    string strCodeResData;
+    jvCodeRes.writePList(strCodeResData);
+    if (!WriteFile(strCodeResFile.c_str(), strCodeResData))
+    {
+        ZLog::ErrorV("\tWriting CodeResources Failed! %s\n", strCodeResFile.c_str());
+        return false;
+    }
+
+    bool bForceSign = m_bForceSign;
+    if ("/" == strFolder && !m_strDyLibPath.empty())
+    { //inject dylib
+        macho.InjectDyLib(m_bWeakInject, m_strDyLibPath.c_str(), bForceSign);
+    }
+
+    // Re-apply entitlements for this node's bundle id (children may have mutated them).
+    ApplyEntitlementsForBundle(strBundleId);
+    if (!macho.Sign(m_pSignAsset, bForceSign, strBundleId, strInfoPlistSHA1, strInfoPlistSHA256, strCodeResData))
+    {
+        signFailedFiles += strExePath;
+        signFailedFiles += "\n";
+        return false;
+    }
+
+    // Prove the seal we just wrote is the seal on disk: page hashes, Info.plist slot, CodeResources slot.
+    string strVerifyErr;
+    if (!TCVerifyMachOFile(strExePath, strBaseFolder + "/Info.plist", strCodeResFile, strVerifyErr))
+    {
+        ZLog::ErrorV(">>> uN verify FAILED: %s: %s\n", strExePath.c_str(), strVerifyErr.c_str());
+        signFailedFiles += strExePath;
+        signFailedFiles += "\n";
+        return false;
+    }
+
+    return true;
 }
 
-bool ZBundle::ModifyPluginsBundleId(const string& strOldBundleId, const string& strNewBundleId)
+void ZAppBundle::ApplyEntitlementsForBundle(const string &strBundleId)
 {
-	vector<string> arrFolders;
-	ZFile::EnumFolder(m_strAppFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
-		if (bFolder) {
-			if (ZFile::IsPathSuffix(strPath, ".app") || ZFile::IsPathSuffix(strPath, ".appex")) {
-				arrFolders.push_back(strPath);
-			}
-		}
-		return false;
-	});
-
-	for (const string& strFolder: arrFolders) {
-		if (strFolder.size() > m_strAppFolder.size() + 1) {
-			string rel = strFolder.substr(m_strAppFolder.size() + 1);
-			if (ZBundle::IsSignPathSkipped(rel)) {
-				ZLog::PrintV(">>> Skip BundleId rewrite for independently signed: %s\n", rel.c_str());
-				continue;
-			}
-		}
-
-		jvalue jvInfo;
-		if (!jvInfo.read_plist_from_file("%s/Info.plist", strFolder.c_str())) {
-			ZLog::WarnV(">>> Can't find Plugin's Info.plist! %s\n", strFolder.c_str());
-			continue;
-		}
-
-		string strOldPIBundleID = jvInfo["CFBundleIdentifier"];
-		string strNewPIBundleID = strOldPIBundleID;
-		ZUtil::StringReplace(strNewPIBundleID, strOldBundleId, strNewBundleId);
-		jvInfo["CFBundleIdentifier"] = strNewPIBundleID;
-		ZLog::PrintV(">>> BundleId: \t%s -> %s, Plugin\n", strOldPIBundleID.c_str(), strNewPIBundleID.c_str());
-
-		if (jvInfo.has("WKCompanionAppBundleIdentifier")) {
-			string strOldWKCBundleID = jvInfo["WKCompanionAppBundleIdentifier"];
-			string strNewWKCBundleID = strOldWKCBundleID;
-			ZUtil::StringReplace(strNewWKCBundleID, strOldBundleId, strNewBundleId);
-			jvInfo["WKCompanionAppBundleIdentifier"] = strNewWKCBundleID;
-			ZLog::PrintV(">>> BundleId: \t%s -> %s, Plugin-WKCompanionAppBundleIdentifier\n", strOldWKCBundleID.c_str(), strNewWKCBundleID.c_str());
-		}
-
-		if (jvInfo.has("NSExtension")) {
-			if (jvInfo["NSExtension"].has("NSExtensionAttributes")) {
-				if (jvInfo["NSExtension"]["NSExtensionAttributes"].has("WKAppBundleIdentifier")) {
-					string strOldWKBundleID = jvInfo["NSExtension"]["NSExtensionAttributes"]["WKAppBundleIdentifier"];
-					string strNewWKBundleID = strOldWKBundleID;
-					ZUtil::StringReplace(strNewWKBundleID, strOldBundleId, strNewBundleId);
-					jvInfo["NSExtension"]["NSExtensionAttributes"]["WKAppBundleIdentifier"] = strNewWKBundleID;
-					ZLog::PrintV(">>> BundleId: \t%s -> %s, NSExtension-NSExtensionAttributes-WKAppBundleIdentifier\n", strOldWKBundleID.c_str(), strNewWKBundleID.c_str());
-				}
-			}
-		}
-
-		jvInfo.style_write_plist_to_file("%s/Info.plist", strFolder.c_str());
-	}
-
-	return true;
+    if (NULL == m_pSignAsset || strBundleId.empty() || m_pSignAsset->m_strTeamId.empty()) {
+        return;
+    }
+    const string &src = m_strEntitleTemplate.empty() ? m_pSignAsset->m_strEntitlementsData : m_strEntitleTemplate;
+    if (src.empty()) {
+        return;
+    }
+    string resolved = src;
+    string strWildcardAppId = m_pSignAsset->m_strTeamId + ".*";
+    string strFullAppId = m_pSignAsset->m_strTeamId + "." + strBundleId;
+    StringReplace(resolved, strWildcardAppId, strFullAppId);
+    m_pSignAsset->m_strEntitlementsData = resolved;
+    ZLog::PrintV(">>> Entitlements: Resolved wildcards (%s → %s)\n",
+        strWildcardAppId.c_str(), strFullAppId.c_str());
 }
 
-bool ZBundle::ModifyBundleInfo(const string& strBundleId, const string& strBundleVersion, const string& strDisplayName)
+bool ZAppBundle::VerifyResourceSeal(JValue &jvNode)
 {
-	jvalue jvInfo;
-	if (!jvInfo.read_plist_from_file("%s/Info.plist", m_strAppFolder.c_str())) {
-		ZLog::ErrorV(">>> Can't find app's Info.plist! %s\n", m_strAppFolder.c_str());
-		return false;
-	}
+    if (jvNode.has("folders"))
+    {
+        for (size_t i = 0; i < jvNode["folders"].size(); i++)
+        {
+            if (!VerifyResourceSeal(jvNode["folders"][i]))
+            {
+                return false;
+            }
+        }
+    }
 
-	if (!strBundleId.empty()) {
-		string strOldBundleId = jvInfo["CFBundleIdentifier"];
-		jvInfo["CFBundleIdentifier"] = strBundleId;
-		ZLog::PrintV(">>> BundleId: \t%s -> %s\n", strOldBundleId.c_str(), strBundleId.c_str());
-		ModifyPluginsBundleId(strOldBundleId, strBundleId);
-	}
+    string strFolder = jvNode["path"];
+    string strBaseFolder = m_strAppFolder;
+    if ("/" != strFolder)
+    {
+        strBaseFolder += "/";
+        strBaseFolder += strFolder;
+    }
+    string strCodeResFile = strBaseFolder + "/_CodeSignature/CodeResources";
 
-	if (!strDisplayName.empty()) {
+    string strOnDisk;
+    if (!ReadFile(strCodeResFile.c_str(), strOnDisk) || strOnDisk.empty())
+    {
+        ZLog::ErrorV(">>> uN verify FAILED: missing %s\n", strCodeResFile.c_str());
+        return false;
+    }
 
-		string strNewDisplayName = strDisplayName;
-
-#ifdef _WIN32
-		iconv ic;
-		strNewDisplayName = ic.A2U8(strDisplayName);
-#endif
-
-		string strOldDisplayName = jvInfo["CFBundleDisplayName"];
-		if (strOldDisplayName.empty()) {
-			strOldDisplayName = jvInfo["CFBundleName"].as_cstr();
-		}
-
-		jvInfo["CFBundleName"] = strNewDisplayName;
-		jvInfo["CFBundleDisplayName"] = strNewDisplayName;
-
-		jvalue jvInfoStrings;
-		if (jvInfoStrings.read_plist_from_file("%s/zh_CN.lproj/InfoPlist.strings", m_strAppFolder.c_str())) {
-			jvInfoStrings["CFBundleName"] = strNewDisplayName;
-			jvInfoStrings["CFBundleDisplayName"] = strNewDisplayName;
-			jvInfoStrings.style_write_plist_to_file("%s/zh_CN.lproj/InfoPlist.strings", m_strAppFolder.c_str());
-		}
-
-		jvInfoStrings.clear();
-		if (jvInfoStrings.read_plist_from_file("%s/zh-Hans.lproj/InfoPlist.strings", m_strAppFolder.c_str())) {
-			jvInfoStrings["CFBundleName"] = strNewDisplayName;
-			jvInfoStrings["CFBundleDisplayName"] = strNewDisplayName;
-			jvInfoStrings.style_write_plist_to_file("%s/zh-Hans.lproj/InfoPlist.strings", m_strAppFolder.c_str());
-		}
-
-#ifdef _WIN32
-		strOldDisplayName = ic.U82A(strOldDisplayName);
-		strNewDisplayName = ic.U82A(strNewDisplayName);
-#endif
-
-		ZLog::PrintV(">>> BundleName: %s -> %s\n", strOldDisplayName.c_str(), strNewDisplayName.c_str());
-	}
-
-	if (!strBundleVersion.empty()) {
-		string strOldBundleVersion = jvInfo["CFBundleVersion"];
-		jvInfo["CFBundleVersion"] = strBundleVersion;
-		jvInfo["CFBundleShortVersionString"] = strBundleVersion;
-		ZLog::PrintV(">>> BundleVersion: %s -> %s\n", strOldBundleVersion.c_str(), strBundleVersion.c_str());
-	}
-
-	jvInfo.style_write_plist_to_file("%s/Info.plist", m_strAppFolder.c_str());
-	return true;
+    // Re-hash every sealed file as it is NOW (after all nested signing finished) and rebuild the seal.
+    // Any file added, removed or changed after it was sealed makes the bytes differ.
+    JValue jvFresh;
+    if (!GenerateCodeResources(strBaseFolder, jvFresh))
+    {
+        ZLog::ErrorV(">>> uN verify FAILED: can't re-hash resources in %s\n", strBaseFolder.c_str());
+        return false;
+    }
+    string strFresh;
+    jvFresh.writePList(strFresh);
+    if (strFresh != strOnDisk)
+    {
+        ZLog::ErrorV(">>> uN verify FAILED: resource seal is stale in %s (a file changed after sealing)\n", strBaseFolder.c_str());
+        return false;
+    }
+    return true;
 }
 
-bool ZBundle::SignFolder(UNAsset* pSignAsset,
-							const string& strFolder,
-							const string& strBundleId,
-							const string& strBundleVersion,
-							const string& strDisplayName,
-							const vector<string>& arrInjectDylibs,
-							bool bForce,
-							bool bWeakInject,
-							bool bEnableCache,
-							bool excludeProvisioning)
+void ZAppBundle::GetPlugIns(const string &strFolder, vector<string> &arrPlugIns)
 {
-	m_bForceSign = bForce;
-	m_pSignAsset = pSignAsset;
-	m_bWeakInject = bWeakInject;
-	if (NULL == m_pSignAsset) {
-		return false;
-	}
+    DIR *dir = opendir(strFolder.c_str());
+    if (NULL != dir)
+    {
+        dirent *ptr = readdir(dir);
+        while (NULL != ptr)
+        {
+            if (0 != strcmp(ptr->d_name, ".") && 0 != strcmp(ptr->d_name, ".."))
+            {
+                if (DT_DIR == ptr->d_type)
+                {
+                    string strSubFolder = strFolder;
+                    strSubFolder += "/";
+                    strSubFolder += ptr->d_name;
+                    if (IsPathSuffix(strSubFolder, ".app") || IsPathSuffix(strSubFolder, ".appex"))
+                    {
+                        arrPlugIns.push_back(strSubFolder);
+                    }
+                    GetPlugIns(strSubFolder, arrPlugIns);
+                }
+            }
+            ptr = readdir(dir);
+        }
+        closedir(dir);
+    }
+}
 
-	if (!FindAppFolder(strFolder, m_strAppFolder)) {
-		ZLog::ErrorV(">>> Can't find app folder! %s\n", strFolder.c_str());
-		return false;
-	}
+bool ZAppBundle::SignFolder(ZSignAsset *pSignAsset,
+                            const string &strFolder,
+                            const string &strBundleID,
+                            const string &strBundleVersion,
+                            const string &strDisplayName,
+                            const string &strDyLibFile,
+                            bool bForce,
+                            bool bWeakInject,
+                            bool bEnableCache,
+                            bool dontGenerateEmbeddedMobileProvision,
+                            bool bParallel
+                            )
+{
+    m_bForceSign = bForce;
+    m_pSignAsset = pSignAsset;
+    m_bWeakInject = bWeakInject;
+    m_bParallel = bParallel;
+    if (NULL == m_pSignAsset)
+    {
+        return false;
+    }
 
-	if (!strBundleId.empty() || !strDisplayName.empty() || !strBundleVersion.empty()) {
-		m_bForceSign = true;
-		if (!ModifyBundleInfo(strBundleId, strBundleVersion, strDisplayName)) {
-			return false;
-		}
-	}
+    if (!FindAppFolder(strFolder, m_strAppFolder))
+    {
+        ZLog::ErrorV(">>> Can't Find App Folder! %s\n", strFolder.c_str());
+        return false;
+    }
 
-	ZFile::RemoveFileV("%s/embedded.mobileprovision", m_strAppFolder.c_str());
-	if (!pSignAsset->m_strProvData.empty()) {
-		if (excludeProvisioning) {
-			if (!ZFile::WriteFileV(pSignAsset->m_strProvData, "%s/embedded.mobileprovision", m_strAppFolder.c_str())) {
-				ZLog::ErrorV(">>> Can't write embedded.mobileprovision!\n");
-				return false;
-			}
-		}
-	}
+    if (!strBundleID.empty() || !strDisplayName.empty() || !strBundleVersion.empty())
+    { //modify bundle id
+        JValue jvInfoPlist;
+        if (jvInfoPlist.readPListPath("%s/Info.plist", m_strAppFolder.c_str()))
+        {
+            m_bForceSign = true;
+            if (!strBundleID.empty())
+            {
+                string strOldBundleID = jvInfoPlist["CFBundleIdentifier"];
+                jvInfoPlist["CFBundleIdentifier"] = strBundleID;
+                ZLog::PrintV(">>> BundleId: \t%s -> %s\n", strOldBundleID.c_str(), strBundleID.c_str());
 
-	// Keep the pre-resolve entitlements template so each nested .appex / .app
-	// can resolve TeamID.* against ITS OWN bundle id (Fix #7 / #13). Mutating
-	// once for the main app caused plugins to ship the host application-identifier
-	// and fail installd / amfid integrity checks.
-	m_strEntitleTemplate = pSignAsset->m_strEntitleData;
+                //modify plugins bundle id
+                vector<string> arrPlugIns;
+                GetPlugIns(m_strAppFolder, arrPlugIns);
+                for (size_t i = 0; i < arrPlugIns.size(); i++)
+                {
+                    string &strPlugin = arrPlugIns[i];
+                    if (strPlugin.size() > m_strAppFolder.size() + 1) {
+                        string rel = strPlugin.substr(m_strAppFolder.size() + 1);
+                        if (ZAppBundle::IsSignPathSkipped(rel)) {
+                            ZLog::PrintV(">>> Skip BundleId rewrite for independently signed: %s\n", rel.c_str());
+                            continue;
+                        }
+                    }
+                    JValue jvPlugInInfoPlist;
+                    if (jvPlugInInfoPlist.readPListPath("%s/Info.plist", strPlugin.c_str()))
+                    {
+                        string strOldPlugInBundleID = jvPlugInInfoPlist["CFBundleIdentifier"];
+                        string strNewPlugInBundleID = strOldPlugInBundleID;
+                        StringReplace(strNewPlugInBundleID, strOldBundleID, strBundleID);
+                        jvPlugInInfoPlist["CFBundleIdentifier"] = strNewPlugInBundleID;
+                        ZLog::PrintV(">>> BundleId: \t%s -> %s, PlugIn\n", strOldPlugInBundleID.c_str(), strNewPlugInBundleID.c_str());
 
-	if (!arrInjectDylibs.empty()) {
-		m_bForceSign = true;
-		for (const string& strDylibFile : arrInjectDylibs) {
-			string strFileName = ZUtil::GetBaseName(strDylibFile.c_str());
-			if (ZFile::CopyFileV(strDylibFile.c_str(), "%s/%s", m_strAppFolder.c_str(), strFileName.c_str())) {
-				m_arrInjectDylibs.push_back("@executable_path/" + strFileName);
-			}
-		}
-	}
+                        if (jvPlugInInfoPlist.has("WKCompanionAppBundleIdentifier"))
+                        {
+                            string strOldWKCBundleID = jvPlugInInfoPlist["WKCompanionAppBundleIdentifier"];
+                            string strNewWKCBundleID = strOldWKCBundleID;
+                            StringReplace(strNewWKCBundleID, strOldBundleID, strBundleID);
+                            jvPlugInInfoPlist["WKCompanionAppBundleIdentifier"] = strNewWKCBundleID;
+                            ZLog::PrintV(">>> BundleId: \t%s -> %s, PlugIn-WKCompanionAppBundleIdentifier\n", strOldWKCBundleID.c_str(), strNewWKCBundleID.c_str());
+                        }
 
-	string strCacheName;
-	ZSHA::SHA1Text(m_strAppFolder, strCacheName);
-	if (!ZFile::IsFileExistsV("./.un_cache/%s.json", strCacheName.c_str())) {
-		m_bForceSign = true;
-	}
+                        if (jvPlugInInfoPlist.has("NSExtension"))
+                        {
+                            if (jvPlugInInfoPlist["NSExtension"].has("NSExtensionAttributes"))
+                            {
+                                if (jvPlugInInfoPlist["NSExtension"]["NSExtensionAttributes"].has("WKAppBundleIdentifier"))
+                                {
+                                    string strOldWKBundleID = jvPlugInInfoPlist["NSExtension"]["NSExtensionAttributes"]["WKAppBundleIdentifier"];
+                                    string strNewWKBundleID = strOldWKBundleID;
+                                    StringReplace(strNewWKBundleID, strOldBundleID, strBundleID);
+                                    jvPlugInInfoPlist["NSExtension"]["NSExtensionAttributes"]["WKAppBundleIdentifier"] = strNewWKBundleID;
+                                    ZLog::PrintV(">>> BundleId: \t%s -> %s, NSExtension-NSExtensionAttributes-WKAppBundleIdentifier\n", strOldWKBundleID.c_str(), strNewWKBundleID.c_str());
+                                }
+                            }
+                        }
 
-	jvalue jvRoot;
-	if (m_bForceSign) {
-		jvRoot["path"] = "/";
-		jvRoot["root"] = m_strAppFolder;
-		if (!GetSignFolderInfo(m_strAppFolder, jvRoot, true)) {
-			ZLog::ErrorV(">>> Can't get BundleID, BundleVersion, or BundleExecute in Info.plist! %s\n", m_strAppFolder.c_str());
-			return false;
-		}
-		if (!GetObjectsToSign(m_strAppFolder, jvRoot)) {
-			return false;
-		}
-		GetNodeChangedFiles(jvRoot, excludeProvisioning);
-	} else {
-		jvRoot.read_from_file("./.un_cache/%s.json", strCacheName.c_str());
-	}
+                        jvPlugInInfoPlist.writePListPath("%s/Info.plist", strPlugin.c_str());
+                    }
+                }
+            }
 
-	string strAppName = jvRoot["name"];
+            if (!strDisplayName.empty())
+            {
+                string strOldDisplayName = jvInfoPlist["CFBundleDisplayName"];
+                jvInfoPlist["CFBundleName"] = strDisplayName;
+                jvInfoPlist["CFBundleDisplayName"] = strDisplayName;
+                ZLog::PrintV(">>> BundleName: %s -> %s\n", strOldDisplayName.c_str(), strDisplayName.c_str());
+            }
 
-#ifdef _WIN32
-	iconv ic;
-	strAppName = ic.U82A(strAppName);
-#endif
+            if (!strBundleVersion.empty())
+            {
+                string strOldBundleVersion = jvInfoPlist["CFBundleVersion"];
+                jvInfoPlist["CFBundleVersion"] = strBundleVersion;
+                jvInfoPlist["CFBundleShortVersionString"] = strBundleVersion;
+                ZLog::PrintV(">>> BundleVersion: %s -> %s\n", strOldBundleVersion.c_str(), strBundleVersion.c_str());
+            }
 
-	ZLog::PrintV(">>> Signing: \t%s ...\n", m_strAppFolder.c_str());
-	ZLog::PrintV(">>> AppName: \t%s\n", strAppName.c_str());
-	ZLog::PrintV(">>> BundleId: \t%s\n", jvRoot["bundle_id"].as_cstr());
-	ZLog::PrintV(">>> Version: \t%s\n", jvRoot["bundle_version"].as_cstr());
-	ZLog::PrintV(">>> TeamId: \t%s\n", m_pSignAsset->m_strTeamId.c_str());
-	ZLog::PrintV(">>> SubjectCN: \t%s\n", m_pSignAsset->m_strSubjectCN.c_str());
-	ZLog::PrintV(">>> ReadCache: \t%s\n", m_bForceSign ? "NO" : "YES");
-	ZLog::PrintV(">>> Exclude MobileProvision: \t%s\n", excludeProvisioning ? "NO" : "YES");
+            jvInfoPlist.writePListPath("%s/Info.plist", m_strAppFolder.c_str());
+        }
+        else
+        {
+            ZLog::ErrorV(">>> Can't Find App's Info.plist! %s\n", strFolder.c_str());
+            return false;
+        }
+    }
 
-	if (SignNode(jvRoot)) {
-		if (bEnableCache) {
-			ZFile::CreateFolder("./.un_cache");
-			jvRoot.style_write_to_file("./.un_cache/%s.json", strCacheName.c_str());
-		}
-		return true;
-	}
+    if (!strDisplayName.empty())
+    {
+        m_bForceSign = true;
+        JValue jvInfoPlistStrings;
+        if (jvInfoPlistStrings.readPListPath("%s/zh_CN.lproj/InfoPlist.strings", m_strAppFolder.c_str()))
+        {
+            jvInfoPlistStrings["CFBundleName"] = strDisplayName;
+            jvInfoPlistStrings["CFBundleDisplayName"] = strDisplayName;
+            jvInfoPlistStrings.writePListPath("%s/zh_CN.lproj/InfoPlist.strings", m_strAppFolder.c_str());
+        }
+        jvInfoPlistStrings.clear();
+        if (jvInfoPlistStrings.readPListPath("%s/zh-Hans.lproj/InfoPlist.strings", m_strAppFolder.c_str()))
+        {
+            jvInfoPlistStrings["CFBundleName"] = strDisplayName;
+            jvInfoPlistStrings["CFBundleDisplayName"] = strDisplayName;
+            jvInfoPlistStrings.writePListPath("%s/zh-Hans.lproj/InfoPlist.strings", m_strAppFolder.c_str());
+        }
+    }
+    // Always strip existing provision; write only when flag says to embed
+    // (inverted naming: dontGenerateEmbeddedMobileProvision==true WRITES the file).
+    RemoveFileV("%s/embedded.mobileprovision", m_strAppFolder.c_str());
+    if (dontGenerateEmbeddedMobileProvision) {
+        if (!pSignAsset->m_strProvisionData.empty()) {
+            if (!WriteFile(pSignAsset->m_strProvisionData, "%s/embedded.mobileprovision", m_strAppFolder.c_str()))
+            { //embedded.mobileprovision
+                ZLog::ErrorV(">>> Can't Write embedded.mobileprovision!\n");
+                return false;
+            }
+        }
+    }
 
-	return false;
+    // Keep pre-resolve entitlements so each nested .appex/.app can resolve
+    // TeamID.* against its own bundle id.
+    m_strEntitleTemplate = pSignAsset->m_strEntitlementsData;
+
+    if (!strDyLibFile.empty())
+    { //inject dylib
+        string strDyLibData;
+        ReadFile(strDyLibFile.c_str(), strDyLibData);
+        if (!strDyLibData.empty())
+        {
+            string strFileName = basename((char *)strDyLibFile.c_str());
+            if (WriteFile(strDyLibData, "%s/%s", m_strAppFolder.c_str(), strFileName.c_str()))
+            {
+                StringFormat(m_strDyLibPath, "@executable_path/%s", strFileName.c_str());
+            }
+        }
+    }
+
+    string strCacheName;
+    SHA1Text(m_strAppFolder, strCacheName);
+    if (!IsFileExistsV("./.un_cache/%s.json", strCacheName.c_str()))
+    {
+        m_bForceSign = true;
+    }
+
+    JValue jvRoot;
+    if (m_bForceSign)
+    {
+        jvRoot["path"] = "/";
+        jvRoot["root"] = m_strAppFolder;
+        if (!GetSignFolderInfo(m_strAppFolder, jvRoot, true))
+        {
+            ZLog::ErrorV(">>> Can't Get BundleID, BundleVersion, or BundleExecute in Info.plist! %s\n", m_strAppFolder.c_str());
+            return false;
+        }
+        if (!GetObjectsToSign(m_strAppFolder, jvRoot))
+        {
+            return false;
+        }
+        GetNodeChangedFiles(jvRoot, dontGenerateEmbeddedMobileProvision);
+    }
+    else
+    {
+        jvRoot.readPath("./.un_cache/%s.json", strCacheName.c_str());
+    }
+
+    ZLog::PrintV(">>> Signing: \t%s ...\n", m_strAppFolder.c_str());
+    ZLog::PrintV(">>> AppName: \t%s\n", jvRoot["name"].asCString());
+    ZLog::PrintV(">>> BundleId: \t%s\n", jvRoot["bid"].asCString());
+    ZLog::PrintV(">>> BundleVer: \t%s\n", jvRoot["bver"].asCString());
+    ZLog::PrintV(">>> TeamId: \t%s\n", m_pSignAsset->m_strTeamId.c_str());
+    ZLog::PrintV(">>> SubjectCN: \t%s\n", m_pSignAsset->m_strSubjectCN.c_str());
+    ZLog::PrintV(">>> ReadCache: \t%s\n", m_bForceSign ? "NO" : "YES");
+    ZLog::PrintV(">>> Exclude MobileProvision: \t%s\n", dontGenerateEmbeddedMobileProvision ? "NO" : "YES");
+    
+
+    if (SignNode(jvRoot))
+    {
+        ZLog::Print(">>> uN: verifying resource seals...\n");
+        if (!VerifyResourceSeal(jvRoot))
+        {
+            return false;
+        }
+        ZLog::Print(">>> uN: signature and resource seals verified\n");
+        if (bEnableCache)
+        {
+            CreateFolder("./.un_cache");
+            jvRoot.styleWritePath("./.un_cache/%s.json", strCacheName.c_str());
+        }
+        return true;
+    }
+
+    return false;
 }

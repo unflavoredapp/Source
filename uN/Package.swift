@@ -33,10 +33,10 @@ let package = Package(
 			],
 			path: "src",
 			exclude: [
-				"common/archive.cpp",
 				"uN_cli.cpp",
 				"uN_ext_cli.cpp",
-				"choma"
+				"choma",
+				"trollsign_lib.h"
 			],
 			sources: [
 				"archo.cpp",
@@ -45,14 +45,12 @@ let package = Package(
 				"openssl.cpp",
 				"openssl_tools.mm",
 				"signing.cpp",
+				"verify.cpp",
+				"Utils.mm",
 				"uN.mm",
 				"common/base64.cpp",
-				"common/fs.cpp",
-				"common/json.cpp",
-				"common/log.cpp",
-				"common/sha.cpp",
-				"common/timer.cpp",
-				"common/util.cpp"
+				"common/common.cpp",
+				"common/json.cpp"
 			],
 			publicHeadersPath: "include",
 			cxxSettings: [
