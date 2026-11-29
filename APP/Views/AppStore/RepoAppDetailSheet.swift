@@ -24,8 +24,13 @@ struct RepoAppDetailSheet: View {
     @State private var downloadStartedAt: Date?
     @State private var onDevice = false
     @State private var error: String?
+    @State private var storeProbe: RepoPatchPipeline.Probe?
+    @State private var patchPhase: RepoPatchPipeline.Phase = .idle
+    @State private var patchMessage = ""
+    @State private var patchRunning = false
 
     private var accent: Color { themeManager.accentColor }
+    private var storeOutdated: Bool { storeProbe?.storeNewer == true }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,6 +70,7 @@ struct RepoAppDetailSheet: View {
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.secondary)
                     ForEach(group.versions) { v in versionRow(v) }
+                    updateInjectCard
                     if downloading || onDevice || !speedSamples.isEmpty { serverDownloadCard }
                     if let error {
                         Text(error)
@@ -88,8 +94,22 @@ struct RepoAppDetailSheet: View {
             selectedID = group.latest.id
             refreshDevice()
         }
-        .task { await IPADownloader.prefetch(group.latest) }
+        .task {
+            await IPADownloader.prefetch(group.latest)
+            await refreshStoreProbe()
+        }
         .onChange(of: selectedID) { _, _ in refreshDevice() }
+    }
+
+    private func refreshStoreProbe() async {
+        do {
+            storeProbe = try await RepoPatchPipeline.probe(
+                bundleID: group.bundle,
+                repoVersion: group.latest.version
+            )
+        } catch {
+            storeProbe = nil
+        }
     }
 
     private func refreshDevice() {
@@ -136,6 +156,14 @@ struct RepoAppDetailSheet: View {
                             .foregroundStyle(accent.opacity(0.8))
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        if storeOutdated, let probe = storeProbe {
+                            Text("Store \(probe.storeVersion) available")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(accent.opacity(0.14), in: Capsule())
+                        }
                     }
                 }
                 VStack(alignment: .leading, spacing: 10) {
@@ -293,6 +321,78 @@ struct RepoAppDetailSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
+    private var updateInjectCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                    .foregroundStyle(accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(storeOutdated ? "Store update available" : "Decrypt latest + inject")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                    if let probe = storeProbe {
+                        Text("Repo v\(probe.repoVersion) → Store v\(probe.storeVersion)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Download latest App Store build, decrypt it, inject repo dylibs.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            if patchRunning || (patchPhase != .idle && patchPhase != .done) {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .tint(accent)
+                        .controlSize(.small)
+                    Text(patchMessage.isEmpty ? patchPhaseLabel : patchMessage)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+
+            Button {
+                startUpdateInject()
+            } label: {
+                HStack {
+                    Image(systemName: "lock.open.fill")
+                    Text(storeOutdated ? "Decrypt latest & inject" : "Decrypt latest & inject dylibs")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .foregroundStyle(.black)
+                .background(accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(patchRunning)
+        }
+        .padding(14)
+        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(accent.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    private var patchPhaseLabel: String {
+        switch patchPhase {
+        case .idle: return ""
+        case .probing: return "Checking App Store…"
+        case .downloadingRepo: return "Preparing repo IPA…"
+        case .downloadingStore: return "Downloading Store IPA…"
+        case .decrypting: return "Decrypting…"
+        case .extracting: return "Extracting dylibs…"
+        case .handingOff: return "Opening signer…"
+        case .done: return "Ready"
+        case .failed(let m): return m
+        }
+    }
+
     private var bottomBar: some View {
         HStack(spacing: 8) {
             Button {
@@ -320,7 +420,7 @@ struct RepoAppDetailSheet: View {
                 .foregroundStyle(app.downloadURL == nil && !IPAInbox.has(app) ? .secondary : accent)
                 .frame(width: 100)
             }
-            .disabled(downloading || (app.downloadURL == nil && !IPAInbox.has(app)))
+            .disabled(downloading || patchRunning || (app.downloadURL == nil && !IPAInbox.has(app)))
 
             VStack(spacing: 2) {
                 Text(source.author ?? "UNlicense")
@@ -349,12 +449,35 @@ struct RepoAppDetailSheet: View {
                 .foregroundStyle(app.downloadURL == nil && !IPAInbox.has(app) ? .secondary : accent)
                 .frame(width: 100)
             }
-            .disabled(app.downloadURL == nil && !IPAInbox.has(app))
+            .disabled(patchRunning || (app.downloadURL == nil && !IPAInbox.has(app)))
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 12)
         .overlay(Rectangle().fill(FlatChrome.hairline).frame(height: 1), alignment: .top)
+    }
+
+    private func startUpdateInject() {
+        guard !patchRunning else { return }
+        patchRunning = true
+        error = nil
+        patchPhase = .probing
+        patchMessage = "Checking App Store…"
+        Task {
+            do {
+                try await RepoPatchPipeline.run(group: group, repoApp: app) { phase, message in
+                    patchPhase = phase
+                    patchMessage = message
+                }
+                patchRunning = false
+                dismiss()
+            } catch {
+                patchPhase = .failed(error.localizedDescription)
+                patchMessage = error.localizedDescription
+                self.error = error.localizedDescription
+                patchRunning = false
+            }
+        }
     }
 
     private func downloadTapped() {
@@ -379,8 +502,7 @@ struct RepoAppDetailSheet: View {
     }
 
     private func handoffToSign(_ url: URL) {
-        SigningHandoff.shared.send(url)
-        TabRouter.shared.select(.sign)
+        SigningHandoff.shared.send(url, presentSheet: true)
     }
 
     private func download(_ target: SourceApp? = nil) async {
