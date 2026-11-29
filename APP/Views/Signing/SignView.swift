@@ -44,6 +44,7 @@ struct SignView: SwiftUI.View {
     @State private var removeICloudEntitlements = false
     @State private var keepGetTaskAllow = false
     @State private var increasedMemoryLimit = false
+    @State private var airShare = SigningAirShareOptions()
     @State private var showCertificateDetail = false
     @State private var showEntitlements = false
     @State private var injections: [SigningInjection] = []
@@ -108,12 +109,16 @@ struct SignView: SwiftUI.View {
             baseKeys = selectedEntitlementKeys.intersection(dictionary.keys)
         }
 
+        let airShareScrubActive =
+            airShare.disablePush || airShare.disableAppGroups || airShare.disableSiri
+
         if entitlementsMode == .profile
             && !isolateKeychain
             && !dropUnsignableEntitlements
             && !removeICloudEntitlements
             && !keepGetTaskAllow
-            && !increasedMemoryLimit {
+            && !increasedMemoryLimit
+            && !airShareScrubActive {
             return nil
         }
 
@@ -140,6 +145,16 @@ struct SignView: SwiftUI.View {
                 !key.hasPrefix("com.apple.developer.icloud") &&
                 !key.hasPrefix("com.apple.developer.ubiquity")
             }
+        }
+
+        if airShare.disablePush {
+            filtered.removeValue(forKey: "aps-environment")
+        }
+        if airShare.disableAppGroups {
+            filtered.removeValue(forKey: "com.apple.security.application-groups")
+        }
+        if airShare.disableSiri {
+            filtered.removeValue(forKey: "com.apple.developer.siri")
         }
 
         if keepGetTaskAllow,
@@ -1378,6 +1393,7 @@ struct SignView: SwiftUI.View {
             removeICloudEntitlements: $removeICloudEntitlements,
             keepGetTaskAllow: $keepGetTaskAllow,
             increasedMemoryLimit: $increasedMemoryLimit,
+            airShare: $airShare,
             targets: targets,
             hasProfile: profile != nil,
             extensionIDOverrideActive: extensionIDOverrideActive,
@@ -1634,7 +1650,11 @@ struct SignView: SwiftUI.View {
             presentError(message: hintText)
             return
         }
-        let finalBundleID = trimmedBundleID.isEmpty ? ipa.bundleIdentifier : trimmedBundleID
+        var finalBundleID = trimmedBundleID.isEmpty ? ipa.bundleIdentifier : trimmedBundleID
+        if airShare.randomizeBundleID {
+            let suffix = String(UUID().uuidString.prefix(8)).lowercased()
+            finalBundleID = "\(finalBundleID).\(suffix)"
+        }
         let finalName = trimmedDisplayName.isEmpty ? ipa.displayName : trimmedDisplayName
         let finalVersion = trimmedVersion.isEmpty ? ipa.version : trimmedVersion
         let isSigningSelf = finalBundleID == Bundle.main.bundleIdentifier
@@ -1667,7 +1687,8 @@ struct SignView: SwiftUI.View {
             removeWatchApp: removeWatchApp,
             removeTargetPaths: targetsToRemove.map(\.bundlePath),
             targetCredentials: targetSigningCredentials,
-            outputDirectory: store.signedOutputDirectory
+            outputDirectory: store.signedOutputDirectory,
+            airShare: airShare
         )
         installPhase = .idle
         pendingSigningMetadata = PendingSigningMetadata(

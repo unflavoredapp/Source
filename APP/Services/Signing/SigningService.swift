@@ -84,6 +84,36 @@ struct SigningTargetCredentials: Sendable {
     let entitlementsPlist: Data?
 }
 
+/// AirShare-style strip / plist / scrubber flags (applied during unpack → sign).
+struct SigningAirShareOptions: Sendable, Equatable {
+    var randomizeBundleID = false
+    var disableATS = false
+    var stripSCInfo = false
+    var stripPrivacyManifests = false
+    var stripBitcode = false
+    var stripDebugSymbols = false
+    var removeURLSchemes = false
+    var forceMinIOS12 = false
+    var disableFileSharing = false
+    var forcePortrait = false
+    var skipIPad = false
+    var disablePush = false
+    var disableAppGroups = false
+    var disableSiri = false
+    var disableBackgroundModes = false
+
+    var generalActiveCount: Int { [randomizeBundleID, disableATS].filter(\.self).count }
+    var stripActiveCount: Int {
+        [stripSCInfo, stripPrivacyManifests, stripBitcode, stripDebugSymbols].filter(\.self).count
+    }
+    var scrubActiveCount: Int {
+        [disablePush, disableAppGroups, disableSiri, disableBackgroundModes].filter(\.self).count
+    }
+    var plistActiveCount: Int {
+        [forceMinIOS12, removeURLSchemes, disableFileSharing, forcePortrait, skipIPad].filter(\.self).count
+    }
+}
+
 struct SigningIPTask: Sendable {
     let ipa: SigningIPAInfo
     let certificate: SigningCertificate
@@ -101,6 +131,7 @@ struct SigningIPTask: Sendable {
     let removeTargetPaths: [String]
     let targetCredentials: [SigningTargetCredentials]
     let outputDirectory: URL
+    var airShare: SigningAirShareOptions = SigningAirShareOptions()
 }
 
 enum SigningEngineError: LocalizedError {
@@ -227,13 +258,15 @@ enum SigningEngine {
             removeWatchAppBundle(from: appURL, onUpdate: onUpdate)
         }
 
+        applyAirShareMutations(task.airShare, to: appURL, onUpdate: onUpdate)
+
         let targetCredentials = Self.normalizedTargetCredentials(task.targetCredentials)
         if !task.removeProvision {
             embedNestedProvisioningProfiles(in: appURL, credentials: targetCredentials, task: task, onUpdate: onUpdate)
         }
 
         var entitlementsPath = ""
-        if let entitlementsPlist = task.entitlementsPlist {
+        if let entitlementsPlist = scrubEntitlementsData(task.entitlementsPlist, with: task.airShare) {
             let entitlementsURL = tempRoot.appendingPathComponent("entitlements.plist")
             try entitlementsPlist.write(to: entitlementsURL, options: .atomic)
             entitlementsPath = entitlementsURL.path
@@ -307,6 +340,89 @@ enum SigningEngine {
 
         onUpdate(SigningUpdate(phase: .completed, progress: 1.0, text: "output  \(outputURL.lastPathComponent)  \(formatBytes(size))", level: .success))
         return outputURL
+    }
+
+    private static func scrubEntitlementsData(
+        _ data: Data?,
+        with options: SigningAirShareOptions
+    ) -> Data? {
+        guard let data else { return nil }
+        guard options.disablePush || options.disableAppGroups || options.disableSiri else { return data }
+        guard var plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            return data
+        }
+        if options.disablePush { plist.removeValue(forKey: "aps-environment") }
+        if options.disableAppGroups { plist.removeValue(forKey: "com.apple.security.application-groups") }
+        if options.disableSiri { plist.removeValue(forKey: "com.apple.developer.siri") }
+        return (try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)) ?? data
+    }
+
+    private static func applyAirShareMutations(
+        _ options: SigningAirShareOptions,
+        to appURL: URL,
+        onUpdate: @escaping @Sendable (SigningUpdate) -> Void
+    ) {
+        let fm = FileManager.default
+        if options.stripSCInfo || options.stripPrivacyManifests || options.stripBitcode || options.stripDebugSymbols {
+            if let enumerator = fm.enumerator(at: appURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+                var doomed: [URL] = []
+                for case let url as URL in enumerator {
+                    let name = url.lastPathComponent
+                    if options.stripSCInfo, name == "SC_Info" { doomed.append(url) }
+                    if options.stripPrivacyManifests, name == "PrivacyInfo.xcprivacy" { doomed.append(url) }
+                    if options.stripDebugSymbols, url.pathExtension == "dSYM" { doomed.append(url) }
+                    if options.stripBitcode, name == "__LLVM" || name.hasPrefix("bitcode") { doomed.append(url) }
+                }
+                for url in doomed.reversed() {
+                    try? fm.removeItem(at: url)
+                    onUpdate(SigningUpdate(progress: 0.335, text: "strip  \(url.lastPathComponent)", level: .warning))
+                }
+            }
+        }
+
+        let needsPlist =
+            options.disableATS || options.forceMinIOS12 || options.disableFileSharing
+            || options.forcePortrait || options.skipIPad || options.removeURLSchemes
+            || options.disableBackgroundModes
+        guard needsPlist else { return }
+
+        let infoURL = appURL.appendingPathComponent("Info.plist")
+        guard let data = try? Data(contentsOf: infoURL),
+              var plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            return
+        }
+
+        if options.disableATS {
+            var ats = (plist["NSAppTransportSecurity"] as? [String: Any]) ?? [:]
+            ats["NSAllowsArbitraryLoads"] = true
+            plist["NSAppTransportSecurity"] = ats
+        }
+        if options.forceMinIOS12 {
+            plist["MinimumOSVersion"] = "12.0"
+            plist["LSRequiresIPhoneOS"] = true
+        }
+        if options.disableFileSharing {
+            plist["UIFileSharingEnabled"] = false
+            plist["UISupportsDocumentBrowser"] = false
+        }
+        if options.forcePortrait {
+            plist["UISupportedInterfaceOrientations"] = ["UIInterfaceOrientationPortrait"]
+            plist["UISupportedInterfaceOrientations~ipad"] = ["UIInterfaceOrientationPortrait"]
+        }
+        if options.skipIPad {
+            plist["UIDeviceFamily"] = [1]
+        }
+        if options.removeURLSchemes {
+            plist.removeValue(forKey: "CFBundleURLTypes")
+        }
+        if options.disableBackgroundModes {
+            plist.removeValue(forKey: "UIBackgroundModes")
+        }
+
+        if let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
+            try? out.write(to: infoURL, options: .atomic)
+            onUpdate(SigningUpdate(progress: 0.336, text: "plist  AirShare tweaks applied", level: .info))
+        }
     }
 
     private static func removeWatchAppBundle(
