@@ -41,7 +41,7 @@ struct SignView: SwiftUI.View {
     @State private var entitlementsReady = false
     @State private var entitlementsMode: SigningEntitlementsMode = .profile
     @State private var isolateKeychain = false
-    @State private var dropUnsignableEntitlements = false
+    @State private var dropUnsignableEntitlements = true
     @State private var removeICloudEntitlements = false
     @State private var keepGetTaskAllow = false
     @State private var increasedMemoryLimit = false
@@ -127,6 +127,9 @@ struct SignView: SwiftUI.View {
         let airShareScrubActive =
             airShare.disablePush || airShare.disableAppGroups || airShare.disableSiri
 
+        // Prefer nil so uN loads profile entitlements and resolves TeamID.* per nested
+        // bundle (ApplyEntitlementsForBundle). Only emit a custom plist when the user
+        // actually changed entitlement selection / scrubbers.
         if entitlementsMode == .profile
             && !isolateKeychain
             && !dropUnsignableEntitlements
@@ -186,6 +189,20 @@ struct SignView: SwiftUI.View {
                     "com.apple.developer.icloud-container-development-container-identifiers",
                     "com.apple.developer.ubiquity-container-identifiers"] where (filtered[key] as? [Any])?.isEmpty == true {
             filtered.removeValue(forKey: key)
+        }
+
+        // Preserve TeamID.* so nested .appex nodes can resolve per-bundle in uN.
+        // Only pin a concrete application-identifier when the profile already did.
+        if let existing = dictionary["application-identifier"] as? String,
+           !existing.hasSuffix(".*"),
+           !profile.teamID.isEmpty {
+            let bundle = trimmedBundleID.isEmpty ? (selectedIPA?.bundleIdentifier ?? "") : trimmedBundleID
+            if !bundle.isEmpty {
+                filtered["application-identifier"] = "\(profile.teamID).\(bundle)"
+                if filtered["com.apple.application-identifier"] != nil {
+                    filtered["com.apple.application-identifier"] = "\(profile.teamID).\(bundle)"
+                }
+            }
         }
 
         if filtered.isEmpty {

@@ -353,6 +353,16 @@ enum SigningEngine {
         onUpdate(SigningUpdate(phase: .signing, progress: 0.42, text: "sign  uN + \(task.certificate.commonName)", level: .phase))
         try runUN(task: task, cancelFlag: cancelFlag, appPath: appURL.path, entitlementsPath: entitlementsPath, onUpdate: onUpdate)
         try cancelFlag.throwIfCancelled()
+
+        // embedded.mobileprovision is hashed into CodeResources. Missing after a
+        // seal means installd will reject integrity — fail instead of packaging.
+        if !task.removeProvision {
+            let embeddedProv = appURL.appendingPathComponent("embedded.mobileprovision")
+            guard fileManager.fileExists(atPath: embeddedProv.path) else {
+                throw SigningEngineError.signFailed("embedded.mobileprovision was not sealed into the app")
+            }
+        }
+
         onUpdate(SigningUpdate(progress: 0.74, text: "Signed OK", level: .success))
         onUpdate(SigningUpdate(progress: 0.75, text: "signed  \(task.bundleIdentifier)", level: .detail))
 
@@ -453,45 +463,55 @@ enum SigningEngine {
             }
         }
 
-        let needsPlist =
-            options.disableATS || options.forceMinIOS12 || options.disableFileSharing
-            || options.forcePortrait || options.skipIPad || options.removeURLSchemes
-            || options.disableBackgroundModes
-        guard needsPlist else { return }
-
+        // Always drop UISupportedDevices — App Store thinning lists block sideload installs
+        // (DeviceNotSupportedByThinning) on devices that weren't in the Store slice set.
         let infoURL = appURL.appendingPathComponent("Info.plist")
         guard let data = try? Data(contentsOf: infoURL),
               var plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
             return
         }
 
+        var changed = false
+        if plist.removeValue(forKey: "UISupportedDevices") != nil {
+            changed = true
+            onUpdate(SigningUpdate(progress: 0.336, text: "plist  removed UISupportedDevices", level: .warning))
+        }
+
         if options.disableATS {
             var ats = (plist["NSAppTransportSecurity"] as? [String: Any]) ?? [:]
             ats["NSAllowsArbitraryLoads"] = true
             plist["NSAppTransportSecurity"] = ats
+            changed = true
         }
         if options.forceMinIOS12 {
             plist["MinimumOSVersion"] = "12.0"
             plist["LSRequiresIPhoneOS"] = true
+            changed = true
         }
         if options.disableFileSharing {
             plist["UIFileSharingEnabled"] = false
             plist["UISupportsDocumentBrowser"] = false
+            changed = true
         }
         if options.forcePortrait {
             plist["UISupportedInterfaceOrientations"] = ["UIInterfaceOrientationPortrait"]
             plist["UISupportedInterfaceOrientations~ipad"] = ["UIInterfaceOrientationPortrait"]
+            changed = true
         }
         if options.skipIPad {
             plist["UIDeviceFamily"] = [1]
+            changed = true
         }
         if options.removeURLSchemes {
             plist.removeValue(forKey: "CFBundleURLTypes")
+            changed = true
         }
         if options.disableBackgroundModes {
             plist.removeValue(forKey: "UIBackgroundModes")
+            changed = true
         }
 
+        guard changed else { return }
         if let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
             try? out.write(to: infoURL, options: .atomic)
             onUpdate(SigningUpdate(progress: 0.336, text: "plist  AirShare tweaks applied", level: .info))
