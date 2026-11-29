@@ -90,6 +90,7 @@ struct SignView: SwiftUI.View {
     @State private var showDeveloperTool = false
     @State private var developerToolMode: DeveloperToolSheet.Mode = .cfgViewer
     @State private var showProtectionAnalysis = false
+    @State private var showSigningTerminal = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -432,19 +433,7 @@ struct SignView: SwiftUI.View {
                         signingPreflight
                     }
 
-                    if session.isActive {
-                        SigningConsoleView(
-                            session: session,
-                            certificateName: certificate?.commonName ?? "—",
-                            profileName: profile?.displayName ?? "—",
-                            onCancel: { session.cancel() },
-                            onShare: { shareOutput() },
-                            onInstall: { installOutput() }
-                        )
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
-                    }
-
-                    if session.outcome == .completed, let output = session.outputURL {
+                    if !showSigningTerminal, session.outcome == .completed, let output = session.outputURL {
                         SigningResultCard(
                             output: output,
                             onShare: { shareOutput() },
@@ -689,12 +678,39 @@ struct SignView: SwiftUI.View {
         .onChange(of: removeWatchApp) { _, _ in
             normalizeInjectionTargets()
         }
+        .onChange(of: session.isActive) { _, active in
+            if active { showSigningTerminal = true }
+        }
         .onChange(of: session.outcome) { _, newValue in
             guard newValue == .completed else { return }
             recordSigningResult()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                 attemptAutoInstall()
             }
+        }
+        .fullScreenCover(isPresented: $showSigningTerminal) {
+            SigningTerminalView(
+                session: session,
+                appName: {
+                    if let ipa = selectedIPA {
+                        return displayName.isEmpty ? ipa.displayName : displayName
+                    }
+                    return "Sign IPA"
+                }(),
+                bundleIdentifier: {
+                    if let ipa = selectedIPA {
+                        return bundleID.isEmpty ? ipa.bundleIdentifier : bundleID
+                    }
+                    return ""
+                }(),
+                accentColor: accent,
+                iconPNG: effectiveIconPNG,
+                onCancel: { session.cancel() },
+                onShare: { shareOutput() },
+                onInstall: { installOutput() },
+                onDismiss: { showSigningTerminal = false }
+            )
+            .environmentObject(themeManager)
         }
         .onChange(of: profile?.id) { _, _ in
             resetEntitlementSelection()

@@ -36,13 +36,6 @@ struct SettingsView: View {
                                 ThemePaletteController.shared.panelShown.toggle()
                             },
                             showsAccountRow: true,
-                            trailing: {
-                                Text("UNLICENSE \(UpdateChecker.shared.currentVersion)")
-                                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                            },
                             accountAccessory: {
                                 SettingsAccountChip()
                                     .environmentObject(themeManager)
@@ -55,7 +48,10 @@ struct SettingsView: View {
                         VStack(spacing: 22) {
                             accountHeaderSection
 
-                            settingsSection(header: "settings_section_general".localized, trailing: floatingTop ? nil : "UNlicense \(UpdateChecker.shared.currentVersion)") {
+                            settingsSection(
+                                header: "settings_section_general".localized,
+                                trailing: "UNlicense \(UpdateChecker.shared.currentVersion)"
+                            ) {
                                 settingsLink(
                                     title: "settings_appearance_color".localized,
                                     subtitle: "settings_appearance_hint".localized,

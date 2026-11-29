@@ -190,12 +190,12 @@ struct DecryptAgentStepRow: View {
                 guard !step.children.isEmpty else { return }
                 withAnimation(.easeInOut(duration: 0.15)) { userCollapsed = !collapsed }
             } label: {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     ZStack(alignment: .bottomTrailing) {
                         Image(systemName: step.icon)
-                            .font(.system(size: 17, weight: .regular))
+                            .font(.system(size: 15, weight: .regular))
                             .foregroundStyle(iconColor)
-                            .frame(width: 22, height: 22)
+                            .frame(width: 20, height: 20)
                         Group {
                             switch step.kind {
                             case .running:
@@ -216,24 +216,24 @@ struct DecryptAgentStepRow: View {
                         .offset(x: 4, y: 3)
                     }
                     Text(step.title)
-                        .font(.system(size: 16, weight: .regular))
+                        .font(.system(size: 14, weight: .regular))
                         .foregroundStyle(titleColor)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 6)
                     if let timing {
                         Text(timing)
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.35))
                     }
                     if !step.children.isEmpty {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white.opacity(0.3))
                             .rotationEffect(.degrees(collapsed ? -90 : 0))
                     }
                 }
-                .padding(.vertical, 9)
+                .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -243,8 +243,8 @@ struct DecryptAgentStepRow: View {
                     Rectangle()
                         .fill(Color.white.opacity(0.14))
                         .frame(width: 1)
-                        .padding(.leading, 11)
-                        .padding(.bottom, 6)
+                        .padding(.leading, 10)
+                        .padding(.bottom, 4)
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(step.children) { c in
                             VStack(alignment: .leading, spacing: 0) {
@@ -256,17 +256,17 @@ struct DecryptAgentStepRow: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         Text(c.text)
-                                            .font(.system(size: 14, weight: .regular, design: .monospaced))
+                                            .font(.system(size: 12, weight: .regular, design: .monospaced))
                                             .foregroundStyle(.white.opacity(0.55))
                                             .lineLimit(1)
                                             .truncationMode(.middle)
                                         Spacer(minLength: 0)
                                         Image(systemName: "chevron.right")
-                                            .font(.system(size: 12, weight: .semibold))
+                                            .font(.system(size: 10, weight: .semibold))
                                             .foregroundStyle(.white.opacity(0.35))
                                             .rotationEffect(.degrees(openRaw.contains(c.id) ? 90 : 0))
                                     }
-                                    .padding(.vertical, 7)
+                                    .padding(.vertical, 4)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -305,13 +305,13 @@ struct DecryptAgentWorkingRow: View {
     @State private var phase: CGFloat = -1
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Image(systemName: "circle.grid.3x3.fill")
-                .font(.system(size: 13, weight: .regular))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.white.opacity(0.7))
-                .frame(width: 22, height: 22)
+                .frame(width: 20, height: 20)
             Text(text)
-                .font(.system(size: 17, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.white.opacity(0.55))
                 .overlay {
                     GeometryReader { g in
@@ -322,7 +322,7 @@ struct DecryptAgentWorkingRow: View {
                         )
                         .frame(width: g.size.width * 0.6)
                         .offset(x: phase * g.size.width)
-                        .mask(Text(text).font(.system(size: 17, weight: .medium)))
+                        .mask(Text(text).font(.system(size: 14, weight: .medium)))
                     }
                 }
                 .onAppear {
@@ -333,10 +333,10 @@ struct DecryptAgentWorkingRow: View {
             Spacer()
             if let since {
                 Text(DecryptAgentStepParser.fmt(now.timeIntervalSince(since)))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.35))
             }
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 6)
     }
 }

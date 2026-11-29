@@ -235,7 +235,7 @@ enum SigningEngine {
         onUpdate(SigningUpdate(progress: 0.08, text: "workdir  \(workRoot.lastPathComponent)", level: .detail))
 
         try cancelFlag.throwIfCancelled()
-        onUpdate(SigningUpdate(phase: .unpacking, progress: 0.14, text: "unpack  \(task.ipa.sizeText)", level: .phase))
+        onUpdate(SigningUpdate(phase: .unpacking, progress: 0.14, text: "Extracting IPA", level: .phase))
         try unpack(task.ipa.url, to: workRoot)
         onUpdate(SigningUpdate(progress: 0.28, text: "unpacked  Payload + metadata", level: .success))
 
@@ -244,7 +244,7 @@ enum SigningEngine {
         guard let appURL = contents.first(where: { $0.pathExtension == "app" }) else {
             throw SigningEngineError.noPayload
         }
-        onUpdate(SigningUpdate(progress: 0.32, text: "bundle  \(appURL.lastPathComponent)", level: .info))
+        onUpdate(SigningUpdate(progress: 0.32, text: "Signing: \(appURL.lastPathComponent)", level: .info))
 
         if !task.removeTargetPaths.isEmpty {
             for path in task.removeTargetPaths where !path.isEmpty {
@@ -353,9 +353,10 @@ enum SigningEngine {
         onUpdate(SigningUpdate(phase: .signing, progress: 0.42, text: "sign  uN + \(task.certificate.commonName)", level: .phase))
         try runUN(task: task, cancelFlag: cancelFlag, appPath: appURL.path, entitlementsPath: entitlementsPath, onUpdate: onUpdate)
         try cancelFlag.throwIfCancelled()
-        onUpdate(SigningUpdate(progress: 0.74, text: "signed  \(task.bundleIdentifier)", level: .success))
+        onUpdate(SigningUpdate(progress: 0.74, text: "Signed OK", level: .success))
+        onUpdate(SigningUpdate(progress: 0.75, text: "signed  \(task.bundleIdentifier)", level: .detail))
 
-        onUpdate(SigningUpdate(phase: .packing, progress: 0.82, text: "pack  IPA", level: .phase))
+        onUpdate(SigningUpdate(phase: .packing, progress: 0.82, text: "Packaging signed IPA", level: .phase))
         try pack(workRoot, to: outputTemp)
         guard fileManager.fileExists(atPath: outputTemp.path) else {
             throw SigningEngineError.outputMissing
@@ -883,7 +884,8 @@ final class SigningSession: ObservableObject {
         phase = .preparing
         startedAt = Date()
         startTicker()
-        append("input  \(taskRequest.ipa.fileName)  \(taskRequest.ipa.sizeText)", level: .phase)
+        let signTitle = taskRequest.displayName.isEmpty ? taskRequest.ipa.displayName : taskRequest.displayName
+        append("Signing \(signTitle) with \(taskRequest.certificate.commonName)", level: .phase)
         append("cert  \(taskRequest.certificate.commonName)  \(taskRequest.certificate.teamID)", level: .info)
         append("profile  \(taskRequest.profile.displayName)  \(taskRequest.profile.applicationIdentifier)", level: .info)
         append("bundle  \(taskRequest.bundleIdentifier)", level: .detail)
