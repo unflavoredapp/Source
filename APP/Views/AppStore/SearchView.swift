@@ -324,6 +324,25 @@ struct SearchView: SwiftUI.View {
                                     showUnLLog = true
                                 }
                                 .environmentObject(themeManager)
+                            },
+                            titleLeading: {
+                                Image("AppLogo")
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 26, height: 26)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            },
+                            underTitle: {
+                                Button {
+                                    showDirectSheet = true
+                                } label: {
+                                    Text("delisted_apps_short".localized)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(themeManager.accentColor)
+                                        .lineLimit(1)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("legacy_apps_delisted".localized)
                             }
                         )
                         .environmentObject(themeManager)
@@ -336,10 +355,6 @@ struct SearchView: SwiftUI.View {
                             .padding(.horizontal, 16)
                             .padding(.bottom, 8)
                             .transition(.move(edge: .top).combined(with: .opacity))
-                    } else {
-                        modernSearchBarFiltersOnly
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 4)
                     }
 
                     ScrollView(.vertical, showsIndicators: false) {
@@ -467,7 +482,40 @@ struct SearchView: SwiftUI.View {
     }
 
     private var searchChromeTrailing: some SwiftUI.View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
+            Menu {
+                ForEach(DeviceFamily.allCases, id: \.self) { type in
+                    Button {
+                        searchType = type
+                    } label: {
+                        HStack {
+                            Image(systemName: "iphone")
+                            Text(type.displayName)
+                            if searchType == type {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "iphone")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+                    .frame(width: 28, height: 28)
+            }
+            .accessibilityLabel(searchType.displayName)
+
+            Button {
+                showPurchasedSheet = true
+            } label: {
+                Image(systemName: "bag.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("tab_purchased".localized)
+
             Button {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                     storeTopSearchExpanded.toggle()
@@ -1065,20 +1113,7 @@ struct SearchView: SwiftUI.View {
     }
 
     var emptyStateView: some SwiftUI.View {
-        VStack(spacing: 24) {
-            decryptPromoCard
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-
-            Image("AppLogo")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 120, height: 120)
-                .cornerRadius(24)
-            Text("app_downgrade".localized)
-                .font(.title)
-                .foregroundColor(.primary)
-
+        VStack(spacing: 20) {
             if !searchHistory.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
@@ -1154,6 +1189,9 @@ struct SearchView: SwiftUI.View {
                     }
                     .padding(.horizontal, 24)
                 }
+                .padding(.top, 12)
+            } else {
+                Color.clear.frame(height: 8)
             }
 
             if showSearchSuggestions && !searchSuggestions.isEmpty {
