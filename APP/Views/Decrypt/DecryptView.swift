@@ -14,6 +14,7 @@ struct DecryptView: SwiftUI.View {
     @State private var shareItem: ShareFile?
     @State private var importFailures: [String] = []
     @State private var logJob: DecryptJob?
+    @State private var terminalJob: DecryptJob?
     @State private var showClearConfirm = false
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
@@ -128,6 +129,28 @@ struct DecryptView: SwiftUI.View {
             DecryptLogSheet(log: job.log, title: job.displayName)
                 .environmentObject(themeManager)
         }
+        .fullScreenCover(item: $terminalJob) { job in
+            DecryptTerminalCover(
+                job: job,
+                accent: themeManager.accentColor,
+                onCancel: { store.cancel(job) },
+                onShare: { url in shareItem = ShareFile(url: url) },
+                onClose: { terminalJob = nil },
+                onSign: { url in
+                    terminalJob = nil
+                    SigningHandoff.shared.send(url)
+                    TabRouter.shared.select(.sign)
+                }
+            )
+            .environmentObject(themeManager)
+        }
+        .onChange(of: store.jobs.map(\.state)) { _, _ in
+            // Auto-open the AirShare-style terminal when a decrypt job starts.
+            if terminalJob == nil,
+               let running = store.jobs.first(where: { $0.state == .running }) {
+                terminalJob = running
+            }
+        }
         .confirmationDialog(
             "decrypt_clear_finished".localized,
             isPresented: $showClearConfirm,
@@ -240,7 +263,10 @@ struct DecryptView: SwiftUI.View {
             ForEach(store.jobs) { job in
                 DecryptJobCard(
                     job: job,
-                    onStart: { store.start(job) },
+                    onStart: {
+                        store.start(job)
+                        terminalJob = job
+                    },
                     onCancel: { store.cancel(job) },
                     onRemove: { store.remove(job) },
                     onShare: { url in shareItem = ShareFile(url: url) },
@@ -248,13 +274,46 @@ struct DecryptView: SwiftUI.View {
                         SigningHandoff.shared.send(url)
                         TabRouter.shared.select(.sign)
                     },
-                    onLog: { logJob = job }
+                    onLog: { logJob = job },
+                    onOpenTerminal: { terminalJob = job }
                 )
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
             }
         }
+    }
+}
+
+/// Observes a decrypt job so the terminal updates as state / log change.
+private struct DecryptTerminalCover: SwiftUI.View {
+    @ObservedObject var job: DecryptJob
+    let accent: Color
+    let onCancel: () -> Void
+    let onShare: (URL) -> Void
+    let onClose: () -> Void
+    let onSign: (URL) -> Void
+
+    var body: some SwiftUI.View {
+        DecryptConsoleView(
+            log: job.log,
+            outcome: job.state.consoleOutcome,
+            appName: job.displayName,
+            bundleIdentifier: job.metadata.bundleIdentifier,
+            message: job.message,
+            decryptedURL: job.outputURL,
+            accentColor: accent,
+            onCancel: onCancel,
+            onShare: {
+                if let url = job.outputURL { onShare(url) }
+            },
+            onCollapse: onClose,
+            onSign: {
+                if let url = job.outputURL { onSign(url) }
+            },
+            iconPNG: job.metadata.iconPNG,
+            fillsScreen: true
+        )
     }
 }
 
@@ -269,8 +328,7 @@ private struct DecryptJobCard: SwiftUI.View {
     let onShare: (URL) -> Void
     let onSign: (URL) -> Void
     let onLog: () -> Void
-
-    @State private var isConsoleCollapsed = false
+    let onOpenTerminal: () -> Void
 
     private var showsConsole: Bool {
         job.state == .running || (!job.log.lines.isEmpty && job.state != .importing)
@@ -281,28 +339,7 @@ private struct DecryptJobCard: SwiftUI.View {
             header
 
             if showsConsole {
-                if isConsoleCollapsed {
-                    collapsedBar
-                } else {
-                    DecryptConsoleView(
-                        log: job.log,
-                        outcome: job.state.consoleOutcome,
-                        appName: job.displayName,
-                        bundleIdentifier: job.metadata.bundleIdentifier,
-                        message: job.message,
-                        decryptedURL: job.outputURL,
-                        accentColor: themeManager.accentColor,
-                        onCancel: onCancel,
-                        onShare: {
-                            if let url = job.outputURL { onShare(url) }
-                        },
-                        onCollapse: {
-                            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                                isConsoleCollapsed = true
-                            }
-                        }
-                    )
-                }
+                collapsedBar
             } else if let message = job.message, !message.isEmpty {
                 Text(message)
                     .font(.system(size: 11))
@@ -442,22 +479,31 @@ private struct DecryptJobCard: SwiftUI.View {
     }
 
     private var collapsedBar: some SwiftUI.View {
-        Button {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                isConsoleCollapsed = false
-            }
-        } label: {
+        Button(action: onOpenTerminal) {
             HStack(spacing: 7) {
-                Image(systemName: "lock.open.fill")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(themeManager.accentColor)
+                if job.state == .running {
+                    ProgressView()
+                        .scaleEffect(0.65)
+                        .tint(themeManager.accentColor)
+                        .frame(width: 14, height: 14)
+                } else {
+                    Image(systemName: job.state == .completed ? "checkmark.circle.fill" : "lock.open.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(job.state == .completed ? Color.green : themeManager.accentColor)
+                }
                 Text("dc_console_title".localized)
                     .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
                 Text(job.state.title)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.down")
+                if job.state == .running {
+                    Text(job.log.percentText)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(themeManager.accentColor)
+                }
+                Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
             }

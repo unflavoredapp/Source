@@ -1,0 +1,342 @@
+import SwiftUI
+
+// MARK: - Model (AirShare AgentTimeline)
+
+struct DecryptAgentChild: Identifiable, Equatable {
+    let id = UUID()
+    var text: String
+    var raw: [String] = []
+}
+
+struct DecryptAgentStep: Identifiable, Equatable {
+    enum Kind: Equatable { case running, done, error, warn, info }
+    let id = UUID()
+    var icon: String
+    var title: String
+    var kind: Kind = .done
+    var children: [DecryptAgentChild] = []
+    var startedAt: Date? = nil
+    var endedAt: Date? = nil
+
+    var duration: TimeInterval? {
+        startedAt.flatMap { s in endedAt.map { $0.timeIntervalSince(s) } }
+    }
+}
+
+// MARK: - Parser (decrypt log → steps)
+
+nonisolated enum DecryptAgentStepParser {
+    static func fmt(_ t: TimeInterval) -> String {
+        t < 1
+            ? String(format: "%.0fms", t * 1000)
+            : (t < 60
+               ? String(format: "%.1fs", t)
+               : String(format: "%dm %02ds", Int(t) / 60, Int(t) % 60))
+    }
+
+    static func parse(_ lines: [DecryptLogLine], error: String?, finished: Bool) -> [DecryptAgentStep] {
+        var out: [DecryptAgentStep] = []
+
+        func open(_ step: DecryptAgentStep, at time: Date) {
+            var s = step
+            s.startedAt = time
+            if let last = out.indices.last, out[last].endedAt == nil, out[last].kind != .warn {
+                out[last].endedAt = time
+                if out[last].kind == .running { out[last].kind = .done }
+            }
+            out.append(s)
+        }
+
+        func attach(_ text: String, raw: String) {
+            if let last = out.indices.last {
+                out[last].children.append(DecryptAgentChild(text: text, raw: [raw]))
+            } else {
+                out.append(DecryptAgentStep(
+                    icon: "text.alignleft",
+                    title: "Log",
+                    children: [DecryptAgentChild(text: text, raw: [raw])]
+                ))
+            }
+        }
+
+        for line in lines {
+            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let time = line.time
+
+            // Phase markers: "▸ EXTRACT" or bare phase names from older logs
+            let phaseToken: String? = {
+                if text.hasPrefix("▸") {
+                    return text.dropFirst().trimmingCharacters(in: .whitespaces).uppercased()
+                }
+                let upper = text.uppercased()
+                if ["INIT", "EXTRACT", "SINF", "DECRYPT", "PACK", "DONE"].contains(upper) {
+                    return upper
+                }
+                return nil
+            }()
+
+            if let phase = phaseToken {
+                switch phase {
+                case "INIT", "EXTRACT":
+                    open(DecryptAgentStep(icon: "archivebox", title: "Extract IPA"), at: time)
+                case "SINF":
+                    open(DecryptAgentStep(icon: "key.fill", title: "FairPlay sinf"), at: time)
+                case "DECRYPT":
+                    open(DecryptAgentStep(icon: "lock.open", title: "Decrypt binaries"), at: time)
+                case "PACK":
+                    open(DecryptAgentStep(icon: "shippingbox", title: "Package decrypted IPA"), at: time)
+                case "DONE":
+                    open(DecryptAgentStep(icon: "checkmark.seal", title: "Decrypt complete"), at: time)
+                    if let last = out.indices.last {
+                        out[last].endedAt = time
+                        out[last].kind = .done
+                    }
+                default:
+                    open(DecryptAgentStep(icon: "circle", title: phase.capitalized), at: time)
+                }
+                continue
+            }
+
+            let low = text.lowercased()
+            if line.level == .failure || low.contains("failed") || low.contains("abort:") {
+                open(DecryptAgentStep(icon: "xmark.octagon", title: text, kind: .error), at: time)
+                if let last = out.indices.last { out[last].endedAt = time }
+                continue
+            }
+            if line.level == .warning || low == "cancelled" {
+                if let last = out.indices.last {
+                    out[last].children.append(DecryptAgentChild(text: text, raw: [text]))
+                } else {
+                    open(DecryptAgentStep(icon: "exclamationmark.triangle", title: text, kind: .warn), at: time)
+                    if let last = out.indices.last { out[last].endedAt = time }
+                }
+                continue
+            }
+            if line.level == .success {
+                attach(text, raw: text)
+                continue
+            }
+            attach(text, raw: text)
+        }
+
+        if let error, out.last?.kind != .error {
+            out.append(DecryptAgentStep(
+                icon: "xmark.octagon",
+                title: error,
+                kind: .error,
+                startedAt: lines.last?.time,
+                endedAt: lines.last?.time
+            ))
+        }
+
+        if !finished, let last = out.indices.last, out[last].kind == .done, out[last].endedAt == nil {
+            out[last].kind = .running
+        }
+        if finished {
+            for i in out.indices where out[i].endedAt == nil {
+                out[i].endedAt = lines.last?.time
+                if out[i].kind == .running { out[i].kind = .done }
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - Rows
+
+struct DecryptAgentStepRow: View {
+    let step: DecryptAgentStep
+    var isActive: Bool = false
+    var forceExpanded: Bool = false
+    var now: Date = .now
+
+    @State private var userCollapsed: Bool? = nil
+    @State private var openRaw: Set<UUID> = []
+
+    private var collapsed: Bool {
+        if let u = userCollapsed { return u }
+        return !forceExpanded && !isActive && step.kind != .error && step.kind != .warn
+    }
+
+    private var titleColor: Color {
+        switch step.kind {
+        case .error: return Color(red: 1, green: 0.35, blue: 0.3)
+        case .warn: return Color(red: 1, green: 0.8, blue: 0.3)
+        default: return .white.opacity(0.85)
+        }
+    }
+
+    private var iconColor: Color {
+        switch step.kind {
+        case .error: return Color(red: 1, green: 0.35, blue: 0.3)
+        case .warn: return Color(red: 1, green: 0.8, blue: 0.3)
+        case .running: return Color(red: 1.0, green: 0.72, blue: 0.20)
+        default: return .white.opacity(0.65)
+        }
+    }
+
+    private var timing: String? {
+        if let d = step.duration { return DecryptAgentStepParser.fmt(d) }
+        if step.kind == .running, let s = step.startedAt {
+            return DecryptAgentStepParser.fmt(now.timeIntervalSince(s))
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                guard !step.children.isEmpty else { return }
+                withAnimation(.easeInOut(duration: 0.15)) { userCollapsed = !collapsed }
+            } label: {
+                HStack(spacing: 14) {
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(systemName: step.icon)
+                            .font(.system(size: 17, weight: .regular))
+                            .foregroundStyle(iconColor)
+                            .frame(width: 22, height: 22)
+                        Group {
+                            switch step.kind {
+                            case .running:
+                                ProgressView().tint(iconColor).scaleEffect(0.45).frame(width: 10, height: 10)
+                            case .done where step.endedAt != nil:
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.2, green: 1.0, blue: 0.45))
+                            case .error:
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(iconColor)
+                            default:
+                                EmptyView()
+                            }
+                        }
+                        .background(Circle().fill(Color.black).frame(width: 12, height: 12))
+                        .offset(x: 4, y: 3)
+                    }
+                    Text(step.title)
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(titleColor)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 6)
+                    if let timing {
+                        Text(timing)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.35))
+                    }
+                    if !step.children.isEmpty {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.3))
+                            .rotationEffect(.degrees(collapsed ? -90 : 0))
+                    }
+                }
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if !step.children.isEmpty && !collapsed {
+                HStack(alignment: .top, spacing: 0) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.14))
+                        .frame(width: 1)
+                        .padding(.leading, 11)
+                        .padding(.bottom, 6)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(step.children) { c in
+                            VStack(alignment: .leading, spacing: 0) {
+                                Button {
+                                    guard !c.raw.isEmpty else { return }
+                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                        if openRaw.contains(c.id) { openRaw.remove(c.id) } else { openRaw.insert(c.id) }
+                                    }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text(c.text)
+                                            .font(.system(size: 14, weight: .regular, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.55))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(.white.opacity(0.35))
+                                            .rotationEffect(.degrees(openRaw.contains(c.id) ? 90 : 0))
+                                    }
+                                    .padding(.vertical, 7)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                if openRaw.contains(c.id) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        ForEach(Array(c.raw.enumerated()), id: \.offset) { _, line in
+                                            Text(line)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(.white.opacity(0.42))
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.white.opacity(0.04))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .padding(.bottom, 6)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.leading, 24)
+                }
+                .padding(.bottom, 4)
+            }
+        }
+        .onChange(of: isActive) { _, _ in userCollapsed = nil }
+    }
+}
+
+struct DecryptAgentWorkingRow: View {
+    let text: String
+    var since: Date? = nil
+    var now: Date = .now
+    @State private var phase: CGFloat = -1
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "circle.grid.3x3.fill")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(.white.opacity(0.7))
+                .frame(width: 22, height: 22)
+            Text(text)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
+                .overlay {
+                    GeometryReader { g in
+                        LinearGradient(
+                            colors: [.clear, .white.opacity(0.9), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: g.size.width * 0.6)
+                        .offset(x: phase * g.size.width)
+                        .mask(Text(text).font(.system(size: 17, weight: .medium)))
+                    }
+                }
+                .onAppear {
+                    withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) {
+                        phase = 1
+                    }
+                }
+            Spacer()
+            if let since {
+                Text(DecryptAgentStepParser.fmt(now.timeIntervalSince(since)))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.35))
+            }
+        }
+        .padding(.vertical, 9)
+    }
+}
