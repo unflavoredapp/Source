@@ -1001,6 +1001,12 @@ final class SigningSession: ObservableObject {
         }
     }
 
+    /// Clears prior session UI (result / install) without starting a new sign.
+    func clearResults() {
+        guard !isRunning else { return }
+        reset()
+    }
+
     private func reset() {
         tasks.cancel(key: signingTaskKey)
         ticker?.invalidate()

@@ -390,10 +390,6 @@ struct SignView: SwiftUI.View {
                             onClearIcon: { customIconPNG = nil },
                             hasCustomIcon: customIconPNG != nil
                         )
-
-                        if profile != nil {
-                            provisioningAuditCard
-                        }
                     }
 
                     optionsCardView
@@ -433,7 +429,10 @@ struct SignView: SwiftUI.View {
                         signingPreflight
                     }
 
-                    if !showSigningTerminal, session.outcome == .completed, let output = session.outputURL {
+                    if selectedIPA != nil,
+                       !showSigningTerminal,
+                       session.outcome == .completed,
+                       let output = session.outputURL {
                         SigningResultCard(
                             output: output,
                             onShare: { shareOutput() },
@@ -441,7 +440,7 @@ struct SignView: SwiftUI.View {
                         )
                     }
 
-                    if installPhase != .idle {
+                    if selectedIPA != nil, installPhase != .idle {
                         SigningInstallCard(phase: installPhase, accent: accent)
                     }
 
@@ -1560,6 +1559,9 @@ struct SignView: SwiftUI.View {
         injectDataName = ""
         machoReport = nil
         machoError = nil
+        installPhase = .idle
+        session.clearResults()
+        showSigningTerminal = false
     }
 
     private func refreshMachOReport() async {

@@ -254,10 +254,24 @@ struct SourceDetailView: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
             Spacer(minLength: 6)
-            Text(current.url.host ?? current.name)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(accent)
-                .lineLimit(1)
+            // Host chip + download meter only while an IPA download is applied/in flight.
+            if downloading != nil {
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("people’s UnL license")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .lineLimit(1)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(accent.opacity(0.18))
+                            Capsule()
+                                .fill(accent)
+                                .frame(width: max(4, geo.size.width * progress))
+                        }
+                    }
+                    .frame(width: 88, height: 3)
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
