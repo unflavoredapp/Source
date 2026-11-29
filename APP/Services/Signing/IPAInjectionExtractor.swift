@@ -74,9 +74,7 @@ enum IPAInjectionExtractor {
     ) throws -> (injections: [SigningInjection], excludedCount: Int, staging: URL?) {
         let extracted = try extract(from: ipaURL, excluding: excluding)
         defer {
-            if let staging = extracted.staging {
-                try? FileManager.default.removeItem(at: staging)
-            }
+            try? FileManager.default.removeItem(at: extracted.staging)
         }
         if extracted.items.isEmpty {
             if extracted.excludedCount > 0 { return ([], extracted.excludedCount, nil) }

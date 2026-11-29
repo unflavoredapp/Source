@@ -147,7 +147,7 @@ enum RepoPatchPipeline {
         }
         guard app.downloadURL != nil else { throw PipelineError.noRepoIPA }
         do {
-            let url = try await IPADownloader.shared.download(app) { _ in
+            let url = try await IPADownloader.shared.download(app) { (_: IPADownloader.ByteProgress) in
                 try? Task.checkCancellation()
             }
             try Task.checkCancellation()

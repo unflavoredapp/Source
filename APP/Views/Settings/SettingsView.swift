@@ -36,6 +36,7 @@ struct SettingsView: View {
                                 ThemePaletteController.shared.panelShown.toggle()
                             },
                             showsAccountRow: true,
+                            trailing: { EmptyView() },
                             accountAccessory: {
                                 SettingsAccountChip()
                                     .environmentObject(themeManager)
