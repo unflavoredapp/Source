@@ -32,6 +32,10 @@ struct DocumentPicker: UIViewControllerRepresentable {
             guard !urls.isEmpty else { return }
             onPick(urls)
         }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onPick([])
+        }
     }
 }
 
@@ -46,6 +50,14 @@ enum DocumentPickerPresenter {
 
     static func pickFiles(onPicked: @escaping ([URL]) -> Void) {
         present(types: [.item], multiple: true, onPicked: onPicked)
+    }
+
+    static func pickFiles(
+        types: [UTType],
+        multiple: Bool = true,
+        onPicked: @escaping ([URL]) -> Void
+    ) {
+        present(types: types.isEmpty ? [.item] : types, multiple: multiple, onPicked: onPicked)
     }
 
     private static func present(types: [UTType], multiple: Bool, onPicked: @escaping ([URL]) -> Void) {
