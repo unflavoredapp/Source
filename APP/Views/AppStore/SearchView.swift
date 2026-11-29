@@ -1824,16 +1824,8 @@ struct SearchView: SwiftUI.View {
 
                 VStack(spacing: 0) {
                     versionPickerAccountIndicator
-
-                    if isLoadingVersions {
-                        loadingVersionsView
-                    } else if let error = versionError {
-                        errorView(error: error)
-                    } else if availableVersions.isEmpty && detailDownloadRequest == nil {
-                        errorView(error: "versions_unavailable_retry".localized)
-                    } else {
-                        versionsListView
-                    }
+                    // Always show Apple detail immediately; versions load into the list below.
+                    versionsListView
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -1932,6 +1924,36 @@ struct SearchView: SwiftUI.View {
                             request: request,
                             accent: accent
                         )
+                    } else if isLoadingVersions {
+                        Text("Versions Available")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        VStack(spacing: 12) {
+                            ProgressView()
+                                .tint(accent)
+                            Text("loading_versions".localized)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(versionsHeight, 120))
+                    } else if let error = versionError, availableVersions.isEmpty {
+                        Text("Versions Available")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        VStack(spacing: 12) {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .multilineTextAlignment(.center)
+                            Button("retry".localized) {
+                                if let app = selectedApp { loadVersionsForApp(app) }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(accent)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(versionsHeight, 120))
                     } else {
                         Text("\(availableVersions.count) Versions Available")
                             .font(.system(size: 15, weight: .bold))

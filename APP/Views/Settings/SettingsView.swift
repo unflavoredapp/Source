@@ -116,10 +116,6 @@ struct SettingsView: View {
                         .padding(.bottom, 28)
                     }
                     .background(Color.clear)
-
-                    // Floating center footer — UnL only, no row chrome / chevron.
-                    unlFloatingFooter
-                        .padding(.bottom, tabBarStyleManager.currentStyle.usesFloatingTabBar ? 8 : 12)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -331,37 +327,6 @@ struct SettingsView: View {
 
     private func countryName(_ code: String) -> String {
         LanguageManager.shared.locale.localizedString(forRegionCode: code) ?? code.uppercased()
-    }
-
-    /// Centered floating UnL footer — Made by / Powered by code, no card chrome.
-    private var unlFloatingFooter: some View {
-        NavigationLink(
-            destination: InstallLogView()
-                .environmentObject(themeManager)
-        ) {
-            VStack(spacing: 4) {
-                UnLCreditFooter(accent: themeManager.accentColor)
-                if installFingerprint.privilege != .standard {
-                    Text(installFingerprint.privilege.title)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(installFingerprint.privilege.titleColor)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-            .contextMenu {
-                Button {
-                    installFingerprint.copyCode()
-                } label: {
-                    Label("unl_copy_code".localized, systemImage: "doc.on.doc")
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Made by uNlicense. Powered by \(installFingerprint.code)")
     }
 
     private var installMethodRow: some View {
