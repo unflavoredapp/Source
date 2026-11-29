@@ -53,6 +53,12 @@ final class NativeInstaller: ObservableObject {
         if let o = originals[old.path] { originals[new.path] = o }
     }
 
+    struct Job: Identifiable, Equatable {
+        let id = UUID()
+        let name: String
+        let bundleID: String
+    }
+
     enum Stage: Equatable, Hashable {
         case idle, packing, connecting, uploading, installing, done, failed(String)
 
@@ -69,6 +75,7 @@ final class NativeInstaller: ObservableObject {
         }
     }
 
+    @Published private(set) var job: Job?
     @Published private(set) var stage: Stage = .idle
     @Published private(set) var progress: Double = 0
     /// Per-stage seconds of the last finished install, e.g. [("Connect", 1.2), ("Upload", 4.0), ("Install", 6.1)].
@@ -157,8 +164,6 @@ final class NativeInstaller: ObservableObject {
         version: String,
         onPhase: (@MainActor (SigningInstallPhase) -> Void)? = nil
     ) async throws {
-        _ = name
-        _ = version
         guard FileManager.default.fileExists(atPath: ipaURL.path) else {
             throw InstallError.ipaMissing
         }
@@ -172,6 +177,7 @@ final class NativeInstaller: ObservableObject {
         let viewModel = InstallerStatusViewModel(isIdevice: true)
         let id = UUID()
         workflowID = id
+        job = Job(name: name, bundleID: bundleID)
         timings = []
         marks = []
         enter(.packing)
@@ -202,6 +208,11 @@ final class NativeInstaller: ObservableObject {
             BackgroundKeepAlive.shared.end(id.uuidString)
             observer = nil
             workflowID = nil
+            if case .done = stage {
+                // keep job briefly for status UI; cleared on next install
+            } else {
+                job = nil
+            }
         }
 
         var packedDir: URL?
@@ -229,12 +240,15 @@ final class NativeInstaller: ObservableObject {
             progress = 1
             finishTimings()
             stage = .done
+            AppAutoUpdater.shared.recordInstalled(bundleID: bundleID, name: name, version: version)
             onPhase?(.delivered)
         } catch is CancellationError {
             stage = .idle
+            job = nil
             throw CancellationError()
         } catch {
             stage = .failed(error.localizedDescription)
+            job = nil
             onPhase?(.failed(error.localizedDescription))
             throw error
         }

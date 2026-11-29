@@ -135,7 +135,10 @@ public final class InstallationProxy: Identifiable, ObservableObject {
         try check(afc_file_open(afc, stagingPath, AfcWrOnly, &file))
         // Bound resident upload memory per admitted job: files are streamed in chunks.
         // Chunk size is user-selectable (Settings › Install Method › Connection); each write is one round trip.
-        let chosenMB = UserDefaults.standard.integer(forKey: "AirShare.uploadChunkMB")
+        // Prefer APP.uploadChunkMB; fall back to AirShare.uploadChunkMB for migrated installs.
+        let defaults = UserDefaults.standard
+        var chosenMB = defaults.integer(forKey: "APP.uploadChunkMB")
+        if chosenMB == 0 { chosenMB = defaults.integer(forKey: "AirShare.uploadChunkMB") }
         let chunkBytes = [1, 2, 4, 8, 16].contains(chosenMB) ? chosenMB * 1_048_576 : 4 * 1_048_576
         var sent: UInt64 = 0
         var knownTotal: UInt64 = 0
