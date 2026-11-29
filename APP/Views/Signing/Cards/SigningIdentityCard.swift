@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// AirShare `signingMethodCard`: Saved / Enterprise / Apple ID chips + active cert body.
+/// Saved certificate identity row (method chips / expiry actions live in the menu).
 struct SigningIdentityCard: SwiftUI.View {
     let certificate: SigningCertificate?
     let profile: SigningProfile?
     let certificates: [SigningCertificate]
     let profiles: [SigningProfile]
     let accent: Color
-    let colorScheme: ColorScheme
     let isCheckingRevocation: Bool
     let onAdd: () -> Void
     let onShowDetail: () -> Void
@@ -20,136 +19,48 @@ struct SigningIdentityCard: SwiftUI.View {
     let onDeleteCertificate: () -> Void
     let onDeleteProfile: () -> Void
 
-    @State private var method = "saved"
-
     var body: some SwiftUI.View {
-        VStack(alignment: .leading, spacing: 10) {
-            AirShareSectionLabel(title: "SIGNING METHOD")
-            methodPicker
-            savedBody
-        }
-    }
-
-    private var methodPicker: some SwiftUI.View {
-        HStack(spacing: 8) {
-            methodChip("Saved", tag: "saved", icon: "checkmark.seal.fill")
-            methodChip("Enterprise", tag: "enterprise", icon: "building.2.fill")
-            methodChip("Apple ID", tag: "appleid", icon: "person.crop.circle.fill")
-        }
-        .padding(.horizontal, 4)
-    }
-
-    private func methodChip(_ title: String, tag: String, icon: String) -> some SwiftUI.View {
-        let on = method == tag
-        return Button {
-            method = tag
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 11, weight: .bold))
-                Text(title).font(.system(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(on ? Color.black : Color.white.opacity(0.75))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(on ? accent.opacity(0.85) : Color.white.opacity(0.08), in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var methodHeadline: String {
-        switch method {
-        case "enterprise": return "USING ENTERPRISE CERTIFICATE"
-        case "appleid": return "USING FREE APPLE ID"
-        default: return "USING YOUR SAVED CERTIFICATE"
-        }
+        savedBody
     }
 
     @ViewBuilder private var savedBody: some SwiftUI.View {
         if certificate != nil || profile != nil {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: method == "appleid" ? "person.crop.circle.fill" : "checkmark.seal.fill")
-                        .resizable()
-                        .scaledToFit()
+            HStack(alignment: .top, spacing: 12) {
+                Image("CertificateIcon")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 52, height: 52)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("USING YOUR SAVED CERTIFICATE")
+                        .font(.system(size: 8.5, weight: .heavy))
+                        .kerning(1.1)
                         .foregroundStyle(accent.opacity(0.85))
-                        .frame(width: 46, height: 46)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(methodHeadline)
-                            .font(.system(size: 8.5, weight: .heavy))
-                            .kerning(1.1)
-                            .foregroundStyle(accent.opacity(0.85))
-                        Text(certificateName)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(subtitle)
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        pairingBadge
-                    }
-                    Spacer(minLength: 0)
-                    Menu {
-                        menuContent
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                    }
+                    Text(certificateName)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    pairingBadge
                 }
-                .padding(.horizontal, 6)
-
-                if let expiresAt = certificateExpiry {
-                    HStack(spacing: 8) {
-                        Image(systemName: expiresAt < Date() ? "exclamationmark.triangle.fill" : "clock.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(expiresAt < Date() ? .orange : accent)
-                        Text(expiresAt < Date()
-                             ? "Expired \(dateText(expiresAt))"
-                             : "Expires \(dateText(expiresAt))")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.8))
-                        Spacer()
-                        if let profile {
-                            Text(profile.isEnterprise ? "Enterprise" : "\(profile.deviceCount) devices")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.45))
-                        }
-                    }
-                    .padding(.horizontal, 6)
+                Spacer(minLength: 0)
+                Menu {
+                    menuContent
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
                 }
-
-                HStack(spacing: 10) {
-                    Button(action: onShowDetail) {
-                        Label("Detail", systemImage: "info.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(accent)
-
-                    Button(action: onShowEntitlements) {
-                        Label("Entitlements", systemImage: "checkmark.shield.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(accent)
-
-                    Spacer()
-
-                    Button(action: onAdd) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(accent)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 6)
             }
-            .padding(.vertical, 12)
             .padding(.horizontal, 6)
+            .padding(.vertical, 8)
+            .background(Color.clear)
         } else {
             Button(action: onAdd) {
                 HStack(spacing: 8) {
@@ -164,7 +75,7 @@ struct SigningIdentityCard: SwiftUI.View {
                         .foregroundStyle(accent)
                 }
                 .padding(12)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.clear)
             }
             .buttonStyle(.plain)
         }
@@ -178,10 +89,6 @@ struct SigningIdentityCard: SwiftUI.View {
             return certificate.commonName
         }
         return profile?.displayName ?? "—"
-    }
-
-    private var certificateExpiry: Date? {
-        certificate?.expiresAt ?? profile?.certificates?.first?.notAfter
     }
 
     private var subtitle: String {
@@ -289,7 +196,4 @@ struct SigningIdentityCard: SwiftUI.View {
         }
     }
 
-    private func dateText(_ date: Date) -> String {
-        date.formatted(date: .abbreviated, time: .omitted)
-    }
 }
