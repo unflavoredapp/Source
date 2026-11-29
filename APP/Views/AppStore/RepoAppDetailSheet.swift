@@ -1,0 +1,384 @@
+import SwiftUI
+import UIKit
+
+/// App detail sheet for a repo.json SourceApp group.
+struct RepoAppDetailSheet: View {
+    let source: RepoSource
+    let group: AppGroup
+
+    @EnvironmentObject private var themeManager: ThemeManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var selectedID: String = ""
+    private var app: SourceApp { group.versions.first { $0.id == selectedID } ?? group.latest }
+
+    @State private var downloading = false
+    @State private var progress: Double = 0
+    @State private var onDevice = false
+    @State private var error: String?
+
+    private var accent: Color { themeManager.accentColor }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    infoCard
+                    Text("SCREENSHOTS")
+                        .font(.system(size: 13, weight: .bold))
+                        .kerning(1.5)
+                        .foregroundStyle(.secondary)
+                    if app.screenshots.isEmpty {
+                        Text("No screenshots.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 14) {
+                                ForEach(Array(app.screenshots.enumerated()), id: \.offset) { _, u in
+                                    AsyncImage(url: u) { phase in
+                                        if let img = phase.image {
+                                            img.resizable().scaledToFill()
+                                        } else {
+                                            FlatChrome.row.overlay(ProgressView().tint(accent))
+                                        }
+                                    }
+                                    .frame(width: 150, height: 325)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(FlatChrome.hairline, lineWidth: 1)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text("\(group.versions.count) Versions Available")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    ForEach(group.versions) { v in versionRow(v) }
+                    if downloading || onDevice { serverDownloadCard }
+                    if let error {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    Spacer(minLength: 20)
+                }
+                .padding(16)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear.frame(height: 8)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottomBar
+                    .background(FlatChrome.elevated.opacity(0.98))
+            }
+        }
+        .background(FlatChrome.canvas.ignoresSafeArea())
+        .onAppear {
+            selectedID = group.latest.id
+            refreshDevice()
+        }
+        .task { await IPADownloader.prefetch(group.latest) }
+        .onChange(of: selectedID) { _, _ in refreshDevice() }
+    }
+
+    private func refreshDevice() {
+        onDevice = IPAInbox.has(app)
+        progress = onDevice ? 1 : 0
+    }
+
+    private var infoCard: some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 16) {
+                    SourceIcon(url: app.iconURL, side: 64, fallback: app.name, accent: accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app.name)
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                        Text(app.subtitle.isEmpty ? (source.url.host ?? "") : app.subtitle)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(accent)
+                            .lineLimit(1)
+                        Text(app.bundle)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(accent.opacity(0.8))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text((source.author ?? source.name).uppercased() + " EDITION")
+                        .font(.system(size: 12, weight: .bold))
+                        .kerning(1)
+                        .foregroundStyle(accent)
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("•")
+                            .font(.system(size: 13))
+                            .foregroundStyle(accent)
+                        Text(app.description.isEmpty ? "No description." : app.description)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(spacing: 6) {
+                stat("v\(app.version)", "VERSION")
+                stat(app.sizeMB, "SIZE")
+                stat(updatedText, "UPDATED")
+                stat(app.downloads, "DOWNLOADS")
+            }
+            .frame(width: 74)
+        }
+        .padding(.vertical, 10)
+    }
+
+    private func stat(_ v: String, _ k: String) -> some View {
+        VStack(spacing: 4) {
+            Text(v)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(k)
+                .font(.system(size: 8, weight: .semibold))
+                .kerning(0.8)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
+    private var updatedText: String { ageText(app.updated) }
+
+    private func ageText(_ s: String) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        let f2 = ISO8601DateFormatter()
+        f2.formatOptions = [.withFullDate]
+        if let d = f.date(from: s) ?? f2.date(from: s) {
+            let days = Calendar.current.dateComponents([.day], from: d, to: Date()).day ?? 0
+            return days == 0 ? "today" : (days == 1 ? "1 day ago" : "\(days) days ago")
+        }
+        return s
+    }
+
+    private func versionRow(_ v: SourceApp) -> some View {
+        let sel = v.id == selectedID
+        let has = IPAInbox.has(v)
+        let busy = downloading && sel
+        return HStack(spacing: 14) {
+            Button {
+                selectedID = v.id
+                if !has && !downloading { Task { await download(v) } }
+            } label: {
+                ZStack {
+                    if busy {
+                        Circle().stroke(accent.opacity(0.25), lineWidth: 3)
+                        Circle()
+                            .trim(from: 0, to: max(0.04, progress))
+                            .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    } else {
+                        Image(systemName: has ? "checkmark.circle.fill" : "arrow.down.circle")
+                            .font(.system(size: 28))
+                            .foregroundStyle(accent)
+                    }
+                }
+                .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.plain)
+            .disabled(downloading || v.downloadURL == nil)
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("v\(v.version)")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(busy ? "Downloading \(Int(progress * 100))%" : "\(v.sizeMB)  \(ageText(v.updated))")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Spacer()
+                if sel {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { selectedID = v.id }
+        }
+        .padding(12)
+        .background(sel ? accent.opacity(0.12) : FlatChrome.row)
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(sel ? accent.opacity(0.35) : FlatChrome.hairline, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var serverDownloadCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Server Download")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if !onDevice {
+                    Text("\(Int(progress * 100))%")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08)).frame(height: 8)
+                    Capsule()
+                        .fill(onDevice ? Color.green : accent)
+                        .frame(width: max(8, g.size.width * progress), height: 8)
+                }
+            }
+            .frame(height: 8)
+            VStack(alignment: .leading, spacing: 8) {
+                Label(
+                    progress > 0 ? "Downloading to device…" : "Connecting…",
+                    systemImage: "arrow.down.square.fill"
+                )
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(.secondary)
+                Label(source.url.host ?? source.name, systemImage: "globe")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(accent)
+                if onDevice {
+                    Label(
+                        "\(ByteCountFormatter.string(fromByteCount: IPAInbox.size(app), countStyle: .file)) on device — no re-download at sign",
+                        systemImage: "sdcard.fill"
+                    )
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(accent)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color(white: 0.11))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                downloadTapped()
+            } label: {
+                VStack(spacing: 4) {
+                    ZStack {
+                        if downloading {
+                            Circle().stroke(accent.opacity(0.25), lineWidth: 3)
+                            Circle()
+                                .trim(from: 0, to: max(0.04, progress))
+                                .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        } else {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.system(size: 26))
+                        }
+                    }
+                    .frame(width: 28, height: 28)
+                    Text(downloading ? "\(Int(progress * 100))%" : "Download")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .foregroundStyle(app.downloadURL == nil && !IPAInbox.has(app) ? .secondary : accent)
+                .frame(width: 100)
+            }
+            .disabled(downloading || (app.downloadURL == nil && !IPAInbox.has(app)))
+
+            VStack(spacing: 2) {
+                Text(source.author ?? "UNlicense")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                Text("Powered by \((source.url.host ?? source.name).uppercased())")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .frame(maxWidth: .infinity)
+
+            Button {
+                signTapped()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "signature")
+                        .font(.system(size: 26))
+                        .frame(width: 28, height: 28)
+                    Text("Sign IPA")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(app.downloadURL == nil && !IPAInbox.has(app) ? .secondary : accent)
+                .frame(width: 100)
+            }
+            .disabled(app.downloadURL == nil && !IPAInbox.has(app))
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .overlay(Rectangle().fill(FlatChrome.hairline).frame(height: 1), alignment: .top)
+    }
+
+    private func downloadTapped() {
+        let target = app
+        if IPAInbox.has(target) {
+            handoffToSign(IPAInbox.url(for: target))
+        } else if !downloading {
+            Task { await download(target) }
+        }
+    }
+
+    private func signTapped() {
+        let target = app
+        if IPAInbox.has(target) {
+            dismiss()
+            handoffToSign(IPAInbox.url(for: target))
+            return
+        }
+        let d = PendingIPADownload.current(for: target)
+        d.start()
+        dismiss()
+    }
+
+    private func handoffToSign(_ url: URL) {
+        SigningHandoff.shared.send(url)
+        TabRouter.shared.select(.sign)
+    }
+
+    private func download(_ target: SourceApp? = nil) async {
+        let app = target ?? self.app
+        downloading = true
+        error = nil
+        progress = 0
+        do {
+            let dest = try await IPADownloader.shared.download(app) { p in
+                Task { @MainActor in self.progress = p }
+            }
+            await IPAInbox.storeIcon(for: app)
+            onDevice = IPAInbox.has(self.app)
+            progress = 1
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            handoffToSign(dest)
+        } catch {
+            self.error = error.localizedDescription
+        }
+        downloading = false
+    }
+}

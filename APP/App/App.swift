@@ -91,6 +91,12 @@ struct App: SwiftUI.App {
             }
         }
 
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            Task { @MainActor in
+                await SourceStore.shared.warmUpAtLaunch()
+            }
+        }
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             Task { @MainActor in
                 _ = UnifiedDownloadManager.shared
