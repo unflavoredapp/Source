@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// AirShare `signingMethodCard`: Saved / Enterprise / Apple ID chips + active cert body.
 struct SigningIdentityCard: SwiftUI.View {
     let certificate: SigningCertificate?
     let profile: SigningProfile?
@@ -19,102 +20,154 @@ struct SigningIdentityCard: SwiftUI.View {
     let onDeleteCertificate: () -> Void
     let onDeleteProfile: () -> Void
 
+    @State private var method = "saved"
+
     var body: some SwiftUI.View {
-        SigningSectionCard(
-            title: "sign_identity_section".localized,
-            icon: "person.badge.key.fill",
-            accent: accent,
-            action: onAdd
-        ) {
-            if certificate != nil || profile != nil {
-                summaryRow
-            } else {
-                SigningEmptyRow(
-                    icon: "person.badge.key",
-                    title: "sign_identity_empty".localized,
-                    hint: "sign_identity_empty_hint".localized,
-                    actionTitle: "sign_identity_import".localized,
-                    accent: accent,
-                    colorScheme: colorScheme,
-                    action: onAdd
-                )
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            AirShareSectionLabel(title: "SIGNING METHOD")
+            methodPicker
+            savedBody
         }
     }
 
-    private var summaryRow: some SwiftUI.View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "key.horizontal.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(accent)
-                .frame(width: 34, height: 34)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(accent.opacity(0.10))
-                )
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(certificateName)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    pairingBadge
-                }
-
-                Text(subtitle)
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                HStack(spacing: 8) {
-                    if let expiresAt = certificateExpiry {
-                        SigningMetaText(title: "sign_cert_section".localized, value: dateText(expiresAt), warning: expiresAt < Date())
-                    }
-                    if let profile, let expiresAt = profile.expiresAt {
-                        SigningMetaText(title: "sign_profile_section".localized, value: dateText(expiresAt), warning: expiresAt < Date())
-                    }
-                    if let profile {
-                        SigningMetaText(title: "sign_profile_devices".localized, value: profile.isEnterprise ? "sign_profile_enterprise".localized : "\(profile.deviceCount)")
-                    }
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 7) {
-                Button(action: onShowDetail) {
-                    Image(systemName: "info.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(accent)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("detail_action".localized)
-
-                Button(action: onShowEntitlements) {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(accent)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("sign_entitlements_title".localized)
-
-                Menu {
-                    menuContent
-                } label: {
-                    Image(systemName: "ellipsis.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(.secondary)
-                }
-            }
+    private var methodPicker: some SwiftUI.View {
+        HStack(spacing: 8) {
+            methodChip("Saved", tag: "saved", icon: "checkmark.seal.fill")
+            methodChip("Enterprise", tag: "enterprise", icon: "building.2.fill")
+            methodChip("Apple ID", tag: "appleid", icon: "person.crop.circle.fill")
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03))
-        )
+        .padding(.horizontal, 4)
+    }
+
+    private func methodChip(_ title: String, tag: String, icon: String) -> some SwiftUI.View {
+        let on = method == tag
+        return Button {
+            method = tag
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 11, weight: .bold))
+                Text(title).font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(on ? Color.black : Color.white.opacity(0.75))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(on ? accent.opacity(0.85) : Color.white.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var methodHeadline: String {
+        switch method {
+        case "enterprise": return "USING ENTERPRISE CERTIFICATE"
+        case "appleid": return "USING FREE APPLE ID"
+        default: return "USING YOUR SAVED CERTIFICATE"
+        }
+    }
+
+    @ViewBuilder private var savedBody: some SwiftUI.View {
+        if certificate != nil || profile != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: method == "appleid" ? "person.crop.circle.fill" : "checkmark.seal.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(accent.opacity(0.85))
+                        .frame(width: 46, height: 46)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(methodHeadline)
+                            .font(.system(size: 8.5, weight: .heavy))
+                            .kerning(1.1)
+                            .foregroundStyle(accent.opacity(0.85))
+                        Text(certificateName)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        pairingBadge
+                    }
+                    Spacer(minLength: 0)
+                    Menu {
+                        menuContent
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                    }
+                }
+                .padding(.horizontal, 6)
+
+                if let expiresAt = certificateExpiry {
+                    HStack(spacing: 8) {
+                        Image(systemName: expiresAt < Date() ? "exclamationmark.triangle.fill" : "clock.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(expiresAt < Date() ? .orange : accent)
+                        Text(expiresAt < Date()
+                             ? "Expired \(dateText(expiresAt))"
+                             : "Expires \(dateText(expiresAt))")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.8))
+                        Spacer()
+                        if let profile {
+                            Text(profile.isEnterprise ? "Enterprise" : "\(profile.deviceCount) devices")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                }
+
+                HStack(spacing: 10) {
+                    Button(action: onShowDetail) {
+                        Label("Detail", systemImage: "info.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(accent)
+
+                    Button(action: onShowEntitlements) {
+                        Label("Entitlements", systemImage: "checkmark.shield.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(accent)
+
+                    Spacer()
+
+                    Button(action: onAdd) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 22))
+                            .foregroundStyle(accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 6)
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 6)
+        } else {
+            Button(action: onAdd) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(.orange)
+                    Text("No certificate — import one to start signing.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Text("Import")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+                .padding(12)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var certificateName: String {

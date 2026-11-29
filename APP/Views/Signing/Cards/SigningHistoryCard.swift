@@ -8,11 +8,12 @@ struct SigningHistoryCard: SwiftUI.View {
 
     var body: some SwiftUI.View {
         SigningSectionCard(
-            title: "sign_history_title".localized,
+            title: "SIGN HISTORY",
             icon: "clock.arrow.circlepath",
             count: records.count,
             accent: accent,
-            action: onOpen
+            action: onOpen,
+            airShare: true
         ) {
             if records.isEmpty {
                 SigningEmptyRow(

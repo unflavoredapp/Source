@@ -948,6 +948,7 @@ struct SigningIPAInfo: Identifiable, Sendable {
     let isEncrypted: Bool
     let requiredEntitlementKeys: Set<String>
     let hasOriginalProfile: Bool
+    let iconPNG: Data?
 
     var fileName: String { url.lastPathComponent }
 
@@ -1038,6 +1039,18 @@ struct SigningIPAInfo: Identifiable, Sendable {
             requiredEntitlementKeys = Set(metadata.entitlementKeys)
             hasOriginalProfile = true
         }
+        let iconEntry = entries
+            .filter { entry in
+                let parts = entry.filename.split(separator: "/")
+                guard parts.count == 3, parts[0] == "Payload", parts[1].hasSuffix(".app") else { return false }
+                let name = parts[2].lowercased()
+                return name.hasPrefix("appicon") && name.hasSuffix(".png")
+            }
+            .max(by: { $0.uncompressedSize < $1.uncompressedSize })
+        var iconPNG: Data?
+        if let iconEntry, iconEntry.uncompressedSize > 0, iconEntry.uncompressedSize < 4 * 1024 * 1024 {
+            iconPNG = try? FastZipArchive.extractSingleEntry(from: data, entry: iconEntry)
+        }
         return SigningIPAInfo(
             url: url,
             fileSize: size,
@@ -1048,7 +1061,8 @@ struct SigningIPAInfo: Identifiable, Sendable {
             name: name,
             isEncrypted: encrypted,
             requiredEntitlementKeys: requiredEntitlementKeys,
-            hasOriginalProfile: hasOriginalProfile
+            hasOriginalProfile: hasOriginalProfile,
+            iconPNG: iconPNG
         )
     }
 }
