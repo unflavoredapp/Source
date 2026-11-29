@@ -14,6 +14,14 @@ struct RepoAppDetailSheet: View {
 
     @State private var downloading = false
     @State private var progress: Double = 0
+    @State private var completedBytes: Int64 = 0
+    @State private var totalBytes: Int64 = 0
+    @State private var speedText: String = ""
+    @State private var remainingTime: TimeInterval = 0
+    @State private var speedSamples: [DownloadRuntime.SpeedSample] = []
+    @State private var lastSampleAt: Date?
+    @State private var lastSampleBytes: Int64 = 0
+    @State private var downloadStartedAt: Date?
     @State private var onDevice = false
     @State private var error: String?
 
@@ -57,7 +65,7 @@ struct RepoAppDetailSheet: View {
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.secondary)
                     ForEach(group.versions) { v in versionRow(v) }
-                    if downloading || onDevice { serverDownloadCard }
+                    if downloading || onDevice || !speedSamples.isEmpty { serverDownloadCard }
                     if let error {
                         Text(error)
                             .font(.caption)
@@ -87,6 +95,25 @@ struct RepoAppDetailSheet: View {
     private func refreshDevice() {
         onDevice = IPAInbox.has(app)
         progress = onDevice ? 1 : 0
+        if onDevice {
+            let size = IPAInbox.size(app)
+            completedBytes = size
+            totalBytes = size
+            if speedSamples.isEmpty {
+                // Seed a flat completed curve so the Library graph still renders.
+                let t = Date().timeIntervalSince1970
+                speedSamples = [
+                    DownloadRuntime.SpeedSample(time: t - 1, bytes: 0, speed: 0),
+                    DownloadRuntime.SpeedSample(time: t, bytes: size, speed: 0)
+                ]
+            }
+        } else if !downloading {
+            completedBytes = 0
+            totalBytes = 0
+            speedSamples = []
+            speedText = ""
+            remainingTime = 0
+        }
     }
 
     private var infoCard: some View {
@@ -225,45 +252,39 @@ struct RepoAppDetailSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
+    /// Library-style speed graph (replaces the old Server Download bar).
     private var serverDownloadCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Server Download")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if !onDevice {
-                    Text("\(Int(progress * 100))%")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(accent)
-                }
-            }
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08)).frame(height: 8)
-                    Capsule()
-                        .fill(onDevice ? Color.green : accent)
-                        .frame(width: max(8, g.size.width * progress), height: 8)
-                }
-            }
-            .frame(height: 8)
-            VStack(alignment: .leading, spacing: 8) {
-                Label(
-                    progress > 0 ? "Downloading to device…" : "Connecting…",
-                    systemImage: "arrow.down.square.fill"
-                )
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(.secondary)
+        let status: DownloadStatus = {
+            if downloading { return .downloading }
+            if onDevice || progress >= 1 { return .completed }
+            if error != nil { return .failed }
+            return .waiting
+        }()
+        let bytesDone = onDevice && completedBytes == 0 ? IPAInbox.size(app) : completedBytes
+        let bytesTotal = onDevice && totalBytes == 0 ? max(bytesDone, IPAInbox.size(app)) : totalBytes
+
+        return VStack(alignment: .leading, spacing: 10) {
+            KLineDownloadProgressView(
+                progress: onDevice ? 1 : progress,
+                status: status,
+                error: error,
+                accentColor: accent,
+                speed: speedText.isEmpty ? nil : speedText,
+                completedBytes: bytesDone,
+                totalBytes: bytesTotal,
+                remainingTime: remainingTime,
+                samples: speedSamples
+            )
+
+            HStack(spacing: 8) {
                 Label(source.url.host ?? source.name, systemImage: "globe")
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(accent)
+                Spacer(minLength: 4)
                 if onDevice {
-                    Label(
-                        "\(ByteCountFormatter.string(fromByteCount: IPAInbox.size(app), countStyle: .file)) on device — no re-download at sign",
-                        systemImage: "sdcard.fill"
-                    )
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(accent)
+                    Label("On device", systemImage: "sdcard.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.green)
                 }
             }
         }
@@ -367,18 +388,87 @@ struct RepoAppDetailSheet: View {
         downloading = true
         error = nil
         progress = 0
+        completedBytes = 0
+        totalBytes = 0
+        speedText = ""
+        remainingTime = 0
+        speedSamples = []
+        lastSampleAt = nil
+        lastSampleBytes = 0
+        downloadStartedAt = Date()
         do {
-            let dest = try await IPADownloader.shared.download(app) { p in
-                Task { @MainActor in self.progress = p }
+            let dest = try await IPADownloader.shared.download(app) { update in
+                Task { @MainActor in self.applyProgress(update) }
             }
             await IPAInbox.storeIcon(for: app)
             onDevice = IPAInbox.has(self.app)
             progress = 1
+            if completedBytes == 0 {
+                completedBytes = IPAInbox.size(self.app)
+                totalBytes = max(totalBytes, completedBytes)
+            }
+            speedText = ""
+            remainingTime = 0
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             handoffToSign(dest)
         } catch {
             self.error = error.localizedDescription
         }
         downloading = false
+    }
+
+    @MainActor
+    private func applyProgress(_ update: IPADownloader.ByteProgress) {
+        progress = update.fraction
+        completedBytes = update.bytesWritten
+        totalBytes = update.bytesExpected
+
+        let now = Date()
+        let elapsed = now.timeIntervalSince1970
+        var measured: Double = 0
+        if let lastSampleAt {
+            let dt = now.timeIntervalSince(lastSampleAt)
+            if dt > 0.05 {
+                measured = Double(max(0, update.bytesWritten - lastSampleBytes)) / dt
+            }
+        } else if let downloadStartedAt {
+            let dt = now.timeIntervalSince(downloadStartedAt)
+            if dt > 0.05 {
+                measured = Double(max(0, update.bytesWritten)) / dt
+            }
+        }
+
+        // Throttle sample points so the chart stays readable.
+        let shouldSample: Bool = {
+            guard let lastSampleAt else { return true }
+            return now.timeIntervalSince(lastSampleAt) >= 0.2
+                || update.bytesWritten - lastSampleBytes > 256 * 1024
+        }()
+        if shouldSample {
+            speedSamples.append(
+                DownloadRuntime.SpeedSample(
+                    time: elapsed,
+                    bytes: update.bytesWritten,
+                    speed: measured
+                )
+            )
+            if speedSamples.count > 400 {
+                speedSamples.removeFirst(speedSamples.count - 400)
+            }
+            lastSampleAt = now
+            lastSampleBytes = update.bytesWritten
+        }
+
+        if measured > 0 {
+            speedText = ByteCountFormatter.string(fromByteCount: Int64(measured), countStyle: .file) + "/s"
+            if update.bytesExpected > update.bytesWritten {
+                remainingTime = Double(update.bytesExpected - update.bytesWritten) / measured
+            } else {
+                remainingTime = 0
+            }
+        } else if update.fraction <= 0 {
+            speedText = ""
+            remainingTime = 0
+        }
     }
 }
