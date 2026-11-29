@@ -1,5 +1,46 @@
 import SwiftUI
 
+/// AirShare glass surface — material + soft fill + gradient stroke + shadow.
+struct GlassSurface: ViewModifier {
+    var cornerRadius: CGFloat = 26
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(.ultraThinMaterial, in: shape)
+            .background(Color(white: 0.08).opacity(0.35), in: shape)
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(0.32),
+                            .white.opacity(0.06),
+                            .white.opacity(0.14)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+            )
+            .shadow(color: Color.black.opacity(0.45), radius: 14, y: 6)
+    }
+}
+
+extension View {
+    func liquidGlass(cornerRadius: CGFloat = 26) -> some View {
+        modifier(GlassSurface(cornerRadius: cornerRadius))
+    }
+
+    /// Floating glass bar inset from the screen edges (AirShare `floatingGlassBar`).
+    func floatingGlassBar(edge: Edge = .bottom, cornerRadius: CGFloat = 26) -> some View {
+        self.liquidGlass(cornerRadius: cornerRadius)
+            .padding(.horizontal, 12)
+            .padding(edge == .top ? .bottom : .top, 6)
+            .padding(edge == .top ? .top : .bottom, 2)
+    }
+}
+
 /// App chrome top bar — flat (edge-to-edge) or floating pill, matching Tab Bar style.
 struct FloatingAppTopBar: View {
     let title: String
@@ -25,7 +66,7 @@ struct FloatingAppTopBar: View {
                 Spacer(minLength: 0)
 
                 Text(title)
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: floating ? 20 : 17, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
@@ -64,7 +105,7 @@ struct FloatingAppTopBar: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, floating ? 12 : 10)
+            .padding(.vertical, floating ? 6 : 10)
 
             if isSearchExpanded {
                 HStack(spacing: 10) {
@@ -102,43 +143,20 @@ struct FloatingAppTopBar: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .background { topBarBackground }
-        .padding(.horizontal, floating ? 12 : 0)
-    }
-
-    @ViewBuilder
-    private var topBarBackground: some View {
-        if floating {
-            ZStack {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(Color.black.opacity(0.28))
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-            )
-        } else {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Color.black.opacity(0.22)
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color.white.opacity(0.14))
-                    .frame(height: 0.5)
-            }
-        }
+        .modifier(FloatingChromeShell(floating: floating, cornerRadius: 26))
     }
 }
 
-/// Floating / flat title chrome for Browse, Library, Decrypt, Signed, Settings roots.
-struct ChromeTopBar<Trailing: View>: View {
+/// AirShare `TabTitleBar` — palette · centered title · trailing; account chip row beneath.
+struct ChromeTopBar<Trailing: View, Account: View>: View {
     let title: String
     var leadingSystemImage: String? = nil
-    var subtitle: String? = nil
+    var leadingAction: (() -> Void)? = nil
+    /// Optional second-row caption (left). Account chip sits on the right when provided.
+    var centerCaption: String? = nil
+    var showsAccountRow: Bool = false
     @ViewBuilder var trailing: () -> Trailing
+    @ViewBuilder var accountAccessory: () -> Account
 
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
@@ -146,68 +164,69 @@ struct ChromeTopBar<Trailing: View>: View {
     private var floating: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
     var body: some View {
-        VStack(spacing: floating ? 10 : 0) {
-            HStack(spacing: 10) {
-                if let leadingSystemImage {
-                    Image(systemName: leadingSystemImage)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
-                        .frame(width: 28, height: 28)
-                } else {
-                    Color.clear.frame(width: 28, height: 28)
-                }
-
-                Spacer(minLength: 0)
-
-                Text(title)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-
-                trailing()
-                    .frame(minWidth: 28, alignment: .trailing)
-            }
-
-            if floating, let subtitle, !subtitle.isEmpty {
-                HStack {
-                    Spacer(minLength: 0)
-                    Text(subtitle)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(themeManager.accentColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Color.black.opacity(0.35))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
-                        )
-                }
+        Group {
+            if floating {
+                floatingBody
+            } else {
+                dockedBody
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, floating ? 12 : 10)
-        .background { chromeBackground }
-        .padding(.horizontal, floating ? 12 : 0)
     }
 
-    @ViewBuilder
-    private var chromeBackground: some View {
-        if floating {
+    private var floatingBody: some View {
+        VStack(spacing: 0) {
+            // Row 1: leading · title (centered) · trailing
             ZStack {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(Color.black.opacity(0.28))
+                Text(title)
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 90)
+
+                HStack(spacing: 10) {
+                    leadingControl
+                    Spacer(minLength: 0)
+                    trailing()
+                }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-            )
-        } else {
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+
+            if showsAccountRow {
+                HStack(spacing: 8) {
+                    if let centerCaption, !centerCaption.isEmpty {
+                        Text(centerCaption)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    accountAccessory()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.04))
+            }
+        }
+        .floatingGlassBar(edge: .top, cornerRadius: 28)
+    }
+
+    private var dockedBody: some View {
+        HStack(spacing: 10) {
+            leadingControl
+            Spacer(minLength: 0)
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            trailing()
+                .frame(minWidth: 28, alignment: .trailing)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background {
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
                 Color.black.opacity(0.22)
@@ -218,5 +237,113 @@ struct ChromeTopBar<Trailing: View>: View {
                     .frame(height: 0.5)
             }
         }
+    }
+
+    @ViewBuilder
+    private var leadingControl: some View {
+        if let leadingSystemImage {
+            let icon = Image(systemName: leadingSystemImage)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(themeManager.accentColor)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+
+            if let leadingAction {
+                Button(action: leadingAction) { icon }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(leadingSystemImage)
+            } else {
+                icon
+            }
+        } else {
+            Color.clear.frame(width: 28, height: 28)
+        }
+    }
+}
+
+extension ChromeTopBar where Account == EmptyView {
+    init(
+        title: String,
+        leadingSystemImage: String? = nil,
+        leadingAction: (() -> Void)? = nil,
+        centerCaption: String? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.title = title
+        self.leadingSystemImage = leadingSystemImage
+        self.leadingAction = leadingAction
+        self.centerCaption = centerCaption
+        self.showsAccountRow = false
+        self.trailing = trailing
+        self.accountAccessory = { EmptyView() }
+    }
+}
+
+/// Shared floating chrome shell for search-style top bars.
+private struct FloatingChromeShell: ViewModifier {
+    let floating: Bool
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        if floating {
+            content.floatingGlassBar(edge: .top, cornerRadius: cornerRadius)
+        } else {
+            content
+                .background {
+                    ZStack {
+                        Rectangle().fill(.ultraThinMaterial)
+                        Color.black.opacity(0.22)
+                    }
+                    .overlay(alignment: .bottom) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.14))
+                            .frame(height: 0.5)
+                    }
+                }
+        }
+    }
+}
+
+/// AirShare `AccountChip` — SIGN IN + UnL code (or role when elevated).
+struct SettingsAccountChip: View {
+    @ObservedObject private var fingerprint = InstallFingerprintStore.shared
+    @EnvironmentObject private var themeManager: ThemeManager
+    var onTap: () -> Void
+
+    var body: some View {
+        Button(action: {
+            UISelectionFeedbackGenerator().selectionChanged()
+            onTap()
+        }) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(chipTitle)
+                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Text(fingerprint.code)
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(themeManager.accentColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.05))
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(chipTitle)
+    }
+
+    private var chipTitle: String {
+        if fingerprint.privilege != .standard {
+            return fingerprint.privilege.title.uppercased()
+        }
+        return "SIGN IN"
     }
 }
