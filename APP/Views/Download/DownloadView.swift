@@ -874,6 +874,7 @@ enum DownloadSheet: Identifiable {
     case details(DownloadRequest)
     case decryptedFiles
     case decryptTool
+    case sign(URL)
 
     var id: String {
         switch self {
@@ -883,6 +884,8 @@ enum DownloadSheet: Identifiable {
             return "decrypted-files"
         case .decryptTool:
             return "decrypt-tool"
+        case .sign(let url):
+            return "sign-\(url.path)"
         }
     }
 }
@@ -893,13 +896,16 @@ struct DownloadView: SwiftUI.View {
     @State private var showSafariWebView = false
     @State private var safariURL: URL? = nil
     @State private var showThemeSelector = false
-    @State private var showFloatingDecryptMenu = false
     @StateObject private var scrollTracker = ScrollVelocityTracker()
     @State private var decryptedCount = 0
     @State private var activeSheet: DownloadSheet?
     @State private var pendingShare: URL?
     @State private var pendingDelete: DownloadRequest?
     @State private var expandedRequestIDs: Set<UUID> = []
+    /// Long-press target for Library app actions popup.
+    @State private var actionsTarget: DownloadRequest?
+    /// Bumps a card to start decrypt from the long-press menu.
+    @State private var decryptTriggerID: UUID?
 
     @SwiftUI.Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var themeManager: ThemeManager
@@ -915,9 +921,7 @@ struct DownloadView: SwiftUI.View {
         HStack(spacing: 12) {
             Button {
                 SoundEffects.play(.tap)
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
-                    showFloatingDecryptMenu.toggle()
-                }
+                activeSheet = .decryptedFiles
             } label: {
                 ZStack(alignment: .topTrailing) {
                     Image("XcodeIcon")
@@ -1037,8 +1041,8 @@ struct DownloadView: SwiftUI.View {
             }
             .environmentObject(GlobalInstallationManager.shared)
             .overlay {
-                if showFloatingDecryptMenu {
-                    decryptFullScreenMenu
+                if let target = actionsTarget {
+                    libraryAppActionsMenu(for: target)
                 }
             }
             .sheet(item: $activeSheet, onDismiss: { handleSheetDismissed() }) { sheet in
@@ -1082,6 +1086,19 @@ struct DownloadView: SwiftUI.View {
         case .decryptTool:
             NavigationStack {
                 DecryptView()
+                    .environmentObject(themeManager)
+                    .environmentObject(tabBarStyleManager)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("close".localized) {
+                                activeSheet = nil
+                            }
+                        }
+                    }
+            }
+        case .sign:
+            NavigationStack {
+                SignView()
                     .environmentObject(themeManager)
                     .environmentObject(tabBarStyleManager)
                     .toolbar {
@@ -1180,42 +1197,84 @@ struct DownloadView: SwiftUI.View {
         #endif
     }
 
-    private var decryptFullScreenMenu: some SwiftUI.View {
+    private func libraryAppActionsMenu(for request: DownloadRequest) -> some SwiftUI.View {
         ZStack {
-            Color.black.opacity(0.3)
+            Color.black.opacity(0.38)
                 .ignoresSafeArea()
                 .onTapGesture {
                     withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
-                        showFloatingDecryptMenu = false
+                        actionsTarget = nil
                     }
                 }
 
             VStack(spacing: 0) {
                 Spacer()
 
-                HStack(spacing: Spacing.xl) {
-                    decryptOptionCard(
-                        title: "decrypted_files_title".localized,
-                        badge: decryptedCount,
-                        preview: { decryptedFilesPreview },
-                        action: {
-                            showFloatingDecryptMenu = false
-                            activeSheet = .decryptedFiles
-                        }
-                    )
+                VStack(spacing: 14) {
+                    Text(request.package.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
 
-                    decryptOptionCard(
-                        title: "tab_decrypt".localized,
-                        badge: 0,
-                        preview: { decryptToolPreview },
-                        action: {
-                            showFloatingDecryptMenu = false
-                            activeSheet = .decryptTool
-                        }
-                    )
+                    LazyVGrid(columns: [
+                        GridItem(.flexible(), spacing: Spacing.lg),
+                        GridItem(.flexible(), spacing: Spacing.lg)
+                    ], spacing: Spacing.lg) {
+                        decryptOptionCard(
+                            title: "decrypted_files_title".localized,
+                            badge: decryptedCount,
+                            preview: { decryptedFilesPreview },
+                            action: {
+                                actionsTarget = nil
+                                activeSheet = .decryptedFiles
+                            }
+                        )
+
+                        decryptOptionCard(
+                            title: "dc_action".localized,
+                            badge: 0,
+                            preview: { decryptToolPreview },
+                            action: {
+                                actionsTarget = nil
+                                decryptTriggerID = request.id
+                            }
+                        )
+
+                        decryptOptionCard(
+                            title: "library_show_decrypt".localized,
+                            badge: 0,
+                            preview: {
+                                Image(systemName: "lock.open.fill")
+                                    .font(.system(size: 28, weight: .semibold))
+                                    .foregroundStyle(themeManager.accentColor)
+                            },
+                            action: {
+                                actionsTarget = nil
+                                activeSheet = .decryptTool
+                            }
+                        )
+
+                        decryptOptionCard(
+                            title: "library_action_sign".localized,
+                            badge: 0,
+                            preview: {
+                                Image(systemName: "signature")
+                                    .font(.system(size: 28, weight: .semibold))
+                                    .foregroundStyle(themeManager.accentColor)
+                            },
+                            action: {
+                                actionsTarget = nil
+                                guard let path = request.localFilePath else { return }
+                                let url = URL(fileURLWithPath: path)
+                                SigningHandoff.shared.send(url)
+                                activeSheet = .sign(url)
+                            }
+                        )
+                    }
                 }
                 .padding(.horizontal, Spacing.lg)
-                .padding(.bottom, 80)
+                .padding(.bottom, 96)
             }
         }
         .transition(.opacity)
@@ -1412,8 +1471,16 @@ struct DownloadView: SwiftUI.View {
                             request: request,
                             isPreview: scrollTracker.isFast,
                             expandedRequestIDs: $expandedRequestIDs,
+                            decryptTriggerID: $decryptTriggerID,
                             onOpenDetails: { openDetails(for: request) },
-                            onShare: { presentShare($0) }
+                            onShare: { presentShare($0) },
+                            onShowActions: {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                SoundEffects.play(.tap)
+                                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
+                                    actionsTarget = request
+                                }
+                            }
                         )
                         .scaleEffect(animateCards ? 1 : 0.9)
                         .opacity(animateCards ? 1 : 0)
@@ -1626,8 +1693,10 @@ struct DownloadCardView: SwiftUI.View {
     @EnvironmentObject var themeManager: ThemeManager
     var isPreview: Bool = false
     @Binding var expandedRequestIDs: Set<UUID>
+    @Binding var decryptTriggerID: UUID?
     var onOpenDetails: () -> Void = {}
     var onShare: (URL) -> Void = { _ in }
+    var onShowActions: () -> Void = {}
 
     @State private var isInstalling = false
     @State private var installationProgress: Double = 0.0
@@ -1762,6 +1831,11 @@ struct DownloadCardView: SwiftUI.View {
         }
         .onChange(of: isRowExpanded) { _, _ in
             syncExpansionState()
+        }
+        .onChange(of: decryptTriggerID) { _, id in
+            guard id == request.id else { return }
+            decryptTriggerID = nil
+            startDecrypt()
         }
         .onDisappear {
             expandedRequestIDs.remove(request.id)
@@ -1959,6 +2033,10 @@ struct DownloadCardView: SwiftUI.View {
         .contentShape(Rectangle())
         .onTapGesture {
             handleCardTap()
+        }
+        .onLongPressGesture(minimumDuration: 0.4) {
+            guard status == DownloadStatus.completed, request.localFilePath != nil else { return }
+            onShowActions()
         }
     }
 
@@ -2282,81 +2360,7 @@ struct DownloadCardView: SwiftUI.View {
                 .accessibilityLabel("detail_action".localized)
             }
 
-            if !request.isTestFlight, request.localFilePath != nil {
-                completedFooterActions
-                    .padding(.top, 10)
-            }
         }
-    }
-
-    /// Footer: Decrypt · powered by DELvEK.NET · Install
-    private var completedFooterActions: some SwiftUI.View {
-        HStack(alignment: .center, spacing: 8) {
-            Button {
-                if isDecrypting {
-                    DecryptCoordinator.shared.cancel()
-                    return
-                }
-                startDecrypt()
-            } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: isDecrypting
-                          ? "xmark.circle.fill"
-                          : (decryptedURL != nil ? "checkmark.circle.fill" : "lock.fill"))
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
-                        .frame(width: 36, height: 36)
-                    Text(isDecrypting ? "dc_cancel".localized : "dc_action".localized)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-                .frame(minWidth: 64)
-            }
-            .buttonStyle(.plain)
-            .disabled(DecryptCoordinator.shared.isBusy
-                      && DecryptCoordinator.shared.activeRequestID != request.id)
-
-            Spacer(minLength: 4)
-
-            Text("powered_by_delvek".localized)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.red)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.85)
-
-            Spacer(minLength: 4)
-
-            Button {
-                guard !isInstalling else { return }
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                startInstallation(for: request)
-            } label: {
-                VStack(spacing: 4) {
-                    Group {
-                        if isInstalling {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: themeManager.accentColor))
-                                .scaleEffect(0.9)
-                        } else {
-                            Image(systemName: "arrow.down.app.fill")
-                                .font(.system(size: 22, weight: .semibold))
-                                .foregroundStyle(themeManager.accentColor)
-                        }
-                    }
-                    .frame(width: 36, height: 36)
-                    Text(isInstalling ? "installing".localized : "card_footer_install".localized)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-                .frame(minWidth: 64)
-            }
-            .buttonStyle(.plain)
-            .disabled(isInstalling)
-        }
-        .padding(.horizontal, 4)
     }
 
     private var installStatusView: some SwiftUI.View {

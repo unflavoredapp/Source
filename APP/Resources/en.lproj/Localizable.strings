@@ -159,6 +159,8 @@
 
 "search_placeholder" = "Search apps, games, developers.";
 "library_status_downloaded" = "Downloaded";
+"library_show_decrypt" = "Show Decrypt";
+"library_action_sign" = "Sign";
 "settings_section_general" = "General";
 "settings_section_install" = "Install";
 "onboarding_pitch" = "All you need is to log in with your Apple ID and add a certificate. Pull App Store apps, decrypt them, and install — or pull apps from a repo, sign, and install over OTA or native.";
