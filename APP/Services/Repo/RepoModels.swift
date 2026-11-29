@@ -101,19 +101,81 @@ nonisolated enum AppCategory: String, CaseIterable, Sendable, Codable {
 }
 
 nonisolated enum VersionCompare {
-    /// true when `remote` is newer than `local` (numeric, tolerant of "v1.2.3 (45)").
+    /// Marketing components + optional build (`1.2.3 (120)`, `1.2.3_120`, `1.2.3 build 120`).
+    struct Components: Comparable, Equatable, Sendable {
+        let marketing: [Int]
+        let build: Int
+
+        static func < (lhs: Components, rhs: Components) -> Bool {
+            for i in 0..<max(lhs.marketing.count, rhs.marketing.count) {
+                let a = i < lhs.marketing.count ? lhs.marketing[i] : 0
+                let b = i < rhs.marketing.count ? rhs.marketing[i] : 0
+                if a != b { return a < b }
+            }
+            return lhs.build < rhs.build
+        }
+    }
+
+    static func parse(_ raw: String) -> Components {
+        var work = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if work.hasPrefix("v") { work.removeFirst() }
+
+        var build = 0
+
+        if let open = work.lastIndex(of: "("),
+           let close = work[open...].firstIndex(of: ")") {
+            let inside = work[work.index(after: open)..<close]
+            let digits = inside.filter(\.isNumber)
+            if let n = Int(digits), !digits.isEmpty { build = n }
+            work = String(work[..<open]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if build == 0 {
+            let tokens = work.split(whereSeparator: { $0.isWhitespace })
+            if tokens.count >= 2,
+               tokens[tokens.count - 2] == "build" || tokens[tokens.count - 2] == "b",
+               let n = Int(tokens[tokens.count - 1].filter(\.isNumber)),
+               !tokens[tokens.count - 1].filter(\.isNumber).isEmpty {
+                build = n
+                work = tokens.dropLast(2).joined(separator: ".")
+            }
+        }
+
+        if build == 0, let us = work.lastIndex(of: "_") {
+            let after = work[work.index(after: us)...]
+            if !after.isEmpty, after.allSatisfy(\.isNumber), let n = Int(after) {
+                build = n
+                work = String(work[..<us])
+            }
+        }
+
+        let marketing = work
+            .split(separator: ".")
+            .map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+
+        if marketing.isEmpty {
+            let fallback = work.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+            return Components(marketing: fallback.isEmpty ? [0] : fallback, build: build)
+        }
+        return Components(marketing: marketing, build: build)
+    }
+
+    /// true when `remote` is newer than `local` (marketing first, then build).
     static func isNewer(remote: String, than local: String) -> Bool {
-        func parts(_ v: String) -> [Int] {
-            v.lowercased().replacingOccurrences(of: "v", with: "").split(whereSeparator: { !$0.isNumber && $0 != "." })
-                .first.map { $0.split(separator: ".").map { Int($0) ?? 0 } } ?? []
+        let a = parse(remote), b = parse(local)
+        if a == b { return false }
+        if a.marketing == [0], b.marketing == [0],
+           remote.isEmpty || remote == "—" || local.isEmpty || local == "—" {
+            return !remote.isEmpty && remote != "—" && remote != local
         }
-        let a = parts(remote), b = parts(local)
-        guard !a.isEmpty, !b.isEmpty else { return remote != local && !remote.isEmpty && remote != "—" }
-        for i in 0..<max(a.count, b.count) {
-            let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
-            if x != y { return x > y }
-        }
-        return false
+        return a > b
+    }
+
+    static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        let a = parse(lhs), b = parse(rhs)
+        if a < b { return .orderedAscending }
+        if b < a { return .orderedDescending }
+        return .orderedSame
     }
 }
 

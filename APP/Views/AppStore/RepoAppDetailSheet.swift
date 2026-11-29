@@ -25,12 +25,19 @@ struct RepoAppDetailSheet: View {
     @State private var onDevice = false
     @State private var error: String?
     @State private var storeProbe: RepoPatchPipeline.Probe?
+    @State private var storeProbeError: String?
     @State private var patchPhase: RepoPatchPipeline.Phase = .idle
     @State private var patchMessage = ""
     @State private var patchRunning = false
+    @State private var patchTask: Task<Void, Never>?
+    @State private var pendingPatch: RepoPatchPipeline.Result?
+    @State private var showInjectablePicker = false
 
     private var accent: Color { themeManager.accentColor }
-    private var storeOutdated: Bool { storeProbe?.storeNewer == true }
+    private var storeOutdated: Bool {
+        guard let probe = storeProbe else { return false }
+        return VersionCompare.isNewer(remote: probe.storeVersion, than: app.version)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -99,16 +106,55 @@ struct RepoAppDetailSheet: View {
             await refreshStoreProbe()
         }
         .onChange(of: selectedID) { _, _ in refreshDevice() }
+        .onDisappear {
+            if patchRunning { cancelPatch() }
+        }
+        .sheet(isPresented: $showInjectablePicker) {
+            if let pending = pendingPatch {
+                InjectablePickerSheet(
+                    decryptedIPA: pending.decryptedIPA,
+                    candidates: pending.candidates,
+                    excludedCount: pending.excludedCount,
+                    storeVersion: pending.storeVersion,
+                    repoVersion: pending.repoVersion,
+                    accent: accent,
+                    onConfirm: { selected in
+                        showInjectablePicker = false
+                        RepoPatchPipeline.finish(result: pending, selected: selected)
+                        pendingPatch = nil
+                        patchPhase = .done
+                        dismiss()
+                    },
+                    onCancel: {
+                        showInjectablePicker = false
+                        pendingPatch = nil
+                        patchPhase = .idle
+                        patchMessage = ""
+                    }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
     }
 
     private func refreshStoreProbe() async {
+        storeProbeError = nil
         do {
-            storeProbe = try await RepoPatchPipeline.probe(
+            let probe = try await RepoPatchPipeline.probe(
                 bundleID: group.bundle,
                 repoVersion: group.latest.version
             )
+            storeProbe = probe
+            StoreOutdatedCache.shared.byBundleOverride(
+                bundle: group.bundle,
+                storeVersion: probe.storeVersion,
+                repoVersion: probe.repoVersion,
+                storeNewer: probe.storeNewer
+            )
         } catch {
             storeProbe = nil
+            storeProbeError = error.localizedDescription
         }
     }
 
@@ -120,7 +166,6 @@ struct RepoAppDetailSheet: View {
             completedBytes = size
             totalBytes = size
             if speedSamples.isEmpty {
-                // Seed a flat completed curve so the Library graph still renders.
                 let t = Date().timeIntervalSince1970
                 speedSamples = [
                     DownloadRuntime.SpeedSample(time: t - 1, bytes: 0, speed: 0),
@@ -280,7 +325,6 @@ struct RepoAppDetailSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    /// Library-style speed graph (replaces the old Server Download bar).
     private var serverDownloadCard: some View {
         let status: DownloadStatus = {
             if downloading { return .downloading }
@@ -331,9 +375,13 @@ struct RepoAppDetailSheet: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                     if let probe = storeProbe {
-                        Text("Repo v\(probe.repoVersion) → Store v\(probe.storeVersion)")
+                        Text("Repo v\(app.version) → Store v\(probe.storeVersion)")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
+                    } else if let storeProbeError {
+                        Text(storeProbeError)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
                     } else {
                         Text("Download latest App Store build, decrypt it, inject repo dylibs.")
                             .font(.system(size: 11))
@@ -343,15 +391,23 @@ struct RepoAppDetailSheet: View {
                 Spacer(minLength: 0)
             }
 
-            if patchRunning || (patchPhase != .idle && patchPhase != .done) {
+            if patchRunning || (patchPhase != .idle && patchPhase != .done && patchPhase != .cancelled) {
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .tint(accent)
-                        .controlSize(.small)
+                    if patchPhase != .picking {
+                        ProgressView()
+                            .tint(accent)
+                            .controlSize(.small)
+                    }
                     Text(patchMessage.isEmpty ? patchPhaseLabel : patchMessage)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                    Spacer(minLength: 0)
+                    if patchRunning {
+                        Button("Cancel") { cancelPatch() }
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
 
@@ -360,7 +416,7 @@ struct RepoAppDetailSheet: View {
             } label: {
                 HStack {
                     Image(systemName: "lock.open.fill")
-                    Text(storeOutdated ? "Decrypt latest & inject" : "Decrypt latest & inject dylibs")
+                    Text("Decrypt latest & inject")
                         .font(.system(size: 14, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity)
@@ -387,8 +443,10 @@ struct RepoAppDetailSheet: View {
         case .downloadingStore: return "Downloading Store IPA…"
         case .decrypting: return "Decrypting…"
         case .extracting: return "Extracting dylibs…"
+        case .picking: return "Choose injectables…"
         case .handingOff: return "Opening signer…"
         case .done: return "Ready"
+        case .cancelled: return "Cancelled"
         case .failed(let m): return m
         }
     }
@@ -463,21 +521,52 @@ struct RepoAppDetailSheet: View {
         error = nil
         patchPhase = .probing
         patchMessage = "Checking App Store…"
-        Task {
+        pendingPatch = nil
+        patchTask?.cancel()
+        patchTask = Task {
             do {
-                try await RepoPatchPipeline.run(group: group, repoApp: app) { phase, message in
+                let result = try await RepoPatchPipeline.run(group: group, repoApp: app) { phase, message in
                     patchPhase = phase
                     patchMessage = message
                 }
+                guard !Task.isCancelled else {
+                    patchPhase = .cancelled
+                    patchRunning = false
+                    return
+                }
                 patchRunning = false
-                dismiss()
+                if result.candidates.isEmpty {
+                    patchPhase = .handingOff
+                    patchMessage = result.excludedCount > 0
+                        ? "Store already has those injectables — opening signer"
+                        : "No injectables — opening signer"
+                    RepoPatchPipeline.finish(result: result, selected: [])
+                    dismiss()
+                } else {
+                    pendingPatch = result
+                    patchPhase = .picking
+                    showInjectablePicker = true
+                }
             } catch {
-                patchPhase = .failed(error.localizedDescription)
-                patchMessage = error.localizedDescription
-                self.error = error.localizedDescription
+                if Task.isCancelled || (error as? RepoPatchPipeline.PipelineError) == .cancelled {
+                    patchPhase = .cancelled
+                    patchMessage = "Cancelled"
+                } else {
+                    patchPhase = .failed(error.localizedDescription)
+                    patchMessage = error.localizedDescription
+                    self.error = error.localizedDescription
+                }
                 patchRunning = false
             }
         }
+    }
+
+    private func cancelPatch() {
+        patchTask?.cancel()
+        patchTask = nil
+        patchRunning = false
+        patchPhase = .cancelled
+        patchMessage = "Cancelled"
     }
 
     private func downloadTapped() {
@@ -560,7 +649,6 @@ struct RepoAppDetailSheet: View {
             }
         }
 
-        // Throttle sample points so the chart stays readable.
         let shouldSample: Bool = {
             guard let lastSampleAt else { return true }
             return now.timeIntervalSince(lastSampleAt) >= 0.2

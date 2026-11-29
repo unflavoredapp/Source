@@ -7,6 +7,7 @@ struct SourceDetailView: View {
 
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var store = SourceStore.shared
+    @ObservedObject private var storeOutdated = StoreOutdatedCache.shared
 
     @State private var parsed: RepoParser.ParsedRepo?
     @State private var loading: Bool
@@ -234,6 +235,9 @@ struct SourceDetailView: View {
         .onChange(of: sort) { _, _ in visibleGroupCount = 6; recompute(debounce: false) }
         .onChange(of: category) { _, _ in visibleGroupCount = 6; recompute(debounce: false) }
         .onChange(of: parsed?.apps.count) { _, _ in recompute(debounce: false) }
+        .onChange(of: visibleGroupCount) { _, _ in storeOutdated.refresh(groups: visibleGroups) }
+        .onChange(of: groups.count) { _, _ in storeOutdated.refresh(groups: visibleGroups) }
+        .onAppear { storeOutdated.refresh(groups: visibleGroups) }
         .sheet(item: $openNewsItem) { n in newsDetail(n) }
         .sheet(item: $openGroup) { g in
             RepoAppDetailSheet(source: current, group: g)
@@ -344,10 +348,21 @@ struct SourceDetailView: View {
                             .frame(width: 320, height: 96)
                             .background(accent.opacity(0.10))
                             .overlay(alignment: .topTrailing) {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(accent)
-                                    .padding(10)
+                                if storeOutdated.isOutdated(g.bundle) {
+                                    Text("STORE")
+                                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(Color.orange.opacity(0.92))
+                                        .foregroundStyle(.black)
+                                        .clipShape(Capsule())
+                                        .padding(8)
+                                } else {
+                                    Image(systemName: "star.fill")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(accent)
+                                        .padding(10)
+                                }
                             }
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -374,7 +389,17 @@ struct SourceDetailView: View {
             HStack(spacing: 6) {
                 SourceIcon(url: app.iconURL, side: 32, fallback: app.name, accent: accent)
                 Spacer(minLength: 2)
-                if app.isBetaBuild {
+                if storeOutdated.isOutdated(g.bundle) {
+                    Text("STORE")
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.22))
+                        .foregroundStyle(.orange)
+                        .clipShape(Capsule())
+                        .lineLimit(1)
+                        .fixedSize()
+                } else if app.isBetaBuild {
                     Text("BETA")
                         .font(.system(size: 9, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 5)
@@ -589,7 +614,16 @@ struct SourceDetailView: View {
                             .font(.system(size: 19, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        if app.isBetaBuild {
+                        if let storeVer = storeOutdated.storeVersionLabel(for: g.bundle) {
+                            Text("Store \(storeVer)")
+                                .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                                .kerning(0.5)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Color.orange.opacity(0.22))
+                                .foregroundStyle(.orange)
+                                .clipShape(Capsule())
+                        } else if app.isBetaBuild {
                             Text("BETA")
                                 .font(.system(size: 10, weight: .heavy, design: .monospaced))
                                 .kerning(0.5)
