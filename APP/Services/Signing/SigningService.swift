@@ -808,6 +808,14 @@ enum SigningEngine {
         // Passing `!task.removeProvision` keeps installable IPAs when the UI
         // toggle is off (default). Do not "simplify" this away.
         let unEmbedsProfile = !task.removeProvision
+        // Capture zsign/uN stdout so the terminal shows SignFolder / realloc lines
+        // like AirShare (Can't Find CodeSignature Segment → Success / realloc).
+        let capture = SigningConsoleCapture { line in
+            let cleaned = SigningConsoleCapture.stripANSI(line)
+            guard !cleaned.isEmpty else { return }
+            onUpdate(SigningUpdate(progress: nil, text: cleaned, level: .detail))
+        }
+        capture.start()
         DispatchQueue.global(qos: .userInitiated).async {
             let ok = uN.sign(
                 appPath: appPath,
@@ -834,6 +842,7 @@ enum SigningEngine {
             semaphore.signal()
         }
         semaphore.wait()
+        capture.stop()
         try cancelFlag.throwIfCancelled()
         if let error = box.get() {
             throw SigningEngineError.signFailed(error.localizedDescription)
@@ -870,6 +879,68 @@ enum SigningEngine {
         formatter.countStyle = .file
         formatter.allowedUnits = [.useMB, .useGB]
         return formatter.string(fromByteCount: value)
+    }
+}
+
+/// AirShare-style stdout capture for uN/zsign `ZLog` lines during SignFolder.
+nonisolated final class SigningConsoleCapture: @unchecked Sendable {
+    private let onLine: @Sendable (String) -> Void
+    private let pipe = Pipe()
+    private var savedOut: Int32 = -1
+    private var savedErr: Int32 = -1
+    private var buffer = Data()
+    private let lock = NSLock()
+
+    init(_ onLine: @escaping @Sendable (String) -> Void) { self.onLine = onLine }
+
+    func start() {
+        savedOut = dup(fileno(stdout))
+        savedErr = dup(fileno(stderr))
+        setvbuf(stdout, nil, _IONBF, 0)
+        dup2(pipe.fileHandleForWriting.fileDescriptor, fileno(stdout))
+        dup2(pipe.fileHandleForWriting.fileDescriptor, fileno(stderr))
+
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let self else { return }
+            self.lock.lock(); self.buffer.append(data); self.drain(); self.lock.unlock()
+        }
+    }
+
+    func stop() {
+        fflush(stdout); fflush(stderr)
+        if savedOut >= 0 { dup2(savedOut, fileno(stdout)); close(savedOut); savedOut = -1 }
+        if savedErr >= 0 { dup2(savedErr, fileno(stderr)); close(savedErr); savedErr = -1 }
+        pipe.fileHandleForReading.readabilityHandler = nil
+        lock.lock()
+        if !buffer.isEmpty {
+            emit(String(decoding: buffer, as: UTF8.self))
+            buffer.removeAll()
+        }
+        lock.unlock()
+    }
+
+    private func drain() {
+        while let nl = buffer.firstIndex(of: 0x0A) {
+            let line = buffer.subdata(in: buffer.startIndex..<nl)
+            buffer.removeSubrange(buffer.startIndex...nl)
+            emit(String(decoding: line, as: UTF8.self))
+        }
+    }
+
+    private func emit(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .newlines)
+        guard !trimmed.isEmpty else { return }
+        onLine(trimmed)
+    }
+
+    static func stripANSI(_ text: String) -> String {
+        // ZLog wraps Warn/Success with ESC[…m color codes.
+        text.replacingOccurrences(
+            of: "\u{001B}\\[[0-9;]*m",
+            with: "",
+            options: .regularExpression
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

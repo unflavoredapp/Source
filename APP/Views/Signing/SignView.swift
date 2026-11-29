@@ -1127,7 +1127,11 @@ struct SignView: SwiftUI.View {
     }
 
     private var targetSigningCredentials: [SigningTargetCredentials] {
-        guard let mainProfile = profile else { return [] }
+        // AirShare signs the whole .app in one SignFolder pass. Only build
+        // per-extension credentials when the user opts into independent profiles;
+        // otherwise every appex was being signed separately + skipped on the
+        // final pass, which breaks installd seals and looks nothing like AirShare.
+        guard useTargetProfiles, let mainProfile = profile else { return [] }
         let removedPaths = Set(targetsToRemove.map(\.bundlePath))
         var credentials: [SigningTargetCredentials] = []
         for target in targets {
