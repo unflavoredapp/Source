@@ -659,7 +659,7 @@
 "sign_remove_provision" = "Remove embedded profile";
 "sign_remove_provision_hint" = "Leave off unless the app does not need a provisioning profile.";
 "sign_remove_provision_warning" = "The embedded profile will be removed; installing may fail.";
-"sign_start" = "Start Signing";
+"sign_start" = "Sign IPA";
 "sign_running" = "Signing...";
 "sign_hint_select_all" = "Select a certificate, a profile and an IPA first.";
 "sign_hint_password_missing" = "The certificate password is unavailable. Import the .p12 again.";

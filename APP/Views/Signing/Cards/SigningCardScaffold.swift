@@ -1,11 +1,26 @@
 import SwiftUI
 
+/// Uppercase AirShare section label (`SIGNING METHOD`, `BUILD OPTIONS`, …).
+struct AirShareSectionLabel: SwiftUI.View {
+    let title: String
+
+    var body: some SwiftUI.View {
+        Text(title)
+            .font(.system(size: 10, weight: .bold))
+            .kerning(2)
+            .foregroundStyle(.white.opacity(0.72))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct SigningSectionCard<Content: SwiftUI.View>: SwiftUI.View {
     let title: String
     let icon: String
     var count: Int?
     let accent: Color
     var action: (() -> Void)?
+    /// When true, use AirShare uppercase kerning label without card chrome border.
+    var airShare: Bool = false
     @SwiftUI.ViewBuilder var content: () -> Content
 
     init(
@@ -14,6 +29,7 @@ struct SigningSectionCard<Content: SwiftUI.View>: SwiftUI.View {
         count: Int? = nil,
         accent: Color,
         action: (() -> Void)? = nil,
+        airShare: Bool = false,
         @SwiftUI.ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
@@ -21,56 +37,79 @@ struct SigningSectionCard<Content: SwiftUI.View>: SwiftUI.View {
         self.count = count
         self.accent = accent
         self.action = action
+        self.airShare = airShare
         self.content = content
     }
 
     var body: some SwiftUI.View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Text(title)
-                    .font(.system(size: 10.5, weight: .bold))
-                    .tracking(0.55)
-                    .textCase(.uppercase)
-                    .foregroundStyle(.secondary)
-                if let count, count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
-                }
-                Spacer()
-                if let action {
-                    Button(action: action) {
-                        Image(systemName: "plus")
+        if airShare {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    AirShareSectionLabel(title: title)
+                    if let count, count > 0 {
+                        Text("\(count)")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(accent)
-                            .frame(width: 24, height: 24)
-                            .background(Circle().fill(accent.opacity(0.10)))
+                            .foregroundStyle(.white.opacity(0.45))
                     }
-                    .buttonStyle(.plain)
+                    if let action {
+                        Button(action: action) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                content()
             }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .tracking(0.55)
+                        .textCase(.uppercase)
+                        .foregroundStyle(.secondary)
+                    if let count, count > 0 {
+                        Text("\(count)")
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    }
+                    Spacer()
+                    if let action {
+                        Button(action: action) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(accent)
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(accent.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
 
-            Rectangle()
-                .fill(Color.primary.opacity(0.06))
-                .frame(height: 0.5)
+                Rectangle()
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(height: 0.5)
 
-            content()
+                content()
+            }
+            .padding(13)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(.secondarySystemGroupedBackground))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+            )
         }
-        .padding(13)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-        )
     }
 }
 

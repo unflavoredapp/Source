@@ -76,6 +76,9 @@ struct SignView: SwiftUI.View {
     @State private var isInstalling = false
     @State private var installPhase: SigningInstallPhase = .idle
     @State private var tasks = TaskBag()
+    @State private var ipaIconPNG: Data?
+    @State private var customIconPNG: Data?
+    @State private var showIconPicker = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -285,33 +288,17 @@ struct SignView: SwiftUI.View {
         certificate != nil && profile != nil && selectedIPA != nil && certificatePassword != nil && !hasBlockingIssues && !session.isRunning
     }
 
-    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar && !presentedAsSheet }
+    private var effectiveIconPNG: Data? { customIconPNG ?? ipaIconPNG }
 
     var body: some SwiftUI.View {
         ZStack {
             FlatChrome.canvas.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                if presentedAsSheet {
-                    sheetChromeBar
-                } else if floatingTop {
-                    ChromeTopBar(
-                        title: "tab_signed".localized,
-                        leadingSystemImage: "signature"
-                    ) {
-                        Color.clear.frame(width: 28, height: 28)
-                    }
-                    .environmentObject(themeManager)
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
-                }
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16.5) {
+                    identityCardView
 
-                ScrollView {
-                    VStack(spacing: 14) {
-                        if !presentedAsSheet {
-                            heroCard
-                        }
-                        identityCardView
+                    if selectedIPA == nil {
                         SigningIPACard(
                             selectedIPA: selectedIPA,
                             isLoading: isLoadingIPA,
@@ -319,63 +306,72 @@ struct SignView: SwiftUI.View {
                             colorScheme: colorScheme,
                             onPick: { showIPAPicker = true },
                             onImportFiles: { showIPAImporter = true },
-                            onClear: {
-                                selectedIPA = nil
-                                bundleID = ""
-                                extensionChoices = [:]
-                                displayName = ""
-                                version = ""
-                            }
+                            onClear: { clearSelectedIPA() }
                         )
-                        if selectedIPA != nil {
-                            ipaPreflightCard
-                        }
-                        if selectedIPA != nil, profile != nil {
+                    } else {
+                        SigningAppMetaCard(
+                            displayName: $displayName,
+                            bundleID: $bundleID,
+                            version: $version,
+                            iconPNG: effectiveIconPNG,
+                            accent: accent,
+                            onReplaceIcon: { showIconPicker = true },
+                            onClearIcon: { customIconPNG = nil },
+                            hasCustomIcon: customIconPNG != nil
+                        )
+
+                        if profile != nil {
                             provisioningAuditCard
                         }
-                        optionsCardView
-                        extensionCardView
-                        if !canSign && !session.isRunning {
-                            signingPreflight
-                        }
-                        signActionView
+                    }
 
-                        if session.isActive {
-                            SigningConsoleView(
-                                session: session,
-                                certificateName: certificate?.commonName ?? "—",
-                                profileName: profile?.displayName ?? "—",
-                                onCancel: { session.cancel() },
-                                onShare: { shareOutput() },
-                                onInstall: { installOutput() }
-                            )
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
-                        }
+                    optionsCardView
+                    extensionCardView
 
-                        if session.outcome == .completed, let output = session.outputURL {
-                            SigningResultCard(
-                                output: output,
-                                onShare: { shareOutput() },
-                                onInstall: { installOutput() }
-                            )
-                        }
+                    if !canSign && !session.isRunning && selectedIPA != nil {
+                        signingPreflight
+                    }
 
-                        if installPhase != .idle {
-                            SigningInstallCard(phase: installPhase, accent: accent)
-                        }
+                    if session.isActive {
+                        SigningConsoleView(
+                            session: session,
+                            certificateName: certificate?.commonName ?? "—",
+                            profileName: profile?.displayName ?? "—",
+                            onCancel: { session.cancel() },
+                            onShare: { shareOutput() },
+                            onInstall: { installOutput() }
+                        )
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
+                    }
 
+                    if session.outcome == .completed, let output = session.outputURL {
+                        SigningResultCard(
+                            output: output,
+                            onShare: { shareOutput() },
+                            onInstall: { installOutput() }
+                        )
+                    }
+
+                    if installPhase != .idle {
+                        SigningInstallCard(phase: installPhase, accent: accent)
+                    }
+
+                    if !presentedAsSheet {
                         historyCardView
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, presentedAsSheet ? 28 : (tabBarStyleManager.currentStyle == .floatingCard ? 110 : 28))
+
+                    Spacer(minLength: 15)
                 }
+                .padding(12)
+                .padding(.bottom, presentedAsSheet ? 8 : (tabBarStyleManager.currentStyle == .floatingCard ? 110 : 28))
             }
+            .safeAreaInset(edge: .top, spacing: 0) { airShareTitleBar }
+            .safeAreaInset(edge: .bottom, spacing: 0) { signActionView }
         }
-        .navigationTitle((floatingTop || presentedAsSheet) ? "" : "tab_signed".localized)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar((floatingTop || presentedAsSheet) ? .hidden : .automatic, for: .navigationBar)
-        .toolbarBackground((floatingTop || presentedAsSheet) ? .hidden : .visible, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .sheet(isPresented: $showCertificateImporter) {
             DocumentPicker(types: [.item], allowsMultipleSelection: true) { urls in
                 showCertificateImporter = false
@@ -435,6 +431,18 @@ struct SignView: SwiftUI.View {
                 }
             )
             .environmentObject(themeManager)
+        }
+        .sheet(isPresented: $showIconPicker) {
+            DocumentPicker(types: [.image, .png, .jpeg]) { urls in
+                showIconPicker = false
+                if let url = urls.first {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    if let data = try? Data(contentsOf: url), UIImage(data: data) != nil {
+                        customIconPNG = data
+                    }
+                }
+            }
         }
         .sheet(item: $shareFile) { file in
             ActivityView(items: [file.url])
@@ -1350,6 +1358,16 @@ struct SignView: SwiftUI.View {
         )
     }
 
+    private func clearSelectedIPA() {
+        selectedIPA = nil
+        bundleID = ""
+        extensionChoices = [:]
+        displayName = ""
+        version = ""
+        ipaIconPNG = nil
+        customIconPNG = nil
+    }
+
     private var historyCardView: some SwiftUI.View {
         SigningHistoryCard(
             records: historyStore.records,
@@ -1380,9 +1398,6 @@ struct SignView: SwiftUI.View {
 
     private var optionsCardView: some SwiftUI.View {
         SigningOptionsCard(
-            bundleID: $bundleID,
-            displayName: $displayName,
-            version: $version,
             removeProvision: $removeProvision,
             removeWatchApp: $removeWatchApp,
             removeUncoveredExtensions: $removeUncoveredExtensions,
@@ -1406,7 +1421,6 @@ struct SignView: SwiftUI.View {
             accent: accent,
             colorScheme: colorScheme,
             effectiveExtensionID: { effectiveExtensionID(for: $0) },
-            onFillCertificateID: { fillCertificateIDFromProfile() },
             onShowExtensionCredentials: { showExtensionCredentials = true },
             onShowDeviceSheet: { showDeviceSheet = true },
             onShowEntitlements: { showEntitlements = true }
@@ -1422,10 +1436,11 @@ struct SignView: SwiftUI.View {
                     .foregroundStyle(.orange)
                 Text("sign_preflight_title".localized)
                     .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
                 Spacer()
                 Text("\(preflightOKCount)/5")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.45))
             }
 
             preflightRow(ok: certificate != nil, text: "sign_preflight_cert".localized)
@@ -1836,6 +1851,8 @@ struct SignView: SwiftUI.View {
                 await MainActor.run {
                     selectedIPA = info
                     bundleID = info.bundleIdentifier
+                    ipaIconPNG = info.iconPNG
+                    customIconPNG = nil
                     if pendingRefreshRecord == nil {
                         autoSelectProfileForCurrentIPA()
                     }
@@ -1972,36 +1989,94 @@ struct SignView: SwiftUI.View {
         showCertificateSheet = true
     }
 
-    private var sheetChromeBar: some SwiftUI.View {
-        HStack(spacing: 12) {
-            Button {
-                onSheetDismiss?()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.12), in: Circle())
+    /// AirShare `titleBar`: grab handle (sheet) or circular chrome, then app icon + name + bundle.
+    private var airShareTitleBar: some SwiftUI.View {
+        VStack(spacing: 6) {
+            if presentedAsSheet {
+                Capsule()
+                    .fill(Color.white.opacity(0.35))
+                    .frame(width: 40, height: 5)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onSheetDismiss?() }
+                    .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height > 50 { onSheetDismiss?() } })
             }
-            .buttonStyle(.plain)
+
+            HStack(spacing: 10) {
+                if presentedAsSheet {
+                    Button { onSheetDismiss?() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .frame(width: 32, height: 32)
+                            .background(Color.white.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("close".localized)
+                } else {
+                    Image(systemName: "signature")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
 
-            Spacer(minLength: 0)
+                titleIconThumb(effectiveIconPNG, side: 30)
 
-            Text("Sign IPA")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(selectedIPA.map { displayName.isEmpty ? $0.displayName : displayName } ?? "tab_signed".localized)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(selectedIPA.map { bundleID.isEmpty ? $0.bundleIdentifier : bundleID } ?? "Sign IPA")
+                        .font(.system(size: 12))
+                        .foregroundStyle(accent)
+                        .lineLimit(1)
+                }
 
-            Spacer(minLength: 0)
+                Spacer(minLength: 0)
 
-            Image(systemName: "signature")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(accent)
-                .frame(width: 34, height: 34)
+                if selectedIPA == nil {
+                    Button { showIPAPicker = true } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(accent)
+                            .frame(width: 32, height: 32)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button { clearSelectedIPA() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .frame(width: 32, height: 32)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("sign_clear".localized)
+                }
+            }
+            .padding(.bottom, presentedAsSheet ? 8 : 10)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .floatingGlassBar(edge: .top, cornerRadius: 26)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity)
+        .background(Color.black)
+    }
+
+    private func titleIconThumb(_ data: Data?, side: CGFloat) -> some SwiftUI.View {
+        Group {
+            if let data, let img = UIImage(data: data) {
+                Image(uiImage: img).resizable().scaledToFill()
+            } else {
+                RoundedRectangle(cornerRadius: side * 0.22)
+                    .fill(accent.opacity(0.15))
+                    .overlay(Image(systemName: "app.fill").foregroundStyle(accent))
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: side * 0.22, style: .continuous))
     }
 
     private func consumeSigningHandoff() {

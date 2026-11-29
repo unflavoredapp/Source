@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// AirShare `dylibInjection` block.
 struct SigningExtensionCard: SwiftUI.View {
     let injections: [SigningInjection]
     let accent: Color
@@ -10,28 +11,35 @@ struct SigningExtensionCard: SwiftUI.View {
     let onToggleWeak: (UUID, Bool) -> Void
 
     var body: some SwiftUI.View {
-        SigningSectionCard(
-            title: "sign_injection_section".localized,
-            icon: "puzzlepiece.extension.fill",
-            count: injections.count,
-            accent: accent,
-            action: onAdd
-        ) {
-            if injections.isEmpty {
-                SigningEmptyRow(
-                    icon: "puzzlepiece.extension",
-                    title: "sign_injection_empty".localized,
-                    hint: "sign_injection_empty_hint".localized,
-                    actionTitle: "sign_injection_add".localized,
-                    accent: accent,
-                    colorScheme: colorScheme,
-                    action: onAdd
-                )
-            } else {
-                VStack(spacing: 7) {
-                    ForEach(injections) { injection in
-                        row(for: injection)
+        VStack(alignment: .leading, spacing: 6) {
+            AirShareSectionLabel(title: "DYLIB INJECTION")
+            VStack(alignment: .leading, spacing: 10.5) {
+                ForEach(injections) { injection in
+                    row(for: injection)
+                }
+
+                Button(action: onAdd) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 19.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.35))
+                        Text("Add library (.dylib, .framework)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("Includes GitHub Actions-built dylibs")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white.opacity(0.45))
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 19.5)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [6]))
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if !injections.isEmpty {
                     HStack(spacing: 5) {
                         Image(systemName: "info.circle")
                             .font(.system(size: 8))
@@ -40,30 +48,32 @@ struct SigningExtensionCard: SwiftUI.View {
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 1)
+                    .foregroundStyle(.white.opacity(0.45))
                 }
             }
+            .padding(12)
+            .background(Color(white: 0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 13.5))
         }
     }
 
     private func row(for injection: SigningInjection) -> some SwiftUI.View {
         HStack(spacing: 9) {
-            Image(systemName: injection.isFramework ? "shippingbox.fill" : "link")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(accent)
-                .frame(width: 30, height: 30)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(accent.opacity(0.10))
-                )
+            Button {
+                onRemove(injection.id)
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .font(.system(size: 19.5))
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     Text(injection.name)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
-                        .truncationMode(.middle)
                     if injection.name == "InAppPurchase.dylib" {
                         Text("sign_injection_builtin".localized)
                             .font(.system(size: 6.5, weight: .bold))
@@ -73,63 +83,35 @@ struct SigningExtensionCard: SwiftUI.View {
                             .background(Capsule().fill(Color.cyan.opacity(0.12)))
                     }
                 }
-                HStack(spacing: 5) {
-                    Text(injection.isFramework ? "sign_injection_framework_type".localized : "sign_injection_dylib_type".localized)
-                        .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Button {
-                        onEditTargets(injection)
-                    } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: "scope")
-                                .font(.system(size: 7, weight: .bold))
-                            Text(targetSummary(injection))
-                                .font(.system(size: 8, weight: .semibold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 6, weight: .bold))
-                        }
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(accent.opacity(0.10)))
+                Button {
+                    onEditTargets(injection)
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 7, weight: .bold))
+                        Text(targetSummary(injection))
+                            .font(.system(size: 8, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 6, weight: .bold))
                     }
-                    .buttonStyle(.plain)
+                    .foregroundStyle(accent)
                 }
+                .buttonStyle(.plain)
             }
 
             Spacer(minLength: 4)
 
-            VStack(spacing: 1) {
-                Toggle("", isOn: Binding(
-                    get: { injection.weak },
-                    set: { onToggleWeak(injection.id, $0) }
-                ))
-                .labelsHidden()
-                .scaleEffect(0.75)
-                .tint(accent)
-                Text("sign_injection_weak".localized)
-                    .font(.system(size: 7.5))
-                    .foregroundStyle(.secondary)
-            }
-
-            Button {
-                onRemove(injection.id)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.red.opacity(0.8))
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.red.opacity(0.08)))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("delete".localized)
+            Toggle("weak", isOn: Binding(
+                get: { injection.weak },
+                set: { onToggleWeak(injection.id, $0) }
+            ))
+            .labelsHidden()
+            .tint(accent)
         }
         .padding(9)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03))
-        )
+        .background(Color(white: 0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 
     private func targetSummary(_ injection: SigningInjection) -> String {
