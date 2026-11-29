@@ -330,6 +330,12 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		return true;
 	}
 
+	// Resolve entitlements for this node before signing any of its Mach-Os.
+	string strNodeBundleId = jvNode["bundle_id"].as_string();
+	if (!strNodeBundleId.empty()) {
+		ApplyEntitlementsForBundle(strNodeBundleId);
+	}
+
 	// Sign loose MachO files at this node (e.g. dylibs in Frameworks/ not in a sub-bundle)
 	if (jvNode.has("files")) {
 		for (size_t i = 0; i < jvNode["files"].size(); i++) {
@@ -457,11 +463,31 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		}
 	}
 
+	// Entitlements already applied for this node above (before loose files / children).
+	ApplyEntitlementsForBundle(strBundleId);
 	if (!macho.Sign(m_pSignAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
 		return false;
 	}
 
 	return true;
+}
+
+void ZBundle::ApplyEntitlementsForBundle(const string& strBundleId)
+{
+	if (NULL == m_pSignAsset || strBundleId.empty() || m_pSignAsset->m_strTeamId.empty()) {
+		return;
+	}
+	const string& src = m_strEntitleTemplate.empty() ? m_pSignAsset->m_strEntitleData : m_strEntitleTemplate;
+	if (src.empty()) {
+		return;
+	}
+	string resolved = src;
+	string strWildcardAppId = m_pSignAsset->m_strTeamId + ".*";
+	string strFullAppId = m_pSignAsset->m_strTeamId + "." + strBundleId;
+	ZUtil::StringReplace(resolved, strWildcardAppId, strFullAppId);
+	m_pSignAsset->m_strEntitleData = resolved;
+	ZLog::PrintV(">>> Entitlements: Resolved wildcards (%s → %s)\n",
+		strWildcardAppId.c_str(), strFullAppId.c_str());
 }
 
 bool ZBundle::ModifyPluginsBundleId(const string& strOldBundleId, const string& strNewBundleId)
@@ -628,31 +654,11 @@ bool ZBundle::SignFolder(UNAsset* pSignAsset,
 		}
 	}
 
-	// Fix #7: Resolve wildcard entitlements against the actual bundle ID.
-	// Provisioning profiles with wildcard app IDs (e.g. "MRRLG86H7W.*") embed
-	// the wildcard into entitlements. iOS/amfid requires the code signature to
-	// contain the RESOLVED value (e.g. "MRRLG86H7W.com.kdt.livecontainer"),
-	// not the wildcard. Signing with unresolved wildcards causes integrity
-	// validation failure on device launch (SIGKILL from amfid).
-	if (!pSignAsset->m_strEntitleData.empty()) {
-		// Read the actual bundle ID from Info.plist (may have been modified above)
-		jvalue jvInfoPlist;
-		jvInfoPlist.read_plist_from_file("%s/Info.plist", m_strAppFolder.c_str());
-		string strActualBundleId = jvInfoPlist["CFBundleIdentifier"];
-
-		if (!strActualBundleId.empty() && !pSignAsset->m_strTeamId.empty()) {
-			string strFullAppId = pSignAsset->m_strTeamId + "." + strActualBundleId;
-			string strWildcardAppId = pSignAsset->m_strTeamId + ".*";
-
-			// Replace wildcard application-identifier with resolved value
-			ZUtil::StringReplace(pSignAsset->m_strEntitleData, strWildcardAppId, strFullAppId);
-
-			// Also resolve wildcard in keychain-access-groups and ubiquity identifiers
-			// These follow the same TeamID.* → TeamID.bundleid pattern
-			ZLog::PrintV(">>> Entitlements: Resolved wildcards (%s → %s)\n",
-				strWildcardAppId.c_str(), strFullAppId.c_str());
-		}
-	}
+	// Keep the pre-resolve entitlements template so each nested .appex / .app
+	// can resolve TeamID.* against ITS OWN bundle id (Fix #7 / #13). Mutating
+	// once for the main app caused plugins to ship the host application-identifier
+	// and fail installd / amfid integrity checks.
+	m_strEntitleTemplate = pSignAsset->m_strEntitleData;
 
 	if (!arrInjectDylibs.empty()) {
 		m_bForceSign = true;
