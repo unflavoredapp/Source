@@ -132,6 +132,8 @@ struct SigningIPTask: Sendable {
     let targetCredentials: [SigningTargetCredentials]
     let outputDirectory: URL
     var airShare: SigningAirShareOptions = SigningAirShareOptions()
+    var binaryPatches: [BinaryPatch] = []
+    var injectDataBlob: Data? = nil
 }
 
 enum SigningEngineError: LocalizedError {
@@ -260,6 +262,10 @@ enum SigningEngine {
 
         applyAirShareMutations(task.airShare, to: appURL, onUpdate: onUpdate)
 
+        if !task.binaryPatches.isEmpty || task.injectDataBlob != nil {
+            try applyDeveloperMutations(task, to: appURL, onUpdate: onUpdate)
+        }
+
         let targetCredentials = Self.normalizedTargetCredentials(task.targetCredentials)
         if !task.removeProvision {
             embedNestedProvisioningProfiles(in: appURL, credentials: targetCredentials, task: task, onUpdate: onUpdate)
@@ -383,6 +389,44 @@ enum SigningEngine {
         if options.disableAppGroups { plist.removeValue(forKey: "com.apple.security.application-groups") }
         if options.disableSiri { plist.removeValue(forKey: "com.apple.developer.siri") }
         return (try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)) ?? data
+    }
+
+    private static func applyDeveloperMutations(
+        _ task: SigningIPTask,
+        to appURL: URL,
+        onUpdate: @escaping @Sendable (SigningUpdate) -> Void
+    ) throws {
+        let fm = FileManager.default
+        let infoURL = appURL.appendingPathComponent("Info.plist")
+        guard let infoData = try? Data(contentsOf: infoURL),
+              let info = try? PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any],
+              let executable = info["CFBundleExecutable"] as? String,
+              !executable.isEmpty else {
+            throw SigningEngineError.signFailed("CFBundleExecutable missing for developer mutations")
+        }
+        let binURL = appURL.appendingPathComponent(executable)
+        if !task.binaryPatches.isEmpty, fm.fileExists(atPath: binURL.path) {
+            let applied = LocalBinaryScanner.applyPatches(task.binaryPatches, toBinaryAt: binURL.path)
+            onUpdate(SigningUpdate(
+                progress: 0.337,
+                text: "binary patches  \(applied)/\(task.binaryPatches.count)",
+                level: .success
+            ))
+        }
+        if let blob = task.injectDataBlob {
+            let dat = appURL.appendingPathComponent("mcrypted.dat")
+            try? blob.write(to: dat, options: .atomic)
+            onUpdate(SigningUpdate(
+                progress: 0.338,
+                text: "inject data  \(blob.count) bytes → mcrypted.dat",
+                level: .success
+            ))
+            if fm.fileExists(atPath: binURL.path), let handle = try? FileHandle(forWritingTo: binURL) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: blob)
+                try? handle.close()
+            }
+        }
     }
 
     private static func applyAirShareMutations(
