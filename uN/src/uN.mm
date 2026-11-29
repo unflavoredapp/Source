@@ -227,7 +227,8 @@ int un_sign(
 		return -1;
 	}
 
-	bool bEnableCache = true;
+	// Match AirShare/TrustCore: never write .un_cache under process CWD on iOS.
+	bool bEnableCache = false;
 	string strFolder = strPath;
 
 	atimer.Reset();

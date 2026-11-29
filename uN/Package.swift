@@ -32,12 +32,6 @@ let package = Package(
 				.product(name: "OpenSSL", package: "OpenSSL")
 			],
 			path: "src",
-			exclude: [
-				"uN_cli.cpp",
-				"uN_ext_cli.cpp",
-				"choma",
-				"trollsign_lib.h"
-			],
 			sources: [
 				"archo.cpp",
 				"bundle.cpp",
