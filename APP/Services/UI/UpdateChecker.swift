@@ -39,31 +39,83 @@ struct AppRelease: Decodable, Identifiable, Sendable {
     }
 }
 
+/// Latest app update published on unlicense.cc (`GET /updates`).
+struct UpdateManifest: Equatable, Sendable {
+    var version: String
+    var build: String?
+    var name: String
+    var bundleID: String
+    var iconURL: URL?
+    var changelog: String?
+    var ipaURL: URL?
+    var size: Int64
+    var pageURL: URL
+
+    var hasIPA: Bool { ipaURL != nil }
+}
+
 /// Lightweight feed published at https://unlicense.cc/updates (JSON).
 private struct UnlicenseUpdateFeed: Decodable {
     let version: String
+    let build: String?
     let url: URL?
     let html_url: URL?
     let notes: String?
     let body: String?
+    let changelog: String?
     let ipa: URL?
     let name: String?
+    let bundle_id: String?
+    let bundleId: String?
+    let icon: URL?
+    let icon_url: URL?
+    let size: Int64?
 
     var pageURL: URL {
         html_url ?? url ?? URL(string: "https://unlicense.cc/updates")!
+    }
+
+    var resolvedBundleID: String {
+        bundle_id ?? bundleId ?? Bundle.main.bundleIdentifier ?? "cc.unlicense.app"
+    }
+
+    var resolvedIcon: URL? { icon ?? icon_url }
+
+    var resolvedChangelog: String? {
+        let text = (changelog ?? notes ?? body)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text?.isEmpty == false) ? text : nil
+    }
+
+    var asManifest: UpdateManifest {
+        let tag = version.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+        return UpdateManifest(
+            version: tag,
+            build: build,
+            name: name ?? "UNlicense",
+            bundleID: resolvedBundleID,
+            iconURL: resolvedIcon,
+            changelog: resolvedChangelog,
+            ipaURL: ipa,
+            size: size ?? 0,
+            pageURL: pageURL
+        )
     }
 
     var asRelease: AppRelease {
         let tag = version.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
         var assets: [AppReleaseAsset] = []
         if let ipa {
-            assets.append(AppReleaseAsset(name: ipa.lastPathComponent, size: 0, browserDownloadURL: ipa))
+            assets.append(AppReleaseAsset(
+                name: ipa.lastPathComponent,
+                size: size ?? 0,
+                browserDownloadURL: ipa
+            ))
         }
         return AppRelease(
             id: tag.hashValue,
             tagName: tag,
             name: name ?? "UNlicense \(tag)",
-            body: notes ?? body,
+            body: resolvedChangelog,
             prerelease: false,
             draft: false,
             htmlURL: pageURL,
@@ -86,14 +138,23 @@ final class UpdateChecker: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var releases: [AppRelease] = []
+    @Published private(set) var manifest: UpdateManifest?
     @Published private(set) var lastCheckedAt: Date?
 
-    /// Primary update feed (JSON preferred). Opens in browser as fallback.
+    /// Primary update feed — unlicense.cc license API.
     private let updatesFeed = URL(string: "https://unlicense.cc/updates")!
     private let lastCheckKey = "APP.update.lastCheckAt"
 
     var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
+    var currentBuild: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+    }
+
+    var currentBundleID: String {
+        Bundle.main.bundleIdentifier ?? "cc.unlicense.app"
     }
 
     var latestRelease: AppRelease? {
@@ -119,13 +180,11 @@ final class UpdateChecker: ObservableObject {
         guard state != .checking else { return }
         state = .checking
 
-        // Always hit the unlicense.cc backend update API (not GitHub).
         var request = URLRequest(url: updatesFeed)
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        // Minted sideload fingerprint — lets unlicense.cc see install logs (no Apple ID).
         let unl = InstallFingerprintStore.shared.code
         request.setValue(unl, forHTTPHeaderField: "X-UnL-Code")
         request.setValue("UNlicense/\(currentVersion) (\(unl))", forHTTPHeaderField: "User-Agent")
@@ -141,14 +200,14 @@ final class UpdateChecker: ObservableObject {
                 return
             }
 
-            // Strip BOM / leading whitespace so static or proxied JSON always parses.
             let trimmed = Self.trimJSONPayload(data)
-            let visible = try decodeReleases(from: trimmed)
-            releases = visible
+            let decoded = try decodeFeed(from: trimmed)
+            releases = decoded.releases
+            manifest = decoded.manifest
             lastCheckedAt = Date()
             UserDefaults.standard.set(Date(), forKey: lastCheckKey)
 
-            guard let latest = visible.first else {
+            guard let latest = decoded.releases.first else {
                 state = .failed("no release found")
                 return
             }
@@ -184,22 +243,29 @@ final class UpdateChecker: ObservableObject {
     }
 
     func openReleasesPage() {
-        UIApplication.shared.open(updatesFeed)
+        if let page = manifest?.pageURL {
+            UIApplication.shared.open(page)
+        } else {
+            UIApplication.shared.open(updatesFeed)
+        }
     }
 
-    private func decodeReleases(from data: Data) throws -> [AppRelease] {
+    private struct DecodedFeed {
+        let releases: [AppRelease]
+        let manifest: UpdateManifest?
+    }
+
+    private func decodeFeed(from data: Data) throws -> DecodedFeed {
         let decoder = JSONDecoder()
-        // GitHub Releases array
-        if let list = try? decoder.decode([AppRelease].self, from: data) {
-            return list.filter { !$0.draft && !$0.prerelease }
-        }
-        // Single GitHub release object
-        if let one = try? decoder.decode(AppRelease.self, from: data), !one.draft {
-            return [one]
-        }
-        // unlicense.cc feed
         if let feed = try? decoder.decode(UnlicenseUpdateFeed.self, from: data) {
-            return [feed.asRelease]
+            return DecodedFeed(releases: [feed.asRelease], manifest: feed.asManifest)
+        }
+        if let list = try? decoder.decode([AppRelease].self, from: data) {
+            let visible = list.filter { !$0.draft && !$0.prerelease }
+            return DecodedFeed(releases: visible, manifest: nil)
+        }
+        if let one = try? decoder.decode(AppRelease.self, from: data), !one.draft {
+            return DecodedFeed(releases: [one], manifest: nil)
         }
         throw URLError(.cannotParseResponse)
     }
