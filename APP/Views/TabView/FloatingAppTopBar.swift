@@ -382,37 +382,8 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView,
     }
 }
 
-extension ChromeTopBar {
-    init(
-        title: String,
-        leadingSystemImage: String? = nil,
-        leadingAction: (() -> Void)? = nil,
-        centerCaption: String? = nil,
-        accountRowCaption: String? = nil,
-        showsAccountRow: Bool = false,
-        centersTitleInZStack: Bool = false,
-        @ViewBuilder trailing: @escaping () -> Trailing,
-        @ViewBuilder accountAccessory: @escaping () -> Account,
-        @ViewBuilder titleLeading: @escaping () -> TitleLeading,
-        @ViewBuilder underTitle: @escaping () -> UnderTitle,
-        @ViewBuilder leadingAccessory: @escaping () -> LeadingAccessory
-    ) {
-        self.title = title
-        self.leadingSystemImage = leadingSystemImage
-        self.leadingAction = leadingAction
-        self.centerCaption = centerCaption
-        self.accountRowCaption = accountRowCaption
-        self.showsAccountRow = showsAccountRow
-        self.centersTitleInZStack = centersTitleInZStack
-        self.trailing = trailing
-        self.accountAccessory = accountAccessory
-        self.titleLeading = titleLeading
-        self.underTitle = underTitle
-        self.leadingAccessory = leadingAccessory
-    }
-}
-
 extension ChromeTopBar where LeadingAccessory == EmptyView {
+    /// Convenience when callers omit `leadingAccessory` (memberwise still covers the full form).
     init(
         title: String,
         leadingSystemImage: String? = nil,
@@ -426,20 +397,18 @@ extension ChromeTopBar where LeadingAccessory == EmptyView {
         @ViewBuilder titleLeading: @escaping () -> TitleLeading,
         @ViewBuilder underTitle: @escaping () -> UnderTitle
     ) {
-        self.init(
-            title: title,
-            leadingSystemImage: leadingSystemImage,
-            leadingAction: leadingAction,
-            centerCaption: centerCaption,
-            accountRowCaption: accountRowCaption,
-            showsAccountRow: showsAccountRow,
-            centersTitleInZStack: centersTitleInZStack,
-            trailing: trailing,
-            accountAccessory: accountAccessory,
-            titleLeading: titleLeading,
-            underTitle: underTitle,
-            leadingAccessory: { EmptyView() }
-        )
+        self.title = title
+        self.leadingSystemImage = leadingSystemImage
+        self.leadingAction = leadingAction
+        self.centerCaption = centerCaption
+        self.accountRowCaption = accountRowCaption
+        self.showsAccountRow = showsAccountRow
+        self.centersTitleInZStack = centersTitleInZStack
+        self.trailing = trailing
+        self.accountAccessory = accountAccessory
+        self.titleLeading = titleLeading
+        self.underTitle = underTitle
+        self.leadingAccessory = { EmptyView() }
     }
 }
 
