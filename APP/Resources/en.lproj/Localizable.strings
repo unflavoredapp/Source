@@ -157,7 +157,10 @@
 "country" = "Country/Region";
 
 
-"search_placeholder" = "Search apps, games, developers.";
+"search_placeholder" = "Search the App Store or paste a link";
+"decrypt_store_title" = "Decrypt any App Store app";
+"decrypt_store_hint" = "Search above or paste an apps.apple.com link. The decrypted IPA lands in your Library, ready to sign.";
+"decrypt_ipa_inbox" = "Import IPA";
 "library_status_downloaded" = "Downloaded";
 "library_show_decrypt" = "Show Decrypt";
 "library_action_sign" = "Sign";
