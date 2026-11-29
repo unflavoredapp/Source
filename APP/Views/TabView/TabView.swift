@@ -57,12 +57,11 @@ enum TabEnum: String, CaseIterable, Hashable {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .decrypt:
-            NavigationStack {
-                DecryptView()
-                    .environmentObject(themeManager)
-                    .environmentObject(tabBarStyleManager)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // App Store search + history (IPA import lives behind the lock in SearchView).
+            SearchView()
+                .environmentObject(themeManager)
+                .environmentObject(tabBarStyleManager)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .sign:
             NavigationStack {
                 SignView()

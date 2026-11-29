@@ -247,6 +247,7 @@ struct SearchView: SwiftUI.View {
     @FocusState var searchKeyFocused
     @State var searchType = DeviceFamily.phone
     @EnvironmentObject var themeManager: ThemeManager
+    @EnvironmentObject var tabBarStyleManager: TabBarStyleManager
     @Environment(\.dismiss) private var dismiss
 
     private var searchBarBackgroundColor: Color {
@@ -261,6 +262,9 @@ struct SearchView: SwiftUI.View {
     @State private var showPurchasedSheet = false
     @State var showDirectSheet = false
     @State var directInput = ""
+    @State private var showAppearance = false
+    @State private var showUnLLog = false
+    @State private var showIPAInbox = false
 
     @State var isDownloading = false
 
@@ -290,31 +294,49 @@ struct SearchView: SwiftUI.View {
     @State private var purchaseAlertText: String = ""
     @State var isLoadingVersions = false
     @State var versionError: String?
-    /// App Store floating top bar: name centered; mag expands into search field.
+    /// Mag expands into App Store search field under the chrome bar.
     @State private var storeTopSearchExpanded = false
+
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
     var body: some SwiftUI.View {
         NavigationStack {
             ZStack {
                 FlatChrome.canvas.ignoresSafeArea()
+                LiquidGlassBackdrop()
+                    .environmentObject(themeManager)
+                    .ignoresSafeArea()
+                    .opacity(themeManager.liquidGlassEnabled ? 1 : 0)
+                    .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
-                    // App Store only — not used on DELvEK repo Browse.
-                    FloatingAppTopBar(
-                        title: "UNlicense",
-                        searchText: $searchKey,
-                        isSearchExpanded: $storeTopSearchExpanded,
-                        onSubmitSearch: {
-                            storeTopSearchExpanded = false
-                            Task { await performSearch() }
-                        }
-                    )
-                    .environmentObject(themeManager)
-                    .padding(.top, 4)
-                    .padding(.bottom, 8)
+                    if floatingTop {
+                        ChromeTopBar(
+                            title: "UNlicense",
+                            leadingSystemImage: "paintpalette.fill",
+                            leadingAction: { showAppearance = true },
+                            showsAccountRow: true,
+                            trailing: {
+                                searchChromeTrailing
+                            },
+                            accountAccessory: {
+                                SettingsAccountChip {
+                                    showUnLLog = true
+                                }
+                                .environmentObject(themeManager)
+                            }
+                        )
+                        .environmentObject(themeManager)
+                        .padding(.top, 4)
+                        .padding(.bottom, 8)
+                    }
 
-                    if !storeTopSearchExpanded {
-                        // Classic chips / filters stay under the floating bar when collapsed.
+                    if storeTopSearchExpanded {
+                        decryptSearchField
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    } else {
                         modernSearchBarFiltersOnly
                             .padding(.horizontal, 16)
                             .padding(.bottom, 4)
@@ -344,9 +366,9 @@ struct SearchView: SwiftUI.View {
                     }
                 }
             }
-            .navigationTitle("")
+            .navigationTitle(floatingTop ? "" : "UNlicense")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(showsDismissButton ? .visible : .hidden, for: .navigationBar)
+            .toolbar(floatingTop && !showsDismissButton ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 if showsDismissButton {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -354,11 +376,16 @@ struct SearchView: SwiftUI.View {
                             .font(.system(size: 16, weight: .semibold))
                     }
                 }
+                if !floatingTop {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        searchChromeTrailing
+                    }
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("BrowseOpenAppStoreSearch"))) { note in
                 if let term = note.userInfo?["term"] as? String, !term.isEmpty {
                     searchKey = term
-                    storeTopSearchExpanded = false
+                    storeTopSearchExpanded = true
                     Task { await performSearch() }
                 }
             }
@@ -397,6 +424,21 @@ struct SearchView: SwiftUI.View {
                     .environmentObject(appStore)
                     .environmentObject(themeManager)
             }
+            .fullScreenCover(isPresented: $showIPAInbox) {
+                NavigationStack {
+                    DecryptView(onDismiss: { showIPAInbox = false })
+                        .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
+                }
+            }
+            .navigationDestination(isPresented: $showAppearance) {
+                AppearanceView()
+                    .environmentObject(themeManager)
+            }
+            .navigationDestination(isPresented: $showUnLLog) {
+                InstallLogView()
+                    .environmentObject(themeManager)
+            }
         }
         .navigationViewStyle(.stack)
         .onAppear {
@@ -406,6 +448,7 @@ struct SearchView: SwiftUI.View {
             if let autoTerm = UserDefaults.standard.string(forKey: "autoSearch"), !autoTerm.isEmpty {
                 UserDefaults.standard.removeObject(forKey: "autoSearch")
                 searchKey = autoTerm
+                storeTopSearchExpanded = true
                 Task { await performSearch() }
             }
         }
@@ -423,7 +466,114 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    /// Filter chips only — the text field lives in the App Store floating top bar.
+    private var searchChromeTrailing: some SwiftUI.View {
+        HStack(spacing: 14) {
+            Button {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    storeTopSearchExpanded.toggle()
+                }
+                if storeTopSearchExpanded {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        searchKeyFocused = true
+                    }
+                } else {
+                    searchKeyFocused = false
+                }
+            } label: {
+                Image(systemName: storeTopSearchExpanded ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("tab_search".localized)
+
+            Button {
+                showIPAInbox = true
+            } label: {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("decrypt_ipa_inbox".localized)
+        }
+    }
+
+    private var decryptSearchField: some SwiftUI.View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            TextField("search_placeholder".localized, text: $searchKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($searchKeyFocused)
+                .foregroundStyle(.primary)
+                .submitLabel(.search)
+                .onSubmit {
+                    Task { await performSearch() }
+                }
+
+            if !searchKey.isEmpty {
+                Button {
+                    searchKey = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(FlatChrome.elevated)
+        )
+    }
+
+    private var decryptPromoCard: some SwiftUI.View {
+        Button {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                storeTopSearchExpanded = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                searchKeyFocused = true
+            }
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "lock.open.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+                    .frame(width: 36, height: 36)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("decrypt_store_title".localized)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                    Text("decrypt_store_hint".localized)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(FlatChrome.elevated)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Filter chips only — the text field expands from the chrome search button.
     var modernSearchBarFiltersOnly: some SwiftUI.View {
         HStack(spacing: 8) {
             Menu {
@@ -916,21 +1066,18 @@ struct SearchView: SwiftUI.View {
 
     var emptyStateView: some SwiftUI.View {
         VStack(spacing: 24) {
+            decryptPromoCard
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
 
             Image("AppLogo")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 120, height: 120)
                 .cornerRadius(24)
-            VStack(spacing: 8) {
-                Text("app_downgrade".localized)
-                    .font(.title)
-                    .foregroundColor(.primary)
-                    .font(.body)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(4)
-            }
+            Text("app_downgrade".localized)
+                .font(.title)
+                .foregroundColor(.primary)
 
             if !searchHistory.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -970,6 +1117,7 @@ struct SearchView: SwiftUI.View {
                             HStack(spacing: 6) {
                                 Button {
                                     searchKey = history
+                                    storeTopSearchExpanded = true
                                     Task { await performSearch() }
                                 } label: {
                                     HStack(spacing: 6) {

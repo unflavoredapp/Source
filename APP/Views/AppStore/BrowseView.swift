@@ -12,6 +12,8 @@ struct BrowseView: View {
     @State private var newURL = ""
     @State private var addError: String?
     @State private var path = NavigationPath()
+    @State private var showAppearance = false
+    @State private var showUnLLog = false
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
     private var accent: Color { themeManager.accentColor }
@@ -25,10 +27,19 @@ struct BrowseView: View {
                     if floatingTop && path.isEmpty {
                         ChromeTopBar(
                             title: "sources_title".localized,
-                            leadingSystemImage: "square.grid.3x3.fill"
-                        ) {
-                            browseTrailingActions(accented: true)
-                        }
+                            leadingSystemImage: "paintpalette.fill",
+                            leadingAction: { showAppearance = true },
+                            showsAccountRow: true,
+                            trailing: {
+                                browseTrailingActions(accented: true)
+                            },
+                            accountAccessory: {
+                                SettingsAccountChip {
+                                    showUnLLog = true
+                                }
+                                .environmentObject(themeManager)
+                            }
+                        )
                         .environmentObject(themeManager)
                         .padding(.top, 6)
                         .padding(.bottom, 8)
@@ -102,12 +113,29 @@ struct BrowseView: View {
             } message: {
                 Text(addError ?? "Paste a repo.json URL (AltStore, Feather, DELvEK formats).")
             }
+            .navigationDestination(isPresented: $showAppearance) {
+                AppearanceView()
+                    .environmentObject(themeManager)
+            }
+            .navigationDestination(isPresented: $showUnLLog) {
+                InstallLogView()
+                    .environmentObject(themeManager)
+            }
             .task { await store.prefetchSources() }
         }
     }
 
     private func browseTrailingActions(accented: Bool) -> some View {
         HStack(spacing: 14) {
+            Button {
+                TabRouter.shared.select(.decrypt)
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accented ? accent : .secondary)
+            }
+            .accessibilityLabel("tab_search".localized)
+
             Button(isEditing ? "done".localized : "edit".localized) {
                 withAnimation { isEditing.toggle() }
             }

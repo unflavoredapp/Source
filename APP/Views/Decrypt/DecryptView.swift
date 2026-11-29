@@ -2,6 +2,9 @@ import SwiftUI
 import UIKit
 
 struct DecryptView: SwiftUI.View {
+    /// When presented as a cover from Search, show a Done control in the chrome bar.
+    var onDismiss: (() -> Void)? = nil
+
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var tabBarStyleManager: TabBarStyleManager
     @StateObject private var store = DecryptInboxStore.shared
@@ -49,6 +52,12 @@ struct DecryptView: SwiftUI.View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(floatingTop ? themeManager.accentColor : .primary)
                 }
+            }
+
+            if let onDismiss {
+                Button("done".localized, action: onDismiss)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(floatingTop ? themeManager.accentColor : .primary)
             }
         }
     }
