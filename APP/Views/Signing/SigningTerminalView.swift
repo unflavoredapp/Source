@@ -343,7 +343,11 @@ nonisolated enum SigningAgentStepParser {
         }
 
         for line in lines {
-            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            var text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // zsign/uN ZLog prefixes lines with ">>> ".
+            if text.hasPrefix(">>> ") {
+                text = String(text.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+            }
             guard !text.isEmpty else { continue }
             let time = line.time
             let low = text.lowercased()
@@ -377,7 +381,16 @@ nonisolated enum SigningAgentStepParser {
                 )
                 continue
             }
-            if low.hasPrefix("sign ") || low.hasPrefix("signfile:") || low.hasPrefix("signfolder:") || low.hasPrefix("target sign") {
+            // AirShare/zsign SignFolder lines + realloc ("Can't Find CodeSignature Segment!" / "Success!").
+            if low.hasPrefix("sign ")
+                || low.hasPrefix("signfile:")
+                || low.hasPrefix("signfolder:")
+                || low.hasPrefix("target sign")
+                || low.contains("can't find codesignature")
+                || low.hasPrefix("realloc codesignature")
+                || low == "success!"
+                || low.hasPrefix("plugins/")
+                || low.hasPrefix("frameworks/") {
                 if out.last?.title == "Sign app bundle" {
                     attach(text, raw: text)
                 } else {
