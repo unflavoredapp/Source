@@ -32,7 +32,8 @@ enum IPAInjectionExtractor {
         "cydia",
     ]
 
-    /// Normalized injectable basenames present in an IPA (Frameworks + app-root dylibs).
+    /// Injectable identity keys present in an IPA (`foo.dylib` / `bar.framework`).
+    /// Keeps the extension so a Store `.framework` does not hide a repo `.dylib`.
     static func injectableNames(in ipaURL: URL) throws -> Set<String> {
         let data = try Data(contentsOf: ipaURL, options: [.mappedIfSafe])
         guard let eocd = FastZipArchive.findEndOfCentralDirectory(in: data),
@@ -40,28 +41,13 @@ enum IPAInjectionExtractor {
             throw ExtractError.unreadable
         }
         guard let appPrefix = appPrefix(in: entries) else { return [] }
-        let frameworksPrefix = appPrefix + "Frameworks/"
         var names = Set<String>()
-
         for entry in entries {
-            let path = entry.filename
-            guard path.hasPrefix(appPrefix), !path.hasSuffix("/") else { continue }
-
-            if path.hasPrefix(frameworksPrefix) {
-                let rest = String(path.dropFirst(frameworksPrefix.count))
-                if rest.lowercased().hasSuffix(".dylib"), !rest.contains("/") {
-                    names.insert(normalizeName(rest))
-                } else if let fw = rest.split(separator: "/").first, fw.hasSuffix(".framework") {
-                    names.insert(normalizeName(String(fw)))
-                }
-            } else {
-                let rest = String(path.dropFirst(appPrefix.count))
-                if rest.lowercased().hasSuffix(".dylib"), !rest.contains("/") {
-                    names.insert(normalizeName(rest))
-                }
-            }
+            guard let identity = injectableIdentity(path: entry.filename, appPrefix: appPrefix) else { continue }
+            if shouldSkip(name: identity) { continue }
+            names.insert(identityKey(identity))
         }
-        return names.filter { !shouldSkip(name: $0) }
+        return names
     }
 
     /// Extract Frameworks/*.dylib, Frameworks/*.framework, and app-root *.dylib into
@@ -112,52 +98,48 @@ enum IPAInjectionExtractor {
             .appendingPathComponent("IPAInject-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
 
-        let excludeNorm = Set(excluding.map { normalizeName($0) })
-        var dylibNames = Set<String>()
+        let excludeNorm = Set(excluding.map { identityKey($0) })
+        // zipPath → display name for dylibs; framework folder names for .framework
+        var dylibPaths: [(zipPath: String, name: String)] = []
         var frameworkRoots = Set<String>()
         var excludedCount = 0
+        var seenDylibKeys = Set<String>()
 
         for entry in entries {
             let path = entry.filename
             guard path.hasPrefix(appPrefix), !path.hasSuffix("/") else { continue }
 
-            if path.hasPrefix(frameworksPrefix) {
-                let rest = String(path.dropFirst(frameworksPrefix.count))
-                if rest.lowercased().hasSuffix(".dylib"), !rest.contains("/") {
-                    dylibNames.insert(rest)
-                } else if let fw = rest.split(separator: "/").first, fw.hasSuffix(".framework") {
-                    frameworkRoots.insert(String(fw))
-                }
-            } else {
-                let rest = String(path.dropFirst(appPrefix.count))
-                if rest.lowercased().hasSuffix(".dylib"), !rest.contains("/") {
-                    dylibNames.insert(rest)
-                }
+            if let fw = frameworkRoot(path: path, frameworksPrefix: frameworksPrefix) {
+                frameworkRoots.insert(fw)
+                continue
+            }
+            if let dylib = dylibCandidate(path: path, appPrefix: appPrefix, frameworksPrefix: frameworksPrefix) {
+                let key = identityKey(dylib.name)
+                guard !seenDylibKeys.contains(key) else { continue }
+                seenDylibKeys.insert(key)
+                dylibPaths.append(dylib)
             }
         }
 
         var results: [Extracted] = []
 
-        for name in dylibNames.sorted() where !shouldSkip(name: name) {
-            if excludeNorm.contains(normalizeName(name)) {
+        // Prefer dylibs first so the picker surfaces tweak payloads above app frameworks.
+        for item in dylibPaths.sorted(by: { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) {
+            if shouldSkip(name: item.name) { continue }
+            if excludeNorm.contains(identityKey(item.name)) {
                 excludedCount += 1
                 continue
             }
-            let zipPath: String
-            if entries.contains(where: { $0.filename == frameworksPrefix + name }) {
-                zipPath = frameworksPrefix + name
-            } else {
-                zipPath = appPrefix + name
-            }
-            guard let entry = entries.first(where: { $0.filename == zipPath }),
+            guard let entry = entries.first(where: { $0.filename == item.zipPath }),
                   let bytes = try? FastZipArchive.extractSingleEntry(from: data, entry: entry) else { continue }
-            let dest = staging.appendingPathComponent(name)
+            let dest = staging.appendingPathComponent(item.name)
+            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
             try bytes.write(to: dest, options: .atomic)
-            results.append(Extracted(url: dest, name: name, isFramework: false))
+            results.append(Extracted(url: dest, name: item.name, isFramework: false))
         }
 
         for fw in frameworkRoots.sorted() where !shouldSkip(name: fw) {
-            if excludeNorm.contains(normalizeName(fw)) {
+            if excludeNorm.contains(identityKey(fw)) {
                 excludedCount += 1
                 continue
             }
@@ -195,6 +177,11 @@ enum IPAInjectionExtractor {
         return nil
     }
 
+    /// Identity used for Store-vs-repo diffing — keeps `.dylib` / `.framework`.
+    private static func identityKey(_ name: String) -> String {
+        name.lowercased()
+    }
+
     private static func normalizeName(_ name: String) -> String {
         var stem = name.lowercased()
         if stem.hasSuffix(".framework") {
@@ -211,5 +198,40 @@ enum IPAInjectionExtractor {
         if stem.hasPrefix("libswift") { return true }
         if stem.hasPrefix("libsystem") { return true }
         return false
+    }
+
+    /// `Foo.framework` under `Frameworks/`, ignoring nested paths inside the bundle.
+    private static func frameworkRoot(path: String, frameworksPrefix: String) -> String? {
+        guard path.hasPrefix(frameworksPrefix) else { return nil }
+        let rest = String(path.dropFirst(frameworksPrefix.count))
+        guard let fw = rest.split(separator: "/").first, fw.hasSuffix(".framework") else { return nil }
+        return String(fw)
+    }
+
+    /// Standalone `.dylib` anywhere under the .app, except inside a `.framework` bundle.
+    private static func dylibCandidate(
+        path: String,
+        appPrefix: String,
+        frameworksPrefix: String
+    ) -> (zipPath: String, name: String)? {
+        guard path.lowercased().hasSuffix(".dylib") else { return nil }
+        let rest = String(path.dropFirst(appPrefix.count))
+        // Skip binaries nested inside Foo.framework/…
+        if rest.contains(".framework/") { return nil }
+        let name = (rest as NSString).lastPathComponent
+        guard !name.isEmpty else { return nil }
+        return (path, name)
+    }
+
+    private static func injectableIdentity(path: String, appPrefix: String) -> String? {
+        guard path.hasPrefix(appPrefix), !path.hasSuffix("/") else { return nil }
+        let frameworksPrefix = appPrefix + "Frameworks/"
+        if let fw = frameworkRoot(path: path, frameworksPrefix: frameworksPrefix) {
+            return fw
+        }
+        if let dylib = dylibCandidate(path: path, appPrefix: appPrefix, frameworksPrefix: frameworksPrefix) {
+            return dylib.name
+        }
+        return nil
     }
 }

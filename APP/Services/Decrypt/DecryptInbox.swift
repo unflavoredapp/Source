@@ -65,12 +65,16 @@ struct IPAMetadata {
             ?? (info["CFBundleVersion"] as? String)
             ?? ""
 
+        // Prefer loose AppIcon*.png / iTunesArtwork under the .app (any depth).
         let iconEntry = entries
             .filter { entry in
-                let parts = entry.filename.split(separator: "/")
-                guard parts.count == 3, parts[0] == "Payload", parts[1].hasSuffix(".app") else { return false }
-                let name = parts[2].lowercased()
-                return name.hasPrefix("appicon") && name.hasSuffix(".png")
+                let lower = entry.filename.lowercased()
+                guard lower.hasSuffix(".png") || lower.hasSuffix(".jpg") else { return false }
+                guard lower.contains(".app/") else { return false }
+                let file = (lower as NSString).lastPathComponent
+                return file.hasPrefix("appicon")
+                    || file.hasPrefix("itunesartwork")
+                    || file.contains("appicon")
             }
             .max(by: { $0.uncompressedSize < $1.uncompressedSize })
 

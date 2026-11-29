@@ -1142,10 +1142,13 @@ struct SigningIPAInfo: Identifiable, Sendable {
         }
         let iconEntry = entries
             .filter { entry in
-                let parts = entry.filename.split(separator: "/")
-                guard parts.count == 3, parts[0] == "Payload", parts[1].hasSuffix(".app") else { return false }
-                let name = parts[2].lowercased()
-                return name.hasPrefix("appicon") && name.hasSuffix(".png")
+                let lower = entry.filename.lowercased()
+                guard lower.hasSuffix(".png") || lower.hasSuffix(".jpg") else { return false }
+                guard lower.contains(".app/") else { return false }
+                let file = (lower as NSString).lastPathComponent
+                return file.hasPrefix("appicon")
+                    || file.hasPrefix("itunesartwork")
+                    || file.contains("appicon")
             }
             .max(by: { $0.uncompressedSize < $1.uncompressedSize })
         var iconPNG: Data?
@@ -1190,6 +1193,11 @@ enum SigningInstallPhase: Equatable {
     case awaitingSystem
     case delivered
     case failed(String)
+
+    var isTerminalFailure: Bool {
+        if case .failed = self { return true }
+        return false
+    }
 }
 
 @MainActor
@@ -1210,14 +1218,16 @@ enum SigningInstaller {
                 )
                 return
             } catch {
-                print("[SignInstall] Native install unavailable, falling back to OTA: \(error.localizedDescription)")
+                print("[SignInstall] Native install unavailable, falling back to local HTTPS: \(error.localizedDescription)")
             }
         }
+        // Prefer on-device HTTPS plist (works offline / airplane+Wi‑Fi). The Forge
+        // palera.in genPlist path needs external network and fails too often.
         do {
-            try await SigningOTAInstaller.install(ipaURL: ipaURL, info: info, onPhase: onPhase)
-        } catch {
-            print("[SignInstall] Falling back to local HTTPS install: \(error.localizedDescription)")
             try await installViaLocalHTTPS(ipaURL: ipaURL, onPhase: onPhase)
+        } catch {
+            print("[SignInstall] Local HTTPS install failed, trying Forge OTA: \(error.localizedDescription)")
+            try await SigningOTAInstaller.install(ipaURL: ipaURL, info: info, onPhase: onPhase)
         }
     }
 

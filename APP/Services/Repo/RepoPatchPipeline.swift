@@ -115,9 +115,14 @@ enum RepoPatchPipeline {
                 .picking,
                 "Pick injectables — \(extracted.injections.count) unique\(skipNote)"
             )
+            // Dylibs first so tweak payloads aren't buried under app frameworks.
+            let ordered = extracted.injections.sorted { lhs, rhs in
+                if lhs.isFramework != rhs.isFramework { return !lhs.isFramework && rhs.isFramework }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
             return Result(
                 decryptedIPA: decrypted,
-                candidates: extracted.injections,
+                candidates: ordered,
                 excludedCount: extracted.excludedCount,
                 storeVersion: probe.storeVersion,
                 repoVersion: repo.version

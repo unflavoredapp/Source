@@ -108,16 +108,9 @@ final class LocalInstallServer: @unchecked Sendable {
         "\(installBaseURL)/\(installToken)/app.ipa"
     }
 
+    /// Local install manifest — no external genPlist dependency (works offline).
     var remoteManifestURL: String {
-        let config = state.withLock { ($0.bundleId, $0.title, $0.bundleVersion, $0.port) }
-        var comps = URLComponents(string: "https://api.palera.in/genPlist")!
-        comps.queryItems = [
-            URLQueryItem(name: "bundleid", value: config.0),
-            URLQueryItem(name: "name", value: config.1),
-            URLQueryItem(name: "version", value: config.2),
-            URLQueryItem(name: "fetchurl", value: "http://127.0.0.1:\(config.3)/\(installToken)/app.ipa"),
-        ]
-        return comps.url?.absoluteString ?? "https://api.palera.in/genPlist"
+        "\(installBaseURL)/\(installToken)/manifest.plist"
     }
 
     var port: UInt16 {
@@ -290,6 +283,14 @@ final class LocalInstallServer: @unchecked Sendable {
                 return
             }
             sendFile(fd, url: ipa, headOnly: headOnly, range: range)
+        case "/\(installToken)/manifest.plist":
+            sendResponse(
+                fd,
+                status: "200 OK",
+                contentType: "application/xml",
+                body: Data(manifestPlist().utf8),
+                headOnly: headOnly
+            )
         case "/\(installToken)/install":
             sendResponse(fd, status: "200 OK", contentType: "text/html", body: Data(installPage().utf8), headOnly: headOnly)
         case "/health":
@@ -297,6 +298,55 @@ final class LocalInstallServer: @unchecked Sendable {
         default:
             sendResponse(fd, status: "404 Not Found", contentType: "text/plain", body: Data("not found".utf8), headOnly: false)
         }
+    }
+
+    private func manifestPlist() -> String {
+        let meta = state.withLock { ($0.bundleId, $0.title, $0.bundleVersion) }
+        let ipa = payloadURL
+          .replacingOccurrences(of: "&", with: "&amp;")
+          .replacingOccurrences(of: "\"", with: "&quot;")
+        let bid = meta.0
+          .replacingOccurrences(of: "&", with: "&amp;")
+          .replacingOccurrences(of: "<", with: "&lt;")
+        let title = meta.1
+          .replacingOccurrences(of: "&", with: "&amp;")
+          .replacingOccurrences(of: "<", with: "&lt;")
+        let version = meta.2
+          .replacingOccurrences(of: "&", with: "&amp;")
+          .replacingOccurrences(of: "<", with: "&lt;")
+        return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+          <key>items</key>
+          <array>
+            <dict>
+              <key>assets</key>
+              <array>
+                <dict>
+                  <key>kind</key>
+                  <string>software-package</string>
+                  <key>url</key>
+                  <string>\(ipa)</string>
+                </dict>
+              </array>
+              <key>metadata</key>
+              <dict>
+                <key>bundle-identifier</key>
+                <string>\(bid)</string>
+                <key>bundle-version</key>
+                <string>\(version)</string>
+                <key>kind</key>
+                <string>software</string>
+                <key>title</key>
+                <string>\(title)</string>
+              </dict>
+            </dict>
+          </array>
+        </dict>
+        </plist>
+        """
     }
 
     var onIPADelivered: (@Sendable () -> Void)? {

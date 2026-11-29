@@ -705,6 +705,7 @@ struct SignView: SwiftUI.View {
                 }(),
                 accentColor: accent,
                 iconPNG: effectiveIconPNG,
+                installPhase: installPhase,
                 onCancel: { session.cancel() },
                 onShare: { shareOutput() },
                 onInstall: { installOutput() },

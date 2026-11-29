@@ -8,6 +8,7 @@ struct SigningTerminalView: SwiftUI.View {
     let bundleIdentifier: String
     let accentColor: Color
     var iconPNG: Data? = nil
+    var installPhase: SigningInstallPhase = .idle
     let onCancel: () -> Void
     let onShare: () -> Void
     let onInstall: () -> Void
@@ -155,7 +156,10 @@ struct SigningTerminalView: SwiftUI.View {
                                     endedAt: session.lines.last?.time
                                 )
                             )
-                            summaryCard.padding(.top, 14)
+                            summaryCard.padding(.top, 10)
+                            if installPhase != .idle {
+                                installStatusRow.padding(.top, 10)
+                            }
                         } else if session.outcome == .failed || session.outcome == .cancelled {
                             if let message = session.errorMessage, !message.isEmpty {
                                 Text(message)
@@ -198,21 +202,28 @@ struct SigningTerminalView: SwiftUI.View {
     }
 
     private var summaryCard: some SwiftUI.View {
-        VStack(spacing: 0) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color(white: 0.08))
-                iconThumb(72)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(green)
-                            .background(Circle().fill(Color.black).frame(width: 24, height: 24))
-                            .offset(x: 6, y: 6)
-                    }
-            }
-            .frame(height: 140)
+        HStack {
+            Spacer(minLength: 0)
+            iconThumb(64)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(green)
+                        .background(Circle().fill(Color.black).frame(width: 20, height: 20))
+                        .offset(x: 4, y: 4)
+                }
+            Spacer(minLength: 0)
         }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(white: 0.08))
+        )
+    }
+
+    private var installStatusRow: some SwiftUI.View {
+        SigningInstallCard(phase: installPhase, accent: accentColor)
     }
 
     // MARK: Bottom bar
@@ -265,16 +276,17 @@ struct SigningTerminalView: SwiftUI.View {
                         onInstall()
                     } label: {
                         VStack(spacing: 4) {
-                            Image(systemName: "signature")
+                            Image(systemName: installPhase == .idle || installPhase.isTerminalFailure
+                                  ? "signature" : "arrow.down.app")
                                 .font(.system(size: 26))
-                            Text("Install")
+                            Text(installPhase == .idle || installPhase.isTerminalFailure ? "Install" : "Installing…")
                                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         }
                         .foregroundStyle(session.outputURL == nil ? Color.white.opacity(0.35) : .white.opacity(0.9))
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.plain)
-                    .disabled(session.outputURL == nil)
+                    .disabled(session.outputURL == nil || (installPhase != .idle && !installPhase.isTerminalFailure && installPhase != .delivered))
                     .accessibilityLabel("Install signed IPA")
                 }
             }
