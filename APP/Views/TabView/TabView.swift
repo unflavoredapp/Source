@@ -95,6 +95,7 @@ struct TabbarView: View {
     @ObservedObject private var tabOrder = TabOrderStore.shared
     @ObservedObject private var router = TabRouter.shared
     @ObservedObject private var signingHandoff = SigningHandoff.shared
+    @ObservedObject private var themePalette = ThemePaletteController.shared
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var tabBarStyleManager: TabBarStyleManager
 
@@ -111,6 +112,40 @@ struct TabbarView: View {
             .tint(themeManager.accentColor)
             .background(FlatChrome.canvas.ignoresSafeArea())
             .preferredColorScheme(themeManager.liquidGlassEnabled ? nil : .dark)
+            .overlay {
+                if themePalette.background != .none {
+                    ThemeBackgroundLayer()
+                        .allowsHitTesting(false)
+                }
+            }
+            .background { TouchProbe().frame(width: 0, height: 0) }
+            .overlay { themePaletteDropdown }
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: themePalette.panelShown)
+            .onAppear { themePalette.startCycleIfNeeded() }
+    }
+
+    @ViewBuilder
+    private var themePaletteDropdown: some View {
+        if themePalette.panelShown {
+            GeometryReader { g in
+                ZStack(alignment: .topLeading) {
+                    Color.black.opacity(0.35).ignoresSafeArea()
+                        .onTapGesture { themePalette.panelShown = false }
+                    ThemePanel()
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .stroke(PaletteChrome.accent.opacity(0.3), lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+                        .padding(.leading, 12)
+                        .padding(.top, g.safeAreaInsets.top + 54)
+                        .transition(.scale(scale: 0.94, anchor: .topLeading).combined(with: .opacity))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .ignoresSafeArea()
+        }
     }
 
     @ViewBuilder

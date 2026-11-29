@@ -49,4 +49,16 @@ extension Color {
             return String(format: "#%02lX%02lX%02lX", lroundf(r * 255), lroundf(g * 255), lroundf(b * 255))
         }
     }
+
+    /// Hex without `#` for the theme palette (AirShare ThemeKit).
+    func hexString() -> String? {
+        let ui = UIColor(self)
+        guard let comps = ui.cgColor.components, comps.count >= 3 else { return nil }
+        return String(
+            format: "%02lX%02lX%02lX",
+            lroundf(Float(comps[0]) * 255),
+            lroundf(Float(comps[1]) * 255),
+            lroundf(Float(comps[2]) * 255)
+        )
+    }
 }

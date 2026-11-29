@@ -28,7 +28,10 @@ struct BrowseView: View {
                         ChromeTopBar(
                             title: "sources_title".localized,
                             leadingSystemImage: "paintpalette.fill",
-                            leadingAction: { showAppearance = true },
+                            leadingAction: {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                ThemePaletteController.shared.panelShown.toggle()
+                            },
                             showsAccountRow: true,
                             trailing: {
                                 browseTrailingActions(accented: true)

@@ -31,7 +31,10 @@ struct SettingsView: View {
                         ChromeTopBar(
                             title: "tab_settings".localized,
                             leadingSystemImage: "paintpalette.fill",
-                            leadingAction: { showAppearance = true },
+                            leadingAction: {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                ThemePaletteController.shared.panelShown.toggle()
+                            },
                             showsAccountRow: true,
                             trailing: {
                                 Text("UNLICENSE \(UpdateChecker.shared.currentVersion)")
