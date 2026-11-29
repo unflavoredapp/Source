@@ -309,36 +309,31 @@ struct SignedHomeView: View {
     }
 
     private var batchBar: some View {
-        VStack(spacing: 8) {
-            if !NativeInstaller.isSelected {
-                Text("Batch install works best with Native install — switch it in Settings › Connection.")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
+        HStack(spacing: 10) {
+            Button(selected.count == entries.count ? "Select None" : "Select All") {
+                selected = selected.count == entries.count ? [] : Set(entries.map(\.id))
             }
-            HStack(spacing: 10) {
-                Button(selected.count == entries.count ? "Select None" : "Select All") {
-                    selected = selected.count == entries.count ? [] : Set(entries.map(\.id))
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(themeManager.accentColor)
-                .frame(minHeight: 48)
-                .padding(.horizontal, 6)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(themeManager.accentColor)
+            .frame(minHeight: 48)
+            .padding(.horizontal, 6)
+            .disabled(batchBusy)
 
-                Button {
-                    Task { await installSelected() }
-                } label: {
-                    Text(selected.isEmpty ? "Pick apps to install" : "Install \(selected.count) App\(selected.count == 1 ? "" : "s")")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(
-                            themeManager.accentColor.opacity(selected.isEmpty || batchBusy ? 0.35 : 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .disabled(selected.isEmpty || batchBusy)
+            Button {
+                Task { await installSelected() }
+            } label: {
+                Text(batchBusy
+                      ? "Installing…"
+                      : (selected.isEmpty ? "Pick apps to install" : "Install \(selected.count) App\(selected.count == 1 ? "" : "s")"))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(
+                        themeManager.accentColor.opacity(selected.isEmpty || batchBusy ? 0.35 : 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
+            .disabled(selected.isEmpty || batchBusy)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -372,7 +367,7 @@ struct SignedHomeView: View {
         }
     }
 
-    private func install(_ record: SigningHistoryRecord) async {
+    private func install(_ record: SigningHistoryRecord, preferNative: Bool = false) async {
         guard store.fileExists(for: record) else {
             errorText = "sign_history_file_missing".localized
             return
@@ -381,11 +376,23 @@ struct SignedHomeView: View {
         installingID = record.id
         errorText = nil
         do {
-            try await SigningInstaller.install(ipaURL: url)
-            TopBannerPresenter.shared.show(TopBanner(
-                message: "sign_install_handed_off".localized,
-                systemImage: "checkmark.seal.fill"
-            ))
+            if preferNative, NativeInstaller.isStackReady {
+                let info = try SigningIPAInfo.read(url: url)
+                try await NativeInstaller.install(
+                    ipaURL: url,
+                    bundleID: info.bundleIdentifier,
+                    name: info.displayName.isEmpty ? info.name : info.displayName,
+                    version: info.version
+                )
+            } else {
+                try await SigningInstaller.install(ipaURL: url)
+            }
+            if !preferNative {
+                TopBannerPresenter.shared.show(TopBanner(
+                    message: "sign_install_handed_off".localized,
+                    systemImage: "checkmark.seal.fill"
+                ))
+            }
         } catch {
             errorText = error.localizedDescription
         }
@@ -396,12 +403,33 @@ struct SignedHomeView: View {
         let picked = visibleRecords.filter { selected.contains($0.id) }
         guard !picked.isEmpty else { return }
         batchBusy = true
-        selecting = false
-        selected = []
+        errorText = nil
+        // Prefer native for sequential batch when the stack is ready — OTA itms
+        // handoffs collide if several open at once.
+        let useNative = NativeInstaller.isStackReady
+        var failures: [String] = []
         for record in picked {
-            await install(record)
+            let before = errorText
+            errorText = nil
+            await install(record, preferNative: useNative)
+            if let err = errorText, !err.isEmpty {
+                failures.append("\(record.displayName): \(err)")
+                errorText = before
+            }
+            // Let native cleanup / OTA system sheet settle before the next IPA.
+            try? await Task.sleep(nanoseconds: useNative ? 600_000_000 : 1_500_000_000)
         }
         batchBusy = false
+        selecting = false
+        selected = []
+        if failures.isEmpty {
+            TopBannerPresenter.shared.show(TopBanner(
+                message: "Installed \(picked.count) app\(picked.count == 1 ? "" : "s")",
+                systemImage: "checkmark.seal.fill"
+            ))
+        } else {
+            errorText = failures.joined(separator: "\n")
+        }
     }
 
     private func warmIcons() {
