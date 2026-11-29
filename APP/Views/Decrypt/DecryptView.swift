@@ -138,8 +138,8 @@ struct DecryptView: SwiftUI.View {
                 onClose: { terminalJob = nil },
                 onSign: { url in
                     terminalJob = nil
-                    SigningHandoff.shared.send(url)
-                    TabRouter.shared.select(.sign)
+                    // Open signing sheet with the decrypted IPA (OTA / native after sign).
+                    SigningHandoff.shared.send(url, presentSheet: true)
                 }
             )
             .environmentObject(themeManager)
@@ -271,8 +271,7 @@ struct DecryptView: SwiftUI.View {
                     onRemove: { store.remove(job) },
                     onShare: { url in shareItem = ShareFile(url: url) },
                     onSign: { url in
-                        SigningHandoff.shared.send(url)
-                        TabRouter.shared.select(.sign)
+                        SigningHandoff.shared.send(url, presentSheet: true)
                     },
                     onLog: { logJob = job },
                     onOpenTerminal: { terminalJob = job }

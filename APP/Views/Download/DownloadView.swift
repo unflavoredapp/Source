@@ -2199,10 +2199,7 @@ struct DownloadCardView: SwiftUI.View {
                     decryptedURL = URL(fileURLWithPath: output)
                     decryptMessage = record.message
                     NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
-                    let outputURL = URL(fileURLWithPath: output)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        onShare(outputURL)
-                    }
+                    // Leave Export / Sign to the terminal bottom bar — don't auto-share.
                 } else {
                     decryptMessage = record.message ?? "dc_status_failed".localized
                 }
