@@ -151,10 +151,13 @@ struct DecryptConsoleView: SwiftUI.View {
                         .padding(.bottom, 4)
 
                         ForEach(Array(steps.enumerated()), id: \.element.id) { i, st in
+                            // Keep dense like AirShare: only auto-expand the active step,
+                            // or a finished last step when it has few children.
+                            let autoExpandFinished = done && i == steps.count - 1 && st.children.count <= 4
                             DecryptAgentStepRow(
                                 step: st,
                                 isActive: !done && i == steps.count - 1,
-                                forceExpanded: showAll || (done && i == steps.count - 1),
+                                forceExpanded: showAll || autoExpandFinished,
                                 now: now
                             )
                         }
