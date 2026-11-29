@@ -1701,7 +1701,7 @@ struct DownloadCardView: SwiftUI.View {
     @State private var decryptTask: Task<Void, Never>?
     @State private var fileSizeText: String?
     @State private var decryptOutcome: DecryptConsoleOutcome = .idle
-    @State private var isConsoleCollapsed = false
+    @State private var showDecryptTerminal = false
     @State private var showConnectionsSheet = false
     @StateObject private var decryptLog = DecryptLog()
 
@@ -1715,10 +1715,6 @@ struct DownloadCardView: SwiftUI.View {
 
     private var showsConsole: Bool {
         isDecrypting || !decryptLog.lines.isEmpty
-    }
-
-    private var isRowExpanded: Bool {
-        showsConsole && !isConsoleCollapsed
     }
 
     var body: some SwiftUI.View {
@@ -1748,40 +1744,10 @@ struct DownloadCardView: SwiftUI.View {
                     installStatusView
                 }
 
+                // Decrypt logs open as a full-screen controller (not an inline overlay).
                 if showsConsole {
-                    if isConsoleCollapsed {
-                        collapsedConsoleBar
-                            .transition(.opacity)
-                    } else {
-                        DecryptConsoleView(
-                            log: decryptLog,
-                            outcome: decryptOutcome,
-                            appName: request.package.name,
-                            bundleIdentifier: request.package.bundleIdentifier,
-                            message: decryptMessage,
-                            decryptedURL: decryptedURL,
-                            accentColor: themeManager.accentColor,
-                            onCancel: {
-                                DecryptCoordinator.shared.cancel()
-                            },
-                            onShare: {
-                                if let url = decryptedURL {
-                                    onShare(url)
-                                }
-                            },
-                            onCollapse: {
-                                withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                                    isConsoleCollapsed = true
-                                }
-                            }
-                        )
-                        .transition(
-                            .asymmetric(
-                                insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
-                                removal: .opacity
-                            )
-                        )
-                    }
+                    collapsedConsoleBar
+                        .transition(.opacity)
                 } else if let decryptMessage {
                     HStack(alignment: .top, spacing: 6) {
                         Text(decryptMessage)
@@ -1817,13 +1783,10 @@ struct DownloadCardView: SwiftUI.View {
         .onAppear {
             loadExistingDecrypted()
             fileSizeText = request.localFilePath.flatMap { getFileSize(path: $0) }
-            syncExpansionState()
+            expandedRequestIDs.remove(request.id)
         }
         .onChange(of: request.localFilePath) { _, _ in
             fileSizeText = request.localFilePath.flatMap { getFileSize(path: $0) }
-        }
-        .onChange(of: isRowExpanded) { _, _ in
-            syncExpansionState()
         }
         .onChange(of: decryptTriggerID) { _, id in
             guard id == request.id else { return }
@@ -1841,22 +1804,48 @@ struct DownloadCardView: SwiftUI.View {
                 UnifiedDownloadManager.shared.saveDownloadTasks()
             }
         }
+        .fullScreenCover(isPresented: $showDecryptTerminal) {
+            DecryptConsoleView(
+                log: decryptLog,
+                outcome: decryptOutcome,
+                appName: request.package.name,
+                bundleIdentifier: request.package.bundleIdentifier,
+                message: decryptMessage,
+                decryptedURL: decryptedURL,
+                accentColor: themeManager.accentColor,
+                onCancel: {
+                    DecryptCoordinator.shared.cancel()
+                },
+                onShare: {
+                    if let url = decryptedURL {
+                        onShare(url)
+                    }
+                },
+                onCollapse: {
+                    showDecryptTerminal = false
+                },
+                onSign: {
+                    guard let url = decryptedURL else { return }
+                    showDecryptTerminal = false
+                    SigningHandoff.shared.send(url)
+                },
+                iconPNG: localIconPNG,
+                fillsScreen: true
+            )
+            .preferredColorScheme(.dark)
+        }
         .id(request.id)
     }
 
-    private func syncExpansionState() {
-        if isRowExpanded {
-            expandedRequestIDs.insert(request.id)
-        } else {
-            expandedRequestIDs.remove(request.id)
-        }
+    /// Best-effort icon bytes for the full-screen decrypt terminal header.
+    private var localIconPNG: Data? {
+        guard let iconURL = resolvedIconURL, let url = URL(string: iconURL), url.isFileURL else { return nil }
+        return try? Data(contentsOf: url)
     }
 
     private var collapsedConsoleBar: some SwiftUI.View {
         Button {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                isConsoleCollapsed = false
-            }
+            showDecryptTerminal = true
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: decryptOutcome == .completed ? "checkmark.shield.fill" : "lock.open.fill")
@@ -1873,7 +1862,7 @@ struct DownloadCardView: SwiftUI.View {
 
                 Spacer(minLength: 4)
 
-                Image(systemName: "chevron.down")
+                Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
             }
@@ -2135,6 +2124,7 @@ struct DownloadCardView: SwiftUI.View {
                 decryptLog.append(String(line), level: .failure)
             }
             decryptLog.finish()
+            showDecryptTerminal = true
             return
         }
         if DecryptCoordinator.shared.isBusy {
@@ -2144,10 +2134,10 @@ struct DownloadCardView: SwiftUI.View {
         }
 
         withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
-            isConsoleCollapsed = false
             isDecrypting = true
             decryptOutcome = .running
         }
+        showDecryptTerminal = true
         decryptMessage = nil
         decryptLog.reset(title: "INIT")
         decryptLog.append("target  \(URL(fileURLWithPath: path).lastPathComponent)", level: .info)
@@ -2379,7 +2369,6 @@ struct DownloadCardView: SwiftUI.View {
     }
 
     private func handleCardTap() {
-        if isRowExpanded { return }
         if request.runtime.status == .completed, request.localFilePath != nil {
             onOpenDetails()
         }
