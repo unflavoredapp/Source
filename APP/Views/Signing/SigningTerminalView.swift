@@ -79,9 +79,11 @@ struct SigningTerminalView: SwiftUI.View {
                 if session.isRunning { onCancel() }
                 onDismiss()
             } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(.white.opacity(0.25))
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 32, height: 32)
+                    .background(Color.clear)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close")

@@ -867,7 +867,6 @@ struct SignView: SwiftUI.View {
             certificates: store.certificates,
             profiles: store.profiles,
             accent: accent,
-            colorScheme: colorScheme,
             isCheckingRevocation: ocspChecking,
             onAdd: { showIdentityImportMenu = true },
             onShowDetail: { showCertificateDetail = true },
@@ -2239,51 +2238,45 @@ struct SignView: SwiftUI.View {
                     .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height > 50 { onSheetDismiss?() } })
             }
 
-            HStack(spacing: 10) {
-                Button { onSheetDismiss?() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 32, height: 32)
-                        .background(Color.white.opacity(0.12), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("close".localized)
-
-                titleIconThumb(effectiveIconPNG, side: 30)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(selectedIPA.map { displayName.isEmpty ? $0.displayName : displayName } ?? "tab_signed".localized)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(selectedIPA.map { bundleID.isEmpty ? $0.bundleIdentifier : bundleID } ?? "Sign IPA")
-                        .font(.system(size: 12))
-                        .foregroundStyle(accent)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-
-                if selectedIPA == nil {
-                    Button { showIPAPicker = true } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .bold))
+            ZStack {
+                // Centered app icon + name / bundle
+                HStack(spacing: 10) {
+                    titleIconThumb(effectiveIconPNG, side: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(selectedIPA.map { displayName.isEmpty ? $0.displayName : displayName } ?? "tab_signed".localized)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(selectedIPA.map { bundleID.isEmpty ? $0.bundleIdentifier : bundleID } ?? "Sign IPA")
+                            .font(.system(size: 12))
                             .foregroundStyle(accent)
-                            .frame(width: 32, height: 32)
-                            .background(Color.white.opacity(0.08), in: Circle())
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Button { clearSelectedIPA() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.7))
-                            .frame(width: 32, height: 32)
-                            .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .frame(maxWidth: .infinity)
+
+                HStack {
+                    Spacer(minLength: 0)
+                    if selectedIPA == nil {
+                        Button { showIPAPicker = true } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(accent)
+                                .frame(width: 32, height: 32)
+                                .background(Color.clear)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button { clearSelectedIPA() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .frame(width: 32, height: 32)
+                                .background(Color.clear)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("sign_clear".localized)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("sign_clear".localized)
                 }
             }
             .padding(.bottom, 8)
