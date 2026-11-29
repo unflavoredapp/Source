@@ -77,7 +77,8 @@ struct RepoAppDetailSheet: View {
                     Text("\(group.versions.count) Versions Available")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.secondary)
-                    ForEach(group.versions) { v in versionRow(v) }
+                    // Show first 5 in the initial viewport; scroll for the rest.
+                    versionsAvailabilityList
                     updateInjectCard
                     if downloading || onDevice || !speedSamples.isEmpty { serverDownloadCard }
                     if let error {
@@ -268,6 +269,18 @@ struct RepoAppDetailSheet: View {
             return days == 0 ? "today" : (days == 1 ? "1 day ago" : "\(days) days ago")
         }
         return s
+    }
+
+    private var versionsAvailabilityList: some View {
+        let cap = min(group.versions.count, 5)
+        let height = CGFloat(cap) * 72 + CGFloat(max(0, cap - 1)) * 10
+        return ScrollView(showsIndicators: group.versions.count > 5) {
+            LazyVStack(spacing: 10) {
+                ForEach(group.versions) { v in versionRow(v) }
+            }
+        }
+        .frame(height: height)
+        .clipped()
     }
 
     private func versionRow(_ v: SourceApp) -> some View {
