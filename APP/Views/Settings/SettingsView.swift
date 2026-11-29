@@ -12,6 +12,8 @@ struct SettingsView: View {
     @ObservedObject private var installFingerprint = InstallFingerprintStore.shared
     @State private var showAccountSheet = false
     @State private var showUpdateSheet = false
+    @State private var showAppearance = false
+    @State private var showUnLLog = false
     @State private var showingIconSuccess = false
     @State private var showingIconError = false
     @State private var iconErrorMessage = ""
@@ -25,18 +27,27 @@ struct SettingsView: View {
 
                 VStack(spacing: 0) {
                     if floatingTop {
+                        // AirShare Settings header: palette · Settings · brand · SIGN IN chip
                         ChromeTopBar(
                             title: "tab_settings".localized,
                             leadingSystemImage: "paintpalette.fill",
-                            subtitle: installFingerprint.code
-                        ) {
-                            Text("UNlicense \(UpdateChecker.shared.currentVersion)")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
+                            leadingAction: { showAppearance = true },
+                            showsAccountRow: true,
+                            trailing: {
+                                Text("UNLICENSE \(UpdateChecker.shared.currentVersion)")
+                                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            },
+                            accountAccessory: {
+                                SettingsAccountChip {
+                                    showUnLLog = true
+                                }
+                                .environmentObject(themeManager)
+                            }
+                        )
                         .environmentObject(themeManager)
-                        .padding(.top, 6)
-                        .padding(.bottom, 8)
                     }
 
                     ScrollView {
@@ -124,6 +135,14 @@ struct SettingsView: View {
                     await updateChecker.check()
                     await installFingerprint.refreshPrivilegeFromServer()
                 }
+            }
+            .navigationDestination(isPresented: $showAppearance) {
+                AppearanceView()
+                    .environmentObject(themeManager)
+            }
+            .navigationDestination(isPresented: $showUnLLog) {
+                InstallLogView()
+                    .environmentObject(themeManager)
             }
             .fullScreenCover(isPresented: $showAccountSheet) {
                 AccountSheetView()
