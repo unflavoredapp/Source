@@ -68,6 +68,7 @@ struct SignView: SwiftUI.View {
     @State private var pendingCertificateQueue: [URL] = []
     @State private var showIPAImporter = false
     @State private var showIPAPicker = false
+    @State private var showUnLLog = false
     @State private var showCertificateSheet = false
     @State private var pendingCertificateData: Data?
     @State private var pendingCertificateName = ""
@@ -1989,38 +1990,92 @@ struct SignView: SwiftUI.View {
         showCertificateSheet = true
     }
 
-    /// AirShare `titleBar`: grab handle (sheet) or circular chrome, then app icon + name + bundle.
+    /// AirShare Signed `TabTitleBar` on the tab; sheet keeps close + IPA chrome.
     private var airShareTitleBar: some SwiftUI.View {
-        VStack(spacing: 6) {
+        Group {
             if presentedAsSheet {
-                Capsule()
-                    .fill(Color.white.opacity(0.35))
-                    .frame(width: 40, height: 5)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture { onSheetDismiss?() }
-                    .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height > 50 { onSheetDismiss?() } })
+                sheetTitleBar
+            } else {
+                signedTabChrome
             }
+        }
+    }
 
-            HStack(spacing: 10) {
-                if presentedAsSheet {
-                    Button { onSheetDismiss?() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.9))
-                            .frame(width: 32, height: 32)
-                            .background(Color.white.opacity(0.12), in: Circle())
+    private var signedTabChrome: some SwiftUI.View {
+        ChromeTopBar(
+            title: "tab_signed".localized,
+            leadingSystemImage: "paintpalette.fill",
+            leadingAction: {
+                UISelectionFeedbackGenerator().selectionChanged()
+                ThemePaletteController.shared.panelShown.toggle()
+            },
+            accountRowCaption: "\(historyStore.records.count) Apps",
+            showsAccountRow: true,
+            centersTitleInZStack: true,
+            trailing: {
+                HStack(spacing: 18) {
+                    if !historyStore.records.isEmpty {
+                        Button { showHistory = true } label: {
+                            Image(systemName: "checkmark.circle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(themeManager.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("sign_history_title".localized)
+                    }
+                    Button {
+                        if selectedIPA == nil {
+                            showIPAPicker = true
+                        } else {
+                            showHistory = true
+                        }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("close".localized)
-                } else {
-                    Image(systemName: "signature")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .frame(width: 32, height: 32)
-                        .background(Color.white.opacity(0.08), in: Circle())
+                    .accessibilityLabel("tab_search".localized)
                 }
+            },
+            accountAccessory: {
+                SettingsAccountChip {
+                    showUnLLog = true
+                }
+                .environmentObject(themeManager)
+            }
+        )
+        .environmentObject(themeManager)
+        .padding(.top, 4)
+        .sheet(isPresented: $showUnLLog) {
+            NavigationStack {
+                InstallLogView()
+                    .environmentObject(themeManager)
+            }
+        }
+    }
+
+    private var sheetTitleBar: some SwiftUI.View {
+        VStack(spacing: 6) {
+            Capsule()
+                .fill(Color.white.opacity(0.35))
+                .frame(width: 40, height: 5)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { onSheetDismiss?() }
+                .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height > 50 { onSheetDismiss?() } })
+
+            HStack(spacing: 10) {
+                Button { onSheetDismiss?() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("close".localized)
 
                 titleIconThumb(effectiveIconPNG, side: 30)
 
@@ -2058,7 +2113,7 @@ struct SignView: SwiftUI.View {
                     .accessibilityLabel("sign_clear".localized)
                 }
             }
-            .padding(.bottom, presentedAsSheet ? 8 : 10)
+            .padding(.bottom, 8)
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)

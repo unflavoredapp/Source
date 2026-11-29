@@ -896,6 +896,7 @@ struct DownloadView: SwiftUI.View {
     @State private var showSafariWebView = false
     @State private var safariURL: URL? = nil
     @State private var showThemeSelector = false
+    @State private var showUnLLog = false
     @StateObject private var scrollTracker = ScrollVelocityTracker()
     @State private var decryptedCount = 0
     @State private var activeSheet: DownloadSheet?
@@ -918,49 +919,33 @@ struct DownloadView: SwiftUI.View {
 
     // Qualify SwiftUI.View — this file also imports Vapor, which defines View.
     private var libraryTrailingActions: some SwiftUI.View {
-        HStack(spacing: 12) {
-            Button {
-                SoundEffects.play(.tap)
-                activeSheet = .decryptedFiles
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image("XcodeIcon")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 28, height: 28)
+        Button {
+            SoundEffects.play(.tap)
+            activeSheet = .decryptedFiles
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image("XcodeIcon")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
 
-                    if decryptedCount > 0 {
-                        Text(decryptedCount > 99 ? "99+" : "\(decryptedCount)")
-                            .font(.system(size: 9, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3)
-                            .frame(minWidth: 15, minHeight: 15)
-                            .background(
-                                Capsule()
-                                    .fill(Color.red)
-                                    .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
-                            )
-                            .offset(x: 6, y: -5)
-                    }
+                if decryptedCount > 0 {
+                    Text(decryptedCount > 99 ? "99+" : "\(decryptedCount)")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3)
+                        .frame(minWidth: 15, minHeight: 15)
+                        .background(
+                            Capsule()
+                                .fill(Color.red)
+                                .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
+                        )
+                        .offset(x: 6, y: -5)
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("decrypted_files_title".localized)
-
-            Button(action: {
-                let impactMed = UIImpactFeedbackGenerator(style: .light)
-                impactMed.impactOccurred()
-                SoundEffects.play(.tick)
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    showThemeSelector.toggle()
-                }
-            }) {
-                Image(systemName: themeManager.selectedTheme == .light ? "sun.max.fill" : "moon.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(themeManager.selectedTheme == .light ? .orange : .blue)
-            }
-            .buttonStyle(.plain)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("decrypted_files_title".localized)
     }
 
     private var libraryToolbarTrailing: some SwiftUI.View {
@@ -988,12 +973,25 @@ struct DownloadView: SwiftUI.View {
 
             VStack(spacing: 0) {
                 if floatingTop {
+                    // Same Decrypt-style chrome: palette · title · trailing · UnL account strip
                     ChromeTopBar(
                         title: "tab_library".localized,
-                        leadingSystemImage: "square.grid.2x2.fill"
-                    ) {
-                        libraryTrailingActions
-                    }
+                        leadingSystemImage: "paintpalette.fill",
+                        leadingAction: {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            ThemePaletteController.shared.panelShown.toggle()
+                        },
+                        showsAccountRow: true,
+                        trailing: {
+                            libraryTrailingActions
+                        },
+                        accountAccessory: {
+                            SettingsAccountChip {
+                                showUnLLog = true
+                            }
+                            .environmentObject(themeManager)
+                        }
+                    )
                     .environmentObject(themeManager)
                     .padding(.top, 6)
                     .padding(.bottom, 8)
@@ -1013,9 +1011,12 @@ struct DownloadView: SwiftUI.View {
                 }
             }
         }
-        .overlay(
-            FloatingThemeSelector(isPresented: $showThemeSelector)
-        )
+        .sheet(isPresented: $showUnLLog) {
+            NavigationStack {
+                InstallLogView()
+                    .environmentObject(themeManager)
+            }
+        }
     }
 
     private func withLibraryLifecycle<Content: SwiftUI.View>(_ content: Content) -> some SwiftUI.View {

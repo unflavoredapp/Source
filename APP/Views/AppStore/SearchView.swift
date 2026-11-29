@@ -314,7 +314,10 @@ struct SearchView: SwiftUI.View {
                         ChromeTopBar(
                             title: "UNlicense",
                             leadingSystemImage: "paintpalette.fill",
-                            leadingAction: { showAppearance = true },
+                            leadingAction: {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                ThemePaletteController.shared.panelShown.toggle()
+                            },
                             showsAccountRow: true,
                             trailing: {
                                 searchChromeTrailing

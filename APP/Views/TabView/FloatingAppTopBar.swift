@@ -156,7 +156,11 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     var leadingAction: (() -> Void)? = nil
     /// Optional second-row caption centered under the title (e.g. “Delisted”).
     var centerCaption: String? = nil
+    /// AirShare Signed second-row left caption (e.g. “18 Apps”) — shown beside account chip.
+    var accountRowCaption: String? = nil
     var showsAccountRow: Bool = false
+    /// When true, title is ZStack-centered like AirShare TabTitleBar (Signed / Library).
+    var centersTitleInZStack: Bool = false
     @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var accountAccessory: () -> Account
     @ViewBuilder var titleLeading: () -> TitleLeading
@@ -179,42 +183,84 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
 
     private var floatingBody: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                leadingControl
+            if centersTitleInZStack {
+                ZStack {
+                    VStack(spacing: 3) {
+                        HStack(spacing: 7) {
+                            titleLeading()
+                            Text(title)
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                        }
+                        if let centerCaption, !centerCaption.isEmpty {
+                            Text(centerCaption)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(themeManager.accentColor)
+                                .lineLimit(1)
+                        }
+                        underTitle()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 90)
 
-                Spacer(minLength: 4)
+                    HStack(spacing: 10) {
+                        leadingControl
+                        Spacer(minLength: 0)
+                        trailing()
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    leadingControl
 
-                // Center: app icon + name, optional Delisted under title
-                VStack(spacing: 3) {
-                    HStack(spacing: 7) {
-                        titleLeading()
-                        Text(title)
-                            .font(.system(size: 20, weight: .bold))
+                    Spacer(minLength: 4)
+
+                    // Center: app icon + name, optional Delisted under title
+                    VStack(spacing: 3) {
+                        HStack(spacing: 7) {
+                            titleLeading()
+                            Text(title)
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                        }
+                        if let centerCaption, !centerCaption.isEmpty {
+                            Text(centerCaption)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(themeManager.accentColor)
+                                .lineLimit(1)
+                        }
+                        underTitle()
+                    }
+
+                    Spacer(minLength: 4)
+
+                    trailing()
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, showsAccountRow ? 6 : 8)
+            }
+
+            // Full-width strip under chrome (Apple ID / Current Account / Signed count+chip)
+            if showsAccountRow {
+                HStack(spacing: 8) {
+                    if let accountRowCaption, !accountRowCaption.isEmpty {
+                        Text(accountRowCaption)
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                     }
-                    if let centerCaption, !centerCaption.isEmpty {
-                        Text(centerCaption)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(themeManager.accentColor)
-                            .lineLimit(1)
-                    }
-                    underTitle()
+                    Spacer(minLength: 6)
+                    accountAccessory()
                 }
-
-                Spacer(minLength: 4)
-
-                trailing()
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, showsAccountRow ? 6 : 8)
-
-            // Full-width strip under chrome (Apple ID / Current Account lives here)
-            if showsAccountRow {
-                accountAccessory()
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
+                .padding(.horizontal, centersTitleInZStack ? 16 : 12)
+                .padding(.vertical, centersTitleInZStack ? 6 : 0)
+                .padding(.bottom, centersTitleInZStack ? 0 : 8)
+                .background(centersTitleInZStack ? Color.white.opacity(0.04) : Color.clear)
             }
         }
         .floatingGlassBar(edge: .top, cornerRadius: 28)
@@ -278,13 +324,17 @@ extension ChromeTopBar where Account == EmptyView, TitleLeading == EmptyView, Un
         leadingSystemImage: String? = nil,
         leadingAction: (() -> Void)? = nil,
         centerCaption: String? = nil,
+        accountRowCaption: String? = nil,
+        centersTitleInZStack: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.title = title
         self.leadingSystemImage = leadingSystemImage
         self.leadingAction = leadingAction
         self.centerCaption = centerCaption
+        self.accountRowCaption = accountRowCaption
         self.showsAccountRow = false
+        self.centersTitleInZStack = centersTitleInZStack
         self.trailing = trailing
         self.accountAccessory = { EmptyView() }
         self.titleLeading = { EmptyView() }
@@ -298,7 +348,9 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView 
         leadingSystemImage: String? = nil,
         leadingAction: (() -> Void)? = nil,
         centerCaption: String? = nil,
+        accountRowCaption: String? = nil,
         showsAccountRow: Bool = false,
+        centersTitleInZStack: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing,
         @ViewBuilder accountAccessory: @escaping () -> Account
     ) {
@@ -306,7 +358,9 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView 
         self.leadingSystemImage = leadingSystemImage
         self.leadingAction = leadingAction
         self.centerCaption = centerCaption
+        self.accountRowCaption = accountRowCaption
         self.showsAccountRow = showsAccountRow
+        self.centersTitleInZStack = centersTitleInZStack
         self.trailing = trailing
         self.accountAccessory = accountAccessory
         self.titleLeading = { EmptyView() }
