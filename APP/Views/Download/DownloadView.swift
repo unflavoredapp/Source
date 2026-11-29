@@ -1210,20 +1210,7 @@ struct DownloadView: SwiftUI.View {
                         .lineLimit(1)
                         .padding(.horizontal, 8)
 
-                    LazyVGrid(columns: [
-                        GridItem(.flexible(), spacing: Spacing.lg),
-                        GridItem(.flexible(), spacing: Spacing.lg)
-                    ], spacing: Spacing.lg) {
-                        decryptOptionCard(
-                            title: "decrypted_files_title".localized,
-                            badge: decryptedCount,
-                            preview: { decryptedFilesPreview },
-                            action: {
-                                actionsTarget = nil
-                                activeSheet = .decryptedFiles
-                            }
-                        )
-
+                    HStack(spacing: Spacing.lg) {
                         decryptOptionCard(
                             title: "dc_action".localized,
                             badge: 0,
@@ -1231,20 +1218,6 @@ struct DownloadView: SwiftUI.View {
                             action: {
                                 actionsTarget = nil
                                 decryptTriggerID = request.id
-                            }
-                        )
-
-                        decryptOptionCard(
-                            title: "library_show_decrypt".localized,
-                            badge: 0,
-                            preview: {
-                                Image(systemName: "lock.open.fill")
-                                    .font(.system(size: 28, weight: .semibold))
-                                    .foregroundStyle(themeManager.accentColor)
-                            },
-                            action: {
-                                actionsTarget = nil
-                                activeSheet = .decryptTool
                             }
                         )
 
