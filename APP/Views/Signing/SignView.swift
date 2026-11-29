@@ -10,6 +10,10 @@ struct ExtensionCredentialChoice: Hashable {
 }
 
 struct SignView: SwiftUI.View {
+    /// When true, shown as AirShare-style full-screen sheet (Browse IPA handoff) with a close control.
+    var presentedAsSheet: Bool = false
+    var onSheetDismiss: (() -> Void)? = nil
+
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var tabBarStyleManager: TabBarStyleManager
     @StateObject private var store = SigningStore.shared
@@ -266,14 +270,16 @@ struct SignView: SwiftUI.View {
         certificate != nil && profile != nil && selectedIPA != nil && certificatePassword != nil && !hasBlockingIssues && !session.isRunning
     }
 
-    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar && !presentedAsSheet }
 
     var body: some SwiftUI.View {
         ZStack {
             FlatChrome.canvas.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                if floatingTop {
+                if presentedAsSheet {
+                    sheetChromeBar
+                } else if floatingTop {
                     ChromeTopBar(
                         title: "tab_signed".localized,
                         leadingSystemImage: "signature"
@@ -287,7 +293,9 @@ struct SignView: SwiftUI.View {
 
                 ScrollView {
                     VStack(spacing: 14) {
-                        heroCard
+                        if !presentedAsSheet {
+                            heroCard
+                        }
                         identityCardView
                         SigningIPACard(
                             selectedIPA: selectedIPA,
@@ -345,14 +353,14 @@ struct SignView: SwiftUI.View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                    .padding(.bottom, tabBarStyleManager.currentStyle == .floatingCard ? 110 : 28)
+                    .padding(.bottom, presentedAsSheet ? 28 : (tabBarStyleManager.currentStyle == .floatingCard ? 110 : 28))
                 }
             }
         }
-        .navigationTitle(floatingTop ? "" : "tab_signed".localized)
+        .navigationTitle((floatingTop || presentedAsSheet) ? "" : "tab_signed".localized)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
-        .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
+        .toolbar((floatingTop || presentedAsSheet) ? .hidden : .automatic, for: .navigationBar)
+        .toolbarBackground((floatingTop || presentedAsSheet) ? .hidden : .visible, for: .navigationBar)
         .sheet(isPresented: $showCertificateImporter) {
             DocumentPicker(types: [.item], allowsMultipleSelection: true) { urls in
                 showCertificateImporter = false
@@ -1943,9 +1951,42 @@ struct SignView: SwiftUI.View {
         showCertificateSheet = true
     }
 
+    private var sheetChromeBar: some SwiftUI.View {
+        HStack(spacing: 12) {
+            Button {
+                onSheetDismiss?()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+                    .accessibilityLabel("close".localized)
+
+            Spacer(minLength: 0)
+
+            Text("Sign IPA")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+
+            Spacer(minLength: 0)
+
+            Image(systemName: "signature")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 34, height: 34)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .floatingGlassBar(edge: .top, cornerRadius: 26)
+    }
+
     private func consumeSigningHandoff() {
-        // AirShare sheet owns the IPA when presentSheet is true.
-        guard let url = handoff.pendingIPA, !handoff.presentSheet else { return }
+        guard let url = handoff.pendingIPA else { return }
+        // Tab SignView ignores IPAs reserved for the sheet; the sheet consumes them.
+        if handoff.presentSheet && !presentedAsSheet { return }
         handoff.pendingIPA = nil
         applyIPA(url)
     }

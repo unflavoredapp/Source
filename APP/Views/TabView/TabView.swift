@@ -149,15 +149,17 @@ struct TabbarView: View {
                 updateTabBarAppearance()
             }
             .fullScreenCover(isPresented: $signingHandoff.presentSheet) {
-                if let url = signingHandoff.pendingIPA {
-                    AirShareSigningSheet(ipaURL: url) {
-                        signingHandoff.clearSheet()
-                    }
+                // Full SignView options (identity, entitlements, injections, devices…)
+                // in an AirShare-style sheet chrome.
+                NavigationStack {
+                    SignView(
+                        presentedAsSheet: true,
+                        onSheetDismiss: { signingHandoff.clearSheet() }
+                    )
                     .environmentObject(themeManager)
-                } else {
-                    Color.black.ignoresSafeArea()
-                        .onAppear { signingHandoff.clearSheet() }
+                    .environmentObject(tabBarStyleManager)
                 }
+                .preferredColorScheme(.dark)
             }
     }
 
