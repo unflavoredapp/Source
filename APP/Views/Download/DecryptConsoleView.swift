@@ -30,6 +30,7 @@ struct DecryptConsoleView: SwiftUI.View {
 
     @State private var showAll = false
     @State private var lastStepCount = 0
+    @State private var resolvedIconPNG: Data? = nil
 
     private let green = Color(red: 0.2, green: 1.0, blue: 0.45)
     private var done: Bool { outcome != .running && outcome != .idle }
@@ -37,6 +38,7 @@ struct DecryptConsoleView: SwiftUI.View {
         if outcome == .failed { return message }
         return nil
     }
+    private var displayIconPNG: Data? { resolvedIconPNG ?? iconPNG }
 
     var body: some SwiftUI.View {
         Group {
@@ -64,6 +66,23 @@ struct DecryptConsoleView: SwiftUI.View {
                 if done || outcome == .running { bottomBar }
             }
         }
+        .task(id: decryptedURL?.path) { await refreshIcon() }
+        .onAppear { Task { await refreshIcon() } }
+    }
+
+    private func refreshIcon() async {
+        if let iconPNG, UIImage(data: iconPNG) != nil {
+            resolvedIconPNG = iconPNG
+            return
+        }
+        guard let decryptedURL else { return }
+        let icon = await Task.detached(priority: .utility) {
+            IPAMetadata.read(at: decryptedURL)?.iconPNG
+                ?? (try? SigningIPAInfo.read(url: decryptedURL))?.iconPNG
+        }.value
+        if let icon, UIImage(data: icon) != nil {
+            resolvedIconPNG = icon
+        }
     }
 
     // MARK: Header — icon · name+bundle · X
@@ -71,7 +90,7 @@ struct DecryptConsoleView: SwiftUI.View {
     private var header: some SwiftUI.View {
         HStack(spacing: 12) {
             ZStack(alignment: .bottomTrailing) {
-                iconThumb(44)
+                iconThumb(44, data: displayIconPNG)
                 ZStack {
                     Circle().fill(Color.black).frame(width: 20, height: 20)
                     if outcome == .completed {
@@ -224,21 +243,24 @@ struct DecryptConsoleView: SwiftUI.View {
     }
 
     private var summaryCard: some SwiftUI.View {
-        VStack(spacing: 0) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color(white: 0.08))
-                iconThumb(72)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(green)
-                            .background(Circle().fill(Color.black).frame(width: 24, height: 24))
-                            .offset(x: 6, y: 6)
-                    }
-            }
-            .frame(height: 140)
+        HStack {
+            Spacer(minLength: 0)
+            iconThumb(64, data: displayIconPNG)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(green)
+                        .background(Circle().fill(Color.black).frame(width: 20, height: 20))
+                        .offset(x: 4, y: 4)
+                }
+            Spacer(minLength: 0)
         }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(white: 0.08))
+        )
     }
 
     private var bottomBar: some SwiftUI.View {
@@ -312,9 +334,9 @@ struct DecryptConsoleView: SwiftUI.View {
         }
     }
 
-    private func iconThumb(_ side: CGFloat) -> some SwiftUI.View {
+    private func iconThumb(_ side: CGFloat, data: Data?) -> some SwiftUI.View {
         Group {
-            if let iconPNG, let img = UIImage(data: iconPNG) {
+            if let data, let img = UIImage(data: data) {
                 Image(uiImage: img).resizable().scaledToFill()
             } else {
                 RoundedRectangle(cornerRadius: side * 0.22)

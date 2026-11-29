@@ -41,12 +41,15 @@ enum SigningOTAInstaller {
         }
 
         do {
+            let sessionConfig = URLSessionConfiguration.ephemeral
+            sessionConfig.timeoutIntervalForRequest = 8
+            sessionConfig.connectionProxyDictionary = [:]
+            let probeSession = URLSession(configuration: sessionConfig)
+
             guard let healthURL = URL(string: "\(server.installBaseURL)/health") else {
                 throw SigningInstallerError.serverUnavailable
             }
-            var healthRequest = URLRequest(url: healthURL)
-            healthRequest.timeoutInterval = 8
-            let (_, healthResponse) = try await URLSession.shared.data(for: healthRequest)
+            let (_, healthResponse) = try await probeSession.data(for: URLRequest(url: healthURL))
             guard (healthResponse as? HTTPURLResponse)?.statusCode == 200 else {
                 throw SigningInstallerError.serverUnavailable
             }
@@ -56,13 +59,13 @@ enum SigningOTAInstaller {
                 throw SigningInstallerError.manifestUnavailable
             }
             var manifestRequest = URLRequest(url: manifestURL)
-            manifestRequest.timeoutInterval = 20
-            let (manifestData, manifestResponse) = try await URLSession.shared.data(for: manifestRequest)
+            manifestRequest.timeoutInterval = 8
+            let (manifestData, manifestResponse) = try await probeSession.data(for: manifestRequest)
             guard (manifestResponse as? HTTPURLResponse)?.statusCode == 200,
                   String(data: manifestData, encoding: .utf8)?.contains("<plist") == true else {
                 throw SigningInstallerError.manifestUnavailable
             }
-            print("[SignInstall] remote manifest ready: \(manifestURL.absoluteString)")
+            print("[SignInstall] local manifest ready: \(manifestURL.absoluteString)")
 
             guard let itmsURL = URL(string: server.itmsServicesURL),
                   UIApplication.shared.canOpenURL(itmsURL) else {
