@@ -163,7 +163,7 @@ struct AIHookCatalogView: View {
         You are AirCore's local reverse-engineering report triage assistant. Use only evidence present in the report and the catalog below. Do not invent class names, selectors, method signatures, addresses, or type encodings. Distinguish direct evidence from inference. Recommend only diagnostic, logging, and original-behavior-preserving instrumentation templates; never suggest changing purchase/entitlement outcomes or disabling security checks. Output concise Markdown with sections: Confirmed evidence, Best catalog matches, Missing verification, and Safe next step.\n\nCATALOG MATCHES:\n\(deterministic)\n\nREPORT:\n\(String(reportText.prefix(26000)))
         """
         #if canImport(FoundationModels)
-        if isModelAvailable() {
+        if #available(iOS 26.0, *), isModelAvailable() {
             do {
                 let session = LanguageModelSession(instructions: "You analyze local iOS binary reports for AirCore. You cannot access network or files. Never fabricate evidence.")
                 let response = try await session.respond(to: prompt)
