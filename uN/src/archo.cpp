@@ -109,7 +109,7 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 			m_pCodeSignSegment = pLoadCommand;
 			m_uCodeLength = BO(pcslc->dataoff);
 			m_pSignBase = m_pBase + m_uCodeLength;
-			m_uSignLength = ZSign::GetCodeSignatureLength(m_pSignBase);
+			m_uSignLength = UN::GetCodeSignatureLength(m_pSignBase);
 		}
 		break;
 		}
@@ -325,13 +325,13 @@ void ZArchO::PrintInfo()
 	if (NULL == m_pSignBase || m_uSignLength <= 0) {
 		ZLog::Warn(">>> Can't find CodeSignature segment!\n");
 	} else {
-		ZSign::ParseCodeSignature(m_pSignBase);
+		UN::ParseCodeSignature(m_pSignBase);
 	}
 
 	ZLog::Print("------------------------------------------------------------------\n");
 }
 
-bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset, 
+bool ZArchO::BuildCodeSignature(UNAsset* pSignAsset, 
 	bool bForce, 
 	const string& strBundleId, 
 	const string& strInfoSHA1, 
@@ -346,7 +346,7 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 
 	string strEmptyEntitlements = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";
 
-	// Fix #8 (zsign approach): Prefer the binary's EXISTING entitlements over
+	// Fix #8 (uN approach): Prefer the binary's EXISTING entitlements over
 	// provisioning profile entitlements. The provisioning profile often contains
 	// wildcards (e.g. TEAMID.*) that iOS rejects in code signatures. The original
 	// developer's entitlements are already correct and resolved.
@@ -356,15 +356,15 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 	string strEffectiveEntitlements = pSignAsset->m_strEntitleData;
 	if (IsExecute() && NULL != m_pSignBase && m_uSignLength > 0) {
 		string strExisting;
-		if (ZSign::GetExistingEntitlements(m_pSignBase, strExisting) && !strExisting.empty()) {
+		if (UN::GetExistingEntitlements(m_pSignBase, strExisting) && !strExisting.empty()) {
 			// Use existing entitlements from the binary's current code signature
 			strEffectiveEntitlements = strExisting;
 		}
 	}
 
-	ZSign::SlotBuildRequirements(strBundleId, pSignAsset->m_strSubjectCN, strRequirementsSlot);
-	ZSign::SlotBuildEntitlements(IsExecute() ? strEffectiveEntitlements : strEmptyEntitlements, strEntitlementsSlot);
-	ZSign::SlotBuildDerEntitlements(IsExecute() ? strEffectiveEntitlements : "", strDerEntitlementsSlot);
+	UN::SlotBuildRequirements(strBundleId, pSignAsset->m_strSubjectCN, strRequirementsSlot);
+	UN::SlotBuildEntitlements(IsExecute() ? strEffectiveEntitlements : strEmptyEntitlements, strEntitlementsSlot);
+	UN::SlotBuildDerEntitlements(IsExecute() ? strEffectiveEntitlements : "", strDerEntitlementsSlot);
 
 	string strRequirementsSlotSHA1;
 	string strRequirementsSlotSHA256;
@@ -398,11 +398,11 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 	uint32_t uCodeSlots1DataLength = 0;
 	uint32_t uCodeSlots256DataLength = 0;
 	if (!bForce) {
-		ZSign::GetCodeSignatureExistsCodeSlotsData(m_pSignBase, pCodeSlots1Data, uCodeSlots1DataLength, pCodeSlots256Data, uCodeSlots256DataLength);
+		UN::GetCodeSignatureExistsCodeSlotsData(m_pSignBase, pCodeSlots1Data, uCodeSlots1DataLength, pCodeSlots256Data, uCodeSlots256DataLength);
 	}
 
-	// Fix #9: Match zsign behavior for CS_EXECSEG_MAIN_BINARY.
-	// zsign only sets this for adhoc/singleBinary. For certificate-signed apps,
+	// Fix #9: Match uN behavior for CS_EXECSEG_MAIN_BINARY.
+	// uN only sets this for adhoc/singleBinary. For certificate-signed apps,
 	// the kernel infers main binary status from the code directory.
 	// Unconditionally setting it causes amfid rejection at launch
 	// (app shows icon briefly then closes).
@@ -413,7 +413,7 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 		}
 	}
 
-	// Match zsign: if get-task-allow is present (regardless of true/false),
+	// Match uN: if get-task-allow is present (regardless of true/false),
 	// set both MAIN_BINARY and ALLOW_UNSIGNED flags.
 	if (strEntitlementsSlot.size() > 8) {
 		string strPlistContent(strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
@@ -426,7 +426,7 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 	string strCodeDirectorySlot;
 	string strAltnateCodeDirectorySlot;
 	if (!pSignAsset->m_bSHA256Only) {
-		ZSign::SlotBuildCodeDirectory(false,
+		UN::SlotBuildCodeDirectory(false,
 			m_pBase,
 			m_uCodeLength,
 			pCodeSlots1Data,
@@ -445,7 +445,7 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 			strCodeDirectorySlot);
 	}
 
-	ZSign::SlotBuildCodeDirectory(true,
+	UN::SlotBuildCodeDirectory(true,
 		m_pBase,
 		m_uCodeLength,
 		pCodeSlots256Data,
@@ -470,7 +470,7 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 
 	string strCMSSignatureSlot;
 	if (!pSignAsset->m_bAdhoc) { //adhoc remove cms signature slot
-		ZSign::SlotBuildCMSSignature(pSignAsset, strCodeDirectorySlot, strAltnateCodeDirectorySlot, strCMSSignatureSlot);
+		UN::SlotBuildCMSSignature(pSignAsset, strCodeDirectorySlot, strAltnateCodeDirectorySlot, strCMSSignatureSlot);
 	}
 
 	uint32_t uCodeDirectorySlotLength = (uint32_t)strCodeDirectorySlot.size();
@@ -560,21 +560,21 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 	strOutput += strCMSSignatureSlot;
 
 	if (ZLog::IsDebug()) {
-		ZFile::WriteFile("./.msign_debug/Requirements.slot.new", strRequirementsSlot);
-		ZFile::WriteFile("./.msign_debug/Entitlements.slot.new", strEntitlementsSlot);
-		ZFile::WriteFile("./.msign_debug/Entitlements.der.slot.new", strDerEntitlementsSlot);
-		ZFile::WriteFile("./.msign_debug/Entitlements.plist.new", strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
-		ZFile::WriteFile("./.msign_debug/CodeDirectory_SHA1.slot.new", strCodeDirectorySlot);
-		ZFile::WriteFile("./.msign_debug/CodeDirectory_SHA256.slot.new", strAltnateCodeDirectorySlot);
-		ZFile::WriteFile("./.msign_debug/CMSSignature.slot.new", strCMSSignatureSlot);
-		ZFile::WriteFile("./.msign_debug/CMSSignature.der.new", strCMSSignatureSlot.data() + 8, strCMSSignatureSlot.size() - 8);
-		ZFile::WriteFile("./.msign_debug/CodeSignature.blob.new", strOutput);
+		ZFile::WriteFile("./.un_debug/Requirements.slot.new", strRequirementsSlot);
+		ZFile::WriteFile("./.un_debug/Entitlements.slot.new", strEntitlementsSlot);
+		ZFile::WriteFile("./.un_debug/Entitlements.der.slot.new", strDerEntitlementsSlot);
+		ZFile::WriteFile("./.un_debug/Entitlements.plist.new", strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
+		ZFile::WriteFile("./.un_debug/CodeDirectory_SHA1.slot.new", strCodeDirectorySlot);
+		ZFile::WriteFile("./.un_debug/CodeDirectory_SHA256.slot.new", strAltnateCodeDirectorySlot);
+		ZFile::WriteFile("./.un_debug/CMSSignature.slot.new", strCMSSignatureSlot);
+		ZFile::WriteFile("./.un_debug/CMSSignature.der.new", strCMSSignatureSlot.data() + 8, strCMSSignatureSlot.size() - 8);
+		ZFile::WriteFile("./.un_debug/CodeSignature.blob.new", strOutput);
 	}
 
 	return true;
 }
 
-bool ZArchO::Sign(ZSignAsset* pSignAsset, 
+bool ZArchO::Sign(UNAsset* pSignAsset, 
 					bool bForce, 
 					const string& strBundleId, 
 					const string& strInfoSHA1, 

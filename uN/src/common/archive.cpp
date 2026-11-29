@@ -1,6 +1,6 @@
 /*
  * archive.cpp
- * msign.party | DELvEK.net
+ * uN | DELvEK.net
  *
  * High-performance archive implementation using libzip:
  *   - No subprocess spawning (no system(), no fork/exec overhead)

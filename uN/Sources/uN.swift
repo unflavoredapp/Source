@@ -1,14 +1,14 @@
 //
-//  Zsign.swift
+//  uN.swift
 //  Feather
 //
 //  Created by samara on 17.04.2025.
 //
 
 import Foundation
-import Zsign
+import uN
 
-public enum Zsign {
+public enum uN {
 	/// Checks if the MachO-file is properly signed
 	/// - Parameter appExecutable: Executable
 	/// - Returns: True if its signed
@@ -68,7 +68,7 @@ public enum Zsign {
 	static public func setSkipSignPaths(_ paths: [String]) {
 		SetSkipSignPaths(paths)
 	}
-	/// Signs a folder (application bundle) using Zsign
+	/// Signs a folder (application bundle) using uN
 	/// - Parameters:
 	///   - appPath: Relative path to app bundle
 	///   - provisionPath: Relative path to a provisioning file (i.e. `samara.mobileprovision`)
@@ -94,7 +94,7 @@ public enum Zsign {
 		removeProvision: Bool = false,
 		completion: ((Bool, Error?) -> Void)? = nil
 	) -> Bool {
-		if zsign(
+		if un_sign(
 			appPath,
 			provisionPath,
 			p12Path,

@@ -99,7 +99,7 @@ bool ZBundle::GetSignFolderInfo(const string& strFolder, jvalue& jvNode, bool bG
 
 bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 {
-	// Flat approach (from zsign): collect ALL sub-bundles recursively into a
+	// Flat approach (from uN): collect ALL sub-bundles recursively into a
 	// single vector, sort deepest-first, then sign in order. This guarantees
 	// inner bundles are signed before parents without a recursive tree.
 	// The MachO magic number scan (not extension matching) prevents double-signing
@@ -355,13 +355,13 @@ bool ZBundle::SignNode(jvalue& jvNode)
 	}
 
 	// Sign sub-bundles (flat list, already depth-sorted deepest-first by GetObjectsToSign).
-	// Parallelize across siblings using cloned ZSignAssets. Each thread signs one bundle
+	// Parallelize across siblings using cloned UNAssets. Each thread signs one bundle
 	// independently. Fix #13: patch application-identifier for .appex plugins so amfid
 	// doesn't reject the host app on launch due to mismatched entitlements.
 	if (jvNode.has("folders")) {
 		struct SignJob {
 			ZBundle    *parent;
-			ZSignAsset *assetClone;
+			UNAsset *assetClone;
 			jvalue      nodeCopy;
 			bool        result;
 		};
@@ -625,7 +625,7 @@ bool ZBundle::ModifyBundleInfo(const string& strBundleId, const string& strBundl
 	return true;
 }
 
-bool ZBundle::SignFolder(ZSignAsset* pSignAsset,
+bool ZBundle::SignFolder(UNAsset* pSignAsset,
 							const string& strFolder,
 							const string& strBundleId,
 							const string& strBundleVersion,
@@ -703,7 +703,7 @@ bool ZBundle::SignFolder(ZSignAsset* pSignAsset,
 
 	string strCacheName;
 	ZSHA::SHA1Text(m_strAppFolder, strCacheName);
-	if (!ZFile::IsFileExistsV("./.zsign_cache/%s.json", strCacheName.c_str())) {
+	if (!ZFile::IsFileExistsV("./.un_cache/%s.json", strCacheName.c_str())) {
 		m_bForceSign = true;
 	}
 
@@ -720,7 +720,7 @@ bool ZBundle::SignFolder(ZSignAsset* pSignAsset,
 		}
 		GetNodeChangedFiles(jvRoot, excludeProvisioning);
 	} else {
-		jvRoot.read_from_file("./.zsign_cache/%s.json", strCacheName.c_str());
+		jvRoot.read_from_file("./.un_cache/%s.json", strCacheName.c_str());
 	}
 
 	string strAppName = jvRoot["name"];
@@ -741,8 +741,8 @@ bool ZBundle::SignFolder(ZSignAsset* pSignAsset,
 
 	if (SignNode(jvRoot)) {
 		if (bEnableCache) {
-			ZFile::CreateFolder("./.zsign_cache");
-			jvRoot.style_write_to_file("./.zsign_cache/%s.json", strCacheName.c_str());
+			ZFile::CreateFolder("./.un_cache");
+			jvRoot.style_write_to_file("./.un_cache/%s.json", strCacheName.c_str());
 		}
 		return true;
 	}

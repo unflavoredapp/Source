@@ -13,7 +13,7 @@ public:
 	bool Init(uint8_t* pBase, uint32_t uLength);
 
 public:
-	bool Sign(ZSignAsset* pSignAsset, 
+	bool Sign(UNAsset* pSignAsset, 
 				bool bForce, 
 				const string& strBundleId, 
 				const string& strInfoSHA1, 
@@ -33,7 +33,7 @@ private:
 	uint32_t	BO(uint32_t uVal);
 	const char* GetFileType(uint32_t uFileType);
 	const char* GetArch(int cpuType, int cpuSubType);
-	bool		BuildCodeSignature(ZSignAsset* pSignAsset, 
+	bool		BuildCodeSignature(UNAsset* pSignAsset, 
 									bool bForce, 
 									const string& strBundleId, 
 									const string& strInfoSHA1, 

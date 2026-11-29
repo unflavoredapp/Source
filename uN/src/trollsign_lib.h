@@ -8,7 +8,7 @@ extern "C" {
 
 /*
  * trollsign_lib.h
- * msign.party | DELvEK.net
+ * uN | DELvEK.net
  *
  * TrollSign CoreTrust Bypass interface
  */

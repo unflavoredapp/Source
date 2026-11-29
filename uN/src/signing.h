@@ -1,7 +1,7 @@
 #pragma once
 #include "openssl.h"
 
-class ZSign
+class UN
 {
 public:
 	
@@ -27,7 +27,7 @@ public:
 										bool isAdhoc,
 										string& strOutput);
 	
-	static bool SlotBuildCMSSignature(ZSignAsset* pSignAsset,
+	static bool SlotBuildCMSSignature(UNAsset* pSignAsset,
 										const string& strCodeDirectorySlot,
 										const string& strAltnateCodeDirectorySlot,
 										string& strOutput);

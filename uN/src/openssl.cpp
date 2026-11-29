@@ -8,7 +8,7 @@
 #include <openssl/pkcs12.h>
 #include <openssl/conf.h>
 
-const char* ZSignAsset::s_szAppleDevCACert = ""
+const char* UNAsset::s_szAppleDevCACert = ""
 "-----BEGIN CERTIFICATE-----\n"
 "MIIEIjCCAwqgAwIBAgIIAd68xDltoBAwDQYJKoZIhvcNAQEFBQAwYjELMAkGA1UE\n"
 "BhMCVVMxEzARBgNVBAoTCkFwcGxlIEluYy4xJjAkBgNVBAsTHUFwcGxlIENlcnRp\n"
@@ -35,7 +35,7 @@ const char* ZSignAsset::s_szAppleDevCACert = ""
 "tGwPDBUf\n"
 "-----END CERTIFICATE-----\n";
 
-const char* ZSignAsset::s_szAppleDevCACertG3 = ""
+const char* UNAsset::s_szAppleDevCACertG3 = ""
 "-----BEGIN CERTIFICATE-----\n"
 "MIIEUTCCAzmgAwIBAgIQfK9pCiW3Of57m0R6wXjF7jANBgkqhkiG9w0BAQsFADBi\n"
 "MQswCQYDVQQGEwJVUzETMBEGA1UEChMKQXBwbGUgSW5jLjEmMCQGA1UECxMdQXBw\n"
@@ -63,7 +63,7 @@ const char* ZSignAsset::s_szAppleDevCACertG3 = ""
 "UDSdlTs=\n"
 "-----END CERTIFICATE-----\n";
 
-const char* ZSignAsset::s_szAppleRootCACert = ""
+const char* UNAsset::s_szAppleRootCACert = ""
 "-----BEGIN CERTIFICATE-----\n"
 "MIIEuzCCA6OgAwIBAgIBAjANBgkqhkiG9w0BAQUFADBiMQswCQYDVQQGEwJVUzET\n"
 "MBEGA1UEChMKQXBwbGUgSW5jLjEmMCQGA1UECxMdQXBwbGUgQ2VydGlmaWNhdGlv\n"
@@ -93,7 +93,7 @@ const char* ZSignAsset::s_szAppleRootCACert = ""
 "UKqK1drk/NAJBzewdXUh\n"
 "-----END CERTIFICATE-----\n";
 
-ZSignAsset::OpenSSLInit::OpenSSLInit()
+UNAsset::OpenSSLInit::OpenSSLInit()
 {
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
 	OpenSSL_add_all_algorithms();
@@ -105,15 +105,15 @@ ZSignAsset::OpenSSLInit::OpenSSLInit()
 // Without this line, the OpenSSLInit() constructor never executes, meaning
 // OpenSSL_add_all_algorithms() / ERR_load_crypto_strings() are never called
 // on OpenSSL < 1.1.0, causing silent crypto failures or garbage signatures.
-ZSignAsset::OpenSSLInit ZSignAsset::s_OpenSSLInit;
+UNAsset::OpenSSLInit UNAsset::s_OpenSSLInit;
 
-bool ZSignAsset::CMSError()
+bool UNAsset::CMSError()
 {
 	ERR_print_errors_fp(stdout);
 	return false;
 }
 
-ZSignAsset::ZSignAsset()
+UNAsset::UNAsset()
 {
 	m_evpPKey = NULL;
 	m_x509Cert = NULL;
@@ -126,9 +126,9 @@ ZSignAsset::ZSignAsset()
 // Each signing thread must use its own Clone() — OpenSSL CMS operations are
 // not thread-safe when sharing the same EVP_PKEY/X509 across threads.
 // Caller owns the returned pointer and must delete it after use.
-ZSignAsset* ZSignAsset::Clone() const
+UNAsset* UNAsset::Clone() const
 {
-	ZSignAsset* c = new ZSignAsset();
+	UNAsset* c = new UNAsset();
 	c->m_bAdhoc         = m_bAdhoc;
 	c->m_bSHA256Only    = m_bSHA256Only;
 	c->m_bSingleBinary  = m_bSingleBinary;
@@ -142,12 +142,12 @@ ZSignAsset* ZSignAsset::Clone() const
 	c->m_x509Cert = m_x509Cert ? X509_dup((X509*)m_x509Cert)          : NULL;
 
 	if (m_evpPKey && !c->m_evpPKey) {
-		ZLog::Error(">>> ZSignAsset::Clone: EVP_PKEY_dup failed\n");
+		ZLog::Error(">>> UNAsset::Clone: EVP_PKEY_dup failed\n");
 		delete c;
 		return NULL;
 	}
 	if (m_x509Cert && !c->m_x509Cert) {
-		ZLog::Error(">>> ZSignAsset::Clone: X509_dup failed\n");
+		ZLog::Error(">>> UNAsset::Clone: X509_dup failed\n");
 		delete c;
 		return NULL;
 	}
@@ -155,7 +155,7 @@ ZSignAsset* ZSignAsset::Clone() const
 	return c;
 }
 
-void* ZSignAsset::GenerateASN1Type(const string& value)
+void* UNAsset::GenerateASN1Type(const string& value)
 {
 	long errline = -1;
 	char* genstr = NULL;
@@ -185,7 +185,7 @@ void* ZSignAsset::GenerateASN1Type(const string& value)
 	return ret;
 }
 
-bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHashData, const string& strCDHashesPlist, const string& strCodeDirectorySlotSHA1, const string& strAltnateCodeDirectorySlot256, string& strCMSOutput)
+bool UNAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHashData, const string& strCDHashesPlist, const string& strCodeDirectorySlotSHA1, const string& strAltnateCodeDirectorySlot256, string& strCMSOutput)
 {
 	if (!pscert || !pspkey) {
 		return CMSError();
@@ -321,7 +321,7 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 	return (!strCMSOutput.empty());
 }
 
-bool ZSignAsset::GetCMSContent(const string& strCMSDataInput, string& strContentOutput)
+bool UNAsset::GetCMSContent(const string& strCMSDataInput, string& strContentOutput)
 {
 	if (strCMSDataInput.empty()) {
 		return false;
@@ -348,7 +348,7 @@ bool ZSignAsset::GetCMSContent(const string& strCMSDataInput, string& strContent
 	return (!strContentOutput.empty());
 }
 
-bool ZSignAsset::GetCertSubjectCN(void* pcert, string& strSubjectCN)
+bool UNAsset::GetCertSubjectCN(void* pcert, string& strSubjectCN)
 {
 	if (!pcert) {
 		return CMSError();
@@ -377,7 +377,7 @@ bool ZSignAsset::GetCertSubjectCN(void* pcert, string& strSubjectCN)
 	return (!strSubjectCN.empty());
 }
 
-bool ZSignAsset::GetCertSubjectCN(const string& strCertData, string& strSubjectCN)
+bool UNAsset::GetCertSubjectCN(const string& strCertData, string& strSubjectCN)
 {
 	if (strCertData.empty()) {
 		return false;
@@ -396,7 +396,7 @@ bool ZSignAsset::GetCertSubjectCN(const string& strCertData, string& strSubjectC
 	return GetCertSubjectCN(cert, strSubjectCN);
 }
 
-void ZSignAsset::ParseCertSubject(const string& strSubject, jvalue& jvSubject)
+void UNAsset::ParseCertSubject(const string& strSubject, jvalue& jvSubject)
 {
 	vector<string> arrNodes;
 	ZUtil::StringSplit(strSubject, "/", arrNodes);
@@ -409,7 +409,7 @@ void ZSignAsset::ParseCertSubject(const string& strSubject, jvalue& jvSubject)
 	}
 }
 
-string ZSignAsset::ASN1_TIMEtoString(const void* time)
+string UNAsset::ASN1_TIMEtoString(const void* time)
 {
 	BIO* out = BIO_new(BIO_s_mem());
 	if (!out) {
@@ -429,7 +429,7 @@ string ZSignAsset::ASN1_TIMEtoString(const void* time)
 	return strTime;
 }
 
-bool ZSignAsset::GetCertInfo(void* pcert, jvalue& jvCertInfo)
+bool UNAsset::GetCertInfo(void* pcert, jvalue& jvCertInfo)
 {
 	if (!pcert) {
 		return CMSError();
@@ -470,7 +470,7 @@ bool ZSignAsset::GetCertInfo(void* pcert, jvalue& jvCertInfo)
 	return (!strIssuer.empty() && !strSubject.empty());
 }
 
-bool ZSignAsset::GetCMSInfo(uint8_t* pCMSData, uint32_t uCMSLength, jvalue& jvOutput)
+bool UNAsset::GetCMSInfo(uint8_t* pCMSData, uint32_t uCMSLength, jvalue& jvOutput)
 {
 	BIO* in = BIO_new(BIO_s_mem());
 	OPENSSL_assert((size_t)BIO_write(in, pCMSData, uCMSLength) == uCMSLength);
@@ -608,7 +608,7 @@ bool ZSignAsset::GetCMSInfo(uint8_t* pCMSData, uint32_t uCMSLength, jvalue& jvOu
 	return true;
 }
 
-bool ZSignAsset::Init(
+bool UNAsset::Init(
 	const string& strCertFile,
 	const string& strPKeyFile,
 	const string& strProvFile,
@@ -737,7 +737,7 @@ bool ZSignAsset::Init(
 	return true;
 }
 
-bool ZSignAsset::GenerateCMS(const string& strCDHashData, const string& strCDHashesPlist, const string& strCodeDirectorySlotSHA1, const string& strAltnateCodeDirectorySlot256, string& strCMSOutput)
+bool UNAsset::GenerateCMS(const string& strCDHashData, const string& strCDHashesPlist, const string& strCodeDirectorySlotSHA1, const string& strAltnateCodeDirectorySlot256, string& strCMSOutput)
 {
 	return GenerateCMS((X509*)m_x509Cert, (EVP_PKEY*)m_evpPKey, strCDHashData, strCDHashesPlist, strCodeDirectorySlotSHA1, strAltnateCodeDirectorySlot256, strCMSOutput);
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Flat MSIGN-style chrome (no iOS 26 Liquid Glass / materials).
+/// Flat uN-style chrome (no iOS 26 Liquid Glass / materials).
 enum FlatChrome {
     static let canvas = Color.black
     static let row = Color(white: 0.11)
@@ -14,7 +14,7 @@ struct LiquidGlassBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        // Prefer flat MSIGN canvas unless the user explicitly re-enables glass atmospherics.
+        // Prefer flat uN canvas unless the user explicitly re-enables glass atmospherics.
         if themeManager.liquidGlassEnabled {
             atmospheric
         } else {

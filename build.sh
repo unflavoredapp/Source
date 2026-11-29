@@ -123,7 +123,7 @@ echo ""; echo "==> Built: $APP_PATH"
 # Package: Payload/<App>.app → .ipa (no exportArchive — that needs a signing identity).
 rm -rf "$OUT"; mkdir -p "$OUT/Payload"
 cp -R "$APP_PATH" "$OUT/Payload/"
-# Re-signers (zsign) need write access to every Mach-O (Xcode ships some mode 0555).
+# Re-signers (uN) need write access to every Mach-O (Xcode ships some mode 0555).
 chmod -R u+rwX "$OUT/Payload"
 find "$OUT/Payload" -name "_CodeSignature" -type d -prune -exec rm -rf {} + 2>/dev/null || true
 find "$OUT/Payload" -name "embedded.mobileprovision" -delete 2>/dev/null || true

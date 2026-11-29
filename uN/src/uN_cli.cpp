@@ -13,7 +13,7 @@
 #include "common_win32.h"
 #endif
 
-#define ZSIGN_VERSION "0.7"
+#define UN_VERSION "0.7"
 
 const struct option options[] = {
 	{"debug", no_argument, NULL, 'd'},
@@ -43,14 +43,14 @@ const struct option options[] = {
 
 int usage()
 {
-	ZLog::PrintV("zsign (v%s) is a codesign alternative for iOS12+ on macOS, Linux and Windows. \nVisit https://github.com/zhlynn/zsign for more information.\n\n", ZSIGN_VERSION);
-	ZLog::Print("Usage: zsign [-options] [-k privkey.pem] [-m dev.prov] [-o output.ipa] file|folder\n");
+	ZLog::PrintV("uN (v%s) is a codesign alternative for iOS12+ on macOS, Linux and Windows. \nVisit https://github.com/zhlynn/uN for more information.\n\n", UN_VERSION);
+	ZLog::Print("Usage: uN [-options] [-k privkey.pem] [-m dev.prov] [-o output.ipa] file|folder\n");
 	ZLog::Print("options:\n");
 	ZLog::Print("-k, --pkey\t\tPath to private key or p12 file. (PEM or DER format)\n");
 	ZLog::Print("-m, --prov\t\tPath to mobile provisioning profile.\n");
 	ZLog::Print("-c, --cert\t\tPath to certificate file. (PEM or DER format)\n");
 	ZLog::Print("-a, --adhoc\t\tPerform ad-hoc signature only.\n");
-	ZLog::Print("-d, --debug\t\tGenerate debug output files. (.zsign_debug folder)\n");
+	ZLog::Print("-d, --debug\t\tGenerate debug output files. (.un_debug folder)\n");
 	ZLog::Print("-f, --force\t\tForce sign without cache when signing folder.\n");
 	ZLog::Print("-o, --output\t\tPath to output ipa file.\n");
 	ZLog::Print("-p, --password\t\tPassword for private key or p12 file.\n");
@@ -163,7 +163,7 @@ int main(int argc, char* argv[])
 			ZLog::SetLogLever(ZLog::E_NONE);
 			break;
 		case 'v': {
-			printf("version: %s\n", ZSIGN_VERSION);
+			printf("version: %s\n", UN_VERSION);
 			return 0;
 			}
 			break;
@@ -197,7 +197,7 @@ int main(int argc, char* argv[])
 	}
 
 	if (ZLog::IsDebug()) {
-		ZFile::CreateFolder("./.zsign_debug");
+		ZFile::CreateFolder("./.un_debug");
 		for (int i = optind; i < argc; i++) {
 			ZLog::DebugV(">>> Argument:\t%s\n", argv[i]);
 		}
@@ -220,7 +220,7 @@ int main(int argc, char* argv[])
 			}
 		}
 
-		ZSignAsset zsa;
+		UNAsset zsa;
 		if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword, bAdhoc, bSHA256Only, true)) {
 			return -1;
 		}
@@ -247,7 +247,7 @@ int main(int argc, char* argv[])
 	if (strOutputFile.empty()) {
 		if (bInstall) {
 			bTempOutputFile = true;
-			strOutputFile = ZFile::GetRealPathV("%s/zsign_temp_%llu.ipa", strTempFolder.c_str(), ZUtil::GetMicroSecond());
+			strOutputFile = ZFile::GetRealPathV("%s/un_temp_%llu.ipa", strTempFolder.c_str(), ZUtil::GetMicroSecond());
 		} else if (bZipFile) {
 			ZLog::ErrorV(">>> Use -o option to specify the output file.\n");
 			return -1;
@@ -255,7 +255,7 @@ int main(int argc, char* argv[])
 	}
 
 	//init
-	ZSignAsset zsa;
+	UNAsset zsa;
 	if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword, bAdhoc, bSHA256Only, false)) {
 		return -1;
 	}
@@ -268,7 +268,7 @@ int main(int argc, char* argv[])
 		bForce = true;
 		bTempFolder = true;
 		bEnableCache = false;
-		strFolder = ZFile::GetRealPathV("%s/zsign_folder_%llu", strTempFolder.c_str(), atimer.Reset());
+		strFolder = ZFile::GetRealPathV("%s/un_folder_%llu", strTempFolder.c_str(), atimer.Reset());
 		ZLog::PrintV(">>> Unzip:\t%s (%s) -> %s ... \n", strPath.c_str(), ZFile::GetFileSizeString(strPath.c_str()).c_str(), strFolder.c_str());
 		if (!Zip::Extract(strPath.c_str(), strFolder.c_str())) {
 			ZLog::ErrorV(">>> Unzip failed!\n");

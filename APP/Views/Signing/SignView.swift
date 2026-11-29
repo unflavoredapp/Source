@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import Combine
-import ZsignSwift
+import uNSwift
 
 struct ExtensionCredentialChoice: Hashable {
     var certificateID: UUID?
@@ -706,7 +706,7 @@ struct SignView: SwiftUI.View {
         ocspChecking = true
         tasks.replace(key: "ocsp") { token in
             let result: (Int32, Date?, String?) = await withCheckedContinuation { continuation in
-                Zsign.checkRevokage(
+                uN.checkRevokage(
                     provisionPath: profileURL.path,
                     p12Path: certificateURL.path,
                     p12Password: password

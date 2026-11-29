@@ -15,7 +15,7 @@ public:
 	bool Free();
 	void PrintInfo();
 	bool CheckSignature() const;
-	bool Sign(ZSignAsset* pSignAsset,
+	bool Sign(UNAsset* pSignAsset,
 				bool bForce, 
 				string strBundleId, 
 				string strInfoSHA1, 

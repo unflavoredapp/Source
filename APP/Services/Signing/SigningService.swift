@@ -1,6 +1,6 @@
 import Foundation
 import UIKit
-import ZsignSwift
+import uNSwift
 
 enum SigningPhase: String, Sendable {
     case idle
@@ -158,7 +158,7 @@ enum SigningEngineError: LocalizedError {
     }
 }
 
-private final class ZsignErrorBox: @unchecked Sendable {
+private final class uNErrorBox: @unchecked Sendable {
     private let lock = NSLock()
     private var error: Error?
 
@@ -277,8 +277,8 @@ enum SigningEngine {
             try applyInjections(task.injections, to: appURL, removeTargetPaths: task.removeTargetPaths, onUpdate: onUpdate)
         }
 
-        Zsign.setSkipSignPaths(targetCredentials.map(\.bundlePath))
-        defer { Zsign.setSkipSignPaths([]) }
+        uN.setSkipSignPaths(targetCredentials.map(\.bundlePath))
+        defer { uN.setSkipSignPaths([]) }
 
         for credentials in targetCredentials {
             let targetURL = appURL.appendingPathComponent(credentials.bundlePath, isDirectory: true)
@@ -316,8 +316,8 @@ enum SigningEngine {
         }
 
         try cancelFlag.throwIfCancelled()
-        onUpdate(SigningUpdate(phase: .signing, progress: 0.42, text: "sign  Zsign + \(task.certificate.commonName)", level: .phase))
-        try runZsign(task: task, cancelFlag: cancelFlag, appPath: appURL.path, entitlementsPath: entitlementsPath, onUpdate: onUpdate)
+        onUpdate(SigningUpdate(phase: .signing, progress: 0.42, text: "sign  uN + \(task.certificate.commonName)", level: .phase))
+        try runUN(task: task, cancelFlag: cancelFlag, appPath: appURL.path, entitlementsPath: entitlementsPath, onUpdate: onUpdate)
         try cancelFlag.throwIfCancelled()
         onUpdate(SigningUpdate(progress: 0.74, text: "signed  \(task.bundleIdentifier)", level: .success))
 
@@ -565,7 +565,7 @@ enum SigningEngine {
                     loadPath = "@executable_path/Frameworks/\(destinationName)"
                 }
 
-                let injected = Zsign.injectDyLib(appExecutable: executable.path, with: loadPath, weak: injection.weak)
+                let injected = uN.injectDyLib(appExecutable: executable.path, with: loadPath, weak: injection.weak)
                 guard injected else {
                     throw SigningEngineError.injectionFailed("\(injection.name) · \(targetID)")
                 }
@@ -585,10 +585,10 @@ enum SigningEngine {
         customIdentifier: String = "",
         removeProvision: Bool = false
     ) throws {
-        let box = ZsignErrorBox()
+        let box = uNErrorBox()
         let semaphore = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async {
-            let ok = Zsign.sign(
+            let ok = uN.sign(
                 appPath: targetURL.path,
                 provisionPath: profileURL.path,
                 p12Path: certificateURL.path,
@@ -604,7 +604,7 @@ enum SigningEngine {
                 }
             )
             if !ok {
-                box.set(box.get() ?? SigningEngineError.signFailed("Zsign returned false"))
+                box.set(box.get() ?? SigningEngineError.signFailed("uN returned false"))
             }
             semaphore.signal()
         }
@@ -678,7 +678,7 @@ enum SigningEngine {
         try updatedData.write(to: infoURL, options: .atomic)
     }
 
-    private static func runZsign(
+    private static func runUN(
         task: SigningIPTask,
         cancelFlag: SigningCancelFlag,
         appPath: String,
@@ -686,11 +686,11 @@ enum SigningEngine {
         onUpdate: @escaping @Sendable (SigningUpdate) -> Void
     ) throws {
         try cancelFlag.throwIfCancelled()
-        let box = ZsignErrorBox()
+        let box = uNErrorBox()
         let semaphore = DispatchSemaphore(value: 0)
-        let zsignEmbedsProfile = !task.removeProvision
+        let unEmbedsProfile = !task.removeProvision
         DispatchQueue.global(qos: .userInitiated).async {
-            let ok = Zsign.sign(
+            let ok = uN.sign(
                 appPath: appPath,
                 provisionPath: task.profileURL.path,
                 p12Path: task.certificateURL.path,
@@ -700,13 +700,13 @@ enum SigningEngine {
                 customName: task.displayName,
                 customVersion: task.version,
                 adhoc: false,
-                removeProvision: zsignEmbedsProfile,
+                removeProvision: unEmbedsProfile,
                 completion: { _, error in
                     box.set(error)
                 }
             )
             if !ok {
-                box.set(box.get() ?? SigningEngineError.signFailed("Zsign returned false"))
+                box.set(box.get() ?? SigningEngineError.signFailed("uN returned false"))
             }
             semaphore.signal()
         }
@@ -714,7 +714,7 @@ enum SigningEngine {
         if let error = box.get() {
             throw SigningEngineError.signFailed(error.localizedDescription)
         }
-        onUpdate(SigningUpdate(progress: 0.70, text: "zsign  completed", level: .detail))
+        onUpdate(SigningUpdate(progress: 0.70, text: "uN  completed", level: .detail))
     }
 
     private static func unpack(_ source: URL, to destination: URL) throws {
