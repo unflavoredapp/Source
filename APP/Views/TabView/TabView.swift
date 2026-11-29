@@ -253,12 +253,27 @@ struct TabbarView: View {
 
         return Group {
             if floating {
-                // AirShare / TetherLess FloatingTabBar — capsule glass dock.
+                // AirShare FloatingTabBar — liquid-glass capsule dock.
                 tabs
-                    .background(.ultraThinMaterial, in: Capsule(style: .continuous))
-                    .overlay {
+                    .background {
                         Capsule(style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+                            .fill(.ultraThinMaterial)
+                            .background(Capsule().fill(Color(white: 0.08).opacity(0.35)))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    LinearGradient(
+                                        colors: [
+                                            .white.opacity(0.32),
+                                            .white.opacity(0.06),
+                                            .white.opacity(0.14)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 0.8
+                                )
+                            )
+                            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
                     }
                     .padding(.horizontal, max(config.horizontalPadding, 12))
                     .padding(.bottom, 6)
