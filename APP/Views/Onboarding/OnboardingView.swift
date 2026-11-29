@@ -138,8 +138,8 @@ struct OnboardingView: View {
                 Button {
                     SoundEffects.play(.tap)
                     UserDefaults.standard.set(true, forKey: OnboardingView.completedKey)
-                    UserDefaults.standard.set(TabEnum.search.rawValue, forKey: "initialTab")
-                    TabRouter.shared.select(.search)
+                    UserDefaults.standard.set(TabEnum.browse.rawValue, forKey: "initialTab")
+                    TabRouter.shared.select(.browse)
                     onContinue()
                 } label: {
                     Text("onboarding_continue".localized)
