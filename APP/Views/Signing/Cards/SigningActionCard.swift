@@ -45,19 +45,8 @@ struct SigningActionCard: SwiftUI.View {
                 .buttonStyle(.plain)
                 .disabled(onRepackage == nil || isRunning || isRepackaging)
 
-                VStack(spacing: 2) {
-                    Text("Made by uNlicense")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Text("Powered by people’s UnL license")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                }
-                .frame(maxWidth: .infinity)
+                UnLCreditFooter(accent: accent)
+                    .frame(maxWidth: .infinity)
 
                 Button(action: onTap) {
                     VStack(spacing: 4) {

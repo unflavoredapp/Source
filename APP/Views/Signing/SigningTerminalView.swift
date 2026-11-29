@@ -248,14 +248,11 @@ struct SigningTerminalView: SwiftUI.View {
                 .disabled(session.outputURL == nil)
                 .accessibilityLabel("Download signed IPA")
 
-                VStack(spacing: 2) {
-                    Text("Made by uNlicense")
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.92))
-                    Text("Powered by people’s UnL license")
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
+                UnLCreditFooter(
+                    accent: .white.opacity(0.55),
+                    titleColor: .white.opacity(0.92),
+                    monospaced: true
+                )
                 .frame(maxWidth: .infinity)
 
                 if session.outcome == .running {
