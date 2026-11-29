@@ -1,56 +1,47 @@
+// Brand: uN · UNlicense
 #pragma once
-#include "common.h"
-#include "json.h"
+#include "common/common.h"
+#include "common/json.h"
 #include "openssl.h"
-#include <vector>
 #include <set>
 
-class ZBundle
+class ZAppBundle
 {
 public:
-	ZBundle();
+	ZAppBundle();
 
 public:
-	bool SignFolder(UNAsset* pSignAsset,
-					const string& strFolder,
-					const string& strBundleId,
-					const string& strBundleVersion,
-					const string& strDisplayName,
-					const vector<string>& arrDylibFiles,
-					bool bForce,
-					bool bWeakInject,
-					bool bEnableCache,
-					bool excludeProvisioning);
-
-public:
-	bool SignNode(jvalue& jvNode);
-	void GetNodeChangedFiles(jvalue& jvNode, bool excludeProvisioning);
-	void GetChangedFiles(jvalue& jvNode, vector<string>& arrChangedFiles);
-	bool ModifyPluginsBundleId(const string& strOldBundleId, const string& strNewBundleId);
-	bool ModifyBundleInfo(const string& strBundleId, const string& strBundleVersion, const string& strDisplayName);
-
-public:
-	bool FindAppFolder(const string& strFolder, string& strAppFolder);
-	bool GetObjectsToSign(const string& strFolder, jvalue& jvInfo);
-	bool GetSignFolderInfo(const string& strFolder, jvalue& jvNode, bool bGetName = false);
-
-public:
-	bool GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes);
-
-public:
-	bool			m_bForceSign;
-	bool			m_bWeakInject;
-	UNAsset*		m_pSignAsset;
-	vector<string>	m_arrInjectDylibs;
-	/// Entitlements before per-bundle wildcard resolution (Fix #7 / #13).
-	string			m_strEntitleTemplate;
-
-public:
-	static std::set<std::string> s_skipSignPaths;
-	static bool IsSignPathSkipped(const std::string& path);
-	string			m_strAppFolder;
-	string signFailedFiles;
+	bool SignFolder(ZSignAsset *pSignAsset, const string &strFolder, const string &strBundleID, const string &strBundleVersion, const string &strDisplayName, const string &strDyLibFile, bool bForce, bool bWeakInject, bool bEnableCache, bool dontGenerateEmbeddedMobileProvision, bool bParallel = false);
 
 private:
-	void ApplyEntitlementsForBundle(const string& strBundleId);
+	bool SignNode(JValue &jvNode);
+	bool VerifyResourceSeal(JValue &jvNode);
+	void GetNodeChangedFiles(JValue &jvNode, bool dontGenerateEmbeddedMobileProvision);
+	void GetChangedFiles(JValue &jvNode, vector<string> &arrChangedFiles);
+	void GetPlugIns(const string &strFolder, vector<string> &arrPlugIns);
+	void ApplyEntitlementsForBundle(const string &strBundleId);
+
+private:
+	bool FindAppFolder(const string &strFolder, string &strAppFolder);
+	bool GetObjectsToSign(const string &strFolder, JValue &jvInfo);
+	bool GetSignFolderInfo(const string &strFolder, JValue &jvNode, bool bGetName = false);
+
+private:
+	bool GenerateCodeResources(const string &strFolder, JValue &jvCodeRes);
+	void GetFolderFiles(const string &strFolder, const string &strBaseFolder, set<string> &setFiles);
+
+private:
+	bool m_bForceSign;
+	bool m_bWeakInject;
+	string m_strDyLibPath;
+	ZSignAsset *m_pSignAsset;
+	bool m_bParallel;
+	/// Entitlements before per-bundle TeamID.* resolution
+	string m_strEntitleTemplate;
+
+public:
+	string m_strAppFolder;
+	string signFailedFiles;
+	static std::set<std::string> s_skipSignPaths;
+	static bool IsSignPathSkipped(const std::string &path);
 };

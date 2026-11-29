@@ -1,11 +1,9 @@
-#include "common.h"
-#include "json.h"
+// Brand: uN · UNlicense
+#include "common/common.h"
+#include "common/json.h"
 #include "archo.h"
 #include "signing.h"
-#include <set>
-#include <vector>
 
-// s_uExecSegLimit is now an instance member (see archo.h) — removed static definition
 
 ZArchO::ZArchO()
 {
@@ -16,80 +14,94 @@ ZArchO::ZArchO()
 	m_uSignLength = 0;
 	m_pHeader = NULL;
 	m_uHeaderSize = 0;
-	m_uFileType = 0;
 	m_bEncrypted = false;
-	m_b64Bit = false;
+	m_b64 = false;
 	m_bBigEndian = false;
 	m_bEnoughSpace = true;
 	m_pCodeSignSegment = NULL;
 	m_pLinkEditSegment = NULL;
 	m_uLoadCommandsFreeSpace = 0;
-	s_uExecSegLimit = 0;  // Fix #8: initialize per-instance (no longer static)
+	m_uExecSegLimit = 0;
 }
 
-bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
+bool ZArchO::Init(uint8_t *pBase, uint32_t uLength)
 {
-	if (NULL == pBase || uLength <= 0) {
+	if (NULL == pBase || uLength <= 0)
+	{
 		return false;
 	}
 
 	m_pBase = pBase;
 	m_uLength = uLength;
 	m_uCodeLength = (uLength % 16 == 0) ? uLength : uLength + 16 - (uLength % 16);
-	m_pHeader = (mach_header*)m_pBase;
-	if (MH_MAGIC != m_pHeader->magic && MH_CIGAM != m_pHeader->magic && MH_MAGIC_64 != m_pHeader->magic && MH_CIGAM_64 != m_pHeader->magic) {
+	m_pHeader = (mach_header *)m_pBase;
+	if (MH_MAGIC != m_pHeader->magic && MH_CIGAM != m_pHeader->magic && MH_MAGIC_64 != m_pHeader->magic && MH_CIGAM_64 != m_pHeader->magic)
+	{
 		return false;
 	}
 
-	m_uFileType = BO(m_pHeader->filetype);
-	m_b64Bit = (MH_MAGIC_64 == m_pHeader->magic || MH_CIGAM_64 == m_pHeader->magic) ? true : false;
+	m_b64 = (MH_MAGIC_64 == m_pHeader->magic || MH_CIGAM_64 == m_pHeader->magic) ? true : false;
 	m_bBigEndian = (MH_CIGAM == m_pHeader->magic || MH_CIGAM_64 == m_pHeader->magic) ? true : false;
-	m_uHeaderSize = m_b64Bit ? sizeof(mach_header_64) : sizeof(mach_header);
+	m_uHeaderSize = m_b64 ? sizeof(mach_header_64) : sizeof(mach_header);
 
-	uint8_t* pLoadCommand = m_pBase + m_uHeaderSize;
-	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
-		load_command* plc = (load_command*)pLoadCommand;
-		switch (BO(plc->cmd)) {
+	uint8_t *pLoadCommand = m_pBase + m_uHeaderSize;
+	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++)
+	{
+		load_command *plc = (load_command *)pLoadCommand;
+		switch (BO(plc->cmd))
+		{
 		case LC_SEGMENT:
 		{
-			segment_command* seglc = (segment_command*)pLoadCommand;
-			if (0 == strcmp("__TEXT", seglc->segname)) {
-				// Fix #10: Apply BO() byte-swap — vmsize is in the binary's native byte
-				// order, which may differ from the host. Without this, execSegLimit is
-				// garbage on big-endian binaries and can cause kernel validation failure.
-				s_uExecSegLimit = BO(seglc->vmsize);
-				for (uint32_t j = 0; j < BO(seglc->nsects); j++) {
-					section* sect = (section*)((pLoadCommand + sizeof(segment_command)) + sizeof(section) * j);
-					if (0 == strcmp("__text", sect->sectname)) {
-						if (BO(sect->offset) > (BO(m_pHeader->sizeofcmds) + m_uHeaderSize)) {
+			segment_command *seglc = (segment_command *)pLoadCommand;
+			if (0 == strcmp("__TEXT", seglc->segname))
+			{
+				m_uExecSegLimit = seglc->vmsize;
+				for (uint32_t j = 0; j < BO(seglc->nsects); j++)
+				{
+					section *sect = (section *)((pLoadCommand + sizeof(segment_command)) + sizeof(section) * j);
+					if (0 == strcmp("__text", sect->sectname))
+					{
+						if (BO(sect->offset) > (BO(m_pHeader->sizeofcmds) + m_uHeaderSize))
+						{
 							m_uLoadCommandsFreeSpace = BO(sect->offset) - BO(m_pHeader->sizeofcmds) - m_uHeaderSize;
 						}
-					} else if (0 == strcmp("__info_plist", sect->sectname)) {
-						m_strInfoPlist.append((const char*)m_pBase + BO(sect->offset), BO(sect->size));
+					}
+					else if (0 == strcmp("__info_plist", sect->sectname))
+					{
+						m_strInfoPlist.append((const char *)m_pBase + BO(sect->offset), BO(sect->size));
 					}
 				}
-			} else if (0 == strcmp("__LINKEDIT", seglc->segname)) {
+			}
+			else if (0 == strcmp("__LINKEDIT", seglc->segname))
+			{
 				m_pLinkEditSegment = pLoadCommand;
 			}
 		}
 		break;
 		case LC_SEGMENT_64:
 		{
-			segment_command_64* seglc = (segment_command_64*)pLoadCommand;
-			if (0 == strcmp("__TEXT", seglc->segname)) {
-				// Fix #10: BO() applied for consistency and correctness on big-endian slices
-				s_uExecSegLimit = BO((uint32_t)seglc->vmsize);
-				for (uint32_t j = 0; j < BO(seglc->nsects); j++) {
-					section_64* sect = (section_64*)((pLoadCommand + sizeof(segment_command_64)) + sizeof(section_64) * j);
-					if (0 == strcmp("__text", sect->sectname)) {
-						if (BO(sect->offset) > (BO(m_pHeader->sizeofcmds) + m_uHeaderSize)) {
+			segment_command_64 *seglc = (segment_command_64 *)pLoadCommand;
+			if (0 == strcmp("__TEXT", seglc->segname))
+			{
+				m_uExecSegLimit = seglc->vmsize;
+				for (uint32_t j = 0; j < BO(seglc->nsects); j++)
+				{
+					section_64 *sect = (section_64 *)((pLoadCommand + sizeof(segment_command_64)) + sizeof(section_64) * j);
+					if (0 == strcmp("__text", sect->sectname))
+					{
+						if (BO(sect->offset) > (BO(m_pHeader->sizeofcmds) + m_uHeaderSize))
+						{
 							m_uLoadCommandsFreeSpace = BO(sect->offset) - BO(m_pHeader->sizeofcmds) - m_uHeaderSize;
 						}
-					} else if (0 == strcmp("__info_plist", sect->sectname)) {
-						m_strInfoPlist.append((const char*)m_pBase + BO(sect->offset), BO((uint32_t)sect->size));
+					}
+					else if (0 == strcmp("__info_plist", sect->sectname))
+					{
+						m_strInfoPlist.append((const char *)m_pBase + BO(sect->offset), BO((uint32_t)sect->size));
 					}
 				}
-			} else if (0 == strcmp("__LINKEDIT", seglc->segname)) {
+			}
+			else if (0 == strcmp("__LINKEDIT", seglc->segname))
+			{
 				m_pLinkEditSegment = pLoadCommand;
 			}
 		}
@@ -97,19 +109,20 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 		case LC_ENCRYPTION_INFO:
 		case LC_ENCRYPTION_INFO_64:
 		{
-			encryption_info_command* crypt_cmd = (encryption_info_command*)pLoadCommand;
-			if (BO(crypt_cmd->cryptid) >= 1) {
+			encryption_info_command *crypt_cmd = (encryption_info_command *)pLoadCommand;
+			if (BO(crypt_cmd->cryptid) >= 1)
+			{
 				m_bEncrypted = true;
 			}
 		}
 		break;
 		case LC_CODE_SIGNATURE:
 		{
-			codesignature_command* pcslc = (codesignature_command*)pLoadCommand;
+			codesignature_command *pcslc = (codesignature_command *)pLoadCommand;
 			m_pCodeSignSegment = pLoadCommand;
 			m_uCodeLength = BO(pcslc->dataoff);
 			m_pSignBase = m_pBase + m_uCodeLength;
-			m_uSignLength = UN::GetCodeSignatureLength(m_pSignBase);
+			m_uSignLength = GetCodeSignatureLength(m_pSignBase);
 		}
 		break;
 		}
@@ -120,12 +133,14 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 	return true;
 }
 
-const char* ZArchO::GetArch(int cpuType, int cpuSubType)
+const char *ZArchO::GetArch(int cpuType, int cpuSubType)
 {
-	switch (cpuType) {
+	switch (cpuType)
+	{
 	case CPU_TYPE_ARM:
 	{
-		switch (cpuSubType) {
+		switch (cpuSubType)
+		{
 		case CPU_SUBTYPE_ARM_V6:
 			return "armv6";
 			break;
@@ -146,7 +161,8 @@ const char* ZArchO::GetArch(int cpuType, int cpuSubType)
 	break;
 	case CPU_TYPE_ARM64:
 	{
-		switch (cpuSubType) {
+		switch (cpuSubType)
+		{
 		case CPU_SUBTYPE_ARM64_ALL:
 			return "arm64";
 			break;
@@ -161,7 +177,8 @@ const char* ZArchO::GetArch(int cpuType, int cpuSubType)
 	break;
 	case CPU_TYPE_ARM64_32:
 	{
-		switch (cpuSubType) {
+		switch (cpuSubType)
+		{
 		case CPU_SUBTYPE_ARM64_ALL:
 			return "arm64_32";
 			break;
@@ -173,21 +190,32 @@ const char* ZArchO::GetArch(int cpuType, int cpuSubType)
 	break;
 	case CPU_TYPE_X86:
 	{
-		return "x86_32";
+		switch (cpuSubType)
+		{
+		default:
+			return "x86_32";
+			break;
+		}
 	}
 	break;
 	case CPU_TYPE_X86_64:
 	{
-		return "x86_64";
+		switch (cpuSubType)
+		{
+		default:
+			return "x86_64";
+			break;
+		}
 	}
 	break;
 	}
 	return "unknown";
 }
 
-const char* ZArchO::GetFileType(uint32_t uFileType)
+const char *ZArchO::GetFileType(uint32_t uFileType)
 {
-	switch (uFileType) {
+	switch (uFileType)
+	{
 	case MH_OBJECT:
 		return "MH_OBJECT";
 		break;
@@ -232,51 +260,54 @@ uint32_t ZArchO::BO(uint32_t uValue)
 
 bool ZArchO::IsExecute()
 {
-	if (NULL != m_pHeader) {
+	if (NULL != m_pHeader)
+	{
 		return (MH_EXECUTE == BO(m_pHeader->filetype));
 	}
 	return false;
 }
 
-bool ZArchO::IsSigned() const 
+bool ZArchO::IsSigned() const
 {
 	if (NULL == m_pSignBase || m_uSignLength <= 0) {
-		ZLog::PrintV("File is not signed.\n");
 		return false;
 	}
-	
-	ZLog::PrintV("File is signed.\n");
 	return true;
 }
 
 void ZArchO::PrintInfo()
 {
-	if (NULL == m_pHeader) {
+	if (NULL == m_pHeader)
+	{
 		return;
 	}
 
 	ZLog::Print("------------------------------------------------------------------\n");
 	ZLog::Print(">>> MachO Info: \n");
 	ZLog::PrintV("\tFileType: \t%s\n", GetFileType(BO(m_pHeader->filetype)));
-	ZLog::PrintV("\tTotalSize: \t%u (%s)\n", m_uLength, ZUtil::FormatSize(m_uLength).c_str());
-	ZLog::PrintV("\tPlatform: \t%u\n", m_b64Bit ? 64 : 32);
+	ZLog::PrintV("\tTotalSize: \t%u (%s)\n", m_uLength, FormatSize(m_uLength).c_str());
+	ZLog::PrintV("\tPlatform: \t%u\n", m_b64 ? 64 : 32);
 	ZLog::PrintV("\tCPUArch: \t%s\n", GetArch(BO(m_pHeader->cputype), BO(m_pHeader->cpusubtype)));
 	ZLog::PrintV("\tCPUType: \t0x%x\n", BO(m_pHeader->cputype));
 	ZLog::PrintV("\tCPUSubType: \t0x%x\n", BO(m_pHeader->cpusubtype));
 	ZLog::PrintV("\tBigEndian: \t%d\n", m_bBigEndian);
 	ZLog::PrintV("\tEncrypted: \t%d\n", m_bEncrypted);
 	ZLog::PrintV("\tCommandCount: \t%d\n", BO(m_pHeader->ncmds));
-	ZLog::PrintV("\tCodeLength: \t%d (%s)\n", m_uCodeLength, ZUtil::FormatSize(m_uCodeLength).c_str());
-	ZLog::PrintV("\tSignLength: \t%d (%s)\n", m_uSignLength, ZUtil::FormatSize(m_uSignLength).c_str());
-	ZLog::PrintV("\tSpareLength: \t%d (%s)\n", m_uLength - m_uCodeLength - m_uSignLength, ZUtil::FormatSize(m_uLength - m_uCodeLength - m_uSignLength).c_str());
+	ZLog::PrintV("\tCodeLength: \t%d (%s)\n", m_uCodeLength, FormatSize(m_uCodeLength).c_str());
+	ZLog::PrintV("\tSignLength: \t%d (%s)\n", m_uSignLength, FormatSize(m_uSignLength).c_str());
+	ZLog::PrintV("\tSpareLength: \t%d (%s)\n", m_uLength - m_uCodeLength - m_uSignLength, FormatSize(m_uLength - m_uCodeLength - m_uSignLength).c_str());
 
-	uint8_t* pLoadCommand = m_pBase + m_uHeaderSize;
-	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
-		load_command* plc = (load_command*)pLoadCommand;
-		if (LC_VERSION_MIN_IPHONEOS == BO(plc->cmd)) {
-			ZLog::PrintV("\tMIN_IPHONEOS: \t0x%x\n", *((uint32_t*)(pLoadCommand + sizeof(load_command))));
-		} else if (LC_RPATH == BO(plc->cmd)) {
-			ZLog::PrintV("\tLC_RPATH: \t%s\n", (char*)(pLoadCommand + sizeof(load_command) + 4));
+	uint8_t *pLoadCommand = m_pBase + m_uHeaderSize;
+	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++)
+	{
+		load_command *plc = (load_command *)pLoadCommand;
+		if (LC_VERSION_MIN_IPHONEOS == BO(plc->cmd))
+		{
+			ZLog::PrintV("\tMIN_IPHONEOS: \t0x%x\n", *((uint32_t *)(pLoadCommand + sizeof(load_command))));
+		}
+		else if (LC_RPATH == BO(plc->cmd))
+		{
+			ZLog::PrintV("\tLC_RPATH: \t%s\n", (char *)(pLoadCommand + sizeof(load_command) + 4));
 		}
 		pLoadCommand += BO(plc->cmdsize);
 	}
@@ -284,193 +315,178 @@ void ZArchO::PrintInfo()
 	bool bHasWeakDylib = false;
 	ZLog::PrintV("\tLC_LOAD_DYLIB: \n");
 	pLoadCommand = m_pBase + m_uHeaderSize;
-	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
-		load_command* plc = (load_command*)pLoadCommand;
-		if (LC_LOAD_DYLIB == BO(plc->cmd)) {
-			dylib_command* dlc = (dylib_command*)pLoadCommand;
-			const char* szDylib = (const char*)(pLoadCommand + BO(dlc->dylib.name.offset));
-			ZLog::PrintV("\t\t\t%s\n", szDylib);
-		} else if (LC_LOAD_WEAK_DYLIB == BO(plc->cmd)) {
+	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++)
+	{
+		load_command *plc = (load_command *)pLoadCommand;
+		if (LC_LOAD_DYLIB == BO(plc->cmd))
+		{
+			dylib_command *dlc = (dylib_command *)pLoadCommand;
+			const char *szDyLib = (const char *)(pLoadCommand + BO(dlc->dylib.name.offset));
+			ZLog::PrintV("\t\t\t%s\n", szDyLib);
+		}
+		else if (LC_LOAD_WEAK_DYLIB == BO(plc->cmd))
+		{
 			bHasWeakDylib = true;
 		}
 		pLoadCommand += BO(plc->cmdsize);
 	}
 
-	if (bHasWeakDylib) {
+	if (bHasWeakDylib)
+	{
 		ZLog::PrintV("\tLC_LOAD_WEAK_DYLIB: \n");
 		pLoadCommand = m_pBase + m_uHeaderSize;
-		for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
-			load_command* plc = (load_command*)pLoadCommand;
-			if (LC_LOAD_WEAK_DYLIB == BO(plc->cmd)) {
-				dylib_command* dlc = (dylib_command*)pLoadCommand;
-				const char* szDylib = (const char*)(pLoadCommand + BO(dlc->dylib.name.offset));
-				ZLog::PrintV("\t\t\t%s (weak)\n", szDylib);
+		for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++)
+		{
+			load_command *plc = (load_command *)pLoadCommand;
+			if (LC_LOAD_WEAK_DYLIB == BO(plc->cmd))
+			{
+				dylib_command *dlc = (dylib_command *)pLoadCommand;
+				const char *szDyLib = (const char *)(pLoadCommand + BO(dlc->dylib.name.offset));
+				ZLog::PrintV("\t\t\t%s (weak)\n", szDyLib);
 			}
 			pLoadCommand += BO(plc->cmdsize);
 		}
 	}
 
-	if (!m_strInfoPlist.empty()) {
+	if (!m_strInfoPlist.empty())
+	{
 		ZLog::Print("\n>>> Embedded Info.plist: \n");
 		ZLog::PrintV("\tlength: \t%lu\n", m_strInfoPlist.size());
 
 		string strInfoPlist = m_strInfoPlist;
-		ZUtil::StringReplace(strInfoPlist, "\n", "\n\t\t\t");
+		PWriter::StringReplace(strInfoPlist, "\n", "\n\t\t\t");
 		ZLog::PrintV("\tcontent: \t%s\n", strInfoPlist.c_str());
 
-		ZSHA::PrintData1("\tSHA-1:  \t", m_strInfoPlist);
-		ZSHA::PrintData256("\tSHA-256:\t", m_strInfoPlist);
+		PrintDataSHASum("\tSHA-1:  \t", E_SHASUM_TYPE_1, m_strInfoPlist);
+		PrintDataSHASum("\tSHA-256:\t", E_SHASUM_TYPE_256, m_strInfoPlist);
 	}
 
-	if (NULL == m_pSignBase || m_uSignLength <= 0) {
-		ZLog::Warn(">>> Can't find CodeSignature segment!\n");
-	} else {
-		UN::ParseCodeSignature(m_pSignBase);
+	if (NULL == m_pSignBase || m_uSignLength <= 0)
+	{
+		ZLog::Warn(">>> Can't Find CodeSignature Segment!\n");
+	}
+	else
+	{
+		ParseCodeSignature(m_pSignBase);
 	}
 
 	ZLog::Print("------------------------------------------------------------------\n");
 }
 
-bool ZArchO::BuildCodeSignature(UNAsset* pSignAsset, 
-	bool bForce, 
-	const string& strBundleId, 
-	const string& strInfoSHA1, 
-	const string& strInfoSHA256, 
-	const string& strCodeResourcesSHA1, 
-	const string& strCodeResourcesSHA256, 
-	string& strOutput)
+bool ZArchO::BuildCodeSignature(ZSignAsset *pSignAsset, bool bForce, const string &strBundleId, const string &strInfoPlistSHA1, const string &strInfoPlistSHA256, const string &strCodeResourcesSHA1, const string &strCodeResourcesSHA256, string &strOutput)
 {
 	string strRequirementsSlot;
 	string strEntitlementsSlot;
 	string strDerEntitlementsSlot;
 
 	string strEmptyEntitlements = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";
-
-	// Fix #8 (uN approach): Prefer the binary's EXISTING entitlements over
-	// provisioning profile entitlements. The provisioning profile often contains
-	// wildcards (e.g. TEAMID.*) that iOS rejects in code signatures. The original
-	// developer's entitlements are already correct and resolved.
-	// Only use pSignAsset->m_strEntitleData if:
-	//   (a) explicit -e entitlements file was provided, OR
-	//   (b) no existing entitlements found in the binary's current code signature
-	string strEffectiveEntitlements = pSignAsset->m_strEntitleData;
-	if (IsExecute() && NULL != m_pSignBase && m_uSignLength > 0) {
-		string strExisting;
-		if (UN::GetExistingEntitlements(m_pSignBase, strExisting) && !strExisting.empty()) {
-			// Use existing entitlements from the binary's current code signature
-			strEffectiveEntitlements = strExisting;
-		}
-	}
-
-	UN::SlotBuildRequirements(strBundleId, pSignAsset->m_strSubjectCN, strRequirementsSlot);
-	UN::SlotBuildEntitlements(IsExecute() ? strEffectiveEntitlements : strEmptyEntitlements, strEntitlementsSlot);
-	UN::SlotBuildDerEntitlements(IsExecute() ? strEffectiveEntitlements : "", strDerEntitlementsSlot);
+	SlotBuildRequirements(strBundleId, pSignAsset->m_strSubjectCN, strRequirementsSlot);
+	SlotBuildEntitlements(IsExecute() ? pSignAsset->m_strEntitlementsData : strEmptyEntitlements, strEntitlementsSlot);
+	SlotBuildDerEntitlements(IsExecute() ? pSignAsset->m_strEntitlementsData : "", strDerEntitlementsSlot);
 
 	string strRequirementsSlotSHA1;
 	string strRequirementsSlotSHA256;
-	if (strRequirementsSlot.empty()) { //empty
+	if (strRequirementsSlot.empty())
+	{ //empty
 		strRequirementsSlotSHA1.append(20, 0);
 		strRequirementsSlotSHA256.append(32, 0);
-	} else {
-		ZSHA::SHA(strRequirementsSlot, strRequirementsSlotSHA1, strRequirementsSlotSHA256);
+	}
+	else
+	{
+		SHASum(strRequirementsSlot, strRequirementsSlotSHA1, strRequirementsSlotSHA256);
 	}
 
 	string strEntitlementsSlotSHA1;
 	string strEntitlementsSlotSHA256;
-	if (strEntitlementsSlot.empty()) { //empty
+	if (strEntitlementsSlot.empty())
+	{ //empty
 		strEntitlementsSlotSHA1.append(20, 0);
 		strEntitlementsSlotSHA256.append(32, 0);
-	} else {
-		ZSHA::SHA(strEntitlementsSlot, strEntitlementsSlotSHA1, strEntitlementsSlotSHA256);
+	}
+	else
+	{
+		SHASum(strEntitlementsSlot, strEntitlementsSlotSHA1, strEntitlementsSlotSHA256);
 	}
 
 	string strDerEntitlementsSlotSHA1;
 	string strDerEntitlementsSlotSHA256;
-	if (strDerEntitlementsSlot.empty()) { //empty
+	if (strDerEntitlementsSlot.empty())
+	{ //empty
 		strDerEntitlementsSlotSHA1.append(20, 0);
 		strDerEntitlementsSlotSHA256.append(32, 0);
-	} else {
-		ZSHA::SHA(strDerEntitlementsSlot, strDerEntitlementsSlotSHA1, strDerEntitlementsSlotSHA256);
+	}
+	else
+	{
+		SHASum(strDerEntitlementsSlot, strDerEntitlementsSlotSHA1, strDerEntitlementsSlotSHA256);
 	}
 
-	uint8_t* pCodeSlots1Data = NULL;
-	uint8_t* pCodeSlots256Data = NULL;
+	uint8_t *pCodeSlots1Data = NULL;
+	uint8_t *pCodeSlots256Data = NULL;
 	uint32_t uCodeSlots1DataLength = 0;
 	uint32_t uCodeSlots256DataLength = 0;
-	if (!bForce) {
-		UN::GetCodeSignatureExistsCodeSlotsData(m_pSignBase, pCodeSlots1Data, uCodeSlots1DataLength, pCodeSlots256Data, uCodeSlots256DataLength);
+	if (!bForce)
+	{
+		GetCodeSignatureExistsCodeSlotsData(m_pSignBase, pCodeSlots1Data, uCodeSlots1DataLength, pCodeSlots256Data, uCodeSlots256DataLength);
 	}
 
-	// Fix #9: Match uN behavior for CS_EXECSEG_MAIN_BINARY.
-	// uN only sets this for adhoc/singleBinary. For certificate-signed apps,
-	// the kernel infers main binary status from the code directory.
-	// Unconditionally setting it causes amfid rejection at launch
-	// (app shows icon briefly then closes).
-	uint64_t uExecSegFlags = 0;
-	if (MH_EXECUTE == m_uFileType) {
-		if (pSignAsset->m_bAdhoc || pSignAsset->m_bSingleBinary) {
-			uExecSegFlags = CS_EXECSEG_MAIN_BINARY;
-		}
-	}
-
-	// Match uN: if get-task-allow is present (regardless of true/false),
-	// set both MAIN_BINARY and ALLOW_UNSIGNED flags.
-	if (strEntitlementsSlot.size() > 8) {
-		string strPlistContent(strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
-		size_t gtaPos = strPlistContent.find("<key>get-task-allow</key>");
-		if (gtaPos != string::npos) {
-			uExecSegFlags |= CS_EXECSEG_MAIN_BINARY | CS_EXECSEG_ALLOW_UNSIGNED;
-		}
-	}
-
-	string strCodeDirectorySlot;
-	string strAltnateCodeDirectorySlot;
-	if (!pSignAsset->m_bSHA256Only) {
-		UN::SlotBuildCodeDirectory(false,
-			m_pBase,
-			m_uCodeLength,
-			pCodeSlots1Data,
-			uCodeSlots1DataLength,
-			s_uExecSegLimit,
-			uExecSegFlags,
-			strBundleId,
-			pSignAsset->m_strTeamId,
-			strInfoSHA1,
-			strRequirementsSlotSHA1,
-			strCodeResourcesSHA1,
-			strEntitlementsSlotSHA1,
-			strDerEntitlementsSlotSHA1,
-			IsExecute(),
-			pSignAsset->m_bAdhoc,
-			strCodeDirectorySlot);
-	}
-
-	UN::SlotBuildCodeDirectory(true,
-		m_pBase,
-		m_uCodeLength,
-		pCodeSlots256Data,
-		uCodeSlots256DataLength,
-		s_uExecSegLimit,
-		uExecSegFlags,
-		strBundleId,
-		pSignAsset->m_strTeamId,
-		strInfoSHA256,
-		strRequirementsSlotSHA256,
-		strCodeResourcesSHA256,
-		strEntitlementsSlotSHA256,
-		strDerEntitlementsSlotSHA256,
-		IsExecute(),
-		pSignAsset->m_bAdhoc,
-		strAltnateCodeDirectorySlot);
-	if (pSignAsset->m_bSHA256Only) {
-		// SHA256-based code directory is usually the alternate; however, make it the primary (and only)
-		// code directory if `m_bUseSHA256Only == true`.
-		strAltnateCodeDirectorySlot.swap(strCodeDirectorySlot);
+	uint64_t execSegFlags = 0;
+	if (NULL != strstr(strEntitlementsSlot.data() + 8, "<key>get-task-allow</key>"))
+	{
+		// TODO: Check if get-task-allow is actually set to true
+		execSegFlags = CS_EXECSEG_MAIN_BINARY | CS_EXECSEG_ALLOW_UNSIGNED;
 	}
 
 	string strCMSSignatureSlot;
-	if (!pSignAsset->m_bAdhoc) { //adhoc remove cms signature slot
-		UN::SlotBuildCMSSignature(pSignAsset, strCodeDirectorySlot, strAltnateCodeDirectorySlot, strCMSSignatureSlot);
+	string strCodeDirectorySlot;
+	string strAltnateCodeDirectorySlot;
+	bool bCDOk = SlotBuildCodeDirectory(false,
+						   m_pBase,
+						   m_uCodeLength,
+						   pCodeSlots1Data,
+						   uCodeSlots1DataLength,
+						   m_uExecSegLimit,
+						   execSegFlags,
+						   strBundleId,
+						   pSignAsset->m_strTeamId,
+						   strInfoPlistSHA1,
+						   strRequirementsSlotSHA1,
+						   strCodeResourcesSHA1,
+						   strEntitlementsSlotSHA1,
+						   strDerEntitlementsSlotSHA1,
+						   IsExecute(),
+						   strCodeDirectorySlot);
+	bCDOk = bCDOk && SlotBuildCodeDirectory(true,
+						   m_pBase,
+						   m_uCodeLength,
+						   pCodeSlots256Data,
+						   uCodeSlots256DataLength,
+						   m_uExecSegLimit,
+						   execSegFlags,
+						   strBundleId,
+						   pSignAsset->m_strTeamId,
+						   strInfoPlistSHA256,
+						   strRequirementsSlotSHA256,
+						   strCodeResourcesSHA256,
+						   strEntitlementsSlotSHA256,
+						   strDerEntitlementsSlotSHA256,
+						   IsExecute(),
+						   strAltnateCodeDirectorySlot);
+	if (!bCDOk || strCodeDirectorySlot.empty() || strAltnateCodeDirectorySlot.empty())
+	{
+		ZLog::Error(">>> uN: CodeDirectory build failed (missing team ID / bundle ID?) — not writing a signature\n");
+		strOutput.clear();
+		return false;
+	}
+	// Without the CMS blob the binary is effectively unsigned. The old code silently wrote the
+	// signature anyway and reported success; installd / AMFI would then reject or kill the app.
+	if (!SlotBuildCMSSignature(pSignAsset,
+						  strCodeDirectorySlot,
+						  strAltnateCodeDirectorySlot,
+						  strCMSSignatureSlot) || strCMSSignatureSlot.empty())
+	{
+		ZLog::Error(">>> uN: CMS signature failed (certificate / private key / chain) — not writing a signature\n");
+		strOutput.clear();
+		return false;
 	}
 
 	uint32_t uCodeDirectorySlotLength = (uint32_t)strCodeDirectorySlot.size();
@@ -490,67 +506,69 @@ bool ZArchO::BuildCodeSignature(UNAsset* pSignAsset,
 
 	uint32_t uSuperBlobHeaderLength = sizeof(CS_SuperBlob) + uCodeSignBlobCount * sizeof(CS_BlobIndex);
 	uint32_t uCodeSignLength = uSuperBlobHeaderLength +
-		uCodeDirectorySlotLength +
-		uRequirementsSlotLength +
-		uEntitlementsSlotLength +
-		uDerEntitlementsLength +
-		uAltnateCodeDirectorySlotLength +
-		uCMSSignatureSlotLength;
+							   uCodeDirectorySlotLength +
+							   uRequirementsSlotLength +
+							   uEntitlementsSlotLength +
+							   uDerEntitlementsLength +
+							   uAltnateCodeDirectorySlotLength +
+							   uCMSSignatureSlotLength;
 
 	vector<CS_BlobIndex> arrBlobIndexes;
-	if (uCodeDirectorySlotLength > 0) {
+	if (uCodeDirectorySlotLength > 0)
+	{
 		CS_BlobIndex blob;
-		blob.type = BE((uint32_t)CSSLOT_CODEDIRECTORY);
+		blob.type = BE(CSSLOT_CODEDIRECTORY);
 		blob.offset = BE(uSuperBlobHeaderLength);
 		arrBlobIndexes.push_back(blob);
 	}
-
-	if (uRequirementsSlotLength > 0) {
+	if (uRequirementsSlotLength > 0)
+	{
 		CS_BlobIndex blob;
-		blob.type = BE((uint32_t)CSSLOT_REQUIREMENTS);
+		blob.type = BE(CSSLOT_REQUIREMENTS);
 		blob.offset = BE(uSuperBlobHeaderLength + uCodeDirectorySlotLength);
 		arrBlobIndexes.push_back(blob);
 	}
-
-	if (uEntitlementsSlotLength > 0) {
+	if (uEntitlementsSlotLength > 0)
+	{
 		CS_BlobIndex blob;
-		blob.type = BE((uint32_t)CSSLOT_ENTITLEMENTS);
+		blob.type = BE(CSSLOT_ENTITLEMENTS);
 		blob.offset = BE(uSuperBlobHeaderLength + uCodeDirectorySlotLength + uRequirementsSlotLength);
 		arrBlobIndexes.push_back(blob);
 	}
-
-	if (uDerEntitlementsLength > 0) {
+	if (uDerEntitlementsLength > 0)
+	{
 		CS_BlobIndex blob;
-		blob.type = BE((uint32_t)CSSLOT_DER_ENTITLEMENTS);
+		blob.type = BE(CSSLOT_DER_ENTITLEMENTS);
 		blob.offset = BE(uSuperBlobHeaderLength + uCodeDirectorySlotLength + uRequirementsSlotLength + uEntitlementsSlotLength);
 		arrBlobIndexes.push_back(blob);
 	}
-
-	if (uAltnateCodeDirectorySlotLength > 0) {
+	if (uAltnateCodeDirectorySlotLength > 0)
+	{
 		CS_BlobIndex blob;
-		blob.type = BE((uint32_t)CSSLOT_ALTERNATE_CODEDIRECTORIES);
+		blob.type = BE(CSSLOT_ALTERNATE_CODEDIRECTORIES);
 		blob.offset = BE(uSuperBlobHeaderLength + uCodeDirectorySlotLength + uRequirementsSlotLength + uEntitlementsSlotLength + uDerEntitlementsLength);
 		arrBlobIndexes.push_back(blob);
 	}
-
-	if (uCMSSignatureSlotLength > 0) {
+	if (uCMSSignatureSlotLength > 0)
+	{
 		CS_BlobIndex blob;
-		blob.type = BE((uint32_t)CSSLOT_SIGNATURESLOT);
+		blob.type = BE(CSSLOT_SIGNATURESLOT);
 		blob.offset = BE(uSuperBlobHeaderLength + uCodeDirectorySlotLength + uRequirementsSlotLength + uEntitlementsSlotLength + uDerEntitlementsLength + uAltnateCodeDirectorySlotLength);
 		arrBlobIndexes.push_back(blob);
 	}
 
 	CS_SuperBlob superblob;
-	superblob.magic = BE((uint32_t)CSMAGIC_EMBEDDED_SIGNATURE);
+	superblob.magic = BE(CSMAGIC_EMBEDDED_SIGNATURE);
 	superblob.length = BE(uCodeSignLength);
 	superblob.count = BE(uCodeSignBlobCount);
 
 	strOutput.clear();
 	strOutput.reserve(uCodeSignLength);
-	strOutput.append((const char*)&superblob, sizeof(superblob));
-	for (size_t i = 0; i < arrBlobIndexes.size(); i++) {
-		CS_BlobIndex& blob = arrBlobIndexes[i];
-		strOutput.append((const char*)&blob, sizeof(blob));
+	strOutput.append((const char *)&superblob, sizeof(superblob));
+	for (size_t i = 0; i < arrBlobIndexes.size(); i++)
+	{
+		CS_BlobIndex &blob = arrBlobIndexes[i];
+		strOutput.append((const char *)&blob, sizeof(blob));
 	}
 	strOutput += strCodeDirectorySlot;
 	strOutput += strRequirementsSlot;
@@ -559,82 +577,87 @@ bool ZArchO::BuildCodeSignature(UNAsset* pSignAsset,
 	strOutput += strAltnateCodeDirectorySlot;
 	strOutput += strCMSSignatureSlot;
 
-	if (ZLog::IsDebug()) {
-		ZFile::WriteFile("./.un_debug/Requirements.slot.new", strRequirementsSlot);
-		ZFile::WriteFile("./.un_debug/Entitlements.slot.new", strEntitlementsSlot);
-		ZFile::WriteFile("./.un_debug/Entitlements.der.slot.new", strDerEntitlementsSlot);
-		ZFile::WriteFile("./.un_debug/Entitlements.plist.new", strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
-		ZFile::WriteFile("./.un_debug/CodeDirectory_SHA1.slot.new", strCodeDirectorySlot);
-		ZFile::WriteFile("./.un_debug/CodeDirectory_SHA256.slot.new", strAltnateCodeDirectorySlot);
-		ZFile::WriteFile("./.un_debug/CMSSignature.slot.new", strCMSSignatureSlot);
-		ZFile::WriteFile("./.un_debug/CMSSignature.der.new", strCMSSignatureSlot.data() + 8, strCMSSignatureSlot.size() - 8);
-		ZFile::WriteFile("./.un_debug/CodeSignature.blob.new", strOutput);
+	if (ZLog::IsDebug())
+	{
+		WriteFile("./.un_debug/Requirements.slot.new", strRequirementsSlot);
+		WriteFile("./.un_debug/Entitlements.slot.new", strEntitlementsSlot);
+		WriteFile("./.un_debug/Entitlements.der.slot.new", strDerEntitlementsSlot);
+		WriteFile("./.un_debug/Entitlements.plist.new", strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
+		WriteFile("./.un_debug/CodeDirectory_SHA1.slot.new", strCodeDirectorySlot);
+		WriteFile("./.un_debug/CodeDirectory_SHA256.slot.new", strAltnateCodeDirectorySlot);
+		WriteFile("./.un_debug/CMSSignature.slot.new", strCMSSignatureSlot);
+		WriteFile("./.un_debug/CMSSignature.der.new", strCMSSignatureSlot.data() + 8, strCMSSignatureSlot.size() - 8);
+		WriteFile("./.un_debug/CodeSignature.blob.new", strOutput);
 	}
 
 	return true;
 }
 
-bool ZArchO::Sign(UNAsset* pSignAsset, 
-					bool bForce, 
-					const string& strBundleId, 
-					const string& strInfoSHA1, 
-					const string& strInfoSHA256, 
-					const string& strCodeResourcesData)
+bool ZArchO::Sign(ZSignAsset *pSignAsset, bool bForce, const string &strBundleId, const string &strInfoPlistSHA1, const string &strInfoPlistSHA256, const string &strCodeResourcesData)
 {
-	if (NULL == m_pSignBase) {
+	if (NULL == m_pSignBase)
+	{
 		m_bEnoughSpace = false;
-		ZLog::Warn(">>> Can't find CodeSignature segment!\n");
+		ZLog::Warn(">>> Can't Find CodeSignature Segment!\n");
 		return false;
 	}
 
 	string strCodeResourcesSHA1;
 	string strCodeResourcesSHA256;
-	if (strCodeResourcesData.empty()) {
+	if (strCodeResourcesData.empty())
+	{
 		strCodeResourcesSHA1.append(20, 0);
 		strCodeResourcesSHA256.append(32, 0);
-	} else {
-		ZSHA::SHA(strCodeResourcesData, strCodeResourcesSHA1, strCodeResourcesSHA256);
+	}
+	else
+	{
+		SHASum(strCodeResourcesData, strCodeResourcesSHA1, strCodeResourcesSHA256);
 	}
 
 	string strCodeSignBlob;
-	BuildCodeSignature(pSignAsset, bForce, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResourcesSHA1, strCodeResourcesSHA256, strCodeSignBlob);
-	if (strCodeSignBlob.empty()) {
-		ZLog::Error(">>> Build CodeSignature failed!\n");
+	BuildCodeSignature(pSignAsset, bForce, strBundleId, strInfoPlistSHA1, strInfoPlistSHA256, strCodeResourcesSHA1, strCodeResourcesSHA256, strCodeSignBlob);
+	if (strCodeSignBlob.empty())
+	{
+		ZLog::Error(">>> Build CodeSignature Failed!\n");
 		return false;
 	}
 
-	int nSpaceLength = (int)m_uLength - (int)m_uCodeLength - (int)strCodeSignBlob.size();
-	if (nSpaceLength < 0) {
+	int64_t nSpaceLength = (int64_t)m_uLength - (int64_t)m_uCodeLength - (int64_t)strCodeSignBlob.size();
+	if (nSpaceLength < 0)
+	{
 		m_bEnoughSpace = false;
-		ZLog::WarnV(">>> No enough CodeSignature space (now: %d, need: %d).\n", (int)m_uLength - (int)m_uCodeLength, (int)strCodeSignBlob.size());
+		ZLog::WarnV(">>> No Enough CodeSignature Space. Length => Now: %lld, Need: %lld\n", (long long)((int64_t)m_uLength - (int64_t)m_uCodeLength), (long long)strCodeSignBlob.size());
 		return false;
 	}
 
 	memcpy(m_pBase + m_uCodeLength, strCodeSignBlob.data(), strCodeSignBlob.size());
-	// Fix #9: Zero any stale bytes after the new blob. Previously commented out, but if a
-	// re-sign produces a smaller blob than the original, leftover bytes from the old
-	// signature remain in the mapped file and can confuse the kernel's blob length parsing.
-	if (nSpaceLength > 0) {
-		memset(m_pBase + m_uCodeLength + strCodeSignBlob.size(), 0, nSpaceLength);
-	}
+	//memset(m_pBase + m_uCodeLength + strCodeSignBlob.size(), 0, nSpaceLength);
 	return true;
 }
 
-uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
+uint32_t ZArchO::ReallocCodeSignSpace(const string &strNewFile)
 {
-	ZFile::RemoveFile(strNewFile.c_str());
+	RemoveFile(strNewFile.c_str());
 
-	uint32_t uNewLength = m_uCodeLength + ZUtil::ByteAlign(((m_uCodeLength / 4096) + 1) * (20 + 32), 4096) + 16384; //16K May Be Enough
-	if (NULL == m_pLinkEditSegment || uNewLength <= m_uLength) {
+	uint64_t uWanted = (uint64_t)m_uCodeLength + ByteAlign(((m_uCodeLength / 4096) + 1) * (20 + 32), 4096) + 65536; // 64K: entitlements + DER + CMS chain
+	if (uWanted > 0xFFFFF000ULL)
+	{
+		ZLog::Error(">>> Binary too large to grow its CodeSignature space!\n");
+		return 0;
+	}
+	uint32_t uNewLength = (uint32_t)uWanted;
+	if (NULL == m_pLinkEditSegment || uNewLength <= m_uLength)
+	{
 		return 0;
 	}
 
-	load_command* pseglc = (load_command*)m_pLinkEditSegment;
-	switch (BO(pseglc->cmd)) {
+	load_command *pseglc = (load_command *)m_pLinkEditSegment;
+	switch (BO(pseglc->cmd))
+	{
 	case LC_SEGMENT:
 	{
-		segment_command* seglc = (segment_command*)m_pLinkEditSegment;
-		seglc->vmsize = ZUtil::ByteAlign(BO(seglc->vmsize) + (uNewLength - m_uLength), 4096);
+		segment_command *seglc = (segment_command *)m_pLinkEditSegment;
+		seglc->vmsize = ByteAlign(BO(seglc->vmsize) + (uNewLength - m_uLength), 4096);
 		seglc->vmsize = BO(seglc->vmsize);
 		seglc->filesize = uNewLength - BO(seglc->fileoff);
 		seglc->filesize = BO(seglc->filesize);
@@ -642,31 +665,25 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 	break;
 	case LC_SEGMENT_64:
 	{
-		// Fix #6: vmsize/filesize in segment_command_64 are uint64_t but were
-		// previously cast to uint32_t before BO() byte-swap. For __LINKEDIT
-		// segments > 4GB this silently truncated the values, corrupting the
-		// Mach-O header and causing the kernel to reject the binary on load.
-		// ByteAlign only needs 32-bit result since uNewLength is uint32_t,
-		// but we must read the original 64-bit values correctly.
-		segment_command_64* seglc = (segment_command_64*)m_pLinkEditSegment;
-		uint64_t origVmSize = m_bBigEndian ? __builtin_bswap64(seglc->vmsize) : seglc->vmsize;
-		uint64_t origFileOff = m_bBigEndian ? __builtin_bswap64(seglc->fileoff) : seglc->fileoff;
-		uint64_t newVmSize = ZUtil::ByteAlign((uint32_t)(origVmSize + (uNewLength - m_uLength)), 4096);
-		uint64_t newFileSize = (uint64_t)uNewLength - origFileOff;
-		seglc->vmsize = m_bBigEndian ? __builtin_bswap64(newVmSize) : newVmSize;
-		seglc->filesize = m_bBigEndian ? __builtin_bswap64(newFileSize) : newFileSize;
+		segment_command_64 *seglc = (segment_command_64 *)m_pLinkEditSegment;
+		seglc->vmsize = ByteAlign(BO((uint32_t)seglc->vmsize) + (uNewLength - m_uLength), 4096);
+		seglc->vmsize = BO((uint32_t)seglc->vmsize);
+		seglc->filesize = uNewLength - BO((uint32_t)seglc->fileoff);
+		seglc->filesize = BO((uint32_t)seglc->filesize);
 	}
 	break;
 	}
 
-	codesignature_command* pcslc = (codesignature_command*)m_pCodeSignSegment;
-	if (NULL == pcslc) {
-		if (m_uLoadCommandsFreeSpace < 4) {
-			ZLog::Error(">>> Can't find free space of LoadCommands for CodeSignature!\n");
+	codesignature_command *pcslc = (codesignature_command *)m_pCodeSignSegment;
+	if (NULL == pcslc)
+	{
+		if (m_uLoadCommandsFreeSpace < 4)
+		{
+			ZLog::Error(">>> Can't Find Free Space Of LoadCommands For CodeSignature!\n");
 			return 0;
 		}
 
-		pcslc = (codesignature_command*)(m_pBase + m_uHeaderSize + BO(m_pHeader->sizeofcmds));
+		pcslc = (codesignature_command *)(m_pBase + m_uHeaderSize + BO(m_pHeader->sizeofcmds));
 		pcslc->cmd = BO(LC_CODE_SIGNATURE);
 		pcslc->cmdsize = BO((uint32_t)sizeof(codesignature_command));
 		pcslc->dataoff = BO(m_uCodeLength);
@@ -675,39 +692,48 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 	}
 	pcslc->datasize = BO(uNewLength - m_uCodeLength);
 
-	if (!ZFile::AppendFile(strNewFile.c_str(), (const char*)m_pBase, m_uLength)) {
+	if (!AppendFile(strNewFile.c_str(), (const char *)m_pBase, m_uLength))
+	{
 		return 0;
 	}
 
 	string strPadding;
 	strPadding.append(uNewLength - m_uLength, 0);
-	if (!ZFile::AppendFile(strNewFile.c_str(), strPadding)) {
-		ZFile::RemoveFile(strNewFile.c_str());
+	if (!AppendFile(strNewFile.c_str(), strPadding))
+	{
+		RemoveFile(strNewFile.c_str());
 		return 0;
 	}
 
 	return uNewLength;
 }
 
-bool ZArchO::InjectDylib(bool bWeakInject, const char* szDylibFile)
+bool ZArchO::InjectDyLib(bool bWeakInject, const char *szDyLibPath, bool &bCreate)
 {
-	if (NULL == m_pHeader) {
+	if (NULL == m_pHeader)
+	{
 		return false;
 	}
 
-	uint8_t* pLoadCommand = m_pBase + m_uHeaderSize;
-	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
-		load_command* plc = (load_command*)pLoadCommand;
+	uint8_t *pLoadCommand = m_pBase + m_uHeaderSize;
+	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++)
+	{
+		load_command *plc = (load_command *)pLoadCommand;
 		uint32_t uLoadType = BO(plc->cmd);
-		if (LC_LOAD_DYLIB == uLoadType || LC_LOAD_WEAK_DYLIB == uLoadType) {
-			dylib_command* dlc = (dylib_command*)pLoadCommand;
-			const char* szDylib = (const char*)(pLoadCommand + BO(dlc->dylib.name.offset));
-			if (0 == strcmp(szDylib, szDylibFile)) {
-				if ((bWeakInject && (LC_LOAD_WEAK_DYLIB != uLoadType)) || (!bWeakInject && (LC_LOAD_DYLIB != uLoadType))) {
+		if (LC_LOAD_DYLIB == uLoadType || LC_LOAD_WEAK_DYLIB == uLoadType)
+		{
+			dylib_command *dlc = (dylib_command *)pLoadCommand;
+			const char *szDyLib = (const char *)(pLoadCommand + BO(dlc->dylib.name.offset));
+			if (0 == strcmp(szDyLib, szDyLibPath))
+			{
+				if ((bWeakInject && (LC_LOAD_WEAK_DYLIB != uLoadType)) || (!bWeakInject && (LC_LOAD_DYLIB != uLoadType)))
+				{
 					dlc->cmd = BO((uint32_t)(bWeakInject ? LC_LOAD_WEAK_DYLIB : LC_LOAD_DYLIB));
-					const char* oldLoadType = bWeakInject ? "LC_LOAD_DYLIB" : "LC_LOAD_WEAK_DYLIB";
-					const char* newLoadType = bWeakInject ? "LC_LOAD_WEAK_DYLIB" : "LC_LOAD_DYLIB";
-					ZLog::WarnV(">>>\t\t %s -> %s\n", oldLoadType, newLoadType);
+					ZLog::WarnV(">>> DyLib Load Type Changed! %s -> %s\n", (LC_LOAD_DYLIB == uLoadType) ? "LC_LOAD_DYLIB" : "LC_LOAD_WEAK_DYLIB", bWeakInject ? "LC_LOAD_WEAK_DYLIB" : "LC_LOAD_DYLIB");
+				}
+				else
+				{
+					ZLog::WarnV(">>> DyLib Is Already Existed! %s\n");
 				}
 				return true;
 			}
@@ -715,84 +741,42 @@ bool ZArchO::InjectDylib(bool bWeakInject, const char* szDylibFile)
 		pLoadCommand += BO(plc->cmdsize);
 	}
 
-	uint32_t uDylibFileLength = (uint32_t)strlen(szDylibFile);
-	uint32_t uDylibFilePadding = (8 - uDylibFileLength % 8);
-	uint32_t uDylibCommandSize = sizeof(dylib_command) + uDylibFileLength + uDylibFilePadding;
-	if (m_uLoadCommandsFreeSpace > 0 && m_uLoadCommandsFreeSpace < uDylibCommandSize) { // some bin doesn't have '__text'
-		ZLog::Error(">>> Can't find free space of LoadCommands for LC_LOAD_DYLIB or LC_LOAD_WEAK_DYLIB!\n");
+	uint32_t uDylibPathLength = (uint32_t)strlen(szDyLibPath);
+	uint32_t uDylibPathPadding = (8 - uDylibPathLength % 8);
+	uint32_t uDyLibCommandSize = sizeof(dylib_command) + uDylibPathLength + uDylibPathPadding;
+	if (m_uLoadCommandsFreeSpace > 0 && m_uLoadCommandsFreeSpace < uDyLibCommandSize) // some bin doesn't have '__text'
+	{
+		ZLog::Error(">>> Can't Find Free Space Of LoadCommands For LC_LOAD_DYLIB Or LC_LOAD_WEAK_DYLIB!\n");
 		return false;
 	}
 
 	//add
-	dylib_command* dlc = (dylib_command*)(m_pBase + m_uHeaderSize + BO(m_pHeader->sizeofcmds));
+	dylib_command *dlc = (dylib_command *)(m_pBase + m_uHeaderSize + BO(m_pHeader->sizeofcmds));
 	dlc->cmd = BO((uint32_t)(bWeakInject ? LC_LOAD_WEAK_DYLIB : LC_LOAD_DYLIB));
-	dlc->cmdsize = BO(uDylibCommandSize);
+	dlc->cmdsize = BO(uDyLibCommandSize);
 	dlc->dylib.name.offset = BO((uint32_t)sizeof(dylib_command));
 	dlc->dylib.timestamp = BO((uint32_t)2);
 	dlc->dylib.current_version = 0;
 	dlc->dylib.compatibility_version = 0;
 
-	string strDylibFile = szDylibFile;
-	strDylibFile.append(uDylibFilePadding, 0);
+	string strDylibPath = szDyLibPath;
+	strDylibPath.append(uDylibPathPadding, 0);
 
-	uint8_t* pDylibFile = (uint8_t*)dlc + sizeof(dylib_command);
-	memcpy(pDylibFile, strDylibFile.data(), strDylibFile.size());
+	uint8_t *pDyLibPath = (uint8_t *)dlc + sizeof(dylib_command);
+	memcpy(pDyLibPath, strDylibPath.data(), uDylibPathLength + uDylibPathPadding);
 
 	m_pHeader->ncmds = BO(BO(m_pHeader->ncmds) + 1);
-	m_pHeader->sizeofcmds = BO(BO(m_pHeader->sizeofcmds) + uDylibCommandSize);
+	m_pHeader->sizeofcmds = BO(BO(m_pHeader->sizeofcmds) + uDyLibCommandSize);
 
+	bCreate = true;
 	return true;
-}
-
-void ZArchO::RemoveDylibs(const set<string>& setDylibs)
-{
-	uint8_t* pLoadCommand = m_pBase + m_uHeaderSize;
-	uint32_t old_load_command_size = m_pHeader->sizeofcmds;
-	uint8_t* new_load_command_data = (uint8_t*)malloc(old_load_command_size);
-	if (NULL == new_load_command_data) {
-		return;
-	}
-
-	memset(new_load_command_data, 0, old_load_command_size);
-	uint32_t new_load_command_size = 0;
-	uint32_t clear_num = 0;
-	uint32_t clear_data_size = 0;
-	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
-		load_command* plc = (load_command*)pLoadCommand;
-		uint32_t load_command_size = BO(plc->cmdsize);
-		if (LC_LOAD_DYLIB == BO(plc->cmd) || LC_LOAD_WEAK_DYLIB == BO(plc->cmd)) {
-			dylib_command* dlc = (dylib_command*)pLoadCommand;
-			const char* szDylib = (const char*)(pLoadCommand + BO(dlc->dylib.name.offset));
-			string dylibName = szDylib;
-			if (setDylibs.count(dylibName) > 0) {
-				ZLog::PrintV("\t\t\t%s\tclear\n", szDylib);
-				clear_num++;
-				clear_data_size += load_command_size;
-				pLoadCommand += BO(plc->cmdsize);
-				continue;
-			}
-			ZLog::PrintV("\t\t\t%s\n", szDylib);
-		}
-		new_load_command_size += load_command_size;
-		memcpy(new_load_command_data, pLoadCommand, load_command_size);
-		new_load_command_data += load_command_size;
-		pLoadCommand += BO(plc->cmdsize);
-	}
-	pLoadCommand -= m_pHeader->sizeofcmds;
-
-	m_pHeader->ncmds = BO(BO(m_pHeader->ncmds) - clear_num);
-	m_pHeader->sizeofcmds = BO(BO(m_pHeader->sizeofcmds) - clear_data_size);
-	new_load_command_data -= new_load_command_size;
-	memset(pLoadCommand, 0, old_load_command_size);
-	memcpy(pLoadCommand, new_load_command_data, new_load_command_size);
-	free(new_load_command_data);
 }
 
 bool ZArchO::ChangeDylibPath(const char *oldPath, const char *newPath) {
 	if (NULL == m_pHeader) {
 		return false;
 	}
-	
+
 	uint8_t *pLoadCommand = m_pBase + m_uHeaderSize;
 	bool pathChanged = false;
 	uint32_t oldPathLength = (uint32_t)strlen(oldPath);
@@ -800,15 +784,15 @@ bool ZArchO::ChangeDylibPath(const char *oldPath, const char *newPath) {
 	uint32_t oldPathPadding = (8 - oldPathLength % 8) % 8;
 	uint32_t newPathPadding = (8 - newPathLength % 8) % 8;
 	uint32_t newLoadCommandSize = 0;
-	
+
 	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
 		load_command *plc = (load_command *)pLoadCommand;
 		uint32_t uLoadType = BO(plc->cmd);
-		
+
 		if (LC_LOAD_DYLIB == uLoadType || LC_LOAD_WEAK_DYLIB == uLoadType) {
 			dylib_command *dlc = (dylib_command *)pLoadCommand;
 			const char *szDyLib = (const char *)(pLoadCommand + BO(dlc->dylib.name.offset));
-			
+
 			if (strcmp(szDyLib, oldPath) == 0) {
 				uint32_t dylibPathOffset = sizeof(dylib_command);
 				uint32_t dylibPathSize = newPathLength + newPathPadding;
@@ -816,24 +800,71 @@ bool ZArchO::ChangeDylibPath(const char *oldPath, const char *newPath) {
 					ZLog::Error(">>> Insufficient space to update dylib path!\n");
 					return false;
 				}
-				
+
 				memcpy(pLoadCommand + dylibPathOffset, newPath, newPathLength);
 				memset(pLoadCommand + dylibPathOffset + newPathLength, 0, newPathPadding);
-				
+
 				ZLog::PrintV(">>> Dylib Path Changed: %s -> %s\n", oldPath, newPath);
-				
+
 				pathChanged = true;
 			}
 		}
-		
+
 		pLoadCommand += BO(plc->cmdsize);
 	}
-	
+
 	if (!pathChanged) {
 		ZLog::PrintV(">>> Old Dylib Path Not Found: %s\n", oldPath);
 	}
-	
+
 	return pathChanged;
+}
+
+
+
+
+
+
+void ZArchO::uninstallDylibs(set<string> dylibNames)
+{
+    uint8_t *pLoadCommand = m_pBase + m_uHeaderSize;
+    uint32_t old_load_command_size = m_pHeader->sizeofcmds;
+    uint8_t *new_load_command_data = (uint8_t*)malloc(old_load_command_size);
+    memset(new_load_command_data,0,old_load_command_size);
+    uint32_t new_load_command_size = 0;
+    uint32_t clear_num = 0;
+    uint32_t clear_data_size = 0;
+    for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++)
+    {
+        load_command *plc = (load_command *)pLoadCommand;
+        uint32_t load_command_size = BO(plc->cmdsize);
+        if (LC_LOAD_DYLIB == BO(plc->cmd) || LC_LOAD_WEAK_DYLIB == BO(plc->cmd))
+        {
+            dylib_command *dlc = (dylib_command *)pLoadCommand;
+            const char *szDyLib = (const char *)(pLoadCommand + BO(dlc->dylib.name.offset));
+            string dylibName = szDyLib;
+            if(dylibNames.count(dylibName)>0){
+                ZLog::PrintV("\t\t\t%s\tclear\n", szDyLib);
+                clear_num++;
+                clear_data_size+=load_command_size;
+                pLoadCommand += BO(plc->cmdsize);
+                continue;
+            }
+            ZLog::PrintV("\t\t\t%s\n", szDyLib);
+        }
+        new_load_command_size+=load_command_size;
+        memcpy(new_load_command_data,pLoadCommand,load_command_size);
+        new_load_command_data += load_command_size;
+        pLoadCommand += BO(plc->cmdsize);
+    }
+    pLoadCommand -= m_pHeader->sizeofcmds;
+
+    m_pHeader->ncmds -= clear_num;
+    m_pHeader->sizeofcmds -= clear_data_size;
+    new_load_command_data -=new_load_command_size;
+    memset(pLoadCommand,0,old_load_command_size);
+    memcpy(pLoadCommand,new_load_command_data,new_load_command_size);
+    free(new_load_command_data);
 }
 
 std::vector<std::string> ZArchO::ListDylibs() {
@@ -852,3 +883,4 @@ std::vector<std::string> ZArchO::ListDylibs() {
 
 	return dylibList;
 }
+

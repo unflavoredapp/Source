@@ -174,7 +174,7 @@ bool p12_password_check(NSString *file, NSString *pass) {
 void password_check_fix_WHAT_THE_FUCK(NSString *path) {
 	string strProvisionFile = [path cStringUsingEncoding:NSUTF8StringEncoding];
 	string strProvisionData;
-	ZFile::ReadFile(strProvisionFile.c_str(), strProvisionData);
+	ReadFile(strProvisionFile.c_str(), strProvisionData);
 	
 	BIO *in = BIO_new(BIO_s_mem());
 	OPENSSL_assert((size_t)BIO_write(in, strProvisionData.data(), (int)strProvisionData.size()) == strProvisionData.size());
@@ -184,7 +184,7 @@ void password_check_fix_WHAT_THE_FUCK(NSString *path) {
 void password_check_fix_WHAT_THE_FUCK_free(NSString *path) {
 	string strProvisionFile = [path cStringUsingEncoding:NSUTF8StringEncoding];
 	string strProvisionData;
-	ZFile::ReadFile(strProvisionFile.c_str(), strProvisionData);
+	ReadFile(strProvisionFile.c_str(), strProvisionData);
 	
 	BIO *in = BIO_new(BIO_s_mem());
 	if (!in) return;
