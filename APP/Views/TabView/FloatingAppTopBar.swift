@@ -150,7 +150,7 @@ struct FloatingAppTopBar: View {
 
 /// AirShare `TabTitleBar` — palette · centered title (+ optional icon) · trailing;
 /// optional account chip under leading, optional caption under title.
-struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitle: View>: View {
+struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitle: View, LeadingAccessory: View>: View {
     let title: String
     var leadingSystemImage: String? = nil
     var leadingAction: (() -> Void)? = nil
@@ -165,6 +165,8 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     @ViewBuilder var accountAccessory: () -> Account
     @ViewBuilder var titleLeading: () -> TitleLeading
     @ViewBuilder var underTitle: () -> UnderTitle
+    /// Optional control(s) immediately after the leading icon (e.g. device picker on Decrypt).
+    @ViewBuilder var leadingAccessory: () -> LeadingAccessory
 
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
@@ -192,6 +194,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                                 .font(.system(size: 20, weight: .bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                         if let centerCaption, !centerCaption.isEmpty {
                             Text(centerCaption)
@@ -202,10 +205,10 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                         underTitle()
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 90)
+                    .padding(.horizontal, 88)
 
                     HStack(spacing: 10) {
-                        leadingControl
+                        leadingCluster
                         Spacer(minLength: 0)
                         trailing()
                     }
@@ -214,7 +217,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                 .padding(.vertical, 6)
             } else {
                 HStack(alignment: .center, spacing: 8) {
-                    leadingControl
+                    leadingCluster
 
                     Spacer(minLength: 4)
 
@@ -226,6 +229,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                                 .font(.system(size: 20, weight: .bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                         if let centerCaption, !centerCaption.isEmpty {
                             Text(centerCaption)
@@ -268,7 +272,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
 
     private var dockedBody: some View {
         HStack(spacing: 10) {
-            leadingControl
+            leadingCluster
             Spacer(minLength: 0)
             HStack(spacing: 7) {
                 titleLeading()
@@ -276,6 +280,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             Spacer(minLength: 0)
             trailing()
@@ -293,6 +298,13 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                     .fill(Color.white.opacity(0.14))
                     .frame(height: 0.5)
             }
+        }
+    }
+
+    private var leadingCluster: some View {
+        HStack(spacing: 10) {
+            leadingControl
+            leadingAccessory()
         }
     }
 
@@ -318,7 +330,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     }
 }
 
-extension ChromeTopBar where Account == EmptyView, TitleLeading == EmptyView, UnderTitle == EmptyView {
+extension ChromeTopBar where Account == EmptyView, TitleLeading == EmptyView, UnderTitle == EmptyView, LeadingAccessory == EmptyView {
     init(
         title: String,
         leadingSystemImage: String? = nil,
@@ -339,10 +351,11 @@ extension ChromeTopBar where Account == EmptyView, TitleLeading == EmptyView, Un
         self.accountAccessory = { EmptyView() }
         self.titleLeading = { EmptyView() }
         self.underTitle = { EmptyView() }
+        self.leadingAccessory = { EmptyView() }
     }
 }
 
-extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView {
+extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView, LeadingAccessory == EmptyView {
     init(
         title: String,
         leadingSystemImage: String? = nil,
@@ -365,6 +378,68 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView 
         self.accountAccessory = accountAccessory
         self.titleLeading = { EmptyView() }
         self.underTitle = { EmptyView() }
+        self.leadingAccessory = { EmptyView() }
+    }
+}
+
+extension ChromeTopBar {
+    init(
+        title: String,
+        leadingSystemImage: String? = nil,
+        leadingAction: (() -> Void)? = nil,
+        centerCaption: String? = nil,
+        accountRowCaption: String? = nil,
+        showsAccountRow: Bool = false,
+        centersTitleInZStack: Bool = false,
+        @ViewBuilder trailing: @escaping () -> Trailing,
+        @ViewBuilder accountAccessory: @escaping () -> Account,
+        @ViewBuilder titleLeading: @escaping () -> TitleLeading,
+        @ViewBuilder underTitle: @escaping () -> UnderTitle,
+        @ViewBuilder leadingAccessory: @escaping () -> LeadingAccessory
+    ) {
+        self.title = title
+        self.leadingSystemImage = leadingSystemImage
+        self.leadingAction = leadingAction
+        self.centerCaption = centerCaption
+        self.accountRowCaption = accountRowCaption
+        self.showsAccountRow = showsAccountRow
+        self.centersTitleInZStack = centersTitleInZStack
+        self.trailing = trailing
+        self.accountAccessory = accountAccessory
+        self.titleLeading = titleLeading
+        self.underTitle = underTitle
+        self.leadingAccessory = leadingAccessory
+    }
+}
+
+extension ChromeTopBar where LeadingAccessory == EmptyView {
+    init(
+        title: String,
+        leadingSystemImage: String? = nil,
+        leadingAction: (() -> Void)? = nil,
+        centerCaption: String? = nil,
+        accountRowCaption: String? = nil,
+        showsAccountRow: Bool = false,
+        centersTitleInZStack: Bool = false,
+        @ViewBuilder trailing: @escaping () -> Trailing,
+        @ViewBuilder accountAccessory: @escaping () -> Account,
+        @ViewBuilder titleLeading: @escaping () -> TitleLeading,
+        @ViewBuilder underTitle: @escaping () -> UnderTitle
+    ) {
+        self.init(
+            title: title,
+            leadingSystemImage: leadingSystemImage,
+            leadingAction: leadingAction,
+            centerCaption: centerCaption,
+            accountRowCaption: accountRowCaption,
+            showsAccountRow: showsAccountRow,
+            centersTitleInZStack: centersTitleInZStack,
+            trailing: trailing,
+            accountAccessory: accountAccessory,
+            titleLeading: titleLeading,
+            underTitle: underTitle,
+            leadingAccessory: { EmptyView() }
+        )
     }
 }
 

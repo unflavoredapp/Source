@@ -319,6 +319,7 @@ struct SearchView: SwiftUI.View {
                                 ThemePaletteController.shared.panelShown.toggle()
                             },
                             showsAccountRow: true,
+                            centersTitleInZStack: true,
                             trailing: {
                                 searchChromeTrailing
                             },
@@ -343,6 +344,9 @@ struct SearchView: SwiftUI.View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("legacy_apps_delisted".localized)
+                            },
+                            leadingAccessory: {
+                                searchChromeDeviceMenu
                             }
                         )
                         .environmentObject(themeManager)
@@ -392,6 +396,9 @@ struct SearchView: SwiftUI.View {
                     }
                 }
                 if !floatingTop {
+                    ToolbarItem(placement: .topBarLeading) {
+                        searchChromeDeviceMenu
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         searchChromeTrailing
                     }
@@ -477,30 +484,33 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    private var searchChromeTrailing: some SwiftUI.View {
-        HStack(spacing: 12) {
-            Menu {
-                ForEach(DeviceFamily.allCases, id: \.self) { type in
-                    Button {
-                        searchType = type
-                    } label: {
-                        HStack {
-                            Image(systemName: "iphone")
-                            Text(type.displayName)
-                            if searchType == type {
-                                Image(systemName: "checkmark")
-                            }
+    /// Device picker sits beside the palette on the left so the centered title can breathe.
+    private var searchChromeDeviceMenu: some SwiftUI.View {
+        Menu {
+            ForEach(DeviceFamily.allCases, id: \.self) { type in
+                Button {
+                    searchType = type
+                } label: {
+                    HStack {
+                        Image(systemName: "iphone")
+                        Text(type.displayName)
+                        if searchType == type {
+                            Image(systemName: "checkmark")
                         }
                     }
                 }
-            } label: {
-                Image(systemName: "iphone")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(themeManager.accentColor)
-                    .frame(width: 28, height: 28)
             }
-            .accessibilityLabel(searchType.displayName)
+        } label: {
+            Image(systemName: "iphone")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(themeManager.accentColor)
+                .frame(width: 28, height: 28)
+        }
+        .accessibilityLabel(searchType.displayName)
+    }
 
+    private var searchChromeTrailing: some SwiftUI.View {
+        HStack(spacing: 12) {
             Button {
                 showPurchasedSheet = true
             } label: {
