@@ -44,8 +44,14 @@ nonisolated final class IPADownloader: NSObject, URLSessionDownloadDelegate, @un
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 
+    struct ByteProgress: Sendable {
+        let fraction: Double
+        let bytesWritten: Int64
+        let bytesExpected: Int64
+    }
+
     private struct Handler {
-        let progress: @Sendable (Double) -> Void
+        let progress: @Sendable (ByteProgress) -> Void
         let done: @Sendable (Result<URL, Error>) -> Void
     }
 
@@ -76,12 +82,18 @@ nonisolated final class IPADownloader: NSObject, URLSessionDownloadDelegate, @un
 
     /// Downloads to the inbox; returns immediately if already on device.
     func download(_ app: SourceApp, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        try await download(app) { progress($0.fraction) }
+    }
+
+    /// Downloads to the inbox with byte-level progress for speed graphs.
+    func download(_ app: SourceApp, progress: @escaping @Sendable (ByteProgress) -> Void) async throws -> URL {
         guard let src = app.downloadURL else {
             throw RepoError.badConfig("This app has no download URL in the source.")
         }
         let dest = IPAInbox.url(for: app)
         if FileManager.default.fileExists(atPath: dest.path) {
-            progress(1)
+            let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? 0
+            progress(ByteProgress(fraction: 1, bytesWritten: size, bytesExpected: size))
             return dest
         }
 
@@ -107,12 +119,13 @@ nonisolated final class IPADownloader: NSObject, URLSessionDownloadDelegate, @un
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        guard totalBytesExpectedToWrite > 0 else { return }
-        let fraction = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+        let expected = max(0, totalBytesExpectedToWrite)
+        let written = max(0, totalBytesWritten)
+        let fraction = expected > 0 ? min(1, Double(written) / Double(expected)) : 0
         lock.lock()
         let h = handlers[downloadTask.taskIdentifier]
         lock.unlock()
-        h?.progress(fraction)
+        h?.progress(ByteProgress(fraction: fraction, bytesWritten: written, bytesExpected: expected))
     }
 
     func urlSession(
