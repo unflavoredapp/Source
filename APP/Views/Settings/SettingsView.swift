@@ -333,19 +333,14 @@ struct SettingsView: View {
         LanguageManager.shared.locale.localizedString(forRegionCode: code) ?? code.uppercased()
     }
 
-    /// Centered floating UnL footer — no card background, no chevron.
+    /// Centered floating UnL footer — Made by / Powered by code, no card chrome.
     private var unlFloatingFooter: some View {
         NavigationLink(
             destination: InstallLogView()
                 .environmentObject(themeManager)
         ) {
-            HStack(spacing: 8) {
-                Text(installFingerprint.code)
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-
+            VStack(spacing: 4) {
+                UnLCreditFooter(accent: themeManager.accentColor)
                 if installFingerprint.privilege != .standard {
                     Text(installFingerprint.privilege.title)
                         .font(.system(size: 12, weight: .bold))
@@ -366,7 +361,7 @@ struct SettingsView: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(installFingerprint.code)
+        .accessibilityLabel("Made by uNlicense. Powered by \(installFingerprint.code)")
     }
 
     private var installMethodRow: some View {

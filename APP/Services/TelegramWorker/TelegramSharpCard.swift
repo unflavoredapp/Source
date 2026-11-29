@@ -1,12 +1,22 @@
 import UIKit
 
-/// Renders FastDecrypt-style “sharp cards” for Telegram photo replies, branded UNlicense / DELvEK.NET.
+/// Renders FastDecrypt-style “sharp cards” for Telegram photo replies, branded uNlicense.
 enum TelegramSharpCard {
     static let brandHandle = "unlicense.cc"
-    static let madeBy = "Made by UNlicense.cc"
     static let delvekName = "DELvEK.net"
     static let patchURL = URL(string: "https://delvek.net")!
     static let vipURL = URL(string: "https://delvek.net")!
+
+    @MainActor
+    private static var madeByLine: String { "Made by uNlicense" }
+
+    @MainActor
+    private static var poweredByLine: String {
+        "Powered by \(InstallFingerprintStore.shared.code)"
+    }
+
+    @MainActor
+    private static var creditLines: [String] { [madeByLine, poweredByLine] }
 
     struct ProgressModel {
         var appName: String
@@ -28,6 +38,7 @@ enum TelegramSharpCard {
     }
 
     /// Progress app card — left console + right ring (3rd-screenshot layout, UNlicense branding).
+    @MainActor
     static func renderProgress(_ model: ProgressModel) -> Data? {
         let size = CGSize(width: 1024, height: 512)
         let format = UIGraphicsImageRendererFormat()
@@ -57,6 +68,7 @@ enum TelegramSharpCard {
     }
 
     /// Final delivery card — left brand/app copy + right download visual (screenshot-2 layout).
+    @MainActor
     static func renderReady(_ model: ReadyModel) -> Data? {
         let size = CGSize(width: 1024, height: 512)
         let format = UIGraphicsImageRendererFormat()
@@ -102,15 +114,11 @@ enum TelegramSharpCard {
             )
             drawRoundedImage(model.icon ?? UIImage(named: "AppLogo"), in: logoRect, cornerRadius: 20, context: cg)
 
-            let credit = madeBy as NSString
-            let creditAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 13, weight: .medium),
-                .foregroundColor: UIColor(white: 0.75, alpha: 1),
-            ]
-            let creditSize = credit.size(withAttributes: creditAttrs)
-            credit.draw(
-                at: CGPoint(x: midX / 2 - creditSize.width / 2, y: logoRect.maxY + 10),
-                withAttributes: creditAttrs
+            drawCreditStack(
+                lines: creditLines,
+                centerX: midX / 2,
+                topY: logoRect.maxY + 8,
+                fontSize: 12
             )
 
             // Right — soft wash + large download glyph over app icon
@@ -215,6 +223,7 @@ enum TelegramSharpCard {
     }
 
     /// Status card for /status.
+    @MainActor
     static func renderStatus(
         running: Bool,
         busy: Bool,
@@ -265,12 +274,13 @@ enum TelegramSharpCard {
                 y += 34
             }
 
-            (madeBy as NSString).draw(
-                at: CGPoint(x: 32, y: size.height - 42),
-                withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 12, weight: .medium),
-                    .foregroundColor: UIColor(white: 0.45, alpha: 1),
-                ]
+            drawCreditStack(
+                lines: creditLines,
+                originX: 32,
+                topY: size.height - 52,
+                fontSize: 11,
+                color: UIColor(white: 0.45, alpha: 1),
+                centered: false
             )
         }
         return image.jpegData(compressionQuality: 0.9)
@@ -278,6 +288,7 @@ enum TelegramSharpCard {
 
     // MARK: - Panels
 
+    @MainActor
     private static func drawConsolePanel(
         in rect: CGRect,
         lines: [String],
@@ -343,16 +354,36 @@ enum TelegramSharpCard {
         )
         drawRoundedImage(UIImage(named: "AppLogo"), in: logoRect, cornerRadius: 16, context: context)
 
-        let credit = madeBy as NSString
-        let creditAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: UIColor(white: 0.7, alpha: 1),
-        ]
-        let creditSize = credit.size(withAttributes: creditAttrs)
-        credit.draw(
-            at: CGPoint(x: rect.midX - creditSize.width / 2, y: logoRect.maxY + 8),
-            withAttributes: creditAttrs
+        drawCreditStack(
+            lines: creditLines,
+            centerX: rect.midX,
+            topY: logoRect.maxY + 6,
+            fontSize: 11
         )
+    }
+
+    @MainActor
+    private static func drawCreditStack(
+        lines: [String],
+        centerX: CGFloat = 0,
+        originX: CGFloat = 0,
+        topY: CGFloat,
+        fontSize: CGFloat,
+        color: UIColor = UIColor(white: 0.72, alpha: 1),
+        centered: Bool = true
+    ) {
+        var y = topY
+        for (index, line) in lines.enumerated() {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: index == 0 ? fontSize : fontSize - 1, weight: index == 0 ? .semibold : .medium),
+                .foregroundColor: color,
+            ]
+            let ns = line as NSString
+            let size = ns.size(withAttributes: attrs)
+            let x = centered ? (centerX - size.width / 2) : originX
+            ns.draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+            y += size.height + 2
+        }
     }
 
     private static func drawProgressPanel(in rect: CGRect, model: ProgressModel, context: CGContext) {
