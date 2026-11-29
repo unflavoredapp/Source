@@ -282,7 +282,7 @@ final class AppAutoUpdater: ObservableObject {
             throw AppUpdateError.missingCertificate
         }
 
-        let ipa = try await IPADownloader.shared.download(app) { _ in }
+        let ipa = try await IPADownloader.shared.download(app) { (_: IPADownloader.ByteProgress) in }
         let info = try SigningIPAInfo.read(url: ipa)
         let task = SigningIPTask(
             ipa: info,
