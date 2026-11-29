@@ -5,13 +5,17 @@ struct DecryptedFileItem: Identifiable {
     let url: URL
     let size: Int64
     let modified: Date
+    var metadata: IPAMetadata? = nil
 
     var id: String { url.path }
     var name: String { url.lastPathComponent }
     var isPartial: Bool { name.contains("-PARTIAL") }
 
     var displayName: String {
-        name
+        if let metadata, !metadata.appName.isEmpty {
+            return metadata.appName
+        }
+        return name
             .replacingOccurrences(of: "-PARTIAL.ipa", with: "")
             .replacingOccurrences(of: "-decrypted.ipa", with: "")
     }
@@ -25,11 +29,22 @@ struct DecryptedFileItem: Identifiable {
         formatter.dateFormat = "MM-dd HH:mm"
         return formatter.string(from: modified)
     }
+
+    var subtitle: String {
+        var parts: [String] = []
+        if let metadata {
+            if !metadata.version.isEmpty { parts.append(metadata.version) }
+            if !metadata.bundleIdentifier.isEmpty { parts.append(metadata.bundleIdentifier) }
+        }
+        parts.append(sizeText)
+        return parts.joined(separator: "  ·  ")
+    }
 }
 
 struct DecryptedFilesView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var themeManager: ThemeManager
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var items: [DecryptedFileItem] = []
     @State private var shareItem: ShareFile?
@@ -42,29 +57,33 @@ struct DecryptedFilesView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if items.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "shippingbox")
-                            .font(.system(size: 34))
-                            .foregroundStyle(.tertiary)
-                        Text("decrypted_files_empty".localized)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
-                    .listRowBackground(Color.clear)
-                } else {
-                    Section {
-                        ForEach(items) { item in
-                            row(item)
+            ZStack {
+                LiquidGlassBackdrop()
+                    .environmentObject(themeManager)
+                    .ignoresSafeArea()
+
+                List {
+                    if items.isEmpty {
+                        emptyRow
+                    } else {
+                        Section {
+                            ForEach(items) { item in
+                                decryptedFileCard(item)
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            }
+                        } header: {
+                            Text(summary)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .textCase(nil)
                         }
-                        .onDelete(perform: delete)
-                    } header: {
-                        Text(summary)
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(Color.clear)
             }
             .navigationTitle("decrypted_files_title".localized)
             .navigationBarTitleDisplayMode(.inline)
@@ -72,6 +91,7 @@ struct DecryptedFilesView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("done".localized) { dismiss() }
                         .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
                 }
             }
             .sheet(item: $shareItem) { item in
@@ -109,60 +129,164 @@ struct DecryptedFilesView: View {
         return "decrypted_files_total".localized(items.count, size)
     }
 
-    private func row(_ item: DecryptedFileItem) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: item.isPartial ? "exclamationmark.triangle.fill" : "shippingbox.fill")
-                .font(.system(size: 15))
-                .foregroundStyle(item.isPartial ? .orange : themeManager.accentColor)
-                .frame(width: 22)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.displayName)
-                    .font(.subheadline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                HStack(spacing: 6) {
-                    Text(item.sizeText)
-                    Text("·")
-                    Text(item.dateText)
-                    if item.isPartial {
-                        Text("·")
-                        Text("decrypted_files_partial".localized)
-                            .foregroundStyle(.orange)
-                    }
-                }
-                .font(.caption)
+    private var emptyRow: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "shippingbox")
+                .font(.system(size: 34))
+                .foregroundStyle(.tertiary)
+            Text("decrypted_files_empty".localized)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 6)
-
-            Button {
-                SoundEffects.play(.tap)
-                shareItem = ShareFile(url: item.url)
-            } label: {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(themeManager.accentColor)
-            }
-            .buttonStyle(.plain)
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                SoundEffects.play(.dismiss)
-                pendingDelete = item
-            } label: {
-                Label("delete".localized, systemImage: "trash")
-            }
-        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
-    private func delete(at offsets: IndexSet) {
-        let manager = FileManager.default
-        for index in offsets {
-            try? manager.removeItem(at: items[index].url)
+    private func decryptedFileCard(_ item: DecryptedFileItem) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                fileIcon(item)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.displayName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Text(item.subtitle)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Text(item.name)
+                        .font(.system(size: 10))
+                        .foregroundStyle(themeManager.accentColor.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 4)
+
+                statusPill(item)
+            }
+
+            HStack(spacing: 8) {
+                cardButton(
+                    "decrypt_action_share".localized,
+                    icon: "square.and.arrow.up",
+                    tint: themeManager.accentColor
+                ) {
+                    SoundEffects.play(.tap)
+                    shareItem = ShareFile(url: item.url)
+                }
+
+                cardButton(
+                    "decrypt_action_sign".localized,
+                    icon: "signature",
+                    tint: nil
+                ) {
+                    SoundEffects.play(.tap)
+                    SigningHandoff.shared.send(item.url, presentSheet: true)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    SoundEffects.play(.dismiss)
+                    pendingDelete = item
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("delete".localized)
+            }
         }
-        reload()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(.ultraThinMaterial)
+                .shadow(
+                    color: colorScheme == .dark ? Color.black.opacity(0.4) : Color.black.opacity(0.08),
+                    radius: colorScheme == .dark ? 10 : 6,
+                    x: 0,
+                    y: 2
+                )
+        )
+    }
+
+    private func fileIcon(_ item: DecryptedFileItem) -> some View {
+        Group {
+            if let data = item.metadata?.iconPNG, let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(themeManager.accentColor.opacity(0.14))
+                    Image(systemName: item.isPartial ? "exclamationmark.triangle.fill" : "lock.open.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(item.isPartial ? Color.orange : themeManager.accentColor)
+                }
+            }
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+    }
+
+    private func statusPill(_ item: DecryptedFileItem) -> some View {
+        let color: Color = item.isPartial ? .orange : .green
+        let title = item.isPartial
+            ? "decrypted_files_partial".localized
+            : "decrypt_state_completed".localized
+        return HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 5, height: 5)
+            Text(title)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(color.opacity(0.12)))
+        .overlay(Capsule().strokeBorder(color.opacity(0.22), lineWidth: 0.5))
+    }
+
+    private func cardButton(_ title: String, icon: String, tint: Color?, action: @escaping () -> Void) -> some View {
+        let color = tint ?? Color.secondary
+        return Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 9, weight: .bold))
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(color.opacity(tint == nil ? 0.06 : 0.12)))
+            .overlay(
+                Capsule().strokeBorder(
+                    tint == nil ? Color.primary.opacity(0.12) : color.opacity(0.25),
+                    lineWidth: 0.5
+                )
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func reload() {
@@ -174,17 +298,36 @@ struct DecryptedFilesView: View {
             includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
         )) ?? []
 
-        items = urls
+        let baseItems: [DecryptedFileItem] = urls
             .filter { $0.pathExtension.lowercased() == "ipa" }
             .map { url in
                 let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                 return DecryptedFileItem(
                     url: url,
                     size: Int64(values?.fileSize ?? 0),
-                    modified: values?.contentModificationDate ?? .distantPast
+                    modified: values?.contentModificationDate ?? .distantPast,
+                    metadata: nil
                 )
             }
             .sorted { $0.modified > $1.modified }
+
+        items = baseItems
+
+        Task.detached(priority: .userInitiated) {
+            let enriched = baseItems.map { item -> DecryptedFileItem in
+                var copy = item
+                copy.metadata = IPAMetadata.read(at: item.url)
+                return copy
+            }
+            await MainActor.run {
+                // Keep sort order; only refresh metadata when paths still match.
+                guard items.map(\.id) == enriched.map(\.id) else {
+                    items = enriched
+                    return
+                }
+                items = enriched
+            }
+        }
     }
 }
 
