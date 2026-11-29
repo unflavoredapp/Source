@@ -1930,8 +1930,7 @@ struct SearchView: SwiftUI.View {
                     if let request = detailDownloadRequest {
                         DecryptDetailInlineDownload(
                             request: request,
-                            accent: accent,
-                            onDecrypt: { openDecryptForDetailDownload(request) }
+                            accent: accent
                         )
                     } else {
                         Text("\(availableVersions.count) Versions Available")
@@ -1958,10 +1957,17 @@ struct SearchView: SwiftUI.View {
                 DecryptDetailFooterBar(
                     request: request,
                     accent: accent,
+                    canStartDownload: selectedStoreVersion != nil,
+                    onDownload: {
+                        Task {
+                            guard let app = selectedApp, let version = selectedStoreVersion else { return }
+                            await downloadVersion(app: app, version: version)
+                        }
+                    },
                     onDecrypt: { openDecryptForDetailDownload(request) }
                 )
             } else {
-                decryptDetailBottomBar(accent: accent, downloading: false)
+                decryptDetailBottomBar(accent: accent)
             }
         }
     }
@@ -2125,7 +2131,7 @@ struct SearchView: SwiftUI.View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    private func decryptDetailBottomBar(accent: Color, downloading: Bool) -> some View {
+    private func decryptDetailBottomBar(accent: Color) -> some View {
         HStack(spacing: 8) {
             Button {
                 Task {
@@ -2134,20 +2140,32 @@ struct SearchView: SwiftUI.View {
                 }
             } label: {
                 VStack(spacing: 4) {
-                    Image(systemName: downloading ? "arrow.down.circle.fill" : "arrow.down.circle")
+                    Image(systemName: "arrow.down.circle")
                         .font(.system(size: 26))
                         .frame(width: 28, height: 28)
-                    Text(downloading ? "Downloading" : "Download")
+                    Text("Download")
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
                 }
-                .foregroundStyle(accent.opacity(downloading ? 0.45 : 1))
+                .foregroundStyle(accent)
                 .frame(width: 100)
             }
-            .disabled(selectedStoreVersion == nil || downloading)
+            .disabled(selectedStoreVersion == nil)
 
             UnLCreditFooter(accent: accent)
                 .frame(maxWidth: .infinity)
+
+            VStack(spacing: 4) {
+                Image(systemName: "lock.open.fill")
+                    .font(.system(size: 26))
+                    .frame(width: 28, height: 28)
+                Text("Decrypt")
+                    .font(.system(size: 13, weight: .semibold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(.secondary)
+            .frame(width: 100)
+            .accessibilityLabel("Decrypt")
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -2552,7 +2570,6 @@ struct SearchView: SwiftUI.View {
 private struct DecryptDetailInlineDownload: View {
     @ObservedObject var request: DownloadRequest
     let accent: Color
-    let onDecrypt: () -> Void
 
     private var status: DownloadStatus { request.runtime.status }
 
@@ -2585,27 +2602,12 @@ private struct DecryptDetailInlineDownload: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    HStack(alignment: .top, spacing: 6) {
-                        Text(request.localFilePath ?? "unknown_path".localized)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-
-                        Spacer(minLength: 4)
-
-                        Button(action: onDecrypt) {
-                            Image(systemName: "lock.open.fill")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(accent)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(request.localFilePath == nil)
-                        .accessibilityLabel("Decrypt")
-                    }
+                    Text(request.localFilePath ?? "unknown_path".localized)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 }
             }
         }
@@ -2613,11 +2615,20 @@ private struct DecryptDetailInlineDownload: View {
     }
 }
 
-/// Footer that swaps Download → Decrypt when the in-sheet download finishes.
+/// Footer: Download · UnL credit · Decrypt (Decrypt only active after download finishes).
 private struct DecryptDetailFooterBar: View {
     @ObservedObject var request: DownloadRequest
     let accent: Color
+    let canStartDownload: Bool
+    let onDownload: () -> Void
     let onDecrypt: () -> Void
+
+    private var busy: Bool {
+        switch request.runtime.status {
+        case .waiting, .downloading: return true
+        default: return false
+        }
+    }
 
     private var completed: Bool {
         request.runtime.status == .completed && request.localFilePath != nil
@@ -2625,34 +2636,39 @@ private struct DecryptDetailFooterBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if completed {
-                Button(action: onDecrypt) {
-                    VStack(spacing: 4) {
-                        Image(systemName: "lock.open.fill")
-                            .font(.system(size: 26))
-                            .frame(width: 28, height: 28)
-                        Text("Decrypt")
-                            .font(.system(size: 13, weight: .semibold))
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(accent)
-                    .frame(width: 100)
-                }
-            } else {
+            Button(action: onDownload) {
                 VStack(spacing: 4) {
-                    Image(systemName: "arrow.down.circle.fill")
+                    Image(systemName: busy ? "arrow.down.circle.fill" : "arrow.down.circle")
                         .font(.system(size: 26))
                         .frame(width: 28, height: 28)
-                    Text("Downloading")
+                    Text(busy ? "Downloading" : "Download")
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
                 }
-                .foregroundStyle(accent.opacity(0.45))
+                .foregroundStyle(accent.opacity(busy ? 0.45 : 1))
                 .frame(width: 100)
             }
+            .disabled(!canStartDownload || busy || completed)
+            .buttonStyle(.plain)
 
             UnLCreditFooter(accent: accent)
                 .frame(maxWidth: .infinity)
+
+            Button(action: onDecrypt) {
+                VStack(spacing: 4) {
+                    Image(systemName: "lock.open.fill")
+                        .font(.system(size: 26))
+                        .frame(width: 28, height: 28)
+                    Text("Decrypt")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(completed ? accent : .secondary)
+                .frame(width: 100)
+            }
+            .disabled(!completed)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Decrypt")
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
