@@ -207,8 +207,8 @@ final class PendingIPADownload: ObservableObject {
                 progress = 1
                 ready = true
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                SigningHandoff.shared.send(dest)
-                TabRouter.shared.select(.sign)
+                // Present AirShare signing sheet over the current tab (Browse).
+                SigningHandoff.shared.send(dest, presentSheet: true)
             } catch {
                 failure = error.localizedDescription
             }

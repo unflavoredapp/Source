@@ -17,8 +17,16 @@ final class SigningHandoff: ObservableObject {
     static let shared = SigningHandoff()
 
     @Published var pendingIPA: URL?
+    /// When true, root presents AirShare-style signing sheet over the current tab.
+    @Published var presentSheet = false
 
-    func send(_ url: URL) {
+    func send(_ url: URL, presentSheet: Bool = true) {
         pendingIPA = url
+        self.presentSheet = presentSheet
+    }
+
+    func clearSheet() {
+        presentSheet = false
+        pendingIPA = nil
     }
 }

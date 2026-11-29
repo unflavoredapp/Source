@@ -95,6 +95,7 @@ struct TabbarView: View {
     }()
     @ObservedObject private var tabOrder = TabOrderStore.shared
     @ObservedObject private var router = TabRouter.shared
+    @ObservedObject private var signingHandoff = SigningHandoff.shared
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var tabBarStyleManager: TabBarStyleManager
 
@@ -146,6 +147,17 @@ struct TabbarView: View {
             }
             .onChange(of: tabBarStyleManager.currentStyle) { _, _ in
                 updateTabBarAppearance()
+            }
+            .fullScreenCover(isPresented: $signingHandoff.presentSheet) {
+                if let url = signingHandoff.pendingIPA {
+                    AirShareSigningSheet(ipaURL: url) {
+                        signingHandoff.clearSheet()
+                    }
+                    .environmentObject(themeManager)
+                } else {
+                    Color.black.ignoresSafeArea()
+                        .onAppear { signingHandoff.clearSheet() }
+                }
             }
     }
 

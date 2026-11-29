@@ -28,11 +28,10 @@ final class IconCache: @unchecked Sendable {
     @discardableResult
     func load(_ url: URL, maxPixel: CGFloat = 256) async -> UIImage? {
         if let img = cached(url) { return img }
-        let dup = inflight.withLock {
-            let duplicate = loading.contains(url)
-            if !duplicate { loading.insert(url) }
-            return duplicate
-        }
+        inflight.lock()
+        let dup = loading.contains(url)
+        if !dup { loading.insert(url) }
+        inflight.unlock()
         if dup {
             for _ in 0..<40 {
                 try? await Task.sleep(nanoseconds: 50_000_000)
@@ -41,7 +40,9 @@ final class IconCache: @unchecked Sendable {
             return nil
         }
         defer {
-            inflight.withLock { loading.remove(url) }
+            inflight.lock()
+            loading.remove(url)
+            inflight.unlock()
         }
         guard let (data, _) = try? await session.data(from: url), data.count <= 8 * 1024 * 1024 else { return nil }
         let img = await Task.detached(priority: .utility) { Self.decode(data, maxPixel: maxPixel) }.value
