@@ -1,7 +1,7 @@
-// msign.cpp (v4.8)
-// msign.party | DELvEK.net
+// uN_ext_cli.cpp (v4.8)
+// uN | DELvEK.net
 // ─────────────────────────────────────────────────────────────────────────────
-// Custom signing engine based on zsign with:
+// Custom signing engine based on uN with:
 //   • TrollSign CoreTrust bypass (CVE-2023-41991) via ldid
 //   • PPQ injection (ms-ppq.json)
 //   • Discord ID cert resolution
@@ -35,8 +35,8 @@
 
 #include <curl/curl.h>
 
-#ifndef MSIGN_VERSION
-#define MSIGN_VERSION "4.8"
+#ifndef UN_VERSION
+#define UN_VERSION "4.8"
 #endif
 
 using std::string;
@@ -52,7 +52,7 @@ extern "C" {
 /* ══════════════════════════════════════════════════
    Branding
    ══════════════════════════════════════════════════ */
-static const char *MS_BRAND = "msign.party | DELvEK.net";
+static const char *MS_BRAND = "uN | DELvEK.net";
 
 /* ══════════════════════════════════════════════════
    Options
@@ -82,7 +82,7 @@ static const struct option long_options[] = {
     {"version",            no_argument,       NULL, 'v'},
     {"help",               no_argument,       NULL, 'h'},
 
-    // msign.party / PPQ extensions
+    // uN / PPQ extensions
     {"discord-id",         required_argument, NULL, 'D'},
     {"ipa",                required_argument, NULL, 'I'},
     {"p12-b64",            required_argument, NULL, 1101},
@@ -291,12 +291,12 @@ static bool InjectPPQFromKey(const string &rootFolder, const string &ppqKeyRaw,
 
     if (ppqKey == "auto" || ppqKey == "AUTO" || ppqKey == "generate") {
         ppqKey = GenerateMSKey();
-        ZLog::PrintV(">>> [msign] Generated PPQ key: %s\n", ppqKey.c_str());
+        ZLog::PrintV(">>> [uN] Generated PPQ key: %s\n", ppqKey.c_str());
     }
 
     bool enforce = !EnvTruthy("MS_KEY_ENFORCE_OFF");
     if (enforce && ppqKey.substr(0, 3) != "MS-") {
-        ZLog::ErrorV(">>> [msign] Invalid PPQ key format (expected MS-...): %s\n", ppqKey.c_str());
+        ZLog::ErrorV(">>> [uN] Invalid PPQ key format (expected MS-...): %s\n", ppqKey.c_str());
         return false;
     }
 
@@ -310,28 +310,28 @@ static bool InjectPPQFromKey(const string &rootFolder, const string &ppqKeyRaw,
     string json = "{\n";
     json += "  \"key\": \"" + ppqKey + "\",\n";
     json += "  \"timestamp\": \"" + string(timeBuf) + "\",\n";
-    json += "  \"signer\": \"msign.party\",\n";
-    json += "  \"version\": \"" + string(MSIGN_VERSION) + "\"";
+    json += "  \"signer\": \"uN\",\n";
+    json += "  \"version\": \"" + string(UN_VERSION) + "\"";
     if (!username.empty()) json += ",\n  \"user\": \"" + username + "\"";
     if (!userId.empty())   json += ",\n  \"user_id\": \"" + userId + "\"";
     json += "\n}\n";
 
     string appDir = FindAppDirInPayload(rootFolder);
     if (appDir.empty()) {
-        ZLog::Error(">>> [msign/PPQ] Could not find .app directory in Payload\n");
+        ZLog::Error(">>> [uN/PPQ] Could not find .app directory in Payload\n");
         return false;
     }
 
     string ppqPath = appDir + "/" + ppqJsonName;
     std::ofstream ofs(ppqPath.c_str());
     if (!ofs) {
-        ZLog::ErrorV(">>> [msign/PPQ] Failed to write %s\n", ppqPath.c_str());
+        ZLog::ErrorV(">>> [uN/PPQ] Failed to write %s\n", ppqPath.c_str());
         return false;
     }
     ofs << json;
     ofs.close();
 
-    ZLog::PrintV(">>> [msign/PPQ] Injected %s (%zu bytes)\n", ppqJsonName.c_str(), json.size());
+    ZLog::PrintV(">>> [uN/PPQ] Injected %s (%zu bytes)\n", ppqJsonName.c_str(), json.size());
     return true;
 }
 
@@ -339,7 +339,7 @@ static bool InjectPPQFromFile(const string &rootFolder, const string &jsonPath) 
     if (jsonPath.empty()) return true;
     std::ifstream ifs(jsonPath.c_str());
     if (!ifs) {
-        ZLog::ErrorV(">>> [msign/PPQ] Cannot read JSON file: %s\n", jsonPath.c_str());
+        ZLog::ErrorV(">>> [uN/PPQ] Cannot read JSON file: %s\n", jsonPath.c_str());
         return false;
     }
     string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
@@ -348,7 +348,7 @@ static bool InjectPPQFromFile(const string &rootFolder, const string &jsonPath) 
     string ppqJsonName = GetEnvOrDefault("MS_PPQ_JSON_NAME", "ms-ppq.json");
     string appDir = FindAppDirInPayload(rootFolder);
     if (appDir.empty()) {
-        ZLog::Error(">>> [msign/PPQ] Could not find .app directory\n");
+        ZLog::Error(">>> [uN/PPQ] Could not find .app directory\n");
         return false;
     }
 
@@ -358,7 +358,7 @@ static bool InjectPPQFromFile(const string &rootFolder, const string &jsonPath) 
     ofs << content;
     ofs.close();
 
-    ZLog::PrintV(">>> [msign/PPQ] Injected %s from file (%zu bytes)\n", ppqJsonName.c_str(), content.size());
+    ZLog::PrintV(">>> [uN/PPQ] Injected %s from file (%zu bytes)\n", ppqJsonName.c_str(), content.size());
     return true;
 }
 
@@ -378,11 +378,11 @@ static bool FetchAndInjectPPQ(const string &rootFolder, const string &discordId)
     else url += "&";
     url += "discord_id=" + discordId;
 
-    ZLog::PrintV(">>> [msign/PPQ] Fetching PPQ from: %s\n", ppqUrl.c_str());
+    ZLog::PrintV(">>> [uN/PPQ] Fetching PPQ from: %s\n", ppqUrl.c_str());
 
     string response;
     if (!CurlGet(url, authToken, response)) {
-        ZLog::Error(">>> [msign/PPQ] Failed to fetch PPQ from backend\n");
+        ZLog::Error(">>> [uN/PPQ] Failed to fetch PPQ from backend\n");
         return !EnvTruthy("MS_REQUIRE_PPQ");
     }
 
@@ -396,7 +396,7 @@ static bool FetchAndInjectPPQ(const string &rootFolder, const string &discordId)
     ofs << response;
     ofs.close();
 
-    ZLog::PrintV(">>> [msign/PPQ] Injected from backend (%zu bytes)\n", response.size());
+    ZLog::PrintV(">>> [uN/PPQ] Injected from backend (%zu bytes)\n", response.size());
     return true;
 }
 
@@ -407,14 +407,14 @@ static bool ResolveDiscordCerts(const string &discordId, const string &certRoot,
                                 string &p12Path, string &provPath, string &password) {
     string userDir = certRoot + "/" + discordId;
     if (!FileExists(userDir.c_str())) {
-        ZLog::ErrorV(">>> [msign] Discord cert dir not found: %s\n", userDir.c_str());
+        ZLog::ErrorV(">>> [uN] Discord cert dir not found: %s\n", userDir.c_str());
         return false;
     }
 
     // Look for .p12, .mobileprovision, password.txt
     DIR *dir = opendir(userDir.c_str());
     if (!dir) {
-        ZLog::ErrorV(">>> [msign] Cannot open cert dir: %s\n", userDir.c_str());
+        ZLog::ErrorV(">>> [uN] Cannot open cert dir: %s\n", userDir.c_str());
         return false;
     }
     struct dirent *entry;
@@ -439,13 +439,13 @@ static bool ResolveDiscordCerts(const string &discordId, const string &certRoot,
     closedir(dir);
 
     if (p12Path.empty()) {
-        ZLog::ErrorV(">>> [msign] No .p12 found in %s\n", userDir.c_str());
+        ZLog::ErrorV(">>> [uN] No .p12 found in %s\n", userDir.c_str());
         return false;
     }
 
-    ZLog::PrintV(">>> [msign] Discord ID %s → p12: %s\n", discordId.c_str(), GetFileNameFromPath(p12Path).c_str());
+    ZLog::PrintV(">>> [uN] Discord ID %s → p12: %s\n", discordId.c_str(), GetFileNameFromPath(p12Path).c_str());
     if (!provPath.empty()) {
-        ZLog::PrintV(">>> [msign] Discord ID %s → prov: %s\n", discordId.c_str(), GetFileNameFromPath(provPath).c_str());
+        ZLog::PrintV(">>> [uN] Discord ID %s → prov: %s\n", discordId.c_str(), GetFileNameFromPath(provPath).c_str());
     }
 
     return true;
@@ -455,12 +455,12 @@ static bool ResolveDiscordCerts(const string &discordId, const string &certRoot,
    Help
    ══════════════════════════════════════════════════ */
 static void ShowHelp() {
-    ZLog::PrintV("msign (v%s) — %s\n", MSIGN_VERSION, MS_BRAND);
-    ZLog::Print("https://msign.party | https://delvek.net\n\n");
+    ZLog::PrintV("uN (v%s) — %s\n", UN_VERSION, MS_BRAND);
+    ZLog::Print("https://uN | https://delvek.net\n\n");
     ZLog::Print("Usage:\n");
-    ZLog::Print("  msign --discord-id <id> --ipa <file.ipa> [options]\n");
-    ZLog::Print("  msign [-k key.p12] [-m profile.mobileprovision] [-o output.ipa] file\n");
-    ZLog::Print("  msign --trollsign --ipa <file.ipa> [-o output.ipa]\n\n");
+    ZLog::Print("  uN --discord-id <id> --ipa <file.ipa> [options]\n");
+    ZLog::Print("  uN [-k key.p12] [-m profile.mobileprovision] [-o output.ipa] file\n");
+    ZLog::Print("  uN --trollsign --ipa <file.ipa> [-o output.ipa]\n\n");
 
     ZLog::Print("Core options:\n");
     ZLog::Print("  -k, --pkey           Path to private key or p12 file.\n");
@@ -486,7 +486,7 @@ static void ShowHelp() {
     ZLog::Print("  -v, --version        Show version.\n");
     ZLog::Print("  -h, --help           Show help.\n\n");
 
-    ZLog::Print("msign.party / PPQ:\n");
+    ZLog::Print("uN / PPQ:\n");
     ZLog::Print("      --p12-b64 <b64|@file>    Base64 P12 upload (writes temp file)\n");
     ZLog::Print("      --prov-b64 <b64|@file>   Base64 mobileprovision upload (writes temp file)\n");
     ZLog::Print("      --discord-id <id>        Resolve p12/prov/password from $USER_CERT_ROOT/<id>/\n");
@@ -507,7 +507,7 @@ static void ShowHelp() {
     ZLog::Print("  env MS_PPQ_ALLOW_ALL=1         Bypass role gate (debug only)\n");
     ZLog::Print("  env MS_PPQ_LOG_SKIPS=1         Log PPQ skips/denials\n\n");
 
-    ZLog::Print("TrollSign × msign.party:\n");
+    ZLog::Print("TrollSign × uN:\n");
     ZLog::Print("      --trollsign                 Enable CoreTrust bypass (CVE-2023-41991)\n");
     ZLog::Print("      --trollsign-settings <val>  Settings for CVE-2023-41991\n\n");
 }
@@ -582,12 +582,12 @@ int main(int argc, char *argv[]) {
             case 'C': bCheckSign = true; break;
             case 'q': bQuiet = true; break;
             case 'v':
-                printf("msign v%s — %s\n", MSIGN_VERSION, MS_BRAND);
+                printf("uN v%s — %s\n", UN_VERSION, MS_BRAND);
                 curl_global_cleanup();
                 return 0;
             case 'h': ShowHelp(); curl_global_cleanup(); return 0;
 
-            // msign.party extensions
+            // uN extensions
             case 'D': strDiscordId = optarg; break;
             case 'I': strIpaFile = optarg; break;
             case 'J': strPPQJson = optarg; break;
@@ -603,17 +603,17 @@ int main(int argc, char *argv[]) {
                 }
                 string bin;
                 if (!B64Decode(raw, bin)) {
-                    ZLog::Error(">>> [msign] Failed to decode --p12-b64\n");
+                    ZLog::Error(">>> [uN] Failed to decode --p12-b64\n");
                     curl_global_cleanup();
                     return -1;
                 }
                 string tf = strTempFolder.empty() ? "/tmp" : strTempFolder;
                 if (!WriteTempBinary(tf, "ms_p12", "p12", bin, strPKeyFile)) {
-                    ZLog::Error(">>> [msign] Failed to write temp p12\n");
+                    ZLog::Error(">>> [uN] Failed to write temp p12\n");
                     curl_global_cleanup();
                     return -1;
                 }
-                ZLog::PrintV(">>> [msign] Base64 P12 → %s (%zu bytes)\n", strPKeyFile.c_str(), bin.size());
+                ZLog::PrintV(">>> [uN] Base64 P12 → %s (%zu bytes)\n", strPKeyFile.c_str(), bin.size());
                 break;
             }
 
@@ -625,17 +625,17 @@ int main(int argc, char *argv[]) {
                 }
                 string bin;
                 if (!B64Decode(raw, bin)) {
-                    ZLog::Error(">>> [msign] Failed to decode --prov-b64\n");
+                    ZLog::Error(">>> [uN] Failed to decode --prov-b64\n");
                     curl_global_cleanup();
                     return -1;
                 }
                 string tf = strTempFolder.empty() ? "/tmp" : strTempFolder;
                 if (!WriteTempBinary(tf, "ms_prov", "mobileprovision", bin, strProvFile)) {
-                    ZLog::Error(">>> [msign] Failed to write temp mobileprovision\n");
+                    ZLog::Error(">>> [uN] Failed to write temp mobileprovision\n");
                     curl_global_cleanup();
                     return -1;
                 }
-                ZLog::PrintV(">>> [msign] Base64 prov → %s (%zu bytes)\n", strProvFile.c_str(), bin.size());
+                ZLog::PrintV(">>> [uN] Base64 prov → %s (%zu bytes)\n", strProvFile.c_str(), bin.size());
                 break;
             }
 
@@ -670,7 +670,7 @@ int main(int argc, char *argv[]) {
         string certRoot = GetEnvOrDefault("USER_CERT_ROOT", "/var/www/msbinary/user_certs");
         if (!ResolveDiscordCerts(strDiscordId, certRoot, strPKeyFile, strProvFile, strPassword)) {
             if (!bTrollSign) {
-                ZLog::Error(">>> [msign] Discord cert resolution failed and TrollSign not enabled\n");
+                ZLog::Error(">>> [uN] Discord cert resolution failed and TrollSign not enabled\n");
                 curl_global_cleanup();
                 return -1;
             }
@@ -689,7 +689,7 @@ int main(int argc, char *argv[]) {
     if (bTrollSign) {
         ZLog::Print("\n");
         ZLog::Print(">>> =====================================================\n");
-        ZLog::PrintV(">>> [TrollSign] msign.party | DELvEK.net\n");
+        ZLog::PrintV(">>> [TrollSign] uN | DELvEK.net\n");
         ZLog::Print(">>> [TrollSign] CoreTrust bypass (CVE-2023-41991)\n");
         ZLog::Print(">>> =====================================================\n\n");
 
@@ -697,8 +697,8 @@ int main(int argc, char *argv[]) {
         bool bTempFolder = false;
         string strFolder = strTempFolder;
         if (strFolder.empty()) {
-            string baseRoot = GetEnvOrDefault("MSIGN_TEMP_ROOT", "/tmp");
-            strFolder = ZFile::GetRealPathV("%s/msign_folder_%llu",
+            string baseRoot = GetEnvOrDefault("UN_TEMP_ROOT", "/tmp");
+            strFolder = ZFile::GetRealPathV("%s/un_folder_%llu",
                 baseRoot.c_str(), ZUtil::GetMicroSecond());
             bTempFolder = true;
         }
@@ -746,7 +746,7 @@ int main(int argc, char *argv[]) {
 
         // Output
         if (strOutputFile.empty()) {
-            string baseRoot = GetEnvOrDefault("MSIGN_TEMP_ROOT", "/tmp");
+            string baseRoot = GetEnvOrDefault("UN_TEMP_ROOT", "/tmp");
             strOutputFile = ZFile::GetRealPathV("%s/trollsign_%llu.ipa",
                 baseRoot.c_str(), ZUtil::GetMicroSecond());
         }
@@ -775,7 +775,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
-    /* ── Normal certificate-based signing (stock zsign path) ── */
+    /* ── Normal certificate-based signing (stock uN path) ── */
     if (strPKeyFile.empty() && !bAdhoc) {
         ZLog::Error(">>> ERROR: No private key (-k) specified and --adhoc / --trollsign not set\n");
         ShowHelp();
@@ -783,7 +783,7 @@ int main(int argc, char *argv[]) {
         return -1;
     }
 
-    ZSignAsset zsa;
+    UNAsset zsa;
     if (bAdhoc) {
         // Fix: Previously passed NULL to SignFolder when adhoc, which immediately
         // returned false. Now initialize with adhoc=true so the asset is valid
@@ -819,8 +819,8 @@ int main(int argc, char *argv[]) {
         bTempFolder = true;
         strFolder = strTempFolder;
         if (strFolder.empty()) {
-            string baseRoot = GetEnvOrDefault("MSIGN_TEMP_ROOT", "/tmp");
-            strFolder = ZFile::GetRealPathV("%s/msign_folder_%llu",
+            string baseRoot = GetEnvOrDefault("UN_TEMP_ROOT", "/tmp");
+            strFolder = ZFile::GetRealPathV("%s/un_folder_%llu",
                 baseRoot.c_str(), ZUtil::GetMicroSecond());
         }
 

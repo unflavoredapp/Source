@@ -17,7 +17,7 @@
 		A1C000000000000000000001 /* AsyncHTTPClient in Frameworks */ = {isa = PBXBuildFile; productRef = A1C000000000000000000002 /* AsyncHTTPClient */; };
 		A1D100000000000000000002 /* APP/InAppPurchase.dylib in Copy InAppPurchase.dylib */ = {isa = PBXBuildFile; fileRef = A1D100000000000000000001 /* APP/InAppPurchase.dylib */; };
 		D50DBD7A600A5337B02DD11E /* SRP in Frameworks */ = {isa = PBXBuildFile; productRef = E2BFBE6BCBC4081A86D24867 /* SRP */; };
-		D5A1B2C3D4E5F60718293010 /* ZsignSwift in Frameworks */ = {isa = PBXBuildFile; productRef = D5A1B2C3D4E5F60718293011 /* ZsignSwift */; };
+		D5A1B2C3D4E5F60718293010 /* uNSwift in Frameworks */ = {isa = PBXBuildFile; productRef = D5A1B2C3D4E5F60718293011 /* uNSwift */; };
 		D6A1B2C3D4E5F60718293001 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = D6A1B2C3D4E5F60718293002 /* GRDB */; };
 		3C360D069E1903A6A0AA2DDB /* AppleAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 8BE6990CEB031658612F1949 /* AppleAuth */; };
 		AE5FDED1F0200FEC6690DD60 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 24F694E244D3E899EB98A2A6 /* ZIPFoundation */; };
@@ -157,7 +157,7 @@
 				851F44E62FDDECA400574B00 /* Vapor in Frameworks */,
 				850E83352FEDA2C30047BDF8 /* Alamofire in Frameworks */,
 				D6A1B2C3D4E5F60718293001 /* GRDB in Frameworks */,
-				D5A1B2C3D4E5F60718293010 /* ZsignSwift in Frameworks */,
+				D5A1B2C3D4E5F60718293010 /* uNSwift in Frameworks */,
 				D50DBD7A600A5337B02DD11E /* SRP in Frameworks */,
 				A1C000000000000000000001 /* AsyncHTTPClient in Frameworks */,
 				3C360D069E1903A6A0AA2DDB /* AppleAuth in Frameworks */,
@@ -309,7 +309,7 @@
 				851F44E52FDDECA400574B00 /* Vapor */,
 				850E83342FEDA2C30047BDF8 /* Alamofire */,
 				D6A1B2C3D4E5F60718293002 /* GRDB */,
-				D5A1B2C3D4E5F60718293011 /* ZsignSwift */,
+				D5A1B2C3D4E5F60718293011 /* uNSwift */,
 				E2BFBE6BCBC4081A86D24867 /* SRP */,
 				8BE6990CEB031658612F1949 /* AppleAuth */,
 				24F694E244D3E899EB98A2A6 /* ZIPFoundation */,
@@ -382,7 +382,7 @@
 				850E83332FEDA2C30047BDF8 /* XCRemoteSwiftPackageReference "Alamofire" */,
 				955DE4CABD7624367200C85A /* XCRemoteSwiftPackageReference "swift-srp" */,
 				A1C000000000000000000003 /* XCRemoteSwiftPackageReference "async-http-client" */,
-				D5A1B2C3D4E5F60718293012 /* XCLocalSwiftPackageReference "Zsign" */,
+				D5A1B2C3D4E5F60718293012 /* XCLocalSwiftPackageReference "uN" */,
 				9B589897381099888265D01D /* XCLocalSwiftPackageReference "Vendor/AppleAuth" */,
 				BC3A2481B613E932AD09F8D2 /* XCLocalSwiftPackageReference "Vendor/ZIPFoundation" */,
 				D6A1B2C3D4E5F60718293003 /* XCLocalSwiftPackageReference "Vendor/GRDB.swift" */,
@@ -893,9 +893,9 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Vendor/ZIPFoundation;
 		};
-		D5A1B2C3D4E5F60718293012 /* XCLocalSwiftPackageReference "Zsign" */ = {
+		D5A1B2C3D4E5F60718293012 /* XCLocalSwiftPackageReference "uN" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = Zsign;
+			relativePath = uN;
 		};
 		D6A1B2C3D4E5F60718293003 /* XCLocalSwiftPackageReference "Vendor/GRDB.swift" */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -968,10 +968,10 @@
 			package = A1C000000000000000000003 /* XCRemoteSwiftPackageReference "async-http-client" */;
 			productName = AsyncHTTPClient;
 		};
-		D5A1B2C3D4E5F60718293011 /* ZsignSwift */ = {
+		D5A1B2C3D4E5F60718293011 /* uNSwift */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = D5A1B2C3D4E5F60718293012 /* XCLocalSwiftPackageReference "Zsign" */;
-			productName = ZsignSwift;
+			package = D5A1B2C3D4E5F60718293012 /* XCLocalSwiftPackageReference "uN" */;
+			productName = uNSwift;
 		};
 		D6A1B2C3D4E5F60718293002 /* GRDB */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -49,7 +49,7 @@ class ThemeManager: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Flat MSIGN chrome by default — no iOS 26 Liquid Glass.
+    /// Flat uN chrome by default — no iOS 26 Liquid Glass.
     @Published var liquidGlassEnabled: Bool = {
         // One-shot migration: previous builds defaulted glass ON.
         if UserDefaults.standard.object(forKey: "APP.flatChrome.v1") == nil {

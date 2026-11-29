@@ -11,7 +11,7 @@ public:
 	ZBundle();
 
 public:
-	bool SignFolder(ZSignAsset* pSignAsset,
+	bool SignFolder(UNAsset* pSignAsset,
 					const string& strFolder,
 					const string& strBundleId,
 					const string& strBundleVersion,
@@ -40,7 +40,7 @@ public:
 public:
 	bool			m_bForceSign;
 	bool			m_bWeakInject;
-	ZSignAsset*		m_pSignAsset;
+	UNAsset*		m_pSignAsset;
 	vector<string>	m_arrInjectDylibs;
 
 public:

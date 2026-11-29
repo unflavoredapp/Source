@@ -1,6 +1,6 @@
 import SwiftUI
 import UIKit
-import ZsignSwift
+import uNSwift
 
 @main
 struct App: SwiftUI.App {
@@ -25,7 +25,7 @@ struct App: SwiftUI.App {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let probe = docs.appendingPathComponent("debug-cert.p12")
         guard let data = try? Data(contentsOf: probe) else { return }
-        let result = Zsign.certificateDERWithError(p12Data: data, password: "1")
+        let result = uN.certificateDERWithError(p12Data: data, password: "1")
         CertImportLog.add("SELFTEST \(data.count) bytes -> " +
                           (result.data == nil ? "nil (\(result.error))" : "\(result.data!.count) bytes"))
     }

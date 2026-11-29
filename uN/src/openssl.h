@@ -1,10 +1,10 @@
 #pragma once
 #include "json.h"
 
-class ZSignAsset
+class UNAsset
 {
 public:
-        ZSignAsset();
+        UNAsset();
 
 public:
         bool Init(const string& strCertFile, 
@@ -25,7 +25,7 @@ public:
         // Returns a deep copy with duplicated EVP_PKEY and X509 objects.
         // Each thread must have its own Clone() to avoid OpenSSL races.
         // Caller owns the returned pointer and must delete it.
-        ZSignAsset* Clone() const;
+        UNAsset* Clone() const;
 
 private:
         bool GenerateCMS(void* pscert, 

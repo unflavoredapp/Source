@@ -1,12 +1,12 @@
 //
-//  zsign.hpp
+//  uN.hpp
 //  feather
 //
 //  Created by HAHALOSAH on 5/22/24.
 //
 
-#ifndef zsign_hpp
-#define zsign_hpp
+#ifndef uN_hpp
+#define uN_hpp
 
 #include <stdio.h>
 #import <Foundation/Foundation.h>
@@ -22,7 +22,7 @@ NSArray<NSString *> *ListDylibs(NSString *filePath);
 bool ChangeDylibPath(NSString *filePath, NSString *oldPath, NSString *newPath);
 void SetSkipSignPaths(NSArray<NSString *> *paths);
 
-int zsign(
+int un_sign(
 	NSString *app,
 	NSString *prov,
 	NSString *key,
@@ -47,4 +47,4 @@ int checkCert(
 }
 #endif
 
-#endif /* zsign_hpp */
+#endif /* uN_hpp */

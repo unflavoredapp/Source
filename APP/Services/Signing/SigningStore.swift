@@ -1,4 +1,4 @@
-import ZsignSwift
+import uNSwift
 import Foundation
 import Security
 import CryptoKit
@@ -530,7 +530,7 @@ enum SigningParser {
 
         // Prefer OpenSSL first: it handles both legacy PBE-SHA1/3DES and modern PBES2 + AES-256,
         // whereas Apple's SecPKCS12Import only returns errSecDecode for the latter.
-        let openssl = Zsign.certificateDERWithError(p12Data: data, password: password)
+        let openssl = uN.certificateDERWithError(p12Data: data, password: password)
         var der = openssl.data
         let opensslResult = der == nil ? "nil (\(openssl.error))" : "\(der!.count) bytes"
         CertImportLog.add("openssl -> " + opensslResult)

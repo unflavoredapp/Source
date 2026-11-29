@@ -1,11 +1,11 @@
 //
-//  zsign.mm
+//  uN.mm
 //  feather
 //
 //  Created by HAHALOSAH on 5/22/24.
 //
 
-#include "zsign.hpp"
+#include "uN.hpp"
 #include "common.h"
 #include "openssl.h"
 #include "macho.h"
@@ -172,7 +172,7 @@ bool ChangeDylibPath(NSString *filePath, NSString *oldPath, NSString *newPath) {
 	}
 }
 
-int zsign(
+int un_sign(
 	NSString *app,
 	NSString *prov,
 	NSString *key,
@@ -219,7 +219,7 @@ int zsign(
 		return -1;
 	}
 	
-	ZSignAsset zsa;
+	UNAsset zsa;
 	if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword, bAdhoc, bSHA256Only, false)) {
 		return -1;
 	}
@@ -267,7 +267,7 @@ int checkCert(
 	string strPassword = [pass cStringUsingEncoding:NSUTF8StringEncoding];
 	string strEntitleFile;
 
-	__block ZSignAsset zsa;
+	__block UNAsset zsa;
 
 	if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword, false, false, false)) {
 		completionHandler(2, nil, @"Unable to initialize certificate. Please check your password.");
@@ -283,9 +283,9 @@ int checkCert(
 	BIO *brother1;
 	unsigned long issuerHash = X509_issuer_name_hash(cert);
 	if (0x817d2f7a == issuerHash) {
-		brother1 = BIO_new_mem_buf(ZSignAsset::s_szAppleDevCACert, (int)strlen(ZSignAsset::s_szAppleDevCACert));
+		brother1 = BIO_new_mem_buf(UNAsset::s_szAppleDevCACert, (int)strlen(UNAsset::s_szAppleDevCACert));
 	} else if (0x9b16b75c == issuerHash) {
-		brother1 = BIO_new_mem_buf(ZSignAsset::s_szAppleDevCACertG3, (int)strlen(ZSignAsset::s_szAppleDevCACertG3));
+		brother1 = BIO_new_mem_buf(UNAsset::s_szAppleDevCACertG3, (int)strlen(UNAsset::s_szAppleDevCACertG3));
 	} else {
 		completionHandler(2, nil, @"Unable to determine issuer of the certificate. It is signed by Apple Developer?");
 		return -2;

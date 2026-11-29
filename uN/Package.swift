@@ -4,7 +4,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "Zsign",
+    name: "uN",
 	platforms: [
 		.iOS(.v12),
 		.macOS(.v10_15),
@@ -14,12 +14,12 @@ let package = Package(
 	],
 	products: [
 		.library(
-			name: "zsign",
-			targets: ["Zsign"]
+			name: "uN",
+			targets: ["uN"]
 		),
 		.library(
-			name: "ZsignSwift",
-			targets: ["ZsignSwift"]
+			name: "uNSwift",
+			targets: ["uNSwift"]
 		),
 	],
 	dependencies: [
@@ -27,15 +27,15 @@ let package = Package(
 	],
 	targets: [
 		.target(
-			name: "Zsign",
+			name: "uN",
 			dependencies: [
 				.product(name: "OpenSSL", package: "OpenSSL")
 			],
 			path: "src",
 			exclude: [
 				"common/archive.cpp",
-				"zsign.cpp",
-				"msign.cpp",
+				"uN_cli.cpp",
+				"uN_ext_cli.cpp",
 				"choma"
 			],
 			sources: [
@@ -45,7 +45,7 @@ let package = Package(
 				"openssl.cpp",
 				"openssl_tools.mm",
 				"signing.cpp",
-				"zsign.mm",
+				"uN.mm",
 				"common/base64.cpp",
 				"common/fs.cpp",
 				"common/json.cpp",
@@ -65,13 +65,13 @@ let package = Package(
 			]
 		),
 		.target(
-			name: "ZsignSwift",
+			name: "uNSwift",
 			dependencies: [
-				"Zsign"
+				"uN"
 			],
 			path: "Sources",
 			sources: [
-				"zsign.swift"
+				"uN.swift"
 			]
 		)
 	]

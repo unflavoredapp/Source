@@ -1,4 +1,4 @@
-// macho.cpp — msign.party | DELvEK.net
+// macho.cpp — uN | DELvEK.net
 // Parallel fat-arch signing, injection, and parsing via pthreads.
 // Each fat slice is an independent memory region — no shared mutable
 // state between threads beyond the read-only inputs.
@@ -193,7 +193,7 @@ bool ZMachO::CheckSignature() const
 
 struct SignJob {
 	ZArchO*       archo;
-	ZSignAsset*   pSignAsset;
+	UNAsset*   pSignAsset;
 	bool          bForce;
 	std::string   strBundleId;
 	std::string   strInfoSHA1;
@@ -212,7 +212,7 @@ static void* SignWorker(void* arg)
 	return NULL;
 }
 
-bool ZMachO::Sign(ZSignAsset* pSignAsset, bool bForce, string strBundleId,
+bool ZMachO::Sign(UNAsset* pSignAsset, bool bForce, string strBundleId,
                   string strInfoSHA1, string strInfoSHA256, const string& strCodeResourcesData)
 {
 	if (NULL == m_pBase || m_arrArchOes.empty()) {
@@ -265,11 +265,11 @@ bool ZMachO::Sign(ZSignAsset* pSignAsset, bool bForce, string strBundleId,
 	}
 
 	// ── Parallel per-arch code signature generation ────────────────
-	// Each ZSignAsset must be cloned — OpenSSL CMS operations are not
+	// Each UNAsset must be cloned — OpenSSL CMS operations are not
 	// thread-safe when sharing EVP_PKEY/X509 across threads.
 	std::vector<SignJob>    jobs(nArches);
 	std::vector<pthread_t>  threads(nArches);
-	std::vector<ZSignAsset*> clones(nArches, NULL);
+	std::vector<UNAsset*> clones(nArches, NULL);
 
 	for (size_t i = 0; i < nArches; i++) {
 		jobs[i].archo          = m_arrArchOes[i];
