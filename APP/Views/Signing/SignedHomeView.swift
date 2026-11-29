@@ -1,0 +1,432 @@
+import SwiftUI
+
+/// AirShare Signed tab — list of signed IPAs with select / search / action sheet.
+struct SignedHomeView: View {
+    @EnvironmentObject private var themeManager: ThemeManager
+    @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
+    @ObservedObject private var store = SigningHistoryStore.shared
+
+    @State private var search = ""
+    @State private var showSearch = false
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
+    @State private var sheetRecord: SigningHistoryRecord?
+    @State private var installingID: UUID?
+    @State private var errorText: String?
+    @State private var iconCache: [UUID: Data] = [:]
+    @State private var shareFile: ShareFile?
+    @State private var batchBusy = false
+
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+
+    private var visibleRecords: [SigningHistoryRecord] {
+        store.records.filter { $0.isHidden != true }
+    }
+
+    private var entries: [SigningHistoryRecord] {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return visibleRecords }
+        return visibleRecords.filter {
+            $0.displayName.lowercased().contains(q)
+                || $0.bundleId.lowercased().contains(q)
+                || $0.outputName.lowercased().contains(q)
+        }
+    }
+
+    private var caption: String {
+        if selecting { return "\(selected.count) Selected" }
+        return "\(visibleRecords.count) Apps"
+    }
+
+    var body: some View {
+        ZStack {
+            FlatChrome.canvas.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                if floatingTop {
+                    signedChrome
+                        .padding(.top, 4)
+                        .padding(.bottom, 8)
+                }
+
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 0) {
+                        if showSearch {
+                            signedSearchField
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 8)
+                        }
+
+                        if let errorText {
+                            Text(errorText)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 8)
+                        }
+
+                        if visibleRecords.isEmpty {
+                            emptyCard
+                                .padding(.horizontal, 16)
+                                .padding(.top, 8)
+                        } else {
+                            ForEach(Array(entries.enumerated()), id: \.element.id) { idx, record in
+                                row(record)
+                                if idx < entries.count - 1 {
+                                    Divider()
+                                        .overlay(Color.white.opacity(0.12))
+                                        .padding(.leading, 78)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                    .padding(.bottom, selecting ? 120 : 28)
+                }
+            }
+        }
+        .navigationTitle(floatingTop ? "" : "tab_signed".localized)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
+        .onAppear { store.refresh(); warmIcons() }
+        .onChange(of: store.records) { _, _ in warmIcons() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selecting { batchBar }
+        }
+        .sheet(item: $sheetRecord) { record in
+            AppActionSheet(
+                name: record.displayName,
+                bundle: record.bundleId.isEmpty ? record.outputName : record.bundleId,
+                icon: iconCache[record.id],
+                actions: [
+                    .init(title: "Install App", icon: "square.and.arrow.down", role: .normal) {
+                        sheetRecord = nil
+                        Task { await install(record) }
+                    },
+                    .init(title: "Re-Sign App", icon: "checkmark.seal", role: .normal) {
+                        sheetRecord = nil
+                        resign(record)
+                    },
+                    .init(title: "Share", icon: "square.and.arrow.up", role: .normal) {
+                        sheetRecord = nil
+                        shareFile = ShareFile(url: store.outputURL(for: record))
+                    },
+                    .init(title: "Delete", icon: "trash", role: .destructive) {
+                        sheetRecord = nil
+                        _ = store.delete(record)
+                        selected.remove(record.id)
+                    },
+                ]
+            )
+            .environmentObject(themeManager)
+            .presentationDetents([.height(420)])
+            .presentationDragIndicator(.visible)
+            .preferredColorScheme(.dark)
+        }
+        .sheet(item: $shareFile) { file in
+            ActivityView(items: [file.url])
+        }
+    }
+
+    // MARK: - Chrome
+
+    private var signedChrome: some View {
+        ChromeTopBar(
+            title: "tab_signed".localized,
+            leadingSystemImage: "paintpalette.fill",
+            leadingAction: {
+                UISelectionFeedbackGenerator().selectionChanged()
+                AccountChromeController.shared.panelShown = false
+                ThemePaletteController.shared.panelShown.toggle()
+            },
+            accountRowCaption: caption,
+            showsAccountRow: true,
+            centersTitleInZStack: true,
+            trailing: {
+                HStack(spacing: 18) {
+                    if !visibleRecords.isEmpty {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                selecting.toggle()
+                                selected = []
+                            }
+                        } label: {
+                            if selecting {
+                                Text("Cancel")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(themeManager.accentColor)
+                            } else {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(themeManager.accentColor)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showSearch.toggle()
+                            if !showSearch { search = "" }
+                        }
+                    } label: {
+                        Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("tab_search".localized)
+                }
+            },
+            accountAccessory: {
+                SettingsAccountChip()
+                    .environmentObject(themeManager)
+            }
+        )
+        .environmentObject(themeManager)
+    }
+
+    private var signedSearchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Search", text: $search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(Color.white.opacity(0.06))
+        .clipShape(Capsule())
+    }
+
+    private var emptyCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Nothing signed yet. Library › pick an IPA › Sign.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                SigningHandoff.shared.presentSheet = true
+            } label: {
+                Label("Sign IPA", systemImage: "plus")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(themeManager.accentColor)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    // MARK: - Rows
+
+    private func row(_ record: SigningHistoryRecord) -> some View {
+        HStack(spacing: 12) {
+            if selecting {
+                Image(systemName: selected.contains(record.id) ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 26))
+                    .foregroundStyle(selected.contains(record.id) ? themeManager.accentColor : Color.secondary)
+                    .frame(width: 30)
+                    .contentShape(Rectangle())
+                    .onTapGesture { toggle(record) }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+
+            Button {
+                if selecting {
+                    toggle(record)
+                } else {
+                    sheetRecord = record
+                }
+            } label: {
+                HStack(spacing: 14) {
+                    iconView(for: record)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(record.displayName)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(subtitle(for: record))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text("Signed \(signedRelative(record.date))")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.06))
+                            .clipShape(Capsule())
+                    }
+                    Spacer(minLength: 8)
+                    if installingID == record.id {
+                        ProgressView().tint(themeManager.accentColor)
+                    } else {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor.opacity(0.95))
+                    }
+                }
+                .padding(.horizontal, selecting ? 0 : 16)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, selecting ? 16 : 0)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                _ = store.delete(record)
+                selected.remove(record.id)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private func iconView(for record: SigningHistoryRecord) -> some View {
+        Group {
+            if let data = iconCache[record.id], let img = UIImage(data: data) {
+                Image(uiImage: img).resizable().scaledToFill()
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(themeManager.accentColor.opacity(0.15))
+                    .overlay(
+                        Image(systemName: "app.fill")
+                            .foregroundStyle(themeManager.accentColor)
+                    )
+            }
+        }
+        .frame(width: 60, height: 60)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var batchBar: some View {
+        VStack(spacing: 8) {
+            if !NativeInstaller.isSelected {
+                Text("Batch install works best with Native install — switch it in Settings › Connection.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 10) {
+                Button(selected.count == entries.count ? "Select None" : "Select All") {
+                    selected = selected.count == entries.count ? [] : Set(entries.map(\.id))
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(themeManager.accentColor)
+                .frame(minHeight: 48)
+                .padding(.horizontal, 6)
+
+                Button {
+                    Task { await installSelected() }
+                } label: {
+                    Text(selected.isEmpty ? "Pick apps to install" : "Install \(selected.count) App\(selected.count == 1 ? "" : "s")")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(
+                            themeManager.accentColor.opacity(selected.isEmpty || batchBusy ? 0.35 : 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .disabled(selected.isEmpty || batchBusy)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+    }
+
+    // MARK: - Actions
+
+    private func toggle(_ record: SigningHistoryRecord) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        if selected.contains(record.id) {
+            selected.remove(record.id)
+        } else {
+            selected.insert(record.id)
+        }
+    }
+
+    private func subtitle(for record: SigningHistoryRecord) -> String {
+        let version = record.version.isEmpty ? "—" : record.version
+        let bundle = record.bundleId.isEmpty ? record.outputName : record.bundleId
+        return "\(version) • \(bundle)"
+    }
+
+    private func resign(_ record: SigningHistoryRecord) {
+        if let source = store.retainedSourceURL(for: record) {
+            SigningHandoff.shared.send(source, presentSheet: true)
+        } else if store.fileExists(for: record) {
+            SigningHandoff.shared.send(store.outputURL(for: record), presentSheet: true)
+        } else {
+            errorText = "sign_history_file_missing".localized
+        }
+    }
+
+    private func install(_ record: SigningHistoryRecord) async {
+        guard store.fileExists(for: record) else {
+            errorText = "sign_history_file_missing".localized
+            return
+        }
+        let url = store.outputURL(for: record)
+        installingID = record.id
+        errorText = nil
+        do {
+            try await SigningInstaller.install(ipaURL: url)
+            TopBannerPresenter.shared.show(TopBanner(
+                message: "sign_install_handed_off".localized,
+                systemImage: "checkmark.seal.fill"
+            ))
+        } catch {
+            errorText = error.localizedDescription
+        }
+        installingID = nil
+    }
+
+    private func installSelected() async {
+        let picked = visibleRecords.filter { selected.contains($0.id) }
+        guard !picked.isEmpty else { return }
+        batchBusy = true
+        selecting = false
+        selected = []
+        for record in picked {
+            await install(record)
+        }
+        batchBusy = false
+    }
+
+    private func warmIcons() {
+        for record in visibleRecords where iconCache[record.id] == nil {
+            let url = store.outputURL(for: record)
+            guard store.fileExists(for: record) else { continue }
+            Task.detached(priority: .utility) {
+                let data = (try? SigningIPAInfo.read(url: url))?.iconPNG
+                await MainActor.run {
+                    if let data { iconCache[record.id] = data }
+                }
+            }
+        }
+    }
+}
+
+/// AirShare relative wording: "Just now" · "5m ago" · "2h ago" · "3d ago" · short date.
+func signedRelative(_ date: Date) -> String {
+    let diff = Int(Date().timeIntervalSince(date))
+    if diff < 60 { return "Just now" }
+    if diff < 3600 { return "\(diff / 60)m ago" }
+    if diff < 86400 { return "\(diff / 3600)h ago" }
+    if diff < 604_800 { return "\(diff / 86400)d ago" }
+    let f = DateFormatter()
+    f.dateStyle = .short
+    f.timeStyle = .none
+    return f.string(from: date)
+}

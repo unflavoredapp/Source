@@ -168,6 +168,7 @@ struct ThemePaletteButton: View {
     var body: some View {
         Button {
             UISelectionFeedbackGenerator().selectionChanged()
+            AccountChromeController.shared.panelShown = false
             theme.panelShown.toggle()
         } label: {
             Image(systemName: "paintpalette.fill")

@@ -396,13 +396,20 @@ private struct FloatingChromeShell: ViewModifier {
 /// AirShare `AccountChip` — SIGN IN + UnL code (or role when elevated).
 struct SettingsAccountChip: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
+    @ObservedObject private var accountChrome = AccountChromeController.shared
     @EnvironmentObject private var themeManager: ThemeManager
-    var onTap: () -> Void
+    /// Optional override; default opens the UnL account dropdown.
+    var onTap: (() -> Void)? = nil
 
     var body: some View {
         Button(action: {
             UISelectionFeedbackGenerator().selectionChanged()
-            onTap()
+            if let onTap {
+                onTap()
+            } else {
+                ThemePaletteController.shared.panelShown = false
+                accountChrome.panelShown.toggle()
+            }
         }) {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -418,6 +425,7 @@ struct SettingsAccountChip: View {
                 Image(systemName: "chevron.up")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(accountChrome.panelShown ? 180 : 0))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)

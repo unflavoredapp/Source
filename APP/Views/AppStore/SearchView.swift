@@ -263,7 +263,6 @@ struct SearchView: SwiftUI.View {
     @State var showDirectSheet = false
     @State var directInput = ""
     @State private var showAppearance = false
-    @State private var showUnLLog = false
     @State private var showIPAInbox = false
 
     @State var isDownloading = false
@@ -316,6 +315,7 @@ struct SearchView: SwiftUI.View {
                             leadingSystemImage: "paintpalette.fill",
                             leadingAction: {
                                 UISelectionFeedbackGenerator().selectionChanged()
+                                AccountChromeController.shared.panelShown = false
                                 ThemePaletteController.shared.panelShown.toggle()
                             },
                             showsAccountRow: true,
@@ -448,10 +448,6 @@ struct SearchView: SwiftUI.View {
             }
             .navigationDestination(isPresented: $showAppearance) {
                 AppearanceView()
-                    .environmentObject(themeManager)
-            }
-            .navigationDestination(isPresented: $showUnLLog) {
-                InstallLogView()
                     .environmentObject(themeManager)
             }
         }
@@ -2095,10 +2091,8 @@ struct SearchView: SwiftUI.View {
             }
             .buttonStyle(.plain)
 
-            SettingsAccountChip {
-                showUnLLog = true
-            }
-            .environmentObject(themeManager)
+            SettingsAccountChip()
+                .environmentObject(themeManager)
         }
     }
 

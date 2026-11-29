@@ -68,7 +68,6 @@ struct SignView: SwiftUI.View {
     @State private var pendingCertificateQueue: [URL] = []
     @State private var showIPAImporter = false
     @State private var showIPAPicker = false
-    @State private var showUnLLog = false
     @State private var showCertificateSheet = false
     @State private var pendingCertificateData: Data?
     @State private var pendingCertificateName = ""
@@ -1990,81 +1989,19 @@ struct SignView: SwiftUI.View {
         showCertificateSheet = true
     }
 
-    /// AirShare Signed `TabTitleBar` on the tab; sheet keeps close + IPA chrome.
+    /// Sheet chrome (tab Signed uses `SignedHomeView`).
     private var airShareTitleBar: some SwiftUI.View {
-        Group {
-            if presentedAsSheet {
-                sheetTitleBar
-            } else {
-                signedTabChrome
-            }
-        }
-    }
-
-    private var signedTabChrome: some SwiftUI.View {
-        ChromeTopBar(
-            title: "tab_signed".localized,
-            leadingSystemImage: "paintpalette.fill",
-            leadingAction: {
-                UISelectionFeedbackGenerator().selectionChanged()
-                ThemePaletteController.shared.panelShown.toggle()
-            },
-            accountRowCaption: "\(historyStore.records.count) Apps",
-            showsAccountRow: true,
-            centersTitleInZStack: true,
-            trailing: {
-                HStack(spacing: 18) {
-                    if !historyStore.records.isEmpty {
-                        Button { showHistory = true } label: {
-                            Image(systemName: "checkmark.circle")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(themeManager.accentColor)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("sign_history_title".localized)
-                    }
-                    Button {
-                        if selectedIPA == nil {
-                            showIPAPicker = true
-                        } else {
-                            showHistory = true
-                        }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(themeManager.accentColor)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("tab_search".localized)
-                }
-            },
-            accountAccessory: {
-                SettingsAccountChip {
-                    showUnLLog = true
-                }
-                .environmentObject(themeManager)
-            }
-        )
-        .environmentObject(themeManager)
-        .padding(.top, 4)
-        .sheet(isPresented: $showUnLLog) {
-            NavigationStack {
-                InstallLogView()
-                    .environmentObject(themeManager)
-            }
-        }
-    }
-
-    private var sheetTitleBar: some SwiftUI.View {
         VStack(spacing: 6) {
-            Capsule()
-                .fill(Color.white.opacity(0.35))
-                .frame(width: 40, height: 5)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture { onSheetDismiss?() }
-                .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height > 50 { onSheetDismiss?() } })
+            if presentedAsSheet {
+                Capsule()
+                    .fill(Color.white.opacity(0.35))
+                    .frame(width: 40, height: 5)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onSheetDismiss?() }
+                    .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height > 50 { onSheetDismiss?() } })
+            }
 
             HStack(spacing: 10) {
                 Button { onSheetDismiss?() } label: {
