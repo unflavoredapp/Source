@@ -108,9 +108,25 @@ final class LocalInstallServer: @unchecked Sendable {
         "\(installBaseURL)/\(installToken)/app.ipa"
     }
 
-    /// Local install manifest — no external genPlist dependency (works offline).
-    var remoteManifestURL: String {
+    /// Local HTTP plist for health probes. Not suitable for `itms-services`
+    /// (iOS requires an HTTPS manifest URL).
+    var localManifestURL: String {
         "\(installBaseURL)/\(installToken)/manifest.plist"
+    }
+
+    /// HTTPS wrapper used by `itms-services`. Points `fetchurl` at the local IPA
+    /// so the payload still comes from this device while the manifest itself is
+    /// HTTPS — the same contract as pre-#88 Forge OTA.
+    var remoteManifestURL: String {
+        let config = state.withLock { ($0.bundleId, $0.title, $0.bundleVersion) }
+        var comps = URLComponents(string: "https://api.palera.in/genPlist")!
+        comps.queryItems = [
+            URLQueryItem(name: "bundleid", value: config.0),
+            URLQueryItem(name: "name", value: config.1),
+            URLQueryItem(name: "version", value: config.2),
+            URLQueryItem(name: "fetchurl", value: payloadURL),
+        ]
+        return comps.url?.absoluteString ?? localManifestURL
     }
 
     var port: UInt16 {

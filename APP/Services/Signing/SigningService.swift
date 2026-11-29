@@ -783,6 +783,10 @@ enum SigningEngine {
         try cancelFlag.throwIfCancelled()
         let box = uNErrorBox()
         let semaphore = DispatchSemaphore(value: 0)
+        // uN's `removeProvision` / SignFolder `excludeProvisioning` is inverted:
+        // true → write embedded.mobileprovision; false → leave it stripped.
+        // Passing `!task.removeProvision` keeps installable IPAs when the UI
+        // toggle is off (default). Do not "simplify" this away.
         let unEmbedsProfile = !task.removeProvision
         DispatchQueue.global(qos: .userInitiated).async {
             let ok = uN.sign(
@@ -1227,8 +1231,9 @@ enum SigningInstaller {
                 print("[SignInstall] Native install unavailable, falling back to local HTTPS: \(error.localizedDescription)")
             }
         }
-        // Prefer on-device HTTPS plist (works offline / airplane+Wi‑Fi). The Forge
-        // palera.in genPlist path needs external network and fails too often.
+        // Prefer on-device HTTPS plist (localhost.flarestore.vip — works offline).
+        // Forge OTA is a secondary path: local IPA server + HTTPS genPlist wrapper
+        // for itms-services (plain http:// manifests are rejected by iOS).
         do {
             try await installViaLocalHTTPS(ipaURL: ipaURL, onPhase: onPhase)
         } catch {
@@ -1327,7 +1332,9 @@ enum SigningInstaller {
             onPhase?(.failed(SigningInstallerError.openFailed.localizedDescription))
             throw SigningInstallerError.openFailed
         }
+        // Match Forge OTA UX: handoff succeeded; iOS finishes the install.
         onPhase?(.awaitingSystem)
+        onPhase?(.delivered)
 
         DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 600) {
             Task { @MainActor in
