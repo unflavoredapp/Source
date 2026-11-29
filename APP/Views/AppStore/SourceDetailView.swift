@@ -257,10 +257,11 @@ struct SourceDetailView: View {
             // Host chip + download meter only while an IPA download is applied/in flight.
             if downloading != nil {
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text("people’s UnL license")
-                        .font(.system(size: 13, weight: .semibold))
+                    Text(InstallFingerprintStore.shared.code)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         .foregroundStyle(accent)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(accent.opacity(0.18))
