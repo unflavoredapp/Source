@@ -32,6 +32,7 @@ struct RepoAppDetailSheet: View {
     @State private var patchTask: Task<Void, Never>?
     @State private var pendingPatch: RepoPatchPipeline.Result?
     @State private var showInjectablePicker = false
+    @State private var patchTransfer: RepoPatchPipeline.TransferSnapshot?
 
     private var accent: Color { themeManager.accentColor }
     private var storeOutdated: Bool {
@@ -366,7 +367,13 @@ struct RepoAppDetailSheet: View {
     }
 
     private var updateInjectCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let showTransferGraph = patchRunning
+            && (patchPhase == .downloadingRepo || patchPhase == .downloadingStore)
+            && patchTransfer != nil
+        let showPhaseRow = patchRunning
+            || (patchPhase != .idle && patchPhase != .done && patchPhase != .cancelled)
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                     .foregroundStyle(accent)
@@ -389,9 +396,27 @@ struct RepoAppDetailSheet: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if patchRunning {
+                    Button("Cancel") { cancelPatch() }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.orange)
+                }
             }
 
-            if patchRunning || (patchPhase != .idle && patchPhase != .done && patchPhase != .cancelled) {
+            if showTransferGraph, let transfer = patchTransfer {
+                // Same Library download card: status, Cur/Avg/Peak speed graph, sizes.
+                KLineDownloadProgressView(
+                    progress: transfer.progress,
+                    status: transfer.status,
+                    error: transfer.error,
+                    accentColor: accent,
+                    speed: transfer.speed.isEmpty ? nil : transfer.speed,
+                    completedBytes: transfer.completedBytes,
+                    totalBytes: transfer.totalBytes,
+                    remainingTime: transfer.remainingTime,
+                    samples: transfer.samples
+                )
+            } else if showPhaseRow {
                 HStack(spacing: 8) {
                     if patchPhase != .picking {
                         ProgressView()
@@ -403,11 +428,6 @@ struct RepoAppDetailSheet: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                     Spacer(minLength: 0)
-                    if patchRunning {
-                        Button("Cancel") { cancelPatch() }
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.orange)
-                    }
                 }
             }
 
@@ -426,6 +446,7 @@ struct RepoAppDetailSheet: View {
             }
             .buttonStyle(.plain)
             .disabled(patchRunning)
+            .opacity(patchRunning ? 0.55 : 1)
         }
         .padding(14)
         .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -481,11 +502,11 @@ struct RepoAppDetailSheet: View {
             .disabled(downloading || patchRunning || (app.downloadURL == nil && !IPAInbox.has(app)))
 
             VStack(spacing: 2) {
-                Text(source.author ?? "UNlicense")
+                Text("Made by uNlicense")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.orange)
                     .lineLimit(1)
-                Text("Powered by \((source.url.host ?? source.name).uppercased())")
+                Text("Powered by people’s UnL license")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(accent)
                     .lineLimit(1)
@@ -521,20 +542,33 @@ struct RepoAppDetailSheet: View {
         error = nil
         patchPhase = .probing
         patchMessage = "Checking App Store…"
+        patchTransfer = nil
         pendingPatch = nil
         patchTask?.cancel()
         patchTask = Task {
             do {
-                let result = try await RepoPatchPipeline.run(group: group, repoApp: app) { phase, message in
-                    patchPhase = phase
-                    patchMessage = message
-                }
+                let result = try await RepoPatchPipeline.run(
+                    group: group,
+                    repoApp: app,
+                    onPhase: { phase, message in
+                        patchPhase = phase
+                        patchMessage = message
+                        if phase != .downloadingRepo && phase != .downloadingStore {
+                            patchTransfer = nil
+                        }
+                    },
+                    onTransfer: { snapshot in
+                        patchTransfer = snapshot
+                    }
+                )
                 guard !Task.isCancelled else {
                     patchPhase = .cancelled
                     patchRunning = false
+                    patchTransfer = nil
                     return
                 }
                 patchRunning = false
+                patchTransfer = nil
                 if result.candidates.isEmpty {
                     patchPhase = .handingOff
                     patchMessage = result.excludedCount > 0
@@ -557,6 +591,7 @@ struct RepoAppDetailSheet: View {
                     self.error = error.localizedDescription
                 }
                 patchRunning = false
+                patchTransfer = nil
             }
         }
     }
@@ -565,6 +600,7 @@ struct RepoAppDetailSheet: View {
         patchTask?.cancel()
         patchTask = nil
         patchRunning = false
+        patchTransfer = nil
         patchPhase = .cancelled
         patchMessage = "Cancelled"
     }

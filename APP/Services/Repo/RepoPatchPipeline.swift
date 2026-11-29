@@ -35,6 +35,45 @@ enum RepoPatchPipeline {
         let repoVersion: String
     }
 
+    /// Byte-level transfer snapshot for Library-style speed graphs during patch downloads.
+    struct TransferSnapshot {
+        let progress: Double
+        let status: DownloadStatus
+        let completedBytes: Int64
+        let totalBytes: Int64
+        let speed: String
+        let remainingTime: TimeInterval
+        let samples: [DownloadRuntime.SpeedSample]
+        let error: String?
+
+        static func from(runtime: DownloadRuntime) -> TransferSnapshot {
+            TransferSnapshot(
+                progress: runtime.progressValue,
+                status: runtime.status,
+                completedBytes: runtime.completedBytes,
+                totalBytes: runtime.totalBytes,
+                speed: runtime.speed,
+                remainingTime: runtime.remainingTime,
+                samples: runtime.speedSamples,
+                error: runtime.error
+            )
+        }
+
+        static func from(bytes: IPADownloader.ByteProgress, samples: [DownloadRuntime.SpeedSample], speed: String, remaining: TimeInterval) -> TransferSnapshot {
+            let done = bytes.fraction >= 1
+            return TransferSnapshot(
+                progress: bytes.fraction,
+                status: done ? .completed : .downloading,
+                completedBytes: bytes.bytesWritten,
+                totalBytes: bytes.bytesExpected,
+                speed: speed,
+                remainingTime: remaining,
+                samples: samples,
+                error: nil
+            )
+        }
+    }
+
     enum PipelineError: LocalizedError, Equatable {
         case noAccount
         case notFound(String)
@@ -75,7 +114,8 @@ enum RepoPatchPipeline {
     static func run(
         group: AppGroup,
         repoApp: SourceApp? = nil,
-        onPhase: @escaping (Phase, String) -> Void
+        onPhase: @escaping (Phase, String) -> Void,
+        onTransfer: ((TransferSnapshot) -> Void)? = nil
     ) async throws -> Result {
         let repo = repoApp ?? group.latest
         do {
@@ -85,15 +125,22 @@ enum RepoPatchPipeline {
 
             try Task.checkCancellation()
             onPhase(.downloadingRepo, "Preparing repo IPA v\(repo.version)…")
-            let repoIPA = try await ensureRepoIPA(repo)
+            let repoIPA = try await ensureRepoIPA(repo, onTransfer: onTransfer)
 
             try Task.checkCancellation()
             onPhase(.downloadingStore, "Downloading \(probe.trackName) v\(probe.storeVersion)…")
             let storeHit = try await TelegramWorkerJobs.resolveApp(group.bundle)
-            let encryptedIPA = try await TelegramWorkerJobs.fetch(app: storeHit) { message, _ in
-                try? Task.checkCancellation()
-                onPhase(.downloadingStore, message)
-            }
+            let encryptedIPA = try await TelegramWorkerJobs.fetch(
+                app: storeHit,
+                onProgress: { message, _ in
+                    try? Task.checkCancellation()
+                    onPhase(.downloadingStore, message)
+                },
+                onTransfer: { runtime in
+                    try? Task.checkCancellation()
+                    onTransfer?(TransferSnapshot.from(runtime: runtime))
+                }
+            )
             try Task.checkCancellation()
 
             onPhase(.decrypting, "Decrypting latest…")
@@ -145,15 +192,57 @@ enum RepoPatchPipeline {
         SigningHandoff.shared.send(result.decryptedIPA, injections: selected, presentSheet: true)
     }
 
-    private static func ensureRepoIPA(_ app: SourceApp) async throws -> URL {
+    private static func ensureRepoIPA(
+        _ app: SourceApp,
+        onTransfer: ((TransferSnapshot) -> Void)?
+    ) async throws -> URL {
         try Task.checkCancellation()
         if IPAInbox.has(app) {
             return IPAInbox.url(for: app)
         }
         guard app.downloadURL != nil else { throw PipelineError.noRepoIPA }
         do {
-            let url = try await IPADownloader.shared.download(app) { (_: IPADownloader.ByteProgress) in
+            var samples: [DownloadRuntime.SpeedSample] = []
+            var lastAt: Date?
+            var lastBytes: Int64 = 0
+            let started = Date()
+            let url = try await IPADownloader.shared.download(app) { (bytes: IPADownloader.ByteProgress) in
                 try? Task.checkCancellation()
+                let now = Date()
+                var measured: Double = 0
+                if let lastAt {
+                    let dt = now.timeIntervalSince(lastAt)
+                    if dt > 0.05 {
+                        measured = Double(max(0, bytes.bytesWritten - lastBytes)) / dt
+                    }
+                } else {
+                    let dt = now.timeIntervalSince(started)
+                    if dt > 0.05 {
+                        measured = Double(max(0, bytes.bytesWritten)) / dt
+                    }
+                }
+                let shouldSample = lastAt.map { now.timeIntervalSince($0) >= 0.2 || bytes.bytesWritten - lastBytes > 256 * 1024 } ?? true
+                if shouldSample {
+                    samples.append(
+                        DownloadRuntime.SpeedSample(
+                            time: now.timeIntervalSince1970,
+                            bytes: bytes.bytesWritten,
+                            speed: measured
+                        )
+                    )
+                    if samples.count > 400 {
+                        samples.removeFirst(samples.count - 400)
+                    }
+                    lastAt = now
+                    lastBytes = bytes.bytesWritten
+                }
+                let speed = measured > 0
+                    ? ByteCountFormatter.string(fromByteCount: Int64(measured), countStyle: .file) + "/s"
+                    : ""
+                let remaining: TimeInterval = (measured > 0 && bytes.bytesExpected > bytes.bytesWritten)
+                    ? Double(bytes.bytesExpected - bytes.bytesWritten) / measured
+                    : 0
+                onTransfer?(TransferSnapshot.from(bytes: bytes, samples: samples, speed: speed, remaining: remaining))
             }
             try Task.checkCancellation()
             await IPAInbox.storeIcon(for: app)

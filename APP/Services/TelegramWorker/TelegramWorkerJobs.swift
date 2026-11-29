@@ -52,8 +52,14 @@ enum TelegramWorkerJobs {
 
     /// `percent` is overall job progress 0…100 for sharp-card rings (nil = message only).
     typealias ProgressHandler = (_ message: String, _ percent: Int?) async -> Void
+    /// Live Library-style transfer snapshot while Store IPA bytes are flowing.
+    typealias TransferHandler = (_ runtime: DownloadRuntime) async -> Void
 
-    static func fetch(app: iTunesSearchResult, onProgress: @escaping ProgressHandler) async throws -> URL {
+    static func fetch(
+        app: iTunesSearchResult,
+        onProgress: @escaping ProgressHandler,
+        onTransfer: TransferHandler? = nil
+    ) async throws -> URL {
         guard AppStore.this.selectedAccount != nil else { throw JobError.noAccount }
 
         // Silent password re-login before every fetch so we don't prompt for 2FA again.
@@ -84,6 +90,7 @@ enum TelegramWorkerJobs {
         }
 
         await onProgress("Downloading \(app.trackName) \(app.version)…", 1)
+        await onTransfer?(request.runtime)
         UnifiedDownloadManager.shared.startDownload(for: request)
 
         var lastReported = -1
@@ -91,9 +98,11 @@ enum TelegramWorkerJobs {
         while Date() < deadline {
             try Task.checkCancellation()
             if let live = UnifiedDownloadManager.shared.downloadRequests.first(where: { $0.id == downloadId }) {
+                await onTransfer?(live.runtime)
                 switch live.runtime.status {
                 case .completed:
                     await onProgress("Download 100%", 70)
+                    await onTransfer?(live.runtime)
                     if let path = live.localFilePath {
                         return URL(fileURLWithPath: path)
                     }
@@ -110,7 +119,8 @@ enum TelegramWorkerJobs {
                     }
                 }
             }
-            try await Task.sleep(nanoseconds: 750_000_000)
+            // Match Library card cadence so the speed graph stays smooth.
+            try await Task.sleep(nanoseconds: 200_000_000)
         }
         throw JobError.timeout("download")
     }
