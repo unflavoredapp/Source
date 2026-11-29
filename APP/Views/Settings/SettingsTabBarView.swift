@@ -187,10 +187,10 @@ struct SettingsTabBarView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 8)
-                    .background(
+                    .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+                    .overlay(
                         Capsule(style: .continuous)
-                            .fill(.ultraThinMaterial)
-                            .overlay(Capsule().fill(Color.black.opacity(0.35)))
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
                     )
                     .padding(.horizontal, 10)
                     .padding(.bottom, 8)

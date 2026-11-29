@@ -6,9 +6,9 @@ enum TabEnum: String, CaseIterable, Hashable {
     case downloads
     case sign
     case settings
-    /// App Store Search — equal tab between Library and Signed.
+    /// App Store Search — reachable from Browse / deep links; not a tab-bar root.
     case search
-    /// Kept for deep links / Island; not shown in the tab bar.
+    /// FairPlay decrypt inbox — center tab (AirShare layout).
     case decrypt
 
     var title: String {
@@ -29,12 +29,12 @@ enum TabEnum: String, CaseIterable, Hashable {
         case .search:    return "magnifyingglass"
         case .sign:      return "signature"
         case .settings:  return "gearshape.fill"
-        case .decrypt:   return "folder.fill"
+        case .decrypt:   return "lock.fill"
         }
     }
 
-    /// Browse · Library · Search · Signed · Settings
-    static var barTabs: [TabEnum] { [.browse, .downloads, .search, .sign, .settings] }
+    /// Browse · Library · Decrypt · Signed · Settings (AirShare tab order)
+    static var barTabs: [TabEnum] { [.browse, .downloads, .decrypt, .sign, .settings] }
 
     @ViewBuilder
     static func view(for tab: TabEnum, themeManager: ThemeManager, tabBarStyleManager: TabBarStyleManager) -> some View {
@@ -83,12 +83,15 @@ enum TabEnum: String, CaseIterable, Hashable {
 struct TabbarView: View {
     @State private var selectedTab: TabEnum = {
         if let raw = UserDefaults.standard.string(forKey: "initialTab"),
-           let tab = TabEnum(rawValue: raw),
-           TabEnum.barTabs.contains(tab) || tab == .decrypt {
-            return tab
+           let tab = TabEnum(rawValue: raw) {
+            // Search was removed from the bar; land on Decrypt instead.
+            let resolved = (tab == .search) ? TabEnum.decrypt : tab
+            if TabEnum.barTabs.contains(resolved) {
+                return resolved
+            }
         }
-        // Fresh installs (post-onboarding) land on Search.
-        return .search
+        // Fresh installs (post-onboarding) land on Browse.
+        return .browse
     }()
     @ObservedObject private var tabOrder = TabOrderStore.shared
     @ObservedObject private var router = TabRouter.shared
@@ -241,29 +244,24 @@ struct TabbarView: View {
                     .frame(minWidth: Self.floatingTabMinWidth, maxWidth: .infinity)
             }
         }
-        .padding(.horizontal, floating ? 10 : 16)
+        .padding(.horizontal, floating ? 4 : 16)
         // Push icons/labels up inside the dock / pill.
-        .padding(.top, floating ? 10 : 8)
-        .padding(.bottom, floating ? 10 : 12)
+        .padding(.top, floating ? 4 : 8)
+        .padding(.bottom, floating ? 2 : 12)
         .frame(height: tabHeight)
         .frame(maxWidth: .infinity)
 
         return Group {
             if floating {
+                // AirShare / TetherLess FloatingTabBar — capsule glass dock.
                 tabs
-                    .background {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: max(config.cornerRadius, 22), style: .continuous)
-                                .fill(.ultraThinMaterial)
-                            RoundedRectangle(cornerRadius: max(config.cornerRadius, 22), style: .continuous)
-                                .fill(Color.black.opacity(0.28))
-                        }
-                    }
+                    .background(.ultraThinMaterial, in: Capsule(style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: max(config.cornerRadius, 22), style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                        Capsule(style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
                     }
                     .padding(.horizontal, max(config.horizontalPadding, 12))
+                    .padding(.bottom, 6)
             } else {
                 // Default: frosted dock — optional side inset via horizontal padding.
                 tabs
@@ -288,32 +286,34 @@ struct TabbarView: View {
         let active = selectedTab == tab
         // Floating uses accent; Default uses white. Never paint a selection chip behind the icon.
         let activeColor = floating ? themeManager.accentColor : Color.white
-        let inactiveColor = Color.white.opacity(0.42)
+        let inactiveColor = Color.white.opacity(floating ? 0.55 : 0.42)
         return Button(action: {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.65)) {
+            withAnimation(.snappy(duration: 0.25)) {
                 selectedTab = tab
             }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            UISelectionFeedbackGenerator().selectionChanged()
         }) {
-            VStack(spacing: 4) {
+            VStack(spacing: floating ? 3 : 4) {
                 Image(systemName: tab.icon)
-                    .font(.system(size: 19, weight: .regular))
+                    .font(.system(size: 18, weight: active && floating ? .semibold : .regular))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(active ? activeColor : inactiveColor)
 
                 Text(tab.title)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10, weight: floating ? .semibold : .medium))
                     .foregroundStyle(active ? activeColor : inactiveColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
             .padding(.horizontal, 4)
+            .padding(.vertical, floating ? 10 : 0)
             .contentShape(Rectangle())
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Explicitly no selection background / capsule.
             .background(Color.clear)
         }
         .buttonStyle(PlainButtonStyle())
+        .accessibilityLabel(tab.title)
     }
 
     private func updateTabBarAppearance() {

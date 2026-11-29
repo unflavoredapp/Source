@@ -110,14 +110,14 @@ struct FloatingAppTopBar: View {
     private var topBarBackground: some View {
         if floating {
             ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(Color.black.opacity(0.28))
             }
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
             )
         } else {
             ZStack {
@@ -133,7 +133,7 @@ struct FloatingAppTopBar: View {
     }
 }
 
-/// Floating / flat title chrome for Browse, Library, Signed, Settings roots.
+/// Floating / flat title chrome for Browse, Library, Decrypt, Signed, Settings roots.
 struct ChromeTopBar<Trailing: View>: View {
     let title: String
     var leadingSystemImage: String? = nil
@@ -198,14 +198,14 @@ struct ChromeTopBar<Trailing: View>: View {
     private var chromeBackground: some View {
         if floating {
             ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(Color.black.opacity(0.28))
             }
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
             )
         } else {
             ZStack {

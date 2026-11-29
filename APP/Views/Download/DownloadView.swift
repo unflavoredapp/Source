@@ -1600,10 +1600,10 @@ struct DownloadView: SwiftUI.View {
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                TabRouter.shared.select(.search)
+                TabRouter.shared.select(.browse)
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass")
+                    Image(systemName: "square.grid.2x2.fill")
                         .font(.system(size: 13, weight: .semibold))
                     Text("no_downloads_action".localized)
                         .font(.system(size: 15, weight: .semibold))
