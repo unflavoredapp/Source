@@ -1,7 +1,7 @@
 import Foundation
 
-/// Decrypt the latest App Store build for a repo app, then inject dylibs/frameworks
-/// harvested from the (usually older) repo IPA into the signing sheet.
+/// Decrypt the latest App Store build for a repo app, then harvest injectables
+/// from the (usually older) repo IPA that are missing from the Store IPA.
 @MainActor
 enum RepoPatchPipeline {
     enum Phase: Equatable {
@@ -11,9 +11,11 @@ enum RepoPatchPipeline {
         case downloadingStore
         case decrypting
         case extracting
+        case picking
         case handingOff
         case failed(String)
         case done
+        case cancelled
     }
 
     struct Probe: Equatable {
@@ -25,10 +27,19 @@ enum RepoPatchPipeline {
         let artworkURL: String?
     }
 
-    enum PipelineError: LocalizedError {
+    struct Result: Sendable {
+        let decryptedIPA: URL
+        let candidates: [SigningInjection]
+        let excludedCount: Int
+        let storeVersion: String
+        let repoVersion: String
+    }
+
+    enum PipelineError: LocalizedError, Equatable {
         case noAccount
         case notFound(String)
         case noRepoIPA
+        case cancelled
         case failed(String)
 
         var errorDescription: String? {
@@ -36,12 +47,15 @@ enum RepoPatchPipeline {
             case .noAccount: return "Sign in to an App Store account in Settings first."
             case .notFound(let b): return "App Store listing not found for \(b)."
             case .noRepoIPA: return "Download the repo IPA first so its dylibs can be extracted."
+            case .cancelled: return "Cancelled."
             case .failed(let m): return m
             }
         }
     }
 
     static func probe(bundleID: String, repoVersion: String) async throws -> Probe {
+        try Task.checkCancellation()
+        guard AppStore.this.selectedAccount != nil else { throw PipelineError.noAccount }
         let region = AppStore.this.selectedAccount?.countryCode ?? "us"
         guard let hit = try await iTunesClient.shared.lookup(bundleIdentifier: bundleID, countryCode: region) else {
             throw PipelineError.notFound(bundleID)
@@ -57,48 +71,92 @@ enum RepoPatchPipeline {
         )
     }
 
-    /// Full flow: ensure repo IPA → download+decrypt Store latest → extract injectables → open Sign sheet.
+    /// Full flow through extract. Caller presents injectable picker, then `finish(result:selected:)`.
     static func run(
         group: AppGroup,
         repoApp: SourceApp? = nil,
         onPhase: @escaping (Phase, String) -> Void
-    ) async throws {
+    ) async throws -> Result {
         let repo = repoApp ?? group.latest
-        onPhase(.probing, "Checking App Store…")
-        let probe = try await probe(bundleID: group.bundle, repoVersion: repo.version)
+        do {
+            try Task.checkCancellation()
+            onPhase(.probing, "Checking App Store…")
+            let probe = try await probe(bundleID: group.bundle, repoVersion: repo.version)
 
-        onPhase(.downloadingRepo, "Preparing repo IPA v\(repo.version)…")
-        let repoIPA = try await ensureRepoIPA(repo)
+            try Task.checkCancellation()
+            onPhase(.downloadingRepo, "Preparing repo IPA v\(repo.version)…")
+            let repoIPA = try await ensureRepoIPA(repo)
 
-        onPhase(.downloadingStore, "Downloading \(probe.trackName) v\(probe.storeVersion)…")
-        let storeHit = try await TelegramWorkerJobs.resolveApp(group.bundle)
-        let encryptedIPA = try await TelegramWorkerJobs.fetch(app: storeHit) { message, _ in
-            onPhase(.downloadingStore, message)
+            try Task.checkCancellation()
+            onPhase(.downloadingStore, "Downloading \(probe.trackName) v\(probe.storeVersion)…")
+            let storeHit = try await TelegramWorkerJobs.resolveApp(group.bundle)
+            let encryptedIPA = try await TelegramWorkerJobs.fetch(app: storeHit) { message, _ in
+                try? Task.checkCancellation()
+                onPhase(.downloadingStore, message)
+            }
+            try Task.checkCancellation()
+
+            onPhase(.decrypting, "Decrypting latest…")
+            let decrypted = try await TelegramWorkerJobs.decrypt(ipaURL: encryptedIPA) { message, _ in
+                try? Task.checkCancellation()
+                onPhase(.decrypting, message)
+            }
+            try Task.checkCancellation()
+
+            onPhase(.extracting, "Diffing injectables vs Store IPA…")
+            let storeNames = (try? IPAInjectionExtractor.injectableNames(in: decrypted)) ?? []
+            let extracted = try IPAInjectionExtractor.extractInjections(from: repoIPA, excluding: storeNames)
+            try Task.checkCancellation()
+
+            let skipNote = extracted.excludedCount > 0
+                ? " (skipped \(extracted.excludedCount) already in Store)"
+                : ""
+            onPhase(
+                .picking,
+                "Pick injectables — \(extracted.injections.count) unique\(skipNote)"
+            )
+            return Result(
+                decryptedIPA: decrypted,
+                candidates: extracted.injections,
+                excludedCount: extracted.excludedCount,
+                storeVersion: probe.storeVersion,
+                repoVersion: repo.version
+            )
+        } catch is CancellationError {
+            onPhase(.cancelled, "Cancelled")
+            throw PipelineError.cancelled
+        } catch let error as PipelineError {
+            throw error
+        } catch {
+            if Task.isCancelled {
+                onPhase(.cancelled, "Cancelled")
+                throw PipelineError.cancelled
+            }
+            throw PipelineError.failed(error.localizedDescription)
         }
+    }
 
-        onPhase(.decrypting, "Decrypting latest…")
-        let decrypted = try await TelegramWorkerJobs.decrypt(ipaURL: encryptedIPA) { message, _ in
-            onPhase(.decrypting, message)
-        }
-
-        onPhase(.extracting, "Extracting dylibs from repo IPA…")
-        let injections = try IPAInjectionExtractor.extractInjections(from: repoIPA)
-
-        onPhase(.handingOff, "Opening signer with \(injections.count) injectable\(injections.count == 1 ? "" : "s")…")
-        SigningHandoff.shared.send(decrypted, injections: injections, presentSheet: true)
-        onPhase(.done, "Ready to sign")
+    static func finish(result: Result, selected: [SigningInjection]) {
+        SigningHandoff.shared.send(result.decryptedIPA, injections: selected, presentSheet: true)
     }
 
     private static func ensureRepoIPA(_ app: SourceApp) async throws -> URL {
+        try Task.checkCancellation()
         if IPAInbox.has(app) {
             return IPAInbox.url(for: app)
         }
         guard app.downloadURL != nil else { throw PipelineError.noRepoIPA }
         do {
-            let url = try await IPADownloader.shared.download(app) { _ in }
+            let url = try await IPADownloader.shared.download(app) { _ in
+                try? Task.checkCancellation()
+            }
+            try Task.checkCancellation()
             await IPAInbox.storeIcon(for: app)
             return url
+        } catch is CancellationError {
+            throw PipelineError.cancelled
         } catch {
+            if Task.isCancelled { throw PipelineError.cancelled }
             throw PipelineError.failed(error.localizedDescription)
         }
     }
