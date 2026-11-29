@@ -277,12 +277,18 @@ enum SigningEngine {
             try applyInjections(task.injections, to: appURL, removeTargetPaths: task.removeTargetPaths, onUpdate: onUpdate)
         }
 
-        uN.setSkipSignPaths(targetCredentials.map(\.bundlePath))
         defer { uN.setSkipSignPaths([]) }
 
-        for credentials in targetCredentials {
+        // Deepest-first sequential pass: sign nested PlugIns before parents so
+        // parent SignFolder can skip already-signed children via relative skip paths.
+        var signedTargetPaths: [String] = []
+        let targetCount = max(targetCredentials.count, 1)
+        for (index, credentials) in targetCredentials.enumerated() {
+            try cancelFlag.throwIfCancelled()
             let targetURL = appURL.appendingPathComponent(credentials.bundlePath, isDirectory: true)
-            guard fileManager.fileExists(atPath: targetURL.path) else { continue }
+            guard fileManager.fileExists(atPath: targetURL.path) else {
+                throw SigningEngineError.signFailed("missing target \(credentials.bundlePath)")
+            }
             var targetEntitlementsPath = ""
             if let data = credentials.entitlementsPlist {
                 let safeName = credentials.bundlePath.replacingOccurrences(of: "/", with: "_")
@@ -301,7 +307,21 @@ enum SigningEngine {
                     onUpdate: onUpdate
                 )
             }
-            onUpdate(SigningUpdate(progress: 0.38, text: "target sign  \(credentials.bundlePath)  \(credentials.profile.displayName)", level: .info))
+
+            // Skip nested targets already signed under this bundle (paths relative to it).
+            let nestedSkips = signedTargetPaths.compactMap { signed -> String? in
+                let prefix = credentials.bundlePath + "/"
+                guard signed.hasPrefix(prefix) else { return nil }
+                return String(signed.dropFirst(prefix.count))
+            }
+            uN.setSkipSignPaths(nestedSkips)
+
+            let progress = 0.38 + (0.04 * Double(index + 1) / Double(targetCount))
+            onUpdate(SigningUpdate(
+                progress: progress,
+                text: "target sign  \(index + 1)/\(targetCredentials.count)  \(credentials.bundlePath)  \(credentials.profile.displayName)",
+                level: .info
+            ))
             try signTargetBundle(
                 targetURL,
                 profileURL: credentials.profileURL,
@@ -310,12 +330,20 @@ enum SigningEngine {
                 entitlementsPath: targetEntitlementsPath,
                 targetLabel: credentials.bundlePath,
                 customIdentifier: credentials.bundleIdentifier == credentials.originalBundleIdentifier ? "" : credentials.bundleIdentifier,
-                removeProvision: task.removeProvision
+                removeProvision: task.removeProvision,
+                cancelFlag: cancelFlag
             )
-            onUpdate(SigningUpdate(progress: 0.40, text: "target signed  \(credentials.bundlePath)", level: .success))
+            signedTargetPaths.append(credentials.bundlePath)
+            onUpdate(SigningUpdate(
+                progress: progress,
+                text: "target signed  \(credentials.bundlePath)",
+                level: .success
+            ))
         }
 
         try cancelFlag.throwIfCancelled()
+        // Final main pass must skip every independently signed target (main-relative paths).
+        uN.setSkipSignPaths(targetCredentials.map(\.bundlePath))
         onUpdate(SigningUpdate(phase: .signing, progress: 0.42, text: "sign  uN + \(task.certificate.commonName)", level: .phase))
         try runUN(task: task, cancelFlag: cancelFlag, appPath: appURL.path, entitlementsPath: entitlementsPath, onUpdate: onUpdate)
         try cancelFlag.throwIfCancelled()
@@ -489,18 +517,16 @@ enum SigningEngine {
         }
     }
 
+    /// Deepest-first order so nested extensions sign before their parents.
+    /// Keeps every independent credential (no longer drops nested under a parent).
     private static func normalizedTargetCredentials(_ credentials: [SigningTargetCredentials]) -> [SigningTargetCredentials] {
-        let sorted = credentials.sorted {
-            $0.bundlePath.components(separatedBy: "/").count
-                < $1.bundlePath.components(separatedBy: "/").count
+        let unique = Dictionary(credentials.map { ($0.bundlePath, $0) }, uniquingKeysWith: { _, latest in latest })
+        return unique.values.sorted {
+            let depthL = $0.bundlePath.components(separatedBy: "/").count
+            let depthR = $1.bundlePath.components(separatedBy: "/").count
+            if depthL != depthR { return depthL > depthR }
+            return $0.bundlePath < $1.bundlePath
         }
-        var result: [SigningTargetCredentials] = []
-        for credential in sorted {
-            if !result.contains(where: { credential.bundlePath.hasPrefix($0.bundlePath + "/") }) {
-                result.append(credential)
-            }
-        }
-        return result
     }
 
     private static func write(profile profileURL: URL, into bundleURL: URL, fileManager: FileManager) {
@@ -583,8 +609,11 @@ enum SigningEngine {
         entitlementsPath: String,
         targetLabel: String,
         customIdentifier: String = "",
-        removeProvision: Bool = false
+        removeProvision: Bool = false,
+        cancelFlag: SigningCancelFlag,
+        retryOnce: Bool = true
     ) throws {
+        try cancelFlag.throwIfCancelled()
         let box = uNErrorBox()
         let semaphore = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async {
@@ -599,17 +628,38 @@ enum SigningEngine {
                 customVersion: "",
                 adhoc: false,
                 removeProvision: !removeProvision,
-                completion: { _, error in
-                    box.set(error)
+                completion: { success, error in
+                    if let error {
+                        box.set(error)
+                    } else if !success {
+                        box.set(SigningEngineError.signFailed("uN returned false"))
+                    }
                 }
             )
-            if !ok {
-                box.set(box.get() ?? SigningEngineError.signFailed("uN returned false"))
+            if !ok, box.get() == nil {
+                box.set(SigningEngineError.signFailed("uN returned false"))
             }
             semaphore.signal()
         }
         semaphore.wait()
+        try cancelFlag.throwIfCancelled()
         if let error = box.get() {
+            if retryOnce {
+                // One retry for transient OpenSSL/CMS hiccups before aborting the IPA.
+                try signTargetBundle(
+                    targetURL,
+                    profileURL: profileURL,
+                    certificateURL: certificateURL,
+                    password: password,
+                    entitlementsPath: entitlementsPath,
+                    targetLabel: targetLabel,
+                    customIdentifier: customIdentifier,
+                    removeProvision: removeProvision,
+                    cancelFlag: cancelFlag,
+                    retryOnce: false
+                )
+                return
+            }
             throw SigningEngineError.signFailed("\(targetLabel): \(error.localizedDescription)")
         }
     }
@@ -701,16 +751,21 @@ enum SigningEngine {
                 customVersion: task.version,
                 adhoc: false,
                 removeProvision: unEmbedsProfile,
-                completion: { _, error in
-                    box.set(error)
+                completion: { success, error in
+                    if let error {
+                        box.set(error)
+                    } else if !success {
+                        box.set(SigningEngineError.signFailed("uN returned false"))
+                    }
                 }
             )
-            if !ok {
-                box.set(box.get() ?? SigningEngineError.signFailed("uN returned false"))
+            if !ok, box.get() == nil {
+                box.set(SigningEngineError.signFailed("uN returned false"))
             }
             semaphore.signal()
         }
         semaphore.wait()
+        try cancelFlag.throwIfCancelled()
         if let error = box.get() {
             throw SigningEngineError.signFailed(error.localizedDescription)
         }

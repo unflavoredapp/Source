@@ -213,14 +213,28 @@ int un_sign(
 	strDisplayName = [displayname cStringUsingEncoding:NSUTF8StringEncoding];
 	strBundleVersion = [bundleversion cStringUsingEncoding:NSUTF8StringEncoding];
 	
+	auto finish = ^(BOOL success, NSString *message) {
+		NSError *signError = nil;
+		if (message.length > 0) {
+			signError = [NSError errorWithDomain:@"Failed to Sign"
+											code:-1
+										userInfo:@{ NSLocalizedDescriptionKey : message }];
+		}
+		if (completionHandler) {
+			completionHandler(success, signError);
+		}
+	};
+
 	string strPath = [app cStringUsingEncoding:NSUTF8StringEncoding];
 	if (!ZFile::IsFileExists(strPath.c_str())) {
 		ZLog::ErrorV(">>> Invalid path! %s\n", strPath.c_str());
+		finish(NO, [NSString stringWithFormat:@"Invalid path: %@", app ?: @"(nil)"]);
 		return -1;
 	}
 	
 	UNAsset zsa;
 	if (!zsa.Init(strCertFile, strPKeyFile, strProvFile, strEntitleFile, strPassword, bAdhoc, bSHA256Only, false)) {
+		finish(NO, @"Unable to initialize signing asset. Check certificate, profile, and password.");
 		return -1;
 	}
 	
@@ -233,18 +247,18 @@ int un_sign(
 	ZLog::PrintV(">>> Signing:\t%s %s\n", strPath.c_str(), (bAdhoc ? " (Ad-hoc)" : ""));
 	atimer.PrintResult(bRet, ">>> Signed %s!", bRet ? "OK" : "Failed");
 	
-	NSError* signError = nil;
-	if(!bundle.signFailedFiles.empty()) {
-		NSDictionary* userInfo = @{
-			NSLocalizedDescriptionKey : [NSString stringWithUTF8String:bundle.signFailedFiles.c_str()]
-		};
-		signError = [NSError errorWithDomain:@"Failed to Sign" code:-1 userInfo:userInfo];
+	if (!bRet || !bundle.signFailedFiles.empty()) {
+		NSString *detail = bundle.signFailedFiles.empty()
+			? @"uN SignFolder failed"
+			: [NSString stringWithUTF8String:bundle.signFailedFiles.c_str()];
+		finish(NO, detail);
+		gtimer.Print(">>> Done.");
+		return -1;
 	}
-	
-	completionHandler(bRet, signError);
-	
+
+	finish(YES, nil);
 	gtimer.Print(">>> Done.");
-	return bRet ? 0 : -1;
+	return 0;
 }
 
 

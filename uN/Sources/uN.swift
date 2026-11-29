@@ -64,7 +64,9 @@ public enum uN {
 	static public func changeDylibPath(appExecutable: String, for old: String, with new: String) -> Bool {
 		ChangeDylibPath(appExecutable, old, new)
 	}
-	/// Skips independently signed nested bundles during the next `sign` call.
+	/// Skips independently signed nested bundles for subsequent `sign` calls until cleared.
+	/// Paths are relative to the bundle root being signed (main-relative for the final pass,
+	/// or nested-relative when pre-signing a parent that contains already-signed children).
 	static public func setSkipSignPaths(_ paths: [String]) {
 		SetSkipSignPaths(paths)
 	}

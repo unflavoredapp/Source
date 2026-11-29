@@ -4,7 +4,6 @@
 #include "macho.h"
 #include "sys/stat.h"
 #include "sys/types.h"
-#include <pthread.h>
 #include <set>
 #include <algorithm>
 
@@ -345,69 +344,25 @@ bool ZBundle::SignNode(jvalue& jvNode)
 				if (!macho.Sign(m_pSignAsset, m_bForceSign, "", "", "", "")) {
 					signFailedFiles += strFile;
 					signFailedFiles += "\n";
+					return false;
 				}
 			} else {
 				signFailedFiles += strFile;
 				signFailedFiles += "\n";
-				ZLog::WarnV(">>> Warning: Skipping non-Mach-O: %s\n", strFile.c_str());
+				ZLog::ErrorV(">>> Can't parse loose Mach-O: %s\n", strFile.c_str());
+				return false;
 			}
 		}
 	}
 
-	// Sign sub-bundles (flat list, already depth-sorted deepest-first by GetObjectsToSign).
-	// Parallelize across siblings using cloned UNAssets. Each thread signs one bundle
-	// independently. Fix #13: patch application-identifier for .appex plugins so amfid
-	// doesn't reject the host app on launch due to mismatched entitlements.
+	// Sign sub-bundles serially in deepest-first order (GetObjectsToSign already sorted).
+	// Parallel sibling signing races parent CodeResources against child signatures; keep
+	// one bundle at a time so nested PlugIns/Frameworks stay consistent.
 	if (jvNode.has("folders")) {
-		struct SignJob {
-			ZBundle    *parent;
-			UNAsset *assetClone;
-			jvalue      nodeCopy;
-			bool        result;
-		};
-
-		auto worker = [](void* arg) -> void* {
-			SignJob* j = (SignJob*)arg;
-			ZBundle lb;
-			lb.m_pSignAsset      = j->assetClone;
-			lb.m_bForceSign      = j->parent->m_bForceSign;
-			lb.m_bWeakInject     = j->parent->m_bWeakInject;
-			lb.m_strAppFolder    = j->parent->m_strAppFolder;
-			lb.m_arrInjectDylibs = j->parent->m_arrInjectDylibs;
-			j->result = lb.SignNode(j->nodeCopy);
-			return NULL;
-		};
-
 		jvalue& folders = jvNode["folders"];
-		size_t nFolders = folders.size();
-		vector<SignJob>   jobs(nFolders);
-		vector<pthread_t> threads(nFolders);
-
-		for (size_t i = 0; i < nFolders; i++) {
-			jobs[i].parent     = this;
-			jobs[i].assetClone = NULL;
-			jobs[i].nodeCopy   = folders[i];
-			jobs[i].result     = false;
-		}
-
-		const size_t BATCH = 16;
-		for (size_t pos = 0; pos < nFolders; pos += BATCH) {
-			size_t end = std::min(pos + BATCH, nFolders);
-			for (size_t t = pos; t < end; t++) {
-				jobs[t].assetClone = m_pSignAsset->Clone();
-				if (!jobs[t].assetClone) {
-					jobs[t].result = SignNode(jobs[t].nodeCopy);
-				} else {
-					pthread_create(&threads[t], NULL, worker, &jobs[t]);
-				}
-			}
-			for (size_t t = pos; t < end; t++) {
-				if (jobs[t].assetClone) {
-					pthread_join(threads[t], NULL);
-					delete jobs[t].assetClone;
-					jobs[t].assetClone = NULL;
-				}
-				if (!jobs[t].result) return false;
+		for (size_t i = 0; i < folders.size(); i++) {
+			if (!SignNode(folders[i])) {
+				return false;
 			}
 		}
 	}
@@ -522,6 +477,14 @@ bool ZBundle::ModifyPluginsBundleId(const string& strOldBundleId, const string& 
 	});
 
 	for (const string& strFolder: arrFolders) {
+		if (strFolder.size() > m_strAppFolder.size() + 1) {
+			string rel = strFolder.substr(m_strAppFolder.size() + 1);
+			if (ZBundle::IsSignPathSkipped(rel)) {
+				ZLog::PrintV(">>> Skip BundleId rewrite for independently signed: %s\n", rel.c_str());
+				continue;
+			}
+		}
+
 		jvalue jvInfo;
 		if (!jvInfo.read_plist_from_file("%s/Info.plist", strFolder.c_str())) {
 			ZLog::WarnV(">>> Can't find Plugin's Info.plist! %s\n", strFolder.c_str());
