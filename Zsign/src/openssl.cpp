@@ -101,10 +101,58 @@ ZSignAsset::OpenSSLInit::OpenSSLInit()
 #endif
 }
 
+// Fix: s_OpenSSLInit was declared in openssl.h but never defined in any .cpp.
+// Without this line, the OpenSSLInit() constructor never executes, meaning
+// OpenSSL_add_all_algorithms() / ERR_load_crypto_strings() are never called
+// on OpenSSL < 1.1.0, causing silent crypto failures or garbage signatures.
+ZSignAsset::OpenSSLInit ZSignAsset::s_OpenSSLInit;
+
 bool ZSignAsset::CMSError()
 {
 	ERR_print_errors_fp(stdout);
 	return false;
+}
+
+ZSignAsset::ZSignAsset()
+{
+	m_evpPKey = NULL;
+	m_x509Cert = NULL;
+	m_bAdhoc = false;
+	m_bSingleBinary = false;
+	m_bSHA256Only = false;
+}
+
+// Returns a deep copy with independently duplicated EVP_PKEY and X509 objects.
+// Each signing thread must use its own Clone() — OpenSSL CMS operations are
+// not thread-safe when sharing the same EVP_PKEY/X509 across threads.
+// Caller owns the returned pointer and must delete it after use.
+ZSignAsset* ZSignAsset::Clone() const
+{
+	ZSignAsset* c = new ZSignAsset();
+	c->m_bAdhoc         = m_bAdhoc;
+	c->m_bSHA256Only    = m_bSHA256Only;
+	c->m_bSingleBinary  = m_bSingleBinary;
+	c->m_strTeamId      = m_strTeamId;
+	c->m_strSubjectCN   = m_strSubjectCN;
+	c->m_strProvData    = m_strProvData;
+	c->m_strEntitleData = m_strEntitleData;
+
+	// EVP_PKEY_dup / X509_dup are reference-counted and safe to call from any thread.
+	c->m_evpPKey  = m_evpPKey  ? EVP_PKEY_dup((EVP_PKEY*)m_evpPKey)  : NULL;
+	c->m_x509Cert = m_x509Cert ? X509_dup((X509*)m_x509Cert)          : NULL;
+
+	if (m_evpPKey && !c->m_evpPKey) {
+		ZLog::Error(">>> ZSignAsset::Clone: EVP_PKEY_dup failed\n");
+		delete c;
+		return NULL;
+	}
+	if (m_x509Cert && !c->m_x509Cert) {
+		ZLog::Error(">>> ZSignAsset::Clone: X509_dup failed\n");
+		delete c;
+		return NULL;
+	}
+
+	return c;
 }
 
 void* ZSignAsset::GenerateASN1Type(const string& value)
@@ -193,7 +241,6 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 	}
 
 	CMS_SignerInfo* si = CMS_add1_signer(cms, scert, spkey, EVP_sha256(), nFlags);
-	//    CMS_add1_signer(cms, NULL, NULL, EVP_sha1(), nFlags);
 	if (!si) {
 		return CMSError();
 	}
@@ -205,7 +252,6 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 	}
 
 	int addHashPlist = CMS_signed_add1_attr_by_OBJ(si, obj, 0x4, strCDHashesPlist.c_str(), (int)strCDHashesPlist.size());
-
 	if (!addHashPlist) {
 		return CMSError();
 	}
@@ -244,7 +290,6 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 		return CMSError();
 	}
 
-	//PEM_write_bio_CMS(out, cms);
 	if (!i2d_CMS_bio(out, cms)) {
 		return CMSError();
 	}
@@ -257,7 +302,22 @@ bool ZSignAsset::GenerateCMS(void* pscert, void* pspkey, const string& strCDHash
 
 	strCMSOutput.clear();
 	strCMSOutput.append(bptr->data, bptr->length);
+
+	// Fix: Previously leaked all OpenSSL objects on success path.
+	// Each signing call (per framework) leaked ~6-8 objects, causing
+	// memory bloat under concurrent server load.
 	ASN1_TYPE_free(type_256);
+	X509_ATTRIBUTE_free(attr);
+	ASN1_OBJECT_free(obj);
+	ASN1_OBJECT_free(obj2);
+	CMS_ContentInfo_free(cms);
+	BIO_free(out);
+	BIO_free(in);
+	BIO_free(bother1);
+	BIO_free(bother2);
+	// Note: ocert1/ocert2 ownership transferred to otherCerts via sk_X509_push,
+	// so freeing the stack frees them too.
+	sk_X509_pop_free(otherCerts, X509_free);
 	return (!strCMSOutput.empty());
 }
 
@@ -295,7 +355,6 @@ bool ZSignAsset::GetCertSubjectCN(void* pcert, string& strSubjectCN)
 	}
 
 	X509* cert = (X509*)pcert;
-
 	X509_NAME* name = X509_get_subject_name(cert);
 
 	int common_name_loc = X509_NAME_get_index_by_NID(name, NID_commonName, -1);
@@ -370,7 +429,7 @@ string ZSignAsset::ASN1_TIMEtoString(const void* time)
 	return strTime;
 }
 
-bool ZSignAsset::GetCertInfo(void* pcert, jvalue & jvCertInfo)
+bool ZSignAsset::GetCertInfo(void* pcert, jvalue& jvCertInfo)
 {
 	if (!pcert) {
 		return CMSError();
@@ -411,7 +470,7 @@ bool ZSignAsset::GetCertInfo(void* pcert, jvalue & jvCertInfo)
 	return (!strIssuer.empty() && !strSubject.empty());
 }
 
-bool ZSignAsset::GetCMSInfo(uint8_t * pCMSData, uint32_t uCMSLength, jvalue & jvOutput)
+bool ZSignAsset::GetCMSInfo(uint8_t* pCMSData, uint32_t uCMSLength, jvalue& jvOutput)
 {
 	BIO* in = BIO_new(BIO_s_mem());
 	OPENSSL_assert((size_t)BIO_write(in, pCMSData, uCMSLength) == uCMSLength);
@@ -446,7 +505,6 @@ bool ZSignAsset::GetCMSInfo(uint8_t * pCMSData, uint32_t uCMSLength, jvalue & jv
 	STACK_OF(CMS_SignerInfo)* sis = CMS_get0_SignerInfos(cms);
 	for (int i = 0; i < sk_CMS_SignerInfo_num(sis); i++) {
 		CMS_SignerInfo* si = sk_CMS_SignerInfo_value(sis, i);
-		//int CMS_SignerInfo_get0_signer_id(CMS_SignerInfo *si, ASN1_OCTET_STRING **keyid, X509_NAME **issuer, ASN1_INTEGER **sno);
 
 		int nSignedAttsCount = CMS_signed_get_attr_count(si);
 		for (int j = 0; j < nSignedAttsCount; j++) {
@@ -467,13 +525,13 @@ bool ZSignAsset::GetCMSInfo(uint8_t * pCMSData, uint32_t uCMSLength, jvalue & jv
 			char txtobj[128] = { 0 };
 			OBJ_obj2txt(txtobj, 128, obj, 1);
 
-			if (0 == strcmp("1.2.840.113549.1.9.3", txtobj)) { //V_ASN1_OBJECT
+			if (0 == strcmp("1.2.840.113549.1.9.3", txtobj)) {
 				ASN1_TYPE* av = X509_ATTRIBUTE_get0_type(attr, 0);
 				if (NULL != av) {
 					jvOutput["attrs"]["ContentType"]["obj"] = txtobj;
 					jvOutput["attrs"]["ContentType"]["data"] = OBJ_nid2ln(OBJ_obj2nid(av->value.object));
 				}
-			} else if (0 == strcmp("1.2.840.113549.1.9.4", txtobj)) { //V_ASN1_OCTET_STRING
+			} else if (0 == strcmp("1.2.840.113549.1.9.4", txtobj)) {
 				ASN1_TYPE* av = X509_ATTRIBUTE_get0_type(attr, 0);
 				if (NULL != av) {
 					string strSHASum;
@@ -485,7 +543,7 @@ bool ZSignAsset::GetCMSInfo(uint8_t * pCMSData, uint32_t uCMSLength, jvalue & jv
 					jvOutput["attrs"]["MessageDigest"]["obj"] = txtobj;
 					jvOutput["attrs"]["MessageDigest"]["data"] = strSHASum;
 				}
-			} else if (0 == strcmp("1.2.840.113549.1.9.5", txtobj)) { //V_ASN1_UTCTIME
+			} else if (0 == strcmp("1.2.840.113549.1.9.5", txtobj)) {
 				ASN1_TYPE* av = X509_ATTRIBUTE_get0_type(attr, 0);
 				if (NULL != av) {
 					BIO* mem = BIO_new(BIO_s_mem());
@@ -496,19 +554,16 @@ bool ZSignAsset::GetCMSInfo(uint8_t * pCMSData, uint32_t uCMSLength, jvalue & jv
 					string strTime;
 					strTime.append(bptr->data, bptr->length);
 					BIO_free_all(mem);
-
 					jvOutput["attrs"]["SigningTime"]["obj"] = txtobj;
 					jvOutput["attrs"]["SigningTime"]["data"] = strTime;
 				}
-			} else if (0 == strcmp("1.2.840.113635.100.9.2", txtobj)) { //V_ASN1_SEQUENCE
+			} else if (0 == strcmp("1.2.840.113635.100.9.2", txtobj)) {
 				jvOutput["attrs"]["CDHashes2"]["obj"] = txtobj;
 				for (int m = 0; m < nCount; m++) {
 					ASN1_TYPE* av = X509_ATTRIBUTE_get0_type(attr, m);
 					if (NULL != av) {
 						ASN1_STRING* s = av->value.sequence;
-
 						BIO* mem = BIO_new(BIO_s_mem());
-
 						ASN1_parse_dump(mem, s->data, s->length, 2, 0);
 						BUF_MEM* bptr = NULL;
 						BIO_get_mem_ptr(mem, &bptr);
@@ -516,7 +571,6 @@ bool ZSignAsset::GetCMSInfo(uint8_t * pCMSData, uint32_t uCMSLength, jvalue & jv
 						string strData;
 						strData.append(bptr->data, bptr->length);
 						BIO_free_all(mem);
-
 						string strSHASum;
 						size_t pos1 = strData.find("[HEX DUMP]:");
 						if (string::npos != pos1) {
@@ -529,7 +583,7 @@ bool ZSignAsset::GetCMSInfo(uint8_t * pCMSData, uint32_t uCMSLength, jvalue & jv
 						jvOutput["attrs"]["CDHashes2"]["data"].push_back(strSHASum);
 					}
 				}
-			} else if (0 == strcmp("1.2.840.113635.100.9.1", txtobj)) { //V_ASN1_OCTET_STRING
+			} else if (0 == strcmp("1.2.840.113635.100.9.1", txtobj)) {
 				ASN1_TYPE* av = X509_ATTRIBUTE_get0_type(attr, 0);
 				if (NULL != av) {
 					string strPList;
@@ -554,20 +608,11 @@ bool ZSignAsset::GetCMSInfo(uint8_t * pCMSData, uint32_t uCMSLength, jvalue & jv
 	return true;
 }
 
-ZSignAsset::ZSignAsset()
-{
-	m_evpPKey = NULL;
-	m_x509Cert = NULL;
-	m_bAdhoc = false;
-	m_bSingleBinary = false;
-	m_bSHA256Only = false;
-}
-
 bool ZSignAsset::Init(
 	const string& strCertFile,
-	const string& strPKeyFile, 
-	const string& strProvFile, 
-	const string& strEntitleFile, 
+	const string& strPKeyFile,
+	const string& strProvFile,
+	const string& strEntitleFile,
 	const string& strPassword,
 	bool bAdhoc,
 	bool bSHA256Only,

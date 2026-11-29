@@ -1,22 +1,20 @@
 #pragma once
+#ifndef ARCHIVE_H
+#define ARCHIVE_H
 
-#include "common.h"
+#include <string>
 
-class Zip
-{
-public:
-	
-	static bool Archive(const string& strFolder, const string& strZipFile, int nZipLevel);
-	static bool Extract(const char* zip_file, const char* output_folder);
+namespace Zip {
+    // Extract ZIP to directory using libzip (no subprocess)
+    bool Extract(const char* zipPath, const char* destDir);
 
-private:
-	typedef function<bool(void* hFile, bool bFolder, const string& strPath)> enum_zip_items_callback;
+    // Archive directory to ZIP using libzip (no subprocess)
+    bool Archive(const char* sourceDir, const char* zipPath, int level = 0);
 
-private:
-	static bool _EnumZipItems(const char* zip_file, enum_zip_items_callback callback);
-	static bool _ReadFileFromZip(void* hZip, const string& strPath, const string& strRootFolder);
-	static bool _Extract(const char* zip_file, const char* output_folder);
-	static bool _WriteFileToZip(void* hZip, const string& strFile, const string& strRootFolder, int zip_level);
-	static bool _CreateFolderToZip(void* hZip, const string& strFolder, const string& strRootFolder, int zip_level);
-	static void GetModificationTime(const char* path, void* zi);
-};
+    // SmartArchive: copy original ZIP, freshen only modified files
+    // Falls back to Archive() if originalZip is NULL or missing
+    bool SmartArchive(const char* sourceDir, const char* zipPath,
+                      const char* originalZip, int level = 0);
+}
+
+#endif /* ARCHIVE_H */

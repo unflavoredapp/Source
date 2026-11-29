@@ -22,22 +22,22 @@ public:
 					bool bEnableCache,
 					bool excludeProvisioning);
 
-private:
+public:
 	bool SignNode(jvalue& jvNode);
-	void GetNodeChangedFiles(jvalue& jvNode, bool dontGenerateEmbeddedMobileProvision);
+	void GetNodeChangedFiles(jvalue& jvNode, bool excludeProvisioning);
 	void GetChangedFiles(jvalue& jvNode, vector<string>& arrChangedFiles);
 	bool ModifyPluginsBundleId(const string& strOldBundleId, const string& strNewBundleId);
 	bool ModifyBundleInfo(const string& strBundleId, const string& strBundleVersion, const string& strDisplayName);
 
-private:
+public:
 	bool FindAppFolder(const string& strFolder, string& strAppFolder);
 	bool GetObjectsToSign(const string& strFolder, jvalue& jvInfo);
 	bool GetSignFolderInfo(const string& strFolder, jvalue& jvNode, bool bGetName = false);
 
-private:
+public:
 	bool GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes);
 
-private:
+public:
 	bool			m_bForceSign;
 	bool			m_bWeakInject;
 	ZSignAsset*		m_pSignAsset;

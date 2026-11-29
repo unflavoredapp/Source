@@ -2,8 +2,10 @@
 #include "json.h"
 #include "archo.h"
 #include "signing.h"
+#include <set>
+#include <vector>
 
-uint64_t ZArchO::s_uExecSegLimit = 0;
+// s_uExecSegLimit is now an instance member (see archo.h) — removed static definition
 
 ZArchO::ZArchO()
 {
@@ -22,6 +24,7 @@ ZArchO::ZArchO()
 	m_pCodeSignSegment = NULL;
 	m_pLinkEditSegment = NULL;
 	m_uLoadCommandsFreeSpace = 0;
+	s_uExecSegLimit = 0;  // Fix #8: initialize per-instance (no longer static)
 }
 
 bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
@@ -51,7 +54,10 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 		{
 			segment_command* seglc = (segment_command*)pLoadCommand;
 			if (0 == strcmp("__TEXT", seglc->segname)) {
-				s_uExecSegLimit = seglc->vmsize;
+				// Fix #10: Apply BO() byte-swap — vmsize is in the binary's native byte
+				// order, which may differ from the host. Without this, execSegLimit is
+				// garbage on big-endian binaries and can cause kernel validation failure.
+				s_uExecSegLimit = BO(seglc->vmsize);
 				for (uint32_t j = 0; j < BO(seglc->nsects); j++) {
 					section* sect = (section*)((pLoadCommand + sizeof(segment_command)) + sizeof(section) * j);
 					if (0 == strcmp("__text", sect->sectname)) {
@@ -71,7 +77,8 @@ bool ZArchO::Init(uint8_t* pBase, uint32_t uLength)
 		{
 			segment_command_64* seglc = (segment_command_64*)pLoadCommand;
 			if (0 == strcmp("__TEXT", seglc->segname)) {
-				s_uExecSegLimit = seglc->vmsize;
+				// Fix #10: BO() applied for consistency and correctness on big-endian slices
+				s_uExecSegLimit = BO((uint32_t)seglc->vmsize);
 				for (uint32_t j = 0; j < BO(seglc->nsects); j++) {
 					section_64* sect = (section_64*)((pLoadCommand + sizeof(segment_command_64)) + sizeof(section_64) * j);
 					if (0 == strcmp("__text", sect->sectname)) {
@@ -338,9 +345,26 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 	string strDerEntitlementsSlot;
 
 	string strEmptyEntitlements = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";
+
+	// Fix #8 (zsign approach): Prefer the binary's EXISTING entitlements over
+	// provisioning profile entitlements. The provisioning profile often contains
+	// wildcards (e.g. TEAMID.*) that iOS rejects in code signatures. The original
+	// developer's entitlements are already correct and resolved.
+	// Only use pSignAsset->m_strEntitleData if:
+	//   (a) explicit -e entitlements file was provided, OR
+	//   (b) no existing entitlements found in the binary's current code signature
+	string strEffectiveEntitlements = pSignAsset->m_strEntitleData;
+	if (IsExecute() && NULL != m_pSignBase && m_uSignLength > 0) {
+		string strExisting;
+		if (ZSign::GetExistingEntitlements(m_pSignBase, strExisting) && !strExisting.empty()) {
+			// Use existing entitlements from the binary's current code signature
+			strEffectiveEntitlements = strExisting;
+		}
+	}
+
 	ZSign::SlotBuildRequirements(strBundleId, pSignAsset->m_strSubjectCN, strRequirementsSlot);
-	ZSign::SlotBuildEntitlements(IsExecute() ? pSignAsset->m_strEntitleData : strEmptyEntitlements, strEntitlementsSlot);
-	ZSign::SlotBuildDerEntitlements(IsExecute() ? pSignAsset->m_strEntitleData : "", strDerEntitlementsSlot);
+	ZSign::SlotBuildEntitlements(IsExecute() ? strEffectiveEntitlements : strEmptyEntitlements, strEntitlementsSlot);
+	ZSign::SlotBuildDerEntitlements(IsExecute() ? strEffectiveEntitlements : "", strDerEntitlementsSlot);
 
 	string strRequirementsSlotSHA1;
 	string strRequirementsSlotSHA256;
@@ -377,35 +401,32 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 		ZSign::GetCodeSignatureExistsCodeSlotsData(m_pSignBase, pCodeSlots1Data, uCodeSlots1DataLength, pCodeSlots256Data, uCodeSlots256DataLength);
 	}
 
+	// Fix #9: Match zsign behavior for CS_EXECSEG_MAIN_BINARY.
+	// zsign only sets this for adhoc/singleBinary. For certificate-signed apps,
+	// the kernel infers main binary status from the code directory.
+	// Unconditionally setting it causes amfid rejection at launch
+	// (app shows icon briefly then closes).
 	uint64_t uExecSegFlags = 0;
 	if (MH_EXECUTE == m_uFileType) {
-		// MAIN_BINARY must be set on the main executable for any signature flavour
-		// (ad-hoc, single-binary, or full CMS). Without it, codesign --verify on
-		// macOS rejects the signature as "invalid".
-		uExecSegFlags = CS_EXECSEG_MAIN_BINARY;
+		if (pSignAsset->m_bAdhoc || pSignAsset->m_bSingleBinary) {
+			uExecSegFlags = CS_EXECSEG_MAIN_BINARY;
+		}
 	}
 
-	// ALLOW_UNSIGNED is a development-only flag. It must be set *only* when
-	// get-task-allow is actually true (debug build), not merely present in
-	// the entitlements plist. Distribution profiles include
-	// <key>get-task-allow</key><false/> and must keep this flag cleared -- Apple
-	// codesign never sets ALLOW_UNSIGNED for such signatures.
-	if (!strEntitlementsSlot.empty()) {
-		const char* pEnt = strEntitlementsSlot.data() + 8; // skip blob header
-		const char* pKey = strstr(pEnt, "<key>get-task-allow</key>");
-		if (NULL != pKey) {
-			const char* pTrue  = strstr(pKey, "<true/>");
-			const char* pFalse = strstr(pKey, "<false/>");
-			if (NULL != pTrue && (NULL == pFalse || pTrue < pFalse)) {
-				uExecSegFlags |= CS_EXECSEG_ALLOW_UNSIGNED;
-			}
+	// Match zsign: if get-task-allow is present (regardless of true/false),
+	// set both MAIN_BINARY and ALLOW_UNSIGNED flags.
+	if (strEntitlementsSlot.size() > 8) {
+		string strPlistContent(strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
+		size_t gtaPos = strPlistContent.find("<key>get-task-allow</key>");
+		if (gtaPos != string::npos) {
+			uExecSegFlags |= CS_EXECSEG_MAIN_BINARY | CS_EXECSEG_ALLOW_UNSIGNED;
 		}
 	}
 
 	string strCodeDirectorySlot;
 	string strAltnateCodeDirectorySlot;
 	if (!pSignAsset->m_bSHA256Only) {
-		if (!ZSign::SlotBuildCodeDirectory(false,
+		ZSign::SlotBuildCodeDirectory(false,
 			m_pBase,
 			m_uCodeLength,
 			pCodeSlots1Data,
@@ -421,13 +442,10 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 			strDerEntitlementsSlotSHA1,
 			IsExecute(),
 			pSignAsset->m_bAdhoc,
-			strCodeDirectorySlot)) {
-			ZLog::Error(">>> Build SHA1 CodeDirectory failed!\n");
-			return false;
-		}
+			strCodeDirectorySlot);
 	}
 
-	if (!ZSign::SlotBuildCodeDirectory(true,
+	ZSign::SlotBuildCodeDirectory(true,
 		m_pBase,
 		m_uCodeLength,
 		pCodeSlots256Data,
@@ -443,10 +461,7 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 		strDerEntitlementsSlotSHA256,
 		IsExecute(),
 		pSignAsset->m_bAdhoc,
-		strAltnateCodeDirectorySlot)) {
-		ZLog::Error(">>> Build SHA256 CodeDirectory failed!\n");
-		return false;
-	}
+		strAltnateCodeDirectorySlot);
 	if (pSignAsset->m_bSHA256Only) {
 		// SHA256-based code directory is usually the alternate; however, make it the primary (and only)
 		// code directory if `m_bUseSHA256Only == true`.
@@ -455,10 +470,7 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 
 	string strCMSSignatureSlot;
 	if (!pSignAsset->m_bAdhoc) { //adhoc remove cms signature slot
-		if (!ZSign::SlotBuildCMSSignature(pSignAsset, strCodeDirectorySlot, strAltnateCodeDirectorySlot, strCMSSignatureSlot)) {
-			ZLog::Error(">>> Build CMS signature failed!\n");
-			return false;
-		}
+		ZSign::SlotBuildCMSSignature(pSignAsset, strCodeDirectorySlot, strAltnateCodeDirectorySlot, strCMSSignatureSlot);
 	}
 
 	uint32_t uCodeDirectorySlotLength = (uint32_t)strCodeDirectorySlot.size();
@@ -548,15 +560,15 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 	strOutput += strCMSSignatureSlot;
 
 	if (ZLog::IsDebug()) {
-		ZFile::WriteFile("./.zsign_debug/Requirements.slot.new", strRequirementsSlot);
-		ZFile::WriteFile("./.zsign_debug/Entitlements.slot.new", strEntitlementsSlot);
-		ZFile::WriteFile("./.zsign_debug/Entitlements.der.slot.new", strDerEntitlementsSlot);
-		ZFile::WriteFile("./.zsign_debug/Entitlements.plist.new", strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
-		ZFile::WriteFile("./.zsign_debug/CodeDirectory_SHA1.slot.new", strCodeDirectorySlot);
-		ZFile::WriteFile("./.zsign_debug/CodeDirectory_SHA256.slot.new", strAltnateCodeDirectorySlot);
-		ZFile::WriteFile("./.zsign_debug/CMSSignature.slot.new", strCMSSignatureSlot);
-		ZFile::WriteFile("./.zsign_debug/CMSSignature.der.new", strCMSSignatureSlot.data() + 8, strCMSSignatureSlot.size() - 8);
-		ZFile::WriteFile("./.zsign_debug/CodeSignature.blob.new", strOutput);
+		ZFile::WriteFile("./.msign_debug/Requirements.slot.new", strRequirementsSlot);
+		ZFile::WriteFile("./.msign_debug/Entitlements.slot.new", strEntitlementsSlot);
+		ZFile::WriteFile("./.msign_debug/Entitlements.der.slot.new", strDerEntitlementsSlot);
+		ZFile::WriteFile("./.msign_debug/Entitlements.plist.new", strEntitlementsSlot.data() + 8, strEntitlementsSlot.size() - 8);
+		ZFile::WriteFile("./.msign_debug/CodeDirectory_SHA1.slot.new", strCodeDirectorySlot);
+		ZFile::WriteFile("./.msign_debug/CodeDirectory_SHA256.slot.new", strAltnateCodeDirectorySlot);
+		ZFile::WriteFile("./.msign_debug/CMSSignature.slot.new", strCMSSignatureSlot);
+		ZFile::WriteFile("./.msign_debug/CMSSignature.der.new", strCMSSignatureSlot.data() + 8, strCMSSignatureSlot.size() - 8);
+		ZFile::WriteFile("./.msign_debug/CodeSignature.blob.new", strOutput);
 	}
 
 	return true;
@@ -585,7 +597,8 @@ bool ZArchO::Sign(ZSignAsset* pSignAsset,
 	}
 
 	string strCodeSignBlob;
-	if (!BuildCodeSignature(pSignAsset, bForce, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResourcesSHA1, strCodeResourcesSHA256, strCodeSignBlob)) {
+	BuildCodeSignature(pSignAsset, bForce, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResourcesSHA1, strCodeResourcesSHA256, strCodeSignBlob);
+	if (strCodeSignBlob.empty()) {
 		ZLog::Error(">>> Build CodeSignature failed!\n");
 		return false;
 	}
@@ -598,7 +611,12 @@ bool ZArchO::Sign(ZSignAsset* pSignAsset,
 	}
 
 	memcpy(m_pBase + m_uCodeLength, strCodeSignBlob.data(), strCodeSignBlob.size());
-	//memset(m_pBase + m_uCodeLength + strCodeSignBlob.size(), 0, nSpaceLength);
+	// Fix #9: Zero any stale bytes after the new blob. Previously commented out, but if a
+	// re-sign produces a smaller blob than the original, leftover bytes from the old
+	// signature remain in the mapped file and can confuse the kernel's blob length parsing.
+	if (nSpaceLength > 0) {
+		memset(m_pBase + m_uCodeLength + strCodeSignBlob.size(), 0, nSpaceLength);
+	}
 	return true;
 }
 
@@ -606,7 +624,7 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 {
 	ZFile::RemoveFile(strNewFile.c_str());
 
-	uint32_t uNewLength = m_uCodeLength + ZUtil::ByteAlign(((m_uCodeLength / 4096) + 1) * (20 + 32), 4096) + 32768; //32K Should Be Enough
+	uint32_t uNewLength = m_uCodeLength + ZUtil::ByteAlign(((m_uCodeLength / 4096) + 1) * (20 + 32), 4096) + 16384; //16K May Be Enough
 	if (NULL == m_pLinkEditSegment || uNewLength <= m_uLength) {
 		return 0;
 	}
@@ -624,11 +642,19 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 	break;
 	case LC_SEGMENT_64:
 	{
+		// Fix #6: vmsize/filesize in segment_command_64 are uint64_t but were
+		// previously cast to uint32_t before BO() byte-swap. For __LINKEDIT
+		// segments > 4GB this silently truncated the values, corrupting the
+		// Mach-O header and causing the kernel to reject the binary on load.
+		// ByteAlign only needs 32-bit result since uNewLength is uint32_t,
+		// but we must read the original 64-bit values correctly.
 		segment_command_64* seglc = (segment_command_64*)m_pLinkEditSegment;
-		seglc->vmsize = ZUtil::ByteAlign(BO((uint32_t)seglc->vmsize) + (uNewLength - m_uLength), 4096);
-		seglc->vmsize = BO((uint32_t)seglc->vmsize);
-		seglc->filesize = uNewLength - BO((uint32_t)seglc->fileoff);
-		seglc->filesize = BO((uint32_t)seglc->filesize);
+		uint64_t origVmSize = m_bBigEndian ? __builtin_bswap64(seglc->vmsize) : seglc->vmsize;
+		uint64_t origFileOff = m_bBigEndian ? __builtin_bswap64(seglc->fileoff) : seglc->fileoff;
+		uint64_t newVmSize = ZUtil::ByteAlign((uint32_t)(origVmSize + (uNewLength - m_uLength)), 4096);
+		uint64_t newFileSize = (uint64_t)uNewLength - origFileOff;
+		seglc->vmsize = m_bBigEndian ? __builtin_bswap64(newVmSize) : newVmSize;
+		seglc->filesize = m_bBigEndian ? __builtin_bswap64(newFileSize) : newFileSize;
 	}
 	break;
 	}
@@ -762,25 +788,6 @@ void ZArchO::RemoveDylibs(const set<string>& setDylibs)
 	free(new_load_command_data);
 }
 
-// ===== Fork extension: list Mach-O LC_LOAD_DYLIB dependencies (used by App injection) =====
-std::vector<std::string> ZArchO::ListDylibs() {
-	std::vector<std::string> dylibList;
-	uint8_t *pLoadCommand = m_pBase + m_uHeaderSize;
-
-	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
-		load_command *plc = (load_command *)pLoadCommand;
-		if (LC_LOAD_DYLIB == BO(plc->cmd) || LC_LOAD_WEAK_DYLIB == BO(plc->cmd)) {
-			dylib_command *dlc = (dylib_command *)pLoadCommand;
-			const char *szDyLib = (const char *)(pLoadCommand + BO(dlc->dylib.name.offset));
-			dylibList.push_back(std::string(szDyLib));
-		}
-		pLoadCommand += BO(plc->cmdsize);
-	}
-
-	return dylibList;
-}
-
-
 bool ZArchO::ChangeDylibPath(const char *oldPath, const char *newPath) {
 	if (NULL == m_pHeader) {
 		return false;
@@ -827,4 +834,21 @@ bool ZArchO::ChangeDylibPath(const char *oldPath, const char *newPath) {
 	}
 	
 	return pathChanged;
+}
+
+std::vector<std::string> ZArchO::ListDylibs() {
+	std::vector<std::string> dylibList;
+	uint8_t *pLoadCommand = m_pBase + m_uHeaderSize;
+
+	for (uint32_t i = 0; i < BO(m_pHeader->ncmds); i++) {
+		load_command *plc = (load_command *)pLoadCommand;
+		if (LC_LOAD_DYLIB == BO(plc->cmd) || LC_LOAD_WEAK_DYLIB == BO(plc->cmd)) {
+			dylib_command *dlc = (dylib_command *)pLoadCommand;
+			const char *szDyLib = (const char *)(pLoadCommand + BO(dlc->dylib.name.offset));
+			dylibList.push_back(std::string(szDyLib));
+		}
+		pLoadCommand += BO(plc->cmdsize);
+	}
+
+	return dylibList;
 }

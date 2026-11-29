@@ -1,6 +1,8 @@
 #pragma once
 #include "mach-o.h"
 #include "openssl.h"
+#include <set>
+#include <vector>
 
 class ZArchO
 {
@@ -59,5 +61,5 @@ public:
 	uint32_t		m_uHeaderSize;
 
 private:
-	static uint64_t s_uExecSegLimit;
+	uint64_t s_uExecSegLimit;  // Fix #8: was static — caused wrong execSegLimit in all but the last arch of a fat binary
 };

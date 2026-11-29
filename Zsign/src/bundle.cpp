@@ -4,6 +4,9 @@
 #include "macho.h"
 #include "sys/stat.h"
 #include "sys/types.h"
+#include <pthread.h>
+#include <set>
+#include <algorithm>
 
 std::set<std::string> ZBundle::s_skipSignPaths;
 
@@ -96,8 +99,14 @@ bool ZBundle::GetSignFolderInfo(const string& strFolder, jvalue& jvNode, bool bG
 
 bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 {
+	// Flat approach (from zsign): collect ALL sub-bundles recursively into a
+	// single vector, sort deepest-first, then sign in order. This guarantees
+	// inner bundles are signed before parents without a recursive tree.
+	// The MachO magic number scan (not extension matching) prevents double-signing
+	// framework-embedded dylibs that the old recursive approach would add to both
+	// the root ["files"] list AND the framework's own signing pass.
 	vector<string> allBundles;
-	
+
 	std::function<void(const string&)> findAllBundles = [&](const string& currentPath) {
 		ZFile::EnumFolder(currentPath.c_str(), false, NULL, [&](bool bFolder, const string& strPath) {
 			if (bFolder) {
@@ -114,30 +123,71 @@ bool ZBundle::GetObjectsToSign(const string& strFolder, jvalue& jvInfo)
 			return false;
 		});
 	};
-	
+
 	findAllBundles(strFolder);
-	
+
+	// Deepest paths first — children signed before parents
 	sort(allBundles.begin(), allBundles.end(), [](const string& a, const string& b) {
 		size_t depthA = count(a.begin(), a.end(), '/');
 		size_t depthB = count(b.begin(), b.end(), '/');
-		// deeper paths first
 		return depthA > depthB;
 	});
-	
+
 	for (const string& bundlePath : allBundles) {
 		jvalue jvNode;
 		if (GetSignFolderInfo(bundlePath, jvNode)) {
 			jvInfo["folders"].push_back(jvNode);
 		}
 	}
-	
+
+	// Read the bundle executable name so we can exclude it from the ["files"] scan.
+	// The main exe lives directly in strFolder and is a MachO — without this exclusion
+	// it gets signed early as a loose file, then signed again (correctly) by SignNode.
+	// The second sign is fine but the first corrupts the CodeResources hash ordering.
+	string strBundleExe;
+	{
+		jvalue jvI;
+		jvI.read_plist_from_file("%s/Info.plist", strFolder.c_str());
+		strBundleExe = jvI["CFBundleExecutable"].as_cstr();
+	}
+
+	// Scan for loose MachO binaries (e.g. dylibs in Frameworks/ not inside a sub-bundle).
+	// Magic number check avoids extension guessing. Skip anything inside a sub-bundle —
+	// those are owned by that bundle's own signing pass. Also skip the bundle executable
+	// itself — it is signed by SignNode after CodeResources is written.
 	ZFile::EnumFolder(strFolder.c_str(), true, NULL, [&](bool bFolder, const string& strPath) {
-		if (!bFolder && ZFile::IsPathSuffix(strPath, ".dylib")) {
+		if (bFolder || string::npos != strPath.find(".dSYM")) {
+			return false;
+		}
+		string strRel = strPath.substr(strFolder.size() + 1);
+		// Skip the bundle's own executable
+		if (!strBundleExe.empty() && strRel == strBundleExe) {
+			return false;
+		}
+		bool bInBundle = (strRel.find(".framework/") != string::npos ||
+		                  strRel.find(".app/")        != string::npos ||
+		                  strRel.find(".appex/")       != string::npos ||
+		                  strRel.find(".xctest/")      != string::npos);
+		if (bInBundle) {
+			return false;
+		}
+		bool bMachO = false;
+		FILE* fp = fopen(strPath.c_str(), "rb");
+		if (fp) {
+			uint32_t magic = 0;
+			if (1 == fread(&magic, sizeof(magic), 1, fp)) {
+				bMachO = (magic == MH_MAGIC    || magic == MH_CIGAM    ||
+				          magic == MH_MAGIC_64 || magic == MH_CIGAM_64 ||
+				          magic == FAT_MAGIC   || magic == FAT_CIGAM);
+			}
+			fclose(fp);
+		}
+		if (bMachO) {
 			jvInfo["files"].push_back(strPath.substr(m_strAppFolder.size() + 1));
 		}
 		return false;
 	});
-	
+
 	return true;
 }
 
@@ -238,16 +288,18 @@ bool ZBundle::GenerateCodeResources(const string& strFolder, jvalue& jvCodeRes)
 
 void ZBundle::GetChangedFiles(jvalue& jvNode, vector<string>& arrChangedFiles)
 {
+	// Collect loose MachO files (dylibs etc.) at this node
 	if (jvNode.has("files")) {
 		for (size_t i = 0; i < jvNode["files"].size(); i++) {
 			arrChangedFiles.push_back(jvNode["files"][i]);
 		}
 	}
 
+	// With the flat signing model, ["folders"] is a flat list on the root node only.
+	// Each entry is a leaf — add its CodeResources and executable as changed files.
 	if (jvNode.has("folders")) {
 		for (size_t i = 0; i < jvNode["folders"].size(); i++) {
 			jvalue& jvSubNode = jvNode["folders"][i];
-			GetChangedFiles(jvSubNode, arrChangedFiles);
 			string strPath = jvSubNode["path"];
 			arrChangedFiles.push_back(strPath + "/_CodeSignature/CodeResources");
 			arrChangedFiles.push_back(strPath + "/" + jvSubNode["bundle_executable"].as_string());
@@ -257,18 +309,13 @@ void ZBundle::GetChangedFiles(jvalue& jvNode, vector<string>& arrChangedFiles)
 
 void ZBundle::GetNodeChangedFiles(jvalue& jvNode, bool excludeProvisioning)
 {
-	if (jvNode.has("folders")) {
-		for (size_t i = 0; i < jvNode["folders"].size(); i++) {
-			GetNodeChangedFiles(jvNode["folders"][i], excludeProvisioning);
-		}
-	}
-
+	// Flat model: no nested folders, just populate root node's changed list
 	vector<string> arrChangedFiles;
 	GetChangedFiles(jvNode, arrChangedFiles);
 	for (size_t i = 0; i < arrChangedFiles.size(); i++) {
 		jvNode["changed"].push_back(arrChangedFiles[i]);
 	}
-	
+
 	if (excludeProvisioning) {
 		if ("/" == jvNode["path"]) { // root
 			jvNode["changed"].push_back("embedded.mobileprovision");
@@ -284,6 +331,7 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		return true;
 	}
 
+	// Sign loose MachO files at this node (e.g. dylibs in Frameworks/ not in a sub-bundle)
 	if (jvNode.has("files")) {
 		for (size_t i = 0; i < jvNode["files"].size(); i++) {
 			string strFile = jvNode["files"][i];
@@ -297,20 +345,69 @@ bool ZBundle::SignNode(jvalue& jvNode)
 				if (!macho.Sign(m_pSignAsset, m_bForceSign, "", "", "", "")) {
 					signFailedFiles += strFile;
 					signFailedFiles += "\n";
-//					return false;
 				}
 			} else {
 				signFailedFiles += strFile;
 				signFailedFiles += "\n";
-//				return false;
+				ZLog::WarnV(">>> Warning: Skipping non-Mach-O: %s\n", strFile.c_str());
 			}
 		}
 	}
-	
+
+	// Sign sub-bundles (flat list, already depth-sorted deepest-first by GetObjectsToSign).
+	// Parallelize across siblings using cloned ZSignAssets. Each thread signs one bundle
+	// independently. Fix #13: patch application-identifier for .appex plugins so amfid
+	// doesn't reject the host app on launch due to mismatched entitlements.
 	if (jvNode.has("folders")) {
-		for (size_t i = 0; i < jvNode["folders"].size(); i++) {
-			if (!SignNode(jvNode["folders"][i])) {
-				return false;
+		struct SignJob {
+			ZBundle    *parent;
+			ZSignAsset *assetClone;
+			jvalue      nodeCopy;
+			bool        result;
+		};
+
+		auto worker = [](void* arg) -> void* {
+			SignJob* j = (SignJob*)arg;
+			ZBundle lb;
+			lb.m_pSignAsset      = j->assetClone;
+			lb.m_bForceSign      = j->parent->m_bForceSign;
+			lb.m_bWeakInject     = j->parent->m_bWeakInject;
+			lb.m_strAppFolder    = j->parent->m_strAppFolder;
+			lb.m_arrInjectDylibs = j->parent->m_arrInjectDylibs;
+			j->result = lb.SignNode(j->nodeCopy);
+			return NULL;
+		};
+
+		jvalue& folders = jvNode["folders"];
+		size_t nFolders = folders.size();
+		vector<SignJob>   jobs(nFolders);
+		vector<pthread_t> threads(nFolders);
+
+		for (size_t i = 0; i < nFolders; i++) {
+			jobs[i].parent     = this;
+			jobs[i].assetClone = NULL;
+			jobs[i].nodeCopy   = folders[i];
+			jobs[i].result     = false;
+		}
+
+		const size_t BATCH = 16;
+		for (size_t pos = 0; pos < nFolders; pos += BATCH) {
+			size_t end = std::min(pos + BATCH, nFolders);
+			for (size_t t = pos; t < end; t++) {
+				jobs[t].assetClone = m_pSignAsset->Clone();
+				if (!jobs[t].assetClone) {
+					jobs[t].result = SignNode(jobs[t].nodeCopy);
+				} else {
+					pthread_create(&threads[t], NULL, worker, &jobs[t]);
+				}
+			}
+			for (size_t t = pos; t < end; t++) {
+				if (jobs[t].assetClone) {
+					pthread_join(threads[t], NULL);
+					delete jobs[t].assetClone;
+					jobs[t].assetClone = NULL;
+				}
+				if (!jobs[t].result) return false;
 			}
 		}
 	}
@@ -348,8 +445,7 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		ZLog::ErrorV(">>> Can't parse BundleExecute file! %s\n", strExePath.c_str());
 		signFailedFiles += strExePath;
 		signFailedFiles += "\n";
-//		return false;
-		return true;
+		return false;
 	}
 
 	ZFile::CreateFolderV("%s/_CodeSignature", strBaseFolder.c_str());
@@ -426,13 +522,6 @@ bool ZBundle::ModifyPluginsBundleId(const string& strOldBundleId, const string& 
 	});
 
 	for (const string& strFolder: arrFolders) {
-		string strRelative = strFolder.size() > m_strAppFolder.size() + 1
-			? strFolder.substr(m_strAppFolder.size() + 1)
-			: "";
-		if (ZBundle::IsSignPathSkipped(strRelative)) {
-			ZLog::PrintV(">>> Skip plugin bundle id change: \t%s\n", strRelative.c_str());
-			continue;
-		}
 		jvalue jvInfo;
 		if (!jvInfo.read_plist_from_file("%s/Info.plist", strFolder.c_str())) {
 			ZLog::WarnV(">>> Can't find Plugin's Info.plist! %s\n", strFolder.c_str());
@@ -569,10 +658,36 @@ bool ZBundle::SignFolder(ZSignAsset* pSignAsset,
 	ZFile::RemoveFileV("%s/embedded.mobileprovision", m_strAppFolder.c_str());
 	if (!pSignAsset->m_strProvData.empty()) {
 		if (excludeProvisioning) {
-			if (!ZFile::WriteFileV(pSignAsset->m_strProvData, "%s/embedded.mobileprovision", m_strAppFolder.c_str())) { // embedded.mobileprovision
+			if (!ZFile::WriteFileV(pSignAsset->m_strProvData, "%s/embedded.mobileprovision", m_strAppFolder.c_str())) {
 				ZLog::ErrorV(">>> Can't write embedded.mobileprovision!\n");
 				return false;
 			}
+		}
+	}
+
+	// Fix #7: Resolve wildcard entitlements against the actual bundle ID.
+	// Provisioning profiles with wildcard app IDs (e.g. "MRRLG86H7W.*") embed
+	// the wildcard into entitlements. iOS/amfid requires the code signature to
+	// contain the RESOLVED value (e.g. "MRRLG86H7W.com.kdt.livecontainer"),
+	// not the wildcard. Signing with unresolved wildcards causes integrity
+	// validation failure on device launch (SIGKILL from amfid).
+	if (!pSignAsset->m_strEntitleData.empty()) {
+		// Read the actual bundle ID from Info.plist (may have been modified above)
+		jvalue jvInfoPlist;
+		jvInfoPlist.read_plist_from_file("%s/Info.plist", m_strAppFolder.c_str());
+		string strActualBundleId = jvInfoPlist["CFBundleIdentifier"];
+
+		if (!strActualBundleId.empty() && !pSignAsset->m_strTeamId.empty()) {
+			string strFullAppId = pSignAsset->m_strTeamId + "." + strActualBundleId;
+			string strWildcardAppId = pSignAsset->m_strTeamId + ".*";
+
+			// Replace wildcard application-identifier with resolved value
+			ZUtil::StringReplace(pSignAsset->m_strEntitleData, strWildcardAppId, strFullAppId);
+
+			// Also resolve wildcard in keychain-access-groups and ubiquity identifiers
+			// These follow the same TeamID.* → TeamID.bundleid pattern
+			ZLog::PrintV(">>> Entitlements: Resolved wildcards (%s → %s)\n",
+				strWildcardAppId.c_str(), strFullAppId.c_str());
 		}
 	}
 
