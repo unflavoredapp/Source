@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import Combine
+import ZIPFoundation
 import uNSwift
 
 struct ExtensionCredentialChoice: Hashable {
@@ -79,6 +80,16 @@ struct SignView: SwiftUI.View {
     @State private var ipaIconPNG: Data?
     @State private var customIconPNG: Data?
     @State private var showIconPicker = false
+
+    // AirShare Developer tools (Capstone CFG, analysis, inject data)
+    @State private var binaryPatches: [BinaryPatch] = []
+    @State private var injectDataBlob: Data?
+    @State private var injectDataName = ""
+    @State private var machoReport: MachOReport?
+    @State private var machoError: String?
+    @State private var showDeveloperTool = false
+    @State private var developerToolMode: DeveloperToolSheet.Mode = .cfgViewer
+    @State private var showProtectionAnalysis = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -385,6 +396,36 @@ struct SignView: SwiftUI.View {
                     }
 
                     optionsCardView
+                    if selectedIPA != nil {
+                        SigningDeveloperCard(
+                            macho: machoReport,
+                            injectReady: injectDataBlob != nil,
+                            accent: accent,
+                            onPatchFunctions: {
+                                developerToolMode = .patchFunctions
+                                showDeveloperTool = true
+                            },
+                            onDependencies: {
+                                developerToolMode = .dependencies
+                                showDeveloperTool = true
+                            },
+                            onBinaryAnalysis: {
+                                developerToolMode = .analysis
+                                showDeveloperTool = true
+                            },
+                            onProtectionAnalysis: {
+                                showProtectionAnalysis = true
+                            },
+                            onCFGViewer: {
+                                developerToolMode = .cfgViewer
+                                showDeveloperTool = true
+                            },
+                            onInjectData: {
+                                developerToolMode = .injectData
+                                showDeveloperTool = true
+                            }
+                        )
+                    }
                     extensionCardView
 
                     if !canSign && !session.isRunning && selectedIPA != nil {
@@ -445,6 +486,74 @@ struct SignView: SwiftUI.View {
         }
         .onAppear { consumeSigningHandoff() }
         .onChange(of: handoff.pendingIPA) { _, _ in consumeSigningHandoff() }
+        .task(id: selectedIPA?.url.path) {
+            await refreshMachOReport()
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { showDeveloperTool && developerToolMode == .cfgViewer },
+            set: { if !$0 { showDeveloperTool = false } }
+        )) {
+            if let ipa = selectedIPA {
+                DeveloperToolSheet(
+                    mode: developerToolMode,
+                    ipaURL: ipa.url,
+                    appName: displayName.isEmpty ? ipa.displayName : displayName,
+                    appBundleID: trimmedBundleID.isEmpty ? ipa.bundleIdentifier : trimmedBundleID,
+                    macho: machoReport,
+                    machoError: machoError,
+                    patches: $binaryPatches,
+                    injectBlob: $injectDataBlob,
+                    injectName: $injectDataName,
+                    stageDylib: { url in
+                        if let staged = try? SigningStore.shared.importInjection(from: url, isFramework: url.pathExtension.lowercased() == "framework") {
+                            injections.append(
+                                SigningInjection(
+                                    url: staged,
+                                    name: url.lastPathComponent,
+                                    isFramework: url.pathExtension.lowercased() == "framework"
+                                )
+                            )
+                        }
+                        showDeveloperTool = false
+                    }
+                )
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { showDeveloperTool && developerToolMode != .cfgViewer },
+            set: { if !$0 { showDeveloperTool = false } }
+        )) {
+            if let ipa = selectedIPA {
+                DeveloperToolSheet(
+                    mode: developerToolMode,
+                    ipaURL: ipa.url,
+                    appName: displayName.isEmpty ? ipa.displayName : displayName,
+                    appBundleID: trimmedBundleID.isEmpty ? ipa.bundleIdentifier : trimmedBundleID,
+                    macho: machoReport,
+                    machoError: machoError,
+                    patches: $binaryPatches,
+                    injectBlob: $injectDataBlob,
+                    injectName: $injectDataName,
+                    stageDylib: { url in
+                        if let staged = try? SigningStore.shared.importInjection(from: url, isFramework: url.pathExtension.lowercased() == "framework") {
+                            injections.append(
+                                SigningInjection(
+                                    url: staged,
+                                    name: url.lastPathComponent,
+                                    isFramework: url.pathExtension.lowercased() == "framework"
+                                )
+                            )
+                        }
+                        showDeveloperTool = false
+                    }
+                )
+            }
+        }
+        .sheet(isPresented: $showProtectionAnalysis) {
+            if let ipa = selectedIPA {
+                ProtectionAnalysisSheet(ipaURL: ipa.url)
+            }
+        }
         .sheet(isPresented: $showIPAImporter) {
             DocumentPicker(types: [.item]) { urls in
                 showIPAImporter = false
@@ -1430,6 +1539,47 @@ struct SignView: SwiftUI.View {
         version = ""
         ipaIconPNG = nil
         customIconPNG = nil
+        binaryPatches = []
+        injectDataBlob = nil
+        injectDataName = ""
+        machoReport = nil
+        machoError = nil
+    }
+
+    private func refreshMachOReport() async {
+        guard let ipa = selectedIPA else {
+            machoReport = nil
+            machoError = nil
+            return
+        }
+        machoError = nil
+        let url = ipa.url
+        let outcome: (report: MachOReport?, error: String?) = await Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            let work = fm.temporaryDirectory.appendingPathComponent("macho-" + UUID().uuidString, isDirectory: true)
+            defer { try? fm.removeItem(at: work) }
+            do {
+                try fm.createDirectory(at: work, withIntermediateDirectories: true)
+                try fm.unzipItem(at: url, to: work)
+                let payload = work.appendingPathComponent("Payload", isDirectory: true)
+                guard let app = try fm.contentsOfDirectory(at: payload, includingPropertiesForKeys: nil)
+                    .first(where: { $0.pathExtension == "app" }) else {
+                    return (nil, "No .app inside the IPA.")
+                }
+                return (try SigningMachOInspector.inspect(appBundle: app), nil)
+            } catch {
+                return (nil, error.localizedDescription)
+            }
+        }.value
+        if let report = outcome.report {
+            machoReport = report
+            if report.encrypted {
+                machoError = "Binary still FairPlay-encrypted — decrypt first for Capstone CFG."
+            }
+        } else {
+            machoReport = nil
+            machoError = outcome.error
+        }
     }
 
     private var historyCardView: some SwiftUI.View {
@@ -1767,7 +1917,9 @@ struct SignView: SwiftUI.View {
             removeTargetPaths: targetsToRemove.map(\.bundlePath),
             targetCredentials: targetSigningCredentials,
             outputDirectory: store.signedOutputDirectory,
-            airShare: airShare
+            airShare: airShare,
+            binaryPatches: binaryPatches,
+            injectDataBlob: injectDataBlob
         )
         installPhase = .idle
         pendingSigningMetadata = PendingSigningMetadata(

@@ -513,7 +513,8 @@
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"DEBUG=1",
 					"IDEVICE=1",
-					"$(inherited)",
+					"CAPSTONE_HAS_AARCH64=1",
+					"$(inherited)"",
 				);
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
@@ -615,12 +616,16 @@
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"IDEVICE=1",
 					"DEBUG=1",
-					"$(inherited)",
+					"CAPSTONE_HAS_AARCH64=1",
+					"$(inherited)"",
 				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/APP/Supporting",
 					"$(SRCROOT)/APP/Vendor/FairPlayedCore",
+					"$(SRCROOT)/APP/Vendor/Capstone/include",
+					"$(SRCROOT)/APP/Vendor/Capstone",
+					"$(SRCROOT)/APP/Vendor/Disassembler",
 				);
 				INFOPLIST_FILE = APP/Info.plist;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
@@ -678,12 +683,16 @@
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"SERVER=1",
 					"IDEVICE=1",
-					"$(inherited)",
+					"CAPSTONE_HAS_AARCH64=1",
+					"$(inherited)"",
 				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/APP/Supporting",
 					"$(SRCROOT)/APP/Vendor/FairPlayedCore",
+					"$(SRCROOT)/APP/Vendor/Capstone/include",
+					"$(SRCROOT)/APP/Vendor/Capstone",
+					"$(SRCROOT)/APP/Vendor/Disassembler",
 				);
 				INFOPLIST_FILE = APP/Info.plist;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
