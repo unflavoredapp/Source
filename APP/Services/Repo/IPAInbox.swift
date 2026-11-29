@@ -176,7 +176,9 @@ nonisolated final class IPADownloader: NSObject, URLSessionDownloadDelegate, @un
         let h = handlers.removeValue(forKey: id)
         destinations.removeValue(forKey: id)
         lock.unlock()
-        if case .success = result { h?.progress(1) }
+        if case .success = result {
+            h?.progress(ByteProgress(fraction: 1, bytesWritten: 0, bytesExpected: 0))
+        }
         h?.done(result)
     }
 }
