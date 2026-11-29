@@ -178,44 +178,45 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     }
 
     private var floatingBody: some View {
-        HStack(alignment: .top, spacing: 8) {
-            // Leading: palette (+ Apple ID / UnL chip underneath)
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
                 leadingControl
-                if showsAccountRow {
-                    accountAccessory()
+
+                Spacer(minLength: 4)
+
+                // Center: app icon + name, optional Delisted under title
+                VStack(spacing: 3) {
+                    HStack(spacing: 7) {
+                        titleLeading()
+                        Text(title)
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    if let centerCaption, !centerCaption.isEmpty {
+                        Text(centerCaption)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor)
+                            .lineLimit(1)
+                    }
+                    underTitle()
                 }
+
+                Spacer(minLength: 4)
+
+                trailing()
             }
-            .frame(minWidth: 28, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, showsAccountRow ? 6 : 8)
 
-            Spacer(minLength: 4)
-
-            // Center: app icon + name, optional Delisted under title
-            VStack(spacing: 3) {
-                HStack(spacing: 7) {
-                    titleLeading()
-                    Text(title)
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-                if let centerCaption, !centerCaption.isEmpty {
-                    Text(centerCaption)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
-                        .lineLimit(1)
-                }
-                underTitle()
+            // Full-width strip under chrome (Apple ID / Current Account lives here)
+            if showsAccountRow {
+                accountAccessory()
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
             }
-
-            Spacer(minLength: 4)
-
-            // Trailing icons (aligned with title row)
-            trailing()
-                .padding(.top, 2)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
         .floatingGlassBar(edge: .top, cornerRadius: 28)
     }
 

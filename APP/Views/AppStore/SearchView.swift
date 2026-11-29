@@ -320,10 +320,7 @@ struct SearchView: SwiftUI.View {
                                 searchChromeTrailing
                             },
                             accountAccessory: {
-                                SettingsAccountChip {
-                                    showUnLLog = true
-                                }
-                                .environmentObject(themeManager)
+                                decryptChromeAccountStrip
                             },
                             titleLeading: {
                                 Image("AppLogo")
@@ -709,9 +706,6 @@ struct SearchView: SwiftUI.View {
     var searchResultsSection: some SwiftUI.View {
         VStack(spacing: 16) {
             if !searchResult.isEmpty {
-
-                currentAccountIndicator
-
                 HStack {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(String(format: "x_results_found".localized, String(searchResult.count)))
@@ -2060,53 +2054,49 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    private var currentAccountIndicator: some SwiftUI.View {
-        HStack(spacing: 12) {
-
-            VStack(alignment: .leading, spacing: 2) {
-                if let account = appStore.selectedAccount {
-                    Text("current_account".localized)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-
-                    HStack(spacing: 8) {
-                        Text(account.email)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.primary)
-
-                        Text(flag(country: account.countryCode))
-                            .font(.caption)
-
-                        Text(RegionNames.localizedName(for: account.countryCode))
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
+    /// Compact Apple ID + UnL chip for the chrome strip under the title row.
+    private var decryptChromeAccountStrip: some SwiftUI.View {
+        HStack(spacing: 10) {
+            Button {
+                showAccountSheet = true
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    if let account = appStore.selectedAccount {
+                        Text("current_account".localized)
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 5) {
+                            Text(account.email)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                            Text(flag(country: account.countryCode))
+                                .font(.system(size: 10))
+                            Text(RegionNames.localizedName(for: account.countryCode))
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Text("current_account".localized)
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("SIGN IN")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor)
                     }
-                } else {
-                    Image(systemName: "person.circle")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
-            Spacer()
-
-            if appStore.hasMultipleAccounts {
-                Button("switch_account".localized) {
-                    showAccountSheet = true
-                }
-                .font(.caption)
-                .foregroundColor(themeManager.accentColor)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(themeManager.accentColor.opacity(0.1))
-                )
+            SettingsAccountChip {
+                showUnLLog = true
             }
+            .environmentObject(themeManager)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 16)
     }
 
     private var versionPickerAccountIndicator: some SwiftUI.View {
