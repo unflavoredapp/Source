@@ -19,8 +19,10 @@ struct DecryptConsoleView: SwiftUI.View {
     let decryptedURL: URL?
     let accentColor: Color
     let onCancel: () -> Void
+    /// Export / share the decrypted IPA (Files / share sheet).
     let onShare: () -> Void
     var onCollapse: () -> Void = {}
+    /// Hand decrypted IPA into the signing sheet (OTA / native install after sign).
     var onSign: (() -> Void)? = nil
     var iconPNG: Data? = nil
     /// When true, fills the screen (fullScreenCover). When false, embeds as a tall card.
@@ -242,9 +244,9 @@ struct DecryptConsoleView: SwiftUI.View {
                     if decryptedURL != nil { onShare() }
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: "arrow.down.circle")
+                        Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 26))
-                        Text("Download")
+                        Text("Export")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     }
                     .foregroundStyle(decryptedURL == nil ? Color.white.opacity(0.35) : .white.opacity(0.9))
@@ -252,9 +254,10 @@ struct DecryptConsoleView: SwiftUI.View {
                 }
                 .buttonStyle(.plain)
                 .disabled(decryptedURL == nil)
+                .accessibilityLabel("Export decrypted IPA")
 
                 VStack(spacing: 2) {
-                    Text("Tetherless")
+                    Text("UNlicense")
                         .font(.system(size: 14, weight: .bold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.92))
                     Text("Powered by DELvEK.NET")
@@ -277,12 +280,17 @@ struct DecryptConsoleView: SwiftUI.View {
                     .buttonStyle(.plain)
                 } else {
                     Button {
-                        if decryptedURL != nil { onSign?() ?? onShare() }
+                        guard decryptedURL != nil else { return }
+                        if let onSign {
+                            onSign()
+                        } else {
+                            onShare()
+                        }
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: "signature")
                                 .font(.system(size: 26))
-                            Text(onSign != nil ? "Sign IPA" : "Share")
+                            Text("Sign")
                                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         }
                         .foregroundStyle(decryptedURL == nil ? Color.white.opacity(0.35) : .white.opacity(0.9))
@@ -290,6 +298,7 @@ struct DecryptConsoleView: SwiftUI.View {
                     }
                     .buttonStyle(.plain)
                     .disabled(decryptedURL == nil)
+                    .accessibilityLabel("Sign decrypted IPA")
                 }
             }
             .padding(.top, 12)
