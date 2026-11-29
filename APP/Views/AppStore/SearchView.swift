@@ -289,6 +289,8 @@ struct SearchView: SwiftUI.View {
     @State var availableVersions: [StoreAppVersion] = []
     @State var versionHistory: [iTunesClient.AppVersionInfo] = []
     @State private var selectedVersionId: String = ""
+    /// Active in-sheet download — versions hide and the K-line graph shows while this is set.
+    @State private var detailDownloadRequest: DownloadRequest?
     /// First N version rows stay in the initial viewport; extras scroll inside a capped list.
     private static let versionsPreviewCap = 5
     private static let versionRowHeight: CGFloat = 72
@@ -1562,6 +1564,7 @@ struct SearchView: SwiftUI.View {
             versionError = nil
             availableVersions = []
             selectedVersionId = ""
+            detailDownloadRequest = nil
             isLoadingVersions = true
             showVersionPicker = true
         }
@@ -1826,28 +1829,14 @@ struct SearchView: SwiftUI.View {
                         loadingVersionsView
                     } else if let error = versionError {
                         errorView(error: error)
-                    } else if availableVersions.isEmpty {
+                    } else if availableVersions.isEmpty && detailDownloadRequest == nil {
                         errorView(error: "versions_unavailable_retry".localized)
                     } else {
                         versionsListView
                     }
                 }
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showVersionPicker = false
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("back".localized)
-                        }
-                        .foregroundStyle(themeManager.accentColor)
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .onChange(of: availableVersions.map(\.versionId)) { _, ids in
                 if selectedVersionId.isEmpty || !ids.contains(selectedVersionId) {
                     selectedVersionId = ids.first ?? ""
@@ -1923,7 +1912,7 @@ struct SearchView: SwiftUI.View {
                                             if let img = phase.image {
                                                 img.resizable().scaledToFill()
                                             } else {
-                                                FlatChrome.row.overlay(ProgressView().tint(accent))
+                                                Color.black.overlay(ProgressView().tint(accent))
                                             }
                                         }
                                         .frame(width: 150, height: 325)
@@ -1938,26 +1927,48 @@ struct SearchView: SwiftUI.View {
                         }
                     }
 
-                    Text("\(availableVersions.count) Versions Available")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.secondary)
+                    if let request = detailDownloadRequest {
+                        DecryptDetailInlineDownload(
+                            request: request,
+                            accent: accent
+                        )
+                    } else {
+                        Text("\(availableVersions.count) Versions Available")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.secondary)
 
-                    ScrollView(showsIndicators: availableVersions.count > visibleCap) {
-                        LazyVStack(spacing: 10) {
-                            ForEach(availableVersions, id: \.id) { version in
-                                createModernVersionRow(version: version, accent: accent)
+                        ScrollView(showsIndicators: availableVersions.count > visibleCap) {
+                            LazyVStack(spacing: 10) {
+                                ForEach(availableVersions, id: \.id) { version in
+                                    createModernVersionRow(version: version, accent: accent)
+                                }
                             }
                         }
+                        .frame(height: versionsHeight)
+                        .clipped()
                     }
-                    .frame(height: versionsHeight)
-                    .clipped()
 
                     Spacer(minLength: 12)
                 }
                 .padding(16)
             }
 
-            decryptDetailBottomBar(accent: accent)
+            if let request = detailDownloadRequest {
+                DecryptDetailFooterBar(
+                    request: request,
+                    accent: accent,
+                    canStartDownload: selectedStoreVersion != nil,
+                    onDownload: {
+                        Task {
+                            guard let app = selectedApp, let version = selectedStoreVersion else { return }
+                            await downloadVersion(app: app, version: version)
+                        }
+                    },
+                    onDecrypt: { openDecryptForDetailDownload(request) }
+                )
+            } else {
+                decryptDetailBottomBar(accent: accent)
+            }
         }
     }
 
@@ -2112,7 +2123,7 @@ struct SearchView: SwiftUI.View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(sel ? accent.opacity(0.12) : FlatChrome.row)
+        .background(sel ? accent.opacity(0.12) : Color.black)
         .overlay(
             RoundedRectangle(cornerRadius: 16)
                 .stroke(sel ? accent.opacity(0.35) : FlatChrome.hairline, lineWidth: 1)
@@ -2143,12 +2154,45 @@ struct SearchView: SwiftUI.View {
 
             UnLCreditFooter(accent: accent)
                 .frame(maxWidth: .infinity)
+
+            VStack(spacing: 4) {
+                Image(systemName: "lock.open.fill")
+                    .font(.system(size: 26))
+                    .frame(width: 28, height: 28)
+                Text("Decrypt")
+                    .font(.system(size: 13, weight: .semibold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(.secondary)
+            .frame(width: 100)
+            .accessibilityLabel("Decrypt")
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 12)
-        .background(FlatChrome.elevated.opacity(0.98))
+        .background(Color.black)
         .overlay(Rectangle().fill(FlatChrome.hairline).frame(height: 1), alignment: .top)
+    }
+
+    @MainActor
+    private func openDecryptForDetailDownload(_ request: DownloadRequest) {
+        guard let path = request.localFilePath else { return }
+        let url = URL(fileURLWithPath: path)
+        showVersionPicker = false
+        detailDownloadRequest = nil
+        Task {
+            _ = await DecryptInboxStore.shared.importIPAs(from: [url])
+            if let job = DecryptInboxStore.shared.jobs.first(where: {
+                $0.url.lastPathComponent == url.lastPathComponent
+                    || ($0.metadata.bundleIdentifier == request.bundleIdentifier
+                        && $0.metadata.version == request.version)
+            }) ?? DecryptInboxStore.shared.jobs.first {
+                DecryptInboxStore.shared.start(job)
+            }
+            await MainActor.run {
+                showIPAInbox = true
+            }
+        }
     }
 
     private func getVersionNumber(version: StoreAppVersion) -> String {
@@ -2180,7 +2224,7 @@ struct SearchView: SwiftUI.View {
 
     @MainActor
     func downloadVersion(app: iTunesSearchResult, version: StoreAppVersion) async {
-        showVersionPicker = false
+        guard detailDownloadRequest == nil else { return }
         guard appStore.selectedAccount != nil else {
             purchaseAlertText = "session_err_no_account".localized
             showPurchaseAlert = true
@@ -2199,6 +2243,8 @@ struct SearchView: SwiftUI.View {
             return
         }
 
+        selectedVersionId = version.versionId
+
         let downloadId = UnifiedDownloadManager.shared.addDownload(
             bundleIdentifier: resolvedApp.bundleId,
             name: resolvedApp.trackName,
@@ -2211,8 +2257,10 @@ struct SearchView: SwiftUI.View {
         )
 
         if let request = UnifiedDownloadManager.shared.downloadRequests.first(where: { $0.id == downloadId }) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                detailDownloadRequest = request
+            }
             UnifiedDownloadManager.shared.startDownload(for: request)
-        } else {
         }
     }
 
@@ -2289,14 +2337,24 @@ struct SearchView: SwiftUI.View {
             }
 
             Spacer(minLength: 0)
+
+            Button {
+                showVersionPicker = false
+                detailDownloadRequest = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(themeManager.accentColor)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("close".localized)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(FlatChrome.row)
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black)
     }
 
     @MainActor
@@ -2505,5 +2563,117 @@ struct SearchView: SwiftUI.View {
         })
         guard let result, case .success(let owned) = result else { return false }
         return owned
+    }
+}
+
+/// In-sheet download graph that replaces Versions Available while a store download runs.
+private struct DecryptDetailInlineDownload: View {
+    @ObservedObject var request: DownloadRequest
+    let accent: Color
+
+    private var status: DownloadStatus { request.runtime.status }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(status == .completed ? "Download" : "Downloading")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.secondary)
+
+            KLineDownloadProgressView(
+                progress: request.runtime.progressValue,
+                status: status,
+                error: request.runtime.error,
+                accentColor: accent,
+                speed: request.runtime.speed.isEmpty ? nil : request.runtime.speed,
+                completedBytes: request.runtime.completedBytes,
+                totalBytes: request.runtime.totalBytes,
+                remainingTime: request.runtime.remainingTime,
+                samples: request.runtime.speedSamples
+            )
+
+            if status == .completed {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.green)
+                        Text("file_saved_to".localized)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text(request.localFilePath ?? "unknown_path".localized)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+}
+
+/// Footer: Download · UnL credit · Decrypt (Decrypt only active after download finishes).
+private struct DecryptDetailFooterBar: View {
+    @ObservedObject var request: DownloadRequest
+    let accent: Color
+    let canStartDownload: Bool
+    let onDownload: () -> Void
+    let onDecrypt: () -> Void
+
+    private var busy: Bool {
+        switch request.runtime.status {
+        case .waiting, .downloading: return true
+        default: return false
+        }
+    }
+
+    private var completed: Bool {
+        request.runtime.status == .completed && request.localFilePath != nil
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onDownload) {
+                VStack(spacing: 4) {
+                    Image(systemName: busy ? "arrow.down.circle.fill" : "arrow.down.circle")
+                        .font(.system(size: 26))
+                        .frame(width: 28, height: 28)
+                    Text(busy ? "Downloading" : "Download")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(accent.opacity(busy ? 0.45 : 1))
+                .frame(width: 100)
+            }
+            .disabled(!canStartDownload || busy || completed)
+            .buttonStyle(.plain)
+
+            UnLCreditFooter(accent: accent)
+                .frame(maxWidth: .infinity)
+
+            Button(action: onDecrypt) {
+                VStack(spacing: 4) {
+                    Image(systemName: "lock.open.fill")
+                        .font(.system(size: 26))
+                        .frame(width: 28, height: 28)
+                    Text("Decrypt")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(completed ? accent : .secondary)
+                .frame(width: 100)
+            }
+            .disabled(!completed)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Decrypt")
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background(Color.black)
+        .overlay(Rectangle().fill(FlatChrome.hairline).frame(height: 1), alignment: .top)
     }
 }
