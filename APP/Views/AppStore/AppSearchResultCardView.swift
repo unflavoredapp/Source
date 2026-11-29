@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// Decrypt / App Store search row — Browse-style layout (size | version | provider,
+/// one-line description, download affordance, screenshot carousel).
 struct AppSearchResultCardView: View {
     let app: iTunesSearchResult
     let onTap: () -> Void
@@ -13,185 +15,107 @@ struct AppSearchResultCardView: View {
     var iconURLOverride: String? = nil
 
     @EnvironmentObject var themeManager: ThemeManager
-    @Environment(\.sizeCategory) private var sizeCategory
 
-    private var ratingText: String {
-        guard let rating = app.averageUserRating, rating > 0 else { return "" }
-        return String(format: "%.1f", rating)
+    private var accent: Color { themeManager.accentColor }
+
+    private var metaLine: String {
+        [app.formattedFileSize, app.version, app.artistName ?? app.sellerName ?? ""]
+            .filter { !$0.isEmpty }
+            .joined(separator: " | ")
     }
 
-    private var ratingCountText: String {
-        guard let count = app.userRatingCount, count > 0 else { return "" }
-        return formatRatingCount(count)
-    }
-
-    private var hasRating: Bool {
-        guard let rating = app.averageUserRating, rating > 0,
-              let count = app.userRatingCount, count > 0 else { return false }
-        return true
+    private var descriptionLine: String {
+        let raw = (app.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return "" }
+        let oneLine = raw
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+        return oneLine.hasPrefix("•") ? oneLine : "• \(oneLine)"
     }
 
     var body: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 16) {
-                topSection
-                if !isPreview {
-                    screenshotsSection
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
+                appIconView
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(app.name)
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if !metaLine.isEmpty {
+                        Text(metaLine)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    if !descriptionLine.isEmpty {
+                        Text(descriptionLine)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(Color.clear)
-        }
-        .buttonStyle(PlainButtonStyle())
-        .id(app.trackId)
-    }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
 
-    private var topSection: some View {
-        HStack(alignment: .top, spacing: 12) {
-            appIconView
-            appInfoView
-            Spacer(minLength: 8)
-            getButtonView
+                Spacer(minLength: 8)
+
+                trailingAction
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+
+            if !isPreview {
+                screenshotsSection
+            }
         }
+        .padding(.vertical, 12)
+        .id(app.trackId)
     }
 
     private var appIconView: some View {
         Group {
-            if let iconURL = iconURLOverride ?? app.artworkUrl100, let url = URL(string: iconURL) {
+            if let iconURL = iconURLOverride ?? app.artworkUrl100 ?? app.artworkUrl512,
+               let url = URL(string: iconURL) {
                 ResourceImage(
                     url: url,
-                    pointSize: CGSize(width: 64, height: 64),
+                    pointSize: CGSize(width: 56, height: 56),
                     contentMode: .fill,
-                    cornerRadius: 14,
+                    cornerRadius: 12,
                     showsBorder: true
                 )
-                .frame(width: 64, height: 64)
+                .frame(width: 56, height: 56)
             } else {
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color(.systemGray6))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(FlatChrome.row)
                     .overlay(
                         Image(systemName: "app.fill")
-                            .font(.system(size: 24))
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     )
-                    .frame(width: 64, height: 64)
+                    .frame(width: 56, height: 56)
             }
         }
     }
 
-    private var appInfoView: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if let genre = app.primaryGenreName {
-                Text(genre.uppercased())
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-            } else {
-                Text(" ")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.clear)
+    @ViewBuilder
+    private var trailingAction: some View {
+        if isDownloading {
+            ZStack {
+                Circle().stroke(accent.opacity(0.25), lineWidth: 3)
+                ProgressView().tint(accent).scaleEffect(0.7)
             }
-
-            Text(app.name)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-
-            if let developer = app.artistName {
-                Text(developer)
-                    .font(.system(size: 15))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-            } else {
-                Text(" ")
-                    .font(.system(size: 15))
-                    .foregroundColor(.clear)
+            .frame(width: 30, height: 30)
+        } else {
+            Button {
+                (onGetAction ?? onTap)()
+            } label: {
+                Image(systemName: isOwned == true ? "checkmark.circle.fill" : "arrow.down")
+                    .font(.system(size: isOwned == true ? 22 : 20, weight: .bold))
+                    .foregroundStyle(accent)
+                    .frame(width: 30, height: 30)
             }
-
-            if hasRating, let rating = app.averageUserRating {
-                ratingView(rating: rating)
-            } else {
-                HStack(spacing: 4) {
-                    Image(systemName: "star")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.clear)
-                    Text("0.0")
-                        .font(.system(size: 12))
-                        .foregroundColor(.clear)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func ratingView(rating: Double) -> some View {
-        HStack(spacing: 4) {
-            StarRatingView(rating: rating, size: 12)
-
-            Text(ratingText)
-                .font(.system(size: 12))
-                .foregroundColor(.secondary)
-
-            Text("·")
-                .font(.system(size: 12))
-                .foregroundColor(.secondary.opacity(0.6))
-
-            Text(ratingCountText)
-                .font(.system(size: 12))
-                .foregroundColor(.secondary)
-        }
-    }
-
-    private var getButtonView: some View {
-        VStack(spacing: 2) {
-            if onHistory != nil || onGetAction != nil {
-                HStack(spacing: 6) {
-                    if let onHistory {
-                        Button(action: onHistory) {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(themeManager.accentColor)
-                                .frame(width: 34, height: 32)
-                                .background(Capsule().fill(themeManager.accentColor.opacity(0.1)))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("testflight_history_builds".localized)
-                    }
-
-                    if let onGetAction {
-                        Group {
-                            if isDownloading {
-                                AppStoreProgressButtonStyle()
-                            } else if isOwned == true {
-                                Button(action: onGetAction) {
-                                    AppStoreOwnedButtonStyle()
-                                }
-                                .buttonStyle(.plain)
-                            } else {
-                                Button(action: onGetAction) {
-                                    Text(buttonTitle)
-                                }
-                                .buttonStyle(AppStoreButtonStyle())
-                            }
-                        }
-                    }
-                }
-            }
-            if showLicenseHint, let owned = isOwned {
-                licenseHintText(isOwned: owned)
-            }
-        }
-    }
-
-    private func licenseHintText(isOwned: Bool) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: isOwned ? "checkmark.circle.fill" : "arrow.down.circle")
-                .font(.system(size: 10))
-                .foregroundColor(isOwned ? .green : .secondary)
-            Text(isOwned ? "status_owned".localized : "status_not_owned".localized)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(.secondary)
+            .buttonStyle(.plain)
+            .accessibilityLabel(actionTitle ?? (isOwned == true ? "status_owned".localized : "get".localized))
         }
     }
 
@@ -200,52 +124,62 @@ struct AppSearchResultCardView: View {
         let screenshots = app.screenshotUrls ?? app.ipadScreenshotUrls ?? []
         if !screenshots.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(screenshots.enumerated()), id: \.offset) { _, screenshotURL in
+                HStack(spacing: 10) {
+                    ForEach(Array(screenshots.prefix(8).enumerated()), id: \.offset) { _, screenshotURL in
                         if let url = URL(string: screenshotURL) {
-                            ArtworkView(
-                                url: url,
-                                contentMode: .fit,
-                                cornerRadius: 12,
-                                showsBorder: true,
-                                loadingAnimation: false,
-                                isPreview: isPreview
+                            AsyncImage(url: url) { phase in
+                                if let img = phase.image {
+                                    img.resizable().scaledToFill()
+                                } else {
+                                    FlatChrome.row.overlay(ProgressView().tint(accent))
+                                }
+                            }
+                            .frame(width: 126, height: 270)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(FlatChrome.hairline, lineWidth: 1)
                             )
-                            .frame(
-                                width: screenshotWidth,
-                                height: screenshotHeight
-                            )
-                            .background(Color(.systemGray6))
-                            .clipped()
+                            .onTapGesture(perform: onTap)
                         }
                     }
                 }
-                .padding(.horizontal, 0)
             }
         }
     }
+}
 
-    private var screenshotWidth: CGFloat {
-        140
+extension iTunesSearchResult {
+    var formattedFileSize: String {
+        guard let raw = fileSizeBytes, let bytes = Int64(raw), bytes > 0 else { return "" }
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
     }
 
-    private var screenshotHeight: CGFloat {
-        250
+    var relativeReleaseLabel: String {
+        let raw = currentVersionReleaseDate ?? releaseDate
+        guard let raw, let date = Self.parseAppleDate(raw) else { return "" }
+        let days = Calendar.current.dateComponents([.day], from: date, to: Date()).day ?? 0
+        if days <= 0 { return "today" }
+        if days == 1 { return "1 day ago" }
+        if days < 30 { return "\(days) days ago" }
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .none
+        return f.string(from: date)
     }
 
-    private var buttonTitle: String {
-        if let actionTitle { return actionTitle }
-        if let fp = app.formattedPrice {
-            let lower = fp.lowercased()
-            if lower.contains("free") || fp == "free".localized || app.price == 0 {
-                return "get".localized
-            }
-            return fp
-        }
-        return "get".localized
-    }
-
-    private func formatRatingCount(_ count: Int) -> String {
-        CompactNumber.string(count)
+    private static func parseAppleDate(_ s: String) -> Date? {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: s) { return d }
+        iso.formatOptions = [.withInternetDateTime]
+        if let d = iso.date(from: s) { return d }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
+        return f.date(from: s)
     }
 }

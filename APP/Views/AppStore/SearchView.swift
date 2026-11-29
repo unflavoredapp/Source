@@ -288,6 +288,10 @@ struct SearchView: SwiftUI.View {
     @State var selectedApp: iTunesSearchResult?
     @State var availableVersions: [StoreAppVersion] = []
     @State var versionHistory: [iTunesClient.AppVersionInfo] = []
+    @State private var selectedVersionId: String = ""
+    /// First N version rows stay in the initial viewport; extras scroll inside a capped list.
+    private static let versionsPreviewCap = 5
+    private static let versionRowHeight: CGFloat = 72
 
     @State private var showPurchaseAlert: Bool = false
     @State private var purchaseAlertText: String = ""
@@ -1317,7 +1321,7 @@ struct SearchView: SwiftUI.View {
                     AnyView(resultCardView(item: item, index: index))
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -1557,6 +1561,7 @@ struct SearchView: SwiftUI.View {
             selectedApp = app
             versionError = nil
             availableVersions = []
+            selectedVersionId = ""
             isLoadingVersions = true
             showVersionPicker = true
         }
@@ -1564,6 +1569,7 @@ struct SearchView: SwiftUI.View {
         if !isRetry, app.trackId > 0, var cached = VersionListCache.shared.get(app.trackId) {
             cached.normalizeVersionOrder()
             availableVersions = cached
+            selectedVersionId = cached.first?.versionId ?? ""
             isLoadingVersions = false
             return
         }
@@ -1827,7 +1833,6 @@ struct SearchView: SwiftUI.View {
                     }
                 }
             }
-            .navigationTitle("version_history".localized)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -1841,6 +1846,11 @@ struct SearchView: SwiftUI.View {
                         }
                         .foregroundStyle(themeManager.accentColor)
                     }
+                }
+            }
+            .onChange(of: availableVersions.map(\.versionId)) { _, ids in
+                if selectedVersionId.isEmpty || !ids.contains(selectedVersionId) {
+                    selectedVersionId = ids.first ?? ""
                 }
             }
         }
@@ -1877,125 +1887,268 @@ struct SearchView: SwiftUI.View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    private var selectedStoreVersion: StoreAppVersion? {
+        availableVersions.first { $0.versionId == selectedVersionId } ?? availableVersions.first
+    }
+
     private var versionsListView: some SwiftUI.View {
-        ScrollView {
-            LazyVStack(spacing: 12) {
-                VStack(spacing: 12) {
-                    ResourceImage(
-                        url: URL(string: selectedApp?.artworkUrl512 ?? ""),
-                        pointSize: CGSize(width: 88, height: 88),
-                        contentMode: .fit,
-                        cornerRadius: 18
-                    )
-                    .frame(width: 88, height: 88)
+        let accent = themeManager.accentColor
+        let app = selectedApp
+        let screenshots = app?.screenshotUrls ?? app?.ipadScreenshotUrls ?? []
+        let visibleCap = Self.versionsPreviewCap
+        let versionsHeight = CGFloat(min(availableVersions.count, visibleCap)) * Self.versionRowHeight
+            + CGFloat(max(0, min(availableVersions.count, visibleCap) - 1)) * 10
 
-                    VStack(spacing: 6) {
-                        Text(selectedApp?.trackName ?? "APP")
-                            .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
+        return VStack(spacing: 0) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    appleInfoCard(app: app, accent: accent)
 
-                        Text(selectedApp?.artistName ?? "Unknown Developer")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-
-                HStack(spacing: 8) {
-                    Text("version_history".localized)
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
-
-                    Text(String(format: "x_versions".localized, String(availableVersions.count)))
-                        .font(.caption2.weight(.medium))
+                    Text("SCREENSHOTS")
+                        .font(.system(size: 13, weight: .bold))
+                        .kerning(1.5)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(FlatChrome.elevated))
 
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+                    if screenshots.isEmpty {
+                        Text("No screenshots.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 14) {
+                                ForEach(Array(screenshots.prefix(8).enumerated()), id: \.offset) { _, urlString in
+                                    if let url = URL(string: urlString) {
+                                        AsyncImage(url: url) { phase in
+                                            if let img = phase.image {
+                                                img.resizable().scaledToFill()
+                                            } else {
+                                                FlatChrome.row.overlay(ProgressView().tint(accent))
+                                            }
+                                        }
+                                        .frame(width: 150, height: 325)
+                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .stroke(FlatChrome.hairline, lineWidth: 1)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-                ForEach(availableVersions, id: \.id) { version in
-                    createModernVersionRow(version: version)
+                    Text("\(availableVersions.count) Versions Available")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.secondary)
+
+                    ScrollView(showsIndicators: availableVersions.count > visibleCap) {
+                        LazyVStack(spacing: 10) {
+                            ForEach(availableVersions, id: \.id) { version in
+                                createModernVersionRow(version: version, accent: accent)
+                            }
+                        }
+                    }
+                    .frame(height: versionsHeight)
+                    .clipped()
+
+                    Spacer(minLength: 12)
                 }
+                .padding(16)
             }
-            .padding(.bottom, 28)
+
+            decryptDetailBottomBar(accent: accent)
         }
     }
 
-    private func createModernVersionRow(version: StoreAppVersion) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(getVersionNumber(version: version))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(themeManager.accentColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(themeManager.accentColor.opacity(0.14)))
+    private func appleInfoCard(app: iTunesSearchResult?, accent: Color) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 16) {
+                    ResourceImage(
+                        url: URL(string: app?.artworkUrl512 ?? app?.artworkUrl100 ?? ""),
+                        pointSize: CGSize(width: 64, height: 64),
+                        contentMode: .fill,
+                        cornerRadius: 14,
+                        showsBorder: true
+                    )
+                    .frame(width: 64, height: 64)
 
-                if let date = getVersionDate(version: version) {
-                    Text(date)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(themeManager.accentColor.opacity(0.14)))
-                }
-
-                if !version.versionId.isEmpty {
-                    HStack(spacing: 5) {
-                        Image(systemName: "number")
-                            .font(.caption2)
-                        Text("ID: \(version.versionId)")
-                            .font(.caption)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app?.trackName ?? "APP")
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                        Text(app?.artistName ?? app?.sellerName ?? "")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(accent)
                             .lineLimit(1)
+                        Text(app?.bundleId ?? "")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(accent.opacity(0.8))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let genre = app?.primaryGenreName, !genre.isEmpty {
+                            Text(genre)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(accent.opacity(0.14), in: Capsule())
+                        }
                     }
-                    .foregroundStyle(.secondary)
                 }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(((app?.sellerName ?? app?.artistName ?? "APPLE").uppercased()) + " · APP STORE")
+                        .font(.system(size: 12, weight: .bold))
+                        .kerning(1)
+                        .foregroundStyle(accent)
+
+                    if let rating = app?.averageUserRating, rating > 0,
+                       let count = app?.userRatingCount, count > 0 {
+                        HStack(spacing: 6) {
+                            StarRatingView(rating: rating, size: 12)
+                            Text(String(format: "%.1f", rating))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Text("(\(CompactNumber.string(count)))")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            if let age = app?.contentAdvisoryRating, !age.isEmpty {
+                                Text("· \(age)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("•")
+                            .font(.system(size: 13))
+                            .foregroundStyle(accent)
+                        Text(app?.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                             ? (app?.description ?? "")
+                             : "No description.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white)
+                            .lineLimit(5)
+                    }
+                }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .layoutPriority(1)
 
-            Spacer(minLength: 8)
+            VStack(spacing: 6) {
+                appleStat("v\(app?.version ?? "—")", "VERSION", accent: accent)
+                appleStat(app?.formattedFileSize.isEmpty == false ? (app?.formattedFileSize ?? "—") : "—", "SIZE", accent: accent)
+                appleStat(app?.relativeReleaseLabel.isEmpty == false ? (app?.relativeReleaseLabel ?? "—") : "—", "UPDATED", accent: accent)
+                appleStat(app?.minimumOsVersion.map { "iOS \($0)" } ?? "—", "REQUIRES", accent: accent)
+            }
+            .frame(width: 74)
+        }
+        .padding(.vertical, 10)
+    }
 
+    private func appleStat(_ value: String, _ label: String, accent: Color) -> some View {
+        VStack(spacing: 4) {
+            Text(value)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(label)
+                .font(.system(size: 8, weight: .semibold))
+                .kerning(0.8)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
+    private func createModernVersionRow(version: StoreAppVersion, accent: Color) -> some View {
+        let sel = version.versionId == selectedVersionId
+            || (selectedVersionId.isEmpty && version.versionId == availableVersions.first?.versionId)
+        let dateLabel = getVersionDate(version: version) ?? ""
+        let sizeLabel = selectedApp?.formattedFileSize ?? ""
+        let subtitle = [sizeLabel, dateLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+
+        return HStack(spacing: 14) {
             Button {
+                selectedVersionId = version.versionId
                 Task {
                     if let app = selectedApp {
                         await downloadVersion(app: app, version: version)
                     }
                 }
             } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 22, weight: .regular))
-                    Text("download".localized)
-                        .font(.system(size: 10, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(themeManager.accentColor)
-                .frame(minWidth: 52)
-                .contentShape(Rectangle())
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 28))
+                    .foregroundStyle(accent)
+                    .frame(width: 30, height: 30)
             }
             .buttonStyle(.plain)
-            .fixedSize()
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("v\(version.versionString)")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(subtitle.isEmpty ? (version.isCurrent ? "Current" : "Available") : subtitle)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if sel {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { selectedVersionId = version.versionId }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(FlatChrome.row)
+        .background(sel ? accent.opacity(0.12) : FlatChrome.row)
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(sel ? accent.opacity(0.35) : FlatChrome.hairline, lineWidth: 1)
         )
-        .padding(.horizontal, 16)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func decryptDetailBottomBar(accent: Color) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                Task {
+                    guard let app = selectedApp, let version = selectedStoreVersion else { return }
+                    await downloadVersion(app: app, version: version)
+                }
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 26))
+                        .frame(width: 28, height: 28)
+                    Text("Download")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(accent)
+                .frame(width: 100)
+            }
+            .disabled(selectedStoreVersion == nil)
+
+            UnLCreditFooter(accent: accent)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background(FlatChrome.elevated.opacity(0.98))
+        .overlay(Rectangle().fill(FlatChrome.hairline).frame(height: 1), alignment: .top)
     }
 
     private func getVersionNumber(version: StoreAppVersion) -> String {
