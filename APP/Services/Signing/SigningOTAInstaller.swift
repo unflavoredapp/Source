@@ -55,17 +55,32 @@ enum SigningOTAInstaller {
             }
             onPhase?(.connecting)
 
-            guard let manifestURL = URL(string: server.remoteManifestURL) else {
+            // Probe the local HTTP plist first (offline-capable), then require the
+            // HTTPS genPlist wrapper — itms-services rejects plain http:// manifests.
+            guard let localManifestURL = URL(string: server.localManifestURL) else {
                 throw SigningInstallerError.manifestUnavailable
             }
-            var manifestRequest = URLRequest(url: manifestURL)
-            manifestRequest.timeoutInterval = 8
-            let (manifestData, manifestResponse) = try await probeSession.data(for: manifestRequest)
-            guard (manifestResponse as? HTTPURLResponse)?.statusCode == 200,
-                  String(data: manifestData, encoding: .utf8)?.contains("<plist") == true else {
+            var localManifestRequest = URLRequest(url: localManifestURL)
+            localManifestRequest.timeoutInterval = 8
+            let (localManifestData, localManifestResponse) = try await probeSession.data(for: localManifestRequest)
+            guard (localManifestResponse as? HTTPURLResponse)?.statusCode == 200,
+                  String(data: localManifestData, encoding: .utf8)?.contains("<plist") == true else {
                 throw SigningInstallerError.manifestUnavailable
             }
-            print("[SignInstall] local manifest ready: \(manifestURL.absoluteString)")
+            print("[SignInstall] local manifest ready: \(localManifestURL.absoluteString)")
+
+            guard let httpsManifestURL = URL(string: server.remoteManifestURL) else {
+                throw SigningInstallerError.manifestUnavailable
+            }
+            var httpsManifestRequest = URLRequest(url: httpsManifestURL)
+            httpsManifestRequest.timeoutInterval = 12
+            let (httpsManifestData, httpsManifestResponse) = try await probeSession.data(for: httpsManifestRequest)
+            guard (httpsManifestResponse as? HTTPURLResponse)?.statusCode == 200,
+                  String(data: httpsManifestData, encoding: .utf8)?.contains("<plist") == true else {
+                print("[SignInstall] HTTPS genPlist unavailable — refusing http:// itms-services")
+                throw SigningInstallerError.manifestUnavailable
+            }
+            print("[SignInstall] HTTPS manifest ready: \(httpsManifestURL.absoluteString)")
 
             guard let itmsURL = URL(string: server.itmsServicesURL),
                   UIApplication.shared.canOpenURL(itmsURL) else {
