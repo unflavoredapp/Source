@@ -13,7 +13,6 @@ struct SettingsView: View {
     @State private var showAccountSheet = false
     @State private var showUpdateSheet = false
     @State private var showAppearance = false
-    @State private var showUnLLog = false
     @State private var showingIconSuccess = false
     @State private var showingIconError = false
     @State private var iconErrorMessage = ""
@@ -33,6 +32,7 @@ struct SettingsView: View {
                             leadingSystemImage: "paintpalette.fill",
                             leadingAction: {
                                 UISelectionFeedbackGenerator().selectionChanged()
+                                AccountChromeController.shared.panelShown = false
                                 ThemePaletteController.shared.panelShown.toggle()
                             },
                             showsAccountRow: true,
@@ -44,10 +44,8 @@ struct SettingsView: View {
                                     .minimumScaleFactor(0.7)
                             },
                             accountAccessory: {
-                                SettingsAccountChip {
-                                    showUnLLog = true
-                                }
-                                .environmentObject(themeManager)
+                                SettingsAccountChip()
+                                    .environmentObject(themeManager)
                             }
                         )
                         .environmentObject(themeManager)
@@ -141,10 +139,6 @@ struct SettingsView: View {
             }
             .navigationDestination(isPresented: $showAppearance) {
                 AppearanceView()
-                    .environmentObject(themeManager)
-            }
-            .navigationDestination(isPresented: $showUnLLog) {
-                InstallLogView()
                     .environmentObject(themeManager)
             }
             .fullScreenCover(isPresented: $showAccountSheet) {

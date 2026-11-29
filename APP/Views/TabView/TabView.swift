@@ -64,7 +64,7 @@ enum TabEnum: String, CaseIterable, Hashable {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .sign:
             NavigationStack {
-                SignView()
+                SignedHomeView()
                     .environmentObject(themeManager)
                     .environmentObject(tabBarStyleManager)
             }
@@ -96,6 +96,7 @@ struct TabbarView: View {
     @ObservedObject private var router = TabRouter.shared
     @ObservedObject private var signingHandoff = SigningHandoff.shared
     @ObservedObject private var themePalette = ThemePaletteController.shared
+    @ObservedObject private var accountChrome = AccountChromeController.shared
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var tabBarStyleManager: TabBarStyleManager
 
@@ -119,28 +120,59 @@ struct TabbarView: View {
                 }
             }
             .background { TouchProbe().frame(width: 0, height: 0) }
-            .overlay { themePaletteDropdown }
+            .overlay { chromeDropdownLayer }
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: themePalette.panelShown)
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: accountChrome.panelShown)
             .onAppear { themePalette.startCycleIfNeeded() }
+            .sheet(isPresented: $accountChrome.presentInstallLog) {
+                NavigationStack {
+                    InstallLogView()
+                        .environmentObject(themeManager)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("done".localized) { accountChrome.presentInstallLog = false }
+                            }
+                        }
+                }
+            }
     }
 
     @ViewBuilder
-    private var themePaletteDropdown: some View {
-        if themePalette.panelShown {
+    private var chromeDropdownLayer: some View {
+        if themePalette.panelShown || accountChrome.panelShown {
             GeometryReader { g in
                 ZStack(alignment: .topLeading) {
                     Color.black.opacity(0.35).ignoresSafeArea()
-                        .onTapGesture { themePalette.panelShown = false }
-                    ThemePanel()
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                .stroke(PaletteChrome.accent.opacity(0.3), lineWidth: 1)
-                        )
-                        .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
-                        .padding(.leading, 12)
-                        .padding(.top, g.safeAreaInsets.top + 54)
-                        .transition(.scale(scale: 0.94, anchor: .topLeading).combined(with: .opacity))
+                        .onTapGesture {
+                            themePalette.panelShown = false
+                            accountChrome.panelShown = false
+                        }
+                    if themePalette.panelShown {
+                        ThemePanel()
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .stroke(PaletteChrome.accent.opacity(0.3), lineWidth: 1)
+                            )
+                            .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+                            .padding(.leading, 12)
+                            .padding(.top, g.safeAreaInsets.top + 54)
+                            .transition(.scale(scale: 0.94, anchor: .topLeading).combined(with: .opacity))
+                    }
+                    if accountChrome.panelShown {
+                        AccountDropdownPanel()
+                            .environmentObject(themeManager)
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                            )
+                            .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.trailing, 12)
+                            .padding(.top, g.safeAreaInsets.top + 100)
+                            .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }

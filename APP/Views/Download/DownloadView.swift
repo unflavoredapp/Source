@@ -896,7 +896,6 @@ struct DownloadView: SwiftUI.View {
     @State private var showSafariWebView = false
     @State private var safariURL: URL? = nil
     @State private var showThemeSelector = false
-    @State private var showUnLLog = false
     @StateObject private var scrollTracker = ScrollVelocityTracker()
     @State private var decryptedCount = 0
     @State private var activeSheet: DownloadSheet?
@@ -979,6 +978,7 @@ struct DownloadView: SwiftUI.View {
                         leadingSystemImage: "paintpalette.fill",
                         leadingAction: {
                             UISelectionFeedbackGenerator().selectionChanged()
+                            AccountChromeController.shared.panelShown = false
                             ThemePaletteController.shared.panelShown.toggle()
                         },
                         showsAccountRow: true,
@@ -986,10 +986,8 @@ struct DownloadView: SwiftUI.View {
                             libraryTrailingActions
                         },
                         accountAccessory: {
-                            SettingsAccountChip {
-                                showUnLLog = true
-                            }
-                            .environmentObject(themeManager)
+                            SettingsAccountChip()
+                                .environmentObject(themeManager)
                         }
                     )
                     .environmentObject(themeManager)
@@ -1009,12 +1007,6 @@ struct DownloadView: SwiftUI.View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     libraryToolbarTrailing
                 }
-            }
-        }
-        .sheet(isPresented: $showUnLLog) {
-            NavigationStack {
-                InstallLogView()
-                    .environmentObject(themeManager)
             }
         }
     }

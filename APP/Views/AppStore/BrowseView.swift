@@ -13,7 +13,6 @@ struct BrowseView: View {
     @State private var addError: String?
     @State private var path = NavigationPath()
     @State private var showAppearance = false
-    @State private var showUnLLog = false
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
     private var accent: Color { themeManager.accentColor }
@@ -30,6 +29,7 @@ struct BrowseView: View {
                             leadingSystemImage: "paintpalette.fill",
                             leadingAction: {
                                 UISelectionFeedbackGenerator().selectionChanged()
+                                AccountChromeController.shared.panelShown = false
                                 ThemePaletteController.shared.panelShown.toggle()
                             },
                             showsAccountRow: true,
@@ -37,10 +37,8 @@ struct BrowseView: View {
                                 browseTrailingActions(accented: true)
                             },
                             accountAccessory: {
-                                SettingsAccountChip {
-                                    showUnLLog = true
-                                }
-                                .environmentObject(themeManager)
+                                SettingsAccountChip()
+                                    .environmentObject(themeManager)
                             }
                         )
                         .environmentObject(themeManager)
@@ -118,10 +116,6 @@ struct BrowseView: View {
             }
             .navigationDestination(isPresented: $showAppearance) {
                 AppearanceView()
-                    .environmentObject(themeManager)
-            }
-            .navigationDestination(isPresented: $showUnLLog) {
-                InstallLogView()
                     .environmentObject(themeManager)
             }
             .task { await store.prefetchSources() }
