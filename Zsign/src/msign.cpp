@@ -783,7 +783,7 @@ int main(int argc, char *argv[]) {
         return -1;
     }
 
-    MSignAsset zsa;
+    ZSignAsset zsa;
     if (bAdhoc) {
         // Fix: Previously passed NULL to SignFolder when adhoc, which immediately
         // returned false. Now initialize with adhoc=true so the asset is valid

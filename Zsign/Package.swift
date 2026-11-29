@@ -34,7 +34,9 @@ let package = Package(
 			path: "src",
 			exclude: [
 				"common/archive.cpp",
-				"zsign.cpp"
+				"zsign.cpp",
+				"msign.cpp",
+				"choma"
 			],
 			sources: [
 				"archo.cpp",

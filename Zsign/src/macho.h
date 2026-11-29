@@ -1,5 +1,7 @@
 #pragma once
 #include "archo.h"
+#include <set>
+#include <vector>
 
 class ZMachO
 {
@@ -23,6 +25,7 @@ public:
 	bool ChangeDylibPath(const char *oldPath, const char *newPath);
 	std::vector<std::string> ListDylibs();
 	bool RemoveDylib(const std::set<std::string> &dylibNames);
+
 private:
 	bool OpenFile(const char* szPath);
 	bool CloseFile();

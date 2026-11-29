@@ -198,9 +198,8 @@ bool ZFile::IsFolder(const char* szFolder)
 #ifdef _WIN32
 	return ::PathIsDirectoryA(szFolder);
 #else
-	struct stat st;
-	stat(szFolder, &st);
-	return S_ISDIR(st.st_mode);
+	struct stat st = { 0 };
+	return 0 == stat(szFolder, &st) && S_ISDIR(st.st_mode);
 #endif
 }
 
@@ -532,10 +531,20 @@ bool ZFile::EnumFolder(const char* szFolder, bool bRecursive, enum_folder_callba
 		bool bFolder = false;
 		if (DT_DIR == ptr->d_type) {
 			bFolder = true;
+		} else if (DT_LNK == ptr->d_type) {
+			// Fix #4: Symlinks were previously unhandled — DT_LNK fell through as a plain
+			// file with bFolder=false, so symlinks-to-directories inside bundles were never
+			// recursed, causing CodeResources to miss their contents and produce hash
+			// mismatches that result in integrity errors. We now stat() through the link to
+			// get the real type. Symlink entries themselves are still passed to the callback
+			// as files (bFolder=false) so they get hashed correctly in CodeResources.
+			struct stat st = { 0 };
+			if (0 == stat(strPath.c_str(), &st) && S_ISDIR(st.st_mode)) {
+				bFolder = true;
+			}
 		} else if (DT_UNKNOWN == ptr->d_type) {
 			struct stat st = { 0 };
-			stat(strPath.c_str(), &st);
-			if (S_ISDIR(st.st_mode)) {
+			if (0 == stat(strPath.c_str(), &st) && S_ISDIR(st.st_mode)) {
 				bFolder = true;
 			}
 		}

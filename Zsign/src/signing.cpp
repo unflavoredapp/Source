@@ -3,8 +3,6 @@
 #include "mach-o.h"
 #include "openssl.h"
 #include "signing.h"
-#include <algorithm>
-#include <openssl/sha.h>
 
 void ZSign::_DERLength(string& strBlob, uint64_t uLength)
 {
@@ -26,17 +24,28 @@ string ZSign::_DER(const jvalue& data)
 	if (data.is_bool()) {
 		strOutput.append(1, 0x01);
 		strOutput.append(1, 1);
-		strOutput.append(1, data.as_bool() ? (char)0xff : (char)0x00);
+		strOutput.append(1, data.as_bool() ? 1 : 0);
 	} else if (data.is_int()) {
 		uint64_t uVal = data.as_int64();
-		strOutput.append(1, 0x02);
-		_DERLength(strOutput, uVal);
+		if (uVal == 0) {
+			// Fix: Zero value must be encoded as INTEGER tag (0x02), length 1, value 0x00.
+			// Previously builtin_clzll(0)=64 produced sLength=0, and the do-while
+			// loop's uint32_t decrement wrapped to 0xFFFFFFF8 — ~536M iterations
+			// of garbage appended, corrupting the DER entitlements blob and causing
+			// cs_validate_csblob() to reject the signature on launch.
+			strOutput.append(1, 0x02);
+			strOutput.append(1, 0x01);
+			strOutput.append(1, 0x00);
+		} else {
+			strOutput.append(1, 0x02);
+			_DERLength(strOutput, uVal);
 
-		uint32_t sLength = (64 - ZUtil::builtin_clzll(uVal) + 7) / 8;
-		sLength *= 8;
-		do {
-			strOutput.append(1, (char)(uVal >> (sLength -= 8)));
-		} while (sLength != 0);
+			uint32_t sLength = (64 - ZUtil::builtin_clzll(uVal) + 7) / 8;
+			sLength *= 8;
+			do {
+				strOutput.append(1, (char)(uVal >> (sLength -= 8)));
+			} while (sLength != 0);
+		}
 	} else if (data.is_string()) {
 		string strVal = data.as_cstr();
 		strOutput.append(1, 0x0c);
@@ -52,27 +61,24 @@ string ZSign::_DER(const jvalue& data)
 		_DERLength(strOutput, strArray.size());
 		strOutput += strArray;
 	} else if (data.is_object()) {
+		string strDict;
 		vector<string> arrKeys;
 		data.get_keys(arrKeys);
-		std::sort(arrKeys.begin(), arrKeys.end());
-
-		string strDict;
 		for (size_t i = 0; i < arrKeys.size(); i++) {
 			string& strKey = arrKeys[i];
 			string strVal = _DER(data[strKey]);
 
-			string strEntry;
-			strEntry.append(1, 0x0c);
-			_DERLength(strEntry, strKey.size());
-			strEntry += strKey;
-			strEntry += strVal;
-
 			strDict.append(1, 0x30);
-			_DERLength(strDict, strEntry.size());
-			strDict += strEntry;
+			_DERLength(strDict, (2 + strKey.size() + strVal.size()));
+
+			strDict.append(1, 0x0c);
+			_DERLength(strDict, strKey.size());
+			strDict += strKey;
+
+			strDict += strVal;
 		}
 
-		strOutput.append(1, (char)0xb0);
+		strOutput.append(1, 0x31);
 		_DERLength(strOutput, strDict.size());
 		strOutput += strDict;
 	} else if (data.is_double()) {
@@ -133,7 +139,7 @@ bool ZSign::SlotParseRequirements(uint8_t* pSlotBase, CS_BlobIndex* pbi)
 	SlotParseGeneralTailer(pSlotBase, uSlotLength);
 
 	if (ZLog::IsDebug()) {
-		ZFile::WriteFile("./.zsign_debug/Requirements.slot", (const char*)pSlotBase, uSlotLength);
+		ZFile::WriteFile("./.msign_debug/Requirements.slot", (const char*)pSlotBase, uSlotLength);
 	}
 	return true;
 }
@@ -141,119 +147,60 @@ bool ZSign::SlotParseRequirements(uint8_t* pSlotBase, CS_BlobIndex* pbi)
 bool ZSign::SlotBuildRequirements(const string& strBundleID, const string& strSubjectCN, string& strOutput)
 {
 	strOutput.clear();
-
-	// Empty requirement set (ldid-style: magic + length=12 + count=0)
-	if (strBundleID.empty() || strSubjectCN.empty()) {
-		uint32_t magic = BE((uint32_t)CSMAGIC_REQUIREMENTS);
-		uint32_t length = BE((uint32_t)12);
-		uint32_t count = 0;
-		strOutput.append((const char*)&magic, 4);
-		strOutput.append((const char*)&length, 4);
-		strOutput.append((const char*)&count, 4);
+	if (strBundleID.empty() || strSubjectCN.empty()) { //ldid
+		uint8_t ldid[] = { 0xfa, 0xde, 0x0c, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00 };
+		strOutput.append((const char*)ldid, sizeof(ldid));
 		return true;
 	}
 
-	// Helper: append a uint32 in big-endian
-	auto appendBE32 = [&strOutput](uint32_t val) {
-		uint32_t be = BE(val);
-		strOutput.append((const char*)&be, 4);
-	};
+	string strPaddedBundleID = strBundleID;
+	strPaddedBundleID.append(((strBundleID.size() % 4) ? (4 - (strBundleID.size() % 4)) : 0), 0);
 
-	// Helper: append a padded string (uint32 BE length + data + zero-pad to 4-byte alignment)
-	auto appendPaddedString = [&strOutput, &appendBE32](const string& str) {
-		appendBE32((uint32_t)str.size());
-		strOutput.append(str.data(), str.size());
-		size_t pad = (4 - (str.size() % 4)) % 4;
-		if (pad > 0) strOutput.append(pad, '\0');
-	};
+	string strPaddedSubjectID = strSubjectCN;
+	strPaddedSubjectID.append(((strSubjectCN.size() % 4) ? (4 - (strSubjectCN.size() % 4)) : 0), 0);
 
-	// Apple WWDR intermediate marker OID: 1.2.840.113635.100.6.2.1
-	static const uint8_t kAppleWWDROID[] = { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06, 0x02, 0x01 };
+	uint8_t magic1[] = { 0xfa, 0xde, 0x0c, 0x01 };
+	uint32_t uLength1 = 0;
+	uint8_t pack1[] = { 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x14 };
+	uint8_t magic2[] = { 0xfa, 0xde, 0x0c, 0x00 };
+	uint32_t uLength2 = 0;
+	uint8_t pack2[] = { 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x02 };
+	uint32_t uBundldIDLength = (uint32_t)strBundleID.size();
+	//string strPaddedBundleID
+	uint8_t pack3[] = { 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x0b,
+						0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0x73, 0x75, 0x62, 0x6a, 0x65, 0x63, 0x74, 0x2e,
+						0x43, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 };
+	uint32_t uSubjectCNLength = (uint32_t)strSubjectCN.size();
+	//string strPaddedSubjectID
+	uint8_t pack4[] = { 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0a, 0x2a, 0x86, 0x48, 0x86,
+						0xf7, 0x63, 0x64, 0x06, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
-	// -- Build the inner requirement expression blob (CSMAGIC_REQUIREMENT) --
-	// Generates the designated requirement equivalent to:
-	//   identifier "<bundleID>" and anchor apple generic
-	//     and certificate leaf[subject.CN] = "<subjectCN>"
-	//     and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
-	string strExpr;
-	auto appendExprBE32 = [&strExpr](uint32_t val) {
-		uint32_t be = BE(val);
-		strExpr.append((const char*)&be, 4);
-	};
+	uLength2 += sizeof(magic2) + sizeof(uLength2) + sizeof(pack2);
+	uLength2 += sizeof(uBundldIDLength) + (uint32_t)strPaddedBundleID.size();
+	uLength2 += sizeof(pack3);
+	uLength2 += sizeof(uSubjectCNLength) + (uint32_t)strPaddedSubjectID.size();
+	uLength2 += sizeof(pack4);
 
-	// exprForm = 1 (expression follows)
-	appendExprBE32(kReqOpTrue);
+	uLength1 += sizeof(magic1) + sizeof(uLength1) + sizeof(pack1);
+	uLength1 += uLength2;
 
-	// opAnd( opIdent(bundleID), opAnd( opAppleGenericAnchor, opAnd( opCertField(leaf, "subject.CN", matchEqual, subjectCN), opCertGeneric(1, wwdrOID, matchExists) ) ) )
+	uLength1 = BE(uLength1);
+	uLength2 = BE(uLength2);
+	uBundldIDLength = BE(uBundldIDLength);
+	uSubjectCNLength = BE(uSubjectCNLength);
 
-	// opAnd #1
-	appendExprBE32(kReqOpAnd);
-	// opIdent + bundleID
-	appendExprBE32(kReqOpIdent);
-	{ // padded bundleID
-		uint32_t len = BE((uint32_t)strBundleID.size());
-		strExpr.append((const char*)&len, 4);
-		strExpr.append(strBundleID.data(), strBundleID.size());
-		size_t pad = (4 - (strBundleID.size() % 4)) % 4;
-		if (pad > 0) strExpr.append(pad, '\0');
-	}
-
-	// opAnd #2
-	appendExprBE32(kReqOpAnd);
-	// opAppleGenericAnchor
-	appendExprBE32(kReqOpAppleGenericAnchor);
-
-	// opAnd #3
-	appendExprBE32(kReqOpAnd);
-	// opCertField: certificate leaf[subject.CN] = "<subjectCN>"
-	appendExprBE32(kReqOpCertField);
-	appendExprBE32(0); // slot 0 = leaf certificate
-	{ // "subject.CN" padded
-		const char kSubjectCN[] = "subject.CN";
-		uint32_t len = BE((uint32_t)(sizeof(kSubjectCN) - 1));
-		strExpr.append((const char*)&len, 4);
-		strExpr.append(kSubjectCN, sizeof(kSubjectCN) - 1);
-		size_t pad = (4 - ((sizeof(kSubjectCN) - 1) % 4)) % 4;
-		if (pad > 0) strExpr.append(pad, '\0');
-	}
-	appendExprBE32(kReqMatchEqual);
-	{ // padded subjectCN
-		uint32_t len = BE((uint32_t)strSubjectCN.size());
-		strExpr.append((const char*)&len, 4);
-		strExpr.append(strSubjectCN.data(), strSubjectCN.size());
-		size_t pad = (4 - (strSubjectCN.size() % 4)) % 4;
-		if (pad > 0) strExpr.append(pad, '\0');
-	}
-
-	// opCertGeneric: certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
-	appendExprBE32(kReqOpCertGeneric);
-	appendExprBE32(1); // slot 1 = intermediate certificate
-	{ // WWDR OID padded
-		uint32_t len = BE((uint32_t)sizeof(kAppleWWDROID));
-		strExpr.append((const char*)&len, 4);
-		strExpr.append((const char*)kAppleWWDROID, sizeof(kAppleWWDROID));
-		size_t pad = (4 - (sizeof(kAppleWWDROID) % 4)) % 4;
-		if (pad > 0) strExpr.append(pad, '\0');
-	}
-	appendExprBE32(kReqMatchExists);
-
-	// -- Build the outer requirements vector (CSMAGIC_REQUIREMENTS) --
-	// Outer header: magic(4) + length(4) + count(4) + BlobIndex[type(4) + offset(4)] = 20 bytes
-	uint32_t reqBlobLen = 8 + (uint32_t)strExpr.size(); // inner magic + inner length + expr
-	uint32_t outerHeaderLen = 20;
-	uint32_t totalLen = outerHeaderLen + reqBlobLen;
-
-	// Outer: CSMAGIC_REQUIREMENTS header
-	appendBE32(CSMAGIC_REQUIREMENTS);
-	appendBE32(totalLen);
-	appendBE32(1); // count = 1
-	appendBE32(3); // type = 3 (kSecDesignatedRequirementType)
-	appendBE32(outerHeaderLen); // offset to inner blob
-
-	// Inner: CSMAGIC_REQUIREMENT blob
-	appendBE32(CSMAGIC_REQUIREMENT);
-	appendBE32(reqBlobLen);
-	strOutput.append(strExpr.data(), strExpr.size());
+	strOutput.append((const char*)magic1, sizeof(magic1));
+	strOutput.append((const char*)&uLength1, sizeof(uLength1));
+	strOutput.append((const char*)pack1, sizeof(pack1));
+	strOutput.append((const char*)magic2, sizeof(magic2));
+	strOutput.append((const char*)&uLength2, sizeof(uLength2));
+	strOutput.append((const char*)pack2, sizeof(pack2));
+	strOutput.append((const char*)&uBundldIDLength, sizeof(uBundldIDLength));
+	strOutput.append(strPaddedBundleID.data(), strPaddedBundleID.size());
+	strOutput.append((const char*)pack3, sizeof(pack3));
+	strOutput.append((const char*)&uSubjectCNLength, sizeof(uSubjectCNLength));
+	strOutput.append(strPaddedSubjectID.data(), strPaddedSubjectID.size());
+	strOutput.append((const char*)pack4, sizeof(pack4));
 
 	return true;
 }
@@ -273,8 +220,8 @@ bool ZSign::SlotParseEntitlements(uint8_t* pSlotBase, CS_BlobIndex* pbi)
 	SlotParseGeneralTailer(pSlotBase, uSlotLength);
 
 	if (ZLog::IsDebug()) {
-		ZFile::WriteFile("./.zsign_debug/Entitlements.slot", (const char*)pSlotBase, uSlotLength);
-		ZFile::WriteFile("./.zsign_debug/Entitlements.plist", (const char*)pSlotBase + 8, uSlotLength - 8);
+		ZFile::WriteFile("./.msign_debug/Entitlements.slot", (const char*)pSlotBase, uSlotLength);
+		ZFile::WriteFile("./.msign_debug/Entitlements.plist", (const char*)pSlotBase + 8, uSlotLength - 8);
 	}
 	return true;
 }
@@ -289,7 +236,7 @@ bool ZSign::SlotParseDerEntitlements(uint8_t* pSlotBase, CS_BlobIndex* pbi)
 	SlotParseGeneralTailer(pSlotBase, uSlotLength);
 
 	if (ZLog::IsDebug()) {
-		ZFile::WriteFile("./.zsign_debug/Entitlements.der.slot", (const char*)pSlotBase, uSlotLength);
+		ZFile::WriteFile("./.msign_debug/Entitlements.der.slot", (const char*)pSlotBase, uSlotLength);
 	}
 	return true;
 }
@@ -321,20 +268,7 @@ bool ZSign::SlotBuildDerEntitlements(const string& strEntitlements, string& strO
 	jvalue jvInfo;
 	jvInfo.read_plist(strEntitlements);
 
-	string strInnerDict = _DER(jvInfo);
-
-	string strVersion;
-	strVersion.append(1, 0x02);
-	strVersion.append(1, 0x01);
-	strVersion.append(1, 0x01);
-
-	string strBody = strVersion + strInnerDict;
-
-	string strRawEntitlementsData;
-	strRawEntitlementsData.append(1, (char)0x70);
-	_DERLength(strRawEntitlementsData, strBody.size());
-	strRawEntitlementsData += strBody;
-
+	string strRawEntitlementsData = _DER(jvInfo);
 	uint32_t uMagic = BE((uint32_t)CSMAGIC_EMBEDDED_DER_ENTITLEMENTS);
 	uint32_t uLength = BE((uint32_t)strRawEntitlementsData.size() + 8);
 
@@ -437,9 +371,9 @@ bool ZSign::SlotParseCodeDirectory(uint8_t* pSlotBase, CS_BlobIndex* pbi)
 
 	if (ZLog::IsDebug()) {
 		if (1 == cdHeader.hashType) {
-			ZFile::WriteFile("./.zsign_debug/CodeDirectory_SHA1.slot", (const char*)pSlotBase, uSlotLength);
+			ZFile::WriteFile("./.msign_debug/CodeDirectory_SHA1.slot", (const char*)pSlotBase, uSlotLength);
 		} else if (2 == cdHeader.hashType) {
-			ZFile::WriteFile("./.zsign_debug/CodeDirectory_SHA256.slot", (const char*)pSlotBase, uSlotLength);
+			ZFile::WriteFile("./.msign_debug/CodeDirectory_SHA256.slot", (const char*)pSlotBase, uSlotLength);
 		}
 	}
 
@@ -517,7 +451,7 @@ bool ZSign::SlotBuildCodeDirectory(bool bAlternate,
 		arrSpecialSlots.erase(arrSpecialSlots.begin(), itLastUsedSpecialSlot);
 	}
 
-	uint32_t uPageSize = 1u << cdHeader.pageSize;
+	uint32_t uPageSize = (uint32_t)pow(2, cdHeader.pageSize);
 	uint32_t uPages = uCodeLength / uPageSize;
 	uint32_t uRemain = uCodeLength % uPageSize;
 	uint32_t uCodeSlots = uPages + (uRemain > 0 ? 1 : 0);
@@ -545,7 +479,6 @@ bool ZSign::SlotBuildCodeDirectory(bool bAlternate,
 	uint32_t uCodeSlotsLength = uCodeSlots * cdHeader.hashSize;
 
 	uint32_t uSlotLength = uHeaderLength + uBundleIDLength + uSpecialSlotsLength + uCodeSlotsLength;
-	strOutput.reserve(uSlotLength + uTeamIDLength); // pre-allocate to avoid reallocations
 	if (uVersion >= 0x20100) {
 		//todo
 	}
@@ -586,24 +519,23 @@ bool ZSign::SlotBuildCodeDirectory(bool bAlternate,
 	if (NULL != pCodeSlotsData && (uCodeSlotsDataLength == uCodeSlots * cdHeader.hashSize)) { //use exists
 		strOutput.append((const char*)pCodeSlotsData, uCodeSlotsDataLength);
 	} else {
-		uint8_t hash[32]; // large enough for both SHA1 (20) and SHA256 (32)
 		for (uint32_t i = 0; i < uPages; i++) {
+			string strSHASum;
 			if (1 == cdHeader.hashType) {
-				::SHA1(pCodeBase + uPageSize * i, uPageSize, hash);
-				strOutput.append((const char*)hash, 20);
-			} else {
-				::SHA256(pCodeBase + uPageSize * i, uPageSize, hash);
-				strOutput.append((const char*)hash, 32);
-			}
+				ZSHA::SHA1(pCodeBase + uPageSize * i, uPageSize, strSHASum);
+			} else  {
+				ZSHA::SHA256(pCodeBase + uPageSize * i, uPageSize, strSHASum);
+			} 
+			strOutput.append(strSHASum.data(), strSHASum.size());
 		}
 		if (uRemain > 0) {
+			string strSHASum;
 			if (1 == cdHeader.hashType) {
-				::SHA1(pCodeBase + uPageSize * uPages, uRemain, hash);
-				strOutput.append((const char*)hash, 20);
+				ZSHA::SHA1(pCodeBase + uPageSize * uPages, uRemain, strSHASum);
 			} else {
-				::SHA256(pCodeBase + uPageSize * uPages, uRemain, hash);
-				strOutput.append((const char*)hash, 32);
+				ZSHA::SHA256(pCodeBase + uPageSize * uPages, uRemain, strSHASum);
 			}
+			strOutput.append(strSHASum.data(), strSHASum.size());
 		}
 	}
 
@@ -661,8 +593,8 @@ bool ZSign::SlotParseCMSSignature(uint8_t* pSlotBase, CS_BlobIndex* pbi)
 	SlotParseGeneralTailer(pSlotBase, uSlotLength);
 
 	if (ZLog::IsDebug()) {
-		ZFile::WriteFile("./.zsign_debug/CMSSignature.slot", (const char*)pSlotBase, uSlotLength);
-		ZFile::WriteFile("./.zsign_debug/CMSSignature.der", (const char*)pSlotBase + 8, uSlotLength - 8);
+		ZFile::WriteFile("./.msign_debug/CMSSignature.slot", (const char*)pSlotBase, uSlotLength);
+		ZFile::WriteFile("./.msign_debug/CMSSignature.der", (const char*)pSlotBase + 8, uSlotLength - 8);
 	}
 	return true;
 }
@@ -679,56 +611,20 @@ bool ZSign::SlotBuildCMSSignature(ZSignAsset* pSignAsset,
 		return true;
 	}
 
-	// The CMS "cdhashes" plist (attr 1.2.840.113635.100.9.1) and the "CDHashes2"
-	// attribute (1.2.840.113635.100.9.2) must only contain hashes of CodeDirectory
-	// blobs that actually exist in the signature. When only one CodeDirectory is
-	// serialized (SHA256-only mode), emitting hashes for a non-existent alternate
-	// CD breaks Apple's code signature verification with errSecCSSignatureFailed
-	// (`codesign --verify` reports "code or signature have been modified"):
-	// verification computes hashes of the real CDs and finds the second entry
-	// doesn't match any actual CD.
-	//
-	// Format rules derived from Apple codesign output:
-	// - cdhashes plist: one entry per CD, value = first 20 bytes of the CD's
-	//   "best" hash. For dual-hash builds (SHA1+SHA256) the primary CD uses SHA1
-	//   directly (20 bytes) and the alternate uses SHA256 truncated to 20.
-	//   For SHA256-only builds the single entry uses SHA256 truncated to 20.
-	// - CDHashes2 attribute: full hash (32 bytes for SHA256) of each CD wrapped
-	//   in `SEQUENCE { OID sha256, OCTET STRING hash }`. The current
-	//   GenerateCMS() implementation consumes a single `strAltnateCodeDirectorySlot256`
-	//   string for this attribute -- when there is no alternate CD we pass the
-	//   SHA256 of the primary CD instead of SHA256(empty).
-	const bool bHasAlternate = !strAltnateCodeDirectorySlot.empty();
-
 	jvalue jvHashes;
 	string strCDHashesPlist;
-	string strCodeDirectorySlotSHA1;   // SHA1 of primary CD (used by CMS detached content & dual-hash plist[0])
-	string strPrimaryCD_SHA256;        // SHA256 of primary CD (used in SHA256-only mode)
-	string strAltnateCD_SHA256;        // SHA256 of alternate CD (dual-hash mode only)
+	string strCodeDirectorySlotSHA1;
+	string strAltnateCodeDirectorySlot256;
 	ZSHA::SHA1(strCodeDirectorySlot, strCodeDirectorySlotSHA1);
-	ZSHA::SHA256(strCodeDirectorySlot, strPrimaryCD_SHA256);
-	if (bHasAlternate) {
-		ZSHA::SHA256(strAltnateCodeDirectorySlot, strAltnateCD_SHA256);
-	}
+	ZSHA::SHA256(strAltnateCodeDirectorySlot, strAltnateCodeDirectorySlot256);
 
-	// 20-byte (truncated) hashes for the CDHashes plist.
-	const size_t kPlistHashLen = 20;
-	if (bHasAlternate) {
-		jvHashes["cdhashes"][0].assign_data(strCodeDirectorySlotSHA1.data(), kPlistHashLen);
-		jvHashes["cdhashes"][1].assign_data(strAltnateCD_SHA256.data(), kPlistHashLen);
-	} else {
-		// SHA256-only: single CD, use its SHA256 truncated to 20 bytes.
-		jvHashes["cdhashes"][0].assign_data(strPrimaryCD_SHA256.data(), kPlistHashLen);
-	}
+	size_t cdHashSize = strCodeDirectorySlotSHA1.size();
+	jvHashes["cdhashes"][0].assign_data(strCodeDirectorySlotSHA1.data(), cdHashSize);
+	jvHashes["cdhashes"][1].assign_data(strAltnateCodeDirectorySlot256.data(), cdHashSize);
 	jvHashes.style_write_plist(strCDHashesPlist);
 
-	// Full SHA256 hash to embed in the CDHashes2 signed attribute. In SHA256-only
-	// mode this must be the SHA256 of the primary CD, not SHA256 of an empty
-	// alternate -- the latter is rejected by Apple's verifier.
-	const string& strCDHashes2 = bHasAlternate ? strAltnateCD_SHA256 : strPrimaryCD_SHA256;
-
 	string strCMSData;
-	if (!pSignAsset->GenerateCMS(strCodeDirectorySlot, strCDHashesPlist, strCodeDirectorySlotSHA1, strCDHashes2, strCMSData)) {
+	if (!pSignAsset->GenerateCMS(strCodeDirectorySlot, strCDHashesPlist, strCodeDirectorySlotSHA1, strAltnateCodeDirectorySlot256, strCMSData)) {
 		return false;
 	}
 
@@ -748,6 +644,28 @@ uint32_t ZSign::GetCodeSignatureLength(uint8_t* pCSBase)
 		return LE(psb->length);
 	}
 	return 0;
+}
+
+bool ZSign::GetExistingEntitlements(uint8_t* pCSBase, string& strEntitlements)
+{
+	strEntitlements.clear();
+	CS_SuperBlob* psb = (CS_SuperBlob*)pCSBase;
+	if (NULL == psb || CSMAGIC_EMBEDDED_SIGNATURE != LE(psb->magic)) {
+		return false;
+	}
+
+	CS_BlobIndex* pbi = (CS_BlobIndex*)(pCSBase + sizeof(CS_SuperBlob));
+	for (uint32_t i = 0; i < LE(psb->count); i++, pbi++) {
+		if (LE(pbi->type) == CSSLOT_ENTITLEMENTS) {
+			uint8_t* pSlotBase = pCSBase + LE(pbi->offset);
+			uint32_t uSlotLength = LE(*(((uint32_t*)pSlotBase) + 1));
+			if (uSlotLength > 8) {
+				strEntitlements.append((const char*)pSlotBase + 8, uSlotLength - 8);
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 bool ZSign::ParseCodeSignature(uint8_t* pCSBase)
@@ -797,7 +715,7 @@ bool ZSign::ParseCodeSignature(uint8_t* pCSBase)
 	}
 
 	if (ZLog::IsDebug()) {
-		ZFile::WriteFile("./.zsign_debug/CodeSignature.blob", (const char*)pCSBase, LE(psb->length));
+		ZFile::WriteFile("./.msign_debug/CodeSignature.blob", (const char*)pCSBase, LE(psb->length));
 	}
 	return true;
 }
