@@ -1,15 +1,17 @@
 # UnL license API
 
-Maps minted install IDs (`UnL-XXXXX-XXX-XX`) to roles for the iOS app.
+Maps minted install IDs (`UnL-XXXXX-XXX-XX`) to roles for the iOS app, and publishes the app update feed Settings checks.
 
-Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/license/...`.
+Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 
 ## Endpoints
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
 | `GET` | `/health` | no | `{ ok: true }` |
-| `GET` | `/updates` | no | App update feed JSON (`version`, `ipa`, …) |
+| `GET` | `/updates` | no | App update feed JSON (version, name, bundle_id, icon, changelog, ipa, …) |
+| `GET` | `/admin/updates` | bearer | Read published update manifest |
+| `PUT` | `/admin/updates` | bearer | Publish a new update for the app |
 | `GET` | `/license/:code` | no | Role lookup (unknown → `standard`) |
 | `GET` | `/admin/licenses` | bearer | List assignments |
 | `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note" }` |
@@ -19,6 +21,31 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/license/..
 Roles: `standard` | `vip` | `operator` (aliases: `administration` / `admin`) | `licensed`
 
 In the app, `operator` displays as **Administration** in red.
+
+## Publish an app update
+
+```bash
+export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
+
+# Host the IPA somewhere HTTPS (e.g. https://unlicense.cc/releases/UNlicense-0.0.3.ipa)
+curl -sS -X PUT "https://unlicense.cc/admin/updates" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "version": "0.0.3",
+    "build": "12",
+    "name": "UNlicense",
+    "bundle_id": "cc.unlicense.app",
+    "icon": "https://unlicense.cc/icon.png",
+    "changelog": "- Floating UnL footer\n- Update & install with certificate",
+    "ipa": "https://unlicense.cc/releases/UNlicense-0.0.3.ipa",
+    "size": 48234496
+  }'
+
+curl -sS "https://unlicense.cc/updates"
+```
+
+The app shows icon, name, bundle ID, version, changelog, then **Update & Install** (download → sign with selected certificate → install).
 
 ## Deploy (VPS)
 
@@ -34,24 +61,19 @@ pm2 start start.sh --name unl-license-api
 pm2 save
 ```
 
-Apache (already configured on the VPS) proxies `/license`, `/admin`, and `/health` for `unlicense.cc` to `127.0.0.1:3010`.
+Apache proxies `/license`, `/admin`, `/updates`, and `/health` for `unlicense.cc` to `127.0.0.1:3010`.
 
-## Admin curl
+## Admin curl (roles)
 
 ```bash
 export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
 
-curl -sS "https://unlicense.cc/license/UnL-A3F21-7C1-9E"
-
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-A3F21-7C1-9E" \
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"role":"vip","note":"early access"}'
+  -d '{"role":"administration","note":"developer founder"}'
 
 curl -sS "https://unlicense.cc/admin/licenses" \
-  -H "Authorization: Bearer $UNL_ADMIN_TOKEN"
-
-curl -sS -X DELETE "https://unlicense.cc/admin/licenses/UnL-A3F21-7C1-9E" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN"
 ```
 

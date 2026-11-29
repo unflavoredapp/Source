@@ -7,7 +7,44 @@ const path = require('path');
 const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
+const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
+
+function defaultUpdates() {
+  const version = process.env.UNL_APP_VERSION || '0.0.2';
+  return {
+    version,
+    build: process.env.UNL_APP_BUILD || null,
+    name: process.env.UNL_APP_NAME || 'UNlicense',
+    bundle_id: process.env.UNL_APP_BUNDLE_ID || 'cc.unlicense.app',
+    icon: process.env.UNL_APP_ICON_URL || 'https://unlicense.cc/icon.png',
+    notes: process.env.UNL_APP_NOTES || 'Latest build from unlicense.cc.',
+    changelog: process.env.UNL_APP_CHANGELOG || process.env.UNL_APP_NOTES || 'Latest build from unlicense.cc.',
+    html_url: 'https://unlicense.cc/updates',
+    url: 'https://unlicense.cc/updates',
+    ipa: process.env.UNL_IPA_URL || null,
+    size: process.env.UNL_IPA_SIZE ? Number(process.env.UNL_IPA_SIZE) : 0,
+    updatedAt: null
+  };
+}
+
+function loadUpdates() {
+  try {
+    const raw = fs.readFileSync(UPDATES_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.version) {
+      return { ...defaultUpdates(), ...parsed };
+    }
+  } catch (_) {}
+  return defaultUpdates();
+}
+
+function saveUpdates(payload) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = UPDATES_PATH + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+  fs.renameSync(tmp, UPDATES_PATH);
+}
 
 const ALLOWED = new Set([
   'standard',
@@ -72,16 +109,7 @@ app.get('/health', (_req, res) => {
 
 // App update feed — Settings → Check for Updates hits this via https://unlicense.cc/updates
 app.get('/updates', (req, res) => {
-  const version = process.env.UNL_APP_VERSION || '0.0.2';
-  const ipa = process.env.UNL_IPA_URL || null;
-  const payload = {
-    version,
-    name: process.env.UNL_APP_NAME || `UNlicense ${version}`,
-    notes: process.env.UNL_APP_NOTES || 'Latest build from unlicense.cc.',
-    html_url: 'https://unlicense.cc/updates',
-    url: 'https://unlicense.cc/updates',
-    ipa
-  };
+  const payload = loadUpdates();
   // Soft-record sighting when the app checks with X-UnL-Code.
   const code = normalizeCode(req.get('x-unl-code') || '');
   if (isUnL(code)) {
@@ -92,11 +120,53 @@ app.get('/updates', (req, res) => {
       count: (prev.count || 0) + 1,
       lastSeenAt: new Date().toISOString(),
       userAgent: req.get('user-agent') || null,
-      version: req.get('user-agent') || null
+      version: payload.version || null
     };
     saveDb(db);
   }
   res.type('application/json').json(payload);
+});
+
+// Admin: publish / replace the update manifest the app consumes.
+// PUT https://unlicense.cc/admin/updates
+// Body: { version, build?, name?, bundle_id?, icon?, notes|changelog?, ipa?, size? }
+app.put('/admin/updates', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const version = String(body.version || '').trim().replace(/^v/i, '');
+  if (!version) {
+    return res.status(400).json({ error: 'invalid_version', message: 'version is required' });
+  }
+  const current = loadUpdates();
+  const notes = body.changelog != null ? String(body.changelog)
+    : body.notes != null ? String(body.notes)
+    : current.notes;
+  const next = {
+    ...current,
+    version,
+    build: body.build != null ? String(body.build) : current.build,
+    name: body.name != null ? String(body.name) : current.name,
+    bundle_id: body.bundle_id != null ? String(body.bundle_id)
+      : body.bundleId != null ? String(body.bundleId)
+      : current.bundle_id,
+    icon: body.icon != null ? body.icon
+      : body.icon_url != null ? body.icon_url
+      : current.icon,
+    notes,
+    changelog: notes,
+    ipa: body.ipa != null ? body.ipa : current.ipa,
+    size: body.size != null ? Number(body.size) || 0 : current.size,
+    html_url: 'https://unlicense.cc/updates',
+    url: 'https://unlicense.cc/updates',
+    updatedAt: new Date().toISOString()
+  };
+  saveUpdates(next);
+  res.json({ ok: true, updates: next });
+});
+
+app.get('/admin/updates', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  res.json(loadUpdates());
 });
 
 // App lookup: GET /license/UnL-xxxxx-xxx-xx  (also /UnL-... when mounted at /license)
