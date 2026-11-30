@@ -269,44 +269,44 @@ struct DecryptConsoleView: SwiftUI.View {
 
     private var bottomBar: some SwiftUI.View {
         VStack(spacing: 0) {
-            Divider().overlay(Color.white.opacity(0.10))
-            HStack(spacing: 0) {
+            Rectangle()
+                .fill(FlatChrome.hairline)
+                .frame(height: 1)
+            HStack(spacing: 8) {
                 Button {
                     if decryptedURL != nil { onShare() }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 26))
+                            .frame(width: 28, height: 28)
                         Text("Export")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 13, weight: .semibold))
+                            .monospacedDigit()
                     }
-                    .foregroundStyle(decryptedURL == nil ? Color.white.opacity(0.35) : .white.opacity(0.9))
-                    .frame(maxWidth: .infinity)
+                    .foregroundStyle(decryptedURL == nil ? Color.secondary : accentColor)
+                    .frame(width: 100)
                 }
                 .buttonStyle(.plain)
                 .disabled(decryptedURL == nil)
                 .accessibilityLabel("Export decrypted IPA")
 
-                UnLCreditFooter(
-                    accent: .white.opacity(0.55),
-                    titleColor: .white.opacity(0.92),
-                    monospaced: true,
-                    titleSize: 11,
-                    subtitleSize: 8,
-                    compact: true
-                )
-                .frame(maxWidth: .infinity)
+                // Match Decrypt detail footer: orange Made by · accent Powered by on black.
+                UnLCreditFooter(accent: accentColor)
+                    .frame(maxWidth: .infinity)
 
                 if outcome == .running {
                     Button(action: onCancel) {
                         VStack(spacing: 4) {
                             Image(systemName: "stop.circle")
                                 .font(.system(size: 26))
+                                .frame(width: 28, height: 28)
                             Text("Cancel")
-                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .font(.system(size: 13, weight: .semibold))
+                                .monospacedDigit()
                         }
                         .foregroundStyle(Color(red: 1, green: 0.35, blue: 0.3))
-                        .frame(maxWidth: .infinity)
+                        .frame(width: 100)
                     }
                     .buttonStyle(.plain)
                 } else {
@@ -321,20 +321,23 @@ struct DecryptConsoleView: SwiftUI.View {
                         VStack(spacing: 4) {
                             Image(systemName: "signature")
                                 .font(.system(size: 26))
+                                .frame(width: 28, height: 28)
                             Text("Sign")
-                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .font(.system(size: 13, weight: .semibold))
+                                .monospacedDigit()
                         }
-                        .foregroundStyle(decryptedURL == nil ? Color.white.opacity(0.35) : .white.opacity(0.9))
-                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(decryptedURL == nil ? Color.secondary : accentColor)
+                        .frame(width: 100)
                     }
                     .buttonStyle(.plain)
                     .disabled(decryptedURL == nil)
                     .accessibilityLabel("Sign decrypted IPA")
                 }
             }
-            .padding(.top, 12)
-            .padding(.bottom, fillsScreen ? 10 : 6)
-            .background(Color(white: 0.06))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, fillsScreen ? 12 : 8)
+            .background(Color.black)
         }
     }
 
