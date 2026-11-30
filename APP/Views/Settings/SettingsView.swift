@@ -19,6 +19,14 @@ struct SettingsView: View {
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
+    /// Scroll clearance under the custom tab dock (floating pill clips without this).
+    private var scrollBottomPadding: CGFloat {
+        guard tabBarStyleManager.currentStyle.usesFloatingTabBar else { return 28 }
+        let config = tabBarStyleManager.activeConfig
+        let tabHeight = max(config.height, 60)
+        return tabHeight + max(0, config.bottomOffset) + 28
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -114,7 +122,7 @@ struct SettingsView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
-                        .padding(.bottom, 28)
+                        .padding(.bottom, scrollBottomPadding)
                     }
                     .background(Color.clear)
                 }
