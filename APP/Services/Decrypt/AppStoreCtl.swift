@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import UIKit
 
@@ -17,7 +18,7 @@ final class AppStoreCtl: ObservableObject {
     @Published private(set) var isBusy = false
     @Published var lastError: String?
 
-    /// When true and the CLI is present, free-app decrypt prefers AppStoreCTL.
+    /// When true, free-app pull/decrypt must use AppStoreCTL — never silent FairPlay CDN fallback.
     var isPreferred: Bool {
         get { UserDefaults.standard.bool(forKey: Self.preferredKey) }
         set {
@@ -28,6 +29,10 @@ final class AppStoreCtl: ObservableObject {
 
     var isAvailable: Bool { binaryPath != nil }
 
+    /// Preference alone — callers refresh/resolve before running; do not gate UI routing on discovery.
+    var wantsPreferredPath: Bool { isPreferred }
+
+    /// Ready to run CTL for a free app (preference + binary present).
     var shouldUseForFreeApps: Bool { isAvailable && isPreferred }
 
     private init() {
@@ -40,12 +45,30 @@ final class AppStoreCtl: ObservableObject {
         lastError = nil
         guard let path = binaryPath else { return }
         Task.detached(priority: .utility) { [weak self] in
-            let ver = (try? ExternalProcess.run(executable: path, arguments: ["version"]))?.stdout
+            let ver = (try? ExternalProcess.run(
+                executable: path,
+                arguments: ["version"],
+                requireExists: false
+            ))?.stdout
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             await MainActor.run {
                 self?.versionText = (ver?.isEmpty == false) ? ver : nil
             }
         }
+    }
+
+    /// Refresh discovery; throws `notInstalled` if the CLI still cannot be found.
+    @discardableResult
+    func requireBinary() throws -> String {
+        if let existing = binaryPath ?? Self.resolveBinaryPath() {
+            binaryPath = existing
+            return existing
+        }
+        refresh()
+        guard let path = binaryPath else {
+            throw AppStoreCtlError.notInstalled
+        }
+        return path
     }
 
     // MARK: - Paths
@@ -54,31 +77,102 @@ final class AppStoreCtl: ObservableObject {
     static let candidatePaths: [String] = [
         "/var/jb/usr/bin/appstorectl",
         "/var/jb/bin/appstorectl",
+        "/var/jb/usr/local/bin/appstorectl",
         "/usr/bin/appstorectl",
         "/usr/local/bin/appstorectl",
         "/var/bin/appstorectl",
-        "/opt/bin/appstorectl"
+        "/opt/bin/appstorectl",
+        "/jb/usr/bin/appstorectl",
+        "/var/LIY/usr/bin/appstorectl"
+    ]
+
+    private static let shellCandidates: [String] = [
+        "/var/jb/bin/sh",
+        "/var/jb/usr/bin/sh",
+        "/var/jb/bin/bash",
+        "/var/jb/usr/bin/bash",
+        "/bin/sh",
+        "/bin/bash"
     ]
 
     static func resolveBinaryPath() -> String? {
         let fm = FileManager.default
+
         for path in candidatePaths {
-            if fm.isExecutableFile(atPath: path) || fm.fileExists(atPath: path) {
-                return path
+            if isUsableBinary(at: path) { return path }
+        }
+
+        // Dopamine / rootless: scan .jbroot-* containers the sandbox can list.
+        if let names = try? fm.contentsOfDirectory(atPath: "/var/containers/Bundle/Application") {
+            for name in names where name.contains("jbroot") {
+                let base = "/var/containers/Bundle/Application/\(name)"
+                for suffix in ["/usr/bin/appstorectl", "/bin/appstorectl", "/usr/local/bin/appstorectl"] {
+                    let path = base + suffix
+                    if isUsableBinary(at: path) { return path }
+                }
             }
         }
-        // Last resort on jailbreaks with a custom PATH (avoid spawning sh in sandbox otherwise).
-        guard EnvironmentDetector.shared.isJailbroken,
-              FileManager.default.fileExists(atPath: "/bin/sh") || FileManager.default.fileExists(atPath: "/var/jb/bin/sh") else {
-            return nil
+
+        // Probe candidates via posix_spawn even when FileManager hides them.
+        for path in candidatePaths {
+            if probeBinary(at: path) { return path }
         }
-        let shell = FileManager.default.fileExists(atPath: "/var/jb/bin/sh") ? "/var/jb/bin/sh" : "/bin/sh"
-        if let pathResult = try? ExternalProcess.run(
-            executable: shell,
-            arguments: ["-lc", "command -v appstorectl"]
-        ), pathResult.status == 0 {
-            let trimmed = pathResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, fm.fileExists(atPath: trimmed) { return trimmed }
+
+        // Shell `command -v` / locate without requiring FileManager to see /bin/sh.
+        for shell in shellCandidates {
+            if let found = lookupViaShell(shell) { return found }
+        }
+
+        return nil
+    }
+
+    private static func isUsableBinary(at path: String) -> Bool {
+        let fm = FileManager.default
+        if fm.isExecutableFile(atPath: path) || fm.fileExists(atPath: path) {
+            return true
+        }
+        // access(2) sometimes sees jailbreak paths FileManager denies.
+        if access(path, X_OK) == 0 || access(path, F_OK) == 0 {
+            return true
+        }
+        return false
+    }
+
+    private static func probeBinary(at path: String) -> Bool {
+        guard let result = try? ExternalProcess.run(
+            executable: path,
+            arguments: ["version"],
+            requireExists: false
+        ) else { return false }
+        // Any spawn that produced output or exit 0 means the binary is reachable.
+        if result.status == 0 { return true }
+        let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !out.isEmpty
+    }
+
+    private static func lookupViaShell(_ shell: String) -> String? {
+        let scripts = [
+            "command -v appstorectl",
+            "type -P appstorectl 2>/dev/null",
+            "ls /var/jb/usr/bin/appstorectl /var/jb/bin/appstorectl /usr/bin/appstorectl 2>/dev/null | head -1"
+        ]
+        for script in scripts {
+            guard let result = try? ExternalProcess.run(
+                executable: shell,
+                arguments: ["-lc", script],
+                requireExists: false
+            ), result.status == 0 else { continue }
+            let trimmed = result.stdout
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .split(whereSeparator: \.isNewline)
+                .map(String.init)
+                .first { !$0.isEmpty }
+            guard let trimmed, !trimmed.isEmpty else { continue }
+            if isUsableBinary(at: trimmed) || probeBinary(at: trimmed) {
+                return trimmed
+            }
+            // Shell found it; trust the path even if FileManager cannot see it.
+            return trimmed
         }
         return nil
     }
@@ -98,10 +192,7 @@ final class AppStoreCtl: ObservableObject {
         _ request: InstallRequest,
         onLine: @escaping @Sendable (String) -> Void
     ) async throws -> URL {
-        guard let binary = binaryPath ?? Self.resolveBinaryPath() else {
-            throw AppStoreCtlError.notInstalled
-        }
-        binaryPath = binary
+        let binary = try requireBinary()
 
         try FileManager.default.createDirectory(
             at: request.outputDirectory,
@@ -128,10 +219,13 @@ final class AppStoreCtl: ObservableObject {
         onLine("appstorectl \(args.joined(separator: " "))")
         onLine("binary  \(binary)")
 
+        let env = Self.jailbreakProcessEnvironment()
         let result = try await Task.detached(priority: .userInitiated) {
             try ExternalProcess.run(
                 executable: binary,
                 arguments: args,
+                environment: env,
+                requireExists: false,
                 onLine: { line in
                     onLine(line)
                 }
@@ -166,9 +260,7 @@ final class AppStoreCtl: ObservableObject {
         outputDirectory: URL,
         onLine: @escaping @Sendable (String) -> Void
     ) async throws -> URL {
-        guard let binary = binaryPath ?? Self.resolveBinaryPath() else {
-            throw AppStoreCtlError.notInstalled
-        }
+        let binary = try requireBinary()
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let outputURL = outputDirectory.appendingPathComponent("\(bundleID)_appstorectl-decrypted.ipa")
         if FileManager.default.fileExists(atPath: outputURL.path) {
@@ -177,13 +269,37 @@ final class AppStoreCtl: ObservableObject {
         let args = ["export", bundleID, "-o", outputURL.path]
         isBusy = true
         defer { isBusy = false }
+        let env = Self.jailbreakProcessEnvironment()
         let result = try await Task.detached(priority: .userInitiated) {
-            try ExternalProcess.run(executable: binary, arguments: args, onLine: onLine)
+            try ExternalProcess.run(
+                executable: binary,
+                arguments: args,
+                environment: env,
+                requireExists: false,
+                onLine: onLine
+            )
         }.value
         guard result.status == 0, FileManager.default.fileExists(atPath: outputURL.path) else {
             throw AppStoreCtlError.commandFailed(result.stderr.isEmpty ? result.stdout : result.stderr)
         }
         return outputURL
+    }
+
+    /// Ensure PATH includes rootless bin dirs so appstorectl helpers resolve.
+    private static func jailbreakProcessEnvironment() -> [String: String] {
+        var pathParts = [
+            "/var/jb/usr/bin",
+            "/var/jb/bin",
+            "/var/jb/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+        if let existing = ProcessInfo.processInfo.environment["PATH"], !existing.isEmpty {
+            pathParts.append(existing)
+        }
+        return ["PATH": pathParts.joined(separator: ":")]
     }
 
     private static func parseWrotePath(from text: String) -> String? {

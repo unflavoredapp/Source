@@ -90,6 +90,8 @@ enum FairPlayDecryptor {
     static func decrypt(
         ipaURL: URL,
         cancelToken: DecryptCancelToken? = nil,
+        /// TestFlight / explicit FairPlay callers may bypass the Prefer-AppStoreCTL jailbreak gate.
+        bypassCtlPreferGate: Bool = false,
         onEvent: (@Sendable (DecryptEvent) -> Void)? = nil
     ) throws -> Outcome {
         guard let groupRoot = containerURL() else { throw DecryptError.noAppGroup }
@@ -123,15 +125,31 @@ enum FairPlayDecryptor {
             }
         }
 
+        // CDN IPA + FairPlay mremap often returns ENOMEM on jailbreaks (esp. iOS 16.x) and can
+        // jetsam the process. When Prefer AppStoreCTL is on, refuse FairPlay for App Store pulls —
+        // callers should have routed to CTL already; this is the safety net if they did not.
+        let ctlPreferred = UserDefaults.standard.bool(forKey: AppStoreCtl.preferredKey)
+        if ctlPreferred {
+            emit(.line("note: AppStoreCTL preferred — FairPlay mremap is a last resort on jailbreak", .warning))
+        }
+
         let canExec = fp_exec_memory_available() == 1
         emit(.line("exec-memory (dynamic-codesigning): \(canExec ? "yes" : "NO")", canExec ? .info : .warning))
         guard canExec else {
             emit(.line("abort: current signature lacks dynamic-codesigning; kernel will not decrypt any pages", .failure))
+            if EnvironmentDetector.shared.isJailbroken || ctlPreferred {
+                emit(.line("hint: use Prefer AppStoreCTL in Install settings for free App Store apps", .warning))
+                if ctlPreferred {
+                    throw DecryptError.notDecryptable("dc_reason_ctl_preferred".localized)
+                }
+            }
             throw DecryptError.noEntitlement
         }
-        guard canExec else {
-            emit(.line("abort: current signature lacks dynamic-codesigning; kernel will not decrypt any pages", .failure))
-            throw DecryptError.noEntitlement
+        // Prefer CTL + jailbreak: do not attempt mremap on encrypted store IPAs (ENOMEM / jetsam).
+        if ctlPreferred, EnvironmentDetector.shared.isJailbroken, !bypassCtlPreferGate {
+            emit(.line("abort: AppStoreCTL preferred on jailbreak — skipping FairPlay mremap", .failure))
+            emit(.line("use Search › AppStoreCTL to pull + decrypt", .warning))
+            throw DecryptError.notDecryptable("dc_reason_ctl_preferred".localized)
         }
 
         emit(.phase("EXTRACT"))
@@ -252,6 +270,12 @@ enum FairPlayDecryptor {
             emit(.line("main binary rejected by FairPlay", .failure))
             if !raw.isEmpty { emit(.line("  \(raw)", .failure)) }
             if !detail.isEmpty { emit(.line("  → \(detail)", .warning)) }
+            let lower = raw.lowercased()
+            if EnvironmentDetector.shared.isJailbroken,
+               lower.contains("errno 12") || lower.contains("cannot allocate memory") || detail.contains("ENOMEM") {
+                emit(.line("hint: FairPlay ENOMEM on jailbreak — use AppStoreCTL Prefer for free apps", .warning))
+            }
+            // Throw a clean LocalizedError — do not re-enter C decrypt / large remaps.
             throw DecryptError.notDecryptable(detail)
         }
         Self.firstFailure = nil

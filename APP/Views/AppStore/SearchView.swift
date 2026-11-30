@@ -2033,13 +2033,25 @@ struct SearchView: SwiftUI.View {
                     request: request,
                     accent: accent,
                     canStartDownload: selectedStoreVersion != nil,
+                    preferCTL: prefersAppStoreCtlPath,
                     onDownload: {
+                        // Prefer CTL: never CDN-download an encrypted IPA just to FairPlay it.
+                        if prefersAppStoreCtlPath, let app = selectedApp {
+                            startAppStoreCtl(app: app)
+                            return
+                        }
                         Task {
                             guard let app = selectedApp, let version = selectedStoreVersion else { return }
                             await downloadVersion(app: app, version: version)
                         }
                     },
-                    onDecrypt: { openDecryptForDetailDownload(request) }
+                    onDecrypt: {
+                        if prefersAppStoreCtlPath, let app = selectedApp {
+                            startAppStoreCtl(app: app)
+                        } else {
+                            openDecryptForDetailDownload(request)
+                        }
+                    }
                 )
             } else {
                 decryptDetailBottomBar(accent: accent)
@@ -2210,10 +2222,11 @@ struct SearchView: SwiftUI.View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    /// Prefer AppStoreCTL when toggled on + available; otherwise CDN download. Never a choice menu.
+    /// Prefer AppStoreCTL when toggled on for free apps — never silent FairPlay/CDN fallback.
+    /// Availability is checked when starting CTL (refresh + error), not used to gate routing.
     private var prefersAppStoreCtlPath: Bool {
         let freeApp = (selectedApp?.price ?? 0) == 0
-        return appStoreCtl.isAvailable && freeApp && preferAppStoreCtl
+        return freeApp && preferAppStoreCtl
     }
 
     private func decryptDetailBottomBar(accent: Color) -> some View {
@@ -2284,6 +2297,7 @@ struct SearchView: SwiftUI.View {
             return
         }
         appStoreCtl.refresh()
+        // Prefer path never falls back to CDN/FairPlay — surface a clear missing-CLI error.
         guard appStoreCtl.isAvailable else {
             purchaseAlertText = "appstorectl_err_missing".localized
             showPurchaseAlert = true
@@ -2806,10 +2820,12 @@ private struct SearchDecryptConsoleCover: View {
 }
 
 /// Footer: Download · UnL credit · Decrypt (Decrypt only active after download finishes).
+/// When `preferCTL` is on, both actions route to AppStoreCTL instead of CDN/FairPlay.
 private struct DecryptDetailFooterBar: View {
     @ObservedObject var request: DownloadRequest
     let accent: Color
     let canStartDownload: Bool
+    var preferCTL: Bool = false
     let onDownload: () -> Void
     let onDecrypt: () -> Void
 
@@ -2828,17 +2844,23 @@ private struct DecryptDetailFooterBar: View {
         HStack(spacing: 8) {
             Button(action: onDownload) {
                 VStack(spacing: 4) {
-                    Image(systemName: busy ? "arrow.down.circle.fill" : "arrow.down.circle")
+                    Image(systemName: preferCTL
+                          ? "lock.open.fill"
+                          : (busy ? "arrow.down.circle.fill" : "arrow.down.circle"))
                         .font(.system(size: 26))
                         .frame(width: 28, height: 28)
-                    Text(busy ? "Downloading" : "Download")
+                    Text(preferCTL
+                         ? "appstorectl_action".localized
+                         : (busy ? "Downloading" : "Download"))
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
-                .foregroundStyle(accent.opacity(busy ? 0.45 : 1))
+                .foregroundStyle(accent.opacity((!preferCTL && busy) ? 0.45 : 1))
                 .frame(width: 100)
             }
-            .disabled(!canStartDownload || busy || completed)
+            .disabled(preferCTL ? busy : (!canStartDownload || busy || completed))
             .buttonStyle(.plain)
 
             UnLCreditFooter(accent: accent)
@@ -2849,16 +2871,18 @@ private struct DecryptDetailFooterBar: View {
                     Image(systemName: "lock.open.fill")
                         .font(.system(size: 26))
                         .frame(width: 28, height: 28)
-                    Text("Decrypt")
+                    Text(preferCTL ? "appstorectl_action".localized : "Decrypt")
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
-                .foregroundStyle(completed ? accent : .secondary)
+                .foregroundStyle((preferCTL || completed) ? accent : .secondary)
                 .frame(width: 100)
             }
-            .disabled(!completed)
+            .disabled(preferCTL ? busy : !completed)
             .buttonStyle(.plain)
-            .accessibilityLabel("Decrypt")
+            .accessibilityLabel(preferCTL ? "appstorectl_action".localized : "Decrypt")
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
