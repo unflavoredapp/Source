@@ -64,41 +64,45 @@ struct DecryptView: SwiftUI.View {
     }
 
     var body: some SwiftUI.View {
-        ZStack {
+        ZStack(alignment: .top) {
             LiquidGlassBackdrop()
                 .environmentObject(themeManager)
                 .ignoresSafeArea()
 
-            VStack(spacing: 0) {
+            List {
+                importSection
+
+                if store.jobs.isEmpty {
+                    emptySection
+                } else {
+                    jobsSection
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color.clear)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if floatingTop {
-                    ChromeTopBar(
-                        title: "tab_decrypt".localized,
-                        leadingSystemImage: "lock.fill",
-                        showsAccountRow: true,
-                        centersTitleInZStack: true,
-                        trailing: { decryptTrailingActions },
-                        accountAccessory: {
-                            SettingsAccountChip()
-                                .environmentObject(themeManager)
-                        }
-                    )
-                    .environmentObject(themeManager)
-                    .padding(.top, 6)
+                    Color.clear.frame(height: 108)
                 }
+            }
 
-                List {
-                    importSection
-
-                    if store.jobs.isEmpty {
-                        emptySection
-                    } else {
-                        jobsSection
+            if floatingTop {
+                ChromeTopBar(
+                    title: "tab_decrypt".localized,
+                    leadingSystemImage: "lock.fill",
+                    showsAccountRow: true,
+                    centersTitleInZStack: true,
+                    trailing: { decryptTrailingActions },
+                    accountAccessory: {
+                        SettingsAccountChip()
+                            .environmentObject(themeManager)
                     }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(Color.clear)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                )
+                .environmentObject(themeManager)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

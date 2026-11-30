@@ -7,7 +7,6 @@ struct SourceDetailView: View {
 
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = SourceStore.shared
     @ObservedObject private var storeOutdated = StoreOutdatedCache.shared
 
@@ -83,83 +82,95 @@ struct SourceDetailView: View {
         }
     }
 
+    /// Reserved height so list content can peek beside/under the floating glass pill.
+    private var topChromeReserve: CGFloat {
+        var h: CGFloat = 108
+        if showSearch { h += 52 }
+        return h
+    }
+
     var body: some View {
-        ZStack {
+        ZStack(alignment: .top) {
             FlatChrome.canvas.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                if floatingTop {
-                    sourceChrome
-                        .padding(.top, 6)
-                        .padding(.bottom, 8)
-
-                    if showSearch {
-                        sourceSearchField
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
+            List {
+                if let error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .listRowBackground(FlatChrome.canvas)
+                        .listRowSeparator(.hidden)
                 }
-
-                List {
-                    if let error {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .listRowBackground(FlatChrome.canvas)
-                            .listRowSeparator(.hidden)
+                if loading {
+                    HStack {
+                        Spacer()
+                        ProgressView().tint(accent)
+                        Spacer()
                     }
-                    if loading {
-                        HStack {
-                            Spacer()
-                            ProgressView().tint(accent)
-                            Spacer()
+                    .listRowBackground(FlatChrome.canvas)
+                    .listRowSeparator(.hidden)
+                }
+                if !news.isEmpty {
+                    newsSection
+                        .listRowBackground(FlatChrome.canvas)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 0))
+                }
+                if parsed != nil {
+                    categoryRow
+                        .listRowBackground(FlatChrome.canvas)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 14, trailing: 0))
+                }
+                if !staffShown.isEmpty {
+                    staffSection
+                        .listRowBackground(FlatChrome.canvas)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
+                }
+                if twoColumns {
+                    ForEach(pairs, id: \.0.id) { l, r in
+                        HStack(alignment: .top, spacing: 12) {
+                            gridCard(l)
+                            if let r { gridCard(r) } else { Color.clear.frame(maxWidth: .infinity) }
                         }
                         .listRowBackground(FlatChrome.canvas)
                         .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                        .onAppear { loadMoreIfNeeded(current: r ?? l) }
                     }
-                    if !news.isEmpty {
-                        newsSection
+                } else {
+                    ForEach(visibleGroups) { g in
+                        appRow(g)
                             .listRowBackground(FlatChrome.canvas)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 0))
-                    }
-                    if parsed != nil {
-                        categoryRow
-                            .listRowBackground(FlatChrome.canvas)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 14, trailing: 0))
-                    }
-                    if !staffShown.isEmpty {
-                        staffSection
-                            .listRowBackground(FlatChrome.canvas)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
-                    }
-                    if twoColumns {
-                        ForEach(pairs, id: \.0.id) { l, r in
-                            HStack(alignment: .top, spacing: 12) {
-                                gridCard(l)
-                                if let r { gridCard(r) } else { Color.clear.frame(maxWidth: .infinity) }
-                            }
-                            .listRowBackground(FlatChrome.canvas)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                            .onAppear { loadMoreIfNeeded(current: r ?? l) }
-                        }
-                    } else {
-                        ForEach(visibleGroups) { g in
-                            appRow(g)
-                                .listRowBackground(FlatChrome.canvas)
-                                .listRowSeparatorTint(FlatChrome.hairline)
-                                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-                                .onAppear { loadMoreIfNeeded(current: g) }
-                        }
+                            .listRowSeparatorTint(FlatChrome.hairline)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                            .onAppear { loadMoreIfNeeded(current: g) }
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .refreshable { await load() }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { await load() }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if floatingTop {
+                    Color.clear.frame(height: topChromeReserve)
+                }
+            }
+
+            // Float over content like the bottom tab pill (glass reads over list, not solid black).
+            if floatingTop {
+                VStack(spacing: 0) {
+                    sourceChrome
+                    if showSearch {
+                        sourceSearchField
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .padding(.top, 6)
+                .padding(.bottom, 8)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -227,15 +238,10 @@ struct SourceDetailView: View {
         }
     }
 
-    /// AirShare source chrome: ← Browse · icon+name · search/filter · Apps + SIGN IN.
+    /// Source chrome: icon+name · search/filter · Apps + SIGN IN (swipe back to Browse).
     private var sourceChrome: some View {
         ChromeTopBar(
             title: current.name.uppercased(),
-            leadingSystemImage: "chevron.left",
-            leadingAction: {
-                UISelectionFeedbackGenerator().selectionChanged()
-                dismiss()
-            },
             accountRowCaption: appsCaption,
             showsAccountRow: true,
             centersTitleInZStack: true,
@@ -256,19 +262,6 @@ struct SourceDetailView: View {
             },
             underTitle: {
                 EmptyView()
-            },
-            leadingAccessory: {
-                Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    dismiss()
-                } label: {
-                    Text("tab_browse".localized)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("tab_browse".localized)
             }
         )
         .environmentObject(themeManager)
