@@ -115,10 +115,16 @@ final class ResourceStore {
     }
 
     private func loadData(for id: ResourceID) async -> Data? {
-        let fileURL = diskURL(for: id)
+        let cacheURL = diskURL(for: id)
 
-        if let data = await readDisk(fileURL) {
+        if let data = await readDisk(cacheURL) {
             return data
+        }
+
+        // Local icon files (e.g. TestFlight Documents/icons/*.png) are not HTTP —
+        // URLSession returns a plain URLResponse, so the old HTTP-only guard dropped them.
+        if id.url.isFileURL {
+            return await readDisk(id.url)
         }
 
         do {
@@ -126,7 +132,7 @@ final class ResourceStore {
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 return nil
             }
-            await writeDisk(data, to: fileURL)
+            await writeDisk(data, to: cacheURL)
             return data
         } catch {
             return nil

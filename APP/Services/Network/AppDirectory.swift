@@ -39,6 +39,12 @@ final class AppDirectory: @unchecked Sendable {
         return entries[bundleId]
     }
 
+    func entry(forTrackId trackId: Int) -> DirectoryEntry? {
+        guard trackId > 0 else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return entries.values.first { $0.trackId == trackId }
+    }
+
     func allEntries() -> [DirectoryEntry] {
         lock.lock(); defer { lock.unlock() }
         return entries.values.sorted { $0.updatedAt > $1.updatedAt }
