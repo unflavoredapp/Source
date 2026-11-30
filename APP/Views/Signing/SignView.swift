@@ -73,6 +73,7 @@ struct SignView: SwiftUI.View {
 
     @State private var shareFile: ShareFile?
     @State private var isInstalling = false
+    @State private var isRepackaging = false
     @State private var installPhase: SigningInstallPhase = .idle
     @State private var tasks = TaskBag()
     @State private var ipaIconPNG: Data?
@@ -354,7 +355,7 @@ struct SignView: SwiftUI.View {
     }
 
     private var canSign: Bool {
-        certificate != nil && profile != nil && selectedIPA != nil && certificatePassword != nil && !hasBlockingIssues && !session.isRunning
+        certificate != nil && profile != nil && selectedIPA != nil && certificatePassword != nil && !hasBlockingIssues && !session.isRunning && !isRepackaging
     }
 
     private var effectiveIconPNG: Data? { customIconPNG ?? ipaIconPNG }
@@ -1533,6 +1534,11 @@ struct SignView: SwiftUI.View {
         return "sign_hint_ready".localized
     }
 
+    private var canRepackage: Bool {
+        guard let ipa = selectedIPA else { return false }
+        return !ipa.isEncrypted && !session.isRunning && !isRepackaging && !hasBlockingIssues
+    }
+
     private var signActionView: some SwiftUI.View {
         SigningActionCard(
             canSign: canSign,
@@ -1545,7 +1551,9 @@ struct SignView: SwiftUI.View {
                 } else {
                     presentError(message: hintText)
                 }
-            }
+            },
+            onRepackage: { startRepackage() },
+            isRepackaging: isRepackaging
         )
     }
 
@@ -1887,6 +1895,67 @@ struct SignView: SwiftUI.View {
                 } label: {
                     Label(item.displayName, systemImage: item.id == selectedID ? "checkmark" : "doc")
                 }
+            }
+        }
+    }
+
+    private func startRepackage() {
+        guard let ipa = selectedIPA else {
+            presentError(message: "sign_hint_select_all".localized)
+            return
+        }
+        guard canRepackage else {
+            if ipa.isEncrypted {
+                presentError(message: "sign_ipa_encrypted".localized)
+            } else {
+                presentError(message: hintText)
+            }
+            return
+        }
+        var finalBundleID = trimmedBundleID.isEmpty ? ipa.bundleIdentifier : trimmedBundleID
+        if airShare.randomizeBundleID {
+            let suffix = String(UUID().uuidString.prefix(8)).lowercased()
+            finalBundleID = "\(finalBundleID).\(suffix)"
+        }
+        let finalName = trimmedDisplayName.isEmpty ? ipa.displayName : trimmedDisplayName
+        let finalVersion = trimmedVersion.isEmpty ? ipa.version : trimmedVersion
+        let isSigningSelf = finalBundleID == Bundle.main.bundleIdentifier
+        let effectiveInjections = injections.map { item in
+            var copy = item
+            if removeWatchApp {
+                copy.targets = copy.targets.filter { !$0.hasPrefix("Watch/") }
+                if copy.targets.isEmpty {
+                    copy.targets = ["."]
+                }
+            }
+            return copy
+        }.filter { item in
+            !(isSigningSelf && item.name == "InAppPurchase.dylib")
+        }
+        let task = SigningRepackageTask(
+            ipa: ipa,
+            bundleIdentifier: finalBundleID,
+            displayName: finalName,
+            version: finalVersion,
+            iconPNG: customIconPNG,
+            injections: effectiveInjections,
+            removeWatchApp: removeWatchApp,
+            removeTargetPaths: targetsToRemove.map(\.bundlePath),
+            outputDirectory: store.signedOutputDirectory,
+            airShare: airShare,
+            binaryPatches: binaryPatches,
+            injectDataBlob: injectDataBlob
+        )
+        let impact = UIImpactFeedbackGenerator(style: .medium)
+        impact.impactOccurred()
+        isRepackaging = true
+        Task {
+            defer { isRepackaging = false }
+            do {
+                let output = try await SigningEngine.repackUnsigned(task)
+                shareFile = ShareFile(url: output)
+            } catch {
+                presentError(error)
             }
         }
     }

@@ -58,7 +58,7 @@ struct SigningActionCard: SwiftUI.View {
                     .frame(width: 100)
                 }
                 .buttonStyle(.plain)
-                .disabled(isRunning)
+                .disabled(isRunning || isRepackaging)
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
