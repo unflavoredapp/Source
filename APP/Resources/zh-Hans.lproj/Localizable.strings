@@ -1100,3 +1100,16 @@
 "settings_sound" = "Sound Effects";
 "settings_island" = "Dynamic Island";
 "settings_app_icon" = "App Icon";
+"appstorectl_title" = "AppStoreCTL";
+"appstorectl_action" = "AppStoreCTL";
+"appstorectl_found" = "已在本机检测到 CLI";
+"appstorectl_missing" = "未安装 — 需要 rootless 越狱";
+"appstorectl_missing_jb" = "已检测到越狱，但未安装 appstorectl";
+"appstorectl_prefer" = "免费 App Store 应用优先使用";
+"appstorectl_prefer_hint" = "解密页用 AppStoreCTL 安装并导出，而不是下载加密 IPA";
+"appstorectl_hint" = "通过已登录的 App Store 账号经 appstored 安装免费应用，再导出解密 IPA。请从 github.com/appknox/appstorectl 安装软件包（需要 zip）。不支持付费应用。";
+"appstorectl_learn" = "在 GitHub 打开 appstorectl";
+"appstorectl_err_missing" = "未安装 appstorectl。越狱设备请用 apt 安装 github.com/appknox/appstorectl 的 release .deb";
+"appstorectl_err_paid" = "AppStoreCTL 仅支持免费 App Store 应用";
+"appstorectl_err_failed" = "AppStoreCTL 失败";
+"appstorectl_err_no_output" = "AppStoreCTL 已结束但未写出 IPA";
