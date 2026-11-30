@@ -2194,7 +2194,11 @@ struct SearchView: SwiftUI.View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { selectedVersionId = version.versionId }
+            .onTapGesture {
+                selectedVersionId = version.versionId
+                // No menu popup — tap a version to run the active path immediately.
+                performPrimaryFetchAction(version: version)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2206,31 +2210,17 @@ struct SearchView: SwiftUI.View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    private func decryptDetailBottomBar(accent: Color) -> some View {
-        let ctlReady = appStoreCtl.isAvailable
+    /// Prefer AppStoreCTL when toggled on + available; otherwise CDN download. Never a choice menu.
+    private var prefersAppStoreCtlPath: Bool {
         let freeApp = (selectedApp?.price ?? 0) == 0
-        let preferCTL = ctlReady && freeApp && preferAppStoreCtl
-        return HStack(spacing: 8) {
-            Menu {
-                if ctlReady {
-                    Button {
-                        guard let app = selectedApp else { return }
-                        startAppStoreCtl(app: app)
-                    } label: {
-                        Label("appstorectl_action".localized, systemImage: "lock.open.fill")
-                    }
-                    .disabled(!freeApp)
-                }
+        return appStoreCtl.isAvailable && freeApp && preferAppStoreCtl
+    }
 
-                Button {
-                    Task {
-                        guard let app = selectedApp, let version = selectedStoreVersion else { return }
-                        await downloadVersion(app: app, version: version)
-                    }
-                } label: {
-                    Label("Download", systemImage: "arrow.down.circle")
-                }
-                .disabled(selectedStoreVersion == nil)
+    private func decryptDetailBottomBar(accent: Color) -> some View {
+        let preferCTL = prefersAppStoreCtlPath
+        return HStack(spacing: 8) {
+            Button {
+                performPrimaryFetchAction(version: selectedStoreVersion)
             } label: {
                 VStack(spacing: 4) {
                     Image(systemName: preferCTL ? "lock.open.fill" : "arrow.down.circle")
@@ -2245,7 +2235,8 @@ struct SearchView: SwiftUI.View {
                 .foregroundStyle(accent)
                 .frame(width: 100)
             }
-            .disabled(selectedStoreVersion == nil && !(ctlReady && freeApp && selectedApp != nil))
+            .buttonStyle(.plain)
+            .disabled(preferCTL ? selectedApp == nil : selectedStoreVersion == nil)
 
             UnLCreditFooter(accent: accent)
                 .frame(maxWidth: .infinity)
@@ -2267,6 +2258,17 @@ struct SearchView: SwiftUI.View {
         .padding(.bottom, 12)
         .background(Color.black)
         .overlay(Rectangle().fill(FlatChrome.hairline).frame(height: 1), alignment: .top)
+    }
+
+    @MainActor
+    private func performPrimaryFetchAction(version: StoreAppVersion?) {
+        guard let app = selectedApp else { return }
+        if prefersAppStoreCtlPath {
+            startAppStoreCtl(app: app)
+            return
+        }
+        guard let version else { return }
+        Task { await downloadVersion(app: app, version: version) }
     }
 
     @MainActor
