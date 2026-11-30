@@ -43,9 +43,14 @@ struct RepoAppDetailSheet: View {
         return VersionCompare.isNewer(remote: probe.storeVersion, than: app.version)
     }
 
-    /// Versions not already on device — downloaded builds drop out of the list.
+    /// Offer Store fetch + inject whenever we have a listing (or a probe error to surface).
+    private var showStoreInject: Bool {
+        storeOutdated || storeProbe != nil || storeProbeError != nil
+    }
+
+    /// All repo versions — on-device builds stay listed with a checkmark.
     private var listedVersions: [SourceApp] {
-        group.versions.filter { !IPAInbox.has($0) }
+        group.versions
     }
 
     private var hasDownloadGraph: Bool {
@@ -64,13 +69,17 @@ struct RepoAppDetailSheet: View {
         }
     }
 
-    /// Graph occupies the versions slot until the user scrolls, then versions return.
+    /// Live download graph; completed graph only until versions are preferred again.
     private var showDownloadGraph: Bool {
-        hasDownloadGraph && !preferVersionsOverGraph && !storePipelineHidesRepoGraph
+        guard !storePipelineHidesRepoGraph else { return false }
+        if downloading { return true }
+        return hasDownloadGraph && !preferVersionsOverGraph
     }
 
+    /// Other versions stay reachable — never trap behind a Completed graph.
     private var showVersionsList: Bool {
-        !showDownloadGraph && !storePipelineHidesRepoGraph
+        guard !storePipelineHidesRepoGraph else { return false }
+        return !downloading || preferVersionsOverGraph
     }
 
     var body: some View {
@@ -119,9 +128,8 @@ struct RepoAppDetailSheet: View {
                         serverDownloadCard
                     }
 
-                    // Only when the Store build is newer than the selected repo version.
-                    // Same-version / missing listing: hide Decrypt latest entirely.
-                    if storeOutdated {
+                    // Store fetch + inject — keep available after a repo download.
+                    if showStoreInject {
                         updateInjectCard
                     }
 
@@ -164,6 +172,8 @@ struct RepoAppDetailSheet: View {
         .onAppear {
             selectedID = group.latest.id
             refreshDevice()
+            // Already-on-device: show versions / Store inject, not a stuck Completed graph.
+            if onDevice { preferVersionsOverGraph = true }
         }
         .task {
             await IPADownloader.prefetch(group.latest)
@@ -473,11 +483,15 @@ struct RepoAppDetailSheet: View {
                 Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                     .foregroundStyle(accent)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Store update available")
+                    Text(storeOutdated ? "Store update available" : "Decrypt latest & inject")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                     if let probe = storeProbe {
-                        Text("Repo v\(app.version) → Store v\(probe.storeVersion)")
+                        Text(
+                            storeOutdated
+                                ? "Repo v\(app.version) → Store v\(probe.storeVersion)"
+                                : "Store v\(probe.storeVersion) · inject repo dylibs"
+                        )
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                     } else if let storeProbeError {
@@ -790,6 +804,8 @@ struct RepoAppDetailSheet: View {
             }
             speedText = ""
             remainingTime = 0
+            // Return versions / Store inject — don't leave the sheet stuck on Completed.
+            preferVersionsOverGraph = true
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             handoffToSign(dest)
         } catch {
