@@ -27,6 +27,7 @@ struct TestFlightDownloadView: View {
     @State private var showTFAppsWeb = false
     @State private var catalogSearch = ""
     @FocusState private var catalogSearchFocused: Bool
+    @State private var metadataInFlight: Set<String> = []
 
     private var activeSearch: String {
         externalSearch?.wrappedValue ?? catalogSearch
@@ -337,7 +338,7 @@ struct TestFlightDownloadView: View {
                                     TabRouter.shared.select(.downloads)
                                 },
                                 isDownloading: manager.downloadingBundle == app.bundle,
-                                iconURLOverride: TFIcon.resolvedURL(storedURL: app.iconURL, appID: app.appID)?.absoluteString
+                                iconURLOverride: catalogIconURL(for: app)
                             )
                             .environmentObject(themeManager)
                             .overlay(alignment: .bottom) {
@@ -360,6 +361,7 @@ struct TestFlightDownloadView: View {
             }
             .refreshable {
                 await manager.refreshCatalog()
+                await prefetchCatalogPresentation(for: manager.apps)
             }
             .scrollDismissesKeyboard(.immediately)
         }
@@ -390,6 +392,10 @@ struct TestFlightDownloadView: View {
         }
         .task {
             await manager.revalidateCatalog()
+            await prefetchCatalogPresentation(for: manager.apps)
+        }
+        .onChangeCompat(of: manager.apps.map(\.id)) { _ in
+            Task { await prefetchCatalogPresentation(for: manager.apps) }
         }
         .task {
             if ProcessInfo.processInfo.arguments.contains("-autoDownload"),
@@ -562,6 +568,20 @@ struct TestFlightDownloadView: View {
         metadata[app.id] ?? fallbackResult(for: app)
     }
 
+    /// Prefer a real cached TF icon file; otherwise let iTunes artwork on the card win.
+    private func catalogIconURL(for app: TestFlightApp) -> String? {
+        if let url = TFIcon.resolvedURL(storedURL: app.iconURL, appID: app.appID) {
+            if url.isFileURL {
+                return FileManager.default.fileExists(atPath: url.path) ? url.absoluteString : nil
+            }
+            return url.absoluteString
+        }
+        if let meta = metadata[app.id] {
+            return meta.artworkUrl512 ?? meta.artworkUrl100 ?? meta.artworkUrl60
+        }
+        return nil
+    }
+
     private func fallbackResult(for app: TestFlightApp) -> iTunesSearchResult {
         let seedSource = app.appID ?? app.name
         let seed = seedSource.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
@@ -601,20 +621,47 @@ struct TestFlightDownloadView: View {
         )
     }
 
+    private func prefetchCatalogPresentation(for apps: [TestFlightApp]) async {
+        guard !apps.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            var inFlight = 0
+            var index = 0
+            func fill() {
+                while inFlight < 4, index < apps.count {
+                    let app = apps[index]
+                    index += 1
+                    inFlight += 1
+                    group.addTask { @MainActor in
+                        async let icon: Void = manager.loadIcon(for: app)
+                        async let meta: Void = loadMetadata(for: app)
+                        _ = await (icon, meta)
+                    }
+                }
+            }
+            fill()
+            for await _ in group {
+                inFlight -= 1
+                fill()
+            }
+        }
+    }
+
     private func loadMetadata(for app: TestFlightApp) async {
-        guard metadata[app.id] == nil else { return }
+        if metadata[app.id] != nil { return }
+        if metadataInFlight.contains(app.id) { return }
+        metadataInFlight.insert(app.id)
+        defer { metadataInFlight.remove(app.id) }
+
         let region = manager.metadataRegion
-        let result: iTunesSearchResult?
+        var result: iTunesSearchResult?
         if !app.bundle.isEmpty {
-            result = try? await iTunesClient.shared.lookup(bundleIdentifier: app.bundle, countryCode: region)
-        } else if let trackID = Int(app.appID ?? "") {
-            result = try? await iTunesClient.shared.lookup(trackId: trackID, countryCode: region)
-        } else {
-            result = nil
+            result = await SearchView.lookupAcrossRegions(bundleId: app.bundle, accountRegion: region)
         }
-        if let result {
-            metadata[app.id] = result
+        if result == nil, let trackID = Int(app.appID ?? ""), trackID > 0 {
+            result = await SearchView.lookupAcrossRegions(trackId: trackID, accountRegion: region)
         }
+        guard let result else { return }
+        metadata[app.id] = result
     }
 
     private func prefillFromSettings() {
