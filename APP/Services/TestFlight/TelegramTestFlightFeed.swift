@@ -111,17 +111,7 @@ final class TelegramTestFlightFeed: ObservableObject {
 
     private func parsePrevBefore(from html: String) -> String? {
         // rel="prev" href="/s/TestFlight1110?before=51518"
-        guard let range = html.range(of: #"rel="prev"\s+href="([^"]+)""#, options: .regularExpression) else {
-            return nil
-        }
-        let chunk = String(html[range])
-        guard let hrefRange = chunk.range(of: #"href="([^"]+)""#, options: .regularExpression) else {
-            return nil
-        }
-        let hrefAttr = String(chunk[hrefRange])
-        let href = hrefAttr
-            .replacingOccurrences(of: "href=\"", with: "")
-            .replacingOccurrences(of: "\"", with: "")
+        guard let href = firstMatch(#"rel="prev"\s+href="([^"]+)""#, in: html) else { return nil }
         guard let comps = URLComponents(string: href) else { return nil }
         return comps.queryItems?.first(where: { $0.name == "before" })?.value
     }
