@@ -52,13 +52,19 @@ struct RepoAppDetailSheet: View {
         downloading || onDevice || !speedSamples.isEmpty
     }
 
+    /// Store patch is actively transferring — hide the repo Completed graph so only
+    /// the Store download graph in updateInjectCard is visible.
+    private var storeTransferActive: Bool {
+        patchRunning && (patchPhase == .downloadingRepo || patchPhase == .downloadingStore)
+    }
+
     /// Graph occupies the versions slot until the user scrolls, then versions return.
     private var showDownloadGraph: Bool {
-        hasDownloadGraph && !preferVersionsOverGraph
+        hasDownloadGraph && !preferVersionsOverGraph && !storeTransferActive
     }
 
     private var showVersionsList: Bool {
-        !showDownloadGraph
+        !showDownloadGraph && !storeTransferActive
     }
 
     var body: some View {
@@ -145,7 +151,7 @@ struct RepoAppDetailSheet: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomBar
-                    .background(FlatChrome.elevated.opacity(0.98))
+                    .background(Color.black)
             }
         }
         .background(FlatChrome.canvas.ignoresSafeArea())
@@ -393,10 +399,11 @@ struct RepoAppDetailSheet: View {
             .onTapGesture { selectedID = v.id }
         }
         .padding(12)
-        .background(sel ? accent.opacity(0.12) : FlatChrome.row)
+        // Float on the canvas — no grey card chrome.
+        .background(sel ? accent.opacity(0.10) : Color.clear)
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(sel ? accent.opacity(0.35) : FlatChrome.hairline, lineWidth: 1)
+                .stroke(sel ? accent.opacity(0.35) : Color.clear, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
@@ -533,12 +540,8 @@ struct RepoAppDetailSheet: View {
             .disabled(patchRunning)
             .opacity(patchRunning ? 0.55 : 1)
         }
-        .padding(14)
-        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(accent.opacity(0.35), lineWidth: 1)
-        )
+        // Float on the canvas — no grey card fill.
+        .padding(.vertical, 6)
     }
 
     private var patchPhaseLabel: String {
