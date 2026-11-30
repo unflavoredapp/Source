@@ -118,7 +118,6 @@ struct TelegramTestFlightFeedView: View {
                 .disabled(feed.isLoading)
             )
         )
-        .background(Color(.secondarySystemBackground))
     }
 
     private var channelChipRow: some View {

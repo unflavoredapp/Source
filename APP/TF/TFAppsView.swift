@@ -365,7 +365,6 @@ struct TFAppsWebSheet: View {
                     onRegions: { showRegions = true },
                     trailing: AnyView(refreshButton)
                 )
-                .background(Color(.secondarySystemBackground))
 
                 if isSearching {
                     toolbarSearchField
