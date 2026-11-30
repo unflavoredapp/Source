@@ -59,6 +59,14 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
                 self.outcome = .completed
                 self.message = url.lastPathComponent
                 self.log.append("▸ DONE  \(url.lastPathComponent)", level: .success)
+                // Drop the App Store install so a signed IPA can land on the Home Screen.
+                await PostDecryptStoreCleanup.removeStoreApp(
+                    bundleID: self.bundleID,
+                    displayName: self.title,
+                    via: "AppStoreCTL",
+                    force: true,
+                    log: self.log
+                )
                 self.log.finish()
                 ActivityLogStore.shared.decryptFinished(
                     name: self.title,
