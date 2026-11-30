@@ -73,13 +73,17 @@ struct DecryptView: SwiftUI.View {
                 if floatingTop {
                     ChromeTopBar(
                         title: "tab_decrypt".localized,
-                        leadingSystemImage: "lock.fill"
-                    ) {
-                        decryptTrailingActions
-                    }
+                        leadingSystemImage: "lock.fill",
+                        showsAccountRow: true,
+                        centersTitleInZStack: true,
+                        trailing: { decryptTrailingActions },
+                        accountAccessory: {
+                            SettingsAccountChip()
+                                .environmentObject(themeManager)
+                        }
+                    )
                     .environmentObject(themeManager)
                     .padding(.top, 6)
-                    .padding(.bottom, 8)
                 }
 
                 List {

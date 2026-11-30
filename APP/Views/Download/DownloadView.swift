@@ -981,7 +981,9 @@ struct DownloadView: SwiftUI.View {
                             AccountChromeController.shared.panelShown = false
                             ThemePaletteController.shared.panelShown.toggle()
                         },
+                        accountRowCaption: "\(vm.downloadRequests.count) Apps",
                         showsAccountRow: true,
+                        centersTitleInZStack: true,
                         trailing: {
                             libraryTrailingActions
                         },

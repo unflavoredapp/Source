@@ -263,7 +263,10 @@ struct SearchView: SwiftUI.View {
     @State var showDirectSheet = false
     @State var directInput = ""
     @State private var showAppearance = false
-    @State private var showIPAInbox = false
+    /// Opens DecryptConsoleView directly (skips the Import IPA inbox list).
+    @State private var decryptConsoleJob: DecryptJob?
+    @State private var showDecryptImporter = false
+    @State private var decryptShareItem: ShareFile?
 
     @State var isDownloading = false
 
@@ -452,12 +455,29 @@ struct SearchView: SwiftUI.View {
                     .environmentObject(appStore)
                     .environmentObject(themeManager)
             }
-            .fullScreenCover(isPresented: $showIPAInbox) {
-                NavigationStack {
-                    DecryptView(onDismiss: { showIPAInbox = false })
-                        .environmentObject(themeManager)
-                        .environmentObject(tabBarStyleManager)
+            .sheet(isPresented: $showDecryptImporter) {
+                DocumentPicker(types: [.item], allowsMultipleSelection: false) { urls in
+                    showDecryptImporter = false
+                    guard let url = urls.first else { return }
+                    Task { await importAndPresentDecryptConsole(url: url) }
                 }
+            }
+            .fullScreenCover(item: $decryptConsoleJob) { job in
+                SearchDecryptConsoleCover(
+                    job: job,
+                    accent: themeManager.accentColor,
+                    onCancel: { DecryptInboxStore.shared.cancel(job) },
+                    onShare: { url in decryptShareItem = ShareFile(url: url) },
+                    onClose: { decryptConsoleJob = nil },
+                    onSign: { url in
+                        decryptConsoleJob = nil
+                        SigningHandoff.shared.send(url, presentSheet: true)
+                    }
+                )
+                .environmentObject(themeManager)
+            }
+            .sheet(item: $decryptShareItem) { item in
+                ActivityView(items: [item.url])
             }
             .navigationDestination(isPresented: $showAppearance) {
                 AppearanceView()
@@ -549,7 +569,7 @@ struct SearchView: SwiftUI.View {
             .accessibilityLabel("tab_search".localized)
 
             Button {
-                showIPAInbox = true
+                presentDecryptConsoleOrImporter()
             } label: {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 16, weight: .semibold))
@@ -2197,23 +2217,45 @@ struct SearchView: SwiftUI.View {
     }
 
     @MainActor
+    private func presentDecryptConsoleOrImporter() {
+        let store = DecryptInboxStore.shared
+        if let running = store.jobs.first(where: { $0.state == .running }) {
+            decryptConsoleJob = running
+            return
+        }
+        if let ready = store.jobs.first(where: { $0.state == .ready }) {
+            store.start(ready)
+            decryptConsoleJob = ready
+            return
+        }
+        if let finished = store.jobs.first(where: { $0.state == .completed || $0.state == .failed }) {
+            decryptConsoleJob = finished
+            return
+        }
+        showDecryptImporter = true
+    }
+
+    @MainActor
+    private func importAndPresentDecryptConsole(url: URL) async {
+        _ = await DecryptInboxStore.shared.importIPAs(from: [url])
+        if let job = DecryptInboxStore.shared.jobs.first(where: {
+            $0.url.lastPathComponent == url.lastPathComponent
+        }) ?? DecryptInboxStore.shared.jobs.first {
+            if job.state == .ready {
+                DecryptInboxStore.shared.start(job)
+            }
+            decryptConsoleJob = job
+        }
+    }
+
+    @MainActor
     private func openDecryptForDetailDownload(_ request: DownloadRequest) {
         guard let path = request.localFilePath else { return }
         let url = URL(fileURLWithPath: path)
         showVersionPicker = false
         detailDownloadRequest = nil
         Task {
-            _ = await DecryptInboxStore.shared.importIPAs(from: [url])
-            if let job = DecryptInboxStore.shared.jobs.first(where: {
-                $0.url.lastPathComponent == url.lastPathComponent
-                    || ($0.metadata.bundleIdentifier == request.bundleIdentifier
-                        && $0.metadata.version == request.version)
-            }) ?? DecryptInboxStore.shared.jobs.first {
-                DecryptInboxStore.shared.start(job)
-            }
-            await MainActor.run {
-                showIPAInbox = true
-            }
+            await importAndPresentDecryptConsole(url: url)
         }
     }
 
@@ -2634,6 +2676,38 @@ private struct DecryptDetailInlineDownload: View {
             }
         }
         .padding(.top, 4)
+    }
+}
+
+/// Full-screen decrypt log for Search / Decrypt detail (skips the Import IPA inbox).
+private struct SearchDecryptConsoleCover: View {
+    @ObservedObject var job: DecryptJob
+    let accent: Color
+    let onCancel: () -> Void
+    let onShare: (URL) -> Void
+    let onClose: () -> Void
+    let onSign: (URL) -> Void
+
+    var body: some View {
+        DecryptConsoleView(
+            log: job.log,
+            outcome: job.state.consoleOutcome,
+            appName: job.displayName,
+            bundleIdentifier: job.metadata.bundleIdentifier,
+            message: job.message,
+            decryptedURL: job.outputURL,
+            accentColor: accent,
+            onCancel: onCancel,
+            onShare: {
+                if let url = job.outputURL { onShare(url) }
+            },
+            onCollapse: onClose,
+            onSign: {
+                if let url = job.outputURL { onSign(url) }
+            },
+            iconPNG: job.metadata.iconPNG,
+            fillsScreen: true
+        )
     }
 }
 

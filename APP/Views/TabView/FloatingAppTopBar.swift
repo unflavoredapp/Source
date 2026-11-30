@@ -249,7 +249,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                 .padding(.bottom, showsAccountRow ? 6 : 8)
             }
 
-            // Full-width strip under chrome (Apple ID / Current Account / Signed count+chip)
+            // Full-width two-tone strip under chrome (count / Apple ID / UnL chip)
             if showsAccountRow {
                 HStack(spacing: 8) {
                     if let accountRowCaption, !accountRowCaption.isEmpty {
@@ -261,10 +261,9 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                     Spacer(minLength: 6)
                     accountAccessory()
                 }
-                .padding(.horizontal, centersTitleInZStack ? 16 : 12)
-                .padding(.vertical, centersTitleInZStack ? 6 : 0)
-                .padding(.bottom, centersTitleInZStack ? 0 : 8)
-                .background(centersTitleInZStack ? Color.white.opacity(0.04) : Color.clear)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.04))
             }
         }
         .floatingGlassBar(edge: .top, cornerRadius: 28)
