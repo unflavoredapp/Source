@@ -136,6 +136,22 @@ struct SigningIPTask: Sendable {
     var injectDataBlob: Data? = nil
 }
 
+/// Unsigned repackage: apply identity/AirShare/injection edits and zip a new IPA (no cert).
+struct SigningRepackageTask: Sendable {
+    let ipa: SigningIPAInfo
+    let bundleIdentifier: String
+    let displayName: String
+    let version: String
+    let iconPNG: Data?
+    let injections: [SigningInjection]
+    let removeWatchApp: Bool
+    let removeTargetPaths: [String]
+    let outputDirectory: URL
+    var airShare: SigningAirShareOptions = SigningAirShareOptions()
+    var binaryPatches: [BinaryPatch] = []
+    var injectDataBlob: Data? = nil
+}
+
 enum SigningEngineError: LocalizedError {
     case missingInput(String)
     case unpackFailed(String)
@@ -212,6 +228,23 @@ enum SigningEngine {
         }
     }
 
+    /// Applies the same edits as a sign (name, bundle ID, version, icon, library
+    /// removal/injection, plist tweaks) and zips an UNSIGNED .ipa. Old signatures
+    /// are stripped because the edits invalidate them.
+    static func repackUnsigned(
+        _ task: SigningRepackageTask,
+        onUpdate: @escaping @Sendable (SigningUpdate) -> Void = { _ in }
+    ) async throws -> URL {
+        let cancelFlag = SigningCancelFlag()
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                try repackUnsignedSync(task, cancelFlag: cancelFlag, onUpdate: onUpdate)
+            }.value
+        } onCancel: {
+            cancelFlag.cancel()
+        }
+    }
+
     private static func signSync(
         _ task: SigningIPTask,
         cancelFlag: SigningCancelFlag,
@@ -263,7 +296,12 @@ enum SigningEngine {
         applyAirShareMutations(task.airShare, to: appURL, onUpdate: onUpdate)
 
         if !task.binaryPatches.isEmpty || task.injectDataBlob != nil {
-            try applyDeveloperMutations(task, to: appURL, onUpdate: onUpdate)
+            try applyDeveloperMutations(
+                binaryPatches: task.binaryPatches,
+                injectDataBlob: task.injectDataBlob,
+                to: appURL,
+                onUpdate: onUpdate
+            )
         }
 
         let targetCredentials = Self.normalizedTargetCredentials(task.targetCredentials)
@@ -387,6 +425,143 @@ enum SigningEngine {
         return outputURL
     }
 
+    private static func repackUnsignedSync(
+        _ task: SigningRepackageTask,
+        cancelFlag: SigningCancelFlag,
+        onUpdate: @escaping @Sendable (SigningUpdate) -> Void
+    ) throws -> URL {
+        engineMutex.lock()
+        defer { engineMutex.unlock() }
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: task.ipa.url.path) else {
+            throw SigningEngineError.missingInput(task.ipa.fileName)
+        }
+        try? fileManager.createDirectory(at: task.outputDirectory, withIntermediateDirectories: true)
+
+        let tempRoot = fileManager.temporaryDirectory.appendingPathComponent("Repack-\(UUID().uuidString)", isDirectory: true)
+        let workRoot = tempRoot.appendingPathComponent("work", isDirectory: true)
+        let outputTemp = tempRoot.appendingPathComponent("repackaged.ipa")
+        try fileManager.createDirectory(at: workRoot, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: tempRoot) }
+
+        onUpdate(SigningUpdate(phase: .preparing, progress: 0.04, text: "repack  \(task.ipa.fileName)", level: .phase))
+        try cancelFlag.throwIfCancelled()
+        onUpdate(SigningUpdate(phase: .unpacking, progress: 0.14, text: "Extracting IPA", level: .phase))
+        try unpack(task.ipa.url, to: workRoot)
+        onUpdate(SigningUpdate(progress: 0.28, text: "unpacked  Payload + metadata", level: .success))
+
+        let payload = workRoot.appendingPathComponent("Payload", isDirectory: true)
+        let contents = (try? fileManager.contentsOfDirectory(at: payload, includingPropertiesForKeys: nil)) ?? []
+        guard let appURL = contents.first(where: { $0.pathExtension == "app" }) else {
+            throw SigningEngineError.noPayload
+        }
+        onUpdate(SigningUpdate(progress: 0.32, text: "repack  \(appURL.lastPathComponent)", level: .info))
+
+        if !task.removeTargetPaths.isEmpty {
+            for path in task.removeTargetPaths where !path.isEmpty {
+                let target = appURL.appendingPathComponent(path).standardizedFileURL
+                guard target.path.hasPrefix(appURL.standardizedFileURL.path + "/") else { continue }
+                if fileManager.fileExists(atPath: target.path) {
+                    try? fileManager.removeItem(at: target)
+                    onUpdate(SigningUpdate(progress: 0.33, text: "remove uncovered target  \(path)", level: .warning))
+                }
+            }
+        }
+        if task.removeWatchApp {
+            removeWatchAppBundle(from: appURL, onUpdate: onUpdate)
+        }
+
+        applyAirShareMutations(task.airShare, to: appURL, onUpdate: onUpdate)
+
+        if !task.binaryPatches.isEmpty || task.injectDataBlob != nil {
+            try applyDeveloperMutations(
+                binaryPatches: task.binaryPatches,
+                injectDataBlob: task.injectDataBlob,
+                to: appURL,
+                onUpdate: onUpdate
+            )
+        }
+
+        if !task.injections.isEmpty {
+            try applyInjections(task.injections, to: appURL, removeTargetPaths: task.removeTargetPaths, onUpdate: onUpdate)
+        }
+
+        // Identity edits zsign/uN would apply while signing.
+        let infoURL = appURL.appendingPathComponent("Info.plist")
+        if let data = try? Data(contentsOf: infoURL),
+           var plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+            var changed = false
+            if !task.displayName.isEmpty {
+                plist["CFBundleDisplayName"] = task.displayName
+                plist["CFBundleName"] = task.displayName
+                changed = true
+            }
+            if !task.bundleIdentifier.isEmpty {
+                plist["CFBundleIdentifier"] = task.bundleIdentifier
+                changed = true
+            }
+            if !task.version.isEmpty {
+                plist["CFBundleShortVersionString"] = task.version
+                plist["CFBundleVersion"] = task.version
+                changed = true
+            }
+            if changed, let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
+                try? out.write(to: infoURL, options: .atomic)
+                onUpdate(SigningUpdate(progress: 0.40, text: "plist  identity applied", level: .info))
+            }
+        }
+
+        if let png = task.iconPNG, !png.isEmpty {
+            for name in ["AppIcon60x60@2x.png", "AppIcon60x60@3x.png", "AppIcon76x76@2x~ipad.png", "AppIcon.png"] {
+                try? png.write(to: appURL.appendingPathComponent(name), options: .atomic)
+            }
+            if let data = try? Data(contentsOf: infoURL),
+               var plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+                plist["CFBundleIconFile"] = "AppIcon"
+                plist["CFBundleIcons"] = ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["AppIcon60x60"]]]
+                if let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
+                    try? out.write(to: infoURL, options: .atomic)
+                }
+            }
+            onUpdate(SigningUpdate(progress: 0.42, text: "icon  replaced", level: .info))
+        }
+
+        // Edits invalidate any existing seal — strip signatures and profiles.
+        if let walker = fileManager.enumerator(at: appURL, includingPropertiesForKeys: nil) {
+            var stale: [URL] = []
+            for case let url as URL in walker
+                where url.lastPathComponent == "_CodeSignature" || url.lastPathComponent == "embedded.mobileprovision" {
+                stale.append(url)
+            }
+            for url in stale {
+                try? fileManager.removeItem(at: url)
+            }
+            if !stale.isEmpty {
+                onUpdate(SigningUpdate(progress: 0.50, text: "strip  signatures + provisions", level: .warning))
+            }
+        }
+
+        try cancelFlag.throwIfCancelled()
+        onUpdate(SigningUpdate(phase: .packing, progress: 0.82, text: "Packaging unsigned IPA", level: .phase))
+        try pack(workRoot, to: outputTemp)
+        guard fileManager.fileExists(atPath: outputTemp.path) else {
+            throw SigningEngineError.outputMissing
+        }
+
+        let stem = task.ipa.url.deletingPathExtension().lastPathComponent
+        var outputURL = task.outputDirectory.appendingPathComponent("\(stem)-repackaged.ipa")
+        if fileManager.fileExists(atPath: outputURL.path) {
+            outputURL = task.outputDirectory.appendingPathComponent(
+                "\(stem)-repackaged-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8)).ipa"
+            )
+        }
+        try? fileManager.removeItem(at: outputURL)
+        try fileManager.moveItem(at: outputTemp, to: outputURL)
+        let size = (try? fileManager.attributesOfItem(atPath: outputURL.path)[.size] as? Int64) ?? 0
+        onUpdate(SigningUpdate(phase: .completed, progress: 1.0, text: "output  \(outputURL.lastPathComponent)  \(formatBytes(size))", level: .success))
+        return outputURL
+    }
+
     private static func scrubEntitlementsData(
         _ data: Data?,
         with options: SigningAirShareOptions
@@ -403,7 +578,8 @@ enum SigningEngine {
     }
 
     private static func applyDeveloperMutations(
-        _ task: SigningIPTask,
+        binaryPatches: [BinaryPatch],
+        injectDataBlob: Data?,
         to appURL: URL,
         onUpdate: @escaping @Sendable (SigningUpdate) -> Void
     ) throws {
@@ -416,15 +592,15 @@ enum SigningEngine {
             throw SigningEngineError.signFailed("CFBundleExecutable missing for developer mutations")
         }
         let binURL = appURL.appendingPathComponent(executable)
-        if !task.binaryPatches.isEmpty, fm.fileExists(atPath: binURL.path) {
-            let applied = LocalBinaryScanner.applyPatches(task.binaryPatches, toBinaryAt: binURL.path)
+        if !binaryPatches.isEmpty, fm.fileExists(atPath: binURL.path) {
+            let applied = LocalBinaryScanner.applyPatches(binaryPatches, toBinaryAt: binURL.path)
             onUpdate(SigningUpdate(
                 progress: 0.337,
-                text: "binary patches  \(applied)/\(task.binaryPatches.count)",
+                text: "binary patches  \(applied)/\(binaryPatches.count)",
                 level: .success
             ))
         }
-        if let blob = task.injectDataBlob {
+        if let blob = injectDataBlob {
             let dat = appURL.appendingPathComponent("mcrypted.dat")
             try? blob.write(to: dat, options: .atomic)
             onUpdate(SigningUpdate(
