@@ -35,7 +35,7 @@ final class DecryptLog: ObservableObject, @unchecked Sendable {
     @Published private(set) var doneBytes: Int64 = 0
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var isRunning = false
-    @Published var isExpanded = true
+    @Published var isExpanded = false
 
     private var startedAt: Date?
     private var ticker: Timer?
@@ -84,7 +84,7 @@ final class DecryptLog: ObservableObject, @unchecked Sendable {
             self.doneBytes = 0
             self.elapsed = 0
             self.isRunning = true
-            self.isExpanded = true
+            self.isExpanded = false
             self.startedAt = Date()
             self.startTicker()
         }

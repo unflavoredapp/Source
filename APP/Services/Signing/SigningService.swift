@@ -952,7 +952,7 @@ final class SigningSession: ObservableObject {
     @Published private(set) var lines: [DecryptLogLine] = []
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var isRunning = false
-    @Published var isExpanded = true
+    @Published var isExpanded = false
     @Published private(set) var outputURL: URL?
     @Published private(set) var errorMessage: String?
 
@@ -974,7 +974,7 @@ final class SigningSession: ObservableObject {
         SoundEffects.play(.press)
         reset()
         isRunning = true
-        isExpanded = true
+        isExpanded = false
         outcome = .running
         phase = .preparing
         startedAt = Date()

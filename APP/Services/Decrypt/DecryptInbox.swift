@@ -355,7 +355,7 @@ final class DecryptInboxStore: ObservableObject {
         job.message = nil
         job.outputURL = nil
         job.log.reset(title: "INIT")
-        job.log.isExpanded = true
+        job.log.isExpanded = false
         job.resetFailures()
 
         DecryptActivityManager.shared.start(
