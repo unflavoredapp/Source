@@ -704,10 +704,14 @@
 "tab_order_search_hint" = "App Store Search — sits between Library and Signed";
 "delisted_apps_short" = "Delisted";
 "legacy_apps_delisted" = "Delisted Apps";
-"delisted_lookup_hint" = "Look up by bundle ID, track ID, or apps.apple.com link.";
+"delisted_lookup_hint" = "Search by name to find delisted apps, or paste a bundle ID, track ID, or apps.apple.com link.";
+"delisted_lookup_placeholder" = "name / bundleId / trackId";
+"delisted_results" = "Matching Delisted";
+"delisted_searching" = "Searching delisted…";
 "delisted_copy_bundle" = "Copy Bundle ID";
 "delisted_copy_track" = "Copy Track ID";
 "delisted_no_matches" = "No matches";
+"delisted_pinned" = "Pinned";
 "install_failed_title" = "Installation failed";
 "install_dns_failed_title" = "DNS interception detected";
 "install_dns_failed" = "localhost.flarestore.vip does not resolve to 127.0.0.1 (currently %@). Turn off VPN, proxy or DNS filtering and try again.";

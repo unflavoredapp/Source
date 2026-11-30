@@ -263,6 +263,9 @@ struct SearchView: SwiftUI.View {
     @State var showDirectSheet = false
     @State var directInput = ""
     @State private var delistedHistory: [DirectoryEntry] = []
+    @State private var delistedLiveResults: [iTunesSearchResult] = []
+    @State private var delistedSearching = false
+    @State private var delistedSearchTask: Task<Void, Never>?
     @State private var showTestFlightSheet = false
     @State private var showAppearance = false
     /// Opens DecryptConsoleView directly (skips the Import IPA inbox list).
@@ -2619,11 +2622,14 @@ struct SearchView: SwiftUI.View {
                 HStack(spacing: 8) {
                     Image(systemName: "link")
                         .foregroundColor(.secondary)
-                    TextField("bundleId / trackId", text: $directInput)
+                    TextField("delisted_lookup_placeholder".localized, text: $directInput)
                         .font(.body)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit { resolveDirect() }
+                        .onChangeCompat(of: directInput) { _ in
+                            scheduleDelistedLiveSearch()
+                        }
                     if UIPasteboard.general.hasStrings {
                         Button {
                             if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -2640,12 +2646,17 @@ struct SearchView: SwiftUI.View {
                     Button {
                         resolveDirect()
                     } label: {
-                        Image(systemName: "arrow.forward.circle.fill")
-                            .font(.system(size: 18))
-                            .foregroundColor(themeManager.accentColor)
+                        if delistedSearching {
+                            ProgressView()
+                                .frame(width: 18, height: 18)
+                        } else {
+                            Image(systemName: "arrow.forward.circle.fill")
+                                .font(.system(size: 18))
+                                .foregroundColor(themeManager.accentColor)
+                        }
                     }
                     .buttonStyle(.plain)
-                    .disabled(directInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(directInput.trimmingCharacters(in: .whitespaces).isEmpty || delistedSearching)
                 }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 12).fill(FlatChrome.row))
@@ -2660,9 +2671,53 @@ struct SearchView: SwiftUI.View {
                     .padding(.top, 8)
 
                 List {
+                    if delistedSearching {
+                        Section {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("delisted_searching".localized)
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                            }
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+
+                    if !delistedLiveResults.isEmpty {
+                        Section(header: Text("delisted_results".localized)) {
+                            ForEach(delistedLiveResults, id: \.trackId) { app in
+                                Button {
+                                    openDelistedLiveResult(app)
+                                } label: {
+                                    delistedRow(
+                                        title: app.trackName,
+                                        subtitle: app.bundleId.isEmpty ? "ID \(app.trackId)" : app.bundleId,
+                                        iconURL: app.artworkUrl100 ?? app.artworkUrl512,
+                                        systemFallback: "archivebox"
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    if !app.bundleId.isEmpty {
+                                        Button {
+                                            UIPasteboard.general.string = app.bundleId
+                                        } label: {
+                                            Label("delisted_copy_bundle".localized, systemImage: "doc.on.doc")
+                                        }
+                                    }
+                                    Button {
+                                        UIPasteboard.general.string = String(app.trackId)
+                                    } label: {
+                                        Label("delisted_copy_track".localized, systemImage: "number")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     let curated = filteredDelistedDirectory
                     if !curated.isEmpty {
-                        Section(header: Text("legacy_apps_delisted".localized)) {
+                        Section(header: Text("delisted_pinned".localized)) {
                             ForEach(curated, id: \.id) { entry in
                                 Button {
                                     openTrackId(Int(entry.id) ?? 0)
@@ -2744,6 +2799,7 @@ struct SearchView: SwiftUI.View {
                                         AppDirectory.shared.clearAll()
                                         reloadDelistedHistory()
                                         directInput = ""
+                                        delistedLiveResults = []
                                     }
                                     .font(.caption)
                                     .foregroundColor(.secondary)
@@ -2753,7 +2809,10 @@ struct SearchView: SwiftUI.View {
                         }
                     }
 
-                    if curated.isEmpty && history.isEmpty {
+                    if !delistedSearching,
+                       curated.isEmpty,
+                       history.isEmpty,
+                       delistedLiveResults.isEmpty {
                         Section {
                             Text(
                                 directInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2778,6 +2837,10 @@ struct SearchView: SwiftUI.View {
                 }
             }
             .onAppear { reloadDelistedHistory() }
+            .onDisappear {
+                delistedSearchTask?.cancel()
+                delistedSearchTask = nil
+            }
         }
         .navigationViewStyle(.stack)
     }
@@ -2796,6 +2859,63 @@ struct SearchView: SwiftUI.View {
 
     private func reloadDelistedHistory() {
         delistedHistory = AppDirectory.shared.allEntries()
+    }
+
+    /// Reverse-DNS style (e.g. com.foo.bar) — not a free-text app name.
+    private func looksLikeBundleId(_ input: String) -> Bool {
+        let parts = input.split(separator: ".")
+        guard parts.count >= 2 else { return false }
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+        }
+    }
+
+    private func scheduleDelistedLiveSearch() {
+        delistedSearchTask?.cancel()
+        let needle = directInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if needle.isEmpty {
+            delistedLiveResults = []
+            delistedSearching = false
+            return
+        }
+        // IDs / bundle IDs resolve on submit; live search is for names.
+        if AppStoreLink.extractAdamID(from: needle) != nil || looksLikeBundleId(needle) {
+            delistedLiveResults = []
+            delistedSearching = false
+            return
+        }
+        guard needle.count >= 2 else {
+            delistedLiveResults = []
+            delistedSearching = false
+            return
+        }
+        delistedSearchTask = Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            await runDelistedNameSearch(needle)
+        }
+    }
+
+    @MainActor
+    private func runDelistedNameSearch(_ term: String) async {
+        delistedSearching = true
+        let hits = await fetchLegacyApps(term: term, exclude: [])
+        guard !Task.isCancelled else { return }
+        delistedLiveResults = hits
+        if !hits.isEmpty {
+            AppDirectory.shared.record(apps: hits)
+            reloadDelistedHistory()
+        }
+        delistedSearching = false
+    }
+
+    private func openDelistedLiveResult(_ app: iTunesSearchResult) {
+        AppDirectory.shared.record(apps: [app])
+        reloadDelistedHistory()
+        searchResult.insert(app, at: 0)
+        showDirectSheet = false
+        directInput = ""
+        delistedLiveResults = []
     }
 
     @ViewBuilder
@@ -2844,24 +2964,35 @@ struct SearchView: SwiftUI.View {
             return
         }
 
+        // Free-text name → live delisted catalog search (stay on sheet).
+        if !looksLikeBundleId(input) {
+            delistedSearchTask?.cancel()
+            Task { await runDelistedNameSearch(input) }
+            return
+        }
+
         let bundleId = input
         Task {
             // Prefer session storefront; fallback only for metadata if missing there.
             let hit = await Self.lookupAcrossRegions(bundleId: bundleId, accountRegion: region)
-            await MainActor.run {
-                if let hit {
+            if let hit {
+                await MainActor.run {
                     AppDirectory.shared.record(apps: [hit])
                     reloadDelistedHistory()
                     searchResult.insert(hit, at: 0)
-                } else if let entry = AppDirectory.shared.entry(forBundleId: bundleId),
-                          let result = Self.legacyResult(from: entry) {
-                    legacyResults.insert(result, at: 0)
-                } else {
-                    purchaseAlertText = "api_err_app_not_found".localized
-                    showPurchaseAlert = true
+                    showDirectSheet = false
+                    directInput = ""
                 }
-                showDirectSheet = false
-                directInput = ""
+            } else if let entry = AppDirectory.shared.entry(forBundleId: bundleId),
+                      let result = Self.legacyResult(from: entry) {
+                await MainActor.run {
+                    legacyResults.insert(result, at: 0)
+                    showDirectSheet = false
+                    directInput = ""
+                }
+            } else {
+                // Bundle unknown to iTunes — fall through to delisted catalog search.
+                await runDelistedNameSearch(bundleId)
             }
         }
     }
@@ -2886,6 +3017,7 @@ struct SearchView: SwiftUI.View {
                 }
                 showDirectSheet = false
                 directInput = ""
+                delistedLiveResults = []
             }
         }
     }
