@@ -148,7 +148,7 @@ struct DecryptView: SwiftUI.View {
             )
             .environmentObject(themeManager)
         }
-        .onChange(of: store.jobs.map(\.state)) { _, _ in
+        .onChangeCompat(of: store.jobs.map(\.state)) { _ in
             // Auto-open the AirShare-style terminal when a decrypt job starts.
             if terminalJob == nil,
                let running = store.jobs.first(where: { $0.state == .running }) {

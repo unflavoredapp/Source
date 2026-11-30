@@ -51,14 +51,14 @@ struct ArtworkView: View {
         .onDisappear {
             loadTask?.cancel()
         }
-        .onChange(of: url) { _, _ in
+        .onChangeCompat(of: url) { _ in
             loadedImage = nil
             previewImage = nil
             hasFailed = false
             loadTask?.cancel()
             loadImage()
         }
-        .onChange(of: isPreview) { _, newValue in
+        .onChangeCompat(of: isPreview) { newValue in
             if !newValue && previewImage != nil && loadedImage == nil {
                 loadFullQualityImage()
             }

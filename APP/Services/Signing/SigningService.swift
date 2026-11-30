@@ -1241,21 +1241,12 @@ struct SigningIPAInfo: Identifiable, Sendable {
             requiredEntitlementKeys = Set(metadata.entitlementKeys)
             hasOriginalProfile = true
         }
-        let iconEntry = entries
-            .filter { entry in
-                let lower = entry.filename.lowercased()
-                guard lower.hasSuffix(".png") || lower.hasSuffix(".jpg") else { return false }
-                guard lower.contains(".app/") else { return false }
-                let file = (lower as NSString).lastPathComponent
-                return file.hasPrefix("appicon")
-                    || file.hasPrefix("itunesartwork")
-                    || file.contains("appicon")
-            }
-            .max(by: { $0.uncompressedSize < $1.uncompressedSize })
-        var iconPNG: Data?
-        if let iconEntry, iconEntry.uncompressedSize > 0, iconEntry.uncompressedSize < 4 * 1024 * 1024 {
-            iconPNG = try? FastZipArchive.extractSingleEntry(from: data, entry: iconEntry)
-        }
+        let iconPNG = IPAIconExtractor.iconPNG(
+            from: data,
+            entries: entries,
+            infoPlist: plist,
+            appPrefix: appPrefix
+        )
         return SigningIPAInfo(
             url: url,
             fileSize: size,

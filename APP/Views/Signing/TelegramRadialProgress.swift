@@ -95,7 +95,7 @@ struct TelegramRadialProgress: View {
                 }
             }
         }
-        .onChange(of: outcome) { _, newValue in
+        .onChangeCompat(of: outcome) { newValue in
             switch newValue {
             case .running:
                 reveal = false
@@ -142,7 +142,7 @@ struct TelegramRadialProgress: View {
             Image(systemName: "signature")
                 .font(.system(size: size * 0.32, weight: .bold))
                 .foregroundStyle(.white)
-                .symbolEffect(.pulse, options: .repeating, isActive: outcome == .running)
+                .pulseSymbolEffect(isActive: outcome == .running)
         }
     }
 }

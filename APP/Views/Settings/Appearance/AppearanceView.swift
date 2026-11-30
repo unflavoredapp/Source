@@ -116,11 +116,11 @@ struct AppearanceView: View {
         .onAppear {
             selectedColor = Color(hex: selectedColorHex)
         }
-        .onChange(of: selectedColor) { _, newColor in
+        .onChangeCompat(of: selectedColor) { newColor in
             selectedColorHex = newColor.toHex()
             themeManager.accentColor = newColor
         }
-        .onChange(of: selectedColorHex) { _, newValue in
+        .onChangeCompat(of: selectedColorHex) { newValue in
             if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                 for window in windowScene.windows {
                     window.tintColor = UIColor(Color(hex: newValue))

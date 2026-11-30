@@ -95,7 +95,7 @@ struct InstallMethodSettingsView: View {
                 }
                 AppAutoUpdater.shared.autoCheckIfDue()
             }
-            .onChange(of: method) { _, newValue in
+            .onChangeCompat(of: method) { newValue in
                 InstallMethod.setCurrent(newValue)
             }
     }
@@ -645,7 +645,7 @@ struct InstallMethodSettingsView: View {
                 Label("Reconnect VPN after install", systemImage: "arrow.triangle.2.circlepath")
             }
             .tint(accent)
-            .onChange(of: reconnectOn) { _, on in
+            .onChangeCompat(of: reconnectOn) { on in
                 if on { Task { await reconnect.requestNotificationPermission() } } else { reconnect.disable() }
             }
             if reconnectOn {

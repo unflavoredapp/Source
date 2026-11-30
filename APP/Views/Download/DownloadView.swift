@@ -1761,10 +1761,10 @@ struct DownloadCardView: SwiftUI.View {
             fileSizeText = request.localFilePath.flatMap { getFileSize(path: $0) }
             expandedRequestIDs.remove(request.id)
         }
-        .onChange(of: request.localFilePath) { _, _ in
+        .onChangeCompat(of: request.localFilePath) { _ in
             fileSizeText = request.localFilePath.flatMap { getFileSize(path: $0) }
         }
-        .onChange(of: decryptTriggerID) { _, id in
+        .onChangeCompat(of: decryptTriggerID) { id in
             guard id == request.id else { return }
             decryptTriggerID = nil
             startDecrypt()
@@ -1775,7 +1775,7 @@ struct DownloadCardView: SwiftUI.View {
         .sheet(isPresented: $showConnectionsSheet) {
             connectionSheet
         }
-        .onChange(of: showConnectionsSheet) { _, presented in
+        .onChangeCompat(of: showConnectionsSheet) { presented in
             if !presented {
                 UnifiedDownloadManager.shared.saveDownloadTasks()
             }

@@ -2,6 +2,18 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
+private extension View {
+    @ViewBuilder
+    func numericContentTransitionCompat(value: Double) -> some View {
+        if #available(iOSApplicationExtension 17.0, *) {
+            self.contentTransition(.numericText(value: value))
+        } else {
+            self
+        }
+    }
+}
+
+
 struct APPWidgetLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: IslandAttributes.self) { context in
@@ -52,7 +64,7 @@ struct APPWidgetLiveActivity: Widget {
                             Text(progressLabel(for: state))
                                 .font(.title3.weight(.semibold))
                                 .monospacedDigit()
-                                .contentTransition(.numericText(value: state.progress))
+                                .numericContentTransitionCompat(value: state.progress)
                                 .foregroundStyle(tint(for: state.status, kind: kind))
                         }
                         if !state.remaining.isEmpty {
@@ -95,7 +107,7 @@ struct APPWidgetLiveActivity: Widget {
                     Text(progressLabel(for: state))
                         .font(.caption2.weight(.semibold))
                         .monospacedDigit()
-                        .contentTransition(.numericText(value: state.progress))
+                        .numericContentTransitionCompat(value: state.progress)
                         .foregroundStyle(tint(for: state.status, kind: kind))
                 }
             } minimal: {
@@ -209,7 +221,7 @@ private struct PlayerCard: View {
                     Text(progressLabel(for: state))
                         .font(.title3.weight(.semibold))
                         .monospacedDigit()
-                        .contentTransition(.numericText(value: state.progress))
+                        .numericContentTransitionCompat(value: state.progress)
                         .foregroundStyle(state.status == "paused" ? .orange : .blue)
                 }
             }
@@ -326,7 +338,7 @@ private struct LockScreenCard: View {
                     Text(progressLabel(for: state))
                         .font(.title3.weight(.semibold))
                         .monospacedDigit()
-                        .contentTransition(.numericText(value: state.progress))
+                        .numericContentTransitionCompat(value: state.progress)
                 }
             }
             IslandProgressBar(progress: state.progress, tint: tint, height: 8, track: .white.opacity(0.22))

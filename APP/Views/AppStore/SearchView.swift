@@ -479,7 +479,7 @@ struct SearchView: SwiftUI.View {
             .sheet(item: $decryptShareItem) { item in
                 ActivityView(items: [item.url])
             }
-            .navigationDestination(isPresented: $showAppearance) {
+            .navigationDestinationCompat(isPresented: $showAppearance) {
                 AppearanceView()
                     .environmentObject(themeManager)
             }
@@ -1849,7 +1849,7 @@ struct SearchView: SwiftUI.View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .onChange(of: availableVersions.map(\.versionId)) { _, ids in
+            .onChangeCompat(of: availableVersions.map(\.versionId)) { ids in
                 if selectedVersionId.isEmpty || !ids.contains(selectedVersionId) {
                     selectedVersionId = ids.first ?? ""
                 }
