@@ -103,8 +103,6 @@ struct SettingsView: View {
                         settingsSection(header: "settings_section_install".localized) {
                             installMethodRow
                             divider
-                            telegramWorkerRow
-                            divider
                             updateRow
                         }
                     }
@@ -368,40 +366,6 @@ struct SettingsView: View {
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                         .lineLimit(2)
-                }
-
-                Spacer(minLength: 8)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.secondary.opacity(0.55))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var telegramWorkerRow: some View {
-        NavigationLink(
-            destination: TelegramWorkerSettingsView()
-                .environmentObject(themeManager)
-        ) {
-            HStack(alignment: .center, spacing: 12) {
-                settingsGlyph("paperplane.fill")
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("telegram_worker_title".localized)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.primary)
-                    Text(
-                        TelegramWorkerConfig.isEnabled
-                            ? "telegram_worker_running".localized
-                            : "telegram_worker_stopped".localized
-                    )
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
                 }
 
                 Spacer(minLength: 8)

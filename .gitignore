@@ -16,11 +16,7 @@ UNlicense.ipa
 # Local tooling
 .DS_Store
 /tmp/
-Tools/telegram-ipa-relay/data/
-Tools/telegram-ipa-relay/.env
-Tools/telegram-ipa-relay/node_modules/
-Tools/unl-license-api/data/
-Tools/unl-license-api/.env
+Tools/unl-license-api/data/Tools/unl-license-api/.env
 Tools/unl-license-api/node_modules/
 __pycache__/
 *.pyc

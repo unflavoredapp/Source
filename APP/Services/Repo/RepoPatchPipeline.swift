@@ -129,8 +129,8 @@ enum RepoPatchPipeline {
 
             try Task.checkCancellation()
             onPhase(.downloadingStore, "Downloading \(probe.trackName) v\(probe.storeVersion)…")
-            let storeHit = try await TelegramWorkerJobs.resolveApp(group.bundle)
-            let encryptedIPA = try await TelegramWorkerJobs.fetch(
+            let storeHit = try await StoreFetchDecryptJobs.resolveApp(group.bundle)
+            let encryptedIPA = try await StoreFetchDecryptJobs.fetch(
                 app: storeHit,
                 onProgress: { message, _ in
                     try? Task.checkCancellation()
@@ -144,7 +144,7 @@ enum RepoPatchPipeline {
             try Task.checkCancellation()
 
             onPhase(.decrypting, "Decrypting latest…")
-            let decrypted = try await TelegramWorkerJobs.decrypt(ipaURL: encryptedIPA) { message, _ in
+            let decrypted = try await StoreFetchDecryptJobs.decrypt(ipaURL: encryptedIPA) { message, _ in
                 try? Task.checkCancellation()
                 onPhase(.decrypting, message)
             }
