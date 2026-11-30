@@ -1111,7 +1111,10 @@ struct SearchView: SwiftUI.View {
             return acc
         }
         for region in regions {
-            if let hit = hits[region] { return hit }
+            if let hit = hits[region] {
+                await MainActor.run { _ = AppStore.this.selectAccountMatching(countryCode: region) }
+                return hit
+            }
         }
         return nil
     }
@@ -1132,7 +1135,10 @@ struct SearchView: SwiftUI.View {
             return acc
         }
         for region in regions {
-            if let hit = hits[region] { return hit }
+            if let hit = hits[region] {
+                await MainActor.run { _ = AppStore.this.selectAccountMatching(countryCode: region) }
+                return hit
+            }
         }
         return nil
     }
