@@ -304,7 +304,12 @@ struct TestFlightDownloadView: View {
                             AppSearchResultCardView(
                                 app: displayResult(for: app),
                                 onTap: { buildsApp = app },
-                                onGetAction: { buildsApp = app },
+                                onGetAction: {
+                                    // Same as Store Get: fetch latest → Downloads tab for decrypt.
+                                    manager.startDownloadFromUI(app: app)
+                                    dismiss()
+                                    TabRouter.shared.select(.downloads)
+                                },
                                 isDownloading: manager.downloadingBundle == app.bundle,
                                 iconURLOverride: TFIcon.resolvedURL(storedURL: app.iconURL, appID: app.appID)?.absoluteString
                             )
