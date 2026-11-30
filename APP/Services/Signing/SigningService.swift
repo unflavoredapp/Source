@@ -984,6 +984,18 @@ final class SigningSession: ObservableObject {
         append("cert  \(taskRequest.certificate.commonName)  \(taskRequest.certificate.teamID)", level: .info)
         append("profile  \(taskRequest.profile.displayName)  \(taskRequest.profile.applicationIdentifier)", level: .info)
         append("bundle  \(taskRequest.bundleIdentifier)", level: .detail)
+        ActivityLogStore.shared.signEvent(
+            name: signTitle,
+            success: true,
+            detail: "Sign started with \(taskRequest.certificate.commonName)",
+            meta: [
+                "bundle": taskRequest.bundleIdentifier,
+                "cert": taskRequest.certificate.commonName,
+                "team": taskRequest.certificate.teamID,
+                "profile": taskRequest.profile.displayName,
+                "phase": "started"
+            ]
+        )
 
         let key = IslandTaskKey.sign(UUID())
         islandKey = key
@@ -1053,6 +1065,7 @@ final class SigningSession: ObservableObject {
             elapsed = Date().timeIntervalSince(startedAt)
         }
         let key = islandKey
+        let name = islandTitle.isEmpty ? (output?.deletingPathExtension().lastPathComponent ?? "IPA") : islandTitle
         if let output, !cancelled {
             SoundEffects.play(.success)
             phase = .completed
@@ -1060,6 +1073,16 @@ final class SigningSession: ObservableObject {
             outcome = .completed
             outputURL = output
             append("done  \(output.lastPathComponent)", level: .success)
+            ActivityLogStore.shared.signEvent(
+                name: name,
+                success: true,
+                detail: "Signed IPA ready",
+                meta: [
+                    "output": output.lastPathComponent,
+                    "path": output.path,
+                    "elapsed": String(format: "%.1fs", elapsed)
+                ]
+            )
             if let key {
                 IslandActivityManager.shared.finish(key: key, detail: output.lastPathComponent)
             }
@@ -1075,6 +1098,15 @@ final class SigningSession: ObservableObject {
             }
             SoundEffects.play(cancelled ? .fall : .error)
             append("failed  \(message)", level: .failure)
+            ActivityLogStore.shared.signEvent(
+                name: name,
+                success: false,
+                detail: message,
+                meta: [
+                    "cancelled": cancelled ? "yes" : "no",
+                    "elapsed": String(format: "%.1fs", elapsed)
+                ]
+            )
             if let key {
                 IslandActivityManager.shared.fail(
                     key: key,

@@ -375,6 +375,17 @@ struct SignedHomeView: View {
         let url = store.outputURL(for: record)
         installingID = record.id
         errorText = nil
+        let method = (preferNative && NativeInstaller.isStackReady)
+            ? "Native (AirShare / VPN + idevice)"
+            : "OTA · SigningInstaller"
+        ActivityLogStore.shared.installEvent(
+            name: record.displayName,
+            bundleID: record.bundleId,
+            version: record.version,
+            method: method,
+            phase: "Install started",
+            detail: url.lastPathComponent
+        )
         do {
             if preferNative, NativeInstaller.isStackReady {
                 let info = try SigningIPAInfo.read(url: url)
@@ -387,6 +398,15 @@ struct SignedHomeView: View {
             } else {
                 try await SigningInstaller.install(ipaURL: url)
             }
+            ActivityLogStore.shared.installEvent(
+                name: record.displayName,
+                bundleID: record.bundleId,
+                version: record.version,
+                method: method,
+                phase: "Install handed off",
+                level: .success,
+                detail: url.lastPathComponent
+            )
             if !preferNative {
                 TopBannerPresenter.shared.show(TopBanner(
                     message: "sign_install_handed_off".localized,
@@ -394,6 +414,15 @@ struct SignedHomeView: View {
                 ))
             }
         } catch {
+            ActivityLogStore.shared.installEvent(
+                name: record.displayName,
+                bundleID: record.bundleId,
+                version: record.version,
+                method: method,
+                phase: "Install failed",
+                level: .failure,
+                detail: error.localizedDescription
+            )
             errorText = error.localizedDescription
         }
         installingID = nil
