@@ -165,7 +165,12 @@
 "library_show_decrypt" = "Show Decrypt";
 "library_action_sign" = "Sign";
 "settings_section_general" = "General";
+"settings_section_signing" = "Signing";
 "settings_section_install" = "Install";
+"settings_signing_import_hint" = "Import a .p12 certificate (and optional .mobileprovision). Used when signing IPAs.";
+"settings_signing_empty" = "No certificates yet. Tap Import .p12 to add one.";
+"settings_signing_imported" = "Certificate imported";
+"settings_signing_profile_imported" = "Profile imported";
 "onboarding_pitch" = "All you need is to log in with your Apple ID and add a certificate. Pull App Store apps, decrypt them, and install — or pull apps from a repo, sign, and install over OTA or native.";
 "onboarding_pitch_lead" = "All you need is to log in with your Apple ID and add a certificate.";
 "onboarding_step_login_title" = "Apple ID + certificate";
