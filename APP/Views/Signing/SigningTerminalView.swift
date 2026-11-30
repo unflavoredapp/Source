@@ -130,11 +130,11 @@ struct SigningTerminalView: SwiftUI.View {
                         .padding(.bottom, 4)
 
                         ForEach(Array(steps.enumerated()), id: \.element.id) { i, st in
-                            let autoExpandFinished = done && i == steps.count - 1 && st.children.count <= 4
+                            // Stay fully collapsed unless the user hits "Show all".
                             DecryptAgentStepRow(
                                 step: st,
                                 isActive: !done && i == steps.count - 1,
-                                forceExpanded: showAll || autoExpandFinished,
+                                forceExpanded: showAll,
                                 now: now
                             )
                         }
@@ -189,7 +189,10 @@ struct SigningTerminalView: SwiftUI.View {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }
             }
-            .onChangeCompat(of: session.outcome) { _ in
+            .onChangeCompat(of: session.outcome) { new in
+                if new == .completed || new == .failed || new == .cancelled {
+                    showAll = false
+                }
                 withAnimation(.easeOut(duration: 0.12)) {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }
