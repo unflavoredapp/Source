@@ -90,6 +90,25 @@ final class AppDirectory: @unchecked Sendable {
         persistAsync()
     }
 
+    func remove(bundleId: String) {
+        let key = bundleId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        lock.lock()
+        let removed = entries.removeValue(forKey: key) != nil
+        if removed { dirty = true }
+        lock.unlock()
+        if removed { persistAsync() }
+    }
+
+    func clearAll() {
+        lock.lock()
+        let hadEntries = !entries.isEmpty
+        entries.removeAll()
+        if hadEntries { dirty = true }
+        lock.unlock()
+        if hadEntries { persistAsync() }
+    }
+
     func record(owned: [OwnedApp]) {
         guard !owned.isEmpty else { return }
         lock.lock()
