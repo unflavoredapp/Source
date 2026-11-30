@@ -1,7 +1,8 @@
 import Foundation
 
+/// Shared Store resolve → download → decrypt helpers (used by repo patch pipeline).
 @MainActor
-enum TelegramWorkerJobs {
+enum StoreFetchDecryptJobs {
     enum JobError: LocalizedError {
         case noAccount
         case notFound(String)
@@ -47,9 +48,7 @@ enum TelegramWorkerJobs {
         throw JobError.notFound(trimmed)
     }
 
-    /// `percent` is overall job progress 0…100 for sharp-card rings (nil = message only).
     typealias ProgressHandler = (_ message: String, _ percent: Int?) async -> Void
-    /// Live Library-style transfer snapshot while Store IPA bytes are flowing.
     typealias TransferHandler = (_ runtime: DownloadRuntime) async -> Void
 
     static func fetch(
@@ -59,7 +58,6 @@ enum TelegramWorkerJobs {
     ) async throws -> URL {
         guard AppStore.this.selectedAccount != nil else { throw JobError.noAccount }
 
-        // Silent password re-login before every fetch so we don't prompt for 2FA again.
         do {
             do {
                 _ = try await AppStore.this.ensureFreshStoreSession(force: false)
@@ -108,7 +106,6 @@ enum TelegramWorkerJobs {
                     throw JobError.downloadFailed(live.runtime.error ?? live.runtime.status.rawValue)
                 case .downloading, .waiting, .paused:
                     let raw = max(0, min(100, Int((live.runtime.progressValue * 100).rounded())))
-                    // Map download into 1…70 of the overall sharp-card ring.
                     let mapped = max(1, Int((Double(raw) / 100.0 * 70.0).rounded()))
                     if raw != lastReported {
                         lastReported = raw
@@ -116,7 +113,6 @@ enum TelegramWorkerJobs {
                     }
                 }
             }
-            // Match Library card cadence so the speed graph stays smooth.
             try await Task.sleep(nanoseconds: 200_000_000)
         }
         throw JobError.timeout("download")
@@ -174,7 +170,6 @@ enum TelegramWorkerJobs {
             try Task.checkCancellation()
             let fraction = job.log.fraction
             let raw = max(0, min(100, Int((fraction * 100).rounded())))
-            // Map decrypt into 72…98 of the overall ring.
             let mapped = 72 + Int((Double(raw) / 100.0 * 26.0).rounded())
             if raw != lastReported {
                 lastReported = raw
@@ -203,5 +198,4 @@ enum TelegramWorkerJobs {
         await onProgress("Downloaded — starting decrypt", 70)
         return try await decrypt(ipaURL: ipa, onProgress: onProgress)
     }
-
 }
