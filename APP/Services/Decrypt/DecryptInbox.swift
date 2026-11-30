@@ -366,6 +366,12 @@ final class DecryptInboxStore: ObservableObject {
 
         beginBackgroundAssertion()
 
+        // Prefer AppStoreCTL: never FairPlay-mremap a CDN/inbox IPA when the toggle is on.
+        if AppStoreCtl.shared.isPreferred, !job.metadata.bundleIdentifier.isEmpty {
+            runViaAppStoreCtl(job, token: token)
+            return
+        }
+
         Task { @MainActor in
             let record = await DecryptService.decryptFull(
                 ipaPath: job.url.path,
@@ -452,6 +458,113 @@ final class DecryptInboxStore: ObservableObject {
                 ]
             )
 
+            pump()
+        }
+    }
+
+    /// Install + export via appstorectl for inbox jobs when Prefer AppStoreCTL is on.
+    private func runViaAppStoreCtl(_ job: DecryptJob, token: DecryptCancelToken) {
+        job.log.reset(title: "APPSTORECTL")
+        job.log.append("▸ INSTALL  \(job.metadata.bundleIdentifier)")
+        DecryptActivityManager.shared.update(
+            key: IslandTaskKey.decrypt(job.id),
+            step: "AppStoreCTL"
+        )
+
+        let request = AppStoreCtl.InstallRequest(
+            bundleID: job.metadata.bundleIdentifier,
+            adamID: nil,
+            displayName: job.displayName,
+            outputDirectory: DecryptedFilesView.folderURL
+        )
+
+        Task { @MainActor in
+            do {
+                AppStoreCtl.shared.refresh()
+                let url = try await AppStoreCtl.shared.installAndExport(request) { [weak job] line in
+                    Task { @MainActor in
+                        job?.log.append(line)
+                    }
+                }
+                guard !token.isCancelled else {
+                    job.state = .cancelled
+                    job.message = "dc_err_cancelled".localized
+                    job.log.append("▸ CANCEL", level: .warning)
+                    job.log.finish()
+                    DecryptCoordinator.shared.finish(requestID: job.id)
+                    endBackgroundAssertion()
+                    DecryptActivityManager.shared.fail(
+                        key: IslandTaskKey.decrypt(job.id),
+                        reason: job.message ?? "",
+                        cancelled: true
+                    )
+                    SoundEffects.play(.fall)
+                    pump()
+                    return
+                }
+                job.outputURL = url
+                job.outputSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+                job.state = .completed
+                job.message = url.lastPathComponent
+                job.log.append("▸ DONE  \(url.lastPathComponent)", level: .success)
+                await PostDecryptStoreCleanup.removeStoreApp(
+                    bundleID: job.metadata.bundleIdentifier,
+                    displayName: job.displayName,
+                    via: "AppStoreCTL",
+                    force: true,
+                    log: job.log
+                )
+                job.log.finish()
+                DecryptCoordinator.shared.finish(requestID: job.id)
+                endBackgroundAssertion()
+                DecryptActivityManager.shared.finish(
+                    key: IslandTaskKey.decrypt(job.id),
+                    detail: job.outputSizeText ?? ""
+                )
+                ActivityLogStore.shared.decryptFinished(
+                    name: job.displayName,
+                    bundleID: job.metadata.bundleIdentifier,
+                    success: true,
+                    output: url.path,
+                    message: "appstorectl install + export",
+                    via: "AppStoreCTL",
+                    transcript: job.log.transcriptText,
+                    extra: [
+                        "input": job.url.path,
+                        "input_name": job.fileName,
+                        "output_name": url.lastPathComponent
+                    ]
+                )
+                NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
+                SoundEffects.play(.success)
+            } catch {
+                job.state = .failed
+                job.message = error.localizedDescription
+                job.log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
+                job.log.finish()
+                DecryptCoordinator.shared.finish(requestID: job.id)
+                endBackgroundAssertion()
+                failureAlert = "\(job.displayName)\n\n\(error.localizedDescription)"
+                DecryptActivityManager.shared.fail(
+                    key: IslandTaskKey.decrypt(job.id),
+                    reason: job.message ?? "",
+                    cancelled: false
+                )
+                ActivityLogStore.shared.decryptFinished(
+                    name: job.displayName,
+                    bundleID: job.metadata.bundleIdentifier,
+                    success: false,
+                    output: nil,
+                    message: error.localizedDescription,
+                    via: "AppStoreCTL",
+                    transcript: job.log.transcriptText,
+                    extra: [
+                        "input": job.url.path,
+                        "error": error.localizedDescription
+                    ]
+                )
+                SoundEffects.play(.error)
+            }
             pump()
         }
     }

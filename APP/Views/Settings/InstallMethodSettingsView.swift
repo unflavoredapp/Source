@@ -367,7 +367,9 @@ struct InstallMethodSettingsView: View {
                     }
                 }
                 .tint(accent)
-                .disabled(!available)
+                .onChangeCompat(of: preferAppStoreCtl) { enabled in
+                    if enabled { appStoreCtl.refresh() }
+                }
 
                 Text("appstorectl_hint".localized)
                     .font(.footnote)

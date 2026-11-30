@@ -25,15 +25,20 @@ enum ExternalProcess {
     }
 
     /// Runs `executable` with `arguments`, optionally streaming combined stdout/stderr lines.
+    /// - Parameter requireExists: When false, skip FileManager existence checks so jailbreak
+    ///   paths hidden from the sandbox can still be probed via posix_spawn (ENOENT → notFound).
     static func run(
         executable: String,
         arguments: [String] = [],
         environment: [String: String]? = nil,
+        requireExists: Bool = true,
         onLine: ((String) -> Void)? = nil
     ) throws -> Result {
-        guard FileManager.default.isExecutableFile(atPath: executable)
-                || FileManager.default.fileExists(atPath: executable) else {
-            throw Failure.notFound(executable)
+        if requireExists {
+            guard FileManager.default.isExecutableFile(atPath: executable)
+                    || FileManager.default.fileExists(atPath: executable) else {
+                throw Failure.notFound(executable)
+            }
         }
 
         var outPipe: [Int32] = [0, 0]
@@ -81,6 +86,10 @@ enum ExternalProcess {
         guard spawnRC == 0 else {
             close(outPipe[0])
             close(errPipe[0])
+            // ENOENT / EACCES often mean the sandbox cannot see a jailbreak binary.
+            if spawnRC == ENOENT || spawnRC == EACCES {
+                throw Failure.notFound(executable)
+            }
             throw Failure.spawn(String(cString: strerror(spawnRC)))
         }
 

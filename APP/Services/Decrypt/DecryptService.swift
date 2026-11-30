@@ -298,6 +298,7 @@ enum DecryptService {
     static func decrypt(
         _ record: DecryptRecord,
         cancelToken: DecryptCancelToken? = nil,
+        bypassCtlPreferGate: Bool = false,
         onEvent: (@Sendable (DecryptEvent) -> Void)? = nil
     ) async -> DecryptRecord {
         var updated = record
@@ -312,6 +313,7 @@ enum DecryptService {
                 try FairPlayDecryptor.decrypt(
                     ipaURL: URL(fileURLWithPath: path),
                     cancelToken: cancelToken,
+                    bypassCtlPreferGate: bypassCtlPreferGate,
                     onEvent: onEvent
                 )
             }.value
@@ -343,6 +345,7 @@ enum DecryptService {
     static func decryptFull(
         ipaPath: String,
         cancelToken: DecryptCancelToken? = nil,
+        bypassCtlPreferGate: Bool = false,
         onEvent: (@Sendable (DecryptEvent) -> Void)? = nil
     ) async -> DecryptRecord {
         let fileManager = FileManager.default
@@ -364,6 +367,11 @@ enum DecryptService {
             record.message = "dc_err_missing".localized
             return record
         }
-        return await decrypt(record, cancelToken: cancelToken, onEvent: onEvent)
+        return await decrypt(
+            record,
+            cancelToken: cancelToken,
+            bypassCtlPreferGate: bypassCtlPreferGate,
+            onEvent: onEvent
+        )
     }
 }

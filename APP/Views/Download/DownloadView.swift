@@ -2094,6 +2094,18 @@ struct DownloadCardView: SwiftUI.View {
 
     private func startDecrypt() {
         guard let path = request.localFilePath else { return }
+        if DecryptCoordinator.shared.isBusy {
+            if DecryptCoordinator.shared.activeRequestID == request.id { return }
+            decryptMessage = "dc_err_busy".localized
+            return
+        }
+
+        // Prefer AppStoreCTL: pull + decrypt via CLI — never FairPlay mremap on CDN IPAs.
+        if AppStoreCtl.shared.isPreferred, !request.bundleIdentifier.isEmpty, !request.isTestFlight {
+            startAppStoreCtlDecrypt()
+            return
+        }
+
         guard FairPlayDecryptor.isAvailable else {
             let report = AppGroupDiagnostics.inspect()
             decryptMessage = report.headline + "\n" + report.facts
@@ -2106,11 +2118,6 @@ struct DownloadCardView: SwiftUI.View {
             }
             decryptLog.finish()
             showDecryptTerminal = true
-            return
-        }
-        if DecryptCoordinator.shared.isBusy {
-            if DecryptCoordinator.shared.activeRequestID == request.id { return }
-            decryptMessage = "dc_err_busy".localized
             return
         }
 
@@ -2154,7 +2161,11 @@ struct DownloadCardView: SwiftUI.View {
                     return
                 }
             }
-            let record = await DecryptService.decryptFull(ipaPath: path, cancelToken: token) { event in
+            let record = await DecryptService.decryptFull(
+                ipaPath: path,
+                cancelToken: token,
+                bypassCtlPreferGate: request.isTestFlight
+            ) { event in
                 log.consume(event)
             }
             await MainActor.run {
@@ -2203,6 +2214,111 @@ struct DownloadCardView: SwiftUI.View {
             }
         }
         decryptTask = task
+    }
+
+    private func startAppStoreCtlDecrypt() {
+        let bundleID = request.bundleIdentifier
+        guard !bundleID.isEmpty else { return }
+
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+            isDecrypting = true
+            decryptOutcome = .running
+        }
+        showDecryptTerminal = true
+        decryptMessage = nil
+        decryptLog.reset(title: "APPSTORECTL")
+        decryptLog.append("▸ INSTALL  \(bundleID)")
+        if request.identifier > 0 {
+            decryptLog.append("adamId  \(request.identifier)")
+        }
+
+        let log = decryptLog
+        let token = DecryptCoordinator.shared.begin(requestID: request.id)
+        let installRequest = AppStoreCtl.InstallRequest(
+            bundleID: bundleID,
+            adamID: request.identifier > 0 ? request.identifier : nil,
+            displayName: request.name,
+            outputDirectory: DecryptedFilesView.folderURL
+        )
+
+        var backgroundTask: UIBackgroundTaskIdentifier = UIBackgroundTaskIdentifier.invalid
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "appstorectl-decrypt") {
+            if backgroundTask != UIBackgroundTaskIdentifier.invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTask)
+                backgroundTask = UIBackgroundTaskIdentifier.invalid
+            }
+        }
+
+        decryptTask = Task { @MainActor in
+            defer {
+                if backgroundTask != UIBackgroundTaskIdentifier.invalid {
+                    UIApplication.shared.endBackgroundTask(backgroundTask)
+                }
+                DecryptCoordinator.shared.finish(requestID: request.id)
+            }
+            do {
+                AppStoreCtl.shared.refresh()
+                let url = try await AppStoreCtl.shared.installAndExport(installRequest) { line in
+                    Task { @MainActor in
+                        log.append(line)
+                    }
+                }
+                if token.isCancelled {
+                    decryptOutcome = .cancelled
+                    decryptMessage = "dc_err_cancelled".localized
+                    log.append("▸ CANCEL", level: .warning)
+                    log.finish()
+                    isDecrypting = false
+                    SoundEffects.play(.fall)
+                    return
+                }
+                decryptedURL = url
+                decryptMessage = url.lastPathComponent
+                decryptOutcome = .completed
+                log.append("▸ DONE  \(url.lastPathComponent)", level: .success)
+                await PostDecryptStoreCleanup.removeStoreApp(
+                    bundleID: bundleID,
+                    displayName: request.name,
+                    via: "AppStoreCTL",
+                    force: true,
+                    log: log
+                )
+                log.finish()
+                isDecrypting = false
+                ActivityLogStore.shared.decryptFinished(
+                    name: request.name,
+                    bundleID: bundleID,
+                    success: true,
+                    output: url.path,
+                    message: "appstorectl install + export",
+                    via: "AppStoreCTL · Library",
+                    transcript: log.transcriptText,
+                    extra: [
+                        "adamId": request.identifier > 0 ? "\(request.identifier)" : "",
+                        "output_name": url.lastPathComponent
+                    ]
+                )
+                NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
+                SoundEffects.play(.rise)
+            } catch {
+                decryptOutcome = .failed
+                decryptMessage = error.localizedDescription
+                log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
+                log.finish()
+                isDecrypting = false
+                ActivityLogStore.shared.decryptFinished(
+                    name: request.name,
+                    bundleID: bundleID,
+                    success: false,
+                    output: nil,
+                    message: error.localizedDescription,
+                    via: "AppStoreCTL · Library",
+                    transcript: log.transcriptText,
+                    extra: ["error": error.localizedDescription]
+                )
+                SoundEffects.play(.error)
+            }
+        }
     }
 
     private func loadExistingDecrypted() {
