@@ -63,6 +63,8 @@ struct ActivityEvent: Identifiable, Codable, Equatable {
     let detail: String
     /// Structured extras (source URL, OTA method, size, bundle, version…).
     let meta: [String: String]
+    /// Full raw transcript — never trimmed for display; uN hides nothing.
+    let transcript: String
 
     init(
         id: UUID = UUID(),
@@ -71,7 +73,8 @@ struct ActivityEvent: Identifiable, Codable, Equatable {
         level: ActivityLevel = .info,
         title: String,
         detail: String = "",
-        meta: [String: String] = [:]
+        meta: [String: String] = [:],
+        transcript: String = ""
     ) {
         self.id = id
         self.date = date
@@ -80,6 +83,7 @@ struct ActivityEvent: Identifiable, Codable, Equatable {
         self.title = title
         self.detail = detail
         self.meta = meta
+        self.transcript = transcript
     }
 
     var exportBlock: String {
@@ -91,19 +95,26 @@ struct ActivityEvent: Identifiable, Codable, Equatable {
                 lines.append("  \(key): \(value)")
             }
         }
+        if !transcript.isEmpty {
+            lines.append("  --- transcript ---")
+            for line in transcript.split(separator: "\n", omittingEmptySubsequences: false) {
+                lines.append("  \(line)")
+            }
+        }
         return lines.joined(separator: "\n")
     }
 }
 
 /// Persistent ring buffer of user-visible app actions (download / decrypt / install / OTA / sign).
+/// Intentionally verbose — full transcripts, no redaction of technical detail.
 @MainActor
 final class ActivityLogStore: ObservableObject {
     static let shared = ActivityLogStore()
 
     @Published private(set) var events: [ActivityEvent] = []
 
-    private let defaultsKey = "UnL.activityLog.v1"
-    private let maxEvents = 400
+    private let defaultsKey = "UnL.activityLog.v2"
+    private let maxEvents = 800
 
     private init() {
         events = Self.load()
@@ -114,14 +125,16 @@ final class ActivityLogStore: ObservableObject {
         level: ActivityLevel = .info,
         title: String,
         detail: String = "",
-        meta: [String: String] = [:]
+        meta: [String: String] = [:],
+        transcript: String = ""
     ) {
         let event = ActivityEvent(
             kind: kind,
             level: level,
             title: title,
             detail: detail,
-            meta: meta
+            meta: meta,
+            transcript: transcript
         )
         events.insert(event, at: 0)
         if events.count > maxEvents {
@@ -147,16 +160,19 @@ final class ActivityLogStore: ObservableObject {
         bundleID: String,
         version: String,
         source: String?,
-        bytes: Int64? = nil
+        bytes: Int64? = nil,
+        extra: [String: String] = [:]
     ) {
         var meta: [String: String] = [
             "app": name,
             "bundle": bundleID,
             "version": version
         ]
+        for (k, v) in extra where !v.isEmpty { meta[k] = v }
         if let source, !source.isEmpty { meta["source"] = source }
         if let bytes, bytes > 0 {
             meta["size"] = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            meta["bytes"] = "\(bytes)"
         }
         record(
             kind: .download,
@@ -175,18 +191,23 @@ final class ActivityLogStore: ObservableObject {
         path: String?,
         bytes: Int64?,
         success: Bool,
-        error: String? = nil
+        error: String? = nil,
+        extra: [String: String] = [:]
     ) {
         var meta: [String: String] = [
             "app": name,
             "bundle": bundleID,
-            "version": version
+            "version": version,
+            "success": success ? "true" : "false"
         ]
+        for (k, v) in extra where !v.isEmpty { meta[k] = v }
         if let source, !source.isEmpty { meta["source"] = source }
         if let path, !path.isEmpty { meta["path"] = path }
         if let bytes, bytes > 0 {
             meta["size"] = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            meta["bytes"] = "\(bytes)"
         }
+        if let error, !error.isEmpty { meta["error"] = error }
         record(
             kind: .download,
             level: success ? .success : .failure,
@@ -202,20 +223,27 @@ final class ActivityLogStore: ObservableObject {
         success: Bool,
         output: String?,
         message: String?,
-        via: String = "FairPlay"
+        via: String = "FairPlay",
+        transcript: String = "",
+        extra: [String: String] = [:]
     ) {
         var meta: [String: String] = [
             "app": name,
             "bundle": bundleID,
-            "engine": via
+            "engine": via,
+            "success": success ? "true" : "false"
         ]
+        for (k, v) in extra where !v.isEmpty { meta[k] = v }
         if let output { meta["output"] = output }
+        if let message, !message.isEmpty { meta["message"] = message }
+        meta["transcript_lines"] = "\(transcript.split(separator: "\n", omittingEmptySubsequences: false).count)"
         record(
             kind: .decrypt,
             level: success ? .success : .failure,
             title: success ? "Decrypt finished · \(name)" : "Decrypt failed · \(name)",
             detail: message ?? (success ? "Removed FairPlay encryption" : "Decrypt did not complete"),
-            meta: meta
+            meta: meta,
+            transcript: transcript
         )
     }
 
@@ -227,7 +255,8 @@ final class ActivityLogStore: ObservableObject {
         phase: String,
         level: ActivityLevel = .info,
         detail: String = "",
-        extra: [String: String] = [:]
+        extra: [String: String] = [:],
+        transcript: String = ""
     ) {
         var meta = extra
         meta["app"] = name
@@ -243,7 +272,8 @@ final class ActivityLogStore: ObservableObject {
             level: level,
             title: "\(phase) · \(name)",
             detail: detail.isEmpty ? "Install via \(method)" : detail,
-            meta: meta
+            meta: meta,
+            transcript: transcript
         )
     }
 
@@ -251,16 +281,20 @@ final class ActivityLogStore: ObservableObject {
         name: String,
         success: Bool,
         detail: String = "",
-        meta: [String: String] = [:]
+        meta: [String: String] = [:],
+        transcript: String = ""
     ) {
         var m = meta
         m["app"] = name
+        m["success"] = success ? "true" : "false"
+        m["transcript_lines"] = "\(transcript.split(separator: "\n", omittingEmptySubsequences: false).count)"
         record(
             kind: .sign,
             level: success ? .success : .failure,
             title: success ? "Signed · \(name)" : "Sign failed · \(name)",
             detail: detail,
-            meta: m
+            meta: m,
+            transcript: transcript
         )
     }
 
@@ -270,7 +304,7 @@ final class ActivityLogStore: ObservableObject {
             level: line.localizedCaseInsensitiveContains("fail") ? .warning : .info,
             title: "Install server",
             detail: line,
-            meta: ["channel": "loopback"]
+            meta: ["channel": "loopback", "raw": line]
         )
     }
 
@@ -282,10 +316,36 @@ final class ActivityLogStore: ObservableObject {
     }
 
     private static func load() -> [ActivityEvent] {
-        guard let data = UserDefaults.standard.data(forKey: "UnL.activityLog.v1"),
-              let decoded = try? JSONDecoder().decode([ActivityEvent].self, from: data) else {
-            return []
+        // Prefer v2; fall back to v1 (no transcript) if present.
+        if let data = UserDefaults.standard.data(forKey: "UnL.activityLog.v2"),
+           let decoded = try? JSONDecoder().decode([ActivityEvent].self, from: data) {
+            return decoded
         }
-        return decoded
+        // Legacy v1 payloads without `transcript` — decode via a shim.
+        struct LegacyEvent: Codable {
+            let id: UUID
+            let date: Date
+            let kind: ActivityKind
+            let level: ActivityLevel
+            let title: String
+            let detail: String
+            let meta: [String: String]
+        }
+        if let data = UserDefaults.standard.data(forKey: "UnL.activityLog.v1"),
+           let legacy = try? JSONDecoder().decode([LegacyEvent].self, from: data) {
+            return legacy.map {
+                ActivityEvent(
+                    id: $0.id,
+                    date: $0.date,
+                    kind: $0.kind,
+                    level: $0.level,
+                    title: $0.title,
+                    detail: $0.detail,
+                    meta: $0.meta,
+                    transcript: ""
+                )
+            }
+        }
+        return []
     }
 }

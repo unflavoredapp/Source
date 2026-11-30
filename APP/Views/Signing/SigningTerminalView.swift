@@ -14,7 +14,8 @@ struct SigningTerminalView: SwiftUI.View {
     let onInstall: () -> Void
     let onDismiss: () -> Void
 
-    @State private var showAll = false
+    /// uN hides nothing — start fully expanded; user may still collapse.
+    @State private var showAll = true
     @State private var lastStepCount = 0
 
     private let green = Color(red: 0.2, green: 1.0, blue: 0.45)
@@ -189,10 +190,8 @@ struct SigningTerminalView: SwiftUI.View {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }
             }
-            .onChangeCompat(of: session.outcome) { new in
-                if new == .completed || new == .failed || new == .cancelled {
-                    showAll = false
-                }
+            .onChangeCompat(of: session.outcome) { _ in
+                showAll = true
                 withAnimation(.easeOut(duration: 0.12)) {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }

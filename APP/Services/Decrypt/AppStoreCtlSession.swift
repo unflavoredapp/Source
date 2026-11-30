@@ -64,9 +64,14 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
                     name: self.title,
                     bundleID: self.bundleID,
                     success: true,
-                    output: url.lastPathComponent,
+                    output: url.path,
                     message: "appstorectl install + export",
-                    via: "AppStoreCTL"
+                    via: "AppStoreCTL",
+                    transcript: self.log.transcriptText,
+                    extra: [
+                        "adamId": self.adamID.map(String.init) ?? "",
+                        "output_name": url.lastPathComponent
+                    ]
                 )
                 NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
                 SoundEffects.play(.rise)
@@ -81,7 +86,12 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
                     success: false,
                     output: nil,
                     message: error.localizedDescription,
-                    via: "AppStoreCTL"
+                    via: "AppStoreCTL",
+                    transcript: self.log.transcriptText,
+                    extra: [
+                        "adamId": self.adamID.map(String.init) ?? "",
+                        "error": error.localizedDescription
+                    ]
                 )
                 SoundEffects.play(.error)
             }

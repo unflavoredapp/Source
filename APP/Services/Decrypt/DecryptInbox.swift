@@ -355,7 +355,7 @@ final class DecryptInboxStore: ObservableObject {
         job.message = nil
         job.outputURL = nil
         job.log.reset(title: "INIT")
-        job.log.isExpanded = false
+        job.log.isExpanded = true
         job.resetFailures()
 
         DecryptActivityManager.shared.start(
@@ -428,9 +428,18 @@ final class DecryptInboxStore: ObservableObject {
                 name: job.displayName,
                 bundleID: job.metadata.bundleIdentifier,
                 success: job.state == .completed,
-                output: job.outputURL?.lastPathComponent,
+                output: job.outputURL?.path ?? job.outputURL?.lastPathComponent,
                 message: job.message,
-                via: "FairPlay"
+                via: "FairPlay",
+                transcript: job.log.transcriptText,
+                extra: [
+                    "input": job.url.path,
+                    "input_name": job.fileName,
+                    "size": "\(job.size)",
+                    "output_size": "\(job.outputSize)",
+                    "failed_paths": job.failedPaths.joined(separator: "\n"),
+                    "state": "\(job.state)"
+                ]
             )
 
             pump()

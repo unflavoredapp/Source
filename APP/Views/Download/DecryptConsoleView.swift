@@ -28,7 +28,8 @@ struct DecryptConsoleView: SwiftUI.View {
     /// When true, fills the screen (fullScreenCover). When false, embeds as a tall card.
     var fillsScreen: Bool = false
 
-    @State private var showAll = false
+    /// uN hides nothing — start fully expanded; user may still collapse.
+    @State private var showAll = true
     @State private var lastStepCount = 0
     @State private var resolvedIconPNG: Data? = nil
 
@@ -232,10 +233,9 @@ struct DecryptConsoleView: SwiftUI.View {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }
             }
-            .onChangeCompat(of: outcome) { new in
-                if new == .completed || new == .failed || new == .cancelled {
-                    showAll = false
-                }
+            .onChangeCompat(of: outcome) { _ in
+                // Keep transcripts expanded through the end state.
+                showAll = true
                 withAnimation(.easeOut(duration: 0.12)) {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }

@@ -952,7 +952,7 @@ final class SigningSession: ObservableObject {
     @Published private(set) var lines: [DecryptLogLine] = []
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var isRunning = false
-    @Published var isExpanded = false
+    @Published var isExpanded = true
     @Published private(set) var outputURL: URL?
     @Published private(set) var errorMessage: String?
 
@@ -970,11 +970,23 @@ final class SigningSession: ObservableObject {
         phase != .idle || !lines.isEmpty
     }
 
+    /// Full dump for activity / support — every sign line, nothing omitted.
+    var transcriptText: String {
+        lines.map { line in
+            let stamp = ISO8601DateFormatter.string(
+                from: line.time,
+                timeZone: .current,
+                formatOptions: [.withTime, .withColonSeparatorInTime]
+            )
+            return "\(stamp) [\(String(describing: line.level))] \(line.text)"
+        }.joined(separator: "\n")
+    }
+
     func start(_ taskRequest: SigningIPTask) {
         SoundEffects.play(.press)
         reset()
         isRunning = true
-        isExpanded = false
+        isExpanded = true
         outcome = .running
         phase = .preparing
         startedAt = Date()
@@ -984,6 +996,21 @@ final class SigningSession: ObservableObject {
         append("cert  \(taskRequest.certificate.commonName)  \(taskRequest.certificate.teamID)", level: .info)
         append("profile  \(taskRequest.profile.displayName)  \(taskRequest.profile.applicationIdentifier)", level: .info)
         append("bundle  \(taskRequest.bundleIdentifier)", level: .detail)
+        ActivityLogStore.shared.signEvent(
+            name: signTitle,
+            success: true,
+            detail: "Sign started with \(taskRequest.certificate.commonName)",
+            meta: [
+                "bundle": taskRequest.bundleIdentifier,
+                "cert": taskRequest.certificate.commonName,
+                "team": taskRequest.certificate.teamID,
+                "profile": taskRequest.profile.displayName,
+                "profile_app_id": taskRequest.profile.applicationIdentifier,
+                "ipa": taskRequest.ipa.url.lastPathComponent,
+                "ipa_path": taskRequest.ipa.url.path,
+                "phase": "started"
+            ]
+        )
 
         let key = IslandTaskKey.sign(UUID())
         islandKey = key
@@ -1053,6 +1080,7 @@ final class SigningSession: ObservableObject {
             elapsed = Date().timeIntervalSince(startedAt)
         }
         let key = islandKey
+        let name = islandTitle.isEmpty ? (output?.deletingPathExtension().lastPathComponent ?? "IPA") : islandTitle
         if let output, !cancelled {
             SoundEffects.play(.success)
             phase = .completed
@@ -1060,6 +1088,18 @@ final class SigningSession: ObservableObject {
             outcome = .completed
             outputURL = output
             append("done  \(output.lastPathComponent)", level: .success)
+            ActivityLogStore.shared.signEvent(
+                name: name,
+                success: true,
+                detail: "Signed IPA ready · \(output.path)",
+                meta: [
+                    "output": output.lastPathComponent,
+                    "path": output.path,
+                    "elapsed": String(format: "%.3fs", elapsed),
+                    "phase": "\(phase)"
+                ],
+                transcript: transcriptText
+            )
             if let key {
                 IslandActivityManager.shared.finish(key: key, detail: output.lastPathComponent)
             }
@@ -1075,6 +1115,17 @@ final class SigningSession: ObservableObject {
             }
             SoundEffects.play(cancelled ? .fall : .error)
             append("failed  \(message)", level: .failure)
+            ActivityLogStore.shared.signEvent(
+                name: name,
+                success: false,
+                detail: message,
+                meta: [
+                    "cancelled": cancelled ? "yes" : "no",
+                    "elapsed": String(format: "%.3fs", elapsed),
+                    "error": message
+                ],
+                transcript: transcriptText
+            )
             if let key {
                 IslandActivityManager.shared.fail(
                     key: key,

@@ -204,7 +204,7 @@ struct InstallLogView: View {
                 Text(event.title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Text(Self.timeString(event.date))
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -212,8 +212,9 @@ struct InstallLogView: View {
             }
             if !event.detail.isEmpty {
                 Text(event.detail)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !event.meta.isEmpty {
@@ -224,16 +225,28 @@ struct InstallLogView: View {
                                 Text(key)
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 64, alignment: .leading)
+                                    .frame(width: 72, alignment: .leading)
                                 Text(value)
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(.primary.opacity(0.85))
                                     .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
                 }
                 .padding(.top, 2)
+            }
+            if !event.transcript.isEmpty {
+                Text(event.transcript)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.75))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Color.white.opacity(0.04))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.top, 4)
             }
         }
         .padding(.vertical, 4)

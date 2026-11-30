@@ -155,10 +155,11 @@ struct DecryptAgentStepRow: View {
     @State private var openRaw: Set<UUID> = []
 
     private var collapsed: Bool {
-        // Always start collapsed — only expand when the user taps or "Show all" is on.
-        // (isActive still drives the running spinner / highlight, not disclosure.)
+        // User tap wins. Otherwise: Show-all / active / error / warn stay open.
         if let u = userCollapsed { return u }
-        return !forceExpanded
+        if forceExpanded || isActive { return false }
+        if step.kind == .error || step.kind == .warn { return false }
+        return true
     }
 
     private var titleColor: Color {
