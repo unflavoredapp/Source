@@ -49,12 +49,11 @@ struct SigningAppMetaCard: SwiftUI.View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(FlatChrome.elevated)
+                // Float on canvas — keep the dotted border only.
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [6]))
+                        .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [6]))
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)
         }
@@ -70,8 +69,6 @@ struct SigningAppMetaCard: SwiftUI.View {
                 Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).padding(.leading, 51)
                 identRow(icon: "number", label: "Version", text: $version, mono: true)
             }
-            .background(Color(white: 0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
 

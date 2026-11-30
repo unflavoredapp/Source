@@ -801,14 +801,7 @@ struct SignView: SwiftUI.View {
             }
         }
         .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-        )
+        // Float on canvas — no grey card chrome.
     }
 
     private func countPill(value: Int, title: String) -> some SwiftUI.View {
@@ -1826,14 +1819,8 @@ struct SignView: SwiftUI.View {
             content()
         }
         .padding(13)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+        // Float on canvas — no grey card chrome.
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-        ))
     }
 
     private func emptyRow(icon: String, title: String, hint: String, actionTitle: String, action: @escaping () -> Void) -> some SwiftUI.View {

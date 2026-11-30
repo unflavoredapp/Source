@@ -32,10 +32,6 @@ struct SigningExtensionCard: SwiftUI.View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 19.5)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [6]))
-                    )
                 }
                 .buttonStyle(.plain)
 
@@ -52,8 +48,11 @@ struct SigningExtensionCard: SwiftUI.View {
                 }
             }
             .padding(12)
-            .background(Color(white: 0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 13.5))
+            // Float — keep dotted border around the dylib area.
+            .overlay(
+                RoundedRectangle(cornerRadius: 13.5, style: .continuous)
+                    .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [6]))
+            )
         }
     }
 
@@ -110,8 +109,6 @@ struct SigningExtensionCard: SwiftUI.View {
             .tint(accent)
         }
         .padding(9)
-        .background(Color(white: 0.10))
-        .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 
     private func targetSummary(_ injection: SigningInjection) -> String {

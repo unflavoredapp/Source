@@ -75,13 +75,9 @@ struct SigningResultCard: SwiftUI.View {
             }
         }
         .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(isSelf ? Color.red.opacity(0.25) : Color.primary.opacity(0.06), lineWidth: 0.5)
+                .strokeBorder(isSelf ? Color.red.opacity(0.25) : Color.clear, lineWidth: 0.5)
         )
     }
 
