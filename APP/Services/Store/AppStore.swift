@@ -153,6 +153,35 @@ class AppStore: ObservableObject {
         }
     }
 
+    /// Prefer an Apple ID whose storefront matches `countryCode` (e.g. before App Store fetch).
+    @discardableResult
+    func selectAccountMatching(countryCode: String) -> Bool {
+        let want = countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !want.isEmpty else { return false }
+        guard let index = savedAccounts.firstIndex(where: {
+            $0.countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == want
+        }) else {
+            return false
+        }
+        if index != selectedAccountIndex {
+            switchToAccount(at: index)
+        }
+        return true
+    }
+
+    /// Next saved account after the current one (for autonomous storefront retry).
+    func nextAccountAfterSelected() -> Account? {
+        guard savedAccounts.count > 1 else { return nil }
+        let next = (selectedAccountIndex + 1) % savedAccounts.count
+        return savedAccounts[next]
+    }
+
+    /// All accounts other than the currently selected one.
+    func otherAccounts() -> [Account] {
+        guard let selected = selectedAccount else { return savedAccounts }
+        return savedAccounts.filter { $0.email.caseInsensitiveCompare(selected.email) != .orderedSame }
+    }
+
     func updateAccount(_ account: Account) {
         selectedAccount = account
         if let index = savedAccounts.firstIndex(where: { $0.email == account.email }) {

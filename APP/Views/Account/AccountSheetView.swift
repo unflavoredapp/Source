@@ -6,6 +6,7 @@ struct AccountSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showAddAccount = false
+    @State private var showCreateFreeAppleID = false
     @State private var selectedAccountForDetail: Account?
 
     var body: some View {
@@ -50,6 +51,11 @@ struct AccountSheetView: View {
             }
             .fullScreenCover(isPresented: $showAddAccount) {
                 AddAccountView()
+                    .environmentObject(appStore)
+                    .environmentObject(themeManager)
+            }
+            .fullScreenCover(isPresented: $showCreateFreeAppleID) {
+                CreateFreeAppleIDView()
                     .environmentObject(appStore)
                     .environmentObject(themeManager)
             }
@@ -260,6 +266,29 @@ struct AccountSheetView: View {
                     Text("add_account".localized)
                         .font(.system(size: 15))
                         .foregroundColor(.primary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary.opacity(0.6))
+                }
+            }
+
+            Button(action: {
+                showCreateFreeAppleID = true
+            }) {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle.badge.plus")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("create_free_apple_id".localized)
+                            .font(.system(size: 15))
+                            .foregroundColor(.primary)
+                        Text("create_free_apple_id_row_hint".localized)
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                    }
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))

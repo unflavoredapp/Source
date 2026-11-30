@@ -499,27 +499,6 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 }
             }
 
-            AuthenticationManager.shared.setCookies(account.cookies)
-
-            let storeAccount = Account(
-                name: account.email,
-                email: account.email,
-                firstName: account.firstName,
-                lastName: account.lastName,
-                passwordToken: account.storeResponse.passwordToken,
-                directoryServicesIdentifier: account.storeResponse.directoryServicesIdentifier,
-                dsPersonId: account.storeResponse.directoryServicesIdentifier,
-                cookies: account.cookies,
-                countryCode: account.countryCode,
-                pod: account.pod,
-                storeResponse: account.storeResponse,
-                deviceGUID: account.deviceGUID,
-                hsc: account.hsc,
-                adsid: account.adsid,
-                idmsToken: account.idmsToken,
-                kbsync: account.kbsync
-            )
-
             if request.runtime.status == DownloadStatus.cancelled || request.runtime.status == DownloadStatus.paused {
                 _ = await MainActor.run {
                     self.activeDownloads.remove(request.id)
@@ -529,12 +508,41 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 return
             }
 
-            let purchaseResult = await purchaseManager.purchaseAppIfNeeded(
-                appIdentifier: String(request.package.identifier),
-                account: storeAccount,
-                countryCode: account.countryCode,
-                isFree: request.package.isFree
-            )
+            var workingAccount = account
+            var purchaseResult = await self.purchase(for: request, account: workingAccount)
+
+            // Autonomous storefront switch: if this account's region can't fetch the app,
+            // try other signed-in Apple IDs (e.g. a free ID created for another country).
+            if case .failure(let error) = purchaseResult, case .invalidCountry = error {
+                let others = await MainActor.run { AppStore.this.otherAccounts() }
+                for candidate in others {
+                    await MainActor.run { AppStore.this.switchToAccount(candidate) }
+                    let refreshed: Account
+                    do {
+                        refreshed = try await AppStore.this.ensureFreshStoreSession(force: false)
+                    } catch {
+                        do {
+                            refreshed = try await AppStore.this.ensureFreshStoreSession(force: true)
+                        } catch {
+                            continue
+                        }
+                    }
+                    let retry = await self.purchase(for: request, account: refreshed)
+                    if case .success = retry {
+                        workingAccount = refreshed
+                        purchaseResult = retry
+                        break
+                    }
+                    if case .failure(let retryError) = retry, case .invalidCountry = retryError {
+                        continue
+                    }
+                    // Non-region failure on this account — keep trying remaining accounts.
+                    purchaseResult = retry
+                }
+            }
+
+            let storeAccount = Self.storeAccount(from: workingAccount)
+            AuthenticationManager.shared.setCookies(storeAccount.cookies)
 
             switch purchaseResult {
             case .success(let purchase):
@@ -594,6 +602,41 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 self.processNextInQueue()
             }
         }
+    }
+
+    private func purchase(
+        for request: DownloadRequest,
+        account: Account
+    ) async -> Result<PurchaseResult, PurchaseError> {
+        let storeAccount = Self.storeAccount(from: account)
+        AuthenticationManager.shared.setCookies(storeAccount.cookies)
+        return await purchaseManager.purchaseAppIfNeeded(
+            appIdentifier: String(request.package.identifier),
+            account: storeAccount,
+            countryCode: account.countryCode,
+            isFree: request.package.isFree
+        )
+    }
+
+    private static func storeAccount(from account: Account) -> Account {
+        Account(
+            name: account.email,
+            email: account.email,
+            firstName: account.firstName,
+            lastName: account.lastName,
+            passwordToken: account.storeResponse.passwordToken,
+            directoryServicesIdentifier: account.storeResponse.directoryServicesIdentifier,
+            dsPersonId: account.storeResponse.directoryServicesIdentifier,
+            cookies: account.cookies,
+            countryCode: account.countryCode,
+            pod: account.pod,
+            storeResponse: account.storeResponse,
+            deviceGUID: account.deviceGUID,
+            hsc: account.hsc,
+            adsid: account.adsid,
+            idmsToken: account.idmsToken,
+            kbsync: account.kbsync
+        )
     }
 
     private static func songVersionId(fromRawMetadata metadata: Any?) -> String? {
