@@ -10,7 +10,9 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
     let adamID: Int?
     let iconURL: URL?
 
-    @Published var log = DecryptLog(title: "APPSTORECTL")
+    /// Same pattern as `DecryptJob.log` — owned object, not `@Published`, so it can
+    /// be passed straight into `DecryptConsoleView`'s `@ObservedObject` parameter.
+    let log = DecryptLog(title: "APPSTORECTL")
     @Published var outcome: DecryptConsoleOutcome = .idle
     @Published var outputURL: URL?
     @Published var message: String?
