@@ -63,12 +63,10 @@ enum ExternalProcess {
         posix_spawn_file_actions_addclose(&fileActions, outPipe[1])
         posix_spawn_file_actions_addclose(&fileActions, errPipe[1])
 
-        if let currentDirectory, !currentDirectory.isEmpty {
-            // Best-effort cwd; login-shell path also cds via environment TMPDIR.
-            currentDirectory.withCString { dir in
-                _ = posix_spawn_file_actions_addchdir_np(&fileActions, dir)
-            }
-        }
+        // Note: posix_spawn_file_actions_addchdir_np is unavailable on iOS.
+        // Cwd is applied in runLoginShell via `cd … &&` (see below). Direct
+        // `run` callers should pass absolute paths / TMPDIR instead.
+        _ = currentDirectory
 
         let argvOwned = ([executable] + arguments).map { strdup($0) } + [nil]
         defer { argvOwned.forEach { free($0) } }
@@ -151,14 +149,23 @@ enum ExternalProcess {
             "/bin/bash",
             "/bin/sh"
         ]
+        // iOS cannot chdir via posix_spawn file actions — prefix the shell command.
+        let script: String
+        if let currentDirectory, !currentDirectory.isEmpty {
+            let escaped = currentDirectory
+                .replacingOccurrences(of: "'", with: "'\\''")
+            script = "cd '\(escaped)' && \(command)"
+        } else {
+            script = command
+        }
+
         var lastError: Error?
         for shell in shells {
             do {
                 return try run(
                     executable: shell,
-                    arguments: ["-lc", command],
+                    arguments: ["-lc", script],
                     environment: environment,
-                    currentDirectory: currentDirectory,
                     requireExists: false,
                     onLine: onLine
                 )
