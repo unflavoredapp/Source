@@ -33,11 +33,32 @@ struct RepoAppDetailSheet: View {
     @State private var pendingPatch: RepoPatchPipeline.Result?
     @State private var showInjectablePicker = false
     @State private var patchTransfer: RepoPatchPipeline.TransferSnapshot?
+    /// After a download, graph replaces versions until the user scrolls the detail sheet.
+    @State private var preferVersionsOverGraph = false
+    @State private var lastScrollY: CGFloat = 0
 
     private var accent: Color { themeManager.accentColor }
     private var storeOutdated: Bool {
         guard let probe = storeProbe else { return false }
         return VersionCompare.isNewer(remote: probe.storeVersion, than: app.version)
+    }
+
+    /// Versions not already on device — downloaded builds drop out of the list.
+    private var listedVersions: [SourceApp] {
+        group.versions.filter { !IPAInbox.has($0) }
+    }
+
+    private var hasDownloadGraph: Bool {
+        downloading || onDevice || !speedSamples.isEmpty
+    }
+
+    /// Graph occupies the versions slot until the user scrolls, then versions return.
+    private var showDownloadGraph: Bool {
+        hasDownloadGraph && !preferVersionsOverGraph
+    }
+
+    private var showVersionsList: Bool {
+        !showDownloadGraph
     }
 
     var body: some View {
@@ -74,16 +95,23 @@ struct RepoAppDetailSheet: View {
                             }
                         }
                     }
-                    Text("\(group.versions.count) Versions Available")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.secondary)
-                    // Show first 5 in the initial viewport; scroll for the rest.
-                    versionsAvailabilityList
-                    // Only offer Decrypt latest + inject when an App Store listing exists.
+
+                    if showVersionsList {
+                        Text("\(listedVersions.count) Versions Available")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        versionsAvailabilityList
+                    }
+
+                    if showDownloadGraph {
+                        serverDownloadCard
+                    }
+
+                    // Only when an App Store listing exists — never resurface after a failed probe.
                     if storeProbe != nil {
                         updateInjectCard
                     }
-                    if downloading || onDevice || !speedSamples.isEmpty { serverDownloadCard }
+
                     if let error {
                         Text(error)
                             .font(.caption)
@@ -92,6 +120,24 @@ struct RepoAppDetailSheet: View {
                     Spacer(minLength: 20)
                 }
                 .padding(16)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: RepoDetailScrollOffsetKey.self,
+                            value: geo.frame(in: .named("repoDetailScroll")).minY
+                        )
+                    }
+                )
+            }
+            .coordinateSpace(name: "repoDetailScroll")
+            .onPreferenceChange(RepoDetailScrollOffsetKey.self) { y in
+                // Any meaningful scroll while the graph is up swaps to versions.
+                if showDownloadGraph, abs(y - lastScrollY) > 28 {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        preferVersionsOverGraph = true
+                    }
+                }
+                lastScrollY = y
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 Color.clear.frame(height: 8)
@@ -275,15 +321,27 @@ struct RepoAppDetailSheet: View {
     }
 
     private var versionsAvailabilityList: some View {
-        let cap = min(group.versions.count, 5)
-        let height = CGFloat(cap) * 72 + CGFloat(max(0, cap - 1)) * 10
-        return ScrollView(showsIndicators: group.versions.count > 5) {
-            LazyVStack(spacing: 10) {
-                ForEach(group.versions) { v in versionRow(v) }
+        let versions = listedVersions
+        let cap = min(versions.count, 5)
+        let height = versions.isEmpty
+            ? 48
+            : CGFloat(cap) * 72 + CGFloat(max(0, cap - 1)) * 10
+        return Group {
+            if versions.isEmpty {
+                Text("All listed versions are already on device.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView(showsIndicators: versions.count > 5) {
+                    LazyVStack(spacing: 10) {
+                        ForEach(versions) { v in versionRow(v) }
+                    }
+                }
+                .frame(height: height)
+                .clipped()
             }
         }
-        .frame(height: height)
-        .clipped()
     }
 
     private func versionRow(_ v: SourceApp) -> some View {
@@ -639,6 +697,7 @@ struct RepoAppDetailSheet: View {
     private func download(_ target: SourceApp? = nil) async {
         let app = target ?? self.app
         downloading = true
+        preferVersionsOverGraph = false
         error = nil
         progress = 0
         completedBytes = 0
@@ -722,5 +781,12 @@ struct RepoAppDetailSheet: View {
             speedText = ""
             remainingTime = 0
         }
+    }
+}
+
+private struct RepoDetailScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
