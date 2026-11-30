@@ -412,6 +412,16 @@ final class DecryptInboxStore: ObservableObject {
             }
 
             if job.state == .completed {
+                // Clear any on-device App Store copy of this bundle so Sign → Install can replace it.
+                if !job.metadata.bundleIdentifier.isEmpty {
+                    await PostDecryptStoreCleanup.removeStoreApp(
+                        bundleID: job.metadata.bundleIdentifier,
+                        displayName: job.displayName,
+                        via: "FairPlay",
+                        force: false,
+                        log: job.log
+                    )
+                }
                 DecryptActivityManager.shared.finish(
                     key: IslandTaskKey.decrypt(job.id),
                     detail: job.outputSizeText ?? ""
