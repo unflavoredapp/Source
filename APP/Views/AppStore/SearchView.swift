@@ -263,6 +263,7 @@ struct SearchView: SwiftUI.View {
     @State var showDirectSheet = false
     @State var directInput = ""
     @State private var delistedHistory: [DirectoryEntry] = []
+    @State private var showTestFlightSheet = false
     @State private var showAppearance = false
     /// Opens DecryptConsoleView directly (skips the Import IPA inbox list).
     @State private var decryptConsoleJob: DecryptJob?
@@ -390,7 +391,7 @@ struct SearchView: SwiftUI.View {
                                     .accessibilityLabel("legacy_apps_delisted".localized)
                                 },
                                 leadingAccessory: {
-                                    searchChromeDeviceMenu
+                                    searchChromeLeadingCluster
                                 }
                             )
                             .environmentObject(themeManager)
@@ -419,7 +420,7 @@ struct SearchView: SwiftUI.View {
                 }
                 if !floatingTop {
                     ToolbarItem(placement: .topBarLeading) {
-                        searchChromeDeviceMenu
+                        searchChromeLeadingCluster
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         searchChromeTrailing
@@ -468,6 +469,10 @@ struct SearchView: SwiftUI.View {
             .fullScreenCover(isPresented: $showDirectSheet) {
                 directEntrySheet
                     .environmentObject(appStore)
+                    .environmentObject(themeManager)
+            }
+            .fullScreenCover(isPresented: $showTestFlightSheet) {
+                TestFlightDownloadView(showsCloseButton: true, showsNavigationStack: true)
                     .environmentObject(themeManager)
             }
             .fullScreenCover(isPresented: $showLoginSheet) {
@@ -544,7 +549,14 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    /// Device picker sits beside the palette on the left so the centered title can breathe.
+    /// Phone device filter + TestFlight catalog beside the palette on the left.
+    private var searchChromeLeadingCluster: some SwiftUI.View {
+        HStack(spacing: 8) {
+            searchChromeDeviceMenu
+            searchChromeTestFlightButton
+        }
+    }
+
     private var searchChromeDeviceMenu: some SwiftUI.View {
         Menu {
             ForEach(DeviceFamily.allCases, id: \.self) { type in
@@ -567,6 +579,21 @@ struct SearchView: SwiftUI.View {
                 .frame(width: 28, height: 28)
         }
         .accessibilityLabel(searchType.displayName)
+    }
+
+    private var searchChromeTestFlightButton: some SwiftUI.View {
+        Button {
+            SoundEffects.play(.tap)
+            showTestFlightSheet = true
+        } label: {
+            Image("TestFlightIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 26, height: 26)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("TestFlight")
     }
 
     private var searchChromeTrailing: some SwiftUI.View {
