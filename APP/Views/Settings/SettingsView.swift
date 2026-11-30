@@ -92,7 +92,7 @@ struct SettingsView: View {
 
                         settingsSection(header: "settings_section_signing".localized) {
                             settingsLink(
-                                title: "sign_import_cert_title".localized,
+                                title: "settings_signing_certificates".localized,
                                 subtitle: "settings_signing_import_hint".localized,
                                 systemImage: "checkmark.seal.fill",
                                 destination: SettingsCertificatesView()
