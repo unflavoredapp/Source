@@ -11,12 +11,10 @@ enum IPAInjectionExtractor {
 
     enum ExtractError: LocalizedError {
         case unreadable
-        case empty
 
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Could not read IPA for dylib extraction."
-            case .empty: return "No injectables found in the repo IPA."
             }
         }
     }
@@ -62,9 +60,10 @@ enum IPAInjectionExtractor {
         defer {
             try? FileManager.default.removeItem(at: extracted.staging)
         }
+        // No unique injectables is a soft outcome (binary-only patches, or everything
+        // already in the Store IPA) — caller opens the signer with the decrypted IPA.
         if extracted.items.isEmpty {
-            if extracted.excludedCount > 0 { return ([], extracted.excludedCount, nil) }
-            throw ExtractError.empty
+            return ([], extracted.excludedCount, nil)
         }
         var out: [SigningInjection] = []
         for item in extracted.items {
@@ -92,7 +91,9 @@ enum IPAInjectionExtractor {
             throw ExtractError.unreadable
         }
 
-        guard let appPrefix = appPrefix(in: entries) else { throw ExtractError.empty }
+        guard let appPrefix = appPrefix(in: entries) else {
+            throw ExtractError.unreadable
+        }
         let frameworksPrefix = appPrefix + "Frameworks/"
         let staging = FileManager.default.temporaryDirectory
             .appendingPathComponent("IPAInject-\(UUID().uuidString)", isDirectory: true)
@@ -161,10 +162,6 @@ enum IPAInjectionExtractor {
             }
         }
 
-        if results.isEmpty && excludedCount == 0 {
-            try? FileManager.default.removeItem(at: staging)
-            throw ExtractError.empty
-        }
         return (results, excludedCount, staging)
     }
 
