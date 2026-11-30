@@ -86,20 +86,42 @@ struct ActivityEvent: Identifiable, Codable, Equatable {
         self.transcript = transcript
     }
 
+    /// Markdown block so kinds read as distinct sections in the continual feed.
     var exportBlock: String {
         let stamp = ISO8601DateFormatter().string(from: date)
-        var lines = ["[\(stamp)] \(kind.rawValue.uppercased()) · \(level.rawValue) · \(title)"]
-        if !detail.isEmpty { lines.append("  \(detail)") }
-        for key in meta.keys.sorted() {
-            if let value = meta[key], !value.isEmpty {
-                lines.append("  \(key): \(value)")
+        let levelMark: String = {
+            switch level {
+            case .success: return "OK"
+            case .failure: return "FAIL"
+            case .warning: return "WARN"
+            case .info: return "INFO"
             }
+        }()
+        var lines = [
+            "",
+            "## \(kind.rawValue.uppercased()) · \(levelMark)",
+            "**\(title)**",
+            "`\(stamp)`"
+        ]
+        if !detail.isEmpty {
+            lines.append("")
+            lines.append(detail)
+        }
+        let metaLines = meta.keys.sorted().compactMap { key -> String? in
+            guard let value = meta[key], !value.isEmpty else { return nil }
+            return "- **\(key):** \(value)"
+        }
+        if !metaLines.isEmpty {
+            lines.append("")
+            lines.append(contentsOf: metaLines)
         }
         if !transcript.isEmpty {
-            lines.append("  --- transcript ---")
+            lines.append("")
+            lines.append("```")
             for line in transcript.split(separator: "\n", omittingEmptySubsequences: false) {
-                lines.append("  \(line)")
+                lines.append(String(line))
             }
+            lines.append("```")
         }
         return lines.joined(separator: "\n")
     }
@@ -148,9 +170,52 @@ final class ActivityLogStore: ObservableObject {
         persist()
     }
 
-    var exportText: String {
-        if events.isEmpty { return "(no activity yet)" }
-        return events.map(\.exportBlock).joined(separator: "\n\n")
+    /// Chronological (oldest → newest) continuous transcript — one feed, not cards.
+    var chronologicalEvents: [ActivityEvent] {
+        events.reversed()
+    }
+
+    /// Flattened continual log for on-screen feed + copy/export.
+    var continualFeedText: String {
+        if events.isEmpty {
+            return "_No activity yet — downloads, decrypts, signs, and installs append here._"
+        }
+        return chronologicalEvents.map(\.exportBlock).joined(separator: "\n")
+    }
+
+    var exportText: String { continualFeedText }
+
+    /// Full install-log document: fingerprint identity + privilege + continual feed.
+    func fingerprintDocument(
+        code: String,
+        privilegeTitle: String,
+        privilegeNote: String?,
+        fingerprintLines: [(String, String)]
+    ) -> String {
+        let fingerprint = fingerprintLines
+            .map { "- **\($0.0):** \($0.1)" }
+            .joined(separator: "\n")
+        var privilege = "- **Role:** \(privilegeTitle)"
+        if let privilegeNote, !privilegeNote.isEmpty {
+            privilege += "\n- **Note:** \(privilegeNote)"
+        }
+        return """
+        # UnL Install Log
+
+        ## License
+        `\(code)`
+
+        ## Privileges
+        \(privilege)
+
+        ## Fingerprint
+        \(fingerprint)
+
+        ---
+
+        # Continual feed
+        \(continualFeedText)
+        """
     }
 
     // MARK: - Convenience recorders
