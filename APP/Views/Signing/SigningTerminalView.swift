@@ -158,9 +158,11 @@ struct SigningTerminalView: SwiftUI.View {
                                     endedAt: session.lines.last?.time
                                 )
                             )
-                            summaryCard.padding(.top, 10)
+                            // AirShare: install tile replaces the summary icon while installing.
                             if installPhase != .idle {
-                                installStatusRow.padding(.top, 10)
+                                installStatusRow.padding(.top, 14)
+                            } else {
+                                summaryCard.padding(.top, 10)
                             }
                         } else if session.outcome == .failed || session.outcome == .cancelled {
                             if let message = session.errorMessage, !message.isEmpty {
@@ -225,7 +227,12 @@ struct SigningTerminalView: SwiftUI.View {
     }
 
     private var installStatusRow: some SwiftUI.View {
-        SigningInstallCard(phase: installPhase, accent: accentColor)
+        SigningInstallCard(
+            phase: installPhase,
+            accent: accentColor,
+            appName: appName,
+            iconPNG: iconPNG
+        )
     }
 
     // MARK: Bottom bar

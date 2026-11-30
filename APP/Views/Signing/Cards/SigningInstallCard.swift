@@ -1,137 +1,173 @@
 import SwiftUI
+import UIKit
 
+/// AirShare-style native install tile — centered icon + progress bar + status,
+/// not the Prepare/Connect/Transfer step strip.
 struct SigningInstallCard: SwiftUI.View {
     let phase: SigningInstallPhase
     let accent: Color
+    var appName: String = ""
+    var iconPNG: Data? = nil
 
-    var body: some SwiftUI.View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(color)
-                Text("sign_install_phase_title".localized)
-                    .font(.system(size: 13, weight: .bold))
-                Spacer()
-                Text(percent)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(color)
-            }
+    private let green = Color(red: 0.2, green: 1.0, blue: 0.45)
 
-            HStack(spacing: 4) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, title in
-                    VStack(spacing: 3) {
-                        ZStack {
-                            Circle()
-                                .fill(index <= step ? color : Color.primary.opacity(0.08))
-                                .frame(width: 18, height: 18)
-                            if index < step {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 8, weight: .bold))
-                                    .foregroundStyle(.white)
-                            } else {
-                                Text("\(index + 1)")
-                                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(index == step ? .white : .secondary)
-                            }
-                        }
-                        Text(title)
-                            .font(.system(size: 7.5, weight: .semibold))
-                            .foregroundStyle(index <= step ? color : .secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    if index < steps.count - 1 {
-                        Rectangle()
-                            .fill(index < step ? color.opacity(0.5) : Color.primary.opacity(0.08))
-                            .frame(height: 1)
-                            .offset(y: -7)
-                    }
-                }
-            }
-
-            ProgressView(value: progress)
-                .tint(color)
-                .scaleEffect(y: 0.75)
-
-            Text(message)
-                .font(.system(size: 9.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(color.opacity(0.18), lineWidth: 0.5)
-        )
+    private var done: Bool {
+        if case .delivered = phase { return true }
+        return false
     }
 
-    private var steps: [String] {
-        [
-            "sign_install_step_prepare".localized,
-            "sign_install_step_connect".localized,
-            "sign_install_step_transfer".localized,
-            "sign_install_step_install".localized,
-            "sign_install_step_deliver".localized
-        ]
+    private var failed: String? {
+        if case .failed(let message) = phase { return message }
+        return nil
     }
 
-    private var step: Int {
+    private var fraction: Double {
         switch phase {
-        case .idle, .preparing: return 0
-        case .connecting: return 1
-        case .transferring: return 2
-        case .awaitingSystem: return 3
-        case .delivered: return 4
-        case .failed: return 0
-        }
-    }
-
-    private var progress: Double {
-        switch phase {
-        case .transferring(let fraction): return max(0.05, min(0.95, fraction))
-        case .preparing: return 0.05
-        case .connecting: return 0.2
-        case .awaitingSystem: return 0.7
+        case .idle: return 0
+        case .preparing: return 0.08
+        case .connecting: return 0.22
+        case .transferring(let value): return max(0.08, min(0.95, value))
+        case .awaitingSystem: return 0.92
         case .delivered: return 1
         case .failed: return 0
-        case .idle: return 0
         }
     }
 
-    private var percent: String {
-        "\(Int(min(1, max(0, progress)) * 100))%"
-    }
-
-    private var color: Color {
+    private var status: String {
+        if let failed { return failed }
         switch phase {
-        case .failed: return .red
-        case .delivered: return .green
-        default: return accent
+        case .idle: return "Preparing…"
+        case .preparing: return "Preparing…"
+        case .connecting: return "Connecting…"
+        case .transferring: return "Sending…"
+        case .awaitingSystem: return "Installing…"
+        case .delivered: return "Sent to Home Screen"
+        case .failed: return ""
         }
     }
 
-    private var icon: String {
-        switch phase {
-        case .failed: return "exclamationmark.triangle.fill"
-        case .delivered: return "checkmark.seal.fill"
-        default: return "iphone.arrow.down"
+    private var displayName: String {
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "App" : trimmed
+    }
+
+    var body: some SwiftUI.View {
+        VStack(spacing: 12) {
+            ZStack {
+                iconThumb(76)
+                if !done && failed == nil {
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .fill(Color.black.opacity(0.5))
+                        .frame(width: 76, height: 76)
+                    Circle()
+                        .stroke(Color.white.opacity(0.25), lineWidth: 4)
+                        .frame(width: 34, height: 34)
+                    Circle()
+                        .trim(from: 0, to: max(0.04, fraction))
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .frame(width: 34, height: 34)
+                        .rotationEffect(.degrees(-90))
+                }
+                if done {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(green, .black)
+                        .background(Circle().fill(Color.black).frame(width: 22, height: 22))
+                        .offset(x: 30, y: 30)
+                }
+            }
+            .frame(width: 84, height: 84)
+
+            Text(displayName)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+
+            if failed == nil {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule()
+                            .fill(done ? green : accent)
+                            .frame(width: max(0, geometry.size.width * fraction))
+                    }
+                }
+                .frame(height: 5)
+                .padding(.horizontal, 40)
+            }
+
+            Text(status)
+                .font(.system(size: 14, weight: done ? .bold : .medium))
+                .foregroundStyle(
+                    failed != nil
+                        ? Color.red
+                        : (done ? green : Color.white.opacity(0.7))
+                )
+                .multilineTextAlignment(.center)
+
+            if !done && failed == nil {
+                keepAliveBanner
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+        .padding(.horizontal, 16)
+        .background(Color(white: 0.09))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .animation(.easeInOut(duration: 0.25), value: fraction)
+        .animation(.easeInOut(duration: 0.25), value: done)
+    }
+
+    @ViewBuilder
+    private var keepAliveBanner: some SwiftUI.View {
+        if BackgroundKeepAlive.enabled {
+            VStack(spacing: 4) {
+                Label("You can leave UNlicense", systemImage: "checkmark.shield.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(green)
+                Text("The install keeps going in the background and you'll get a notification when it's done.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .multilineTextAlignment(.center)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity)
+            .background(green.opacity(0.1))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.top, 4)
+        } else {
+            VStack(spacing: 4) {
+                Label("Keep UNlicense open", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(red: 1, green: 0.8, blue: 0.3))
+                Text("Please stay on this screen until the app finishes installing. Leaving UNlicense may interrupt the installation process.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .multilineTextAlignment(.center)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity)
+            .background(Color(red: 1, green: 0.8, blue: 0.3).opacity(0.1))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.top, 4)
         }
     }
 
-    private var message: String {
-        switch phase {
-        case .idle: return ""
-        case .preparing: return "sign_install_msg_preparing".localized
-        case .connecting: return "sign_install_msg_connecting".localized
-        case .transferring(let fraction): return String(format: "sign_install_msg_transferring".localized, Int(fraction * 100))
-        case .awaitingSystem: return "sign_install_msg_awaiting".localized
-        case .delivered: return "sign_install_msg_delivered".localized
-        case .failed(let message): return message
+    private func iconThumb(_ side: CGFloat) -> some SwiftUI.View {
+        Group {
+            if let iconPNG, let image = UIImage(data: iconPNG) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .fill(accent.opacity(0.18))
+                    .overlay(
+                        Image(systemName: "app.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(accent)
+                    )
+            }
         }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
     }
 }

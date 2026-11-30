@@ -435,7 +435,14 @@ struct SignView: SwiftUI.View {
                     }
 
                     if selectedIPA != nil, installPhase != .idle {
-                        SigningInstallCard(phase: installPhase, accent: accent)
+                        SigningInstallCard(
+                            phase: installPhase,
+                            accent: accent,
+                            appName: displayName.isEmpty
+                                ? (selectedIPA?.displayName ?? "")
+                                : displayName,
+                            iconPNG: effectiveIconPNG
+                        )
                     }
 
                     if !presentedAsSheet {
