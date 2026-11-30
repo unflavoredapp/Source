@@ -423,10 +423,6 @@ struct SignView: SwiftUI.View {
                     }
                     extensionCardView
 
-                    if !canSign && !session.isRunning && selectedIPA != nil {
-                        signingPreflight
-                    }
-
                     if selectedIPA != nil,
                        !showSigningTerminal,
                        session.outcome == .completed,

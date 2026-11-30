@@ -36,6 +36,7 @@ struct SettingsView: View {
                                 ThemePaletteController.shared.panelShown.toggle()
                             },
                             showsAccountRow: true,
+                            centersTitleInZStack: true,
                             trailing: { EmptyView() },
                             accountAccessory: {
                                 SettingsAccountChip()

@@ -33,6 +33,7 @@ struct BrowseView: View {
                                 ThemePaletteController.shared.panelShown.toggle()
                             },
                             showsAccountRow: true,
+                            centersTitleInZStack: true,
                             trailing: {
                                 browseTrailingActions(accented: true)
                             },

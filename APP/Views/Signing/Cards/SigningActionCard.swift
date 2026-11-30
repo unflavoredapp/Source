@@ -12,15 +12,6 @@ struct SigningActionCard: SwiftUI.View {
 
     var body: some SwiftUI.View {
         VStack(spacing: 0) {
-            if !canSign && !isRunning {
-                Text(hint)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
-            }
-
             HStack(alignment: .center, spacing: 8) {
                 Button {
                     onRepackage?()
