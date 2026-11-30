@@ -87,10 +87,11 @@ struct BrowseView: View {
                     }
                 }
             }
-            .navigationTitle(floatingTop && path.isEmpty ? "" : "sources_title".localized)
+            .navigationTitle(floatingTop ? "" : "sources_title".localized)
             .navigationBarTitleDisplayMode(floatingTop ? .inline : .large)
-            .toolbar(floatingTop && path.isEmpty ? .hidden : .automatic, for: .navigationBar)
-            .toolbarBackground(floatingTop && path.isEmpty ? .hidden : .visible, for: .navigationBar)
+            // Hide system bar for the whole stack when floating — source detail owns ChromeTopBar.
+            .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
+            .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
             .navigationDestination(for: RepoSource.self) { source in
                 SourceDetailView(source: source)
                     .environmentObject(themeManager)

@@ -6,6 +6,8 @@ struct SourceDetailView: View {
     let source: RepoSource
 
     @EnvironmentObject private var themeManager: ThemeManager
+    @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = SourceStore.shared
     @ObservedObject private var storeOutdated = StoreOutdatedCache.shared
 
@@ -32,7 +34,9 @@ struct SourceDetailView: View {
     }
 
     private var accent: Color { themeManager.accentColor }
+    private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
     private var current: RepoSource { store.sources.first { $0.id == source.id } ?? source }
+    private var appsCaption: String { "\(groups.count.formatted()) Apps" }
 
     init(source: RepoSource) {
         self.source = source
@@ -83,142 +87,118 @@ struct SourceDetailView: View {
         ZStack {
             FlatChrome.canvas.ignoresSafeArea()
 
-            List {
-                if let error {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .listRowBackground(FlatChrome.canvas)
-                        .listRowSeparator(.hidden)
-                }
-                if loading {
-                    HStack {
-                        Spacer()
-                        ProgressView().tint(accent)
-                        Spacer()
+            VStack(spacing: 0) {
+                if floatingTop {
+                    sourceChrome
+                        .padding(.top, 6)
+                        .padding(.bottom, 8)
+
+                    if showSearch {
+                        sourceSearchField
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    .listRowBackground(FlatChrome.canvas)
-                    .listRowSeparator(.hidden)
                 }
-                if !news.isEmpty {
-                    newsSection
-                        .listRowBackground(FlatChrome.canvas)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 0))
-                }
-                if parsed != nil {
-                    categoryRow
-                        .listRowBackground(FlatChrome.canvas)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 14, trailing: 0))
-                }
-                if !staffShown.isEmpty {
-                    staffSection
-                        .listRowBackground(FlatChrome.canvas)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
-                }
-                if twoColumns {
-                    ForEach(pairs, id: \.0.id) { l, r in
-                        HStack(alignment: .top, spacing: 12) {
-                            gridCard(l)
-                            if let r { gridCard(r) } else { Color.clear.frame(maxWidth: .infinity) }
+
+                List {
+                    if let error {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .listRowBackground(FlatChrome.canvas)
+                            .listRowSeparator(.hidden)
+                    }
+                    if loading {
+                        HStack {
+                            Spacer()
+                            ProgressView().tint(accent)
+                            Spacer()
                         }
                         .listRowBackground(FlatChrome.canvas)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .onAppear { loadMoreIfNeeded(current: r ?? l) }
                     }
-                } else {
-                    ForEach(visibleGroups) { g in
-                        appRow(g)
+                    if !news.isEmpty {
+                        newsSection
                             .listRowBackground(FlatChrome.canvas)
-                            .listRowSeparatorTint(FlatChrome.hairline)
-                            .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-                            .onAppear { loadMoreIfNeeded(current: g) }
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 0))
+                    }
+                    if parsed != nil {
+                        categoryRow
+                            .listRowBackground(FlatChrome.canvas)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 14, trailing: 0))
+                    }
+                    if !staffShown.isEmpty {
+                        staffSection
+                            .listRowBackground(FlatChrome.canvas)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
+                    }
+                    if twoColumns {
+                        ForEach(pairs, id: \.0.id) { l, r in
+                            HStack(alignment: .top, spacing: 12) {
+                                gridCard(l)
+                                if let r { gridCard(r) } else { Color.clear.frame(maxWidth: .infinity) }
+                            }
+                            .listRowBackground(FlatChrome.canvas)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                            .onAppear { loadMoreIfNeeded(current: r ?? l) }
+                        }
+                    } else {
+                        ForEach(visibleGroups) { g in
+                            appRow(g)
+                                .listRowBackground(FlatChrome.canvas)
+                                .listRowSeparatorTint(FlatChrome.hairline)
+                                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                                .onAppear { loadMoreIfNeeded(current: g) }
+                        }
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .refreshable { await load() }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .refreshable { await load() }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(floatingTop ? .hidden : .visible, for: .navigationBar)
+        .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                HStack(spacing: 8) {
-                    SourceIcon(
-                        url: current.iconURL,
-                        side: 24,
-                        fallback: current.name,
-                        locked: current.isLocked,
-                        accent: accent
-                    )
-                    Text(current.name.uppercased())
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
+            if !floatingTop {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        SourceIcon(
+                            url: current.iconURL,
+                            side: 24,
+                            fallback: current.name,
+                            locked: current.isLocked,
+                            accent: accent
+                        )
+                        Text(current.name.uppercased())
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
                 }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 14) {
-                    Button {
-                        withAnimation { showSearch.toggle() }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(accent)
-                    }
-                    Menu {
-                        ForEach(Sort.allCases, id: \.self) { s in
-                            Button(s.rawValue) { sort = s }
-                        }
-                        Divider()
-                        Button {
-                            twoColumns = false
-                        } label: {
-                            Label("List", systemImage: twoColumns ? "list.bullet" : "checkmark")
-                        }
-                        Button {
-                            twoColumns = true
-                        } label: {
-                            Label("Two columns", systemImage: twoColumns ? "checkmark" : "square.grid.2x2")
-                        }
-                        Divider()
-                        Button {
-                            Task { await load() }
-                        } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
-                        }
-                        Link(destination: current.url) {
-                            Label("Open repo.json", systemImage: "safari")
-                        }
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                            .foregroundStyle(accent)
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
+                    sourceTrailingActions
                 }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                countBar
-                if showSearch {
-                    TextField("Search \(current.name)", text: $search)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .padding(10)
-                        .background(FlatChrome.row)
-                        .foregroundStyle(.white)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(FlatChrome.hairline, lineWidth: 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+            if !floatingTop {
+                VStack(spacing: 0) {
+                    countBar
+                    if showSearch {
+                        sourceSearchField
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                    }
                 }
+                .background(FlatChrome.canvas.opacity(0.96))
             }
-            .background(FlatChrome.canvas.opacity(0.96))
         }
         .task {
             var cached = store.cachedParsedRepo(for: current)
@@ -247,9 +227,139 @@ struct SourceDetailView: View {
         }
     }
 
+    /// AirShare source chrome: ← Browse · icon+name · search/filter · Apps + SIGN IN.
+    private var sourceChrome: some View {
+        ChromeTopBar(
+            title: current.name.uppercased(),
+            leadingSystemImage: "chevron.left",
+            leadingAction: {
+                UISelectionFeedbackGenerator().selectionChanged()
+                dismiss()
+            },
+            accountRowCaption: appsCaption,
+            showsAccountRow: true,
+            centersTitleInZStack: true,
+            trailing: {
+                sourceTrailingActions
+            },
+            accountAccessory: {
+                sourceAccountAccessory
+            },
+            titleLeading: {
+                SourceIcon(
+                    url: current.iconURL,
+                    side: 26,
+                    fallback: current.name,
+                    locked: current.isLocked,
+                    accent: accent
+                )
+            },
+            underTitle: {
+                EmptyView()
+            },
+            leadingAccessory: {
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    dismiss()
+                } label: {
+                    Text("tab_browse".localized)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("tab_browse".localized)
+            }
+        )
+        .environmentObject(themeManager)
+    }
+
+    private var sourceTrailingActions: some View {
+        HStack(spacing: 14) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { showSearch.toggle() }
+            } label: {
+                Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("tab_search".localized)
+
+            Menu {
+                ForEach(Sort.allCases, id: \.self) { s in
+                    Button(s.rawValue) { sort = s }
+                }
+                Divider()
+                Button {
+                    twoColumns = false
+                } label: {
+                    Label("List", systemImage: twoColumns ? "list.bullet" : "checkmark")
+                }
+                Button {
+                    twoColumns = true
+                } label: {
+                    Label("Two columns", systemImage: twoColumns ? "checkmark" : "square.grid.2x2")
+                }
+                Divider()
+                Button {
+                    Task { await load() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                Link(destination: current.url) {
+                    Label("Open repo.json", systemImage: "safari")
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+        }
+    }
+
+    private var sourceSearchField: some View {
+        TextField("Search \(current.name)", text: $search)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .padding(10)
+            .background(FlatChrome.row)
+            .foregroundStyle(.white)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(FlatChrome.hairline, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private var sourceAccountAccessory: some View {
+        if downloading != nil {
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(InstallFingerprintStore.shared.code)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(accent.opacity(0.18))
+                        Capsule()
+                            .fill(accent)
+                            .frame(width: max(4, geo.size.width * progress))
+                    }
+                }
+                .frame(width: 88, height: 3)
+            }
+        } else {
+            SettingsAccountChip()
+                .environmentObject(themeManager)
+        }
+    }
+
     private var countBar: some View {
         HStack(spacing: 8) {
-            Text("\(groups.count.formatted()) Apps")
+            Text(appsCaption)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
@@ -272,6 +382,9 @@ struct SourceDetailView: View {
                     }
                     .frame(width: 88, height: 3)
                 }
+            } else {
+                SettingsAccountChip()
+                    .environmentObject(themeManager)
             }
         }
         .padding(.horizontal, 16)
