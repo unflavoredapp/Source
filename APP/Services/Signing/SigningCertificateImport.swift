@@ -97,6 +97,7 @@ struct SigningCertImportBundle {
 }
 
 enum SigningCertificateExporter {
+    @MainActor
     static func zipURL(for certificate: SigningCertificate, profile: SigningProfile?) throws -> URL {
         let store = SigningStore.shared
         let cleaned = String(certificate.displayName.map { $0.isLetter || $0.isNumber ? $0 : "_" })
