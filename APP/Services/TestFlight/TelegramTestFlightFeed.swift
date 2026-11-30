@@ -191,36 +191,53 @@ final class TelegramTestFlightFeed: ObservableObject {
     }
 
     private func enrichInvites(codes: [String]) async {
+        // Claim codes on the MainActor first — withTaskGroup's body is @Sendable
+        // and cannot mutate main-actor-isolated `enriching` / `invites`.
+        var remaining: [String] = []
+        remaining.reserveCapacity(codes.count)
+        for code in codes where enriching.insert(code).inserted {
+            remaining.append(code)
+        }
+        guard !remaining.isEmpty else { return }
+
+        let session = self.session
         await withTaskGroup(of: (String, JoinMetadata?).self) { group in
+            var index = 0
             var inFlight = 0
-            var iterator = codes.makeIterator()
-            func enqueueNext() {
-                while inFlight < 4, let code = iterator.next() {
-                    guard enriching.insert(code).inserted else { continue }
+
+            func fill() {
+                while inFlight < 4, index < remaining.count {
+                    let code = remaining[index]
+                    index += 1
                     inFlight += 1
-                    group.addTask { [session] in
+                    group.addTask {
                         let meta = await Self.fetchJoinMetadata(code: code, session: session)
                         return (code, meta)
                     }
                 }
             }
-            enqueueNext()
+
+            fill()
             for await (code, meta) in group {
                 inFlight -= 1
-                if let meta, let idx = invites.firstIndex(where: { $0.code == code }) {
-                    var invite = invites[idx]
-                    if let title = meta.name, !title.isEmpty {
-                        invite.name = title
-                    }
-                    if let icon = meta.iconURL {
-                        invite.iconURL = icon
-                    }
-                    invites[idx] = annotateOwnership(invite)
-                }
-                enriching.remove(code)
-                enqueueNext()
+                await applyEnrichment(code: code, meta: meta)
+                fill()
             }
         }
+    }
+
+    private func applyEnrichment(code: String, meta: JoinMetadata?) {
+        if let meta, let idx = invites.firstIndex(where: { $0.code == code }) {
+            var invite = invites[idx]
+            if let title = meta.name, !title.isEmpty {
+                invite.name = title
+            }
+            if let icon = meta.iconURL {
+                invite.iconURL = icon
+            }
+            invites[idx] = annotateOwnership(invite)
+        }
+        enriching.remove(code)
     }
 
     private struct JoinMetadata: Sendable {
