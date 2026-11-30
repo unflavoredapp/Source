@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Decrypt / App Store search row — Browse-style layout (size | version | provider,
 /// one-line description, download affordance, screenshot carousel).
@@ -76,13 +77,26 @@ struct AppSearchResultCardView: View {
     private var appIconView: some View {
         Group {
             if let iconURL = iconURLOverride ?? app.artworkUrl100 ?? app.artworkUrl512,
-               let url = URL(string: iconURL) {
+               let url = URL(string: iconURL), url.isFileURL,
+               let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+            } else if let iconURL = iconURLOverride ?? app.artworkUrl100 ?? app.artworkUrl512,
+                      let url = URL(string: iconURL) {
                 ResourceImage(
                     url: url,
                     pointSize: CGSize(width: 56, height: 56),
                     contentMode: .fill,
                     cornerRadius: 12,
-                    showsBorder: true
+                    showsBorder: true,
+                    placeholderColor: FlatChrome.row
                 )
                 .frame(width: 56, height: 56)
             } else {

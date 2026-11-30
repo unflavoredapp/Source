@@ -266,6 +266,9 @@ struct SearchView: SwiftUI.View {
     @State private var delistedLiveResults: [iTunesSearchResult] = []
     @State private var delistedSearching = false
     @State private var delistedSearchTask: Task<Void, Never>?
+    /// trackId / bundleId → artwork URL for Pinned + History rows missing icons.
+    @State private var delistedIconURLs: [String: String] = [:]
+    @State private var delistedIconEnrichTask: Task<Void, Never>?
     @State private var showTestFlightSheet = false
     @State private var showAppearance = false
     /// Opens DecryptConsoleView directly (skips the Import IPA inbox list).
@@ -2729,7 +2732,7 @@ struct SearchView: SwiftUI.View {
                                     delistedRow(
                                         title: entry.name,
                                         subtitle: "ID \(entry.id)",
-                                        iconURL: nil,
+                                        iconURL: delistedIconURL(forPinned: entry),
                                         systemFallback: "archivebox"
                                     )
                                 }
@@ -2767,7 +2770,7 @@ struct SearchView: SwiftUI.View {
                                     delistedRow(
                                         title: entry.name,
                                         subtitle: entry.bundleId,
-                                        iconURL: entry.iconURL,
+                                        iconURL: delistedIconURL(forHistory: entry),
                                         systemFallback: "app.fill"
                                     )
                                 }
@@ -2840,10 +2843,15 @@ struct SearchView: SwiftUI.View {
                         .foregroundColor(themeManager.accentColor)
                 }
             }
-            .onAppear { reloadDelistedHistory() }
+            .onAppear {
+                reloadDelistedHistory()
+                scheduleDelistedIconEnrichment()
+            }
             .onDisappear {
                 delistedSearchTask?.cancel()
                 delistedSearchTask = nil
+                delistedIconEnrichTask?.cancel()
+                delistedIconEnrichTask = nil
             }
         }
         .navigationViewStyle(.stack)
@@ -2862,6 +2870,148 @@ struct SearchView: SwiftUI.View {
     }
 
     private func reloadDelistedHistory() {
+        delistedHistory = AppDirectory.shared.allEntries()
+        scheduleDelistedIconEnrichment()
+    }
+
+    private func delistedIconURL(forPinned entry: NameDirectoryEntry) -> String? {
+        if let cached = delistedIconURLs[entry.id], !cached.isEmpty { return cached }
+        if let trackId = Int(entry.id),
+           let stored = AppDirectory.shared.entry(forTrackId: trackId)?.iconURL,
+           !stored.isEmpty {
+            return stored
+        }
+        return nil
+    }
+
+    private func delistedIconURL(forHistory entry: DirectoryEntry) -> String? {
+        if let icon = entry.iconURL, !icon.isEmpty { return icon }
+        if let trackId = entry.trackId, trackId > 0,
+           let cached = delistedIconURLs[String(trackId)], !cached.isEmpty {
+            return cached
+        }
+        if let cached = delistedIconURLs[entry.bundleId], !cached.isEmpty {
+            return cached
+        }
+        return nil
+    }
+
+    private func scheduleDelistedIconEnrichment() {
+        delistedIconEnrichTask?.cancel()
+        delistedIconEnrichTask = Task { await enrichMissingDelistedIcons() }
+    }
+
+    @MainActor
+    private func enrichMissingDelistedIcons() async {
+        let region = appStore.sessionStorefrontCountry
+        var neededTrackIds: [Int] = []
+        var seen = Set<Int>()
+
+        for entry in NameDirectory.all {
+            guard let trackId = Int(entry.id), trackId > 0, seen.insert(trackId).inserted else { continue }
+            if delistedIconURL(forPinned: entry) != nil { continue }
+            neededTrackIds.append(trackId)
+        }
+        for entry in delistedHistory {
+            if let icon = entry.iconURL, !icon.isEmpty { continue }
+            if let trackId = entry.trackId, trackId > 0, seen.insert(trackId).inserted {
+                neededTrackIds.append(trackId)
+            }
+        }
+
+        guard !neededTrackIds.isEmpty else { return }
+
+        let countries = [region.lowercased(), "us", "cn"].filter { !$0.isEmpty }
+        var uniqueCountries: [String] = []
+        var seenCountry = Set<String>()
+        for country in countries where seenCountry.insert(country).inserted {
+            uniqueCountries.append(country)
+        }
+
+        var found: [Int: String] = [:]
+        for country in uniqueCountries {
+            let missing = neededTrackIds.filter { found[$0] == nil }
+            guard !missing.isEmpty else { break }
+            let chunked = stride(from: 0, to: missing.count, by: 50).map {
+                Array(missing[$0..<min($0 + 50, missing.count)])
+            }
+            for chunk in chunked {
+                guard !Task.isCancelled else { return }
+                let joined = chunk.map(String.init).joined(separator: ",")
+                guard let url = URL(string: "https://itunes.apple.com/lookup?id=\(joined)&country=\(country)&entity=software"),
+                      let (data, _) = try? await URLSession.shared.data(from: url),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let results = json["results"] as? [[String: Any]] else { continue }
+                for item in results {
+                    guard let trackId = item["trackId"] as? Int else { continue }
+                    let artwork = (item["artworkUrl512"] as? String)
+                        ?? (item["artworkUrl100"] as? String)
+                        ?? (item["artworkUrl60"] as? String)
+                    guard let artwork, !artwork.isEmpty else { continue }
+                    found[trackId] = artwork
+                }
+            }
+        }
+
+        // Still-missing track IDs (often fully delisted): try agzy artwork.
+        let stillMissing = neededTrackIds.filter { found[$0] == nil }
+        for trackId in stillMissing.prefix(30) {
+            guard !Task.isCancelled else { return }
+            if let artwork = await Self.agzyArtworkURL(trackId: trackId) {
+                found[trackId] = artwork
+            }
+        }
+
+        guard !Task.isCancelled else { return }
+
+        for (trackId, artwork) in found {
+            delistedIconURLs[String(trackId)] = artwork
+            if let existing = AppDirectory.shared.entry(forTrackId: trackId) {
+                var updated = existing
+                if (updated.iconURL ?? "").isEmpty {
+                    updated.iconURL = artwork
+                    AppDirectory.shared.record(entry: updated)
+                }
+            }
+        }
+
+        // Bundle-id history without trackId: try one-by-one lookup.
+        for entry in delistedHistory where (entry.iconURL ?? "").isEmpty && (entry.trackId ?? 0) <= 0 {
+            guard !entry.bundleId.isEmpty, delistedIconURLs[entry.bundleId] == nil else { continue }
+            guard !Task.isCancelled else { return }
+            if let hit = await Self.lookupAcrossRegions(bundleId: entry.bundleId, accountRegion: region),
+               let artwork = hit.artworkUrl512 ?? hit.artworkUrl100 ?? hit.artworkUrl60 {
+                delistedIconURLs[entry.bundleId] = artwork
+                var updated = entry
+                updated.iconURL = artwork
+                if hit.trackId > 0 { updated.trackId = hit.trackId }
+                AppDirectory.shared.record(entry: updated)
+            }
+        }
+
+        if !found.isEmpty {
+            reloadDelistedHistoryWithoutEnrich()
+        }
+    }
+
+    private static func agzyArtworkURL(trackId: Int) async -> String? {
+        guard trackId > 0,
+              let url = URL(string: "https://app.agzy.cn/searchVersion?appid=\(trackId)") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        for key in ["pic", "icon", "artworkUrl512", "artworkUrl100"] {
+            if let value = obj[key] as? String, !value.isEmpty, value.contains("http") {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private func reloadDelistedHistoryWithoutEnrich() {
         delistedHistory = AppDirectory.shared.allEntries()
     }
 
@@ -2903,23 +3053,48 @@ struct SearchView: SwiftUI.View {
     @MainActor
     private func runDelistedNameSearch(_ term: String) async {
         delistedSearching = true
-        let hits = await fetchLegacyApps(term: term, exclude: [])
+        let rawHits = await fetchLegacyApps(term: term, exclude: [])
         guard !Task.isCancelled else { return }
-        delistedLiveResults = hits
-        if !hits.isEmpty {
-            AppDirectory.shared.record(apps: hits)
+        // Agzy hits often lack bundleId — resolve so icons persist into history.
+        var resolved: [iTunesSearchResult] = []
+        for hit in rawHits {
+            if hit.bundleId.isEmpty {
+                resolved.append(await Self.resolveDelistedApp(hit))
+            } else {
+                resolved.append(hit)
+            }
+        }
+        delistedLiveResults = resolved
+        if !resolved.isEmpty {
+            AppDirectory.shared.record(apps: resolved)
+            for hit in resolved {
+                if let artwork = hit.artworkUrl512 ?? hit.artworkUrl100 ?? hit.artworkUrl60, !artwork.isEmpty {
+                    if hit.trackId > 0 { delistedIconURLs[String(hit.trackId)] = artwork }
+                    if !hit.bundleId.isEmpty { delistedIconURLs[hit.bundleId] = artwork }
+                }
+            }
             reloadDelistedHistory()
         }
         delistedSearching = false
     }
 
     private func openDelistedLiveResult(_ app: iTunesSearchResult) {
-        AppDirectory.shared.record(apps: [app])
-        reloadDelistedHistory()
-        searchResult.insert(app, at: 0)
-        showDirectSheet = false
-        directInput = ""
-        delistedLiveResults = []
+        Task {
+            let resolved = app.bundleId.isEmpty ? await Self.resolveDelistedApp(app) : app
+            await MainActor.run {
+                AppDirectory.shared.record(apps: [resolved])
+                if let artwork = resolved.artworkUrl512 ?? resolved.artworkUrl100 ?? resolved.artworkUrl60,
+                   !artwork.isEmpty {
+                    if resolved.trackId > 0 { delistedIconURLs[String(resolved.trackId)] = artwork }
+                    if !resolved.bundleId.isEmpty { delistedIconURLs[resolved.bundleId] = artwork }
+                }
+                reloadDelistedHistory()
+                searchResult.insert(resolved, at: 0)
+                showDirectSheet = false
+                directInput = ""
+                delistedLiveResults = []
+            }
+        }
     }
 
     @ViewBuilder
@@ -2930,13 +3105,14 @@ struct SearchView: SwiftUI.View {
         systemFallback: String
     ) -> some View {
         HStack(spacing: 10) {
-            if let iconURL, let url = URL(string: iconURL) {
+            if let iconURL, let url = URL(string: iconURL), !iconURL.isEmpty {
                 ResourceImage(
                     url: url,
                     pointSize: CGSize(width: 36, height: 36),
                     contentMode: .fill,
                     cornerRadius: 8,
-                    showsBorder: true
+                    showsBorder: true,
+                    placeholderColor: FlatChrome.row
                 )
                 .frame(width: 36, height: 36)
             } else {

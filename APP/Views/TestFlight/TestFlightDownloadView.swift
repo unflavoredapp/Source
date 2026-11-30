@@ -568,16 +568,20 @@ struct TestFlightDownloadView: View {
         metadata[app.id] ?? fallbackResult(for: app)
     }
 
-    /// Prefer a real cached TF icon file; otherwise let iTunes artwork on the card win.
+    /// Prefer remote App Store artwork when present, then a cached TF icon file / template URL.
     private func catalogIconURL(for app: TestFlightApp) -> String? {
+        if let meta = metadata[app.id],
+           let remote = meta.artworkUrl512 ?? meta.artworkUrl100 ?? meta.artworkUrl60,
+           let remoteURL = URL(string: remote),
+           let scheme = remoteURL.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            return remote
+        }
         if let url = TFIcon.resolvedURL(storedURL: app.iconURL, appID: app.appID) {
             if url.isFileURL {
                 return FileManager.default.fileExists(atPath: url.path) ? url.absoluteString : nil
             }
             return url.absoluteString
-        }
-        if let meta = metadata[app.id] {
-            return meta.artworkUrl512 ?? meta.artworkUrl100 ?? meta.artworkUrl60
         }
         return nil
     }
