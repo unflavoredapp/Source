@@ -1,8 +1,8 @@
 import SwiftUI
 import SafariServices
 
-/// Guided flow to create a free Apple ID for App Store fetch (often a different storefront),
-/// then sign it in so it can be switched for retrieval.
+/// Create Free Apple ID → Apple’s official create/verify flow → existing Add Apple ID sign-in.
+/// New accounts are saved through `AppStore.loginAccount` / AuthenticationManager and appear under Switch Account.
 struct CreateFreeAppleIDView: View {
     @EnvironmentObject private var appStore: AppStore
     @EnvironmentObject private var themeManager: ThemeManager
@@ -11,13 +11,13 @@ struct CreateFreeAppleIDView: View {
     @State private var selectedCountry = (Locale.current.region?.identifier ?? "US").uppercased()
     @State private var showSafari = false
     @State private var showAddAccount = false
-    @State private var tipExpanded = true
+    @State private var accountsBeforeSignIn = 0
+    @State private var openedCreateFlow = false
 
     private var accent: Color { themeManager.accentColor }
     private var panel: Color { Color(.secondarySystemBackground).opacity(0.92) }
     private var hairline: Color { Color.primary.opacity(0.08) }
 
-    /// Common App Store countries for free-ID storefront picking.
     private static let storefrontCountries: [String] = [
         "US", "CA", "GB", "IE", "AU", "NZ",
         "DE", "FR", "IT", "ES", "NL", "BE", "AT", "CH", "SE", "NO", "DK", "FI", "PL",
@@ -25,10 +25,13 @@ struct CreateFreeAppleIDView: View {
         "BR", "MX", "AR", "CL", "CO", "AE", "SA", "TR", "IL", "ZA", "EG", "RU", "UA",
     ]
 
+    /// Official Apple Account creation URL with locale matching the selected storefront country.
     private var createURL: URL {
-        // Official Apple ID creation page. Country is chosen during Apple's signup;
-        // we surface the target storefront so users pick the matching country there.
-        URL(string: "https://account.apple.com/account")!
+        var components = URLComponents(string: "https://account.apple.com/account")!
+        components.queryItems = [
+            URLQueryItem(name: "locale", value: Self.localeIdentifier(for: selectedCountry)),
+        ]
+        return components.url ?? URL(string: "https://account.apple.com/account")!
     }
 
     var body: some View {
@@ -36,11 +39,12 @@ struct CreateFreeAppleIDView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     header
-                    whyCard
                     countryCard
                     stepsCard
-                    openCreateButton
-                    signInButton
+                    primaryButton
+                    if openedCreateFlow {
+                        continueSignInButton
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -55,19 +59,25 @@ struct CreateFreeAppleIDView: View {
                         .foregroundStyle(accent)
                 }
             }
-            .sheet(isPresented: $showSafari) {
+            .fullScreenCover(isPresented: $showSafari, onDismiss: {
+                // After create + verification on Apple’s site, return to existing Add Apple ID flow.
+                openedCreateFlow = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    presentAddAccount()
+                }
+            }) {
                 SafariWebView(url: createURL, isPresented: $showSafari)
             }
-            .fullScreenCover(isPresented: $showAddAccount) {
+            .fullScreenCover(isPresented: $showAddAccount, onDismiss: {
+                // loginAccount already persisted the session; if a new ID was added, show Switch Account.
+                if appStore.savedAccounts.count > accountsBeforeSignIn {
+                    SoundEffects.play(.rise)
+                    dismiss()
+                }
+            }) {
                 AddAccountView()
                     .environmentObject(appStore)
                     .environmentObject(themeManager)
-            }
-            .onChangeCompat(of: showAddAccount) { open in
-                // After signing in the new ID, close this guide so Switch Account is visible.
-                if !open, appStore.savedAccounts.count > 1 {
-                    dismiss()
-                }
             }
         }
         .navigationViewStyle(.stack)
@@ -84,42 +94,6 @@ struct CreateFreeAppleIDView: View {
         }
         .padding(.horizontal, 4)
         .padding(.top, 4)
-    }
-
-    private var whyCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { tipExpanded.toggle() }
-            } label: {
-                HStack {
-                    Image(systemName: "lightbulb.fill")
-                        .foregroundStyle(accent)
-                    Text("create_free_apple_id_why_title".localized)
-                        .font(.system(size: 15, weight: .bold))
-                    Spacer()
-                    Image(systemName: tipExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if tipExpanded {
-                Text("create_free_apple_id_why_body".localized)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(panel)
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(hairline, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var countryCard: some View {
@@ -167,10 +141,11 @@ struct CreateFreeAppleIDView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("create_free_apple_id_steps_title".localized)
                 .font(.system(size: 15, weight: .bold))
-            step(1, "create_free_apple_id_step1".localized)
-            step(2, String(format: "create_free_apple_id_step2".localized, RegionNames.localizedName(for: selectedCountry)))
-            step(3, "create_free_apple_id_step3".localized)
-            step(4, "create_free_apple_id_step4".localized)
+            step(1, String(format: "create_free_apple_id_step_country".localized, RegionNames.localizedName(for: selectedCountry)))
+            step(2, "create_free_apple_id_step_apple".localized)
+            step(3, "create_free_apple_id_step_verify".localized)
+            step(4, "create_free_apple_id_step_signin".localized)
+            step(5, "create_free_apple_id_step_switch".localized)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -196,8 +171,9 @@ struct CreateFreeAppleIDView: View {
         }
     }
 
-    private var openCreateButton: some View {
+    private var primaryButton: some View {
         Button {
+            UserDefaults.standard.set(selectedCountry, forKey: "createFreeAppleIDPreferredCountry")
             showSafari = true
         } label: {
             HStack(spacing: 8) {
@@ -214,9 +190,9 @@ struct CreateFreeAppleIDView: View {
         .buttonStyle(.plain)
     }
 
-    private var signInButton: some View {
+    private var continueSignInButton: some View {
         Button {
-            showAddAccount = true
+            presentAddAccount()
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "person.badge.plus")
@@ -235,6 +211,11 @@ struct CreateFreeAppleIDView: View {
         .buttonStyle(.plain)
     }
 
+    private func presentAddAccount() {
+        accountsBeforeSignIn = appStore.savedAccounts.count
+        showAddAccount = true
+    }
+
     private func flag(_ country: String) -> String {
         let base: UInt32 = 127397
         var s = ""
@@ -244,5 +225,23 @@ struct CreateFreeAppleIDView: View {
             }
         }
         return s
+    }
+
+    /// BCP-47 locale Apple’s create page accepts for country/region defaults.
+    private static func localeIdentifier(for country: String) -> String {
+        let cc = country.uppercased()
+        let languageByCountry: [String: String] = [
+            "US": "en", "CA": "en", "GB": "en", "IE": "en", "AU": "en", "NZ": "en",
+            "DE": "de", "AT": "de", "CH": "de",
+            "FR": "fr", "BE": "fr",
+            "IT": "it", "ES": "es", "NL": "nl", "SE": "sv", "NO": "nb", "DK": "da", "FI": "fi", "PL": "pl",
+            "JP": "ja", "KR": "ko", "CN": "zh-CN", "HK": "zh-HK", "TW": "zh-TW",
+            "SG": "en", "MY": "en", "TH": "th", "VN": "vi", "ID": "id", "PH": "en", "IN": "en",
+            "BR": "pt-BR", "MX": "es", "AR": "es", "CL": "es", "CO": "es",
+            "AE": "ar", "SA": "ar", "TR": "tr", "IL": "he", "ZA": "en", "EG": "ar", "RU": "ru", "UA": "uk",
+        ]
+        let lang = languageByCountry[cc] ?? "en"
+        if lang.contains("-") { return lang }
+        return "\(lang)_\(cc)"
     }
 }
