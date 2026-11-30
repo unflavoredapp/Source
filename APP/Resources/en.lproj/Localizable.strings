@@ -716,6 +716,12 @@
 "testflight_search_hint" = "Search your TestFlight apps by name, bundle ID, or track ID.";
 "testflight_no_matches" = "No matches in your TestFlight catalog";
 "testflight_showing_filtered" = "Showing %d of %d";
+"testflight_telegram_search_placeholder" = "Search public TestFlight invites";
+"testflight_telegram_hint" = "Public join links from Telegram channels like @TestFlight1110. Tap to open in TestFlight.";
+"testflight_telegram_loading" = "Loading Telegram invites…";
+"testflight_telegram_no_matches" = "No matching invites";
+"testflight_telegram_count" = "%d shown · %d loaded";
+"testflight_telegram_open_join" = "Open Join Link";
 "install_failed_title" = "Installation failed";
 "install_dns_failed_title" = "DNS interception detected";
 "install_dns_failed" = "localhost.flarestore.vip does not resolve to 127.0.0.1 (currently %@). Turn off VPN, proxy or DNS filtering and try again.";

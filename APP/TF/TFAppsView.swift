@@ -314,17 +314,52 @@ struct WebViewRepresentable: UIViewRepresentable {
 
 @MainActor
 struct TFAppsWebSheet: View {
+    enum Source: String, CaseIterable, Identifiable {
+        case telegram
+        case web
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .telegram: return "Telegram"
+            case .web: return "Web"
+            }
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var themeManager: ThemeManager
     @State private var webView: WKWebView?
+    @State private var source: Source = .telegram
 
     var body: some View {
         NavigationStack {
-            TFAppsView(webView: $webView)
-                .navigationTitle("TestFlight Apps")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
+            VStack(spacing: 0) {
+                Picker("", selection: $source) {
+                    ForEach(Source.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+
+                Group {
+                    switch source {
+                    case .telegram:
+                        TelegramTestFlightFeedView()
+                    case .web:
+                        TFAppsView(webView: $webView)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .navigationTitle("TestFlight Apps")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if source == .web {
                         Button {
                             SoundEffects.play(.tap)
                             webView?.reload()
@@ -333,13 +368,14 @@ struct TFAppsWebSheet: View {
                                 .font(.system(size: 16, weight: .semibold))
                         }
                     }
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("done".localized) {
-                            SoundEffects.play(.tap)
-                            dismiss()
-                        }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("done".localized) {
+                        SoundEffects.play(.tap)
+                        dismiss()
                     }
                 }
+            }
         }
         .tint(themeManager.accentColor)
     }
