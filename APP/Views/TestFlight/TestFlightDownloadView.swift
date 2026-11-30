@@ -38,6 +38,12 @@ struct TestFlightDownloadView: View {
             TFAppsWebSheet()
                 .environmentObject(themeManager)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .closeTestFlightSheets)) { _ in
+            showTFAppsWeb = false
+            if showsCloseButton {
+                dismiss()
+            }
+        }
     }
 
     private var tfAppsFloatingButton: some View {
