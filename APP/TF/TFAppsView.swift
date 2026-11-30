@@ -319,28 +319,34 @@ struct TFAppsWebSheet: View {
         case myApps
 
         var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .telegram: return "Telegram"
-            case .myApps: return "testflight_my_apps".localized
-            }
-        }
     }
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var themeManager: ThemeManager
+    @StateObject private var manager = TestFlightDownloadManager.shared
+    @StateObject private var feed = TelegramTestFlightFeed.shared
     @State private var source: Source = .telegram
     @State private var isSearching = false
     @State private var searchText = ""
+    @State private var showAccounts = false
+    @State private var showRegions = false
     @FocusState private var searchFocused: Bool
+
+    private func title(for source: Source) -> String {
+        switch source {
+        case .telegram:
+            return String(format: "testflight_tab_telegram".localized, feed.invites.count)
+        case .myApps:
+            return String(format: "testflight_tab_my_apps".localized, manager.apps.count)
+        }
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("", selection: $source) {
                     ForEach(Source.allCases) { item in
-                        Text(item.title).tag(item)
+                        Text(title(for: item)).tag(item)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -352,6 +358,15 @@ struct TFAppsWebSheet: View {
                     searchFocused = false
                 }
 
+                TestFlightSessionChrome(
+                    manager: manager,
+                    showsAppCount: false,
+                    onAccounts: { showAccounts = true },
+                    onRegions: { showRegions = true },
+                    trailing: AnyView(refreshButton)
+                )
+                .background(Color(.secondarySystemBackground))
+
                 if isSearching {
                     toolbarSearchField
                 }
@@ -361,7 +376,9 @@ struct TFAppsWebSheet: View {
                     case .telegram:
                         TelegramTestFlightFeedView(
                             externalQuery: $searchText,
-                            showsInlineSearch: false
+                            showsInlineSearch: false,
+                            showsSessionChrome: false,
+                            showsChannelChrome: false
                         )
                     case .myApps:
                         TestFlightDownloadView(
@@ -369,6 +386,7 @@ struct TFAppsWebSheet: View {
                             showsNavigationStack: false,
                             showsFloatingTFButton: false,
                             hidesInlineSearch: true,
+                            hidesSessionChrome: true,
                             externalSearch: $searchText
                         )
                     }
@@ -402,8 +420,50 @@ struct TFAppsWebSheet: View {
                     }
                 }
             }
+            .sheet(isPresented: $showAccounts) {
+                TestFlightAccountsSheet(manager: manager)
+                    .environmentObject(themeManager)
+            }
+            .sheet(isPresented: $showRegions) {
+                TestFlightRegionSheet(manager: manager)
+                    .environmentObject(themeManager)
+            }
+            .task {
+                if feed.invites.isEmpty || feed.invites.contains(where: { !$0.hasResolvedName }) {
+                    await feed.reload()
+                }
+                if manager.imported {
+                    await manager.refreshCatalog()
+                } else {
+                    await manager.autoLoginFromSettingsIfNeeded()
+                }
+            }
         }
         .tint(themeManager.accentColor)
+    }
+
+    @ViewBuilder
+    private var refreshButton: some View {
+        Button {
+            SoundEffects.play(.tap)
+            Task {
+                if source == .telegram {
+                    await feed.reload()
+                } else if manager.imported {
+                    await manager.refreshCatalog()
+                }
+            }
+        } label: {
+            if (source == .telegram && feed.isLoading) || (source == .myApps && manager.isLoading) {
+                ProgressView()
+                    .frame(width: 18, height: 18)
+            } else {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(themeManager.accentColor)
     }
 
     private var toolbarSearchField: some View {

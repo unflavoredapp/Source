@@ -475,7 +475,8 @@ struct SearchView: SwiftUI.View {
                     .environmentObject(themeManager)
             }
             .fullScreenCover(isPresented: $showTestFlightSheet) {
-                TestFlightDownloadView(showsCloseButton: true, showsNavigationStack: true)
+                // Initial TestFlight surface is Telegram / My Apps sheet (not the old catalog-first UI).
+                TFAppsWebSheet()
                     .environmentObject(themeManager)
             }
             .onReceive(NotificationCenter.default.publisher(for: .closeTestFlightSheets)) { _ in

@@ -10,6 +10,9 @@ struct TelegramTestFlightFeedView: View {
     /// Shared search text from the sheet toolbar. Falls back to local query when unbound.
     var externalQuery: Binding<String>? = nil
     var showsInlineSearch: Bool = true
+    var showsSessionChrome: Bool = true
+    /// Channel handle + hint + loaded count (hidden when the parent sheet owns chrome/tabs).
+    var showsChannelChrome: Bool = true
 
     @State private var localQuery = ""
     @State private var channelInput = TelegramTestFlightFeed.defaultChannel
@@ -36,11 +39,15 @@ struct TelegramTestFlightFeedView: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                sessionChrome
-                channelChipRow
+                if showsSessionChrome {
+                    sessionChrome
+                }
+                if showsChannelChrome {
+                    channelChipRow
+                }
                 if showsInlineSearch {
                     searchBar
-                } else {
+                } else if showsChannelChrome {
                     hintRow
                 }
                 content

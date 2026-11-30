@@ -6,6 +6,8 @@ struct TestFlightSessionChrome: View {
     @EnvironmentObject private var themeManager: ThemeManager
 
     var filteredCount: Int? = nil
+    /// When false, app counts live on the Telegram / My TestFlight Apps tabs instead.
+    var showsAppCount: Bool = true
     var onAccounts: () -> Void
     var onRegions: () -> Void
     var trailing: AnyView? = nil
@@ -54,14 +56,16 @@ struct TestFlightSessionChrome: View {
 
             Spacer(minLength: 8)
 
-            if let filteredCount, filteredCount != manager.apps.count {
-                Text(String(format: "testflight_showing_filtered".localized, filteredCount, manager.apps.count))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(String(format: "testflight_catalog_count".localized, manager.apps.count))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+            if showsAppCount {
+                if let filteredCount, filteredCount != manager.apps.count {
+                    Text(String(format: "testflight_showing_filtered".localized, filteredCount, manager.apps.count))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(String(format: "testflight_catalog_count".localized, manager.apps.count))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             if let trailing {
