@@ -1,0 +1,81 @@
+import Foundation
+import SwiftUI
+
+/// Console session for an AppStoreCTL install/export run (mirrors decrypt console UX).
+@MainActor
+final class AppStoreCtlSession: ObservableObject, Identifiable {
+    let id = UUID()
+    let title: String
+    let bundleID: String
+    let adamID: Int?
+    let iconURL: URL?
+
+    @Published var log = DecryptLog(title: "APPSTORECTL")
+    @Published var outcome: DecryptConsoleOutcome = .idle
+    @Published var outputURL: URL?
+    @Published var message: String?
+
+    init(
+        title: String,
+        bundleID: String,
+        adamID: Int?,
+        iconURL: URL? = nil
+    ) {
+        self.title = title
+        self.bundleID = bundleID
+        self.adamID = adamID
+        self.iconURL = iconURL
+    }
+
+    func start() {
+        guard outcome != .running else { return }
+        outcome = .running
+        message = nil
+        outputURL = nil
+        log.reset(title: "APPSTORECTL")
+        log.append("▸ INSTALL  \(bundleID)")
+        if let adamID, adamID > 0 {
+            log.append("adamId  \(adamID)")
+        }
+
+        let request = AppStoreCtl.InstallRequest(
+            bundleID: bundleID,
+            adamID: adamID,
+            displayName: title,
+            outputDirectory: DecryptedFilesView.folderURL
+        )
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await AppStoreCtl.shared.installAndExport(request) { [weak self] line in
+                    Task { @MainActor in
+                        self?.log.append(line)
+                    }
+                }
+                self.outputURL = url
+                self.outcome = .completed
+                self.message = url.lastPathComponent
+                self.log.append("▸ DONE  \(url.lastPathComponent)", level: .success)
+                self.log.finish()
+                NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
+                SoundEffects.play(.rise)
+            } catch {
+                self.outcome = .failed
+                self.message = error.localizedDescription
+                self.log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
+                self.log.finish()
+                SoundEffects.play(.error)
+            }
+        }
+    }
+
+    func cancel() {
+        // appstorectl has no cancel IPC; mark UI cancelled. The process may finish in background.
+        guard outcome == .running else { return }
+        outcome = .cancelled
+        message = "Cancelled"
+        log.append("▸ CANCEL", level: .warning)
+        log.finish()
+    }
+}

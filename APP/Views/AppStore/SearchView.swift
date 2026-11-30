@@ -267,6 +267,10 @@ struct SearchView: SwiftUI.View {
     @State private var decryptConsoleJob: DecryptJob?
     @State private var showDecryptImporter = false
     @State private var decryptShareItem: ShareFile?
+    /// Jailbreak AppStoreCTL install → decrypted IPA session.
+    @State private var appStoreCtlSession: AppStoreCtlSession?
+    @ObservedObject private var appStoreCtl = AppStoreCtl.shared
+    @AppStorage(AppStoreCtl.preferredKey) private var preferAppStoreCtl = false
 
     @State var isDownloading = false
 
@@ -476,6 +480,19 @@ struct SearchView: SwiftUI.View {
                 )
                 .environmentObject(themeManager)
             }
+            .fullScreenCover(item: $appStoreCtlSession) { session in
+                AppStoreCtlConsoleCover(
+                    session: session,
+                    accent: themeManager.accentColor,
+                    onShare: { url in decryptShareItem = ShareFile(url: url) },
+                    onClose: { appStoreCtlSession = nil },
+                    onSign: { url in
+                        appStoreCtlSession = nil
+                        SigningHandoff.shared.send(url, presentSheet: true)
+                    }
+                )
+                .environmentObject(themeManager)
+            }
             .sheet(item: $decryptShareItem) { item in
                 ActivityView(items: [item.url])
             }
@@ -486,6 +503,7 @@ struct SearchView: SwiftUI.View {
         }
         .navigationViewStyle(.stack)
         .onAppear {
+            AppStoreCtl.shared.refresh()
             loadSearchHistory()
             sessionManager.startSessionMonitoring()
             animateLogo = true
@@ -2174,25 +2192,45 @@ struct SearchView: SwiftUI.View {
     }
 
     private func decryptDetailBottomBar(accent: Color) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                Task {
-                    guard let app = selectedApp, let version = selectedStoreVersion else { return }
-                    await downloadVersion(app: app, version: version)
+        let ctlReady = appStoreCtl.isAvailable
+        let freeApp = (selectedApp?.price ?? 0) == 0
+        let preferCTL = ctlReady && freeApp && preferAppStoreCtl
+        return HStack(spacing: 8) {
+            Menu {
+                Button {
+                    Task {
+                        guard let app = selectedApp, let version = selectedStoreVersion else { return }
+                        await downloadVersion(app: app, version: version)
+                    }
+                } label: {
+                    Label("Download", systemImage: "arrow.down.circle")
+                }
+                .disabled(selectedStoreVersion == nil)
+
+                if ctlReady {
+                    Button {
+                        guard let app = selectedApp else { return }
+                        startAppStoreCtl(app: app)
+                    } label: {
+                        Label("appstorectl_action".localized, systemImage: "lock.open.fill")
+                    }
+                    .disabled(!freeApp)
                 }
             } label: {
                 VStack(spacing: 4) {
-                    Image(systemName: "arrow.down.circle")
+                    Image(systemName: preferCTL ? "lock.open.fill" : "arrow.down.circle")
                         .font(.system(size: 26))
                         .frame(width: 28, height: 28)
-                    Text("Download")
+                    Text(preferCTL ? "appstorectl_action".localized : "Download")
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 .foregroundStyle(accent)
                 .frame(width: 100)
             }
-            .disabled(selectedStoreVersion == nil)
+            .disabled(selectedStoreVersion == nil && !(ctlReady && freeApp && selectedApp != nil))
 
             UnLCreditFooter(accent: accent)
                 .frame(maxWidth: .infinity)
@@ -2214,6 +2252,33 @@ struct SearchView: SwiftUI.View {
         .padding(.bottom, 12)
         .background(Color.black)
         .overlay(Rectangle().fill(FlatChrome.hairline).frame(height: 1), alignment: .top)
+    }
+
+    @MainActor
+    private func startAppStoreCtl(app: iTunesSearchResult) {
+        guard !app.bundleId.isEmpty else {
+            purchaseAlertText = "api_err_app_not_found".localized
+            showPurchaseAlert = true
+            return
+        }
+        if (app.price ?? 0) > 0 {
+            purchaseAlertText = "appstorectl_err_paid".localized
+            showPurchaseAlert = true
+            return
+        }
+        guard appStoreCtl.isAvailable else {
+            purchaseAlertText = "appstorectl_err_missing".localized
+            showPurchaseAlert = true
+            return
+        }
+        let session = AppStoreCtlSession(
+            title: app.trackName,
+            bundleID: app.bundleId,
+            adamID: app.trackId > 0 ? app.trackId : nil,
+            iconURL: URL(string: app.artworkUrl512 ?? app.artworkUrl100 ?? "")
+        )
+        appStoreCtlSession = session
+        session.start()
     }
 
     @MainActor
@@ -2771,5 +2836,35 @@ private struct DecryptDetailFooterBar: View {
         .padding(.bottom, 12)
         .background(Color.black)
         .overlay(Rectangle().fill(FlatChrome.hairline).frame(height: 1), alignment: .top)
+    }
+}
+
+/// Full-screen console for jailbreak AppStoreCTL install → decrypted IPA.
+private struct AppStoreCtlConsoleCover: View {
+    @ObservedObject var session: AppStoreCtlSession
+    let accent: Color
+    let onShare: (URL) -> Void
+    let onClose: () -> Void
+    let onSign: (URL) -> Void
+
+    var body: some View {
+        DecryptConsoleView(
+            log: session.log,
+            outcome: session.outcome,
+            appName: session.title,
+            bundleIdentifier: session.bundleID,
+            message: session.message,
+            decryptedURL: session.outputURL,
+            accentColor: accent,
+            onCancel: { session.cancel() },
+            onShare: {
+                if let url = session.outputURL { onShare(url) }
+            },
+            onCollapse: onClose,
+            onSign: {
+                if let url = session.outputURL { onSign(url) }
+            },
+            fillsScreen: true
+        )
     }
 }

@@ -49,17 +49,32 @@ final class EnvironmentDetector: NSObject {
         self.isTrollStore = trollStore
 
         var jailbroken = false
+        // Rootful + rootless (palera1n / Dopamine / Liter8) markers.
         let jailbreakPaths = [
             "/Applications/Cydia.app",
             "/Applications/Sileo.app",
+            "/Applications/Zebra.app",
             "/private/var/stash",
-            "/private/var/lib/apt"
+            "/private/var/lib/apt",
+            "/var/lib/apt",
+            "/var/jb",
+            "/var/LIY",
+            "/var/binpack",
+            "/usr/lib/ellekit",
+            "/usr/lib/libhooker.dylib",
+            "/usr/lib/TweakInject",
+            "/var/jb/usr/bin/appstorectl",
+            "/usr/bin/appstorectl"
         ]
         for path in jailbreakPaths {
             if FileManager.default.fileExists(atPath: path) {
                 jailbroken = true
                 break
             }
+        }
+        if !jailbroken,
+           let names = try? FileManager.default.contentsOfDirectory(atPath: "/var/containers/Bundle/Application") {
+            jailbroken = names.contains { $0.hasPrefix(".jbroot") || $0.contains("jbroot") }
         }
         self.isJailbroken = jailbroken
 

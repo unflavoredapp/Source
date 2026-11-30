@@ -24,6 +24,8 @@ struct InstallMethodSettingsView: View {
     @AppStorage(BackgroundKeepAlive.enabledKey) private var keepAlive = true
     @AppStorage(BackgroundKeepAlive.songTitleKey) private var songTitle = ""
     @ObservedObject private var keepAliveEngine = BackgroundKeepAlive.shared
+    @ObservedObject private var appStoreCtl = AppStoreCtl.shared
+    @AppStorage(AppStoreCtl.preferredKey) private var preferAppStoreCtl = false
     @State private var songError: String?
     @State private var confirmReset = false
     @State private var showPairingImporter = false
@@ -94,6 +96,7 @@ struct InstallMethodSettingsView: View {
                     chunkMB = [1, 2, 4, 8, 16].contains(legacy) ? legacy : 4
                 }
                 AppAutoUpdater.shared.autoCheckIfDue()
+                appStoreCtl.refresh()
             }
             .onChangeCompat(of: method) { newValue in
                 InstallMethod.setCurrent(newValue)
@@ -110,6 +113,7 @@ struct InstallMethodSettingsView: View {
                 if !Self.onIOS27 { upgradeCard }
                 if !linked || manager.setupNotice != nil || installer.job != nil { setupCard }
                 methodCard
+                appStoreCtlCard
                 chunkCard
                 keepAliveCard
                 songCard
@@ -307,6 +311,68 @@ struct InstallMethodSettingsView: View {
                                : "Pair this device to enable native installs with no Apple prompt.")
                      : "Serves the signed IPA over HTTPS and hands iOS an itms-services link.")
                     .font(.footnote).foregroundStyle(.primary.opacity(0.8))
+            }
+        }
+    }
+
+    private var appStoreCtlCard: some View {
+        let available = appStoreCtl.isAvailable
+        let jailbroken = EnvironmentDetector.shared.isJailbroken
+        return panelBox(stroke: available ? accent.opacity(0.35) : hairline, glow: available) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "lock.open.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(available ? accent : Color.secondary)
+                        .frame(width: 38, height: 38)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("appstorectl_title".localized)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Text(available
+                             ? (appStoreCtl.versionText.map { "appstorectl_found".localized + " · \($0)" }
+                                ?? "appstorectl_found".localized)
+                             : (jailbroken ? "appstorectl_missing_jb".localized : "appstorectl_missing".localized))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        appStoreCtl.refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Toggle(isOn: $preferAppStoreCtl) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("appstorectl_prefer".localized)
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("appstorectl_prefer_hint".localized)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .tint(accent)
+                .disabled(!available)
+
+                Text("appstorectl_hint".localized)
+                    .font(.footnote)
+                    .foregroundStyle(.primary.opacity(0.8))
+
+                Link(destination: AppStoreCtl.projectURL) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "link")
+                        Text("appstorectl_learn".localized)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accent)
+                }
             }
         }
     }

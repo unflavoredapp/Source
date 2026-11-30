@@ -1232,3 +1232,16 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_sound" = "Sound Effects";
 "settings_island" = "Dynamic Island";
 "settings_app_icon" = "App Icon";
+"appstorectl_title" = "AppStoreCTL";
+"appstorectl_action" = "AppStoreCTL";
+"appstorectl_found" = "CLI detected on this device";
+"appstorectl_missing" = "Not installed — needs a rootless jailbreak";
+"appstorectl_missing_jb" = "Jailbreak detected, but appstorectl is not installed";
+"appstorectl_prefer" = "Prefer for free App Store apps";
+"appstorectl_prefer_hint" = "Decrypt tab uses AppStoreCTL install + export instead of the encrypted IPA download";
+"appstorectl_hint" = "Installs free apps through the signed-in App Store account via appstored, then exports a decrypted IPA. Install the package from github.com/appknox/appstorectl (requires zip). Paid apps are not supported.";
+"appstorectl_learn" = "Open appstorectl on GitHub";
+"appstorectl_err_missing" = "appstorectl is not installed. On a jailbroken device: apt install the release .deb from github.com/appknox/appstorectl";
+"appstorectl_err_paid" = "AppStoreCTL only supports free App Store apps";
+"appstorectl_err_failed" = "AppStoreCTL failed";
+"appstorectl_err_no_output" = "AppStoreCTL finished but no IPA was written";
