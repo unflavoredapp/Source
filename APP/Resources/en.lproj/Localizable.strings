@@ -716,6 +716,9 @@
 "testflight_search_hint" = "Search your TestFlight apps by name, bundle ID, or track ID.";
 "testflight_no_matches" = "No matches in your TestFlight catalog";
 "testflight_showing_filtered" = "Showing %d of %d";
+"testflight_catalog_count" = "%d apps";
+"testflight_region_auto" = "TestFlight…";
+"testflight_my_apps" = "My TestFlight Apps";
 "testflight_telegram_search_placeholder" = "Search public TestFlight invites";
 "testflight_telegram_hint" = "Public invites from Telegram. Tap to join with your Apple ID · hold for Decrypt / Sign. Checkmarks mark apps you already have.";
 "testflight_telegram_loading" = "Loading Telegram invites…";
@@ -727,6 +730,7 @@
 "testflight_telegram_already_joined" = "Already in your TestFlight catalog.";
 "testflight_telegram_login_required" = "Sign in to TestFlight with your Apple ID first, then tap to auto-join.";
 "testflight_telegram_invite_full" = "This TestFlight beta is full.";
+"testflight_telegram_download_pending" = "Joined, but the app isn’t in your catalog yet. Pull to refresh My TestFlight Apps, then download again.";
 "testflight_telegram_in_catalog" = "In my TestFlight";
 "testflight_telegram_installed" = "Installed";
 "testflight_telegram_need_ipa" = "No IPA yet";
