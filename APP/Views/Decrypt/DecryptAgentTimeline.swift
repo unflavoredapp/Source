@@ -3,20 +3,46 @@ import SwiftUI
 // MARK: - Model (AirShare AgentTimeline)
 
 struct DecryptAgentChild: Identifiable, Equatable {
-    let id = UUID()
+    /// Stable across re-parses so rows don't remount every TimelineView tick.
+    let id: String
     var text: String
     var raw: [String] = []
+
+    init(id: String, text: String, raw: [String] = []) {
+        self.id = id
+        self.text = text
+        self.raw = raw
+    }
 }
 
 struct DecryptAgentStep: Identifiable, Equatable {
     enum Kind: Equatable { case running, done, error, warn, info }
-    let id = UUID()
+    /// Stable across re-parses so every phase streams in place.
+    let id: String
     var icon: String
     var title: String
     var kind: Kind = .done
     var children: [DecryptAgentChild] = []
     var startedAt: Date? = nil
     var endedAt: Date? = nil
+
+    init(
+        id: String,
+        icon: String,
+        title: String,
+        kind: Kind = .done,
+        children: [DecryptAgentChild] = [],
+        startedAt: Date? = nil,
+        endedAt: Date? = nil
+    ) {
+        self.id = id
+        self.icon = icon
+        self.title = title
+        self.kind = kind
+        self.children = children
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+    }
 
     var duration: TimeInterval? {
         startedAt.flatMap { s in endedAt.map { $0.timeIntervalSince(s) } }
@@ -36,10 +62,19 @@ nonisolated enum DecryptAgentStepParser {
 
     static func parse(_ lines: [DecryptLogLine], error: String?, finished: Bool) -> [DecryptAgentStep] {
         var out: [DecryptAgentStep] = []
+        var childSeq = 0
+
+        func stepID(_ title: String) -> String { "step-\(out.count)-\(title)" }
+        func childID() -> String {
+            defer { childSeq += 1 }
+            return "child-\(out.count)-\(childSeq)"
+        }
 
         func open(_ step: DecryptAgentStep, at time: Date) {
             var s = step
             s.startedAt = time
+            // New phases start as running so they stream with a live spinner.
+            if s.kind == .done { s.kind = .running }
             if let last = out.indices.last, out[last].endedAt == nil, out[last].kind != .warn {
                 out[last].endedAt = time
                 if out[last].kind == .running { out[last].kind = .done }
@@ -49,12 +84,14 @@ nonisolated enum DecryptAgentStepParser {
 
         func attach(_ text: String, raw: String) {
             if let last = out.indices.last {
-                out[last].children.append(DecryptAgentChild(text: text, raw: [raw]))
+                out[last].children.append(DecryptAgentChild(id: childID(), text: text, raw: [raw]))
             } else {
                 out.append(DecryptAgentStep(
+                    id: stepID("Log"),
                     icon: "text.alignleft",
                     title: "Log",
-                    children: [DecryptAgentChild(text: text, raw: [raw])]
+                    kind: .running,
+                    children: [DecryptAgentChild(id: childID(), text: text, raw: [raw])]
                 ))
             }
         }
@@ -64,10 +101,12 @@ nonisolated enum DecryptAgentStepParser {
             guard !text.isEmpty else { continue }
             let time = line.time
 
-            // Phase markers: "▸ EXTRACT" or bare phase names from older logs
+            // Phase markers: "▸ EXTRACT" / "▸ EXTRACT …" or bare phase names
             let phaseToken: String? = {
                 if text.hasPrefix("▸") {
-                    return text.dropFirst().trimmingCharacters(in: .whitespaces).uppercased()
+                    let rest = text.dropFirst().trimmingCharacters(in: .whitespaces)
+                    let token = rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? rest
+                    return token.uppercased()
                 }
                 let upper = text.uppercased()
                 if ["INIT", "EXTRACT", "SINF", "DECRYPT", "PACK", "DONE"].contains(upper) {
@@ -79,36 +118,36 @@ nonisolated enum DecryptAgentStepParser {
             if let phase = phaseToken {
                 switch phase {
                 case "INIT", "EXTRACT":
-                    open(DecryptAgentStep(icon: "archivebox", title: "Extract IPA"), at: time)
+                    open(DecryptAgentStep(id: stepID("Extract IPA"), icon: "archivebox", title: "Extract IPA"), at: time)
                 case "SINF":
-                    open(DecryptAgentStep(icon: "key.fill", title: "FairPlay sinf"), at: time)
+                    open(DecryptAgentStep(id: stepID("FairPlay sinf"), icon: "key.fill", title: "FairPlay sinf"), at: time)
                 case "DECRYPT":
-                    open(DecryptAgentStep(icon: "lock.open", title: "Decrypt binaries"), at: time)
+                    open(DecryptAgentStep(id: stepID("Decrypt binaries"), icon: "lock.open", title: "Decrypt binaries"), at: time)
                 case "PACK":
-                    open(DecryptAgentStep(icon: "shippingbox", title: "Package decrypted IPA"), at: time)
+                    open(DecryptAgentStep(id: stepID("Package decrypted IPA"), icon: "shippingbox", title: "Package decrypted IPA"), at: time)
                 case "DONE":
-                    open(DecryptAgentStep(icon: "checkmark.seal", title: "Decrypt complete"), at: time)
+                    open(DecryptAgentStep(id: stepID("Decrypt complete"), icon: "checkmark.seal", title: "Decrypt complete", kind: .done), at: time)
                     if let last = out.indices.last {
                         out[last].endedAt = time
                         out[last].kind = .done
                     }
                 default:
-                    open(DecryptAgentStep(icon: "circle", title: phase.capitalized), at: time)
+                    open(DecryptAgentStep(id: stepID(phase.capitalized), icon: "circle", title: phase.capitalized), at: time)
                 }
                 continue
             }
 
             let low = text.lowercased()
             if line.level == .failure || low.contains("failed") || low.contains("abort:") {
-                open(DecryptAgentStep(icon: "xmark.octagon", title: text, kind: .error), at: time)
+                open(DecryptAgentStep(id: stepID("err-\(text.prefix(40))"), icon: "xmark.octagon", title: text, kind: .error), at: time)
                 if let last = out.indices.last { out[last].endedAt = time }
                 continue
             }
             if line.level == .warning || low == "cancelled" {
                 if let last = out.indices.last {
-                    out[last].children.append(DecryptAgentChild(text: text, raw: [text]))
+                    out[last].children.append(DecryptAgentChild(id: childID(), text: text, raw: [text]))
                 } else {
-                    open(DecryptAgentStep(icon: "exclamationmark.triangle", title: text, kind: .warn), at: time)
+                    open(DecryptAgentStep(id: stepID("warn-\(text.prefix(40))"), icon: "exclamationmark.triangle", title: text, kind: .warn), at: time)
                     if let last = out.indices.last { out[last].endedAt = time }
                 }
                 continue
@@ -122,6 +161,7 @@ nonisolated enum DecryptAgentStepParser {
 
         if let error, out.last?.kind != .error {
             out.append(DecryptAgentStep(
+                id: stepID("error-\(error.prefix(40))"),
                 icon: "xmark.octagon",
                 title: error,
                 kind: .error,
@@ -152,12 +192,13 @@ struct DecryptAgentStepRow: View {
     var now: Date = .now
 
     @State private var userCollapsed: Bool? = nil
-    @State private var openRaw: Set<UUID> = []
+    @State private var openRaw: Set<String> = []
 
     private var collapsed: Bool {
-        // User tap wins. Otherwise: Show-all / active / error / warn stay open.
+        // Phases always stay visible as rows; children stay collapsed while streaming
+        // unless the user taps or turns on Show all. Errors/warnings stay open.
         if let u = userCollapsed { return u }
-        if forceExpanded || isActive { return false }
+        if forceExpanded { return false }
         if step.kind == .error || step.kind == .warn { return false }
         return true
     }
