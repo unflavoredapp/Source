@@ -3,6 +3,11 @@ import Foundation
 
 /// Minimal posix_spawn runner for calling jailbreak CLI tools from the app.
 /// Foundation.Process is unavailable on iOS.
+///
+/// Important differences from a NewTerm / SSH session that we mirror here:
+/// - Prefer invoking through a rootless login shell (`bash -lc`) so PATH / dyld match terminal.
+/// - Use a clean jailbreak environment (HOME/TMPDIR/PATH under `/var/jb` + `/var/mobile`).
+/// - Read stdout and stderr concurrently — sequential reads deadlock when either pipe fills.
 enum ExternalProcess {
     struct Result: Sendable {
         let status: Int32
@@ -31,12 +36,14 @@ enum ExternalProcess {
         executable: String,
         arguments: [String] = [],
         environment: [String: String]? = nil,
+        currentDirectory: String? = nil,
         requireExists: Bool = true,
         onLine: ((String) -> Void)? = nil
     ) throws -> Result {
         if requireExists {
             guard FileManager.default.isExecutableFile(atPath: executable)
-                    || FileManager.default.fileExists(atPath: executable) else {
+                    || FileManager.default.fileExists(atPath: executable)
+                    || access(executable, X_OK) == 0 else {
                 throw Failure.notFound(executable)
             }
         }
@@ -55,6 +62,13 @@ enum ExternalProcess {
         posix_spawn_file_actions_addclose(&fileActions, errPipe[0])
         posix_spawn_file_actions_addclose(&fileActions, outPipe[1])
         posix_spawn_file_actions_addclose(&fileActions, errPipe[1])
+
+        if let currentDirectory, !currentDirectory.isEmpty {
+            // Best-effort cwd; login-shell path also cds via environment TMPDIR.
+            currentDirectory.withCString { dir in
+                _ = posix_spawn_file_actions_addchdir_np(&fileActions, dir)
+            }
+        }
 
         let argvOwned = ([executable] + arguments).map { strdup($0) } + [nil]
         defer { argvOwned.forEach { free($0) } }
@@ -86,17 +100,29 @@ enum ExternalProcess {
         guard spawnRC == 0 else {
             close(outPipe[0])
             close(errPipe[0])
-            // ENOENT / EACCES often mean the sandbox cannot see a jailbreak binary.
             if spawnRC == ENOENT || spawnRC == EACCES {
                 throw Failure.notFound(executable)
             }
             throw Failure.spawn(String(cString: strerror(spawnRC)))
         }
 
-        let outData = readFD(outPipe[0], onLine: onLine)
-        let errData = readFD(errPipe[0], onLine: onLine)
-        close(outPipe[0])
-        close(errPipe[0])
+        // Concurrent reads — sequential drain deadlocks when the unread pipe fills (~64 KB).
+        let group = DispatchGroup()
+        var outData = Data()
+        var errData = Data()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            outData = readFD(outPipe[0], onLine: onLine)
+            close(outPipe[0])
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errData = readFD(errPipe[0], onLine: onLine)
+            close(errPipe[0])
+            group.leave()
+        }
+        group.wait()
 
         var status: Int32 = 0
         waitpid(pid, &status, 0)
@@ -107,6 +133,41 @@ enum ExternalProcess {
             stdout: String(data: outData, encoding: .utf8) ?? "",
             stderr: String(data: errData, encoding: .utf8) ?? ""
         )
+    }
+
+    /// Run a shell command string the way NewTerm / SSH would: `bash -lc '<command>'`.
+    /// Tries rootless shells first, then falls back to `/bin/sh`.
+    static func runLoginShell(
+        _ command: String,
+        environment: [String: String]? = nil,
+        currentDirectory: String? = nil,
+        onLine: ((String) -> Void)? = nil
+    ) throws -> Result {
+        let shells = [
+            "/var/jb/bin/bash",
+            "/var/jb/usr/bin/bash",
+            "/var/jb/bin/sh",
+            "/var/jb/usr/bin/sh",
+            "/bin/bash",
+            "/bin/sh"
+        ]
+        var lastError: Error?
+        for shell in shells {
+            do {
+                return try run(
+                    executable: shell,
+                    arguments: ["-lc", command],
+                    environment: environment,
+                    currentDirectory: currentDirectory,
+                    requireExists: false,
+                    onLine: onLine
+                )
+            } catch {
+                lastError = error
+                continue
+            }
+        }
+        throw lastError ?? Failure.notFound("bash/sh")
     }
 
     private static func readFD(_ fd: Int32, onLine: ((String) -> Void)?) -> Data {
