@@ -128,12 +128,14 @@ struct TabbarView: View {
                 NavigationStack {
                     InstallLogView()
                         .environmentObject(themeManager)
+                        .toolbarBackground(.hidden, for: .navigationBar)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button("done".localized) { accountChrome.presentInstallLog = false }
                             }
                         }
                 }
+                .preferredColorScheme(.dark)
             }
     }
 

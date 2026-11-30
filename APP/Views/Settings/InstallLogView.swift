@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Sideload fingerprint + one continual monospaced feed of everything this install does.
+/// Sideload fingerprint / UnL license log + per-event activity cards.
 struct InstallLogView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var store = InstallFingerprintStore.shared
@@ -9,48 +9,53 @@ struct InstallLogView: View {
     @State private var showPrivileges = false
     @State private var showFingerprint = false
     @State private var copiedBanner = false
+    @State private var kindFilter: ActivityKind? = nil
 
-    private var feedText: String {
-        activity.fingerprintDocument(
-            code: store.code,
-            privilegeTitle: store.privilege.title,
-            privilegeNote: store.privilegeNote,
-            fingerprintLines: store.log.displayLines
-        )
+    private var filteredEvents: [ActivityEvent] {
+        guard let kindFilter else { return activity.events }
+        return activity.events.filter { $0.kind == kindFilter }
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    licenseHeader
-                    continualFeed
-                        .id("FEED_BOTTOM")
+        List {
+            licenseSection
+
+            Section {
+                if filteredEvents.isEmpty {
+                    Text("activity_empty".localized)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                } else {
+                    ForEach(filteredEvents) { event in
+                        activityRow(event)
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .background(Color.black.ignoresSafeArea())
-            .onChangeCompat(of: activity.events.count) { _ in
-                withAnimation(.easeOut(duration: 0.12)) {
-                    proxy.scrollTo("FEED_BOTTOM", anchor: .bottom)
-                }
-            }
-            .onAppear {
-                proxy.scrollTo("FEED_BOTTOM", anchor: .bottom)
+            } header: {
+                activityHeader
+            } footer: {
+                Text("activity_footer".localized)
             }
         }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(FlatChrome.canvas.ignoresSafeArea())
         .navigationTitle("unl_install_log_title".localized)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        copyCombinedLog()
-                        flashCopied()
+                        showPrivileges = true
                     } label: {
-                        Label("unl_copy_log".localized, systemImage: "doc.on.doc")
+                        Label("unl_role_section".localized, systemImage: "person.badge.shield.checkmark.fill")
+                    }
+                    Button {
+                        showFingerprint = true
+                    } label: {
+                        Label("unl_log_section".localized, systemImage: "touchid")
                     }
                     Button(role: .destructive) {
                         activity.clear()
@@ -91,114 +96,182 @@ struct InstallLogView: View {
         }
     }
 
-    // MARK: - License strip
+    // MARK: - License card
 
-    private var licenseHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Text("unl_code_title".localized)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                Spacer(minLength: 8)
-                Button {
-                    showFingerprint = true
-                } label: {
-                    Image(systemName: "touchid")
-                        .font(.system(size: 16, weight: .semibold))
+    private var licenseSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    Text("unl_code_title".localized)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                    Spacer(minLength: 8)
+                    Button {
+                        showFingerprint = true
+                    } label: {
+                        Image(systemName: "touchid")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("unl_log_section".localized)
+                }
+
+                Text(store.code)
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.7)
+
+                HStack(spacing: 10) {
+                    Button {
+                        store.copyCode()
+                        flashCopied()
+                    } label: {
+                        Label("unl_copy_code".localized, systemImage: "doc.on.doc")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(themeManager.accentColor)
+
+                    Button {
+                        copyCombinedLog()
+                        flashCopied()
+                    } label: {
+                        Label("unl_copy_log".localized, systemImage: "list.bullet.rectangle")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                if copiedBanner {
+                    Text("unl_copied".localized)
+                        .font(.caption)
                         .foregroundStyle(themeManager.accentColor)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                        .transition(.opacity)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("unl_log_section".localized)
-
-                Button {
-                    showPrivileges = true
-                } label: {
-                    Image(systemName: "person.badge.shield.checkmark.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(store.privilege == .standard
-                                         ? themeManager.accentColor
-                                         : store.privilege.titleColor)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("unl_role_section".localized)
             }
-
-            Text(store.code)
-                .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .lineLimit(3)
-                .minimumScaleFactor(0.7)
-
-            HStack(spacing: 10) {
-                Button {
-                    store.copyCode()
-                    flashCopied()
-                } label: {
-                    Label("unl_copy_code".localized, systemImage: "doc.on.doc")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(themeManager.accentColor)
-
-                Button {
-                    copyCombinedLog()
-                    flashCopied()
-                } label: {
-                    Label("unl_copy_log".localized, systemImage: "list.bullet.rectangle")
-                        .font(.system(size: 14, weight: .medium))
-                }
-                .buttonStyle(.bordered)
-            }
-
-            if copiedBanner {
-                Text("unl_copied".localized)
-                    .font(.caption)
-                    .foregroundStyle(themeManager.accentColor)
-                    .transition(.opacity)
-            }
-
-            Text("activity_footer".localized)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 4)
+        } footer: {
+            Text("unl_code_footer".localized)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 
-    // MARK: - Continual feed
-
-    private var continualFeed: some View {
-        Text(feedAttributed)
-            .font(.system(size: 12, weight: .regular, design: .monospaced))
-            .foregroundStyle(Color.white.opacity(0.88))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
+    private var activityHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("activity_section".localized)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    filterChip(nil, label: "activity_filter_all".localized)
+                    ForEach(ActivityKind.allCases) { kind in
+                        filterChip(kind, label: kind.title)
+                    }
+                }
+            }
+        }
+        .textCase(nil)
     }
 
-    /// Render markdown headings / bold / code so DECRYPT vs SIGN blocks pop.
-    private var feedAttributed: AttributedString {
-        var options = AttributedString.MarkdownParsingOptions()
-        options.interpretedSyntax = .full
-        if let parsed = try? AttributedString(markdown: feedText, options: options) {
-            return parsed
+    private func filterChip(_ kind: ActivityKind?, label: String) -> some View {
+        let on = kindFilter == kind
+        return Button {
+            kindFilter = kind
+        } label: {
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .foregroundStyle(on ? Color.black : Color.secondary)
+                .background(on ? themeManager.accentColor : Color.white.opacity(0.08))
+                .clipShape(Capsule())
         }
-        return AttributedString(feedText)
+        .buttonStyle(.plain)
+    }
+
+    private func activityRow(_ event: ActivityEvent) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: event.kind.systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(event.level.color == .secondary
+                                     ? themeManager.accentColor
+                                     : event.level.color)
+                Text(event.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Text(Self.timeString(event.date))
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            if !event.detail.isEmpty {
+                Text(event.detail)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !event.meta.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(event.meta.keys.sorted(), id: \.self) { key in
+                        if let value = event.meta[key], !value.isEmpty {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(key)
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 72, alignment: .leading)
+                                Text(value)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.primary.opacity(0.85))
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+            if !event.transcript.isEmpty {
+                Text(event.transcript)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.75))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Color.white.opacity(0.04))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.top, 4)
+            }
+        }
+        .padding(.vertical, 4)
+        .listRowBackground(Color.white.opacity(0.06))
     }
 
     private func copyCombinedLog() {
-        UIPasteboard.general.string = feedText
+        let fingerprint = store.log.displayLines
+            .map { "\($0.0): \($0.1)" }
+            .joined(separator: "\n")
+        let privilege = "Role: \(store.privilege.title)"
+            + (store.privilegeNote.map { "\nNote: \($0)" } ?? "")
+        let body = """
+        === UnL License ===
+        \(store.code)
+
+        === Privileges ===
+        \(privilege)
+
+        === Fingerprint ===
+        \(fingerprint)
+
+        === Activity ===
+        \(activity.exportText)
+        """
+        UIPasteboard.general.string = body
     }
 
     private func flashCopied() {
@@ -206,6 +279,12 @@ struct InstallLogView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
             withAnimation { copiedBanner = false }
         }
+    }
+
+    private static func timeString(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d HH:mm:ss"
+        return f.string(from: date)
     }
 }
 
