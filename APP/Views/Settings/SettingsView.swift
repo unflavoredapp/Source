@@ -131,7 +131,7 @@ struct SettingsView: View {
                     await installFingerprint.refreshPrivilegeFromServer()
                 }
             }
-            .navigationDestination(isPresented: $showAppearance) {
+            .navigationDestinationCompat(isPresented: $showAppearance) {
                 AppearanceView()
                     .environmentObject(themeManager)
             }

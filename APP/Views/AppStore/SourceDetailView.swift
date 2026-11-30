@@ -231,12 +231,12 @@ struct SourceDetailView: View {
             }
             await load(showSpinner: parsed == nil)
         }
-        .onChange(of: search) { _, _ in visibleGroupCount = 6; recompute(debounce: true) }
-        .onChange(of: sort) { _, _ in visibleGroupCount = 6; recompute(debounce: false) }
-        .onChange(of: category) { _, _ in visibleGroupCount = 6; recompute(debounce: false) }
-        .onChange(of: parsed?.apps.count) { _, _ in recompute(debounce: false) }
-        .onChange(of: visibleGroupCount) { _, _ in storeOutdated.refresh(groups: visibleGroups) }
-        .onChange(of: groups.count) { _, _ in storeOutdated.refresh(groups: visibleGroups) }
+        .onChangeCompat(of: search) { _ in visibleGroupCount = 6; recompute(debounce: true) }
+        .onChangeCompat(of: sort) { _ in visibleGroupCount = 6; recompute(debounce: false) }
+        .onChangeCompat(of: category) { _ in visibleGroupCount = 6; recompute(debounce: false) }
+        .onChangeCompat(of: parsed?.apps.count) { _ in recompute(debounce: false) }
+        .onChangeCompat(of: visibleGroupCount) { _ in storeOutdated.refresh(groups: visibleGroups) }
+        .onChangeCompat(of: groups.count) { _ in storeOutdated.refresh(groups: visibleGroups) }
         .onAppear { storeOutdated.refresh(groups: visibleGroups) }
         .sheet(item: $openNewsItem) { n in newsDetail(n) }
         .sheet(item: $openGroup) { g in

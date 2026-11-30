@@ -262,7 +262,7 @@ struct TestFlightDownloadView: View {
                 }
             }
         }
-        .onChange(of: manager.requiresCode) { _, required in
+        .onChangeCompat(of: manager.requiresCode) { required in
             if required {
                 code = ""
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focusTag = 2 }

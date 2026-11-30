@@ -198,20 +198,20 @@ struct TabbarView: View {
                     router.requested = nil
                 }
             }
-            .onChange(of: selectedTab) { _, newValue in
+            .onChangeCompat(of: selectedTab) { newValue in
                 AnalyticsManager.shared.trackScreen(newValue.rawValue)
                 UserDefaults.standard.set(newValue.rawValue, forKey: "initialTab")
             }
-            .onChange(of: router.requested) { _, newValue in
+            .onChangeCompat(of: router.requested) { newValue in
                 if let newValue {
                     selectedTab = newValue
                     router.requested = nil
                 }
             }
-            .onChange(of: themeManager.accentColor) { _, _ in
+            .onChangeCompat(of: themeManager.accentColor) { _ in
                 updateTabBarAppearance()
             }
-            .onChange(of: tabBarStyleManager.currentStyle) { _, _ in
+            .onChangeCompat(of: tabBarStyleManager.currentStyle) { _ in
                 updateTabBarAppearance()
             }
             .fullScreenCover(isPresented: $signingHandoff.presentSheet) {

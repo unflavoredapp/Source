@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import SwiftUI
 
 protocol BindableState {
     associatedtype BindStateType = Void
@@ -14,17 +14,16 @@ extension BindableState where BindStateType == Void {
 }
 
 @MainActor
-class StateStoreViewModel<State: BindableState, ViewAction> {
-    var context: Context
+class StateStoreViewModel<State: BindableState, ViewAction>: ObservableObject {
+    @Published private(set) var viewState: State
 
     var state: State {
-        get { context.viewState }
-        set { context.viewState = newValue }
+        get { viewState }
+        set { viewState = newValue }
     }
 
     init(initialViewState: State) {
-        context = Context(initialViewState: initialViewState)
-        context.viewModel = self
+        viewState = initialViewState
     }
 
     func process(viewAction: ViewAction) {
@@ -32,27 +31,5 @@ class StateStoreViewModel<State: BindableState, ViewAction> {
 
     func send(viewAction: ViewAction) {
         process(viewAction: viewAction)
-    }
-
-    @dynamicMemberLookup
-    @MainActor
-    @Observable
-    final class Context {
-        fileprivate weak var viewModel: StateStoreViewModel?
-
-        fileprivate(set) var viewState: State
-
-        subscript<T>(dynamicMember keyPath: WritableKeyPath<State.BindStateType, T>) -> T {
-            get { viewState.bindings[keyPath: keyPath] }
-            set { viewState.bindings[keyPath: keyPath] = newValue }
-        }
-
-        func send(viewAction: ViewAction) {
-            viewModel?.process(viewAction: viewAction)
-        }
-
-        fileprivate init(initialViewState: State) {
-            viewState = initialViewState
-        }
     }
 }

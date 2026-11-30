@@ -24,7 +24,7 @@ struct TelegramWorkerSettingsView: View {
                     Text("telegram_worker_enabled".localized)
                 }
                 .tint(themeManager.accentColor)
-                .onChange(of: enabled) { _, value in
+                .onChangeCompat(of: enabled) { value in
                     TelegramWorkerConfig.isEnabled = value
                     worker.reconcile()
                 }

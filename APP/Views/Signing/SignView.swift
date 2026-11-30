@@ -457,7 +457,7 @@ struct SignView: SwiftUI.View {
         // Certificate / profile pickers use UIKit over the signing fullScreenCover —
         // a nested SwiftUI .sheet{DocumentPicker} often presents as a blank dark page.
         .onAppear { consumeSigningHandoff() }
-        .onChange(of: handoff.pendingIPA) { _, _ in consumeSigningHandoff() }
+        .onChangeCompat(of: handoff.pendingIPA) { _ in consumeSigningHandoff() }
         .task(id: selectedIPA?.url.path) {
             await refreshMachOReport()
         }
@@ -656,13 +656,13 @@ struct SignView: SwiftUI.View {
             resetEntitlementSelection()
             seedDefaultInjectionIfNeeded()
         }
-        .onChange(of: removeWatchApp) { _, _ in
+        .onChangeCompat(of: removeWatchApp) { _ in
             normalizeInjectionTargets()
         }
-        .onChange(of: session.isActive) { _, active in
+        .onChangeCompat(of: session.isActive) { active in
             if active { showSigningTerminal = true }
         }
-        .onChange(of: session.outcome) { _, newValue in
+        .onChangeCompat(of: session.outcome) { newValue in
             guard newValue == .completed else { return }
             recordSigningResult()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -694,7 +694,7 @@ struct SignView: SwiftUI.View {
             )
             .environmentObject(themeManager)
         }
-        .onChange(of: profile?.id) { _, _ in
+        .onChangeCompat(of: profile?.id) { _ in
             resetEntitlementSelection()
         }
         .overlay {

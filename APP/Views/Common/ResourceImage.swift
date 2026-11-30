@@ -47,7 +47,7 @@ struct ResourceImage: View {
         .animation(.easeInOut(duration: 0.22), value: image != nil)
         .onAppear { start() }
         .onDisappear { stop() }
-        .onChange(of: resourceID) { _, _ in
+        .onChangeCompat(of: resourceID) { _ in
             stop()
             image = nil
             failed = false

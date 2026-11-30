@@ -210,7 +210,7 @@ struct ThemePanel: View {
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .focused($hexFocus).submitLabel(.done)
                         .onSubmit { commitHex() }
-                        .onChange(of: hexText) { _, v in
+                        .onChangeCompat(of: hexText) { v in
                             let c = String(v.uppercased().filter { $0.isHexDigit }.prefix(6))
                             if c != v { hexText = c }
                         }
@@ -234,7 +234,7 @@ struct ThemePanel: View {
                     HStack(spacing: 8) {
                         Image(systemName: "sun.min").font(.system(size: 11)).foregroundStyle(PaletteChrome.subtle)
                         Slider(value: $bri, in: 0.15...1) { editing in if !editing { commitDraft() } }.tint(PaletteChrome.accent)
-                            .onChange(of: bri) { _, _ in commitLive() }
+                            .onChangeCompat(of: bri) { _ in commitLive() }
                         Image(systemName: "sun.max.fill").font(.system(size: 11)).foregroundStyle(PaletteChrome.subtle)
                     }
                     HStack(spacing: 7) {

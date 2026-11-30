@@ -115,7 +115,7 @@ struct BrowseView: View {
             } message: {
                 Text(addError ?? "Paste a repo.json URL (AltStore, Feather, DELvEK formats).")
             }
-            .navigationDestination(isPresented: $showAppearance) {
+            .navigationDestinationCompat(isPresented: $showAppearance) {
                 AppearanceView()
                     .environmentObject(themeManager)
             }

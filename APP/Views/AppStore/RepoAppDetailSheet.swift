@@ -156,7 +156,7 @@ struct RepoAppDetailSheet: View {
             await IPADownloader.prefetch(group.latest)
             await refreshStoreProbe()
         }
-        .onChange(of: selectedID) { _, _ in refreshDevice() }
+        .onChangeCompat(of: selectedID) { _ in refreshDevice() }
         .onDisappear {
             if patchRunning { cancelPatch() }
         }

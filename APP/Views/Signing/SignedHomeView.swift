@@ -90,7 +90,7 @@ struct SignedHomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
         .onAppear { store.refresh(); warmIcons() }
-        .onChange(of: store.records) { _, _ in warmIcons() }
+        .onChangeCompat(of: store.records) { _ in warmIcons() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selecting { batchBar }
         }

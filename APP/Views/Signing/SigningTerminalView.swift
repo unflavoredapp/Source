@@ -177,19 +177,19 @@ struct SigningTerminalView: SwiftUI.View {
                     .padding(.top, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .onChange(of: steps.count) { _, n in
+                .onChangeCompat(of: steps.count) { n in
                     if n > lastStepCount, lastStepCount > 0 {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
                     }
                     lastStepCount = n
                 }
             }
-            .onChange(of: session.lines.count) { _, _ in
+            .onChangeCompat(of: session.lines.count) { _ in
                 withAnimation(.easeOut(duration: 0.12)) {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }
             }
-            .onChange(of: session.outcome) { _, _ in
+            .onChangeCompat(of: session.outcome) { _ in
                 withAnimation(.easeOut(duration: 0.12)) {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }

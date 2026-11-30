@@ -73,7 +73,7 @@ struct KLineDownloadProgressView: View {
                 Text("\(Int(max(0, min(1, progress)) * 100))%")
                     .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(color)
-                    .contentTransition(.numericText())
+                    .numericContentTransition()
             }
 
             HeartbeatTracePanel(

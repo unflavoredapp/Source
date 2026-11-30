@@ -294,7 +294,7 @@ struct DecryptAgentStepRow: View {
                 .padding(.bottom, 4)
             }
         }
-        .onChange(of: isActive) { _, _ in userCollapsed = nil }
+        .onChangeCompat(of: isActive) { _ in userCollapsed = nil }
     }
 }
 
