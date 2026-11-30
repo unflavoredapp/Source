@@ -916,6 +916,14 @@ struct DownloadView: SwiftUI.View {
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
+    /// Scroll clearance under the custom tab dock (List + bottom fade otherwise clips cards).
+    private var scrollBottomPadding: CGFloat {
+        guard tabBarStyleManager.currentStyle.usesFloatingTabBar else { return 36 }
+        let config = tabBarStyleManager.activeConfig
+        let tabHeight = max(config.height, 60)
+        return tabHeight + max(0, config.bottomOffset) + 36
+    }
+
     // Qualify SwiftUI.View — this file also imports Vapor, which defines View.
     private var libraryTrailingActions: some SwiftUI.View {
         Button {
@@ -1498,6 +1506,10 @@ struct DownloadView: SwiftUI.View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.clear)
+        // Keep last card (file path) clear of the floating tab pill.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: scrollBottomPadding)
+        }
         // Fade bottom only — a top fade reads as a solid black bar under floating chrome.
         .scrollEdgeFade(top: 0, bottom: 18)
         .coordinateSpace(name: "downloadScroll")
