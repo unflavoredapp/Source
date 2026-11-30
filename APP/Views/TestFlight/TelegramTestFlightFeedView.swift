@@ -3,20 +3,32 @@ import SwiftUI
 /// Browse + search public TestFlight join links posted to Telegram channels (e.g. @TestFlight1110).
 struct TelegramTestFlightFeedView: View {
     @StateObject private var feed = TelegramTestFlightFeed.shared
+    @StateObject private var manager = TestFlightDownloadManager.shared
     @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var query = ""
+    /// Shared search text from the sheet toolbar. Falls back to local query when unbound.
+    var externalQuery: Binding<String>? = nil
+    var showsInlineSearch: Bool = true
+
+    @State private var localQuery = ""
     @State private var channelInput = TelegramTestFlightFeed.defaultChannel
     @State private var actionsTarget: TelegramTestFlightInvite?
     @State private var missingIPAAlert = false
     @State private var joiningCode: String?
+    @State private var downloadingCode: String?
     @State private var joinAlertTitle = ""
     @State private var joinAlertMessage = ""
     @State private var showJoinAlert = false
+    @State private var showAccounts = false
+    @State private var showRegions = false
+
+    private var queryBinding: Binding<String> {
+        externalQuery ?? $localQuery
+    }
 
     private var filtered: [TelegramTestFlightInvite] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = queryBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty else { return feed.invites }
         return feed.invites.filter { $0.searchBlob.contains(needle) }
     }
@@ -24,8 +36,13 @@ struct TelegramTestFlightFeedView: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                channelBar
-                searchBar
+                sessionChrome
+                channelChipRow
+                if showsInlineSearch {
+                    searchBar
+                } else {
+                    hintRow
+                }
                 content
             }
             .background(themeManager.backgroundColor.ignoresSafeArea())
@@ -47,10 +64,17 @@ struct TelegramTestFlightFeedView: View {
         }
         .task {
             channelInput = feed.channel
-            // Refresh when empty or still showing code placeholders from the old parser.
             if feed.invites.isEmpty || feed.invites.contains(where: { !$0.hasResolvedName }) {
                 await feed.reload(channel: channelInput)
             }
+        }
+        .sheet(isPresented: $showAccounts) {
+            TestFlightAccountsSheet(manager: manager)
+                .environmentObject(themeManager)
+        }
+        .sheet(isPresented: $showRegions) {
+            TestFlightRegionSheet(manager: manager)
+                .environmentObject(themeManager)
         }
         .alert("testflight_telegram_need_ipa".localized, isPresented: $missingIPAAlert) {
             Button("ok".localized, role: .cancel) {}
@@ -64,36 +88,60 @@ struct TelegramTestFlightFeedView: View {
         }
     }
 
-    private var channelBar: some View {
+    private var sessionChrome: some View {
+        TestFlightSessionChrome(
+            manager: manager,
+            filteredCount: nil,
+            onAccounts: { showAccounts = true },
+            onRegions: { showRegions = true },
+            trailing: AnyView(
+                Button {
+                    Task { await feed.reload(channel: channelInput) }
+                } label: {
+                    if feed.isLoading {
+                        ProgressView()
+                            .frame(width: 18, height: 18)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(themeManager.accentColor)
+                .disabled(feed.isLoading)
+            )
+        )
+        .background(Color(.secondarySystemBackground))
+    }
+
+    private var channelChipRow: some View {
         HStack(spacing: 8) {
             Text("@")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
             TextField("TestFlight1110", text: $channelInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .onSubmit {
                     Task { await feed.reload(channel: channelInput) }
                 }
-            Button {
-                Task { await feed.reload(channel: channelInput) }
-            } label: {
-                if feed.isLoading {
-                    ProgressView()
-                        .frame(width: 18, height: 18)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(themeManager.accentColor)
-            .disabled(feed.isLoading)
+            Spacer(minLength: 0)
+            Text(String(format: "testflight_telegram_count".localized, filtered.count, feed.invites.count))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color(.secondarySystemBackground))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var hintRow: some View {
+        Text("testflight_telegram_hint".localized)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var searchBar: some View {
@@ -101,12 +149,12 @@ struct TelegramTestFlightFeedView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("testflight_telegram_search_placeholder".localized, text: $query)
+                TextField("testflight_telegram_search_placeholder".localized, text: queryBinding)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                if !query.isEmpty {
+                if !queryBinding.wrappedValue.isEmpty {
                     Button {
-                        query = ""
+                        queryBinding.wrappedValue = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -179,15 +227,6 @@ struct TelegramTestFlightFeedView: View {
                                 }
                             }
                     }
-                } header: {
-                    HStack {
-                        Text(String(format: "testflight_telegram_count".localized, filtered.count, feed.invites.count))
-                        Spacer()
-                        Text("@\(feed.channel)")
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.caption)
-                    .textCase(nil)
                 } footer: {
                     if feed.isLoadingMore {
                         HStack {
@@ -230,17 +269,20 @@ struct TelegramTestFlightFeedView: View {
                 }
             }
             Spacer(minLength: 0)
-            if joiningCode == invite.code {
+
+            if joiningCode == invite.code || downloadingCode == invite.code {
                 ProgressView()
-                    .frame(width: 16, height: 16)
-            } else if invite.isInCatalog || invite.isInstalled {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(invite.isInstalled ? Color.green : themeManager.accentColor)
+                    .frame(width: 22, height: 22)
             } else {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(themeManager.accentColor)
+                Button {
+                    Task { await downloadInviteToLibrary(invite) }
+                } label: {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("download".localized)
             }
         }
         .padding(.vertical, 4)
@@ -257,6 +299,11 @@ struct TelegramTestFlightFeedView: View {
         }
         .contextMenu {
             Button {
+                Task { await downloadInviteToLibrary(invite) }
+            } label: {
+                Label("download".localized, systemImage: "arrow.down.circle")
+            }
+            Button {
                 Task { await joinInvite(invite) }
             } label: {
                 Label("testflight_telegram_join".localized, systemImage: "person.badge.plus")
@@ -272,12 +319,12 @@ struct TelegramTestFlightFeedView: View {
                 Label("testflight_telegram_open_join".localized, systemImage: "safari")
             }
         }
-        .disabled(joiningCode != nil)
+        .disabled(joiningCode != nil || downloadingCode != nil)
     }
 
     @MainActor
     private func joinInvite(_ invite: TelegramTestFlightInvite) async {
-        guard joiningCode == nil else { return }
+        guard joiningCode == nil, downloadingCode == nil else { return }
         SoundEffects.play(.tap)
 
         if invite.isInCatalog {
@@ -287,7 +334,7 @@ struct TelegramTestFlightFeedView: View {
             return
         }
 
-        guard TestFlightDownloadManager.shared.imported else {
+        guard manager.imported else {
             joinAlertTitle = "testflight_telegram_join".localized
             joinAlertMessage = "testflight_telegram_login_required".localized
             showJoinAlert = true
@@ -298,7 +345,7 @@ struct TelegramTestFlightFeedView: View {
         defer { joiningCode = nil }
 
         do {
-            let result = try await TestFlightDownloadManager.shared.joinPublicInvite(code: invite.code)
+            let result = try await manager.joinPublicInvite(code: invite.code)
             feed.markJoined(
                 code: invite.code,
                 name: result.appName,
@@ -314,6 +361,66 @@ struct TelegramTestFlightFeedView: View {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             SoundEffects.play(.error)
             joinAlertTitle = "testflight_telegram_join".localized
+            joinAlertMessage = error.localizedDescription
+            showJoinAlert = true
+        }
+    }
+
+    /// Join if needed, then download the IPA straight into Library.
+    @MainActor
+    private func downloadInviteToLibrary(_ invite: TelegramTestFlightInvite) async {
+        guard joiningCode == nil, downloadingCode == nil else { return }
+        SoundEffects.play(.press)
+
+        guard manager.imported else {
+            joinAlertTitle = "download".localized
+            joinAlertMessage = "testflight_telegram_login_required".localized
+            showJoinAlert = true
+            return
+        }
+
+        downloadingCode = invite.code
+        defer { downloadingCode = nil }
+
+        do {
+            var resolved = invite
+            if !invite.isInCatalog {
+                let result = try await manager.joinPublicInvite(code: invite.code)
+                feed.markJoined(
+                    code: invite.code,
+                    name: result.appName,
+                    bundleID: result.bundleID,
+                    appID: result.appID
+                )
+                if let name = result.appName, !name.isEmpty { resolved.name = name }
+                if let bundle = result.bundleID, !bundle.isEmpty { resolved.bundleId = bundle }
+                resolved.isInCatalog = true
+            }
+
+            guard let app = catalogApp(for: resolved)
+                    ?? manager.apps.first(where: { candidate in
+                        if let bundle = resolved.bundleId, !bundle.isEmpty,
+                           candidate.bundle.caseInsensitiveCompare(bundle) == .orderedSame {
+                            return true
+                        }
+                        return normalizeName(candidate.name) == normalizeName(resolved.name)
+                    }) else {
+                joinAlertTitle = resolved.name
+                joinAlertMessage = "testflight_telegram_download_pending".localized
+                showJoinAlert = true
+                return
+            }
+
+            manager.startDownloadFromUI(app: app)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            SoundEffects.play(.success)
+            dismissTestFlightCoversThen {
+                TabRouter.shared.select(.downloads)
+            }
+        } catch {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            SoundEffects.play(.error)
+            joinAlertTitle = "download".localized
             joinAlertMessage = error.localizedDescription
             showJoinAlert = true
         }
@@ -375,7 +482,7 @@ struct TelegramTestFlightFeedView: View {
         }
 
         if let app = catalogApp(for: invite) {
-            TestFlightDownloadManager.shared.startDownloadFromUI(app: app)
+            manager.startDownloadFromUI(app: app)
             dismissTestFlightCoversThen {
                 TabRouter.shared.select(.downloads)
             }
@@ -466,7 +573,7 @@ struct TelegramTestFlightFeedView: View {
     }
 
     private func catalogApp(for invite: TelegramTestFlightInvite) -> TestFlightApp? {
-        let catalog = TestFlightDownloadManager.shared.apps
+        let catalog = manager.apps
         if let bundle = invite.bundleId, !bundle.isEmpty,
            let byBundle = catalog.first(where: {
                $0.bundle.caseInsensitiveCompare(bundle) == .orderedSame

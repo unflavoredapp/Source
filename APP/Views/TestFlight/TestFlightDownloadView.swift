@@ -4,6 +4,10 @@ import Foundation
 struct TestFlightDownloadView: View {
     var showsCloseButton: Bool = true
     var showsNavigationStack: Bool = true
+    var showsFloatingTFButton: Bool = true
+    /// When embedded under TFAppsWebSheet, hide the local search field and use `externalSearch`.
+    var hidesInlineSearch: Bool = false
+    var externalSearch: Binding<String>? = nil
 
     @StateObject private var manager = TestFlightDownloadManager.shared
     @Environment(\.dismiss) private var dismiss
@@ -23,6 +27,10 @@ struct TestFlightDownloadView: View {
     @State private var catalogSearch = ""
     @FocusState private var catalogSearchFocused: Bool
 
+    private var activeSearch: String {
+        externalSearch?.wrappedValue ?? catalogSearch
+    }
+
     var body: some View {
         Group {
             if showsNavigationStack {
@@ -32,7 +40,9 @@ struct TestFlightDownloadView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            tfAppsFloatingButton
+            if showsFloatingTFButton {
+                tfAppsFloatingButton
+            }
         }
         .fullScreenCover(isPresented: $showTFAppsWeb) {
             TFAppsWebSheet()
@@ -300,7 +310,9 @@ struct TestFlightDownloadView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     catalogHeader
-                    catalogSearchField
+                    if !hidesInlineSearch {
+                        catalogSearchField
+                    }
 
                     if let bundle = manager.downloadingBundle {
                         downloadingCard(bundle)
@@ -386,63 +398,16 @@ struct TestFlightDownloadView: View {
     }
 
     private var catalogHeader: some View {
-        HStack(spacing: 8) {
-            Button {
-                showAccounts = true
-            } label: {
-                HStack(spacing: 4) {
-                    Text(manager.accountEmail ?? "TestFlight")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            Button {
-                showRegions = true
-            } label: {
-                HStack(spacing: 4) {
-                    if manager.preferredRegion.isEmpty {
-                        Image(systemName: "globe")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("testflight_region_auto".localized)
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
-                    } else {
-                        Text(CountryHelpers.flag(country: manager.preferredRegion))
-                            .font(.system(size: 11))
-                        Text(RegionNames.localizedName(for: manager.preferredRegion))
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                }
-                .foregroundStyle(themeManager.accentColor)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule().fill(themeManager.accentColor.opacity(0.12))
-                )
-            }
-            .buttonStyle(.plain)
-            Spacer(minLength: 8)
-            if catalogSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(String(format: "testflight_catalog_count".localized, manager.apps.count))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(String(format: "testflight_showing_filtered".localized, filteredCatalogApps.count, manager.apps.count))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        TestFlightSessionChrome(
+            manager: manager,
+            filteredCount: activeSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil
+                : filteredCatalogApps.count,
+            onAccounts: { showAccounts = true },
+            onRegions: { showRegions = true }
+        )
+        .padding(.top, 2)
+        .padding(.bottom, 2)
     }
 
     private var catalogSearchField: some View {
@@ -495,7 +460,7 @@ struct TestFlightDownloadView: View {
     }
 
     private var filteredCatalogApps: [TestFlightApp] {
-        let needle = catalogSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let needle = activeSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return manager.apps }
         let lowered = needle.lowercased()
         let adam = AppStoreLink.extractAdamID(from: needle).map(String.init)
@@ -893,7 +858,7 @@ private struct TestFlightBuildsSheet: View {
     }
 }
 
-private struct TestFlightRegionSheet: View {
+struct TestFlightRegionSheet: View {
     @ObservedObject var manager: TestFlightDownloadManager
     @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.dismiss) private var dismiss
@@ -979,7 +944,7 @@ private struct TestFlightRegionSheet: View {
     }
 }
 
-private struct TestFlightAccountsSheet: View {
+struct TestFlightAccountsSheet: View {
     @ObservedObject var manager: TestFlightDownloadManager
     @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.dismiss) private var dismiss

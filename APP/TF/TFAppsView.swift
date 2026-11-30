@@ -316,22 +316,24 @@ struct WebViewRepresentable: UIViewRepresentable {
 struct TFAppsWebSheet: View {
     enum Source: String, CaseIterable, Identifiable {
         case telegram
-        case web
+        case myApps
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .telegram: return "Telegram"
-            case .web: return "Web"
+            case .myApps: return "testflight_my_apps".localized
             }
         }
     }
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var themeManager: ThemeManager
-    @State private var webView: WKWebView?
     @State private var source: Source = .telegram
+    @State private var isSearching = false
+    @State private var searchText = ""
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -344,13 +346,31 @@ struct TFAppsWebSheet: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+                .onChangeCompat(of: source) { _ in
+                    searchText = ""
+                    isSearching = false
+                    searchFocused = false
+                }
+
+                if isSearching {
+                    toolbarSearchField
+                }
 
                 Group {
                     switch source {
                     case .telegram:
-                        TelegramTestFlightFeedView()
-                    case .web:
-                        TFAppsView(webView: $webView)
+                        TelegramTestFlightFeedView(
+                            externalQuery: $searchText,
+                            showsInlineSearch: false
+                        )
+                    case .myApps:
+                        TestFlightDownloadView(
+                            showsCloseButton: false,
+                            showsNavigationStack: false,
+                            showsFloatingTFButton: false,
+                            hidesInlineSearch: true,
+                            externalSearch: $searchText
+                        )
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -358,18 +378,24 @@ struct TFAppsWebSheet: View {
             .navigationTitle("TestFlight Apps")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    if source == .web {
-                        Button {
-                            SoundEffects.play(.tap)
-                            webView?.reload()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 16, weight: .semibold))
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button {
+                        SoundEffects.play(.tap)
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isSearching.toggle()
                         }
+                        if isSearching {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                searchFocused = true
+                            }
+                        } else {
+                            searchText = ""
+                            searchFocused = false
+                        }
+                    } label: {
+                        Image(systemName: isSearching ? "xmark.circle.fill" : "magnifyingglass")
+                            .font(.system(size: 16, weight: .semibold))
                     }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("done".localized) {
                         SoundEffects.play(.tap)
                         dismiss()
@@ -378,5 +404,38 @@ struct TFAppsWebSheet: View {
             }
         }
         .tint(themeManager.accentColor)
+    }
+
+    private var toolbarSearchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField(
+                source == .telegram
+                    ? "testflight_telegram_search_placeholder".localized
+                    : "testflight_search_placeholder".localized,
+                text: $searchText
+            )
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .focused($searchFocused)
+            .submitLabel(.search)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(.secondarySystemBackground))
+        )
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
     }
 }
