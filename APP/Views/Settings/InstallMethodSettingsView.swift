@@ -266,13 +266,13 @@ struct InstallMethodSettingsView: View {
                     Button("Cancel Setup", role: .destructive) { manager.cancelSetup() }
                 case .failed(let message):
                     Text(message).font(.footnote).foregroundStyle(.red)
-                    Button("Retry Setup") { Task { await manager.setUp() } }.disabled(busy)
+                    Button("Retry Setup") { Task { await manager.setUp() } }.disabled(busy || !Self.onIOS27)
                 case .idle:
-                    if !LocalDeviceVPN.hasPacketTunnelEntitlement {
-                        Text("This build is missing the Network Extension entitlement, so Setup would close the app. Re-sign with packet-tunnel-provider (or use OTA).")
-                            .font(.footnote).foregroundStyle(.orange)
-                    } else if LocalDeviceVPN.extensionBundleIdentifier == nil {
+                    if LocalDeviceVPN.extensionBundleIdentifier == nil {
                         Text("This build does not embed the local VPN extension. Use OTA, or install a build that includes APPDeviceTunnel.")
+                            .font(.footnote).foregroundStyle(.orange)
+                    } else if !Self.onIOS27 {
+                        Text("On-device pairing needs iOS 27+. You're on iOS \(UIDevice.current.systemVersion). Use OTA until then.")
                             .font(.footnote).foregroundStyle(.orange)
                     } else {
                         Text("Not set up yet. Tap Setup below.").font(.footnote).foregroundStyle(.secondary)
@@ -422,11 +422,12 @@ struct InstallMethodSettingsView: View {
         let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         return LazyVGrid(columns: cols, spacing: 10) {
             Button { Task { await manager.setUp() } } label: {
-                tile(icon: "bolt.fill", title: "Setup",
-                     subtitle: LocalDeviceVPN.hasPacketTunnelEntitlement ? "Pair & configure VPN" : "Needs NE entitlement",
-                     tint: LocalDeviceVPN.hasPacketTunnelEntitlement ? nil : Color.orange,
-                     titleTint: LocalDeviceVPN.hasPacketTunnelEntitlement ? .primary : Color.orange) { EmptyView() }
-            }.buttonStyle(.plain).disabled(busy || !LocalDeviceVPN.hasPacketTunnelEntitlement || LocalDeviceVPN.extensionBundleIdentifier == nil)
+                tile(icon: "bolt.fill", title: "Setup", subtitle: "Pair & configure VPN") { EmptyView() }
+            }
+            .buttonStyle(.plain)
+            // Same gate as AirShare PairHomeView: busy or pre-iOS 27.
+            .disabled(busy || !Self.onIOS27)
+            .opacity(Self.onIOS27 ? 1 : 0.55)
 
             NavigationLink { restoreDetail } label: {
                 tile(icon: "arrow.triangle.2.circlepath", title: "Restore VPN", subtitle: "Quick reconnect") { EmptyView() }
@@ -698,7 +699,7 @@ struct InstallMethodSettingsView: View {
             ConnectionButton(title: "Cancel Setup", icon: "xmark.circle", role: .destructive, accent: accent) { manager.cancelSetup() }
         case .failed(let message):
             ConnectionStatusRow(ok: false, text: message)
-            ConnectionButton(title: "Retry Setup", icon: "arrow.clockwise", enabled: !busy, accent: accent) {
+            ConnectionButton(title: "Retry Setup", icon: "arrow.clockwise", enabled: !busy && Self.onIOS27, accent: accent) {
                 Task { await manager.setUp() }
             }
         case .ready:
@@ -709,13 +710,13 @@ struct InstallMethodSettingsView: View {
             ConnectionButton(
                 title: "Set Up Connection",
                 icon: "bolt.horizontal.circle.fill",
-                enabled: !busy && LocalDeviceVPN.hasPacketTunnelEntitlement && LocalDeviceVPN.extensionBundleIdentifier != nil,
+                enabled: !busy && Self.onIOS27,
                 accent: accent
             ) {
                 Task { await manager.setUp() }
             }
-            if !LocalDeviceVPN.hasPacketTunnelEntitlement {
-                ConnectionNote(text: "Missing Network Extension entitlement — Setup is disabled so the app won't close. Re-sign with packet-tunnel-provider, or use OTA.", tint: .orange)
+            if !Self.onIOS27 {
+                ConnectionNote(text: "On-device pairing needs iOS 27+. Use OTA until then.", tint: .orange)
             } else {
                 ConnectionNote(text: "UNlicense also connects automatically on the first native install.")
             }

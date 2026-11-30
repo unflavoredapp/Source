@@ -54,8 +54,7 @@ final class DevicePairingService: NSObject, ObservableObject, NetServiceDelegate
     private var advertisementError: Error?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var continuedTask: AnyObject?
-    /// Must match an exact entry under BGTaskSchedulerPermittedIdentifiers
-    /// (wildcards are not accepted by BGTaskScheduler).
+    // Same ID shape as AirShare / TetherLess (Info.plist permits userTask.*).
     private static var taskID: String { (Bundle.main.bundleIdentifier ?? "cc.unlicense.app") + ".userTask.pairing" }
 
     static func registerBackgroundTask() {
