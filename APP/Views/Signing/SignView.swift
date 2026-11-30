@@ -2282,25 +2282,8 @@ struct SignView: SwiftUI.View {
                                 .background(Color.clear)
                         }
                         .buttonStyle(.plain)
-                    } else {
-                        Button {
-                            // Sheet mode: X dismisses the whole signing cover (don't leave
-                            // an empty Sign IPA sheet underneath). Tab mode: clear IPA only.
-                            if presentedAsSheet {
-                                onSheetDismiss?()
-                            } else {
-                                clearSelectedIPA()
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.85))
-                                .frame(width: 32, height: 32)
-                                .background(Color.clear)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(presentedAsSheet ? "Close" : "sign_clear".localized)
                     }
+                    // No trailing X when an IPA is loaded — sheet dismisses via the drag handle.
                 }
             }
             .padding(.bottom, 8)

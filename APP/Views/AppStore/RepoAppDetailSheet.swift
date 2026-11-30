@@ -437,9 +437,8 @@ struct RepoAppDetailSheet: View {
                 }
             }
         }
-        .padding(12)
-        .background(Color(white: 0.11))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        // Graph floats on the page canvas — no grey card chrome.
+        .padding(.vertical, 4)
     }
 
     private var updateInjectCard: some View {
