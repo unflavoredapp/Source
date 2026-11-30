@@ -52,13 +52,19 @@ struct RepoAppDetailSheet: View {
         downloading || onDevice || !speedSamples.isEmpty
     }
 
+    /// Store patch is actively transferring — hide the repo Completed graph so only
+    /// the Store download graph in updateInjectCard is visible.
+    private var storeTransferActive: Bool {
+        patchRunning && (patchPhase == .downloadingRepo || patchPhase == .downloadingStore)
+    }
+
     /// Graph occupies the versions slot until the user scrolls, then versions return.
     private var showDownloadGraph: Bool {
-        hasDownloadGraph && !preferVersionsOverGraph
+        hasDownloadGraph && !preferVersionsOverGraph && !storeTransferActive
     }
 
     private var showVersionsList: Bool {
-        !showDownloadGraph
+        !showDownloadGraph && !storeTransferActive
     }
 
     var body: some View {
