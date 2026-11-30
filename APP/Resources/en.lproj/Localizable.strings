@@ -719,6 +719,8 @@
 "testflight_catalog_count" = "%d apps";
 "testflight_region_auto" = "TestFlight…";
 "testflight_my_apps" = "My TestFlight Apps";
+"testflight_tab_telegram" = "Telegram · %d";
+"testflight_tab_my_apps" = "My TestFlight Apps · %d";
 "testflight_telegram_search_placeholder" = "Search public TestFlight invites";
 "testflight_telegram_hint" = "Public invites from Telegram. Tap to join with your Apple ID · hold for Decrypt / Sign. Checkmarks mark apps you already have.";
 "testflight_telegram_loading" = "Loading Telegram invites…";

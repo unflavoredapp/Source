@@ -7,6 +7,7 @@ struct TestFlightDownloadView: View {
     var showsFloatingTFButton: Bool = true
     /// When embedded under TFAppsWebSheet, hide the local search field and use `externalSearch`.
     var hidesInlineSearch: Bool = false
+    var hidesSessionChrome: Bool = false
     var externalSearch: Binding<String>? = nil
 
     @StateObject private var manager = TestFlightDownloadManager.shared
@@ -309,7 +310,9 @@ struct TestFlightDownloadView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    catalogHeader
+                    if !hidesSessionChrome {
+                        catalogHeader
+                    }
                     if !hidesInlineSearch {
                         catalogSearchField
                     }
