@@ -262,6 +262,7 @@ struct SearchView: SwiftUI.View {
     @State private var showPurchasedSheet = false
     @State var showDirectSheet = false
     @State var directInput = ""
+    @State private var delistedHistory: [DirectoryEntry] = []
     @State private var showAppearance = false
     /// Opens DecryptConsoleView directly (skips the Import IPA inbox list).
     @State private var decryptConsoleJob: DecryptJob?
@@ -2596,6 +2597,19 @@ struct SearchView: SwiftUI.View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit { resolveDirect() }
+                    if UIPasteboard.general.hasStrings {
+                        Button {
+                            if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !pasted.isEmpty {
+                                directInput = pasted
+                            }
+                        } label: {
+                            Text("sign_device_paste".localized)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(themeManager.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Button {
                         resolveDirect()
                     } label: {
@@ -2611,58 +2625,118 @@ struct SearchView: SwiftUI.View {
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
 
-                HStack {
-                    Text("search_history".localized)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
+                Text("delisted_lookup_hint".localized)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
 
                 List {
-                    if !NameDirectory.all.isEmpty {
+                    let curated = filteredDelistedDirectory
+                    if !curated.isEmpty {
                         Section(header: Text("legacy_apps_delisted".localized)) {
-                            ForEach(NameDirectory.all, id: \.id) { entry in
+                            ForEach(curated, id: \.id) { entry in
                                 Button {
                                     openTrackId(Int(entry.id) ?? 0)
                                 } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "archivebox")
-                                            .foregroundColor(.secondary)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.name).foregroundColor(.primary).lineLimit(1)
-                                            Text("ID \(entry.id)").font(.caption).foregroundColor(.secondary).lineLimit(1)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
-                                    }
+                                    delistedRow(
+                                        title: entry.name,
+                                        subtitle: "ID \(entry.id)",
+                                        iconURL: nil,
+                                        systemFallback: "archivebox"
+                                    )
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button {
+                                        UIPasteboard.general.string = entry.id
+                                    } label: {
+                                        Label("delisted_copy_track".localized, systemImage: "doc.on.doc")
+                                    }
+                                    if let url = entry.source, !url.isEmpty {
+                                        Button {
+                                            UIPasteboard.general.string = url
+                                        } label: {
+                                            Label("copy".localized, systemImage: "link")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    if !AppDirectory.shared.allEntries().isEmpty {
-                        Section(header: Text("search_history".localized)) {
-                            ForEach(AppDirectory.shared.allEntries()) { entry in
+                    let history = filteredDelistedHistory
+                    if !history.isEmpty {
+                        Section {
+                            ForEach(history) { entry in
                                 Button {
-                                    directInput = entry.bundleId
-                                    resolveDirect()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "app.gift")
-                                            .foregroundColor(.secondary)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.name).foregroundColor(.primary).lineLimit(1)
-                                            Text(entry.bundleId).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                                    if let trackId = entry.trackId, trackId > 0 {
+                                        openTrackId(trackId)
+                                    } else {
+                                        directInput = entry.bundleId
+                                        resolveDirect()
                                     }
+                                } label: {
+                                    delistedRow(
+                                        title: entry.name,
+                                        subtitle: entry.bundleId,
+                                        iconURL: entry.iconURL,
+                                        systemFallback: "app.fill"
+                                    )
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button {
+                                        UIPasteboard.general.string = entry.bundleId
+                                    } label: {
+                                        Label("delisted_copy_bundle".localized, systemImage: "doc.on.doc")
+                                    }
+                                    if let trackId = entry.trackId, trackId > 0 {
+                                        Button {
+                                            UIPasteboard.general.string = String(trackId)
+                                        } label: {
+                                            Label("delisted_copy_track".localized, systemImage: "number")
+                                        }
+                                    }
+                                }
                             }
+                            .onDelete { offsets in
+                                let doomed = offsets.map { history[$0] }
+                                for entry in doomed {
+                                    AppDirectory.shared.remove(bundleId: entry.bundleId)
+                                }
+                                reloadDelistedHistory()
+                            }
+                        } header: {
+                            HStack {
+                                Text("search_history".localized)
+                                Spacer()
+                                if !delistedHistory.isEmpty {
+                                    Button("clear_all".localized) {
+                                        AppDirectory.shared.clearAll()
+                                        reloadDelistedHistory()
+                                        directInput = ""
+                                    }
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .textCase(nil)
+                                }
+                            }
+                        }
+                    }
+
+                    if curated.isEmpty && history.isEmpty {
+                        Section {
+                            Text(
+                                directInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    ? "delisted_lookup_hint".localized
+                                    : "delisted_no_matches".localized
+                            )
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .listRowBackground(Color.clear)
                         }
                     }
                 }
@@ -2676,8 +2750,61 @@ struct SearchView: SwiftUI.View {
                         .foregroundColor(themeManager.accentColor)
                 }
             }
+            .onAppear { reloadDelistedHistory() }
         }
         .navigationViewStyle(.stack)
+    }
+
+    private var filteredDelistedDirectory: [NameDirectoryEntry] {
+        let needle = directInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if needle.isEmpty { return NameDirectory.all }
+        return NameDirectory.matches(needle)
+    }
+
+    private var filteredDelistedHistory: [DirectoryEntry] {
+        let needle = directInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if needle.isEmpty { return delistedHistory }
+        return AppDirectory.shared.search(matching: needle)
+    }
+
+    private func reloadDelistedHistory() {
+        delistedHistory = AppDirectory.shared.allEntries()
+    }
+
+    @ViewBuilder
+    private func delistedRow(
+        title: String,
+        subtitle: String,
+        iconURL: String?,
+        systemFallback: String
+    ) -> some View {
+        HStack(spacing: 10) {
+            if let iconURL, let url = URL(string: iconURL) {
+                ResourceImage(
+                    url: url,
+                    pointSize: CGSize(width: 36, height: 36),
+                    contentMode: .fill,
+                    cornerRadius: 8,
+                    showsBorder: true
+                )
+                .frame(width: 36, height: 36)
+            } else {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(FlatChrome.row)
+                    .frame(width: 36, height: 36)
+                    .overlay(
+                        Image(systemName: systemFallback)
+                            .font(.system(size: 14))
+                            .foregroundColor(.secondary)
+                    )
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundColor(.primary).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundColor(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+        }
     }
 
     private func resolveDirect() {
@@ -2696,6 +2823,8 @@ struct SearchView: SwiftUI.View {
             let hit = await Self.lookupAcrossRegions(bundleId: bundleId, accountRegion: region)
             await MainActor.run {
                 if let hit {
+                    AppDirectory.shared.record(apps: [hit])
+                    reloadDelistedHistory()
                     searchResult.insert(hit, at: 0)
                 } else if let entry = AppDirectory.shared.entry(forBundleId: bundleId),
                           let result = Self.legacyResult(from: entry) {
@@ -2721,6 +2850,8 @@ struct SearchView: SwiftUI.View {
             }
             await MainActor.run {
                 if let result {
+                    AppDirectory.shared.record(apps: [result])
+                    reloadDelistedHistory()
                     searchResult.insert(result, at: 0)
                 } else {
                     purchaseAlertText = "api_err_app_not_found".localized
