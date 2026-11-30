@@ -6,12 +6,18 @@ import UIKit
 /// Available only on jailbroken devices where the package is installed
 /// (`apt install` the release `.deb`). Uses Apple's own purchase pipeline to
 /// install a free App Store app, then exports a decrypted IPA.
+///
+/// Invocation mirrors a NewTerm / SSH session: login shell + rootless PATH/HOME/TMPDIR,
+/// write IPA under `/var/jb/tmp/appstorectl-exports/`, then copy into the app container.
 @MainActor
 final class AppStoreCtl: ObservableObject {
     static let shared = AppStoreCtl()
 
     static let preferredKey = "APP.appStoreCtlPreferred"
     static let projectURL = URL(string: "https://github.com/appknox/appstorectl")!
+
+    /// Default export dir used by the CLI itself (see appstorectl README).
+    static let jbExportDirectory = "/var/jb/tmp/appstorectl-exports"
 
     @Published private(set) var binaryPath: String?
     @Published private(set) var versionText: String?
@@ -43,13 +49,9 @@ final class AppStoreCtl: ObservableObject {
         binaryPath = Self.resolveBinaryPath()
         versionText = nil
         lastError = nil
-        guard let path = binaryPath else { return }
+        guard binaryPath != nil else { return }
         Task.detached(priority: .utility) { [weak self] in
-            let ver = (try? ExternalProcess.run(
-                executable: path,
-                arguments: ["version"],
-                requireExists: false
-            ))?.stdout
+            let ver = (try? Self.runCLI(arguments: ["version"]))?.stdout
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             await MainActor.run {
                 self?.versionText = (ver?.isEmpty == false) ? ver : nil
@@ -113,14 +115,12 @@ final class AppStoreCtl: ObservableObject {
             }
         }
 
-        // Probe candidates via posix_spawn even when FileManager hides them.
+        // Probe via login shell `command -v` — same resolution NewTerm uses.
+        if let found = lookupViaShell() { return found }
+
+        // Last resort: spawn probe without FileManager visibility.
         for path in candidatePaths {
             if probeBinary(at: path) { return path }
-        }
-
-        // Shell `command -v` / locate without requiring FileManager to see /bin/sh.
-        for shell in shellCandidates {
-            if let found = lookupViaShell(shell) { return found }
         }
 
         return nil
@@ -131,7 +131,6 @@ final class AppStoreCtl: ObservableObject {
         if fm.isExecutableFile(atPath: path) || fm.fileExists(atPath: path) {
             return true
         }
-        // access(2) sometimes sees jailbreak paths FileManager denies.
         if access(path, X_OK) == 0 || access(path, F_OK) == 0 {
             return true
         }
@@ -142,25 +141,24 @@ final class AppStoreCtl: ObservableObject {
         guard let result = try? ExternalProcess.run(
             executable: path,
             arguments: ["version"],
+            environment: jailbreakProcessEnvironment(),
             requireExists: false
         ) else { return false }
-        // Any spawn that produced output or exit 0 means the binary is reachable.
         if result.status == 0 { return true }
         let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return !out.isEmpty
     }
 
-    private static func lookupViaShell(_ shell: String) -> String? {
+    private static func lookupViaShell() -> String? {
         let scripts = [
             "command -v appstorectl",
             "type -P appstorectl 2>/dev/null",
             "ls /var/jb/usr/bin/appstorectl /var/jb/bin/appstorectl /usr/bin/appstorectl 2>/dev/null | head -1"
         ]
         for script in scripts {
-            guard let result = try? ExternalProcess.run(
-                executable: shell,
-                arguments: ["-lc", script],
-                requireExists: false
+            guard let result = try? ExternalProcess.runLoginShell(
+                script,
+                environment: jailbreakProcessEnvironment()
             ), result.status == 0 else { continue }
             let trimmed = result.stdout
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -168,10 +166,6 @@ final class AppStoreCtl: ObservableObject {
                 .map(String.init)
                 .first { !$0.isEmpty }
             guard let trimmed, !trimmed.isEmpty else { continue }
-            if isUsableBinary(at: trimmed) || probeBinary(at: trimmed) {
-                return trimmed
-            }
-            // Shell found it; trust the path even if FileManager cannot see it.
             return trimmed
         }
         return nil
@@ -187,7 +181,7 @@ final class AppStoreCtl: ObservableObject {
     }
 
     /// Purchases (free), installs, decrypts, and exports an IPA via appstorectl.
-    /// Streams CLI lines through `onLine`. Returns the written IPA URL.
+    /// Streams CLI lines through `onLine`. Returns the written IPA URL inside the app container.
     func installAndExport(
         _ request: InstallRequest,
         onLine: @escaping @Sendable (String) -> Void
@@ -201,13 +195,17 @@ final class AppStoreCtl: ObservableObject {
 
         let safeName = request.bundleID
             .replacingOccurrences(of: "/", with: "_")
-        let outputURL = request.outputDirectory
+        let finalURL = request.outputDirectory
             .appendingPathComponent("\(safeName)_appstorectl-decrypted.ipa")
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try? FileManager.default.removeItem(at: outputURL)
+        if FileManager.default.fileExists(atPath: finalURL.path) {
+            try? FileManager.default.removeItem(at: finalURL)
         }
 
-        var args = ["install", request.bundleID, "-o", outputURL.path, "--accept"]
+        // Write under /var/jb/tmp first — same default the CLI uses in terminal.
+        // App-container -o paths often fail when the tool runs outside the sandbox.
+        let jbOut = Self.prepareJBExportPath(named: "\(safeName)_appstorectl-decrypted.ipa")
+
+        var args = ["install", request.bundleID, "-o", jbOut, "--accept"]
         if let adam = request.adamID, adam > 0 {
             args += ["--adam", String(adam)]
         }
@@ -216,20 +214,12 @@ final class AppStoreCtl: ObservableObject {
         lastError = nil
         defer { isBusy = false }
 
-        onLine("appstorectl \(args.joined(separator: " "))")
+        onLine("$ appstorectl \(args.joined(separator: " "))")
         onLine("binary  \(binary)")
+        onLine("via     login shell (terminal parity)")
 
-        let env = Self.jailbreakProcessEnvironment()
         let result = try await Task.detached(priority: .userInitiated) {
-            try ExternalProcess.run(
-                executable: binary,
-                arguments: args,
-                environment: env,
-                requireExists: false,
-                onLine: { line in
-                    onLine(line)
-                }
-            )
+            try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
         }.value
 
         if result.status != 0 {
@@ -240,18 +230,17 @@ final class AppStoreCtl: ObservableObject {
             throw AppStoreCtlError.commandFailed(detail)
         }
 
-        // Prefer the -o path; fall back to parsing "[+] wrote <path>".
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            return outputURL
+        let written = Self.resolveWrittenIPA(
+            preferred: jbOut,
+            stdout: result.stdout,
+            stderr: result.stderr
+        )
+        guard let written else {
+            throw AppStoreCtlError.outputMissing
         }
-        if let written = Self.parseWrotePath(from: result.stdout + "\n" + result.stderr),
-           FileManager.default.fileExists(atPath: written) {
-            let dest = outputURL
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.copyItem(at: URL(fileURLWithPath: written), to: dest)
-            return dest
-        }
-        throw AppStoreCtlError.outputMissing
+
+        try Self.copyIntoAppContainer(from: written, to: finalURL, onLine: onLine)
+        return finalURL
     }
 
     /// Export + decrypt an already-installed app (no purchase).
@@ -262,34 +251,118 @@ final class AppStoreCtl: ObservableObject {
     ) async throws -> URL {
         let binary = try requireBinary()
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        let outputURL = outputDirectory.appendingPathComponent("\(bundleID)_appstorectl-decrypted.ipa")
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try? FileManager.default.removeItem(at: outputURL)
+        let finalURL = outputDirectory.appendingPathComponent("\(bundleID)_appstorectl-decrypted.ipa")
+        if FileManager.default.fileExists(atPath: finalURL.path) {
+            try? FileManager.default.removeItem(at: finalURL)
         }
-        let args = ["export", bundleID, "-o", outputURL.path]
+        let jbOut = Self.prepareJBExportPath(named: "\(bundleID)_appstorectl-decrypted.ipa")
+        let args = ["export", bundleID, "-o", jbOut]
         isBusy = true
         defer { isBusy = false }
-        let env = Self.jailbreakProcessEnvironment()
+
+        onLine("$ appstorectl \(args.joined(separator: " "))")
+        onLine("binary  \(binary)")
+        onLine("via     login shell (terminal parity)")
+
         let result = try await Task.detached(priority: .userInitiated) {
-            try ExternalProcess.run(
-                executable: binary,
-                arguments: args,
-                environment: env,
-                requireExists: false,
-                onLine: onLine
-            )
+            try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
         }.value
-        guard result.status == 0, FileManager.default.fileExists(atPath: outputURL.path) else {
+        guard result.status == 0 else {
             throw AppStoreCtlError.commandFailed(result.stderr.isEmpty ? result.stdout : result.stderr)
         }
-        return outputURL
+        let written = Self.resolveWrittenIPA(
+            preferred: jbOut,
+            stdout: result.stdout,
+            stderr: result.stderr
+        )
+        guard let written else {
+            throw AppStoreCtlError.outputMissing
+        }
+        try Self.copyIntoAppContainer(from: written, to: finalURL, onLine: onLine)
+        return finalURL
     }
 
-    /// Ensure PATH includes rootless bin dirs so appstorectl helpers resolve.
-    private static func jailbreakProcessEnvironment() -> [String: String] {
+    // MARK: - Terminal-parity invocation
+
+    /// Run `appstorectl <args>` the way a terminal session would.
+    /// Strategy order: login shell with PATH → absolute binary → `sudo` login shell.
+    @discardableResult
+    nonisolated static func runCLI(
+        arguments: [String],
+        binaryHint: String? = nil,
+        onLine: (@Sendable (String) -> Void)? = nil
+    ) throws -> ExternalProcess.Result {
+        let env = jailbreakProcessEnvironment()
+        let cwd = "/var/jb/tmp"
+        // Caller passes binaryHint from MainActor discovery; avoid hopping isolation here.
+        let binary = (binaryHint?.isEmpty == false) ? binaryHint! : "appstorectl"
+        let argv = arguments.map(shellEscape).joined(separator: " ")
+        let directCmd = "\(shellEscape(binary)) \(argv)"
+        let pathCmd = "appstorectl \(argv)"
+
+        /// Return a result unless it looks like the binary was missing (try next strategy).
+        func accept(_ result: ExternalProcess.Result?) -> ExternalProcess.Result? {
+            guard let result else { return nil }
+            if looksLikeNotFound(result) { return nil }
+            return result
+        }
+
+        // 1) Login shell with PATH — matches NewTerm / SSH `appstorectl …`.
+        if let result = accept(try? ExternalProcess.runLoginShell(
+            pathCmd, environment: env, currentDirectory: cwd, onLine: onLine
+        )) {
+            return result
+        }
+
+        // 2) Absolute path through login shell (PATH may not include the binary).
+        if binary.contains("/"),
+           let result = accept(try? ExternalProcess.runLoginShell(
+            directCmd, environment: env, currentDirectory: cwd, onLine: onLine
+           )) {
+            return result
+        }
+
+        // 3) Direct posix_spawn of the binary (TrollStore / no-container parents).
+        if binary.contains("/"),
+           let result = accept(try? ExternalProcess.run(
+            executable: binary,
+            arguments: arguments,
+            environment: env,
+            currentDirectory: cwd,
+            requireExists: false,
+            onLine: onLine
+           )) {
+            return result
+        }
+
+        // 4) sudo — many terminal sessions run as root; CLI drops to mobile for prefs.
+        if let result = accept(try? ExternalProcess.runLoginShell(
+            "sudo -n \(pathCmd)", environment: env, currentDirectory: cwd, onLine: onLine
+        )) {
+            return result
+        }
+
+        // Final attempt — surface the login-shell PATH error to the UI.
+        return try ExternalProcess.runLoginShell(
+            pathCmd, environment: env, currentDirectory: cwd, onLine: onLine
+        )
+    }
+
+    private nonisolated static func looksLikeNotFound(_ result: ExternalProcess.Result) -> Bool {
+        if result.status == 127 { return true }
+        let text = (result.stderr + "\n" + result.stdout).lowercased()
+        return text.contains("command not found")
+            || text.contains("no such file")
+            || text.contains("not found")
+    }
+
+    /// Ensure PATH / HOME / TMPDIR match a rootless terminal session, not the app container.
+    nonisolated static func jailbreakProcessEnvironment() -> [String: String] {
         var pathParts = [
             "/var/jb/usr/bin",
             "/var/jb/bin",
+            "/var/jb/usr/sbin",
+            "/var/jb/sbin",
             "/var/jb/usr/local/bin",
             "/usr/bin",
             "/bin",
@@ -299,10 +372,97 @@ final class AppStoreCtl: ObservableObject {
         if let existing = ProcessInfo.processInfo.environment["PATH"], !existing.isEmpty {
             pathParts.append(existing)
         }
-        return ["PATH": pathParts.joined(separator: ":")]
+        var env: [String: String] = [
+            "PATH": pathParts.joined(separator: ":"),
+            "HOME": "/var/mobile",
+            "TMPDIR": "/var/jb/tmp",
+            "TMP": "/var/jb/tmp",
+            "TEMP": "/var/jb/tmp",
+            "USER": "mobile",
+            "LOGNAME": "mobile",
+            // Avoid inheriting container-only dyld / sandbox hints that break jb tools.
+            "CFFIXED_USER_HOME": "/var/mobile"
+        ]
+        // Preserve locale so CLI UTF-8 lines parse cleanly.
+        if let lang = ProcessInfo.processInfo.environment["LANG"] {
+            env["LANG"] = lang
+        } else {
+            env["LANG"] = "en_US.UTF-8"
+        }
+        return env
     }
 
-    private static func parseWrotePath(from text: String) -> String? {
+    private nonisolated static func shellEscape(_ value: String) -> String {
+        if value.isEmpty { return "''" }
+        if value.allSatisfy({ $0.isLetter || $0.isNumber || "/._-:@+".contains($0) }) {
+            return value
+        }
+        return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private nonisolated static func prepareJBExportPath(named fileName: String) -> String {
+        let fm = FileManager.default
+        let dir = jbExportDirectory
+        try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        // Fallback if /var/jb/tmp is not creatable from the app — still ask the CLI for it;
+        // root/shell may succeed where FileManager fails.
+        let path = (dir as NSString).appendingPathComponent(fileName)
+        try? fm.removeItem(atPath: path)
+        return path
+    }
+
+    private nonisolated static func resolveWrittenIPA(
+        preferred: String,
+        stdout: String,
+        stderr: String
+    ) -> String? {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: preferred) { return preferred }
+        if let written = parseWrotePath(from: stdout + "\n" + stderr),
+           fm.fileExists(atPath: written) {
+            return written
+        }
+        // access(2) may see jb paths FileManager cannot.
+        if access(preferred, F_OK) == 0 { return preferred }
+        return nil
+    }
+
+    private nonisolated static func copyIntoAppContainer(
+        from sourcePath: String,
+        to destination: URL,
+        onLine: (@Sendable (String) -> Void)?
+    ) throws {
+        let fm = FileManager.default
+        if sourcePath == destination.path {
+            onLine?("output  \(destination.path)")
+            return
+        }
+        try? fm.removeItem(at: destination)
+        do {
+            try fm.copyItem(at: URL(fileURLWithPath: sourcePath), to: destination)
+            onLine?("copied  \(sourcePath) → \(destination.lastPathComponent)")
+            return
+        } catch {
+            // Root-owned file under /var/jb/tmp: copy via shell (cat/cp) into a staging path
+            // the app can then move — or read via shell into Documents.
+            let destEsc = shellEscape(destination.path)
+            let srcEsc = shellEscape(sourcePath)
+            let copyCmd = "cp -f \(srcEsc) \(destEsc) && chmod 644 \(destEsc)"
+            let result = try ExternalProcess.runLoginShell(
+                copyCmd,
+                environment: jailbreakProcessEnvironment()
+            )
+            if result.status == 0, fm.fileExists(atPath: destination.path) {
+                onLine?("copied  \(sourcePath) → \(destination.lastPathComponent) (shell)")
+                return
+            }
+            throw AppStoreCtlError.commandFailed(
+                "Could not copy IPA into app container: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    private nonisolated static func parseWrotePath(from text: String) -> String? {
         // [+] wrote       /var/jb/tmp/appstorectl-exports/….ipa   468.8 KB
         for line in text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)

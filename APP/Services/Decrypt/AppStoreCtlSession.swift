@@ -39,6 +39,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         if let adamID, adamID > 0 {
             log.append("adamId  \(adamID)")
         }
+        log.append("mode   terminal-parity shell invoke")
 
         let request = AppStoreCtl.InstallRequest(
             bundleID: bundleID,
