@@ -107,8 +107,9 @@ struct RepoAppDetailSheet: View {
                         serverDownloadCard
                     }
 
-                    // Only when an App Store listing exists — never resurface after a failed probe.
-                    if storeProbe != nil {
+                    // Only when the Store build is newer than the selected repo version.
+                    // Same-version / missing listing: hide Decrypt latest entirely.
+                    if storeOutdated {
                         updateInjectCard
                     }
 
@@ -457,7 +458,7 @@ struct RepoAppDetailSheet: View {
                 Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                     .foregroundStyle(accent)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(storeOutdated ? "Store update available" : "Decrypt latest + inject")
+                    Text("Store update available")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                     if let probe = storeProbe {
