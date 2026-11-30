@@ -33,12 +33,12 @@ extension View {
         modifier(FloatingGlassChrome(cornerRadius: cornerRadius))
     }
 
-    /// Floating glass bar inset from the screen edges (AirShare `floatingGlassBar`).
+    /// Floating glass bar inset from the screen edges — same inset language as the tab pill.
     func floatingGlassBar(edge: Edge = .bottom, cornerRadius: CGFloat = 26) -> some View {
         self.floatingGlassChrome(cornerRadius: cornerRadius)
             .padding(.horizontal, 12)
             .padding(edge == .top ? .bottom : .top, 6)
-            .padding(edge == .top ? .top : .bottom, 2)
+            .padding(edge == .top ? .top : .bottom, 6)
     }
 }
 
@@ -169,18 +169,10 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     @ViewBuilder var leadingAccessory: () -> LeadingAccessory
 
     @EnvironmentObject private var themeManager: ThemeManager
-    @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
-
-    private var floating: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
     var body: some View {
-        Group {
-            if floating {
-                floatingBody
-            } else {
-                dockedBody
-            }
-        }
+        // Always float — never the edge-to-edge black docked shell.
+        floatingBody
     }
 
     private var floatingBody: some View {
@@ -249,7 +241,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                 .padding(.bottom, showsAccountRow ? 6 : 8)
             }
 
-            // Full-width two-tone strip under chrome (count / Apple ID / UnL chip)
+            // Count / Apple ID / UnL chip — inside the same floating pill (no solid strip).
             if showsAccountRow {
                 HStack(spacing: 8) {
                     if let accountRowCaption, !accountRowCaption.isEmpty {
@@ -262,48 +254,21 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                     accountAccessory()
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.04))
+                .padding(.top, 2)
+                .padding(.bottom, 8)
             }
         }
         .floatingGlassBar(edge: .top, cornerRadius: 28)
     }
 
-    private var dockedBody: some View {
-        HStack(spacing: 10) {
-            leadingCluster
-            Spacer(minLength: 0)
-            HStack(spacing: 7) {
-                titleLeading()
-                Text(title)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            Spacer(minLength: 0)
-            trailing()
-                .frame(minWidth: 28, alignment: .trailing)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Color.black.opacity(0.22)
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color.white.opacity(0.14))
-                    .frame(height: 0.5)
-            }
-        }
-    }
-
+    @ViewBuilder
     private var leadingCluster: some View {
-        HStack(spacing: 10) {
-            leadingControl
-            leadingAccessory()
+        let hasAccessory = !(LeadingAccessory.self == EmptyView.self)
+        if leadingSystemImage != nil || hasAccessory {
+            HStack(spacing: 10) {
+                leadingControl
+                leadingAccessory()
+            }
         }
     }
 
@@ -323,8 +288,6 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
             } else {
                 icon
             }
-        } else {
-            Color.clear.frame(width: 28, height: 28)
         }
     }
 }
@@ -411,28 +374,15 @@ extension ChromeTopBar where LeadingAccessory == EmptyView {
     }
 }
 
-/// Shared floating chrome shell for search-style top bars.
+/// Shared floating chrome shell for search-style top bars (always inset glass — never edge-to-edge black).
 private struct FloatingChromeShell: ViewModifier {
     let floating: Bool
     let cornerRadius: CGFloat
 
     func body(content: Content) -> some View {
-        if floating {
-            content.floatingGlassBar(edge: .top, cornerRadius: cornerRadius)
-        } else {
-            content
-                .background {
-                    ZStack {
-                        Rectangle().fill(.ultraThinMaterial)
-                        Color.black.opacity(0.22)
-                    }
-                    .overlay(alignment: .bottom) {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.14))
-                            .frame(height: 0.5)
-                    }
-                }
-        }
+        // `floating` kept for call-site compatibility; chrome always insets like the tab pill.
+        _ = floating
+        return content.floatingGlassBar(edge: .top, cornerRadius: cornerRadius)
     }
 }
 

@@ -967,37 +967,39 @@ struct DownloadView: SwiftUI.View {
     }
 
     private var libraryChrome: some SwiftUI.View {
-        ZStack {
+        ZStack(alignment: .top) {
             FlatChrome.canvas.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                if floatingTop {
-                    // Same Decrypt-style chrome: palette · title · trailing · UnL account strip
-                    ChromeTopBar(
-                        title: "tab_library".localized,
-                        leadingSystemImage: "paintpalette.fill",
-                        leadingAction: {
-                            UISelectionFeedbackGenerator().selectionChanged()
-                            AccountChromeController.shared.panelShown = false
-                            ThemePaletteController.shared.panelShown.toggle()
-                        },
-                        accountRowCaption: "\(vm.downloadRequests.count) Apps",
-                        showsAccountRow: true,
-                        centersTitleInZStack: true,
-                        trailing: {
-                            libraryTrailingActions
-                        },
-                        accountAccessory: {
-                            SettingsAccountChip()
-                                .environmentObject(themeManager)
-                        }
-                    )
-                    .environmentObject(themeManager)
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
+            downloadManagementSegmentView
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if floatingTop {
+                        Color.clear.frame(height: 108)
+                    }
                 }
 
-                downloadManagementSegmentView
+            if floatingTop {
+                ChromeTopBar(
+                    title: "tab_library".localized,
+                    leadingSystemImage: "paintpalette.fill",
+                    leadingAction: {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        AccountChromeController.shared.panelShown = false
+                        ThemePaletteController.shared.panelShown.toggle()
+                    },
+                    accountRowCaption: "\(vm.downloadRequests.count) Apps",
+                    showsAccountRow: true,
+                    centersTitleInZStack: true,
+                    trailing: {
+                        libraryTrailingActions
+                    },
+                    accountAccessory: {
+                        SettingsAccountChip()
+                            .environmentObject(themeManager)
+                    }
+                )
+                .environmentObject(themeManager)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
             }
         }
         .navigationTitle(floatingTop ? "" : "tab_library".localized)

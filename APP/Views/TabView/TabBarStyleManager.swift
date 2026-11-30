@@ -22,7 +22,8 @@ enum TabBarStyle: String, CaseIterable, Identifiable {
     }
 
     /// Top chrome follows the same Default / Floating Card switch.
-    var usesFloatingTopBar: Bool { self == .floatingCard }
+    /// Top chrome always floats like the floating tab pill (never edge-to-edge black).
+    var usesFloatingTopBar: Bool { true }
     var usesFloatingTabBar: Bool { self == .floatingCard }
 }
 

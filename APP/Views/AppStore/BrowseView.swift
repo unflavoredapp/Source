@@ -19,72 +19,75 @@ struct BrowseView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ZStack {
+            ZStack(alignment: .top) {
                 FlatChrome.canvas.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    if floatingTop && path.isEmpty {
-                        ChromeTopBar(
-                            title: "sources_title".localized,
-                            leadingSystemImage: "paintpalette.fill",
-                            leadingAction: {
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                AccountChromeController.shared.panelShown = false
-                                ThemePaletteController.shared.panelShown.toggle()
-                            },
-                            showsAccountRow: true,
-                            centersTitleInZStack: true,
-                            trailing: {
-                                browseTrailingActions(accented: true)
-                            },
-                            accountAccessory: {
-                                SettingsAccountChip()
-                                    .environmentObject(themeManager)
-                            }
-                        )
-                        .environmentObject(themeManager)
-                        .padding(.top, 6)
-                        .padding(.bottom, 8)
-                    }
-
-                    Group {
-                        if store.sources.isEmpty {
-                            emptyState
-                        } else {
-                            List {
-                                ForEach(store.sources) { source in
-                                    Button {
-                                        path.append(source)
-                                    } label: {
-                                        RepoSourceRowView(source: source, accent: accent)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .listRowBackground(FlatChrome.canvas)
-                                    .listRowSeparatorTint(FlatChrome.hairline)
-                                    .swipeActions {
-                                        if !source.isLocked {
-                                            Button(role: .destructive) {
-                                                store.remove(source)
-                                            } label: {
-                                                Label("Remove", systemImage: "trash")
-                                            }
+                Group {
+                    if store.sources.isEmpty {
+                        emptyState
+                    } else {
+                        List {
+                            ForEach(store.sources) { source in
+                                Button {
+                                    path.append(source)
+                                } label: {
+                                    RepoSourceRowView(source: source, accent: accent)
+                                }
+                                .buttonStyle(.plain)
+                                .listRowBackground(FlatChrome.canvas)
+                                .listRowSeparatorTint(FlatChrome.hairline)
+                                .swipeActions {
+                                    if !source.isLocked {
+                                        Button(role: .destructive) {
+                                            store.remove(source)
+                                        } label: {
+                                            Label("Remove", systemImage: "trash")
                                         }
                                     }
-                                    .deleteDisabled(source.isLocked)
-                                    .moveDisabled(source.isLocked)
                                 }
-                                .onDelete { idx in
-                                    idx.map { store.sources[$0] }
-                                        .filter { !$0.isLocked }
-                                        .forEach(store.remove)
-                                }
-                                .onMove { store.move(from: $0, to: $1) }
+                                .deleteDisabled(source.isLocked)
+                                .moveDisabled(source.isLocked)
                             }
-                            .listStyle(.plain)
-                            .scrollContentBackground(.hidden)
-                            .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+                            .onDelete { idx in
+                                idx.map { store.sources[$0] }
+                                    .filter { !$0.isLocked }
+                                    .forEach(store.remove)
+                            }
+                            .onMove { store.move(from: $0, to: $1) }
                         }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
                     }
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if floatingTop && path.isEmpty {
+                        Color.clear.frame(height: 108)
+                    }
+                }
+
+                if floatingTop && path.isEmpty {
+                    ChromeTopBar(
+                        title: "sources_title".localized,
+                        leadingSystemImage: "paintpalette.fill",
+                        leadingAction: {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            AccountChromeController.shared.panelShown = false
+                            ThemePaletteController.shared.panelShown.toggle()
+                        },
+                        showsAccountRow: true,
+                        centersTitleInZStack: true,
+                        trailing: {
+                            browseTrailingActions(accented: true)
+                        },
+                        accountAccessory: {
+                            SettingsAccountChip()
+                                .environmentObject(themeManager)
+                        }
+                    )
+                    .environmentObject(themeManager)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
                 }
             }
             .navigationTitle(floatingTop ? "" : "sources_title".localized)

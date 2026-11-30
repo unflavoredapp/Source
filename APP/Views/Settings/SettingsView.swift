@@ -29,102 +29,106 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
+            ZStack(alignment: .top) {
                 FlatChrome.canvas.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    if floatingTop {
-                        // AirShare Settings header: palette · Settings · brand · SIGN IN chip
-                        ChromeTopBar(
-                            title: "tab_settings".localized,
-                            leadingSystemImage: "paintpalette.fill",
-                            leadingAction: {
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                AccountChromeController.shared.panelShown = false
-                                ThemePaletteController.shared.panelShown.toggle()
-                            },
-                            showsAccountRow: true,
-                            centersTitleInZStack: true,
-                            trailing: { EmptyView() },
-                            accountAccessory: {
-                                SettingsAccountChip()
+                ScrollView {
+                    VStack(spacing: 22) {
+                        accountHeaderSection
+
+                        settingsSection(
+                            header: "settings_section_general".localized,
+                            trailing: "UNlicense \(UpdateChecker.shared.currentVersion)"
+                        ) {
+                            settingsLink(
+                                title: "settings_appearance_color".localized,
+                                subtitle: "settings_appearance_hint".localized,
+                                systemImage: "paintbrush.fill",
+                                destination: AppearanceView()
                                     .environmentObject(themeManager)
-                            }
-                        )
-                        .environmentObject(themeManager)
-                    }
-
-                    ScrollView {
-                        VStack(spacing: 22) {
-                            accountHeaderSection
-
-                            settingsSection(
-                                header: "settings_section_general".localized,
-                                trailing: "UNlicense \(UpdateChecker.shared.currentVersion)"
-                            ) {
-                                settingsLink(
-                                    title: "settings_appearance_color".localized,
-                                    subtitle: "settings_appearance_hint".localized,
-                                    systemImage: "paintbrush.fill",
-                                    destination: AppearanceView()
-                                        .environmentObject(themeManager)
-                                )
-                                divider
-                                settingsLink(
-                                    title: "language".localized,
-                                    subtitle: LanguageManager.shared.currentLanguage.nativeName,
-                                    systemImage: "globe",
-                                    destination: LanguageSettingsView()
-                                        .environmentObject(themeManager)
-                                )
-                                divider
-                                settingsLink(
-                                    title: "settings_tab_bar".localized,
-                                    subtitle: "settings_tab_bar_hint".localized,
-                                    systemImage: "rectangle.bottomthird.inset.filled",
-                                    destination: SettingsTabBarView()
-                                        .environmentObject(themeManager)
-                                        .environmentObject(tabBarStyleManager)
-                                )
-                                divider
-                                settingsLink(
-                                    title: "settings_sound".localized,
-                                    subtitle: "settings_sound_hint".localized,
-                                    systemImage: "speaker.wave.2.fill",
-                                    destination: SettingsSoundView()
-                                        .environmentObject(themeManager)
-                                )
-                                divider
-                                settingsLink(
-                                    title: "settings_island".localized,
-                                    subtitle: "settings_island_hint".localized,
-                                    systemImage: "dot.radiowaves.left.and.right",
-                                    destination: SettingsIslandView()
-                                        .environmentObject(themeManager)
-                                )
-                                divider
-                                settingsLink(
-                                    title: "settings_app_icon".localized,
-                                    subtitle: "settings_app_icon_hint".localized,
-                                    systemImage: "app.fill",
-                                    destination: AppIconView(currentIcon: $currentIcon)
-                                        .environmentObject(themeManager)
-                                )
-                            }
-
-                            settingsSection(header: "settings_section_install".localized) {
-                                installMethodRow
-                                divider
-                                telegramWorkerRow
-                                divider
-                                updateRow
-                            }
+                            )
+                            divider
+                            settingsLink(
+                                title: "language".localized,
+                                subtitle: LanguageManager.shared.currentLanguage.nativeName,
+                                systemImage: "globe",
+                                destination: LanguageSettingsView()
+                                    .environmentObject(themeManager)
+                            )
+                            divider
+                            settingsLink(
+                                title: "settings_tab_bar".localized,
+                                subtitle: "settings_tab_bar_hint".localized,
+                                systemImage: "rectangle.bottomthird.inset.filled",
+                                destination: SettingsTabBarView()
+                                    .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
+                            )
+                            divider
+                            settingsLink(
+                                title: "settings_sound".localized,
+                                subtitle: "settings_sound_hint".localized,
+                                systemImage: "speaker.wave.2.fill",
+                                destination: SettingsSoundView()
+                                    .environmentObject(themeManager)
+                            )
+                            divider
+                            settingsLink(
+                                title: "settings_island".localized,
+                                subtitle: "settings_island_hint".localized,
+                                systemImage: "dot.radiowaves.left.and.right",
+                                destination: SettingsIslandView()
+                                    .environmentObject(themeManager)
+                            )
+                            divider
+                            settingsLink(
+                                title: "settings_app_icon".localized,
+                                subtitle: "settings_app_icon_hint".localized,
+                                systemImage: "app.fill",
+                                destination: AppIconView(currentIcon: $currentIcon)
+                                    .environmentObject(themeManager)
+                            )
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, scrollBottomPadding)
+
+                        settingsSection(header: "settings_section_install".localized) {
+                            installMethodRow
+                            divider
+                            telegramWorkerRow
+                            divider
+                            updateRow
+                        }
                     }
-                    .background(Color.clear)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, scrollBottomPadding)
+                }
+                .background(Color.clear)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if floatingTop {
+                        Color.clear.frame(height: 108)
+                    }
+                }
+
+                if floatingTop {
+                    ChromeTopBar(
+                        title: "tab_settings".localized,
+                        leadingSystemImage: "paintpalette.fill",
+                        leadingAction: {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            AccountChromeController.shared.panelShown = false
+                            ThemePaletteController.shared.panelShown.toggle()
+                        },
+                        showsAccountRow: true,
+                        centersTitleInZStack: true,
+                        trailing: { EmptyView() },
+                        accountAccessory: {
+                            SettingsAccountChip()
+                                .environmentObject(themeManager)
+                        }
+                    )
+                    .environmentObject(themeManager)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

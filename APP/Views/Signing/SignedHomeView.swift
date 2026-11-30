@@ -38,52 +38,62 @@ struct SignedHomeView: View {
         return "\(visibleRecords.count) Apps"
     }
 
+    private var topChromeReserve: CGFloat {
+        var h: CGFloat = 108
+        if showSearch { h += 52 }
+        return h
+    }
+
     var body: some View {
-        ZStack {
+        ZStack(alignment: .top) {
             FlatChrome.canvas.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                if floatingTop {
-                    signedChrome
-                        .padding(.top, 4)
-                        .padding(.bottom, 8)
-                }
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 0) {
+                    if let errorText {
+                        Text(errorText)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                    }
 
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 0) {
-                        if showSearch {
-                            signedSearchField
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 8)
-                        }
-
-                        if let errorText {
-                            Text(errorText)
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 8)
-                        }
-
-                        if visibleRecords.isEmpty {
-                            emptyCard
-                                .padding(.horizontal, 16)
-                                .padding(.top, 8)
-                        } else {
-                            ForEach(Array(entries.enumerated()), id: \.element.id) { idx, record in
-                                row(record)
-                                if idx < entries.count - 1 {
-                                    Divider()
-                                        .overlay(Color.white.opacity(0.12))
-                                        .padding(.leading, 78)
-                                }
+                    if visibleRecords.isEmpty {
+                        emptyCard
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                    } else {
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { idx, record in
+                            row(record)
+                            if idx < entries.count - 1 {
+                                Divider()
+                                    .overlay(Color.white.opacity(0.12))
+                                    .padding(.leading, 78)
                             }
                         }
                     }
-                    .padding(.top, 4)
-                    .padding(.bottom, selecting ? 120 : 28)
                 }
+                .padding(.top, 4)
+                .padding(.bottom, selecting ? 120 : 28)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if floatingTop {
+                    Color.clear.frame(height: topChromeReserve)
+                }
+            }
+
+            if floatingTop {
+                VStack(spacing: 0) {
+                    signedChrome
+                    if showSearch {
+                        signedSearchField
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                    }
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 8)
             }
         }
         .navigationTitle(floatingTop ? "" : "tab_signed".localized)

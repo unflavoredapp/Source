@@ -321,80 +321,86 @@ struct SearchView: SwiftUI.View {
                     .opacity(themeManager.liquidGlassEnabled ? 1 : 0)
                     .allowsHitTesting(false)
 
-                VStack(spacing: 0) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        searchResultsSection
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .background(
+                        GeometryReader { geometry in
+                            Color.clear
+                                .preference(key: ScrollOffsetPreferenceKey.self, value: geometry.frame(in: .named("scroll")).origin.y)
+                        }
+                    )
+                    .onPreferenceChange(ScrollOffsetPreferenceKey.self) { value in
+                        scrollTracker.update(offset: value)
+                    }
+                }
+                .scrollDismissesKeyboard(.immediately)
+                .coordinateSpace(name: "scroll")
+                .refreshable {
+                    if !searchKey.isEmpty {
+                        await performSearch()
+                    }
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
                     if floatingTop {
-                        ChromeTopBar(
-                            title: "UNlicense",
-                            leadingSystemImage: "paintpalette.fill",
-                            leadingAction: {
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                AccountChromeController.shared.panelShown = false
-                                ThemePaletteController.shared.panelShown.toggle()
-                            },
-                            showsAccountRow: true,
-                            centersTitleInZStack: true,
-                            trailing: {
-                                searchChromeTrailing
-                            },
-                            accountAccessory: {
-                                decryptChromeAccountStrip
-                            },
-                            titleLeading: {
-                                Image("AppLogo")
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 26, height: 26)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            },
-                            underTitle: {
-                                Button {
-                                    showDirectSheet = true
-                                } label: {
-                                    Text("delisted_apps_short".localized)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(themeManager.accentColor)
-                                        .lineLimit(1)
+                        Color.clear.frame(height: storeTopSearchExpanded ? 160 : 108)
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if floatingTop {
+                        VStack(spacing: 0) {
+                            ChromeTopBar(
+                                title: "UNlicense",
+                                leadingSystemImage: "paintpalette.fill",
+                                leadingAction: {
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    AccountChromeController.shared.panelShown = false
+                                    ThemePaletteController.shared.panelShown.toggle()
+                                },
+                                showsAccountRow: true,
+                                centersTitleInZStack: true,
+                                trailing: {
+                                    searchChromeTrailing
+                                },
+                                accountAccessory: {
+                                    decryptChromeAccountStrip
+                                },
+                                titleLeading: {
+                                    Image("AppLogo")
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 26, height: 26)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                },
+                                underTitle: {
+                                    Button {
+                                        showDirectSheet = true
+                                    } label: {
+                                        Text("delisted_apps_short".localized)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(themeManager.accentColor)
+                                            .lineLimit(1)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("legacy_apps_delisted".localized)
+                                },
+                                leadingAccessory: {
+                                    searchChromeDeviceMenu
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("legacy_apps_delisted".localized)
-                            },
-                            leadingAccessory: {
-                                searchChromeDeviceMenu
+                            )
+                            .environmentObject(themeManager)
+
+                            if storeTopSearchExpanded {
+                                decryptSearchField
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 8)
+                                    .transition(.move(edge: .top).combined(with: .opacity))
                             }
-                        )
-                        .environmentObject(themeManager)
+                        }
                         .padding(.top, 4)
                         .padding(.bottom, 8)
-                    }
-
-                    if storeTopSearchExpanded {
-                        decryptSearchField
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            searchResultsSection
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .background(
-                            GeometryReader { geometry in
-                                Color.clear
-                                    .preference(key: ScrollOffsetPreferenceKey.self, value: geometry.frame(in: .named("scroll")).origin.y)
-                            }
-                        )
-                        .onPreferenceChange(ScrollOffsetPreferenceKey.self) { value in
-                            scrollTracker.update(offset: value)
-                        }
-                    }
-                    .scrollDismissesKeyboard(.immediately)
-                    .coordinateSpace(name: "scroll")
-                    .refreshable {
-                        if !searchKey.isEmpty {
-                            await performSearch()
-                        }
                     }
                 }
             }
