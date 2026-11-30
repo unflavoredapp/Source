@@ -155,13 +155,20 @@ enum RepoPatchPipeline {
             let extracted = try IPAInjectionExtractor.extractInjections(from: repoIPA, excluding: storeNames)
             try Task.checkCancellation()
 
-            let skipNote = extracted.excludedCount > 0
-                ? " (skipped \(extracted.excludedCount) already in Store)"
-                : ""
-            onPhase(
-                .picking,
-                "Pick injectables — \(extracted.injections.count) unique\(skipNote)"
-            )
+            if extracted.injections.isEmpty {
+                let note = extracted.excludedCount > 0
+                    ? "Store already has those injectables"
+                    : "No injectables in repo IPA"
+                onPhase(.handingOff, "\(note) — opening signer")
+            } else {
+                let skipNote = extracted.excludedCount > 0
+                    ? " (skipped \(extracted.excludedCount) already in Store)"
+                    : ""
+                onPhase(
+                    .picking,
+                    "Pick injectables — \(extracted.injections.count) unique\(skipNote)"
+                )
+            }
             // Dylibs first so tweak payloads aren't buried under app frameworks.
             let ordered = extracted.injections.sorted { lhs, rhs in
                 if lhs.isFramework != rhs.isFramework { return !lhs.isFramework && rhs.isFramework }

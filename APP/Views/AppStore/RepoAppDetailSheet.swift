@@ -414,7 +414,8 @@ struct RepoAppDetailSheet: View {
             KLineDownloadProgressView(
                 progress: onDevice ? 1 : progress,
                 status: status,
-                error: error,
+                // Only surface download failures here — never patch/inject messages.
+                error: (downloading || (!onDevice && progress < 1)) ? error : nil,
                 accentColor: accent,
                 speed: speedText.isEmpty ? nil : speedText,
                 completedBytes: bytesDone,
@@ -446,6 +447,10 @@ struct RepoAppDetailSheet: View {
             && patchTransfer != nil
         let showPhaseRow = patchRunning
             || (patchPhase != .idle && patchPhase != .done && patchPhase != .cancelled)
+        let patchPhaseFailed: Bool = {
+            if case .failed = patchPhase { return true }
+            return false
+        }()
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -491,16 +496,22 @@ struct RepoAppDetailSheet: View {
                     samples: transfer.samples
                 )
             } else if showPhaseRow {
-                HStack(spacing: 8) {
-                    if patchPhase != .picking {
+                HStack(alignment: .top, spacing: 8) {
+                    if case .failed = patchPhase {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.orange)
+                            .padding(.top, 1)
+                    } else if patchPhase != .picking {
                         ProgressView()
                             .tint(accent)
                             .controlSize(.small)
                     }
                     Text(patchMessage.isEmpty ? patchPhaseLabel : patchMessage)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .foregroundStyle(patchPhaseFailed ? Color.orange : Color.secondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
             }
@@ -637,7 +648,7 @@ struct RepoAppDetailSheet: View {
                     patchPhase = .handingOff
                     patchMessage = result.excludedCount > 0
                         ? "Store already has those injectables — opening signer"
-                        : "No injectables — opening signer"
+                        : "No injectables in repo IPA — opening decrypted Store build"
                     RepoPatchPipeline.finish(result: result, selected: [])
                     dismiss()
                 } else {
@@ -650,9 +661,11 @@ struct RepoAppDetailSheet: View {
                     patchPhase = .cancelled
                     patchMessage = "Cancelled"
                 } else {
+                    // Keep patch failures off the download graph's `error` slot —
+                    // that field is for IPA download failures only (was triple-showing
+                    // "No injectables…" on graph + card + footer).
                     patchPhase = .failed(error.localizedDescription)
                     patchMessage = error.localizedDescription
-                    self.error = error.localizedDescription
                 }
                 patchRunning = false
                 patchTransfer = nil
