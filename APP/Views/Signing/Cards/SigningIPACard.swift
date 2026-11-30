@@ -24,7 +24,6 @@ struct SigningIPACard: SwiftUI.View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
-                .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 14))
             } else if let selectedIPA {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -66,7 +65,6 @@ struct SigningIPACard: SwiftUI.View {
                     }
                 }
                 .padding(14)
-                .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 14))
             } else {
                 Button(action: onPick) {
                     VStack(spacing: 8) {

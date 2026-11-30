@@ -112,8 +112,7 @@ struct SigningInstallCard: SwiftUI.View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 20)
         .padding(.horizontal, 16)
-        .background(Color(white: 0.09))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        // Float on canvas — no grey card chrome.
         .animation(.easeInOut(duration: 0.25), value: fraction)
         .animation(.easeInOut(duration: 0.25), value: done)
     }

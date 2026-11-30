@@ -235,7 +235,6 @@ struct SigningOptionsCard: SwiftUI.View {
             }
         }
         .padding(12)
-        .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var validationBlock: some SwiftUI.View {
@@ -310,8 +309,7 @@ struct SigningOptionsCard: SwiftUI.View {
                     .padding(.bottom, 4.5)
             }
         }
-        .background(FlatChrome.elevated)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // Float on canvas — no grey card chrome.
     }
 
     private func optionToggle(_ label: String, _ note: String? = nil, isOn: Binding<Bool>) -> some SwiftUI.View {

@@ -101,14 +101,7 @@ struct SigningSectionCard<Content: SwiftUI.View>: SwiftUI.View {
                 content()
             }
             .padding(13)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-            )
+            // Float on canvas — no grey card chrome.
         }
     }
 }
@@ -149,10 +142,6 @@ struct SigningEmptyRow: SwiftUI.View {
                     .foregroundStyle(accent)
             }
             .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03))
-            )
         }
         .buttonStyle(.plain)
     }

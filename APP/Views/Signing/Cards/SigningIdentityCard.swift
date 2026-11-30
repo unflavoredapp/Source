@@ -83,6 +83,9 @@ struct SigningIdentityCard: SwiftUI.View {
 
     private var certificateName: String {
         if let certificate {
+            // Prefer the name the user set in Settings › Certificates.
+            let named = certificate.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !named.isEmpty { return named }
             if certificate.teamID.isEmpty, let profileCertificate = profile?.certificates?.first {
                 return profileCertificate.commonName
             }

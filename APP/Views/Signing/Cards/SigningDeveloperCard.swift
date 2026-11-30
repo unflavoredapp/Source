@@ -33,8 +33,7 @@ struct SigningDeveloperCard: View {
                 divider
                 row("Inject Data", "lock.doc.fill", injectReady ? "Ready" : "Hide", action: onInjectData)
             }
-            .background(Color(white: 0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            // Float on canvas — no grey card chrome.
         }
     }
 
