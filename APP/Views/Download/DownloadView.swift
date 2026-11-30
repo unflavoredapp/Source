@@ -2171,6 +2171,15 @@ struct DownloadCardView: SwiftUI.View {
                 log.finish()
                 DecryptCoordinator.shared.finish(requestID: request.id)
 
+                ActivityLogStore.shared.decryptFinished(
+                    name: request.name,
+                    bundleID: request.bundleIdentifier,
+                    success: record.status == .completed,
+                    output: record.outputPath.map { URL(fileURLWithPath: $0).lastPathComponent },
+                    message: record.message,
+                    via: request.isTestFlight ? "FairPlay · TestFlight" : "FairPlay · Library"
+                )
+
                 if record.status == .completed, let output = record.outputPath {
                     decryptedURL = URL(fileURLWithPath: output)
                     decryptMessage = record.message
