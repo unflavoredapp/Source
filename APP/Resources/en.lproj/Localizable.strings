@@ -722,6 +722,8 @@
 "testflight_telegram_no_matches" = "No matching invites";
 "testflight_telegram_count" = "%d shown · %d loaded";
 "testflight_telegram_open_join" = "Open Join Link";
+"testflight_telegram_in_catalog" = "In my TestFlight";
+"testflight_telegram_installed" = "Installed";
 "install_failed_title" = "Installation failed";
 "install_dns_failed_title" = "DNS interception detected";
 "install_dns_failed" = "localhost.flarestore.vip does not resolve to 127.0.0.1 (currently %@). Turn off VPN, proxy or DNS filtering and try again.";
