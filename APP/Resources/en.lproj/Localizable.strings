@@ -712,6 +712,10 @@
 "delisted_copy_track" = "Copy Track ID";
 "delisted_no_matches" = "No matches";
 "delisted_pinned" = "Pinned";
+"testflight_search_placeholder" = "name / bundleId / trackId";
+"testflight_search_hint" = "Search your TestFlight apps by name, bundle ID, or track ID.";
+"testflight_no_matches" = "No matches in your TestFlight catalog";
+"testflight_showing_filtered" = "Showing %d of %d";
 "install_failed_title" = "Installation failed";
 "install_dns_failed_title" = "DNS interception detected";
 "install_dns_failed" = "localhost.flarestore.vip does not resolve to 127.0.0.1 (currently %@). Turn off VPN, proxy or DNS filtering and try again.";

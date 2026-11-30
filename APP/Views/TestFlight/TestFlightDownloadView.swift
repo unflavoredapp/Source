@@ -20,6 +20,8 @@ struct TestFlightDownloadView: View {
     @State private var showAccounts = false
     @State private var showRegions = false
     @State private var showTFAppsWeb = false
+    @State private var catalogSearch = ""
+    @FocusState private var catalogSearchFocused: Bool
 
     var body: some View {
         Group {
@@ -292,6 +294,7 @@ struct TestFlightDownloadView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     catalogHeader
+                    catalogSearchField
 
                     if let bundle = manager.downloadingBundle {
                         downloadingCard(bundle)
@@ -299,8 +302,10 @@ struct TestFlightDownloadView: View {
 
                     if manager.apps.isEmpty {
                         emptyCatalog
+                    } else if filteredCatalogApps.isEmpty {
+                        emptyCatalogSearch
                     } else {
-                        ForEach(manager.apps) { app in
+                        ForEach(filteredCatalogApps) { app in
                             AppSearchResultCardView(
                                 app: displayResult(for: app),
                                 onTap: { buildsApp = app },
@@ -335,6 +340,7 @@ struct TestFlightDownloadView: View {
             .refreshable {
                 await manager.refreshCatalog()
             }
+            .scrollDismissesKeyboard(.immediately)
         }
         .navigationTitle("TestFlight")
         .navigationBarTitleDisplayMode(.inline)
@@ -418,13 +424,97 @@ struct TestFlightDownloadView: View {
             }
             .buttonStyle(.plain)
             Spacer(minLength: 8)
-            Text(String(format: "testflight_catalog_count".localized, manager.apps.count))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+            if catalogSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(String(format: "testflight_catalog_count".localized, manager.apps.count))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(String(format: "testflight_showing_filtered".localized, filteredCatalogApps.count, manager.apps.count))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 6)
+    }
+
+    private var catalogSearchField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("testflight_search_placeholder".localized, text: $catalogSearch)
+                    .font(.body)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($catalogSearchFocused)
+                    .submitLabel(.search)
+                if UIPasteboard.general.hasStrings {
+                    Button {
+                        if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !pasted.isEmpty {
+                            catalogSearch = pasted
+                        }
+                    } label: {
+                        Text("sign_device_paste".localized)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if !catalogSearch.isEmpty {
+                    Button {
+                        catalogSearch = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(.secondarySystemBackground))
+            )
+
+            Text("testflight_search_hint".localized)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    private var filteredCatalogApps: [TestFlightApp] {
+        let needle = catalogSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return manager.apps }
+        let lowered = needle.lowercased()
+        let adam = AppStoreLink.extractAdamID(from: needle).map(String.init)
+        return manager.apps.filter { app in
+            if let adam, app.appID == adam { return true }
+            if app.name.lowercased().contains(lowered) { return true }
+            if app.bundle.lowercased().contains(lowered) { return true }
+            if let appID = app.appID, appID.contains(needle) { return true }
+            if let version = app.version, version.lowercased().contains(lowered) { return true }
+            return false
+        }
+    }
+
+    private var emptyCatalogSearch: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("testflight_no_matches".localized)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
     }
 
     private func downloadingCard(_ bundle: String) -> some View {
