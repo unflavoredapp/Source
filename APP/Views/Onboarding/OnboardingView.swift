@@ -50,8 +50,8 @@ struct OnboardingView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                // Black splash → original FlatChrome canvas.
-                Color.black.ignoresSafeArea()
+                // Icon-navy splash (no white fill) → original FlatChrome.
+                Color(red: 0.012, green: 0.08, blue: 0.28).ignoresSafeArea()
                 FlatChrome.canvas
                     .ignoresSafeArea()
                     .opacity(chromeBlend)
@@ -335,11 +335,12 @@ private struct KickGlitchAssemble: View {
     let tick: Int
 
     private let sliceCount = 18
-    private let kickGreen = Color(red: 0.325, green: 0.988, blue: 0.094)
-    private let moss = Color(red: 0.18, green: 0.42, blue: 0.16)
-    private let olive = Color(red: 0.32, green: 0.48, blue: 0.18)
-    private let teal = Color(red: 0.12, green: 0.55, blue: 0.52)
-    private let cyan = Color(red: 0.25, green: 0.92, blue: 1.0)
+    // App icon palette: electric blue / navy / ice / amber.
+    private let electric = Color(red: 0.016, green: 0.486, blue: 0.953) // #047CF3
+    private let deepNavy = Color(red: 0.016, green: 0.141, blue: 0.494) // #04247E
+    private let midBlue = Color(red: 0.012, green: 0.337, blue: 0.886) // #0356E2
+    private let ice = Color(red: 0.529, green: 0.882, blue: 0.969) // #87E1F7
+    private let amber = Color(red: 0.992, green: 0.557, blue: 0.020) // #FD8E05
 
     var body: some View {
         let p = max(0, min(1, progress))
@@ -357,14 +358,14 @@ private struct KickGlitchAssemble: View {
             .frame(width: size * 2.6, height: size * 1.9)
             .opacity(noiseOpacity)
 
-            // Chromatic ghosts of sliced logo.
-            slicedLogo(chaos: sliceChaos, tick: tick, multiply: cyan)
+            // Chromatic ghosts of sliced logo (ice + amber from icon).
+            slicedLogo(chaos: sliceChaos, tick: tick, multiply: ice)
                 .opacity(0.55 * logoReveal * Double(max(chroma, 0.15)))
                 .offset(x: -6 * chroma, y: chroma)
                 .blendMode(.screen)
 
-            slicedLogo(chaos: sliceChaos, tick: tick &+ 3, multiply: kickGreen)
-                .opacity(0.6 * logoReveal * Double(max(chroma, 0.15)))
+            slicedLogo(chaos: sliceChaos, tick: tick &+ 3, multiply: amber)
+                .opacity(0.55 * logoReveal * Double(max(chroma, 0.15)))
                 .offset(x: 6 * chroma, y: -chroma)
                 .blendMode(.screen)
 
@@ -422,7 +423,13 @@ private struct KickGlitchAssemble: View {
     }
 
     private func drawNoiseField(context: GraphicsContext, size: CGSize, progress: CGFloat, tick: Int) {
-        let colors: [Color] = [moss, olive, teal, kickGreen.opacity(0.55), cyan.opacity(0.35)]
+        let colors: [Color] = [
+            deepNavy,
+            midBlue,
+            electric.opacity(0.85),
+            ice.opacity(0.55),
+            amber.opacity(0.65)
+        ]
         let count = 42
         for i in 0..<count {
             let h = hash(tick, i &+ 101)
@@ -439,7 +446,7 @@ private struct KickGlitchAssemble: View {
             let hh = CGFloat(2 + (h2 % 18)) * (0.5 + scatter * 0.9)
             let color = colors[h % colors.count]
             var rect = context
-            rect.opacity = 0.25 + Double(h % 55) / 100.0
+            rect.opacity = 0.28 + Double(h % 55) / 100.0
             rect.fill(
                 Path(CGRect(x: x - w / 2, y: y - hh / 2, width: w, height: hh)),
                 with: .color(color)
@@ -455,7 +462,7 @@ private struct KickGlitchAssemble: View {
             line.opacity = 0.15 + Double(h % 30) / 100.0 * Double(1 - progress)
             line.fill(
                 Path(CGRect(x: x, y: y, width: w, height: 1.5)),
-                with: .color(kickGreen.opacity(0.7))
+                with: .color(electric.opacity(0.75))
             )
         }
     }
