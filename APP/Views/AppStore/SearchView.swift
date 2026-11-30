@@ -478,6 +478,9 @@ struct SearchView: SwiftUI.View {
                 TestFlightDownloadView(showsCloseButton: true, showsNavigationStack: true)
                     .environmentObject(themeManager)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .closeTestFlightSheets)) { _ in
+                showTestFlightSheet = false
+            }
             .fullScreenCover(isPresented: $showLoginSheet) {
                 AddAccountView()
                     .environmentObject(appStore)
