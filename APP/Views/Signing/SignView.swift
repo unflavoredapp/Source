@@ -2298,8 +2298,9 @@ struct SignView: SwiftUI.View {
             }
             .padding(.bottom, 8)
         }
+        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
-        .floatingGlassBar(edge: .top, cornerRadius: 28)
+        .background(Color.black)
     }
 
     private func titleIconThumb(_ data: Data?, side: CGFloat) -> some SwiftUI.View {
