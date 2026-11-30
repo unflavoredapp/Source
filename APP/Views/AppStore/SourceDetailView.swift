@@ -861,15 +861,41 @@ struct SourceDetailView: View {
         downloading = app.id
         progress = 0
         error = nil
+        let sourceURL = app.downloadURL?.absoluteString
+        ActivityLogStore.shared.downloadStarted(
+            name: app.name,
+            bundleID: app.bundle,
+            version: app.version,
+            source: sourceURL.map { "Repo · \($0)" } ?? "Repo · \(current.name)"
+        )
         do {
             let dest = try await IPADownloader.shared.download(app) { p in
                 Task { @MainActor in progress = p }
             }
             await IPAInbox.storeIcon(for: app)
+            ActivityLogStore.shared.downloadFinished(
+                name: app.name,
+                bundleID: app.bundle,
+                version: app.version,
+                source: sourceURL.map { "Repo · \($0)" } ?? "Repo · \(current.name)",
+                path: dest.path,
+                bytes: (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64),
+                success: true
+            )
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             SigningHandoff.shared.send(dest)
             TabRouter.shared.select(.sign)
         } catch {
+            ActivityLogStore.shared.downloadFinished(
+                name: app.name,
+                bundleID: app.bundle,
+                version: app.version,
+                source: sourceURL.map { "Repo · \($0)" } ?? "Repo · \(current.name)",
+                path: nil,
+                bytes: nil,
+                success: false,
+                error: error.localizedDescription
+            )
             self.error = error.localizedDescription
         }
         downloading = nil

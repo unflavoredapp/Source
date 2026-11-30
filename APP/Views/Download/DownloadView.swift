@@ -2451,6 +2451,16 @@ struct DownloadCardView: SwiftUI.View {
                 // Native VPN + idevice path when selected in Settings › Install Method.
                 if NativeInstaller.isSelected {
                     do {
+                        await MainActor.run {
+                            ActivityLogStore.shared.installEvent(
+                                name: displayName,
+                                bundleID: bundleIdentifier,
+                                version: version,
+                                method: "Native (AirShare / VPN + idevice)",
+                                phase: "Install started",
+                                detail: "Transferring \(ipaURL.lastPathComponent)"
+                            )
+                        }
                         try await NativeInstaller.install(
                             ipaURL: ipaURL,
                             bundleID: bundleIdentifier,
@@ -2482,6 +2492,16 @@ struct DownloadCardView: SwiftUI.View {
                             }
                         }
                         await MainActor.run {
+                            ActivityLogStore.shared.installEvent(
+                                name: displayName,
+                                bundleID: bundleIdentifier,
+                                version: version,
+                                method: "Native (AirShare / VPN + idevice)",
+                                phase: "Install delivered",
+                                level: .success,
+                                detail: "Native install finished",
+                                extra: ["ipa": ipaURL.lastPathComponent]
+                            )
                             SoundEffects.play(.success)
                             installationProgress = 1.0
                             installationMessage = "install_stage_completed".localized
@@ -2628,14 +2648,49 @@ struct DownloadCardView: SwiftUI.View {
                         return
                     }
 
+                    ActivityLogStore.shared.installEvent(
+                        name: displayName,
+                        bundleID: bundleIdentifier,
+                        version: version,
+                        method: "OTA · itms-services",
+                        phase: "Opening system installer",
+                        detail: "Manifest \(manifestURL)",
+                        extra: [
+                            "manifest": manifestURL,
+                            "itms": itmsURLString,
+                            "host": installServerHost,
+                            "port": "\(port)",
+                            "ipa": ipaURL.lastPathComponent
+                        ]
+                    )
+
                     UIApplication.shared.open(itmsURL, options: [:]) { success in
                         DispatchQueue.main.async {
                             if success {
+                                ActivityLogStore.shared.installEvent(
+                                    name: displayName,
+                                    bundleID: bundleIdentifier,
+                                    version: version,
+                                    method: "OTA · itms-services",
+                                    phase: "Handed off to iOS",
+                                    level: .success,
+                                    detail: "itms-services accepted · waiting for installd",
+                                    extra: ["manifest": manifestURL]
+                                )
                                 SoundEffects.play(.attention)
                                 installationMessage = "install_handed_off".localized
                                 isInstalling = false
                                 cleanupInstallation(request.id, keepServer: true)
                             } else {
+                                ActivityLogStore.shared.installEvent(
+                                    name: displayName,
+                                    bundleID: bundleIdentifier,
+                                    version: version,
+                                    method: "OTA · itms-services",
+                                    phase: "Open failed",
+                                    level: .failure,
+                                    detail: "UIApplication.open rejected itms-services URL"
+                                )
                                 SoundEffects.play(.error)
                                 installationMessage = "install_start_failed".localized
                                 presentInstallAlert("install_open_failed".localized)

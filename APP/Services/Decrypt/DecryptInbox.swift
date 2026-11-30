@@ -424,6 +424,15 @@ final class DecryptInboxStore: ObservableObject {
                 )
             }
 
+            ActivityLogStore.shared.decryptFinished(
+                name: job.displayName,
+                bundleID: job.metadata.bundleIdentifier,
+                success: job.state == .completed,
+                output: job.outputURL?.lastPathComponent,
+                message: job.message,
+                via: "FairPlay"
+            )
+
             pump()
         }
     }
