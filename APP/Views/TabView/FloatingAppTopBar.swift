@@ -241,7 +241,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                 .padding(.bottom, showsAccountRow ? 6 : 8)
             }
 
-            // Count / Apple ID / UnL chip — inside the same floating pill (no solid strip).
+            // Two-tone strip under chrome (count / Apple ID / UnL chip).
             if showsAccountRow {
                 HStack(spacing: 8) {
                     if let accountRowCaption, !accountRowCaption.isEmpty {
@@ -254,8 +254,8 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                     accountAccessory()
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 2)
-                .padding(.bottom, 8)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.04))
             }
         }
         .floatingGlassBar(edge: .top, cornerRadius: 28)
