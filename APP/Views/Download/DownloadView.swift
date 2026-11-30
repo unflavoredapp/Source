@@ -1030,6 +1030,7 @@ struct DownloadView: SwiftUI.View {
             .onAppear {
                 vm.syncDownloadStatus()
                 refreshDecryptedCount()
+                consumeDecryptHandoffIfNeeded()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
                 handleAppEnteredBackground()
@@ -1045,6 +1046,10 @@ struct DownloadView: SwiftUI.View {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("CloseDecryptSheet"))) { _ in
                 activeSheet = nil
+            }
+            .onReceive(LibraryDecryptHandoff.shared.$pendingRequestID) { id in
+                guard id != nil else { return }
+                consumeDecryptHandoffIfNeeded()
             }
             .environmentObject(GlobalInstallationManager.shared)
             .overlay {
@@ -1205,210 +1210,24 @@ struct DownloadView: SwiftUI.View {
     }
 
     private func libraryAppActionsMenu(for request: DownloadRequest) -> some SwiftUI.View {
-        ZStack {
-            Color.black.opacity(0.38)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
-                        actionsTarget = nil
-                    }
-                }
-
-            VStack(spacing: 0) {
-                Spacer()
-
-                VStack(spacing: 14) {
-                    Text(request.package.name)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-
-                    HStack(spacing: Spacing.lg) {
-                        decryptOptionCard(
-                            title: "dc_action".localized,
-                            badge: 0,
-                            preview: { decryptToolPreview },
-                            action: {
-                                actionsTarget = nil
-                                decryptTriggerID = request.id
-                            }
-                        )
-
-                        decryptOptionCard(
-                            title: "library_action_sign".localized,
-                            badge: 0,
-                            preview: {
-                                Image(systemName: "signature")
-                                    .font(.system(size: 28, weight: .semibold))
-                                    .foregroundStyle(themeManager.accentColor)
-                            },
-                            action: {
-                                actionsTarget = nil
-                                guard let path = request.localFilePath else { return }
-                                let url = URL(fileURLWithPath: path)
-                                // Only the global Tabbar fullScreenCover — stacking a
-                                // second SignView sheet left an empty "No IPA" sheet under X.
-                                SigningHandoff.shared.send(url, presentSheet: true)
-                            }
-                        )
-                    }
-                }
-                .padding(.horizontal, Spacing.lg)
-                .padding(.bottom, 96)
+        LibraryAppActionsOverlay(
+            title: request.package.name,
+            onDecrypt: {
+                actionsTarget = nil
+                decryptTriggerID = request.id
+            },
+            onSign: {
+                actionsTarget = nil
+                guard let path = request.localFilePath else { return }
+                let url = URL(fileURLWithPath: path)
+                // Only the global Tabbar fullScreenCover — stacking a
+                // second SignView sheet left an empty "No IPA" sheet under X.
+                SigningHandoff.shared.send(url, presentSheet: true)
+            },
+            onDismiss: {
+                actionsTarget = nil
             }
-        }
-        .transition(.opacity)
-    }
-
-    private func decryptOptionCard<Preview: SwiftUI.View>(title: String, badge: Int,
-                                                          @ViewBuilder preview: () -> Preview,
-                                                          action: @escaping () -> Void) -> some SwiftUI.View {
-        Button {
-            SoundEffects.play(.tap)
-            action()
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                VStack(spacing: 10) {
-                    preview()
-                        .frame(width: 88, height: 60)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            themeManager.accentColor.opacity(0.16),
-                                            themeManager.accentColor.opacity(0.05)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(themeManager.accentColor.opacity(0.22), lineWidth: 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                    Text(title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(themeManager.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 14)
-                .frame(width: 112)
-                .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [themeManager.surfacePrimary, themeManager.surfaceSecondary],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    themeManager.accentColor,
-                                    themeManager.accentColor.opacity(0.15)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 2
-                        )
-                )
-                .shadow(color: themeManager.accentColor.opacity(0.35), radius: 14, x: 0, y: 8)
-
-                if badge > 0 {
-                    Text(badge > 99 ? "99+" : "\(badge)")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background(
-                            Capsule()
-                                .fill(Color.red)
-                                .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1.5))
-                        )
-                        .offset(x: 6, y: -6)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var decryptedFilesPreview: some SwiftUI.View {
-        ZStack(alignment: .bottomTrailing) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(0..<3, id: \.self) { index in
-                    HStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(themeManager.accentColor.opacity(0.55))
-                            .frame(width: 11, height: 11)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.30))
-                                .frame(width: 34 - CGFloat(index) * 7, height: 3)
-                            Capsule()
-                                .fill(Color.primary.opacity(0.14))
-                                .frame(width: 24 - CGFloat(index) * 5, height: 2)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-            .padding(.leading, 8)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(Color.green)
-                .background(Circle().fill(Color(.systemBackground)).frame(width: 14, height: 14))
-                .padding(.trailing, 6)
-                .padding(.bottom, 5)
-        }
-    }
-
-    private var decryptToolPreview: some SwiftUI.View {
-        ZStack(alignment: .trailing) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(0..<4, id: \.self) { index in
-                    Capsule()
-                        .fill(themeManager.accentColor.opacity(index == 3 ? 0.16 : 0.30))
-                        .frame(width: index == 3 ? 26 : 40 - CGFloat(index) * 5, height: 3)
-                }
-            }
-            .padding(.leading, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Image(systemName: "lock.open.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(
-                    Circle().fill(
-                        LinearGradient(
-                            colors: [
-                                themeManager.accentColor,
-                                themeManager.accentColor.opacity(0.65)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                )
-                .shadow(color: themeManager.accentColor.opacity(0.45), radius: 6, x: 0, y: 2)
-                .padding(.trailing, 7)
-        }
+        )
     }
 
     private func refreshDecryptedCount() {
@@ -1419,6 +1238,16 @@ struct DownloadView: SwiftUI.View {
         let count = urls.filter { $0.pathExtension.lowercased() == "ipa" }.count
         withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
             decryptedCount = count
+        }
+    }
+
+    private func consumeDecryptHandoffIfNeeded() {
+        guard let id = LibraryDecryptHandoff.shared.pendingRequestID else { return }
+        // Defer so Library is visible after tab switch / sheet dismiss.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            guard LibraryDecryptHandoff.shared.pendingRequestID == id,
+                  let consumed = LibraryDecryptHandoff.shared.consume() else { return }
+            decryptTriggerID = consumed
         }
     }
 
