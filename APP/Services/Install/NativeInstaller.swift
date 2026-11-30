@@ -16,6 +16,7 @@ final class NativeInstaller: ObservableObject {
     static var isStackReady: Bool {
         #if canImport(IDeviceSwift)
         return LocalDeviceVPN.extensionBundleIdentifier != nil
+            && LocalDeviceVPN.hasPacketTunnelEntitlement
         #else
         return false
         #endif
@@ -25,6 +26,9 @@ final class NativeInstaller: ObservableObject {
         if isStackReady { return "install_native_ready".localized }
         if LocalDeviceVPN.extensionBundleIdentifier == nil {
             return "install_native_missing_tunnel".localized
+        }
+        if !LocalDeviceVPN.hasPacketTunnelEntitlement {
+            return "install_native_missing_entitlement".localized
         }
         return "install_native_missing_idevice".localized
     }

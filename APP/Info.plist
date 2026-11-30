@@ -4,8 +4,8 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).task.*</string>
-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).userTask.*</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).userTask.pairing</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).task.pairing</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
