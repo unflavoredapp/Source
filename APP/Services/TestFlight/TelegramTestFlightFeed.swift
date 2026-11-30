@@ -95,6 +95,32 @@ final class TelegramTestFlightFeed: ObservableObject {
         }
     }
 
+    /// Re-match invites against the signed-in catalog / on-device installs after a join.
+    func refreshOwnership() {
+        invites = invites.map { annotateOwnership($0) }
+    }
+
+    func markJoined(code: String, name: String?, bundleID: String?, appID: String?) {
+        guard let idx = invites.firstIndex(where: { $0.code == code }) else {
+            refreshOwnership()
+            return
+        }
+        var invite = invites[idx]
+        if let name, !name.isEmpty {
+            invite.name = name
+        }
+        if let bundleID, !bundleID.isEmpty {
+            invite.bundleId = bundleID
+        }
+        invite.isInCatalog = true
+        if let bundle = invite.bundleId, !bundle.isEmpty {
+            invite.isInstalled = AppInstallationManager.shared.isAppInstalled(bundleIdentifier: bundle)
+        }
+        invites[idx] = invite
+        refreshOwnership()
+        _ = appID
+    }
+
     private func fetchPage(before: String?) async throws {
         var components = URLComponents(string: "https://t.me/s/\(channel)")!
         if let before, !before.isEmpty {

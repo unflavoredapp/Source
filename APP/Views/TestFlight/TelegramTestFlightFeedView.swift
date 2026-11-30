@@ -10,6 +10,10 @@ struct TelegramTestFlightFeedView: View {
     @State private var channelInput = TelegramTestFlightFeed.defaultChannel
     @State private var actionsTarget: TelegramTestFlightInvite?
     @State private var missingIPAAlert = false
+    @State private var joiningCode: String?
+    @State private var joinAlertTitle = ""
+    @State private var joinAlertMessage = ""
+    @State private var showJoinAlert = false
 
     private var filtered: [TelegramTestFlightInvite] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -52,6 +56,11 @@ struct TelegramTestFlightFeedView: View {
             Button("ok".localized, role: .cancel) {}
         } message: {
             Text("testflight_telegram_need_ipa_hint".localized)
+        }
+        .alert(joinAlertTitle, isPresented: $showJoinAlert) {
+            Button("ok".localized, role: .cancel) {}
+        } message: {
+            Text(joinAlertMessage)
         }
     }
 
@@ -221,15 +230,23 @@ struct TelegramTestFlightFeedView: View {
                 }
             }
             Spacer(minLength: 0)
-            Image(systemName: "arrow.up.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(themeManager.accentColor)
+            if joiningCode == invite.code {
+                ProgressView()
+                    .frame(width: 16, height: 16)
+            } else if invite.isInCatalog || invite.isInstalled {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(invite.isInstalled ? Color.green : themeManager.accentColor)
+            } else {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(themeManager.accentColor)
+            }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture {
-            SoundEffects.play(.tap)
-            UIApplication.shared.open(invite.joinURL)
+            Task { await joinInvite(invite) }
         }
         .onLongPressGesture(minimumDuration: 0.4) {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -240,6 +257,11 @@ struct TelegramTestFlightFeedView: View {
         }
         .contextMenu {
             Button {
+                Task { await joinInvite(invite) }
+            } label: {
+                Label("testflight_telegram_join".localized, systemImage: "person.badge.plus")
+            }
+            Button {
                 UIPasteboard.general.string = invite.joinURL.absoluteString
             } label: {
                 Label("copy".localized, systemImage: "doc.on.doc")
@@ -247,8 +269,53 @@ struct TelegramTestFlightFeedView: View {
             Button {
                 UIApplication.shared.open(invite.joinURL)
             } label: {
-                Label("testflight_telegram_open_join".localized, systemImage: "paperplane")
+                Label("testflight_telegram_open_join".localized, systemImage: "safari")
             }
+        }
+        .disabled(joiningCode != nil)
+    }
+
+    @MainActor
+    private func joinInvite(_ invite: TelegramTestFlightInvite) async {
+        guard joiningCode == nil else { return }
+        SoundEffects.play(.tap)
+
+        if invite.isInCatalog {
+            joinAlertTitle = invite.name
+            joinAlertMessage = "testflight_telegram_already_joined".localized
+            showJoinAlert = true
+            return
+        }
+
+        guard TestFlightDownloadManager.shared.imported else {
+            joinAlertTitle = "testflight_telegram_join".localized
+            joinAlertMessage = "testflight_telegram_login_required".localized
+            showJoinAlert = true
+            return
+        }
+
+        joiningCode = invite.code
+        defer { joiningCode = nil }
+
+        do {
+            let result = try await TestFlightDownloadManager.shared.joinPublicInvite(code: invite.code)
+            feed.markJoined(
+                code: invite.code,
+                name: result.appName,
+                bundleID: result.bundleID,
+                appID: result.appID
+            )
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            SoundEffects.play(.success)
+            joinAlertTitle = result.appName ?? invite.name
+            joinAlertMessage = "testflight_telegram_join_success".localized
+            showJoinAlert = true
+        } catch {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            SoundEffects.play(.error)
+            joinAlertTitle = "testflight_telegram_join".localized
+            joinAlertMessage = error.localizedDescription
+            showJoinAlert = true
         }
     }
 

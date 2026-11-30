@@ -740,6 +740,59 @@ public enum TFAPI {
         }
     }
 
+    /// Public-link invite status for the signed-in Apple ID session.
+    /// `GET /v3/accounts/{account}/ru/{code}`
+    public static func inviteStatus(code: String, session: TFSession,
+                                    log: @escaping @Sendable (String) -> Void) async throws -> TFInviteStatus {
+        let account = session.account.isEmpty ? session.dsid : session.account
+        let path = "/v3/accounts/\(account)/ru/\(code)"
+        let data = try await signedGET(path: path, session: session, log: log)
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw TFError.malformed("invite: response is not a JSON object")
+        }
+        let payload = (root["data"] as? [String: Any]) ?? root
+        let status = firstString(in: payload, keys: ["status"]) ?? ""
+        let message = firstString(in: payload, keys: ["message"])
+        let app = (payload["app"] as? [String: Any]) ?? [:]
+        let name = firstString(in: app, keys: ["name", "appName"])
+            ?? firstString(in: payload, keys: ["name", "appName"])
+        let bundle = firstString(in: app, keys: ["bundleId", "bundleID"])
+        let appID = firstString(in: app, keys: ["adamId", "appId", "id"])
+        log("invite \(code): status=\(status.isEmpty ? "-" : status) name=\(name ?? "-")")
+        return TFInviteStatus(
+            code: code,
+            status: status,
+            message: message,
+            appName: name,
+            bundleID: bundle,
+            appID: appID
+        )
+    }
+
+    /// Accept a public TestFlight invite with the signed-in Apple ID.
+    /// `POST /v3/accounts/{account}/ru/{code}/accept`
+    @discardableResult
+    public static func acceptInvite(code: String, session: TFSession,
+                                    log: @escaping @Sendable (String) -> Void) async throws -> TFInviteAcceptResult {
+        let account = session.account.isEmpty ? session.dsid : session.account
+        let path = "/v3/accounts/\(account)/ru/\(code)/accept"
+        let data = try await signedPOST(path: path, session: session, body: nil, log: log)
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw TFError.malformed("accept: response is not a JSON object")
+        }
+        let payload = (root["data"] as? [String: Any]) ?? root
+        let name = firstString(in: payload, keys: ["name", "appName"])
+            ?? ((payload["app"] as? [String: Any]).flatMap { firstString(in: $0, keys: ["name", "appName"]) })
+        let bundle = (payload["app"] as? [String: Any]).flatMap {
+            firstString(in: $0, keys: ["bundleId", "bundleID"])
+        } ?? firstString(in: payload, keys: ["bundleId", "bundleID"])
+        let appID = (payload["app"] as? [String: Any]).flatMap {
+            firstString(in: $0, keys: ["adamId", "appId", "id"])
+        } ?? firstString(in: payload, keys: ["adamId", "appId", "id"])
+        log("accept \(code): ok name=\(name ?? "-")")
+        return TFInviteAcceptResult(code: code, appName: name, bundleID: bundle, appID: appID)
+    }
+
     public static func installMetadata(appID: String, buildID: String, session: TFSession,
                                        headers: [String: String], dsid: String, hardware20: Data,
                                        storefront: String,
@@ -792,9 +845,22 @@ public enum TFAPI {
 
     private static func signedGET(path: String, session: TFSession,
                                   log: @escaping @Sendable (String) -> Void) async throws -> Data {
+        try await signedRequest(method: "GET", path: path, session: session, body: nil, log: log)
+    }
+
+    private static func signedPOST(path: String, session: TFSession, body: Data?,
+                                   log: @escaping @Sendable (String) -> Void) async throws -> Data {
+        try await signedRequest(method: "POST", path: path, session: session, body: body, log: log)
+    }
+
+    private static func signedRequest(method: String, path: String, session: TFSession, body: Data?,
+                                      log: @escaping @Sendable (String) -> Void) async throws -> Data {
         let requestID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         var request = URLRequest(url: URL(string: TFConstants.host + path)!)
-        request.httpMethod = "GET"
+        request.httpMethod = method
+        if let body {
+            request.httpBody = body
+        }
         request.setValue(TFConstants.agent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -806,7 +872,7 @@ public enum TFAPI {
         for key in ["X-Apple-AMD-M", "X-Apple-Store-Front", "X-Apple-Device-Model", "X-Apple-TA-Device"] {
             if let value = session.effectiveHeaders[key] { request.setValue(value, forHTTPHeaderField: key) }
         }
-        log("GET " + (request.url?.absoluteString ?? path) + " · digest ok · req "
+        log("\(method) " + (request.url?.absoluteString ?? path) + " · digest ok · req "
             + String(requestID.count) + " hex")
 
         let (data, response) = try await send(request)
@@ -846,6 +912,30 @@ public enum TFAPI {
         }
         return nil
     }
+}
+
+public struct TFInviteStatus: Sendable, Hashable {
+    public let code: String
+    public let status: String
+    public let message: String?
+    public let appName: String?
+    public let bundleID: String?
+    public let appID: String?
+
+    public var isOpen: Bool {
+        status.caseInsensitiveCompare("OPEN") == .orderedSame
+    }
+
+    public var isFull: Bool {
+        status.caseInsensitiveCompare("FULL") == .orderedSame
+    }
+}
+
+public struct TFInviteAcceptResult: Sendable, Hashable {
+    public let code: String
+    public let appName: String?
+    public let bundleID: String?
+    public let appID: String?
 }
 
 public struct TFBuild: Identifiable, Hashable, Codable, Sendable {

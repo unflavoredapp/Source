@@ -467,6 +467,43 @@ final class TestFlightDownloadManager: ObservableObject {
         ]
     }
 
+    /// Accept a public TestFlight invite (`/join/{code}`) using the signed-in Apple ID session.
+    @discardableResult
+    func joinPublicInvite(code: String) async throws -> TFInviteAcceptResult {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw TFError.malformed("invite: empty code")
+        }
+        guard let session = tfSession, imported else {
+            throw TFError.noAccount
+        }
+        let log: @Sendable (String) -> Void = { [weak self] line in
+            self?.transport.logStage(line)
+        }
+        let status = try await TFAPI.inviteStatus(code: trimmed, session: session, log: log)
+        if status.isFull {
+            throw TFError.malformed(status.message ?? "testflight_telegram_invite_full".localized)
+        }
+        let alreadyJoined = status.status.caseInsensitiveCompare("ACCEPTED") == .orderedSame
+            || status.status.caseInsensitiveCompare("TESTING") == .orderedSame
+        if alreadyJoined {
+            await refreshCatalog()
+            return TFInviteAcceptResult(
+                code: trimmed,
+                appName: status.appName,
+                bundleID: status.bundleID,
+                appID: status.appID
+            )
+        }
+        if status.status.caseInsensitiveCompare("CLOSED") == .orderedSame
+            || status.status.caseInsensitiveCompare("COMPLETE") == .orderedSame {
+            throw TFError.malformed(status.message ?? status.status)
+        }
+        let result = try await TFAPI.acceptInvite(code: trimmed, session: session, log: log)
+        await refreshCatalog()
+        return result
+    }
+
     func refreshCatalog() async {
         isLoading = true
         defer { isLoading = false }
