@@ -271,11 +271,55 @@ class AppStore: ObservableObject {
         return selectedAccount?.countryCode ?? ""
     }
 
+    /// Country code for iTunes/App Store fetch from the signed-in session (not the pasted link’s path).
+    var sessionStorefrontCountry: String {
+        if let cc = selectedAccount?.countryCode.trimmingCharacters(in: .whitespacesAndNewlines),
+           !cc.isEmpty {
+            return cc.uppercased()
+        }
+        if let storeFront = selectedAccount?.storeResponse.storeFront,
+           !storeFront.isEmpty {
+            let code = storeFront.components(separatedBy: CharacterSet(charactersIn: "-,")).first ?? storeFront
+            if let mapped = Apple.storeFrontCountryMap[code] {
+                return mapped.uppercased()
+            }
+        }
+        return "US"
+    }
+
+    /// Full `X-Apple-Store-Front` value from the signed-in session when present.
+    var sessionStoreFrontHeader: String {
+        let sf = selectedAccount?.storeResponse.storeFront
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !sf.isEmpty { return sf }
+        let cc = sessionStorefrontCountry
+        return "\(Apple.storeFrontCodeMap[cc] ?? "143441")-1,34"
+    }
+
     var allAccountRegions: [String] {
         return savedAccounts.map { $0.countryCode }
     }
 
     var hasMultipleAccounts: Bool {
         return savedAccounts.count > 1
+    }
+}
+
+/// Parses App Store / iTunes links and raw adam IDs for session-storefront lookup.
+enum AppStoreLink {
+    static func extractAdamID(from input: String) -> Int? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = Int(trimmed), id > 0 { return id }
+        if let regex = try? NSRegularExpression(pattern: #"/id(\d+)"#),
+           let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+           let range = Range(match.range(at: 1), in: trimmed) {
+            return Int(trimmed[range])
+        }
+        return nil
+    }
+
+    static func looksLikeStoreURL(_ input: String) -> Bool {
+        let lower = input.lowercased()
+        return lower.contains("apps.apple.com") || lower.contains("itunes.apple.com") || lower.contains("itms-apps://")
     }
 }

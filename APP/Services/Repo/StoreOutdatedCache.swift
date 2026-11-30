@@ -51,7 +51,7 @@ final class StoreOutdatedCache: ObservableObject {
     }
 
     func refreshAsync(groups: [AppGroup]) async {
-        let region = AppStore.this.selectedAccount?.countryCode ?? "us"
+        let region = AppStore.this.sessionStorefrontCountry
         for g in groups {
             let key = g.bundle
             let repoVersion = g.latest.version

@@ -95,7 +95,7 @@ enum RepoPatchPipeline {
     static func probe(bundleID: String, repoVersion: String) async throws -> Probe {
         try Task.checkCancellation()
         guard AppStore.this.selectedAccount != nil else { throw PipelineError.noAccount }
-        let region = AppStore.this.selectedAccount?.countryCode ?? "us"
+        let region = AppStore.this.sessionStorefrontCountry
         guard let hit = try await iTunesClient.shared.lookup(bundleIdentifier: bundleID, countryCode: region) else {
             throw PipelineError.notFound(bundleID)
         }

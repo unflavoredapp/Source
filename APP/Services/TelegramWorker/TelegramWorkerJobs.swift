@@ -20,24 +20,21 @@ enum TelegramWorkerJobs {
         }
     }
 
-    /// Resolve bundle id, numeric adam/track id, or App Store URL → iTunes result.
+    /// Resolve bundle id, numeric adam/track id, or App Store URL → iTunes result
+    /// using the signed-in account’s session storefront.
     static func resolveApp(_ target: String) async throws -> iTunesSearchResult {
         let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        let region = AppStore.this.selectedAccount?.countryCode ?? "us"
+        let region = AppStore.this.sessionStorefrontCountry
 
-        if let trackId = Int(trimmed), trackId > 0 {
+        if let trackId = AppStoreLink.extractAdamID(from: trimmed) {
             if let hit = try await iTunesClient.shared.lookup(trackId: trackId, countryCode: region) {
                 return hit
             }
         }
 
-        if trimmed.contains("apps.apple.com") || trimmed.contains("itunes.apple.com"),
-           let id = extractAdamID(from: trimmed),
-           let hit = try await iTunesClient.shared.lookup(trackId: id, countryCode: region) {
-            return hit
-        }
-
         if trimmed.contains("."),
+           !trimmed.contains(" "),
+           !AppStoreLink.looksLikeStoreURL(trimmed),
            let hit = try await iTunesClient.shared.lookup(bundleIdentifier: trimmed, countryCode: region) {
             return hit
         }
@@ -207,12 +204,4 @@ enum TelegramWorkerJobs {
         return try await decrypt(ipaURL: ipa, onProgress: onProgress)
     }
 
-    private static func extractAdamID(from urlString: String) -> Int? {
-        if let regex = try? NSRegularExpression(pattern: #"/id(\d+)"#),
-           let match = regex.firstMatch(in: urlString, range: NSRange(urlString.startIndex..., in: urlString)),
-           let range = Range(match.range(at: 1), in: urlString) {
-            return Int(urlString[range])
-        }
-        return nil
-    }
 }
