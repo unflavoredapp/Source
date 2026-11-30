@@ -79,7 +79,10 @@ struct RepoAppDetailSheet: View {
                         .foregroundStyle(.secondary)
                     // Show first 5 in the initial viewport; scroll for the rest.
                     versionsAvailabilityList
-                    updateInjectCard
+                    // Only offer Decrypt latest + inject when an App Store listing exists.
+                    if storeProbe != nil {
+                        updateInjectCard
+                    }
                     if downloading || onDevice || !speedSamples.isEmpty { serverDownloadCard }
                     if let error {
                         Text(error)
