@@ -968,7 +968,8 @@ struct DownloadView: SwiftUI.View {
 
     private var libraryChrome: some SwiftUI.View {
         ZStack(alignment: .top) {
-            FlatChrome.canvas.ignoresSafeArea()
+            // Match other tabs — canvas only; no edge-to-edge black chrome shell.
+            Color.clear.ignoresSafeArea()
 
             downloadManagementSegmentView
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -1002,10 +1003,11 @@ struct DownloadView: SwiftUI.View {
                 .padding(.bottom, 8)
             }
         }
+        .background(FlatChrome.canvas.ignoresSafeArea())
         .navigationTitle(floatingTop ? "" : "tab_library".localized)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
-        .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             if !floatingTop {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -1496,7 +1498,8 @@ struct DownloadView: SwiftUI.View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.clear)
-        .scrollEdgeFade()
+        // Fade bottom only — a top fade reads as a solid black bar under floating chrome.
+        .scrollEdgeFade(top: 0, bottom: 18)
         .coordinateSpace(name: "downloadScroll")
         .refreshable {
             vm.syncDownloadStatus()

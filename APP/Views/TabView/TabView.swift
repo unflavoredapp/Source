@@ -54,6 +54,7 @@ enum TabEnum: String, CaseIterable, Hashable {
                 DownloadView()
                     .environmentObject(themeManager)
                     .environmentObject(tabBarStyleManager)
+                    .toolbarBackground(.hidden, for: .navigationBar)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .decrypt:

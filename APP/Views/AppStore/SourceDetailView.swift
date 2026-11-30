@@ -7,6 +7,7 @@ struct SourceDetailView: View {
 
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = SourceStore.shared
     @ObservedObject private var storeOutdated = StoreOutdatedCache.shared
 
@@ -238,10 +239,15 @@ struct SourceDetailView: View {
         }
     }
 
-    /// Source chrome: icon+name · search/filter · Apps + SIGN IN (swipe back to Browse).
+    /// Source chrome: ← · icon+name · search/filter · Apps + SIGN IN.
     private var sourceChrome: some View {
         ChromeTopBar(
             title: current.name.uppercased(),
+            leadingSystemImage: "chevron.left",
+            leadingAction: {
+                UISelectionFeedbackGenerator().selectionChanged()
+                dismiss()
+            },
             accountRowCaption: appsCaption,
             showsAccountRow: true,
             centersTitleInZStack: true,
