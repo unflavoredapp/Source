@@ -15,6 +15,9 @@ struct App: SwiftUI.App {
     init() {
         CrashLogger.install()
         SoundEffects.prepare()
+        // Must register before launch finishes — pairing keeps running via a
+        // continued-processing task (same requirement as TetherLess / Random).
+        DevicePairingService.registerBackgroundTask()
         #if DEBUG
         Self.runP12SelfTestIfNeeded()
         #endif

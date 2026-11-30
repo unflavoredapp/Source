@@ -268,7 +268,15 @@ struct InstallMethodSettingsView: View {
                     Text(message).font(.footnote).foregroundStyle(.red)
                     Button("Retry Setup") { Task { await manager.setUp() } }.disabled(busy)
                 case .idle:
-                    Text("Not set up yet. Tap Setup below.").font(.footnote).foregroundStyle(.secondary)
+                    if !LocalDeviceVPN.hasPacketTunnelEntitlement {
+                        Text("This build is missing the Network Extension entitlement, so Setup would close the app. Re-sign with packet-tunnel-provider (or use OTA).")
+                            .font(.footnote).foregroundStyle(.orange)
+                    } else if LocalDeviceVPN.extensionBundleIdentifier == nil {
+                        Text("This build does not embed the local VPN extension. Use OTA, or install a build that includes APPDeviceTunnel.")
+                            .font(.footnote).foregroundStyle(.orange)
+                    } else {
+                        Text("Not set up yet. Tap Setup below.").font(.footnote).foregroundStyle(.secondary)
+                    }
                 default: EmptyView()
                 }
                 if let notice = manager.setupNotice { Text(notice).font(.footnote).foregroundStyle(.orange) }
@@ -414,8 +422,11 @@ struct InstallMethodSettingsView: View {
         let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         return LazyVGrid(columns: cols, spacing: 10) {
             Button { Task { await manager.setUp() } } label: {
-                tile(icon: "bolt.fill", title: "Setup", subtitle: "Pair & configure VPN") { EmptyView() }
-            }.buttonStyle(.plain).disabled(busy)
+                tile(icon: "bolt.fill", title: "Setup",
+                     subtitle: LocalDeviceVPN.hasPacketTunnelEntitlement ? "Pair & configure VPN" : "Needs NE entitlement",
+                     tint: LocalDeviceVPN.hasPacketTunnelEntitlement ? nil : Color.orange,
+                     titleTint: LocalDeviceVPN.hasPacketTunnelEntitlement ? .primary : Color.orange) { EmptyView() }
+            }.buttonStyle(.plain).disabled(busy || !LocalDeviceVPN.hasPacketTunnelEntitlement || LocalDeviceVPN.extensionBundleIdentifier == nil)
 
             NavigationLink { restoreDetail } label: {
                 tile(icon: "arrow.triangle.2.circlepath", title: "Restore VPN", subtitle: "Quick reconnect") { EmptyView() }
@@ -695,10 +706,19 @@ struct InstallMethodSettingsView: View {
         case .configured:
             ConnectionStatusRow(ok: true, text: "Setup complete — UNlicense reconnects automatically on install.")
         case .idle:
-            ConnectionButton(title: "Set Up Connection", icon: "bolt.horizontal.circle.fill", enabled: !busy, accent: accent) {
+            ConnectionButton(
+                title: "Set Up Connection",
+                icon: "bolt.horizontal.circle.fill",
+                enabled: !busy && LocalDeviceVPN.hasPacketTunnelEntitlement && LocalDeviceVPN.extensionBundleIdentifier != nil,
+                accent: accent
+            ) {
                 Task { await manager.setUp() }
             }
-            ConnectionNote(text: "UNlicense also connects automatically on the first native install.")
+            if !LocalDeviceVPN.hasPacketTunnelEntitlement {
+                ConnectionNote(text: "Missing Network Extension entitlement — Setup is disabled so the app won't close. Re-sign with packet-tunnel-provider, or use OTA.", tint: .orange)
+            } else {
+                ConnectionNote(text: "UNlicense also connects automatically on the first native install.")
+            }
         }
         if let job = installer.job {
             ConnectionRow(k: job.name, v: installer.stage.label)
