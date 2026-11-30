@@ -22,8 +22,9 @@ struct TelegramTestFlightFeedView: View {
         }
         .background(themeManager.backgroundColor.ignoresSafeArea())
         .task {
-            if feed.invites.isEmpty {
-                channelInput = feed.channel
+            channelInput = feed.channel
+            // Refresh when empty or still showing code placeholders from the old parser.
+            if feed.invites.isEmpty || feed.invites.contains(where: { !$0.hasResolvedName }) {
                 await feed.reload(channel: channelInput)
             }
         }
@@ -141,25 +142,41 @@ struct TelegramTestFlightFeedView: View {
                             UIApplication.shared.open(invite.joinURL)
                         } label: {
                             HStack(spacing: 12) {
-                                Image("TestFlightIcon")
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 36, height: 36)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                VStack(alignment: .leading, spacing: 3) {
+                                inviteIcon(invite)
+                                VStack(alignment: .leading, spacing: 4) {
                                     Text(invite.name)
                                         .font(.system(size: 15, weight: .semibold))
                                         .foregroundStyle(.primary)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
-                                    Text(invite.joinURL.absoluteString)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                    if let postedAt = invite.postedAt {
-                                        Text(postedAt, style: .relative)
-                                            .font(.caption2)
+                                    if let bundle = invite.bundleId, !bundle.isEmpty {
+                                        Text(bundle)
+                                            .font(.system(size: 11, design: .monospaced))
                                             .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    } else {
+                                        Text(invite.joinURL.absoluteString)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    HStack(spacing: 6) {
+                                        if invite.isInstalled {
+                                            statusChip(
+                                                title: "testflight_telegram_installed".localized,
+                                                color: .green
+                                            )
+                                        } else if invite.isInCatalog {
+                                            statusChip(
+                                                title: "testflight_telegram_in_catalog".localized,
+                                                color: themeManager.accentColor
+                                            )
+                                        }
+                                        if let postedAt = invite.postedAt {
+                                            Text(postedAt, style: .relative)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
                                 Spacer(minLength: 0)
@@ -210,5 +227,34 @@ struct TelegramTestFlightFeedView: View {
             }
             .listStyle(.plain)
         }
+    }
+
+    @ViewBuilder
+    private func inviteIcon(_ invite: TelegramTestFlightInvite) -> some View {
+        if let iconURL = invite.iconURL {
+            ResourceImage(
+                url: iconURL,
+                pointSize: CGSize(width: 44, height: 44),
+                contentMode: .fill,
+                cornerRadius: 10,
+                showsBorder: true
+            )
+            .frame(width: 44, height: 44)
+        } else {
+            Image("TestFlightIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private func statusChip(title: String, color: Color) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(color.opacity(0.14)))
     }
 }

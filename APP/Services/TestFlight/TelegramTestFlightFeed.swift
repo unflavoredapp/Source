@@ -4,14 +4,24 @@ import Foundation
 struct TelegramTestFlightInvite: Identifiable, Hashable, Sendable {
     var id: String { code }
     let code: String
-    let name: String
+    var name: String
     let joinURL: URL
     let postedAt: Date?
     let rawText: String
     let channel: String
+    var iconURL: URL?
+    var bundleId: String?
+    /// Already in the signed-in TestFlight catalog.
+    var isInCatalog: Bool
+    /// Installed on this device (bundle match via LSApplicationWorkspace).
+    var isInstalled: Bool
 
     var searchBlob: String {
-        "\(name) \(code) \(rawText)".lowercased()
+        "\(name) \(code) \(bundleId ?? "") \(rawText)".lowercased()
+    }
+
+    var hasResolvedName: Bool {
+        !name.isEmpty && !name.hasPrefix("TestFlight ")
     }
 }
 
@@ -31,6 +41,7 @@ final class TelegramTestFlightFeed: ObservableObject {
 
     private var nextBefore: String?
     private var seenCodes = Set<String>()
+    private var enriching = Set<String>()
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
@@ -61,6 +72,7 @@ final class TelegramTestFlightFeed: ObservableObject {
         self.channel = slug.isEmpty ? Self.defaultChannel : slug
         invites = []
         seenCodes = []
+        enriching = []
         nextBefore = nil
         error = nil
         isLoading = true
@@ -98,26 +110,137 @@ final class TelegramTestFlightFeed: ObservableObject {
         guard let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             throw URLError(.cannotDecodeContentData)
         }
-        let parsed = parseInvites(from: html, channel: channel)
+        let parsed = parseInvites(from: html, channel: channel).map { annotateOwnership($0) }
         var appended: [TelegramTestFlightInvite] = []
         for invite in parsed where seenCodes.insert(invite.code).inserted {
             appended.append(invite)
         }
         if !appended.isEmpty {
             invites.append(contentsOf: appended)
+            Task { await enrichInvites(codes: appended.map(\.code)) }
         }
         nextBefore = parsePrevBefore(from: html)
     }
 
+    /// Match against signed-in TF catalog + on-device install state.
+    private func annotateOwnership(_ invite: TelegramTestFlightInvite) -> TelegramTestFlightInvite {
+        var updated = invite
+        let catalog = TestFlightDownloadManager.shared.apps
+        if let match = catalogMatch(for: invite.name, bundleId: invite.bundleId, in: catalog) {
+            updated.isInCatalog = true
+            if updated.bundleId?.isEmpty != false {
+                updated.bundleId = match.bundle.isEmpty ? updated.bundleId : match.bundle
+            }
+            if updated.iconURL == nil {
+                updated.iconURL = match.iconURL
+            }
+            if !updated.hasResolvedName {
+                updated.name = match.name
+            }
+        }
+        if let bundle = updated.bundleId, !bundle.isEmpty {
+            updated.isInstalled = AppInstallationManager.shared.isAppInstalled(bundleIdentifier: bundle)
+        }
+        return updated
+    }
+
+    private func catalogMatch(for name: String, bundleId: String?, in catalog: [TestFlightApp]) -> TestFlightApp? {
+        if let bundleId, !bundleId.isEmpty,
+           let byBundle = catalog.first(where: { $0.bundle.caseInsensitiveCompare(bundleId) == .orderedSame }) {
+            return byBundle
+        }
+        let needle = normalizeName(name)
+        guard !needle.isEmpty, !needle.hasPrefix("testflight ") else { return nil }
+        return catalog.first { app in
+            let candidate = normalizeName(app.name)
+            return candidate == needle || candidate.contains(needle) || needle.contains(candidate)
+        }
+    }
+
+    private func normalizeName(_ value: String) -> String {
+        value
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+    }
+
+    private func enrichInvites(codes: [String]) async {
+        await withTaskGroup(of: (String, JoinMetadata?).self) { group in
+            var inFlight = 0
+            var iterator = codes.makeIterator()
+            func enqueueNext() {
+                while inFlight < 4, let code = iterator.next() {
+                    guard enriching.insert(code).inserted else { continue }
+                    inFlight += 1
+                    group.addTask { [session] in
+                        let meta = await Self.fetchJoinMetadata(code: code, session: session)
+                        return (code, meta)
+                    }
+                }
+            }
+            enqueueNext()
+            for await (code, meta) in group {
+                inFlight -= 1
+                if let meta, let idx = invites.firstIndex(where: { $0.code == code }) {
+                    var invite = invites[idx]
+                    if let title = meta.name, !title.isEmpty {
+                        invite.name = title
+                    }
+                    if let icon = meta.iconURL {
+                        invite.iconURL = icon
+                    }
+                    invites[idx] = annotateOwnership(invite)
+                }
+                enriching.remove(code)
+                enqueueNext()
+            }
+        }
+    }
+
+    private struct JoinMetadata: Sendable {
+        let name: String?
+        let iconURL: URL?
+    }
+
+    private nonisolated static func fetchJoinMetadata(code: String, session: URLSession) async -> JoinMetadata? {
+        guard let url = URL(string: "https://testflight.apple.com/join/\(code)") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode),
+                  let html = String(data: data, encoding: .utf8) else { return nil }
+            let ogTitle = firstMatchStatic(#"<meta[^>]+property="og:title"[^>]+content="([^"]+)""#, in: html)
+                ?? firstMatchStatic(#"<meta[^>]+content="([^"]+)"[^>]+property="og:title""#, in: html)
+            let ogImage = firstMatchStatic(#"<meta[^>]+property="og:image"[^>]+content="([^"]+)""#, in: html)
+                ?? firstMatchStatic(#"<meta[^>]+content="([^"]+)"[^>]+property="og:image""#, in: html)
+            let name = ogTitle.flatMap { title -> String? in
+                if let m = firstMatchStatic(#"[Jj]oin the (.+?) beta"#, in: title) {
+                    return decodeHTMLStatic(m)
+                }
+                let trimmed = title
+                    .replacingOccurrences(of: " - TestFlight - Apple", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : decodeHTMLStatic(trimmed)
+            }
+            let icon = ogImage.flatMap { URL(string: $0.replacingOccurrences(of: "&amp;", with: "&")) }
+            if name == nil && icon == nil { return nil }
+            return JoinMetadata(name: name, iconURL: icon)
+        } catch {
+            return nil
+        }
+    }
+
     private func parsePrevBefore(from html: String) -> String? {
-        // rel="prev" href="/s/TestFlight1110?before=51518"
         guard let href = firstMatch(#"rel="prev"\s+href="([^"]+)""#, in: html) else { return nil }
         guard let comps = URLComponents(string: href) else { return nil }
         return comps.queryItems?.first(where: { $0.name == "before" })?.value
     }
 
     private func parseInvites(from html: String, channel: String) -> [TelegramTestFlightInvite] {
-        let parts = html.components(separatedBy: "tgme_widget_message")
+        // Split on the message wrap — NOT the bare `tgme_widget_message` token (that
+        // also appears inside `tgme_widget_message_text` / `_link_preview` and breaks parsing).
+        let parts = html.components(separatedBy: #"class="tgme_widget_message "#)
         guard parts.count > 1 else { return [] }
         var results: [TelegramTestFlightInvite] = []
         for part in parts.dropFirst() {
@@ -126,9 +249,22 @@ final class TelegramTestFlightFeed: ObservableObject {
             guard let code = codes.first,
                   let joinURL = URL(string: "https://testflight.apple.com/join/\(code)") else { continue }
 
-            let textHTML = firstMatch(#"tgme_widget_message_text[^>]*>(.*?)</div>"#, in: part) ?? ""
+            let textHTML = firstMatch(
+                #"tgme_widget_message_text[^>]*>(.*?)</div>"#,
+                in: part,
+                dotMatchesNewlines: true
+            ) ?? ""
             let text = decodeHTML(stripTags(textHTML))
-            let name = extractName(from: text) ?? "TestFlight \(code)"
+            var name = extractName(from: text) ?? "TestFlight \(code)"
+
+            // Telegram link-preview thumbnail (often the App Store artwork).
+            let thumb = firstMatch(
+                #"link_preview_image[^>]*background-image:url\('([^']+)'\)"#,
+                in: part,
+                dotMatchesNewlines: true
+            )
+            let previewIcon = thumb.flatMap { URL(string: $0.hasPrefix("//") ? "https:\($0)" : $0) }
+
             let dateRaw = firstMatch(#"datetime="([^"]+)""#, in: part)
             let postedAt = dateRaw.flatMap { isoFractional.date(from: $0) ?? isoBasic.date(from: $0) }
 
@@ -139,7 +275,11 @@ final class TelegramTestFlightFeed: ObservableObject {
                     joinURL: joinURL,
                     postedAt: postedAt,
                     rawText: text,
-                    channel: channel
+                    channel: channel,
+                    iconURL: previewIcon,
+                    bundleId: nil,
+                    isInCatalog: false,
+                    isInstalled: false
                 )
             )
         }
@@ -166,6 +306,10 @@ final class TelegramTestFlightFeed: ObservableObject {
     }
 
     private func decodeHTML(_ text: String) -> String {
+        Self.decodeHTMLStatic(text)
+    }
+
+    private nonisolated static func decodeHTMLStatic(_ text: String) -> String {
         text
             .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&lt;", with: "<")
@@ -175,12 +319,27 @@ final class TelegramTestFlightFeed: ObservableObject {
             .replacingOccurrences(of: "&nbsp;", with: " ")
     }
 
-    private func firstMatch(_ pattern: String, in text: String) -> String? {
-        matchAll(pattern, in: text).first.flatMap { $0.count > 1 ? $0[1] : $0.first }
+    private func firstMatch(_ pattern: String, in text: String, dotMatchesNewlines: Bool = false) -> String? {
+        matchAll(pattern, in: text, dotMatchesNewlines: dotMatchesNewlines)
+            .first
+            .flatMap { $0.count > 1 ? $0[1] : $0.first }
     }
 
-    private func matchAll(_ pattern: String, in text: String) -> [[String]] {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return [] }
+    private nonisolated static func firstMatchStatic(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > 1,
+              let r = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[r])
+    }
+
+    private func matchAll(_ pattern: String, in text: String, dotMatchesNewlines: Bool = false) -> [[String]] {
+        var options: NSRegularExpression.Options = []
+        if dotMatchesNewlines { options.insert(.dotMatchesLineSeparators) }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return [] }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         return regex.matches(in: text, options: [], range: range).map { match in
             (0..<match.numberOfRanges).compactMap { idx in
