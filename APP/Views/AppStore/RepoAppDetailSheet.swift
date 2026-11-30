@@ -52,19 +52,25 @@ struct RepoAppDetailSheet: View {
         downloading || onDevice || !speedSamples.isEmpty
     }
 
-    /// Store patch is actively transferring — hide the repo Completed graph so only
-    /// the Store download graph in updateInjectCard is visible.
-    private var storeTransferActive: Bool {
-        patchRunning && (patchPhase == .downloadingRepo || patchPhase == .downloadingStore)
+    /// Store patch is mid-flight (download / decrypt / pack) — hide the repo
+    /// Completed graph so only the Store pipeline graph is visible.
+    private var storePipelineHidesRepoGraph: Bool {
+        guard patchRunning else { return false }
+        switch patchPhase {
+        case .probing, .downloadingRepo, .downloadingStore, .decrypting, .extracting:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Graph occupies the versions slot until the user scrolls, then versions return.
     private var showDownloadGraph: Bool {
-        hasDownloadGraph && !preferVersionsOverGraph && !storeTransferActive
+        hasDownloadGraph && !preferVersionsOverGraph && !storePipelineHidesRepoGraph
     }
 
     private var showVersionsList: Bool {
-        !showDownloadGraph && !storeTransferActive
+        !showDownloadGraph && !storePipelineHidesRepoGraph
     }
 
     var body: some View {
@@ -452,8 +458,11 @@ struct RepoAppDetailSheet: View {
         let showTransferGraph = patchRunning
             && (patchPhase == .downloadingRepo || patchPhase == .downloadingStore)
             && patchTransfer != nil
-        let showPhaseRow = patchRunning
-            || (patchPhase != .idle && patchPhase != .done && patchPhase != .cancelled)
+        let decryptGraph = patchDecryptGraphState
+        let showPhaseRow = !showTransferGraph
+            && decryptGraph == nil
+            && (patchRunning
+                || (patchPhase != .idle && patchPhase != .done && patchPhase != .cancelled))
         let patchPhaseFailed: Bool = {
             if case .failed = patchPhase { return true }
             return false
@@ -502,6 +511,21 @@ struct RepoAppDetailSheet: View {
                     remainingTime: transfer.remainingTime,
                     samples: transfer.samples
                 )
+            } else if let decryptGraph {
+                // Reuse the same graph chrome for DECRYPT / PACK (not a spinner row).
+                KLineDownloadProgressView(
+                    progress: decryptGraph.progress,
+                    status: decryptGraph.done ? .completed : .downloading,
+                    error: nil,
+                    accentColor: accent,
+                    speed: nil,
+                    completedBytes: 0,
+                    totalBytes: 0,
+                    remainingTime: 0,
+                    samples: patchTransfer?.samples ?? [],
+                    statusTitle: decryptGraph.title,
+                    statusSymbol: decryptGraph.symbol
+                )
             } else if showPhaseRow {
                 HStack(alignment: .top, spacing: 8) {
                     if case .failed = patchPhase {
@@ -542,6 +566,35 @@ struct RepoAppDetailSheet: View {
         }
         // Float on the canvas — no grey card fill.
         .padding(.vertical, 6)
+    }
+
+    /// Parsed DECRYPT / PACK progress for the Store update graph.
+    private var patchDecryptGraphState: (title: String, symbol: String, progress: Double, done: Bool)? {
+        guard patchRunning, patchPhase == .decrypting || patchPhase == .extracting else { return nil }
+        let message = patchMessage.isEmpty ? patchPhaseLabel : patchMessage
+        let upper = message.uppercased()
+        let title: String
+        let symbol: String
+        if upper.contains("PACK") {
+            title = "PACK"
+            symbol = "shippingbox.fill"
+        } else if patchPhase == .extracting {
+            title = "EXTRACT"
+            symbol = "shippingbox.fill"
+        } else {
+            title = "DECRYPT"
+            symbol = "lock.open.fill"
+        }
+        // "DECRYPT 1%" / "PACK 100%" / "Decrypt 100%"
+        let percent: Double = {
+            if let range = message.range(of: #"(\d+)\s*%"#, options: .regularExpression) {
+                let token = String(message[range]).filter(\.isNumber)
+                if let value = Double(token) { return min(1, max(0, value / 100)) }
+            }
+            return patchPhase == .extracting ? 1 : 0.01
+        }()
+        let done = percent >= 1 && (title == "PACK" || title == "EXTRACT")
+        return (title, symbol, percent, done)
     }
 
     private var patchPhaseLabel: String {

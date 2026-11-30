@@ -10,6 +10,9 @@ struct KLineDownloadProgressView: View {
     let totalBytes: Int64
     let remainingTime: TimeInterval
     let samples: [DownloadRuntime.SpeedSample]
+    /// Optional label/icon for non-download phases (DECRYPT / PACK / etc.).
+    var statusTitle: String? = nil
+    var statusSymbol: String? = nil
 
     private var color: Color {
         switch status {
@@ -21,6 +24,7 @@ struct KLineDownloadProgressView: View {
     }
 
     private var statusText: String {
+        if let statusTitle, !statusTitle.isEmpty { return statusTitle }
         switch status {
         case .waiting: return "download_waiting".localized
         case .downloading: return "downloading".localized
@@ -32,6 +36,7 @@ struct KLineDownloadProgressView: View {
     }
 
     private var statusIcon: String {
+        if let statusSymbol, !statusSymbol.isEmpty { return statusSymbol }
         switch status {
         case .waiting: return "clock.fill"
         case .downloading: return "arrow.down.circle.fill"
