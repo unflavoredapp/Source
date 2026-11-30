@@ -447,6 +447,10 @@ struct RepoAppDetailSheet: View {
             && patchTransfer != nil
         let showPhaseRow = patchRunning
             || (patchPhase != .idle && patchPhase != .done && patchPhase != .cancelled)
+        let patchPhaseFailed: Bool = {
+            if case .failed = patchPhase { return true }
+            return false
+        }()
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -505,10 +509,7 @@ struct RepoAppDetailSheet: View {
                     }
                     Text(patchMessage.isEmpty ? patchPhaseLabel : patchMessage)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle({
-                            if case .failed = patchPhase { return Color.orange }
-                            return Color.secondary
-                        }())
+                        .foregroundStyle(patchPhaseFailed ? Color.orange : Color.secondary)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
