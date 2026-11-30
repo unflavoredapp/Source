@@ -269,6 +269,8 @@ struct SearchView: SwiftUI.View {
     @State private var decryptShareItem: ShareFile?
     /// Jailbreak AppStoreCTL install → decrypted IPA session.
     @State private var appStoreCtlSession: AppStoreCtlSession?
+    /// App waiting to start CTL after the version sheet dismisses (fullScreenCover can't stack on sheet).
+    @State private var pendingAppStoreCtlApp: iTunesSearchResult?
     @ObservedObject private var appStoreCtl = AppStoreCtl.shared
     @AppStorage(AppStoreCtl.preferredKey) private var preferAppStoreCtl = false
 
@@ -430,7 +432,14 @@ struct SearchView: SwiftUI.View {
                     Task { await performSearch() }
                 }
             }
-            .sheet(isPresented: $showVersionPicker) {
+            .sheet(isPresented: $showVersionPicker, onDismiss: {
+                // Present CTL cover only after the version sheet is gone — iOS won't
+                // show a parent fullScreenCover while that sheet is still up.
+                if let app = pendingAppStoreCtlApp {
+                    pendingAppStoreCtlApp = nil
+                    presentAppStoreCtl(app)
+                }
+            }) {
                 versionPickerSheet
                     .environmentObject(appStore)
                     .environmentObject(themeManager)
@@ -2203,16 +2212,6 @@ struct SearchView: SwiftUI.View {
         let preferCTL = ctlReady && freeApp && preferAppStoreCtl
         return HStack(spacing: 8) {
             Menu {
-                Button {
-                    Task {
-                        guard let app = selectedApp, let version = selectedStoreVersion else { return }
-                        await downloadVersion(app: app, version: version)
-                    }
-                } label: {
-                    Label("Download", systemImage: "arrow.down.circle")
-                }
-                .disabled(selectedStoreVersion == nil)
-
                 if ctlReady {
                     Button {
                         guard let app = selectedApp else { return }
@@ -2222,6 +2221,16 @@ struct SearchView: SwiftUI.View {
                     }
                     .disabled(!freeApp)
                 }
+
+                Button {
+                    Task {
+                        guard let app = selectedApp, let version = selectedStoreVersion else { return }
+                        await downloadVersion(app: app, version: version)
+                    }
+                } label: {
+                    Label("Download", systemImage: "arrow.down.circle")
+                }
+                .disabled(selectedStoreVersion == nil)
             } label: {
                 VStack(spacing: 4) {
                     Image(systemName: preferCTL ? "lock.open.fill" : "arrow.down.circle")
@@ -2272,11 +2281,23 @@ struct SearchView: SwiftUI.View {
             showPurchaseAlert = true
             return
         }
+        appStoreCtl.refresh()
         guard appStoreCtl.isAvailable else {
             purchaseAlertText = "appstorectl_err_missing".localized
             showPurchaseAlert = true
             return
         }
+        // Version picker is a sheet — dismiss it first so the CTL fullScreenCover can present.
+        if showVersionPicker {
+            pendingAppStoreCtlApp = app
+            showVersionPicker = false
+            return
+        }
+        presentAppStoreCtl(app)
+    }
+
+    @MainActor
+    private func presentAppStoreCtl(_ app: iTunesSearchResult) {
         let session = AppStoreCtlSession(
             title: app.trackName,
             bundleID: app.bundleId,
