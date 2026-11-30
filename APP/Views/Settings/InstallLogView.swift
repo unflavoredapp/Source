@@ -177,14 +177,24 @@ struct InstallLogView: View {
     // MARK: - Continual feed
 
     private var continualFeed: some View {
-        Text(feedText)
-            .font(.system(size: 11, weight: .regular, design: .monospaced))
-            .foregroundStyle(Color.white.opacity(0.82))
+        Text(feedAttributed)
+            .font(.system(size: 12, weight: .regular, design: .monospaced))
+            .foregroundStyle(Color.white.opacity(0.88))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .padding(14)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.04)))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
+    }
+
+    /// Render markdown headings / bold / code so DECRYPT vs SIGN blocks pop.
+    private var feedAttributed: AttributedString {
+        var options = AttributedString.MarkdownParsingOptions()
+        options.interpretedSyntax = .full
+        if let parsed = try? AttributedString(markdown: feedText, options: options) {
+            return parsed
+        }
+        return AttributedString(feedText)
     }
 
     private func copyCombinedLog() {
