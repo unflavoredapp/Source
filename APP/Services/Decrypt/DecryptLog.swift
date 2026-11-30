@@ -35,11 +35,23 @@ final class DecryptLog: ObservableObject, @unchecked Sendable {
     @Published private(set) var doneBytes: Int64 = 0
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var isRunning = false
-    @Published var isExpanded = false
+    @Published var isExpanded = true
 
     private var startedAt: Date?
     private var ticker: Timer?
     private let maxLines = 1200
+
+    /// Full monospaced dump for activity / support export — never truncated for privacy.
+    var transcriptText: String {
+        lines.map { line in
+            let stamp = ISO8601DateFormatter.string(
+                from: line.time,
+                timeZone: .current,
+                formatOptions: [.withTime, .withColonSeparatorInTime]
+            )
+            return "\(stamp) [\(String(describing: line.level))] \(line.text)"
+        }.joined(separator: "\n")
+    }
 
     private var pendingLines: [DecryptLogLine] = []
     private var pendingDecrypted = 0
@@ -84,7 +96,7 @@ final class DecryptLog: ObservableObject, @unchecked Sendable {
             self.doneBytes = 0
             self.elapsed = 0
             self.isRunning = true
-            self.isExpanded = false
+            self.isExpanded = true
             self.startedAt = Date()
             self.startTicker()
         }

@@ -14,6 +14,7 @@ struct SigningTerminalView: SwiftUI.View {
     let onInstall: () -> Void
     let onDismiss: () -> Void
 
+    /// Children stay collapsed; every phase row still streams live.
     @State private var showAll = false
     @State private var lastStepCount = 0
 
@@ -130,7 +131,6 @@ struct SigningTerminalView: SwiftUI.View {
                         .padding(.bottom, 4)
 
                         ForEach(Array(steps.enumerated()), id: \.element.id) { i, st in
-                            // Stay fully collapsed unless the user hits "Show all".
                             DecryptAgentStepRow(
                                 step: st,
                                 isActive: !done && i == steps.count - 1,
@@ -146,9 +146,11 @@ struct SigningTerminalView: SwiftUI.View {
                                 now: now
                             )
                             .padding(.top, 6)
+                            .id("WORKING")
                         } else if session.outcome == .completed {
                             DecryptAgentStepRow(
                                 step: DecryptAgentStep(
+                                    id: "ready-to-install",
                                     icon: "checkmark.circle",
                                     title: "Ready to install",
                                     kind: .done,
@@ -189,10 +191,7 @@ struct SigningTerminalView: SwiftUI.View {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }
             }
-            .onChangeCompat(of: session.outcome) { new in
-                if new == .completed || new == .failed || new == .cancelled {
-                    showAll = false
-                }
+            .onChangeCompat(of: session.outcome) { _ in
                 withAnimation(.easeOut(duration: 0.12)) {
                     proxy.scrollTo("BOTTOM", anchor: .bottom)
                 }
@@ -322,10 +321,18 @@ struct SigningTerminalView: SwiftUI.View {
 nonisolated enum SigningAgentStepParser {
     static func parse(_ lines: [DecryptLogLine], error: String?, finished: Bool) -> [DecryptAgentStep] {
         var out: [DecryptAgentStep] = []
+        var childSeq = 0
+
+        func stepID(_ title: String) -> String { "sign-\(out.count)-\(title)" }
+        func childID() -> String {
+            defer { childSeq += 1 }
+            return "sign-child-\(out.count)-\(childSeq)"
+        }
 
         func open(_ step: DecryptAgentStep, at time: Date) {
             var s = step
             s.startedAt = time
+            if s.kind == .done { /* keep */ } else { s.kind = .running }
             if let last = out.indices.last, out[last].endedAt == nil, out[last].kind != .warn {
                 out[last].endedAt = time
                 if out[last].kind == .running { out[last].kind = .done }
@@ -335,12 +342,14 @@ nonisolated enum SigningAgentStepParser {
 
         func attach(_ text: String, raw: String) {
             if let last = out.indices.last {
-                out[last].children.append(DecryptAgentChild(text: text, raw: [raw]))
+                out[last].children.append(DecryptAgentChild(id: childID(), text: text, raw: [raw]))
             } else {
                 out.append(DecryptAgentStep(
+                    id: stepID("Log"),
                     icon: "text.alignleft",
                     title: "Log",
-                    children: [DecryptAgentChild(text: text, raw: [raw])]
+                    kind: .running,
+                    children: [DecryptAgentChild(id: childID(), text: text, raw: [raw])]
                 ))
             }
         }
@@ -356,29 +365,30 @@ nonisolated enum SigningAgentStepParser {
             let low = text.lowercased()
 
             if low.hasPrefix("signing ") && low.contains(" with ") {
-                open(DecryptAgentStep(icon: "signature", title: text, kind: .running), at: time)
+                open(DecryptAgentStep(id: stepID("Signing"), icon: "signature", title: text, kind: .running), at: time)
                 continue
             }
             if low.hasPrefix("input ") {
-                open(DecryptAgentStep(icon: "signature", title: "Signing \(String(text.dropFirst(6)))", kind: .running), at: time)
+                open(DecryptAgentStep(id: stepID("Signing input"), icon: "signature", title: "Signing \(String(text.dropFirst(6)))", kind: .running), at: time)
                 continue
             }
             if low.hasPrefix("prepare ") || low == "pre-flight" {
-                open(DecryptAgentStep(icon: "checkmark.shield", title: "Pre-flight", kind: .running), at: time)
+                open(DecryptAgentStep(id: stepID("Pre-flight"), icon: "checkmark.shield", title: "Pre-flight", kind: .running), at: time)
                 continue
             }
             if low.hasPrefix("extracting ipa") || low.hasPrefix("unpack ") {
-                open(DecryptAgentStep(icon: "archivebox", title: "Extract IPA", kind: .running), at: time)
+                open(DecryptAgentStep(id: stepID("Extract IPA"), icon: "archivebox", title: "Extract IPA", kind: .running), at: time)
                 continue
             }
             if low.hasPrefix("signing:") {
                 let path = String(text.dropFirst("signing:".count)).trimmingCharacters(in: .whitespaces)
                 open(
                     DecryptAgentStep(
+                        id: stepID("Read app bundle"),
                         icon: "doc.text.magnifyingglass",
                         title: "Read app bundle",
                         kind: .running,
-                        children: [DecryptAgentChild(text: path, raw: [text])]
+                        children: [DecryptAgentChild(id: childID(), text: path, raw: [text])]
                     ),
                     at: time
                 )
@@ -399,10 +409,11 @@ nonisolated enum SigningAgentStepParser {
                 } else {
                     open(
                         DecryptAgentStep(
+                            id: stepID("Sign app bundle"),
                             icon: "folder.badge.gearshape",
                             title: "Sign app bundle",
                             kind: .running,
-                            children: [DecryptAgentChild(text: text, raw: [text])]
+                            children: [DecryptAgentChild(id: childID(), text: text, raw: [text])]
                         ),
                         at: time
                     )
@@ -411,25 +422,25 @@ nonisolated enum SigningAgentStepParser {
             }
             if low.hasPrefix("signed ok") || low.hasPrefix("signed ") || low.hasPrefix("target signed") {
                 if low.hasPrefix("signed ok") {
-                    open(DecryptAgentStep(icon: "checkmark.seal", title: text, kind: .done), at: time)
+                    open(DecryptAgentStep(id: stepID(text), icon: "checkmark.seal", title: text, kind: .done), at: time)
                     if let last = out.indices.last { out[last].endedAt = time }
                 } else if out.last?.title == "Sign app bundle" {
                     attach(text, raw: text)
                 } else {
-                    open(DecryptAgentStep(icon: "checkmark.seal", title: "Signed OK", kind: .done), at: time)
+                    open(DecryptAgentStep(id: stepID("Signed OK"), icon: "checkmark.seal", title: "Signed OK", kind: .done), at: time)
                     if let last = out.indices.last {
                         out[last].endedAt = time
-                        out[last].children.append(DecryptAgentChild(text: text, raw: [text]))
+                        out[last].children.append(DecryptAgentChild(id: childID(), text: text, raw: [text]))
                     }
                 }
                 continue
             }
             if low.hasPrefix("packaging signed ipa") || low.hasPrefix("pack ") {
-                open(DecryptAgentStep(icon: "shippingbox", title: "Package signed IPA", kind: .running), at: time)
+                open(DecryptAgentStep(id: stepID("Package signed IPA"), icon: "shippingbox", title: "Package signed IPA", kind: .running), at: time)
                 continue
             }
             if low.hasPrefix("airshare") || low.contains("manifest ready") {
-                open(DecryptAgentStep(icon: "dot.radiowaves.left.and.right", title: "AirShare manifest ready", kind: .done), at: time)
+                open(DecryptAgentStep(id: stepID("AirShare manifest ready"), icon: "dot.radiowaves.left.and.right", title: "AirShare manifest ready", kind: .done), at: time)
                 if let last = out.indices.last { out[last].endedAt = time }
                 continue
             }
@@ -439,10 +450,11 @@ nonisolated enum SigningAgentStepParser {
                 } else {
                     open(
                         DecryptAgentStep(
+                            id: stepID("Inspect entitlements"),
                             icon: "checkmark.shield",
                             title: "Inspect entitlements",
                             kind: .running,
-                            children: [DecryptAgentChild(text: text, raw: [text])]
+                            children: [DecryptAgentChild(id: childID(), text: text, raw: [text])]
                         ),
                         at: time
                     )
@@ -458,7 +470,7 @@ nonisolated enum SigningAgentStepParser {
                 continue
             }
             if line.level == .failure || low.contains("failed") || low.hasPrefix("failed ") {
-                open(DecryptAgentStep(icon: "xmark.octagon", title: text, kind: .error), at: time)
+                open(DecryptAgentStep(id: stepID("err-\(text.prefix(40))"), icon: "xmark.octagon", title: text, kind: .error), at: time)
                 if let last = out.indices.last { out[last].endedAt = time }
                 continue
             }
@@ -471,6 +483,7 @@ nonisolated enum SigningAgentStepParser {
 
         if let error, out.last?.kind != .error {
             out.append(DecryptAgentStep(
+                id: stepID("error-\(error.prefix(40))"),
                 icon: "xmark.octagon",
                 title: error,
                 kind: .error,

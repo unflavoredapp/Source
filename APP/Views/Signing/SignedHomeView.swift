@@ -378,13 +378,19 @@ struct SignedHomeView: View {
         let method = (preferNative && NativeInstaller.isStackReady)
             ? "Native (AirShare / VPN + idevice)"
             : "OTA · SigningInstaller"
+        let beforeServer = InstallLog.shared.text
         ActivityLogStore.shared.installEvent(
             name: record.displayName,
             bundleID: record.bundleId,
             version: record.version,
             method: method,
             phase: "Install started",
-            detail: url.lastPathComponent
+            detail: url.path,
+            extra: [
+                "ipa": url.lastPathComponent,
+                "cert": record.certificateName ?? "",
+                "profile": record.profileName ?? ""
+            ]
         )
         do {
             if preferNative, NativeInstaller.isStackReady {
@@ -398,6 +404,8 @@ struct SignedHomeView: View {
             } else {
                 try await SigningInstaller.install(ipaURL: url)
             }
+            let afterServer = InstallLog.shared.text
+            let delta = Self.logDelta(before: beforeServer, after: afterServer)
             ActivityLogStore.shared.installEvent(
                 name: record.displayName,
                 bundleID: record.bundleId,
@@ -405,7 +413,13 @@ struct SignedHomeView: View {
                 method: method,
                 phase: "Install handed off",
                 level: .success,
-                detail: url.lastPathComponent
+                detail: url.path,
+                extra: [
+                    "ipa": url.lastPathComponent,
+                    "cert": record.certificateName ?? "",
+                    "profile": record.profileName ?? ""
+                ],
+                transcript: delta
             )
             if !preferNative {
                 TopBannerPresenter.shared.show(TopBanner(
@@ -414,6 +428,8 @@ struct SignedHomeView: View {
                 ))
             }
         } catch {
+            let afterServer = InstallLog.shared.text
+            let delta = Self.logDelta(before: beforeServer, after: afterServer)
             ActivityLogStore.shared.installEvent(
                 name: record.displayName,
                 bundleID: record.bundleId,
@@ -421,11 +437,17 @@ struct SignedHomeView: View {
                 method: method,
                 phase: "Install failed",
                 level: .failure,
-                detail: error.localizedDescription
+                detail: error.localizedDescription,
+                transcript: delta.isEmpty ? error.localizedDescription : delta
             )
             errorText = error.localizedDescription
         }
         installingID = nil
+    }
+
+    private static func logDelta(before: String, after: String) -> String {
+        guard after.hasPrefix(before) else { return after }
+        return String(after.dropFirst(before.count)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func installSelected() async {

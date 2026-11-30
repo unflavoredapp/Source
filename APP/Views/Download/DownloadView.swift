@@ -2175,9 +2175,16 @@ struct DownloadCardView: SwiftUI.View {
                     name: request.name,
                     bundleID: request.bundleIdentifier,
                     success: record.status == .completed,
-                    output: record.outputPath.map { URL(fileURLWithPath: $0).lastPathComponent },
+                    output: record.outputPath,
                     message: record.message,
-                    via: request.isTestFlight ? "FairPlay · TestFlight" : "FairPlay · Library"
+                    via: request.isTestFlight ? "FairPlay · TestFlight" : "FairPlay · Library",
+                    transcript: log.transcriptText,
+                    extra: [
+                        "input": path,
+                        "version": request.version,
+                        "adamId": request.identifier > 0 ? "\(request.identifier)" : "",
+                        "status": "\(record.status)"
+                    ]
                 )
 
                 if record.status == .completed, let output = record.outputPath {
