@@ -232,6 +232,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                         self.reportIslandFail(request, cancelled: false)
                     }
 
+                    self.recordDownloadFinished(request)
+
                     if request.runtime.status == .completed {
                         SoundEffects.play(.success)
                     } else if request.runtime.status == .failed {
@@ -243,6 +245,28 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                     self.syncBackgroundKeepAlive()
                 }
             }
+        )
+    }
+
+    private static func activitySource(for request: DownloadRequest) -> String {
+        if request.isTestFlight { return "TestFlight" }
+        if request.package.identifier > 0 {
+            return "App Store · adamId \(request.package.identifier)"
+        }
+        if let desc = request.package.description, !desc.isEmpty { return desc }
+        return "App Store"
+    }
+
+    private func recordDownloadFinished(_ request: DownloadRequest) {
+        ActivityLogStore.shared.downloadFinished(
+            name: request.name,
+            bundleID: request.bundleIdentifier,
+            version: request.version,
+            source: Self.activitySource(for: request),
+            path: request.localFilePath,
+            bytes: request.runtime.totalBytes > 0 ? request.runtime.totalBytes : nil,
+            success: request.runtime.status == .completed,
+            error: request.runtime.error
         )
     }
 
@@ -309,6 +333,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                     } else {
                         self.reportIslandFail(request, cancelled: false)
                     }
+
+                    self.recordDownloadFinished(request)
 
                     if request.runtime.status == .completed {
                         SoundEffects.play(.success)
@@ -401,6 +427,14 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
               !waitingDownloads.contains(request.id) else {
             return
         }
+
+        ActivityLogStore.shared.downloadStarted(
+            name: request.name,
+            bundleID: request.bundleIdentifier,
+            version: request.version,
+            source: Self.activitySource(for: request),
+            bytes: request.runtime.totalBytes > 0 ? request.runtime.totalBytes : nil
+        )
 
         if activeDownloads.count >= maxConcurrentDownloads {
             request.runtime.status = DownloadStatus.waiting
@@ -674,6 +708,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                     } else {
                         self.reportIslandFail(request, cancelled: false)
                     }
+
+                    self.recordDownloadFinished(request)
 
                     if request.runtime.status == .completed {
                         SoundEffects.play(.success)

@@ -33,6 +33,9 @@ final class InstallLog: @unchecked Sendable {
         lock.lock(); lines.append(stamp + " " + line)
         if lines.count > 80 { lines.removeFirst(lines.count - 80) }
         lock.unlock()
+        Task { @MainActor in
+            ActivityLogStore.shared.serverLine(line)
+        }
     }
     func servedManifest() { lock.lock(); manifestServed += 1; progress.readManifest = true; lock.unlock() }
     var manifestCount: Int { lock.lock(); defer { lock.unlock() }; return manifestServed }

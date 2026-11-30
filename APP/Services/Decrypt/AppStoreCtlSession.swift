@@ -60,6 +60,14 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
                 self.message = url.lastPathComponent
                 self.log.append("▸ DONE  \(url.lastPathComponent)", level: .success)
                 self.log.finish()
+                ActivityLogStore.shared.decryptFinished(
+                    name: self.title,
+                    bundleID: self.bundleID,
+                    success: true,
+                    output: url.lastPathComponent,
+                    message: "appstorectl install + export",
+                    via: "AppStoreCTL"
+                )
                 NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
                 SoundEffects.play(.rise)
             } catch {
@@ -67,6 +75,14 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
                 self.message = error.localizedDescription
                 self.log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
                 self.log.finish()
+                ActivityLogStore.shared.decryptFinished(
+                    name: self.title,
+                    bundleID: self.bundleID,
+                    success: false,
+                    output: nil,
+                    message: error.localizedDescription,
+                    via: "AppStoreCTL"
+                )
                 SoundEffects.play(.error)
             }
         }
