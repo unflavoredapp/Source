@@ -700,7 +700,6 @@
 "install_method_native_hint" = "Built-in VPN + device pairing — no App Store install prompt.";
 "install_native_ready" = "Native install stack is ready (VPN tunnel + IDeviceKit).";
 "install_native_missing_tunnel" = "This build does not embed the local VPN extension (APPDeviceTunnel). Rebuild with the tunnel target, or keep using OTA.";
-"install_native_missing_entitlement" = "This install is missing Network Extension → packet-tunnel-provider. Re-sign with a matching profile (or keep OTA).";
 "install_native_missing_idevice" = "IDeviceKit is not linked in this build. Rebuild after native-device prep (fetch + integrate + build_device_native).";
 "install_native_wiring_pending" = "Native install plumbing is selected, but the idevice worker is not wired into this target yet.";
 "install_native_pairing" = "Pairing";
