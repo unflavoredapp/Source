@@ -89,16 +89,15 @@ struct ActivityEvent: Identifiable, Codable, Equatable {
     var exportBlock: String {
         let stamp = ISO8601DateFormatter().string(from: date)
         var lines = ["[\(stamp)] \(kind.rawValue.uppercased()) · \(level.rawValue) · \(title)"]
-        if !detail.isEmpty { lines.append("  \(detail)") }
+        if !detail.isEmpty { lines.append("\(detail)") }
         for key in meta.keys.sorted() {
             if let value = meta[key], !value.isEmpty {
-                lines.append("  \(key): \(value)")
+                lines.append("\(key)=\(value)")
             }
         }
         if !transcript.isEmpty {
-            lines.append("  --- transcript ---")
             for line in transcript.split(separator: "\n", omittingEmptySubsequences: false) {
-                lines.append("  \(line)")
+                lines.append(String(line))
             }
         }
         return lines.joined(separator: "\n")
@@ -148,9 +147,42 @@ final class ActivityLogStore: ObservableObject {
         persist()
     }
 
-    var exportText: String {
-        if events.isEmpty { return "(no activity yet)" }
-        return events.map(\.exportBlock).joined(separator: "\n\n")
+    /// Chronological (oldest → newest) continuous transcript — one feed, not cards.
+    var chronologicalEvents: [ActivityEvent] {
+        events.reversed()
+    }
+
+    /// Flattened continual log for on-screen feed + copy/export.
+    var continualFeedText: String {
+        if events.isEmpty { return "(no activity yet — downloads, decrypts, signs, and installs stream here)" }
+        return chronologicalEvents.map(\.exportBlock).joined(separator: "\n")
+    }
+
+    var exportText: String { continualFeedText }
+
+    /// Full install-log document: fingerprint identity + privilege + continual feed.
+    func fingerprintDocument(
+        code: String,
+        privilegeTitle: String,
+        privilegeNote: String?,
+        fingerprintLines: [(String, String)]
+    ) -> String {
+        let fingerprint = fingerprintLines.map { "\($0.0): \($0.1)" }.joined(separator: "\n")
+        let privilege = "Role: \(privilegeTitle)"
+            + (privilegeNote.map { "\nNote: \($0)" } ?? "")
+        return """
+        === UnL License ===
+        \(code)
+
+        === Privileges ===
+        \(privilege)
+
+        === Fingerprint ===
+        \(fingerprint)
+
+        === Continual feed ===
+        \(continualFeedText)
+        """
     }
 
     // MARK: - Convenience recorders
