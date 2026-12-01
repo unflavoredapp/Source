@@ -242,8 +242,13 @@ final class AppStoreCtl: ObservableObject {
         onLine("host    \(EnvironmentDetector.shared.environmentDescription)")
 
         // (8) Deps + spawn preflight before claiming install started.
+        // On EPERM, surface the *install* command (not `appstorectl version`).
         try await Task.detached(priority: .userInitiated) {
-            try Self.runPreflight(binaryHint: binary, onLine: onLine)
+            try Self.runPreflight(
+                binaryHint: binary,
+                spawnFailCommand: pretty,
+                onLine: onLine
+            )
         }.value
 
         // (3) Device App Store account / storefront vs in-app session.
@@ -445,8 +450,10 @@ final class AppStoreCtl: ObservableObject {
     // MARK: - Preflight / recovery helpers
 
     /// (8) zip + decrypt helper + tmp + spawn smoke test.
+    /// - Parameter spawnFailCommand: NewTerm command to copy when spawn is blocked (full install line).
     nonisolated private static func runPreflight(
         binaryHint: String,
+        spawnFailCommand: String? = nil,
         onLine: @escaping @Sendable (String) -> Void
     ) throws {
         onLine("▸ PREFLIGHT")
@@ -468,8 +475,11 @@ final class AppStoreCtl: ObservableObject {
                 onLine("cli    \(first)")
             }
         } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
-            let cmd = "appstorectl version"
-            onLine("hint   spawn smoke failed (EPERM)")
+            onLine("hint   spawn smoke failed (EPERM) — host cannot launch jailbreak tools")
+            onLine("tip    Reinstall THIS app via TrollStore, or paste the install command in NewTerm")
+            let cmd = (spawnFailCommand?.isEmpty == false)
+                ? spawnFailCommand!
+                : "appstorectl install <bundleId> --accept"
             throw AppStoreCtlError.spawnBlocked(command: cmd, detail: spawn.localizedDescription)
         }
 
@@ -879,14 +889,28 @@ enum AppStoreCtlError: LocalizedError {
     /// Host app cannot posix_spawn jailbreak tools — same command works in NewTerm.
     case spawnBlocked(command: String, detail: String)
 
-    /// Prefer-CTL soft fallback may recover via FairPlay when spawn/deps fail.
+    /// Soft FairPlay fallback is only safe off-jailbreak. On JB, FairPlay hits ENOMEM —
+    /// falling back there turns a copyable NewTerm command into a dead-end.
     var allowsFairPlayFallback: Bool {
         switch self {
-        case .spawnBlocked, .notInstalled, .missingDependency:
-            return true
+        case .spawnBlocked:
+            // Spawn EPERM on jailbreak → never FairPlay (ENOMEM). Keep the NewTerm command.
+            return !EnvironmentDetector.shared.isJailbroken
+        case .notInstalled, .missingDependency:
+            return !EnvironmentDetector.shared.isJailbroken
         default:
             return false
         }
+    }
+
+    static func looksLikeFairPlayENOMEM(_ message: String?) -> Bool {
+        guard let message else { return false }
+        let low = message.lowercased()
+        return low.contains("enomem")
+            || low.contains("errno 12")
+            || low.contains("cannot allocate memory")
+            || low.contains("refused to create the decryption mapping")
+            || low.contains("解密映射")
     }
 
     /// Copyable NewTerm command when available.

@@ -417,6 +417,18 @@ final class DecryptInboxStore: ObservableObject {
                     job.outputSize = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
                 }
                 job.message = record.message
+            } else if AppStoreCtlError.looksLikeFairPlayENOMEM(record.message),
+                      !job.metadata.bundleIdentifier.isEmpty,
+                      !bypassCtlPreferGate,
+                      EnvironmentDetector.shared.isJailbroken {
+                // FairPlay ENOMEM on JB → AppStoreCTL install/export (not a dead-end hint).
+                job.log.append("note   FairPlay ENOMEM — switching to AppStoreCTL", level: .warning)
+                DecryptActivityManager.shared.update(
+                    key: IslandTaskKey.decrypt(job.id),
+                    step: "AppStoreCTL"
+                )
+                runViaAppStoreCtl(job, token: token)
+                return
             } else {
                 job.state = .failed
                 job.message = record.message
@@ -548,7 +560,7 @@ final class DecryptInboxStore: ObservableObject {
                 NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
                 SoundEffects.play(.success)
             } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
-                // (5) Prefer CTL soft fallback onto the inbox IPA.
+                // Off-jailbreak only — JB FairPlay ENOMEM is worse than a copyable NewTerm command.
                 job.log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
                 job.log.append("note   falling back to FairPlay on inbox IPA", level: .warning)
                 DecryptActivityManager.shared.update(
