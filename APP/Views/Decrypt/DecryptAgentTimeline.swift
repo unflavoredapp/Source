@@ -127,6 +127,8 @@ nonisolated enum DecryptAgentStepParser {
                     open(DecryptAgentStep(id: stepID("Package decrypted IPA"), icon: "shippingbox", title: "Package decrypted IPA"), at: time)
                 case "INSTALL":
                     open(DecryptAgentStep(id: stepID("Install"), icon: "arrow.down.app", title: "Install"), at: time)
+                case "PREFLIGHT":
+                    open(DecryptAgentStep(id: stepID("Preflight"), icon: "checkmark.shield", title: "Preflight"), at: time)
                 case "DONE":
                     open(DecryptAgentStep(id: stepID("Decrypt complete"), icon: "checkmark.seal", title: "Decrypt complete", kind: .done), at: time)
                     if let last = out.indices.last {

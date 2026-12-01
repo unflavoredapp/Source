@@ -27,6 +27,8 @@ struct DecryptConsoleView: SwiftUI.View {
     var iconPNG: Data? = nil
     /// When true, fills the screen (fullScreenCover). When false, embeds as a tall card.
     var fillsScreen: Bool = false
+    /// NewTerm command to copy when spawn is blocked (AppStoreCTL EPERM).
+    var terminalCommand: String? = nil
 
     /// Children stay collapsed; every phase row still streams live.
     @State private var showAll = false
@@ -212,7 +214,20 @@ struct DecryptConsoleView: SwiftUI.View {
                                     .foregroundStyle(outcome == .failed
                                                      ? Color(red: 1, green: 0.35, blue: 0.3)
                                                      : Color.orange)
+                                    .textSelection(.enabled)
                                     .padding(.top, 10)
+                            }
+                            if outcome == .failed, let terminalCommand, !terminalCommand.isEmpty {
+                                Button {
+                                    UIPasteboard.general.string = terminalCommand
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                } label: {
+                                    Label("appstorectl_copy_command".localized, systemImage: "doc.on.doc")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(accentColor)
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.top, 8)
                             }
                         }
 

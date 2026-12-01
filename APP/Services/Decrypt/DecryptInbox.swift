@@ -367,15 +367,25 @@ final class DecryptInboxStore: ObservableObject {
         beginBackgroundAssertion()
 
         // Prefer AppStoreCTL: never FairPlay-mremap a CDN/inbox IPA when the toggle is on.
+        // Soft fallback to FairPlay happens inside runViaAppStoreCtl on spawn/deps failure.
         if AppStoreCtl.shared.isPreferred, !job.metadata.bundleIdentifier.isEmpty {
             runViaAppStoreCtl(job, token: token)
             return
         }
 
+        runViaFairPlay(job, token: token, bypassCtlPreferGate: false)
+    }
+
+    private func runViaFairPlay(
+        _ job: DecryptJob,
+        token: DecryptCancelToken,
+        bypassCtlPreferGate: Bool
+    ) {
         Task { @MainActor in
             let record = await DecryptService.decryptFull(
                 ipaPath: job.url.path,
                 cancelToken: token,
+                bypassCtlPreferGate: bypassCtlPreferGate,
                 onEvent: { event in
                     job.log.consume(event)
                     if case .phase(let phase) = event {
@@ -537,6 +547,16 @@ final class DecryptInboxStore: ObservableObject {
                 )
                 NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
                 SoundEffects.play(.success)
+            } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
+                // (5) Prefer CTL soft fallback onto the inbox IPA.
+                job.log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
+                job.log.append("note   falling back to FairPlay on inbox IPA", level: .warning)
+                DecryptActivityManager.shared.update(
+                    key: IslandTaskKey.decrypt(job.id),
+                    step: "FairPlay"
+                )
+                runViaFairPlay(job, token: token, bypassCtlPreferGate: true)
+                return
             } catch {
                 job.state = .failed
                 job.message = error.localizedDescription
