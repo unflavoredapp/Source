@@ -5,22 +5,23 @@ import Foundation
 // the same way `spawnRoot` does in NewTerm-adjacent tooling.
 private let POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE: UInt32 = 1
 
+// Darwin imports posix_spawnattr_t as Optional — &attr is UnsafeMutablePointer<posix_spawnattr_t?>.
 @_silgen_name("posix_spawnattr_set_persona_np")
 private func posix_spawnattr_set_persona_np(
-    _ attr: UnsafeMutablePointer<posix_spawnattr_t>?,
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t?>,
     _ persona: uid_t,
     _ flags: UInt32
 ) -> Int32
 
 @_silgen_name("posix_spawnattr_set_persona_uid_np")
 private func posix_spawnattr_set_persona_uid_np(
-    _ attr: UnsafeMutablePointer<posix_spawnattr_t>?,
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t?>,
     _ uid: uid_t
 ) -> Int32
 
 @_silgen_name("posix_spawnattr_set_persona_gid_np")
 private func posix_spawnattr_set_persona_gid_np(
-    _ attr: UnsafeMutablePointer<posix_spawnattr_t>?,
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t?>,
     _ gid: uid_t
 ) -> Int32
 
