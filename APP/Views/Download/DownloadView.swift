@@ -2075,9 +2075,11 @@ struct DownloadCardView: SwiftUI.View {
 
         let log = decryptLog
         let token = DecryptCoordinator.shared.begin(requestID: request.id)
+        let evid = request.versionId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let installRequest = AppStoreCtl.InstallRequest(
             bundleID: bundleID,
             adamID: request.identifier > 0 ? request.identifier : nil,
+            evid: (evid?.isEmpty == false) ? evid : nil,
             displayName: request.name,
             outputDirectory: DecryptedFilesView.folderURL
         )

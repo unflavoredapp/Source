@@ -8,6 +8,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
     let title: String
     let bundleID: String
     let adamID: Int?
+    let evid: String?
     let iconURL: URL?
 
     /// Same pattern as `DecryptJob.log` — owned object, not `@Published`, so it can
@@ -21,11 +22,13 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         title: String,
         bundleID: String,
         adamID: Int?,
+        evid: String? = nil,
         iconURL: URL? = nil
     ) {
         self.title = title
         self.bundleID = bundleID
         self.adamID = adamID
+        self.evid = evid
         self.iconURL = iconURL
     }
 
@@ -39,11 +42,15 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         if let adamID, adamID > 0 {
             log.append("adamId  \(adamID)")
         }
-        log.append("mode   terminal-parity shell invoke")
+        if let evid, !evid.isEmpty {
+            log.append("evid   \(evid)")
+        }
+        log.append("mode   terminal-parity shell + persona spawn")
 
         let request = AppStoreCtl.InstallRequest(
             bundleID: bundleID,
             adamID: adamID,
+            evid: evid,
             displayName: title,
             outputDirectory: DecryptedFilesView.folderURL
         )

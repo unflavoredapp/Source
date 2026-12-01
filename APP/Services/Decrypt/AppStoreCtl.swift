@@ -176,8 +176,24 @@ final class AppStoreCtl: ObservableObject {
     struct InstallRequest {
         let bundleID: String
         let adamID: Int?
+        /// External version id for `appstorectl install --evid` (older / pinned builds).
+        let evid: String?
         let displayName: String
         let outputDirectory: URL
+
+        init(
+            bundleID: String,
+            adamID: Int?,
+            evid: String? = nil,
+            displayName: String,
+            outputDirectory: URL
+        ) {
+            self.bundleID = bundleID
+            self.adamID = adamID
+            self.evid = evid
+            self.displayName = displayName
+            self.outputDirectory = outputDirectory
+        }
     }
 
     /// Purchases (free), installs, decrypts, and exports an IPA via appstorectl.
@@ -209,18 +225,35 @@ final class AppStoreCtl: ObservableObject {
         if let adam = request.adamID, adam > 0 {
             args += ["--adam", String(adam)]
         }
+        if let evid = request.evid?.trimmingCharacters(in: .whitespacesAndNewlines), !evid.isEmpty {
+            args += ["--evid", evid]
+        }
 
         isBusy = true
         lastError = nil
         defer { isBusy = false }
 
-        onLine("$ appstorectl \(args.joined(separator: " "))")
+        let pretty = "appstorectl \(args.joined(separator: " "))"
+        onLine("$ \(pretty)")
         onLine("binary  \(binary)")
-        onLine("via     login shell (terminal parity)")
+        onLine("via     login shell + persona spawn (terminal parity)")
+        onLine("host    \(EnvironmentDetector.shared.environmentDescription)")
 
-        let result = try await Task.detached(priority: .userInitiated) {
-            try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
-        }.value
+        let result: ExternalProcess.Result
+        do {
+            result = try await Task.detached(priority: .userInitiated) {
+                try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
+            }.value
+        } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
+            onLine("hint   Sandbox blocked spawning appstorectl (EPERM).")
+            onLine("run    \(pretty)")
+            onLine("tip    Paste that command in NewTerm, or reinstall this app via TrollStore.")
+            lastError = spawn.localizedDescription
+            throw AppStoreCtlError.spawnBlocked(command: pretty, detail: spawn.localizedDescription)
+        } catch {
+            lastError = error.localizedDescription
+            throw error
+        }
 
         if result.status != 0 {
             let detail = [result.stderr, result.stdout]
@@ -481,6 +514,8 @@ enum AppStoreCtlError: LocalizedError {
     case paidApp
     case commandFailed(String)
     case outputMissing
+    /// Host app cannot posix_spawn jailbreak tools — same command works in NewTerm.
+    case spawnBlocked(command: String, detail: String)
 
     var errorDescription: String? {
         switch self {
@@ -492,6 +527,11 @@ enum AppStoreCtlError: LocalizedError {
             return "appstorectl_err_failed".localized + "\n" + detail
         case .outputMissing:
             return "appstorectl_err_no_output".localized
+        case .spawnBlocked(let command, let detail):
+            return "appstorectl_err_spawn".localized
+                + "\n" + detail
+                + "\n\n" + "appstorectl_err_spawn_run".localized
+                + "\n" + command
         }
     }
 }

@@ -1364,4 +1364,6 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "appstorectl_err_paid" = "AppStoreCTL only supports free App Store apps";
 "appstorectl_err_failed" = "AppStoreCTL failed";
 "appstorectl_err_no_output" = "AppStoreCTL finished but no IPA was written";
+"appstorectl_err_spawn" = "This app cannot spawn appstorectl (sandbox EPERM). The same command works in NewTerm.";
+"appstorectl_err_spawn_run" = "Run in NewTerm (or reinstall this app via TrollStore):";
 "dc_reason_ctl_preferred" = "AppStoreCTL is preferred. Use Search › AppStoreCTL to install and export a decrypted IPA instead of FairPlay on a CDN download.";
