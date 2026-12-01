@@ -2019,6 +2019,23 @@ struct DownloadCardView: SwiftUI.View {
                 if backgroundTask != UIBackgroundTaskIdentifier.invalid {
                     UIApplication.shared.endBackgroundTask(backgroundTask)
                 }
+
+                // FairPlay ENOMEM on JB → hand off to AppStoreCTL before finishing as failed.
+                let shouldHandoffCtl = record.status != .completed
+                    && AppStoreCtlError.looksLikeFairPlayENOMEM(record.message)
+                    && !request.isTestFlight
+                    && !request.bundleIdentifier.isEmpty
+                    && !forceFairPlay
+                    && EnvironmentDetector.shared.isJailbroken
+
+                if shouldHandoffCtl {
+                    log.append("note   FairPlay ENOMEM — switching to AppStoreCTL", level: .warning)
+                    DecryptCoordinator.shared.finish(requestID: request.id)
+                    isDecrypting = false
+                    startAppStoreCtlDecrypt()
+                    return
+                }
+
                 let finalOutcome: DecryptConsoleOutcome
                 if record.status == .completed {
                     finalOutcome = .completed
@@ -2057,6 +2074,13 @@ struct DownloadCardView: SwiftUI.View {
                     // Leave Export / Sign to the terminal bottom bar — don't auto-share.
                 } else {
                     decryptMessage = record.message ?? "dc_status_failed".localized
+                    if finalOutcome == .failed,
+                       AppStoreCtlError.looksLikeFairPlayENOMEM(record.message),
+                       EnvironmentDetector.shared.isJailbroken {
+                        decryptMessage = (decryptMessage ?? "")
+                            + "\n\n"
+                            + "appstorectl_err_enomem_enable_prefer".localized
+                    }
                 }
             }
         }
@@ -2157,7 +2181,7 @@ struct DownloadCardView: SwiftUI.View {
                 NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
                 SoundEffects.play(.rise)
             } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
-                // (5) Prefer CTL soft fallback — keep the CDN IPA path alive.
+                // Off-jailbreak only — on JB this path is disabled (FairPlay → ENOMEM).
                 decryptTerminalCommand = ctl.terminalCommand
                 log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
                 log.append("note   falling back to FairPlay on the library IPA", level: .warning)
@@ -2165,6 +2189,26 @@ struct DownloadCardView: SwiftUI.View {
                 DecryptCoordinator.shared.finish(requestID: request.id)
                 isDecrypting = false
                 startDecrypt(forceFairPlay: true)
+            } catch let ctl as AppStoreCtlError where ctl.terminalCommand != nil {
+                // Spawn EPERM on jailbreak: keep the full install command copyable — no FairPlay.
+                decryptOutcome = .failed
+                decryptMessage = ctl.localizedDescription
+                decryptTerminalCommand = ctl.terminalCommand
+                log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
+                log.append("tip    FairPlay on jailbreak hits ENOMEM — use NewTerm or TrollStore", level: .warning)
+                log.finish()
+                isDecrypting = false
+                ActivityLogStore.shared.decryptFinished(
+                    name: request.name,
+                    bundleID: bundleID,
+                    success: false,
+                    output: nil,
+                    message: ctl.localizedDescription,
+                    via: "AppStoreCTL · Library",
+                    transcript: log.transcriptText,
+                    extra: ["error": ctl.localizedDescription, "terminal": ctl.terminalCommand ?? ""]
+                )
+                SoundEffects.play(.error)
             } catch {
                 decryptOutcome = .failed
                 decryptMessage = error.localizedDescription
