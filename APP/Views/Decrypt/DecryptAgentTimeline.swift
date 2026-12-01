@@ -125,12 +125,37 @@ nonisolated enum DecryptAgentStepParser {
                     open(DecryptAgentStep(id: stepID("Decrypt binaries"), icon: "lock.open", title: "Decrypt binaries"), at: time)
                 case "PACK":
                     open(DecryptAgentStep(id: stepID("Package decrypted IPA"), icon: "shippingbox", title: "Package decrypted IPA"), at: time)
+                case "INSTALL":
+                    open(DecryptAgentStep(id: stepID("Install"), icon: "arrow.down.app", title: "Install"), at: time)
                 case "DONE":
                     open(DecryptAgentStep(id: stepID("Decrypt complete"), icon: "checkmark.seal", title: "Decrypt complete", kind: .done), at: time)
                     if let last = out.indices.last {
                         out[last].endedAt = time
                         out[last].kind = .done
                     }
+                case "FAIL", "FAILED", "ERROR", "ABORT":
+                    // "▸ FAIL  <message>" — surface the message as an error, not a green "Fail" step.
+                    let rest = text.hasPrefix("▸")
+                        ? text.dropFirst().trimmingCharacters(in: .whitespaces)
+                        : text
+                    let parts = rest.split(whereSeparator: { $0.isWhitespace })
+                    let message = parts.dropFirst().joined(separator: " ")
+                    let title = message.isEmpty ? text : message
+                    open(DecryptAgentStep(
+                        id: stepID("err-\(title.prefix(40))"),
+                        icon: "xmark.octagon",
+                        title: title,
+                        kind: .error
+                    ), at: time)
+                    if let last = out.indices.last { out[last].endedAt = time }
+                case "CANCEL":
+                    open(DecryptAgentStep(
+                        id: stepID("Cancelled"),
+                        icon: "exclamationmark.triangle",
+                        title: "Cancelled",
+                        kind: .warn
+                    ), at: time)
+                    if let last = out.indices.last { out[last].endedAt = time }
                 default:
                     open(DecryptAgentStep(id: stepID(phase.capitalized), icon: "circle", title: phase.capitalized), at: time)
                 }

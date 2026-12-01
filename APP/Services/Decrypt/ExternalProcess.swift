@@ -1,12 +1,36 @@
 import Darwin
 import Foundation
 
+// TrollStore / Dopamine persona spawn — lets a privileged host escape the app sandbox
+// the same way `spawnRoot` does in NewTerm-adjacent tooling.
+private let POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE: UInt32 = 1
+
+@_silgen_name("posix_spawnattr_set_persona_np")
+private func posix_spawnattr_set_persona_np(
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t>?,
+    _ persona: uid_t,
+    _ flags: UInt32
+) -> Int32
+
+@_silgen_name("posix_spawnattr_set_persona_uid_np")
+private func posix_spawnattr_set_persona_uid_np(
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t>?,
+    _ uid: uid_t
+) -> Int32
+
+@_silgen_name("posix_spawnattr_set_persona_gid_np")
+private func posix_spawnattr_set_persona_gid_np(
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t>?,
+    _ gid: uid_t
+) -> Int32
+
 /// Minimal posix_spawn runner for calling jailbreak CLI tools from the app.
 /// Foundation.Process is unavailable on iOS.
 ///
 /// Important differences from a NewTerm / SSH session that we mirror here:
 /// - Prefer invoking through a rootless login shell (`bash -lc`) so PATH / dyld match terminal.
 /// - Use a clean jailbreak environment (HOME/TMPDIR/PATH under `/var/jb` + `/var/mobile`).
+/// - Try persona spawn (uid 0 / mobile) before a plain spawn — fixes EPERM from sandboxed hosts.
 /// - Read stdout and stderr concurrently — sequential reads deadlock when either pipe fills.
 enum ExternalProcess {
     struct Result: Sendable {
@@ -27,6 +51,18 @@ enum ExternalProcess {
             case .pipe: return "Failed to open process pipes"
             }
         }
+
+        var isPermissionDenied: Bool {
+            guard case .spawn(let detail) = self else { return false }
+            let low = detail.lowercased()
+            return low.contains("operation not permitted") || low.contains("eperm") || low.contains("permission")
+        }
+    }
+
+    private enum SpawnMode: String {
+        case personaRoot = "persona-root"
+        case personaMobile = "persona-mobile"
+        case plain = "plain"
     }
 
     /// Runs `executable` with `arguments`, optionally streaming combined stdout/stderr lines.
@@ -48,89 +84,29 @@ enum ExternalProcess {
             }
         }
 
-        var outPipe: [Int32] = [0, 0]
-        var errPipe: [Int32] = [0, 0]
-        guard pipe(&outPipe) == 0, pipe(&errPipe) == 0 else { throw Failure.pipe }
-
-        var fileActions = posix_spawn_file_actions_t(bitPattern: 0)
-        posix_spawn_file_actions_init(&fileActions)
-        defer { posix_spawn_file_actions_destroy(&fileActions) }
-
-        posix_spawn_file_actions_adddup2(&fileActions, outPipe[1], STDOUT_FILENO)
-        posix_spawn_file_actions_adddup2(&fileActions, errPipe[1], STDERR_FILENO)
-        posix_spawn_file_actions_addclose(&fileActions, outPipe[0])
-        posix_spawn_file_actions_addclose(&fileActions, errPipe[0])
-        posix_spawn_file_actions_addclose(&fileActions, outPipe[1])
-        posix_spawn_file_actions_addclose(&fileActions, errPipe[1])
-
         // Note: posix_spawn_file_actions_addchdir_np is unavailable on iOS.
         // Cwd is applied in runLoginShell via `cd … &&` (see below). Direct
         // `run` callers should pass absolute paths / TMPDIR instead.
         _ = currentDirectory
 
-        let argvOwned = ([executable] + arguments).map { strdup($0) } + [nil]
-        defer { argvOwned.forEach { free($0) } }
-
-        var envMap = ProcessInfo.processInfo.environment
-        if let environment {
-            for (k, v) in environment { envMap[k] = v }
-        }
-        let envOwned = envMap.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer { envOwned.forEach { free($0) } }
-
-        var pid: pid_t = 0
-        let spawnRC = argvOwned.withUnsafeBufferPointer { argvBuf in
-            envOwned.withUnsafeBufferPointer { envBuf in
-                posix_spawn(
-                    &pid,
-                    executable,
-                    &fileActions,
-                    nil,
-                    UnsafeMutablePointer(mutating: argvBuf.baseAddress),
-                    UnsafeMutablePointer(mutating: envBuf.baseAddress)
+        var lastError: Error = Failure.spawn("unknown")
+        for mode in [SpawnMode.personaRoot, SpawnMode.personaMobile, SpawnMode.plain] {
+            do {
+                return try runOnce(
+                    executable: executable,
+                    arguments: arguments,
+                    environment: environment,
+                    mode: mode,
+                    onLine: onLine
                 )
+            } catch {
+                lastError = error
+                // Missing binary — no point retrying other spawn modes.
+                if case Failure.notFound = error { throw error }
+                continue
             }
         }
-
-        close(outPipe[1])
-        close(errPipe[1])
-
-        guard spawnRC == 0 else {
-            close(outPipe[0])
-            close(errPipe[0])
-            if spawnRC == ENOENT || spawnRC == EACCES {
-                throw Failure.notFound(executable)
-            }
-            throw Failure.spawn(String(cString: strerror(spawnRC)))
-        }
-
-        // Concurrent reads — sequential drain deadlocks when the unread pipe fills (~64 KB).
-        let group = DispatchGroup()
-        var outData = Data()
-        var errData = Data()
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            outData = readFD(outPipe[0], onLine: onLine)
-            close(outPipe[0])
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            errData = readFD(errPipe[0], onLine: onLine)
-            close(errPipe[0])
-            group.leave()
-        }
-        group.wait()
-
-        var status: Int32 = 0
-        waitpid(pid, &status, 0)
-        let code: Int32 = ((status & 0o177) == 0) ? ((status >> 8) & 0xff) : status
-
-        return Result(
-            status: code,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
-        )
+        throw lastError
     }
 
     /// Run a shell command string the way NewTerm / SSH would: `bash -lc '<command>'`.
@@ -175,6 +151,113 @@ enum ExternalProcess {
             }
         }
         throw lastError ?? Failure.notFound("bash/sh")
+    }
+
+    // MARK: - Internals
+
+    private static func runOnce(
+        executable: String,
+        arguments: [String],
+        environment: [String: String]?,
+        mode: SpawnMode,
+        onLine: ((String) -> Void)?
+    ) throws -> Result {
+        var outPipe: [Int32] = [0, 0]
+        var errPipe: [Int32] = [0, 0]
+        guard pipe(&outPipe) == 0, pipe(&errPipe) == 0 else { throw Failure.pipe }
+
+        var fileActions = posix_spawn_file_actions_t(bitPattern: 0)
+        posix_spawn_file_actions_init(&fileActions)
+        defer { posix_spawn_file_actions_destroy(&fileActions) }
+
+        posix_spawn_file_actions_adddup2(&fileActions, outPipe[1], STDOUT_FILENO)
+        posix_spawn_file_actions_adddup2(&fileActions, errPipe[1], STDERR_FILENO)
+        posix_spawn_file_actions_addclose(&fileActions, outPipe[0])
+        posix_spawn_file_actions_addclose(&fileActions, errPipe[0])
+        posix_spawn_file_actions_addclose(&fileActions, outPipe[1])
+        posix_spawn_file_actions_addclose(&fileActions, errPipe[1])
+
+        var attr = posix_spawnattr_t(bitPattern: 0)
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+
+        switch mode {
+        case .personaRoot:
+            _ = posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE)
+            _ = posix_spawnattr_set_persona_uid_np(&attr, 0)
+            _ = posix_spawnattr_set_persona_gid_np(&attr, 0)
+        case .personaMobile:
+            _ = posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE)
+            _ = posix_spawnattr_set_persona_uid_np(&attr, 501)
+            _ = posix_spawnattr_set_persona_gid_np(&attr, 501)
+        case .plain:
+            break
+        }
+
+        let argvOwned = ([executable] + arguments).map { strdup($0) } + [nil]
+        defer { argvOwned.forEach { free($0) } }
+
+        var envMap = ProcessInfo.processInfo.environment
+        if let environment {
+            for (k, v) in environment { envMap[k] = v }
+        }
+        let envOwned = envMap.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { envOwned.forEach { free($0) } }
+
+        var pid: pid_t = 0
+        let spawnRC = argvOwned.withUnsafeBufferPointer { argvBuf in
+            envOwned.withUnsafeBufferPointer { envBuf in
+                posix_spawn(
+                    &pid,
+                    executable,
+                    &fileActions,
+                    &attr,
+                    UnsafeMutablePointer(mutating: argvBuf.baseAddress),
+                    UnsafeMutablePointer(mutating: envBuf.baseAddress)
+                )
+            }
+        }
+
+        close(outPipe[1])
+        close(errPipe[1])
+
+        guard spawnRC == 0 else {
+            close(outPipe[0])
+            close(errPipe[0])
+            if spawnRC == ENOENT || spawnRC == EACCES {
+                throw Failure.notFound(executable)
+            }
+            let detail = "\(String(cString: strerror(spawnRC))) [\(mode.rawValue) errno=\(spawnRC)]"
+            throw Failure.spawn(detail)
+        }
+
+        // Concurrent reads — sequential drain deadlocks when the unread pipe fills (~64 KB).
+        let group = DispatchGroup()
+        var outData = Data()
+        var errData = Data()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            outData = readFD(outPipe[0], onLine: onLine)
+            close(outPipe[0])
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errData = readFD(errPipe[0], onLine: onLine)
+            close(errPipe[0])
+            group.leave()
+        }
+        group.wait()
+
+        var status: Int32 = 0
+        waitpid(pid, &status, 0)
+        let code: Int32 = ((status & 0o177) == 0) ? ((status >> 8) & 0xff) : status
+
+        return Result(
+            status: code,
+            stdout: String(data: outData, encoding: .utf8) ?? "",
+            stderr: String(data: errData, encoding: .utf8) ?? ""
+        )
     }
 
     private static func readFD(_ fd: Int32, onLine: ((String) -> Void)?) -> Data {

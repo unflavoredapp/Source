@@ -2362,10 +2362,12 @@ struct SearchView: SwiftUI.View {
 
     @MainActor
     private func presentAppStoreCtl(_ app: iTunesSearchResult) {
+        let evid = selectedVersionId.trimmingCharacters(in: .whitespacesAndNewlines)
         let session = AppStoreCtlSession(
             title: app.trackName,
             bundleID: app.bundleId,
             adamID: app.trackId > 0 ? app.trackId : nil,
+            evid: evid.isEmpty ? nil : evid,
             iconURL: URL(string: app.artworkUrl512 ?? app.artworkUrl100 ?? "")
         )
         appStoreCtlSession = session
