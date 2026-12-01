@@ -1521,6 +1521,7 @@ struct DownloadCardView: SwiftUI.View {
     @State private var decryptMessage: String?
     @State private var decryptedURL: URL?
     @State private var decryptTask: Task<Void, Never>?
+    @State private var decryptTerminalCommand: String?
     @State private var fileSizeText: String?
     @State private var decryptOutcome: DecryptConsoleOutcome = .idle
     @State private var showDecryptTerminal = false
@@ -1652,7 +1653,8 @@ struct DownloadCardView: SwiftUI.View {
                     SigningHandoff.shared.send(url)
                 },
                 iconPNG: localIconPNG,
-                fillsScreen: true
+                fillsScreen: true,
+                terminalCommand: decryptTerminalCommand
             )
             .preferredColorScheme(.dark)
         }
@@ -1933,7 +1935,7 @@ struct DownloadCardView: SwiftUI.View {
         }
     }
 
-    private func startDecrypt() {
+    private func startDecrypt(forceFairPlay: Bool = false) {
         guard let path = request.localFilePath else { return }
         if DecryptCoordinator.shared.isBusy {
             if DecryptCoordinator.shared.activeRequestID == request.id { return }
@@ -1942,7 +1944,11 @@ struct DownloadCardView: SwiftUI.View {
         }
 
         // Prefer AppStoreCTL: pull + decrypt via CLI — never FairPlay mremap on CDN IPAs.
-        if AppStoreCtl.shared.isPreferred, !request.bundleIdentifier.isEmpty, !request.isTestFlight {
+        // (5) Soft fallback: forceFairPlay after CTL spawn/deps failure.
+        if !forceFairPlay,
+           AppStoreCtl.shared.isPreferred,
+           !request.bundleIdentifier.isEmpty,
+           !request.isTestFlight {
             startAppStoreCtlDecrypt()
             return
         }
@@ -2005,7 +2011,7 @@ struct DownloadCardView: SwiftUI.View {
             let record = await DecryptService.decryptFull(
                 ipaPath: path,
                 cancelToken: token,
-                bypassCtlPreferGate: request.isTestFlight
+                bypassCtlPreferGate: forceFairPlay || request.isTestFlight
             ) { event in
                 log.consume(event)
             }
@@ -2068,6 +2074,7 @@ struct DownloadCardView: SwiftUI.View {
         showDecryptTerminal = true
         decryptMessage = nil
         decryptLog.reset(title: "APPSTORECTL")
+        decryptTerminalCommand = nil
         decryptLog.append("▸ INSTALL  \(bundleID)")
         if request.identifier > 0 {
             decryptLog.append("adamId  \(request.identifier)")
@@ -2093,14 +2100,20 @@ struct DownloadCardView: SwiftUI.View {
         }
 
         decryptTask = Task { @MainActor in
+            var handOffToFairPlay = false
             defer {
                 if backgroundTask != UIBackgroundTaskIdentifier.invalid {
                     UIApplication.shared.endBackgroundTask(backgroundTask)
                 }
-                DecryptCoordinator.shared.finish(requestID: request.id)
+                if !handOffToFairPlay {
+                    DecryptCoordinator.shared.finish(requestID: request.id)
+                }
             }
             do {
                 AppStoreCtl.shared.refresh()
+                AppStoreCtl.shared.logInAppAccount { line in
+                    Task { @MainActor in log.append(line) }
+                }
                 let url = try await AppStoreCtl.shared.installAndExport(installRequest) { line in
                     Task { @MainActor in
                         log.append(line)
@@ -2143,9 +2156,21 @@ struct DownloadCardView: SwiftUI.View {
                 )
                 NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
                 SoundEffects.play(.rise)
+            } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
+                // (5) Prefer CTL soft fallback — keep the CDN IPA path alive.
+                decryptTerminalCommand = ctl.terminalCommand
+                log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
+                log.append("note   falling back to FairPlay on the library IPA", level: .warning)
+                handOffToFairPlay = true
+                DecryptCoordinator.shared.finish(requestID: request.id)
+                isDecrypting = false
+                startDecrypt(forceFairPlay: true)
             } catch {
                 decryptOutcome = .failed
                 decryptMessage = error.localizedDescription
+                if let ctl = error as? AppStoreCtlError {
+                    decryptTerminalCommand = ctl.terminalCommand
+                }
                 log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
                 log.finish()
                 isDecrypting = false

@@ -218,14 +218,16 @@ final class AppStoreCtl: ObservableObject {
         }
 
         // Write under /var/jb/tmp first — same default the CLI uses in terminal.
-        // App-container -o paths often fail when the tool runs outside the sandbox.
         let jbOut = Self.prepareJBExportPath(named: "\(safeName)_appstorectl-decrypted.ipa")
+
+        var evid = request.evid?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if evid?.isEmpty == true { evid = nil }
 
         var args = ["install", request.bundleID, "-o", jbOut, "--accept"]
         if let adam = request.adamID, adam > 0 {
             args += ["--adam", String(adam)]
         }
-        if let evid = request.evid?.trimmingCharacters(in: .whitespacesAndNewlines), !evid.isEmpty {
+        if let evid {
             args += ["--evid", evid]
         }
 
@@ -239,12 +241,50 @@ final class AppStoreCtl: ObservableObject {
         onLine("via     login shell + persona spawn (terminal parity)")
         onLine("host    \(EnvironmentDetector.shared.environmentDescription)")
 
+        // (8) Deps + spawn preflight before claiming install started.
+        try await Task.detached(priority: .userInitiated) {
+            try Self.runPreflight(binaryHint: binary, onLine: onLine)
+        }.value
+
+        // (3) Device App Store account / storefront vs in-app session.
+        await Task.detached(priority: .utility) {
+            Self.logDeviceStoreContext(binaryHint: binary, onLine: onLine)
+        }.value
+
+        // (7) When no evid pinned, surface CTL's current catalog build id.
+        if evid == nil {
+            await Task.detached(priority: .utility) {
+                Self.logCatalogVersions(bundleID: request.bundleID, binaryHint: binary, onLine: onLine)
+            }.value
+        }
+
+        onLine("gate   Authorize Face ID / password if prompted — or run: authpref free never")
+
+        // (9) Already on device → export path (same as terminal `export`).
+        let alreadyOnDevice = AppInstallationManager.shared.isAppInstalled(
+            bundleIdentifier: request.bundleID
+        )
+        if alreadyOnDevice {
+            onLine("note   \(request.bundleID) already installed — trying export first")
+            do {
+                return try await exportInstalled(
+                    bundleID: request.bundleID,
+                    outputDirectory: request.outputDirectory,
+                    onLine: onLine,
+                    skipBusyFlag: true
+                )
+            } catch {
+                onLine("warn   export-installed failed; falling through to install — \(error.localizedDescription)")
+            }
+        }
+
         let result: ExternalProcess.Result
         do {
             result = try await Task.detached(priority: .userInitiated) {
                 try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
             }.value
         } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
+            // (1) EPERM — copyable NewTerm command.
             onLine("hint   Sandbox blocked spawning appstorectl (EPERM).")
             onLine("run    \(pretty)")
             onLine("tip    Paste that command in NewTerm, or reinstall this app via TrollStore.")
@@ -255,32 +295,88 @@ final class AppStoreCtl: ObservableObject {
             throw error
         }
 
+        let combined = result.stdout + "\n" + result.stderr
+        Self.emitGateHints(from: combined, onLine: onLine)
+
         if result.status != 0 {
             let detail = [result.stderr, result.stdout]
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty } ?? "exit \(result.status)"
+
+            // (6) Paid rejection from CLI.
+            if Self.looksLikePaid(detail) {
+                lastError = detail
+                throw AppStoreCtlError.paidApp
+            }
+
+            // (9) Install said already owned/installed → export.
+            if Self.looksLikeAlreadyInstalled(detail)
+                || AppInstallationManager.shared.isAppInstalled(bundleIdentifier: request.bundleID) {
+                onLine("note   install reported existing app — retrying export")
+                do {
+                    return try await exportInstalled(
+                        bundleID: request.bundleID,
+                        outputDirectory: request.outputDirectory,
+                        onLine: onLine,
+                        skipBusyFlag: true
+                    )
+                } catch {
+                    onLine("warn   export after install-fail also failed")
+                }
+            }
+
+            // (4) Dump/launch failed after install — open target, then export.
+            if Self.looksLikeLaunchOrDecryptFailure(detail) {
+                onLine("note   decrypt/launch failed — opening app then exporting")
+                await Task.detached(priority: .userInitiated) {
+                    Self.openTargetApp(bundleID: request.bundleID, onLine: onLine)
+                }.value
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                do {
+                    return try await exportInstalled(
+                        bundleID: request.bundleID,
+                        outputDirectory: request.outputDirectory,
+                        onLine: onLine,
+                        skipBusyFlag: true
+                    )
+                } catch {
+                    onLine("warn   export after launch-assist failed — \(error.localizedDescription)")
+                }
+            }
+
             lastError = detail
-            throw AppStoreCtlError.commandFailed(detail)
+            throw AppStoreCtlError.commandFailed(Self.augmentFailureDetail(detail))
         }
 
-        let written = Self.resolveWrittenIPA(
+        if let written = Self.resolveWrittenIPA(
             preferred: jbOut,
             stdout: result.stdout,
             stderr: result.stderr
-        )
-        guard let written else {
-            throw AppStoreCtlError.outputMissing
+        ) {
+            try Self.copyIntoAppContainer(from: written, to: finalURL, onLine: onLine)
+            return finalURL
         }
 
-        try Self.copyIntoAppContainer(from: written, to: finalURL, onLine: onLine)
-        return finalURL
+        // Install succeeded but IPA missing — often decrypt helper didn't write; try export.
+        onLine("note   install finished without IPA path — trying export")
+        await Task.detached(priority: .userInitiated) {
+            Self.openTargetApp(bundleID: request.bundleID, onLine: onLine)
+        }.value
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        return try await exportInstalled(
+            bundleID: request.bundleID,
+            outputDirectory: request.outputDirectory,
+            onLine: onLine,
+            skipBusyFlag: true
+        )
     }
 
     /// Export + decrypt an already-installed app (no purchase).
     func exportInstalled(
         bundleID: String,
         outputDirectory: URL,
-        onLine: @escaping @Sendable (String) -> Void
+        onLine: @escaping @Sendable (String) -> Void,
+        skipBusyFlag: Bool = false
     ) async throws -> URL {
         let binary = try requireBinary()
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
@@ -290,18 +386,49 @@ final class AppStoreCtl: ObservableObject {
         }
         let jbOut = Self.prepareJBExportPath(named: "\(bundleID)_appstorectl-decrypted.ipa")
         let args = ["export", bundleID, "-o", jbOut]
-        isBusy = true
-        defer { isBusy = false }
+        if !skipBusyFlag {
+            isBusy = true
+        }
+        defer { if !skipBusyFlag { isBusy = false } }
 
         onLine("$ appstorectl \(args.joined(separator: " "))")
         onLine("binary  \(binary)")
-        onLine("via     login shell (terminal parity)")
+        onLine("via     login shell + persona spawn (terminal parity)")
 
-        let result = try await Task.detached(priority: .userInitiated) {
-            try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
-        }.value
-        guard result.status == 0 else {
-            throw AppStoreCtlError.commandFailed(result.stderr.isEmpty ? result.stdout : result.stderr)
+        let result: ExternalProcess.Result
+        do {
+            result = try await Task.detached(priority: .userInitiated) {
+                try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
+            }.value
+        } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
+            let pretty = "appstorectl \(args.joined(separator: " "))"
+            onLine("run    \(pretty)")
+            throw AppStoreCtlError.spawnBlocked(command: pretty, detail: spawn.localizedDescription)
+        }
+
+        let combined = result.stdout + "\n" + result.stderr
+        Self.emitGateHints(from: combined, onLine: onLine)
+
+        if result.status != 0 {
+            let detail = result.stderr.isEmpty ? result.stdout : result.stderr
+            if Self.looksLikeLaunchOrDecryptFailure(detail) {
+                onLine("note   export decrypt failed — opening app and retrying once")
+                await Task.detached(priority: .userInitiated) {
+                    Self.openTargetApp(bundleID: bundleID, onLine: onLine)
+                }.value
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                let retry = try await Task.detached(priority: .userInitiated) {
+                    try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
+                }.value
+                if retry.status == 0,
+                   let written = Self.resolveWrittenIPA(
+                    preferred: jbOut, stdout: retry.stdout, stderr: retry.stderr
+                   ) {
+                    try Self.copyIntoAppContainer(from: written, to: finalURL, onLine: onLine)
+                    return finalURL
+                }
+            }
+            throw AppStoreCtlError.commandFailed(Self.augmentFailureDetail(detail))
         }
         let written = Self.resolveWrittenIPA(
             preferred: jbOut,
@@ -313,6 +440,240 @@ final class AppStoreCtl: ObservableObject {
         }
         try Self.copyIntoAppContainer(from: written, to: finalURL, onLine: onLine)
         return finalURL
+    }
+
+    // MARK: - Preflight / recovery helpers
+
+    /// (8) zip + decrypt helper + tmp + spawn smoke test.
+    nonisolated private static func runPreflight(
+        binaryHint: String,
+        onLine: @escaping @Sendable (String) -> Void
+    ) throws {
+        onLine("▸ PREFLIGHT")
+        let env = jailbreakProcessEnvironment()
+
+        // Spawn smoke — same failure mode as install EPERM, caught early.
+        do {
+            let smoke = try ExternalProcess.runLoginShell(
+                "command -v appstorectl && appstorectl version",
+                environment: env,
+                currentDirectory: "/var/jb/tmp"
+            )
+            if smoke.status != 0, looksLikeNotFound(smoke) {
+                throw AppStoreCtlError.notInstalled
+            }
+            let ver = smoke.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ver.isEmpty {
+                let first = ver.split(whereSeparator: \.isNewline).first.map(String.init) ?? ver
+                onLine("cli    \(first)")
+            }
+        } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
+            let cmd = "appstorectl version"
+            onLine("hint   spawn smoke failed (EPERM)")
+            throw AppStoreCtlError.spawnBlocked(command: cmd, detail: spawn.localizedDescription)
+        }
+
+        // zip
+        let zipProbe = try? ExternalProcess.runLoginShell(
+            "command -v zip", environment: env, currentDirectory: "/var/jb/tmp"
+        )
+        let zipOK = (zipProbe?.status == 0)
+            && !(zipProbe?.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if zipOK {
+            onLine("zip    \(zipProbe!.stdout.trimmingCharacters(in: .whitespacesAndNewlines))")
+        } else {
+            onLine("hint   zip missing — apt install zip")
+            throw AppStoreCtlError.missingDependency("zip")
+        }
+
+        // appstorectl-decrypt helper (separate binary)
+        let decryptCandidates = [
+            "/var/jb/usr/bin/appstorectl-decrypt",
+            "/var/jb/bin/appstorectl-decrypt",
+            "/usr/bin/appstorectl-decrypt"
+        ]
+        var decryptFound = decryptCandidates.first {
+            FileManager.default.fileExists(atPath: $0) || access($0, X_OK) == 0
+        }
+        if decryptFound == nil {
+            let probe = try? ExternalProcess.runLoginShell(
+                "command -v appstorectl-decrypt", environment: env
+            )
+            let path = probe?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if probe?.status == 0, !path.isEmpty {
+                decryptFound = path
+            }
+        }
+        if let decryptFound {
+            onLine("helper \(decryptFound)")
+        } else {
+            onLine("hint   appstorectl-decrypt missing — reinstall the appstorectl .deb")
+            throw AppStoreCtlError.missingDependency("appstorectl-decrypt")
+        }
+
+        // /var/jb/tmp space (best-effort)
+        try? FileManager.default.createDirectory(
+            atPath: "/var/jb/tmp", withIntermediateDirectories: true
+        )
+        if let vals = try? URL(fileURLWithPath: "/var/jb/tmp")
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let free = vals.volumeAvailableCapacityForImportantUsage {
+            onLine(String(format: "tmp    %lld MB free under /var/jb/tmp", free / (1024 * 1024)))
+            if free < 200 * 1024 * 1024 {
+                onLine("hint   low free space under /var/jb/tmp — export may fail")
+            }
+        } else {
+            onLine("tmp    /var/jb/tmp (capacity unknown)")
+        }
+
+        _ = binaryHint
+    }
+
+    /// (3) Log device storefront / accounts next to in-app Apple ID.
+    nonisolated private static func logDeviceStoreContext(
+        binaryHint: String,
+        onLine: @escaping @Sendable (String) -> Void
+    ) {
+        if let sf = try? runCLI(arguments: ["storefront"], binaryHint: binaryHint),
+           sf.status == 0 {
+            let line = sf.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                .split(whereSeparator: \.isNewline).first.map(String.init) ?? sf.stdout
+            if !line.isEmpty { onLine("store  \(line)") }
+        }
+        if let ac = try? runCLI(arguments: ["accounts"], binaryHint: binaryHint),
+           ac.status == 0 {
+            for raw in ac.stdout.split(whereSeparator: \.isNewline).prefix(4) {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                if !line.isEmpty { onLine("acct   \(line)") }
+            }
+        }
+    }
+
+    /// MainActor helper so callers can pass the in-app email into logs.
+    @MainActor
+    func logInAppAccount(onLine: @escaping @Sendable (String) -> Void) {
+        if let email = AppStore.this.selectedAccount?.email, !email.isEmpty {
+            onLine("appid  \(email) (in-app session — CTL uses device App Store login)")
+        } else {
+            onLine("appid  (none signed in in-app — CTL still uses device App Store)")
+        }
+    }
+
+    /// (7) Surface current catalog build when caller did not pin --evid.
+    nonisolated private static func logCatalogVersions(
+        bundleID: String,
+        binaryHint: String,
+        onLine: @escaping @Sendable (String) -> Void
+    ) {
+        guard let result = try? runCLI(
+            arguments: ["versions", bundleID], binaryHint: binaryHint
+        ), result.status == 0 else { return }
+        let lines = result.stdout
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        for line in lines.prefix(6) {
+            onLine("ver    \(line)")
+        }
+        if lines.count > 6 {
+            onLine("ver    … \(lines.count - 6) more — pick a version in Search to pass --evid")
+        }
+    }
+
+    /// (4) Best-effort launch so FairPlay pages map for dump.
+    nonisolated private static func openTargetApp(
+        bundleID: String,
+        onLine: @escaping @Sendable (String) -> Void
+    ) {
+        let env = jailbreakProcessEnvironment()
+        let escaped = shellEscape(bundleID)
+        let scripts = [
+            "uiopen \(escaped)",
+            "open \(escaped)",
+            "sblaunch \(escaped)",
+            "launchctl kickstart -k system/\(escaped) 2>/dev/null || true"
+        ]
+        for script in scripts {
+            if let result = try? ExternalProcess.runLoginShell(script, environment: env),
+               result.status == 0 {
+                onLine("open   \(script)")
+                return
+            }
+        }
+        // LaunchServices private API (works on many JB / TrollStore hosts).
+        let opened: Bool = {
+            guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
+                  let workspace = workspaceClass.value(forKey: "defaultWorkspace") as? NSObject
+            else { return false }
+            let sel = Selector(("openApplicationWithBundleID:"))
+            guard workspace.responds(to: sel) else { return false }
+            _ = workspace.perform(sel, with: bundleID)
+            return true
+        }()
+        onLine(opened ? "open   LSApplicationWorkspace \(bundleID)" : "open   (no uiopen/LS launch available)")
+    }
+
+    /// (2) Surface authorization / dialog hints from CTL output.
+    nonisolated private static func emitGateHints(
+        from text: String,
+        onLine: @escaping @Sendable (String) -> Void
+    ) {
+        let low = text.lowercased()
+        if low.contains("dialogid") || low.contains("dialog id") {
+            onLine("hint   Store dialog — authorize on SpringBoard, or authpref free never")
+        }
+        if low.contains("face id") || low.contains("touch id") || low.contains("biometric") {
+            onLine("hint   Biometric purchase gate — Settings › Face ID › iTunes & App Store off, or authpref free never")
+        }
+        if low.contains("password") && (low.contains("required") || low.contains("ask") || low.contains("gate")) {
+            onLine("hint   Password gate — authpref free never")
+        }
+        if low.contains("ask to buy") || low.contains("asktobuy") {
+            onLine("hint   Ask to Buy — approve on the family organizer device")
+        }
+        if low.contains("verification") || low.contains("two-factor") || low.contains("2fa") {
+            onLine("hint   First-login verification — complete 2FA for the device App Store account")
+        }
+    }
+
+    nonisolated private static func looksLikeAlreadyInstalled(_ text: String) -> Bool {
+        let low = text.lowercased()
+        return low.contains("already installed")
+            || low.contains("already in this account")
+            || low.contains("already owned")
+            || (low.contains("redownload") && low.contains("installed"))
+    }
+
+    nonisolated private static func looksLikeLaunchOrDecryptFailure(_ text: String) -> Bool {
+        let low = text.lowercased()
+        return low.contains("did not launch")
+            || low.contains("sbs launch")
+            || low.contains("launch failed")
+            || low.contains("decryption failed")
+            || low.contains("cryptid 1")
+            || low.contains("still encrypted")
+            || low.contains("target.failed")
+            || low.contains("launch.sbs_failed")
+    }
+
+    nonisolated private static func looksLikePaid(_ text: String) -> Bool {
+        let low = text.lowercased()
+        return low.contains("paid app")
+            || low.contains("not free")
+            || low.contains("price > 0")
+            || (low.contains("usd") && low.contains("reject"))
+    }
+
+    nonisolated private static func augmentFailureDetail(_ detail: String) -> String {
+        var parts = [detail.trimmingCharacters(in: .whitespacesAndNewlines)]
+        let low = detail.lowercased()
+        if low.contains("dialog") || low.contains("face id") || low.contains("password") {
+            parts.append("tip: authpref free never")
+        }
+        if looksLikeLaunchOrDecryptFailure(detail) {
+            parts.append("tip: open the app once, then: appstorectl export <bundle>")
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     // MARK: - Terminal-parity invocation
@@ -514,8 +875,25 @@ enum AppStoreCtlError: LocalizedError {
     case paidApp
     case commandFailed(String)
     case outputMissing
+    case missingDependency(String)
     /// Host app cannot posix_spawn jailbreak tools — same command works in NewTerm.
     case spawnBlocked(command: String, detail: String)
+
+    /// Prefer-CTL soft fallback may recover via FairPlay when spawn/deps fail.
+    var allowsFairPlayFallback: Bool {
+        switch self {
+        case .spawnBlocked, .notInstalled, .missingDependency:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Copyable NewTerm command when available.
+    var terminalCommand: String? {
+        if case .spawnBlocked(let command, _) = self { return command }
+        return nil
+    }
 
     var errorDescription: String? {
         switch self {
@@ -527,6 +905,8 @@ enum AppStoreCtlError: LocalizedError {
             return "appstorectl_err_failed".localized + "\n" + detail
         case .outputMissing:
             return "appstorectl_err_no_output".localized
+        case .missingDependency(let name):
+            return String(format: "appstorectl_err_missing_dep".localized, name)
         case .spawnBlocked(let command, let detail):
             return "appstorectl_err_spawn".localized
                 + "\n" + detail

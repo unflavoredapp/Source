@@ -1357,13 +1357,16 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "appstorectl_missing" = "Not installed — needs a rootless jailbreak";
 "appstorectl_missing_jb" = "Jailbreak detected, but appstorectl is not installed";
 "appstorectl_prefer" = "Prefer for free App Store apps";
-"appstorectl_prefer_hint" = "Pull + decrypt via AppStoreCTL install/export — never CDN download + FairPlay (avoids ENOMEM on jailbreaks)";
+"appstorectl_prefer_hint" = "Pull + decrypt via AppStoreCTL install/export (avoids FairPlay ENOMEM on jailbreaks). If CTL cannot spawn, Library/Inbox soft-falls back to FairPlay with a warning.";
 "appstorectl_hint" = "Installs free apps through the signed-in App Store account via appstored, then exports a decrypted IPA. Install the package from github.com/appknox/appstorectl (requires zip). Paid apps are not supported.";
 "appstorectl_learn" = "Open appstorectl on GitHub";
 "appstorectl_err_missing" = "appstorectl is not installed. On a jailbroken device: apt install the release .deb from github.com/appknox/appstorectl";
 "appstorectl_err_paid" = "AppStoreCTL only supports free App Store apps";
+"appstorectl_err_paid_detail" = "AppStoreCTL only installs free apps.\n\nPaid titles need a purchased copy already on this Apple ID, then: appstorectl export <bundleId>";
 "appstorectl_err_failed" = "AppStoreCTL failed";
 "appstorectl_err_no_output" = "AppStoreCTL finished but no IPA was written";
 "appstorectl_err_spawn" = "This app cannot spawn appstorectl (sandbox EPERM). The same command works in NewTerm.";
 "appstorectl_err_spawn_run" = "Run in NewTerm (or reinstall this app via TrollStore):";
+"appstorectl_err_missing_dep" = "Missing dependency: %@. Install zip and the full appstorectl .deb (includes appstorectl-decrypt).";
+"appstorectl_copy_command" = "Copy NewTerm command";
 "dc_reason_ctl_preferred" = "AppStoreCTL is preferred. Use Search › AppStoreCTL to install and export a decrypted IPA instead of FairPlay on a CDN download.";

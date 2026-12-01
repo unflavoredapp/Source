@@ -17,6 +17,8 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
     @Published var outcome: DecryptConsoleOutcome = .idle
     @Published var outputURL: URL?
     @Published var message: String?
+    /// Copyable NewTerm command when spawn is blocked.
+    @Published var terminalCommand: String?
 
     init(
         title: String,
@@ -36,6 +38,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         guard outcome != .running else { return }
         outcome = .running
         message = nil
+        terminalCommand = nil
         outputURL = nil
         log.reset(title: "APPSTORECTL")
         log.append("▸ INSTALL  \(bundleID)")
@@ -58,6 +61,9 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         Task { [weak self] in
             guard let self else { return }
             do {
+                AppStoreCtl.shared.logInAppAccount { [weak self] line in
+                    Task { @MainActor in self?.log.append(line) }
+                }
                 let url = try await AppStoreCtl.shared.installAndExport(request) { [weak self] line in
                     Task { @MainActor in
                         self?.log.append(line)
@@ -94,6 +100,9 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
             } catch {
                 self.outcome = .failed
                 self.message = error.localizedDescription
+                if let ctl = error as? AppStoreCtlError {
+                    self.terminalCommand = ctl.terminalCommand
+                }
                 self.log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
                 self.log.finish()
                 ActivityLogStore.shared.decryptFinished(

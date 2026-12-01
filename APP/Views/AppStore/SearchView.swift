@@ -2340,7 +2340,8 @@ struct SearchView: SwiftUI.View {
             return
         }
         if (app.price ?? 0) > 0 {
-            purchaseAlertText = "appstorectl_err_paid".localized
+            // (6) Clearer paid UX — CTL never purchases paid titles.
+            purchaseAlertText = "appstorectl_err_paid_detail".localized
             showPurchaseAlert = true
             return
         }
@@ -3396,7 +3397,8 @@ private struct AppStoreCtlConsoleCover: View {
             onSign: {
                 if let url = session.outputURL { onSign(url) }
             },
-            fillsScreen: true
+            fillsScreen: true,
+            terminalCommand: session.terminalCommand
         )
     }
 }
