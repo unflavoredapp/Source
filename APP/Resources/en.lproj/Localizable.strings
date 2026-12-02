@@ -1367,6 +1367,14 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "live_island_edge_tint_accent" = "Use Accent Color";
 "live_island_edge_hint" = "Touch the border to reveal the process";
 "live_island_open_task" = "Open Task";
+"live_island_edge_mode" = "Color Mode";
+"live_island_edge_mode_accent" = "Accent";
+"live_island_edge_mode_solid" = "Any Color";
+"live_island_edge_mode_mismatch" = "Mismatch";
+"live_island_edge_mode_rainbow" = "Rainbow";
+"live_island_edge_tint_a" = "Color A";
+"live_island_edge_tint_b" = "Color B";
+"live_island_edge_rainbow_speed" = "Rainbow Speed";
 
 
 "sign_extension_ids" = "Extension Bundle IDs";
