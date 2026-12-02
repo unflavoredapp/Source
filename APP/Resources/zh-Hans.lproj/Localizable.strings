@@ -1206,3 +1206,8 @@
 "appstorectl_err_failed" = "AppStoreCTL 失败";
 "appstorectl_err_no_output" = "AppStoreCTL 已结束但未写出 IPA";
 "dc_reason_ctl_preferred" = "已优先使用 AppStoreCTL。请在搜索页用 AppStoreCTL 安装并导出解密 IPA，不要对 CDN 下载做 FairPlay。";
+
+"mac_dpinfo_fallback_phone" = "Mac 包使用了不支持的 Store 传输版本，已改为排队下载 iPhone IPA。";
+"device_packages_title" = "按设备查找安装包";
+"device_packages_unavailable" = "无此平台";
+"device_packages_download" = "获取";

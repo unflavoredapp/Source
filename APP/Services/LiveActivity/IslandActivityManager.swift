@@ -66,16 +66,28 @@ final class IslandActivityManager {
         remaining: String = "",
         status: String = "running"
     ) {
+        guard !dismissed.contains(key) else { return }
+        guard IslandSettings.shared.isVisible(kind) else { return }
+
+        // Always drive the in-app edge indicator via snapshots — even when Live Activities
+        // are disabled or ActivityKit request fails.
+        rememberSnapshot(
+            key: key,
+            title: title,
+            kind: kind,
+            phase: phase,
+            progress: progress,
+            status: status
+        )
+
         guard isAuthorized else {
             if !loggedDisabled {
                 loggedDisabled = true
-                log.notice("live activities disabled by system")
+                log.notice("live activities disabled by system; edge snapshots still active")
             }
             return
         }
         loggedDisabled = false
-        guard !dismissed.contains(key) else { return }
-        guard IslandSettings.shared.isVisible(kind) else { return }
 
         if resolve(key) != nil {
             update(
@@ -108,14 +120,6 @@ final class IslandActivityManager {
             )
             store(activity, key: key, state: state)
             log.notice("island start \(key, privacy: .public) \(phase, privacy: .public)")
-            TaskSnapshotStore.upsert(
-                key: key,
-                title: title,
-                kind: kind,
-                phase: phase,
-                progress: clamp(progress),
-                status: status
-            )
             observeEnd(for: key, activity: activity)
         } catch {
             log.error("start failed \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -130,8 +134,6 @@ final class IslandActivityManager {
         remaining: String = "",
         status: String = "running"
     ) {
-        guard let activity = resolve(key) else { return }
-
         let percent = Int((clamp(progress) * 100).rounded())
         let phaseChanged = lastPhase[key] != phase
         let statusChanged = lastStatus[key] != status
@@ -147,6 +149,20 @@ final class IslandActivityManager {
         lastPercent[key] = percent
         lastUpdateAt[key] = Date()
 
+        let activity = resolve(key)
+        let snapshot = TaskSnapshotStore.load().first(where: { $0.id == key })
+        let title = activity?.content.state.title ?? snapshot?.title ?? ""
+        let kind = activity?.attributes.kind ?? snapshot?.kind ?? IslandTaskKind.download
+        rememberSnapshot(
+            key: key,
+            title: title,
+            kind: kind,
+            phase: phase,
+            progress: progress,
+            status: status
+        )
+
+        guard let activity else { return }
         let state = IslandAttributes.ContentState(
             title: activity.content.state.title,
             phase: phase,
@@ -155,14 +171,6 @@ final class IslandActivityManager {
             remaining: remaining,
             status: status,
             staleDate: nil
-        )
-        TaskSnapshotStore.upsert(
-            key: key,
-            title: state.title,
-            kind: activity.attributes.kind,
-            phase: phase,
-            progress: clamp(progress),
-            status: status
         )
         Task { @MainActor in
             await activity.update(ActivityContent(state: state, staleDate: staleDate(for: status)))
@@ -174,29 +182,37 @@ final class IslandActivityManager {
     }
 
     func finish(key: String, detail: String = "") {
-        guard let activity = resolve(key) else { return }
         dismissed.remove(key)
         log.notice("island finish \(key, privacy: .public)")
 
+        let title = resolve(key)?.content.state.title
+            ?? TaskSnapshotStore.load().first(where: { $0.id == key })?.title
+            ?? ""
+        let kind = resolve(key)?.attributes.kind
+            ?? TaskSnapshotStore.load().first(where: { $0.id == key })?.kind
+            ?? IslandTaskKind.download
+        let phase = "download_completed".localized
+        lastStatus[key] = "done"
+        lastPercent[key] = 100
+        lastPhase[key] = phase
+        rememberSnapshot(
+            key: key,
+            title: title,
+            kind: kind,
+            phase: phase,
+            progress: 1,
+            status: "done"
+        )
+
+        guard let activity = resolve(key) else { return }
         let state = IslandAttributes.ContentState(
             title: activity.content.state.title,
-            phase: "download_completed".localized,
+            phase: phase,
             detail: detail,
             progress: 1,
             remaining: "",
             status: "done",
             staleDate: nil
-        )
-        lastStatus[key] = "done"
-        lastPercent[key] = 100
-        lastPhase[key] = state.phase
-        TaskSnapshotStore.upsert(
-            key: key,
-            title: state.title,
-            kind: activity.attributes.kind,
-            phase: state.phase,
-            progress: 1,
-            status: "done"
         )
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(20))
         Task { @MainActor in
@@ -206,34 +222,65 @@ final class IslandActivityManager {
     }
 
     func fail(key: String, reason: String, cancelled: Bool = false) {
-        guard let activity = resolve(key) else { return }
         dismissed.remove(key)
         log.notice("island fail \(key, privacy: .public) cancelled=\(cancelled)")
 
+        let activity = resolve(key)
+        let title = activity?.content.state.title
+            ?? TaskSnapshotStore.load().first(where: { $0.id == key })?.title
+            ?? ""
+        let kind = activity?.attributes.kind
+            ?? TaskSnapshotStore.load().first(where: { $0.id == key })?.kind
+            ?? IslandTaskKind.download
+        let progress = activity?.content.state.progress
+            ?? TaskSnapshotStore.load().first(where: { $0.id == key })?.progress
+            ?? 0
+        let status = cancelled ? "cancelled" : "failed"
+        let phase = (cancelled ? "decrypt_state_cancelled" : "failed").localized
+        lastStatus[key] = status
+        lastPhase[key] = phase
+        rememberSnapshot(
+            key: key,
+            title: title,
+            kind: kind,
+            phase: phase,
+            progress: progress,
+            status: status
+        )
+
+        guard let activity else { return }
         let state = IslandAttributes.ContentState(
             title: activity.content.state.title,
-            phase: (cancelled ? "decrypt_state_cancelled" : "failed").localized,
+            phase: phase,
             detail: reason,
             progress: activity.content.state.progress,
             remaining: "",
-            status: cancelled ? "cancelled" : "failed",
+            status: status,
             staleDate: nil
-        )
-        lastStatus[key] = state.status
-        lastPhase[key] = state.phase
-        TaskSnapshotStore.upsert(
-            key: key,
-            title: state.title,
-            kind: activity.attributes.kind,
-            phase: state.phase,
-            progress: activity.content.state.progress,
-            status: state.status
         )
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(20))
         Task { @MainActor in
             await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(6)))
             self.forget(key: key)
         }
+    }
+
+    private func rememberSnapshot(
+        key: String,
+        title: String,
+        kind: String,
+        phase: String,
+        progress: Double,
+        status: String
+    ) {
+        TaskSnapshotStore.upsert(
+            key: key,
+            title: title,
+            kind: kind,
+            phase: phase,
+            progress: clamp(progress),
+            status: status
+        )
     }
 
     func end(key: String, removeSnapshot: Bool = false) {

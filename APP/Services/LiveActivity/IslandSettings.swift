@@ -25,7 +25,8 @@ enum EdgeBorderColorMode: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// What kind of in-app process indicator to show (line is only one option).
+/// In-app process indicator style. Product surface is edge-line only;
+/// other raw values are kept for persistence migration and forced to `.edge`.
 enum EdgeIndicatorKind: String, CaseIterable, Identifiable, Equatable {
     case edge
     case capsule
@@ -34,6 +35,9 @@ enum EdgeIndicatorKind: String, CaseIterable, Identifiable, Equatable {
     case orb
 
     var id: String { rawValue }
+
+    /// Only the edge rim is offered in Settings.
+    static var selectableCases: [EdgeIndicatorKind] { [.edge] }
 
     var titleKey: String {
         switch self {
@@ -48,15 +52,15 @@ enum EdgeIndicatorKind: String, CaseIterable, Identifiable, Equatable {
     var hintKey: String {
         switch self {
         case .edge: return "live_island_kind_edge_hint"
-        case .capsule: return "live_island_kind_capsule_hint"
-        case .ambient: return "live_island_kind_ambient_hint"
-        case .corners: return "live_island_kind_corners_hint"
-        case .orb: return "live_island_kind_orb_hint"
+        case .capsule, .ambient, .corners, .orb: return "live_island_kind_edge_hint"
         }
     }
 
-    var usesEdgeLayout: Bool { self == .edge }
-    var usesEdgeAnimation: Bool { self == .edge }
+    var usesEdgeLayout: Bool { true }
+    var usesEdgeAnimation: Bool { true }
+
+    /// Map legacy non-line kinds onto the edge rim.
+    var resolved: EdgeIndicatorKind { .edge }
 }
 
 /// Motion style for the screen-edge process indicator (not just a static line).
@@ -115,9 +119,9 @@ struct EdgeIndicatorConfig: Equatable {
     /// Rainbow spin speed (cycles per second).
     var rainbowSpeed: CGFloat
 
-    /// Defaults: capsule under the notch (non-line), not a full edge rim.
+    /// Defaults: glowing edge rim around the display.
     static let `default` = EdgeIndicatorConfig(
-        kind: .capsule,
+        kind: .edge,
         borderWidth: 2.5,
         cornerInset: 1,
         touchSlop: 20,
@@ -345,7 +349,10 @@ final class IslandSettings: ObservableObject {
         let defaults = UserDefaults.standard
         if let kindRaw = defaults.string(forKey: "\(prefix)_kind"),
            let kind = EdgeIndicatorKind(rawValue: kindRaw) {
-            config.kind = kind
+            // Force edge-line only — migrate any prior capsule/ambient/corners/orb choice.
+            config.kind = kind.resolved
+        } else {
+            config.kind = .edge
         }
         if defaults.object(forKey: "\(prefix)_borderWidth") != nil {
             config.borderWidth = CGFloat(defaults.float(forKey: "\(prefix)_borderWidth"))

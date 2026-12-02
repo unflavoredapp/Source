@@ -313,6 +313,9 @@ struct SearchView: SwiftUI.View {
     @State var availableVersions: [StoreAppVersion] = []
     @State var versionHistory: [iTunesClient.AppVersionInfo] = []
     @State private var selectedVersionId: String = ""
+    /// Latest Store offer per device family for the open app detail.
+    @State private var devicePackageOffers: [StorePlatformVersionLookup.DeviceOffer] = []
+    @State private var isLoadingDevicePackages = false
     /// Active in-sheet download — versions hide and the K-line graph shows while this is set.
     @State private var detailDownloadRequest: DownloadRequest?
     /// First N version rows stay in the initial viewport; extras scroll inside a capped list.
@@ -1808,6 +1811,49 @@ struct SearchView: SwiftUI.View {
     }
 
     @MainActor
+    func loadDevicePackageOffers(for app: iTunesSearchResult) {
+        let adamId = app.trackId
+        guard adamId > 0 else {
+            devicePackageOffers = []
+            return
+        }
+        isLoadingDevicePackages = true
+        let country = appStore.selectedAccount?.countryCode
+            ?? Locale.current.region?.identifier
+            ?? "US"
+        let bundleId = app.bundleId
+        Task {
+            let rows = await StorePlatformVersionLookup.lookupAllDeviceOffers(
+                adamId: adamId,
+                countryCode: country,
+                bundleId: bundleId
+            )
+            await MainActor.run {
+                guard selectedApp?.trackId == adamId else { return }
+                devicePackageOffers = rows
+                isLoadingDevicePackages = false
+            }
+        }
+    }
+
+    @MainActor
+    func downloadDevicePackage(app: iTunesSearchResult, row: StorePlatformVersionLookup.DeviceOffer) async {
+        guard let offer = row.offer else { return }
+        guard detailDownloadRequest == nil else { return }
+        guard appStore.selectedAccount != nil else {
+            purchaseAlertText = "session_err_no_account".localized
+            showPurchaseAlert = true
+            return
+        }
+        searchType = row.family
+        let version = StoreAppVersion(
+            versionString: offer.displayVersion ?? app.version ?? "latest",
+            versionId: offer.externalVersionId,
+            isCurrent: true
+        )
+        await downloadVersion(app: app, version: version)
+    }
+
     func loadVersionsForApp(_ app: iTunesSearchResult, allowRetry: Bool = true) {
 
         let isRetry = !allowRetry
@@ -1817,8 +1863,10 @@ struct SearchView: SwiftUI.View {
             availableVersions = []
             selectedVersionId = ""
             detailDownloadRequest = nil
+            devicePackageOffers = []
             isLoadingVersions = true
             showVersionPicker = true
+            loadDevicePackageOffers(for: app)
         }
 
         if !isRetry, app.trackId > 0, var cached = VersionListCache.shared.get(app.trackId) {
@@ -2228,6 +2276,8 @@ struct SearchView: SwiftUI.View {
                 VStack(alignment: .leading, spacing: 18) {
                     appleInfoCard(app: app, accent: accent)
 
+                    devicePackagesSection(app: app, accent: accent)
+
                     Text("SCREENSHOTS")
                         .font(.system(size: 13, weight: .bold))
                         .kerning(1.5)
@@ -2344,6 +2394,68 @@ struct SearchView: SwiftUI.View {
                 )
             } else {
                 decryptDetailBottomBar(accent: accent)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func devicePackagesSection(app: iTunesSearchResult?, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("device_packages_title".localized)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.secondary)
+
+            if isLoadingDevicePackages && devicePackageOffers.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView().tint(accent)
+                    Text("loading_versions".localized)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(devicePackageOffers) { row in
+                        HStack(spacing: 10) {
+                            Image(systemName: row.family.systemImage)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(row.isAvailable ? accent : .secondary)
+                                .frame(width: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.family.displayName)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                if let offer = row.offer {
+                                    Text(offer.displayVersion.map { "v\($0) · \(offer.externalVersionId)" }
+                                           ?? offer.externalVersionId)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                } else {
+                                    Text(row.errorDescription ?? "device_packages_unavailable".localized)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if row.isAvailable, let app {
+                                Button("device_packages_download".localized) {
+                                    Task { await downloadDevicePackage(app: app, row: row) }
+                                }
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(accent)
+                                .disabled(detailDownloadRequest != nil)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color.white.opacity(0.04))
+                        )
+                    }
+                }
             }
         }
     }
