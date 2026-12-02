@@ -14,6 +14,14 @@ final class DeviceFamilySupportTests: XCTestCase {
         XCTAssertEqual(DeviceFamily.vision.displayName, "Vision")
     }
 
+    func testStorefrontMetadataLabels() {
+        XCTAssertEqual(DeviceFamily.mac.osName, "macOS")
+        XCTAssertEqual(DeviceFamily.pad.storefrontBadge, "IPAD")
+        XCTAssertEqual(DeviceFamily.vision.formattedMinimumOS("2.0"), "visionOS 2.0")
+        XCTAssertNil(DeviceFamily.phone.formattedMinimumOS(nil))
+        XCTAssertNil(DeviceFamily.phone.formattedMinimumOS(""))
+    }
+
     func testDecodeAcceptsTokensAndLegacyDisplayNames() {
         XCTAssertEqual(DeviceFamily.decode("tv"), .tv)
         XCTAssertEqual(DeviceFamily.decode("Apple TV"), .tv)

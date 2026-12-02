@@ -12,6 +12,9 @@ enum DeviceFamilySupportRegressionTests {
 
         expect(DeviceFamily.phone.persistenceToken == "phone", "phone token")
         expect(DeviceFamily.tv.displayName == "Apple TV", "tv display name")
+        expect(DeviceFamily.mac.osName == "macOS", "mac os name")
+        expect(DeviceFamily.vision.formattedMinimumOS("2.0") == "visionOS 2.0", "vision requires label")
+        expect(DeviceFamily.pad.storefrontBadge == "IPAD", "pad storefront badge")
         expect(DeviceFamily.decode("Apple Watch") == .watch, "legacy watch decode")
         expect(DeviceFamily.decode("vision") == .vision, "vision token decode")
         expect(DeviceFamily.decode("toaster") == nil, "unknown decode fails closed")

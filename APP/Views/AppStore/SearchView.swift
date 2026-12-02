@@ -929,10 +929,15 @@ struct SearchView: SwiftUI.View {
                     }
                 }
 
+                let family = searchType
                 let hits = await withTaskGroup(of: iTunesSearchResult?.self) { group -> [iTunesSearchResult] in
                     for candidate in candidates {
                         group.addTask {
-                            let available = await Self.isAppAvailable(id: candidate.appId, region: region)
+                            let available = await Self.isAppAvailable(
+                                id: candidate.appId,
+                                region: region,
+                                deviceFamily: family
+                            )
                             return available ? nil : candidate.toSearchResult()
                         }
                     }
@@ -952,15 +957,11 @@ struct SearchView: SwiftUI.View {
 
         for entry in NameDirectory.matches(term) {
             guard let candidateId = Int(entry.id), candidateId > 0, !seen.contains(candidateId) else { continue }
-            var req = URLRequest(url: URL(string: "https://itunes.apple.com/lookup?id=\(candidateId)&country=\(region)")!)
-            req.timeoutInterval = 12
-            guard let (ldata, _) = try? await URLSession.shared.data(for: req),
-                  let lobj = try? JSONSerialization.jsonObject(with: ldata) as? [String: Any],
-                  let larr = lobj["results"] as? [[String: Any]], let first = larr.first else {
-                results.append(Self.delistedResult(fromDirectory: entry))
-                continue
-            }
-            if let decoded = try? JSONDecoder().decode(iTunesSearchResult.self, from: JSONSerialization.data(withJSONObject: first)) {
+            if let decoded = try? await iTunesClient.shared.lookup(
+                trackId: candidateId,
+                countryCode: region,
+                deviceFamily: searchType
+            ) {
                 if seen.insert(decoded.trackId).inserted { results.append(decoded) }
             } else {
                 results.append(Self.delistedResult(fromDirectory: entry))
@@ -1022,15 +1023,21 @@ struct SearchView: SwiftUI.View {
         return nil
     }
 
-    private static func isAppAvailable(id: Int, region: String) async -> Bool {
-        guard let url = URL(string: "https://itunes.apple.com/lookup?id=\(id)&country=\(region.lowercased())") else { return true }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+    private static func isAppAvailable(
+        id: Int,
+        region: String,
+        deviceFamily: DeviceFamily = .phone
+    ) async -> Bool {
+        // Treat lookup failures as "available" so we don't falsely mark live apps delisted.
+        do {
+            return try await iTunesClient.shared.lookup(
+                trackId: id,
+                countryCode: region,
+                deviceFamily: deviceFamily
+            ) != nil
+        } catch {
             return true
         }
-        return ((obj["resultCount"] as? Int) ?? 0) > 0
     }
 
     private static func delistedResult(fromDirectory entry: NameDirectoryEntry) -> iTunesSearchResult {
@@ -1214,6 +1221,50 @@ struct SearchView: SwiftUI.View {
         return nil
     }
 
+    /// Re-fetch iTunes metadata for the selected device storefront (entity + region).
+    private func resolveStorefrontMetadata(
+        for app: iTunesSearchResult,
+        accountCountry: String,
+        deviceFamily: DeviceFamily
+    ) async -> iTunesSearchResult {
+        if app.trackId > 0,
+           let hit = await Self.lookupAcrossRegions(
+            trackId: app.trackId,
+            accountRegion: accountCountry,
+            deviceFamily: deviceFamily
+           ) {
+            await MainActor.run {
+                if self.selectedApp?.trackId == app.trackId || self.selectedApp?.bundleId == app.bundleId {
+                    self.selectedApp = hit
+                }
+            }
+            return hit
+        }
+        if !app.bundleId.isEmpty,
+           let hit = await Self.lookupAcrossRegions(
+            bundleId: app.bundleId,
+            accountRegion: accountCountry,
+            deviceFamily: deviceFamily
+           ) {
+            await MainActor.run {
+                if self.selectedApp?.bundleId == app.bundleId || self.selectedApp?.trackId == app.trackId {
+                    self.selectedApp = hit
+                }
+            }
+            return hit
+        }
+        return app
+    }
+
+    private func refreshSelectedAppMetadata(for app: iTunesSearchResult, deviceFamily: DeviceFamily) async {
+        let country = await MainActor.run { self.appStore.sessionStorefrontCountry }
+        _ = await resolveStorefrontMetadata(
+            for: app,
+            accountCountry: country,
+            deviceFamily: deviceFamily
+        )
+    }
+
     var searchingIndicator: some SwiftUI.View {
         VStack(spacing: 24) {
 
@@ -1388,6 +1439,10 @@ struct SearchView: SwiftUI.View {
         searchType = type
         catalogEmptyState = nil
         searchError = nil
+        // Rebind open detail to the new device storefront metadata + version pin.
+        if showVersionPicker, let app = selectedApp {
+            loadVersionsForApp(app)
+        }
         let term = searchKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else {
             searchResult = []
@@ -1883,12 +1938,26 @@ struct SearchView: SwiftUI.View {
             return
         }
         searchType = row.family
-        let version = StoreAppVersion(
-            versionString: offer.displayVersion ?? app.version ?? "latest",
-            versionId: offer.externalVersionId,
-            isCurrent: true
-        )
-        await downloadVersion(app: app, version: version)
+        // Refresh detail chrome for the package's storefront before queuing download.
+        if let refreshed = await Self.lookupAcrossRegions(
+            trackId: app.trackId,
+            accountRegion: appStore.sessionStorefrontCountry,
+            deviceFamily: row.family
+        ) {
+            selectedApp = refreshed
+            await downloadVersion(app: refreshed, version: StoreAppVersion(
+                versionString: offer.displayVersion ?? refreshed.version,
+                versionId: offer.externalVersionId,
+                isCurrent: true
+            ))
+        } else {
+            let version = StoreAppVersion(
+                versionString: offer.displayVersion ?? app.version,
+                versionId: offer.externalVersionId,
+                isCurrent: true
+            )
+            await downloadVersion(app: app, version: version)
+        }
     }
 
     func loadVersionsForApp(_ app: iTunesSearchResult, allowRetry: Bool = true) {
@@ -1912,6 +1981,8 @@ struct SearchView: SwiftUI.View {
             availableVersions = cached
             selectedVersionId = cached.first?.versionId ?? ""
             isLoadingVersions = false
+            // Still refresh metadata for the active device storefront (icon/size/OS/screenshots).
+            Task { await self.refreshSelectedAppMetadata(for: app, deviceFamily: self.searchType) }
             return
         }
 
@@ -1919,21 +1990,11 @@ struct SearchView: SwiftUI.View {
             let accountCountry = self.appStore.sessionStorefrontCountry
             let deviceFamily = self.searchType
 
-            var targetApp = app
-            if targetApp.trackId <= 0, !targetApp.bundleId.isEmpty {
-                if let hit = await Self.lookupAcrossRegions(
-                    bundleId: targetApp.bundleId,
-                    accountRegion: accountCountry,
-                    deviceFamily: deviceFamily
-                ) {
-                    targetApp = hit
-                    await MainActor.run {
-                        if self.selectedApp?.bundleId == app.bundleId {
-                            self.selectedApp = hit
-                        }
-                    }
-                }
-            }
+            var targetApp = await self.resolveStorefrontMetadata(
+                for: app,
+                accountCountry: accountCountry,
+                deviceFamily: deviceFamily
+            )
 
             let trackId = targetApp.trackId
             do {
@@ -1951,7 +2012,8 @@ struct SearchView: SwiftUI.View {
                         await StoreClient.shared.getAppVersions(
                             trackId: String(trackId),
                             account: accountCopy,
-                            countryCode: accountCountry
+                            countryCode: accountCountry,
+                            deviceFamily: deviceFamily
                         )
                     }) }
                 }()
@@ -2308,7 +2370,7 @@ struct SearchView: SwiftUI.View {
     private var versionsListView: some SwiftUI.View {
         let accent = themeManager.accentColor
         let app = selectedApp
-        let screenshots = app?.screenshotUrls ?? app?.ipadScreenshotUrls ?? []
+        let screenshots = app?.screenshotURLs(for: searchType) ?? []
         let visibleCap = Self.versionsPreviewCap
         let versionsHeight = CGFloat(min(availableVersions.count, visibleCap)) * Self.versionRowHeight
             + CGFloat(max(0, min(availableVersions.count, visibleCap) - 1)) * 10
@@ -2316,7 +2378,7 @@ struct SearchView: SwiftUI.View {
         return VStack(spacing: 0) {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
-                    appleInfoCard(app: app, accent: accent)
+                    appleInfoCard(app: app, accent: accent, deviceFamily: searchType)
 
                     devicePackagesSection(app: app, accent: accent)
 
@@ -2502,7 +2564,13 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    private func appleInfoCard(app: iTunesSearchResult?, accent: Color) -> some View {
+    private func appleInfoCard(
+        app: iTunesSearchResult?,
+        accent: Color,
+        deviceFamily: DeviceFamily
+    ) -> some View {
+        let seller = (app?.sellerName ?? app?.artistName ?? "APPLE").uppercased()
+        let storefrontLine = "\(seller) · \(deviceFamily.storefrontBadge)"
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 16) {
@@ -2542,7 +2610,7 @@ struct SearchView: SwiftUI.View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(((app?.sellerName ?? app?.artistName ?? "APPLE").uppercased()) + " · APP STORE")
+                    Text(storefrontLine)
                         .font(.system(size: 12, weight: .bold))
                         .kerning(1)
                         .foregroundStyle(accent)
@@ -2585,7 +2653,11 @@ struct SearchView: SwiftUI.View {
                 appleStat("v\(app?.version ?? "—")", "VERSION", accent: accent)
                 appleStat(app?.formattedFileSize.isEmpty == false ? (app?.formattedFileSize ?? "—") : "—", "SIZE", accent: accent)
                 appleStat(app?.relativeReleaseLabel.isEmpty == false ? (app?.relativeReleaseLabel ?? "—") : "—", "UPDATED", accent: accent)
-                appleStat(app?.minimumOsVersion.map { "iOS \($0)" } ?? "—", "REQUIRES", accent: accent)
+                appleStat(
+                    deviceFamily.formattedMinimumOS(app?.minimumOsVersion) ?? "—",
+                    "REQUIRES",
+                    accent: accent
+                )
             }
             .frame(width: 74)
         }
@@ -2996,7 +3068,8 @@ struct SearchView: SwiftUI.View {
                             appIdentifier: String(app.trackId),
                             account: account,
                             countryCode: account.countryCode,
-                            isFree: true
+                            isFree: true,
+                            deviceFamily: self.searchType
                         )
                     })
                     await MainActor.run {
@@ -3015,7 +3088,8 @@ struct SearchView: SwiftUI.View {
             let check = await PurchaseManager.shared.checkAppOwnership(
                 appIdentifier: String(app.trackId),
                 account: account,
-                countryCode: account.countryCode
+                countryCode: account.countryCode,
+                deviceFamily: searchType
             )
             if case .success(true) = check {
                 await MainActor.run { _ = purchasedTrackIds.insert(app.trackId) }
@@ -3328,6 +3402,12 @@ struct SearchView: SwiftUI.View {
             uniqueCountries.append(country)
         }
 
+        let entity = searchType.softwareType
+        var entities = [entity]
+        if let fallback = searchType.softwareTypeFallback {
+            entities.append(fallback)
+        }
+
         var found: [Int: String] = [:]
         for country in uniqueCountries {
             let missing = neededTrackIds.filter { found[$0] == nil }
@@ -3338,17 +3418,19 @@ struct SearchView: SwiftUI.View {
             for chunk in chunked {
                 guard !Task.isCancelled else { return }
                 let joined = chunk.map(String.init).joined(separator: ",")
-                guard let url = URL(string: "https://itunes.apple.com/lookup?id=\(joined)&country=\(country)&entity=software"),
-                      let (data, _) = try? await URLSession.shared.data(from: url),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let results = json["results"] as? [[String: Any]] else { continue }
-                for item in results {
-                    guard let trackId = item["trackId"] as? Int else { continue }
-                    let artwork = (item["artworkUrl512"] as? String)
-                        ?? (item["artworkUrl100"] as? String)
-                        ?? (item["artworkUrl60"] as? String)
-                    guard let artwork, !artwork.isEmpty else { continue }
-                    found[trackId] = artwork
+                for entityName in entities {
+                    guard let url = URL(string: "https://itunes.apple.com/lookup?id=\(joined)&country=\(country)&entity=\(entityName)"),
+                          let (data, _) = try? await URLSession.shared.data(from: url),
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let results = json["results"] as? [[String: Any]] else { continue }
+                    for item in results {
+                        guard let trackId = item["trackId"] as? Int else { continue }
+                        let artwork = (item["artworkUrl512"] as? String)
+                            ?? (item["artworkUrl100"] as? String)
+                            ?? (item["artworkUrl60"] as? String)
+                        guard let artwork, !artwork.isEmpty else { continue }
+                        found[trackId] = artwork
+                    }
                 }
             }
         }
@@ -3379,7 +3461,11 @@ struct SearchView: SwiftUI.View {
         for entry in delistedHistory where (entry.iconURL ?? "").isEmpty && (entry.trackId ?? 0) <= 0 {
             guard !entry.bundleId.isEmpty, delistedIconURLs[entry.bundleId] == nil else { continue }
             guard !Task.isCancelled else { return }
-            if let hit = await Self.lookupAcrossRegions(bundleId: entry.bundleId, accountRegion: region),
+            if let hit = await Self.lookupAcrossRegions(
+                bundleId: entry.bundleId,
+                accountRegion: region,
+                deviceFamily: searchType
+               ),
                let artwork = hit.artworkUrl512 ?? hit.artworkUrl100 ?? hit.artworkUrl60 {
                 delistedIconURLs[entry.bundleId] = artwork
                 var updated = entry
@@ -3554,7 +3640,12 @@ struct SearchView: SwiftUI.View {
         let bundleId = input
         Task {
             // Prefer session storefront; fallback only for metadata if missing there.
-            let hit = await Self.lookupAcrossRegions(bundleId: bundleId, accountRegion: region)
+            let family = await MainActor.run { self.searchType }
+            let hit = await Self.lookupAcrossRegions(
+                bundleId: bundleId,
+                accountRegion: region,
+                deviceFamily: family
+            )
             if let hit {
                 await MainActor.run {
                     AppDirectory.shared.record(apps: [hit])
@@ -3580,8 +3671,13 @@ struct SearchView: SwiftUI.View {
     private func openTrackId(_ trackId: Int) {
         guard trackId > 0 else { return }
         let region = appStore.sessionStorefrontCountry
+        let family = searchType
         Task {
-            var result = await Self.lookupAcrossRegions(trackId: trackId, accountRegion: region)
+            var result = await Self.lookupAcrossRegions(
+                trackId: trackId,
+                accountRegion: region,
+                deviceFamily: family
+            )
             if result == nil {
                 let enriched = await Self.resolveDelistedApp(Self.placeholderResult(trackId: trackId))
                 if !enriched.trackName.isEmpty { result = enriched }
@@ -3603,11 +3699,13 @@ struct SearchView: SwiftUI.View {
     }
 
     private func quickOwnershipCheck(_ app: iTunesSearchResult, account: Account) async -> Bool {
+        let family = await MainActor.run { self.searchType }
         let result = try? await withTimeout(seconds: 30, operation: { @Sendable in
             await PurchaseManager.shared.checkAppOwnership(
                 appIdentifier: String(app.trackId),
                 account: account,
-                countryCode: account.countryCode
+                countryCode: account.countryCode,
+                deviceFamily: family
             )
         })
         guard let result, case .success(let owned) = result else { return false }
