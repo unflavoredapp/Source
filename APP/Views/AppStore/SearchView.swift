@@ -2595,7 +2595,7 @@ struct SearchView: SwiftUI.View {
     ) -> some View {
         let seller = (app?.sellerName ?? app?.artistName ?? "APPLE").uppercased()
         let storefrontLine = "\(seller) · \(deviceFamily.storefrontBadge)"
-        HStack(alignment: .top, spacing: 14) {
+        return HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 16) {
                     ResourceImage(

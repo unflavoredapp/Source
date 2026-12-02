@@ -35,7 +35,7 @@ enum StorePlatformVersionLookup {
         }
     }
 
-    struct Offer {
+    struct Offer: Equatable {
         let externalVersionId: String
         let displayVersion: String?
     }
