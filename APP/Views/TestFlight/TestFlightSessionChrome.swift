@@ -56,6 +56,21 @@ struct TestFlightSessionChrome: View {
 
             Spacer(minLength: 8)
 
+            // Active Apple ID storefront country (session), between region pill and refresh.
+            if !manager.sessionCountryCode.isEmpty {
+                HStack(spacing: 4) {
+                    Text(CountryHelpers.flag(country: manager.sessionCountryCode))
+                        .font(.system(size: 12))
+                    Text(RegionNames.localizedName(for: manager.sessionCountryCode))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .accessibilityLabel(
+                    String(format: "testflight_account_storefront".localized, RegionNames.localizedName(for: manager.sessionCountryCode))
+                )
+            }
+
             if showsAppCount {
                 if let filteredCount, filteredCount != manager.apps.count {
                     Text(String(format: "testflight_showing_filtered".localized, filteredCount, manager.apps.count))
