@@ -7,6 +7,24 @@ extension Notification.Name {
     static let islandSnapshotsChanged = Notification.Name("APP.island.snapshotsChanged")
 }
 
+enum EdgeBorderColorMode: String, CaseIterable, Identifiable, Equatable {
+    case accent
+    case solid
+    case mismatch
+    case rainbow
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .accent: return "live_island_edge_mode_accent"
+        case .solid: return "live_island_edge_mode_solid"
+        case .mismatch: return "live_island_edge_mode_mismatch"
+        case .rainbow: return "live_island_edge_mode_rainbow"
+        }
+    }
+}
+
 /// Screen-edge process rim — visible while a task runs; touch the border to reveal details.
 struct EdgeIndicatorConfig: Equatable {
     var borderWidth: CGFloat
@@ -15,12 +33,17 @@ struct EdgeIndicatorConfig: Equatable {
     var opacity: CGFloat
     var pulseEnabled: Bool
     var progressTrimEnabled: Bool
-    /// 0…1 RGB tint (opacity uses `opacity`).
+    var colorMode: EdgeBorderColorMode
+    /// Primary custom color (solid / mismatch / legacy).
     var tintRed: CGFloat
     var tintGreen: CGFloat
     var tintBlue: CGFloat
-    /// When false, uses the app accent color.
-    var useCustomTint: Bool
+    /// Second color for mismatch mode.
+    var secondRed: CGFloat
+    var secondGreen: CGFloat
+    var secondBlue: CGFloat
+    /// Rainbow spin speed (cycles per second).
+    var rainbowSpeed: CGFloat
 
     /// Defaults match the continuous glowing rim mockup (full loop, wraps notch).
     static let `default` = EdgeIndicatorConfig(
@@ -30,10 +53,14 @@ struct EdgeIndicatorConfig: Equatable {
         opacity: 0.95,
         pulseEnabled: false,
         progressTrimEnabled: false,
+        colorMode: .accent,
         tintRed: 0.20,
         tintGreen: 0.55,
         tintBlue: 1.0,
-        useCustomTint: false
+        secondRed: 1.0,
+        secondGreen: 0.35,
+        secondBlue: 0.55,
+        rainbowSpeed: 0.35
     )
 
     static let minBorderWidth: CGFloat = 1
@@ -44,23 +71,50 @@ struct EdgeIndicatorConfig: Equatable {
     static let maxTouchSlop: CGFloat = 36
     static let minOpacity: CGFloat = 0.25
     static let maxOpacity: CGFloat = 1
+    static let minRainbowSpeed: CGFloat = 0.05
+    static let maxRainbowSpeed: CGFloat = 1.5
 
     var tintColor: Color {
-        Color(
-            red: Double(tintRed),
-            green: Double(tintGreen),
-            blue: Double(tintBlue)
-        )
+        Color(red: Double(tintRed), green: Double(tintGreen), blue: Double(tintBlue))
+    }
+
+    var secondColor: Color {
+        Color(red: Double(secondRed), green: Double(secondGreen), blue: Double(secondBlue))
     }
 
     mutating func setTint(_ color: Color) {
+        let components = Self.rgba(color)
+        tintRed = components.r
+        tintGreen = components.g
+        tintBlue = components.b
+        if colorMode == .accent { colorMode = .solid }
+    }
+
+    mutating func setSecondTint(_ color: Color) {
+        let components = Self.rgba(color)
+        secondRed = components.r
+        secondGreen = components.g
+        secondBlue = components.b
+        colorMode = .mismatch
+    }
+
+    private static func rgba(_ color: Color) -> (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) {
         let ui = UIColor(color)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         ui.getRed(&r, green: &g, blue: &b, alpha: &a)
-        tintRed = r
-        tintGreen = g
-        tintBlue = b
-        useCustomTint = true
+        return (r, g, b, a)
+    }
+
+    static var rainbowColors: [Color] {
+        [
+            Color(red: 1, green: 0.25, blue: 0.35),
+            Color(red: 1, green: 0.55, blue: 0.15),
+            Color(red: 1, green: 0.92, blue: 0.2),
+            Color(red: 0.25, green: 0.9, blue: 0.4),
+            Color(red: 0.2, green: 0.55, blue: 1),
+            Color(red: 0.55, green: 0.3, blue: 1),
+            Color(red: 1, green: 0.25, blue: 0.35)
+        ]
     }
 }
 
@@ -232,16 +286,34 @@ final class IslandSettings: ObservableObject {
         if defaults.object(forKey: "\(prefix)_progressTrimEnabled") != nil {
             config.progressTrimEnabled = defaults.bool(forKey: "\(prefix)_progressTrimEnabled")
         }
-        if defaults.object(forKey: "\(prefix)_useCustomTint") != nil {
-            config.useCustomTint = defaults.bool(forKey: "\(prefix)_useCustomTint")
+        if let modeRaw = defaults.string(forKey: "\(prefix)_colorMode"),
+           let mode = EdgeBorderColorMode(rawValue: modeRaw) {
+            config.colorMode = mode
+        } else if defaults.object(forKey: "\(prefix)_useCustomTint") != nil {
+            // Migrate legacy solid-vs-accent flag.
+            config.colorMode = defaults.bool(forKey: "\(prefix)_useCustomTint") ? .solid : .accent
+        }
+        if defaults.object(forKey: "\(prefix)_tintRed") != nil {
             config.tintRed = CGFloat(defaults.float(forKey: "\(prefix)_tintRed"))
             config.tintGreen = CGFloat(defaults.float(forKey: "\(prefix)_tintGreen"))
             config.tintBlue = CGFloat(defaults.float(forKey: "\(prefix)_tintBlue"))
+        }
+        if defaults.object(forKey: "\(prefix)_secondRed") != nil {
+            config.secondRed = CGFloat(defaults.float(forKey: "\(prefix)_secondRed"))
+            config.secondGreen = CGFloat(defaults.float(forKey: "\(prefix)_secondGreen"))
+            config.secondBlue = CGFloat(defaults.float(forKey: "\(prefix)_secondBlue"))
+        }
+        if defaults.object(forKey: "\(prefix)_rainbowSpeed") != nil {
+            config.rainbowSpeed = CGFloat(defaults.float(forKey: "\(prefix)_rainbowSpeed"))
         }
         config.borderWidth = min(max(config.borderWidth, minBorderWidth), maxBorderWidth)
         config.cornerInset = min(max(config.cornerInset, minCornerInset), maxCornerInset)
         config.touchSlop = min(max(config.touchSlop, minTouchSlop), maxTouchSlop)
         config.opacity = min(max(config.opacity, minOpacity), maxOpacity)
+        config.rainbowSpeed = min(
+            max(config.rainbowSpeed, EdgeIndicatorConfig.minRainbowSpeed),
+            EdgeIndicatorConfig.maxRainbowSpeed
+        )
         return config
     }
 
@@ -262,9 +334,14 @@ final class IslandSettings: ObservableObject {
         defaults.set(Float(config.opacity), forKey: "\(prefix)_opacity")
         defaults.set(config.pulseEnabled, forKey: "\(prefix)_pulseEnabled")
         defaults.set(config.progressTrimEnabled, forKey: "\(prefix)_progressTrimEnabled")
-        defaults.set(config.useCustomTint, forKey: "\(prefix)_useCustomTint")
+        defaults.set(config.colorMode.rawValue, forKey: "\(prefix)_colorMode")
+        defaults.set(config.colorMode == .solid || config.colorMode == .mismatch, forKey: "\(prefix)_useCustomTint")
         defaults.set(Float(config.tintRed), forKey: "\(prefix)_tintRed")
         defaults.set(Float(config.tintGreen), forKey: "\(prefix)_tintGreen")
         defaults.set(Float(config.tintBlue), forKey: "\(prefix)_tintBlue")
+        defaults.set(Float(config.secondRed), forKey: "\(prefix)_secondRed")
+        defaults.set(Float(config.secondGreen), forKey: "\(prefix)_secondGreen")
+        defaults.set(Float(config.secondBlue), forKey: "\(prefix)_secondBlue")
+        defaults.set(Float(config.rainbowSpeed), forKey: "\(prefix)_rainbowSpeed")
     }
 }

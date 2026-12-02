@@ -83,12 +83,12 @@ struct EdgeProcessBorderOverlay: View {
 
                     ZStack {
                         glowingEdge(
-                            progress: progress,
-                            tint: tint,
+                            item: item,
+                            config: config,
                             opacity: glow,
                             line: line,
                             inset: inset,
-                            trimEnabled: config.progressTrimEnabled
+                            progress: progress
                         )
                         .allowsHitTesting(false)
 
@@ -168,41 +168,98 @@ struct EdgeProcessBorderOverlay: View {
 
     // MARK: - Border (mockup-matched glow + notch wrap)
 
+    @ViewBuilder
     private func glowingEdge(
-        progress: CGFloat,
-        tint: Color,
+        item: TaskSnapshotItem,
+        config: EdgeIndicatorConfig,
         opacity: CGFloat,
         line: CGFloat,
         inset: CGFloat,
+        progress: CGFloat
+    ) -> some View {
+        let trimEnabled = config.progressTrimEnabled
+        let trimTo: CGFloat = trimEnabled ? progress : 1
+        let shape = DisplayEdgeBorderShape(cutout: cutout, inset: inset)
+        let solid = borderTint(for: item, config: config)
+
+        if config.colorMode == .rainbow {
+            TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { context in
+                let speed = max(EdgeIndicatorConfig.minRainbowSpeed, config.rainbowSpeed)
+                let phase = context.date.timeIntervalSinceReferenceDate * Double(speed)
+                let angle = Angle.degrees(phase.truncatingRemainder(dividingBy: 1) * 360)
+                layeredStroke(
+                    shape: shape,
+                    style: AngularGradient(
+                        colors: EdgeIndicatorConfig.rainbowColors.map { $0.opacity(opacity) },
+                        center: .center,
+                        angle: angle
+                    ),
+                    glow: EdgeIndicatorConfig.rainbowColors[4].opacity(opacity),
+                    opacity: opacity,
+                    line: line,
+                    trimTo: trimTo,
+                    trimEnabled: trimEnabled
+                )
+            }
+        } else if config.colorMode == .mismatch {
+            layeredStroke(
+                shape: shape,
+                style: AngularGradient(
+                    colors: [
+                        config.tintColor.opacity(opacity),
+                        config.secondColor.opacity(opacity),
+                        config.tintColor.opacity(opacity * 0.85),
+                        config.secondColor.opacity(opacity),
+                        config.tintColor.opacity(opacity)
+                    ],
+                    center: .center
+                ),
+                glow: config.tintColor.opacity(opacity),
+                opacity: opacity,
+                line: line,
+                trimTo: trimTo,
+                trimEnabled: trimEnabled
+            )
+        } else {
+            layeredStroke(
+                shape: shape,
+                style: solid.opacity(opacity),
+                glow: solid.opacity(opacity),
+                opacity: opacity,
+                line: line,
+                trimTo: trimTo,
+                trimEnabled: trimEnabled
+            )
+        }
+    }
+
+    private func layeredStroke<S: ShapeStyle>(
+        shape: DisplayEdgeBorderShape,
+        style: S,
+        glow: Color,
+        opacity: CGFloat,
+        line: CGFloat,
+        trimTo: CGFloat,
         trimEnabled: Bool
     ) -> some View {
-        let shape = DisplayEdgeBorderShape(cutout: cutout, inset: inset)
-        let trimTo: CGFloat = trimEnabled ? progress : 1
-        return ZStack {
-            // Soft outer bloom
+        ZStack {
             shape
                 .trim(from: 0, to: trimTo)
-                .stroke(tint.opacity(opacity * 0.35), lineWidth: line + 10)
+                .stroke(glow.opacity(0.35), lineWidth: line + 10)
                 .blur(radius: 8)
-            // Mid glow
             shape
                 .trim(from: 0, to: trimTo)
-                .stroke(tint.opacity(opacity * 0.55), lineWidth: line + 4)
+                .stroke(glow.opacity(0.55), lineWidth: line + 4)
                 .blur(radius: 3)
-            // Dim full track (when progress trim is on)
             if trimEnabled {
-                shape
-                    .stroke(tint.opacity(opacity * 0.18), lineWidth: line)
+                shape.stroke(glow.opacity(0.18), lineWidth: line)
             }
-            // Crisp core line
             shape
                 .trim(from: 0, to: trimTo)
-                .stroke(
-                    tint.opacity(opacity),
-                    style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
-                )
-                .shadow(color: tint.opacity(opacity * 0.85), radius: 5)
+                .stroke(style, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+                .shadow(color: glow.opacity(0.85), radius: 5)
         }
+        .opacity(opacity > 0.01 ? 1 : 0)
     }
 
     // MARK: - Hit zones
@@ -322,7 +379,10 @@ struct EdgeProcessBorderOverlay: View {
         case "cancelled": return .gray
         case "paused": return .orange
         default:
-            return config.useCustomTint ? config.tintColor : themeManager.accentColor
+            switch config.colorMode {
+            case .accent: return themeManager.accentColor
+            case .solid, .mismatch, .rainbow: return config.tintColor
+            }
         }
     }
 

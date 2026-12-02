@@ -5,7 +5,9 @@ struct SettingsIslandView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var islandSettings = IslandSettings.shared
     @State private var showTintPicker = false
+    @State private var showSecondTintPicker = false
     @State private var tintDraft = Color.blue
+    @State private var secondTintDraft = Color.pink
 
     private var cutout: DeviceDisplayCutout { DeviceDisplayCutout.current }
 
@@ -128,36 +130,49 @@ struct SettingsIslandView: View {
                     value: edgeBinding(\.opacity)
                 )
 
-                Button {
-                    let c = islandSettings.edgeConfig
-                    tintDraft = Color(red: Double(c.tintRed), green: Double(c.tintGreen), blue: Double(c.tintBlue))
-                    showTintPicker = true
-                } label: {
-                    HStack {
-                        Text("live_island_edge_tint".localized)
-                            .font(.system(size: 14))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(previewTint)
-                            .frame(width: 28, height: 28)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
-                            )
+                Picker("live_island_edge_mode".localized, selection: colorModeBinding) {
+                    ForEach(EdgeBorderColorMode.allCases) { mode in
+                        Text(mode.titleKey.localized).tag(mode)
                     }
                 }
-                .buttonStyle(.plain)
 
-                if islandSettings.edgeConfig.useCustomTint {
-                    Button("live_island_edge_tint_accent".localized) {
-                        var config = islandSettings.edgeConfig
-                        config.useCustomTint = false
-                        islandSettings.edgeConfig = config
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if islandSettings.edgeConfig.colorMode == .solid || islandSettings.edgeConfig.colorMode == .mismatch {
+                    colorRow(
+                        title: islandSettings.edgeConfig.colorMode == .mismatch
+                            ? "live_island_edge_tint_a".localized
+                            : "live_island_edge_tint".localized,
+                        color: islandSettings.edgeConfig.tintColor
+                    ) {
+                        let c = islandSettings.edgeConfig
+                        tintDraft = Color(red: Double(c.tintRed), green: Double(c.tintGreen), blue: Double(c.tintBlue))
+                        showTintPicker = true
                     }
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(themeManager.accentColor)
+                }
+
+                if islandSettings.edgeConfig.colorMode == .mismatch {
+                    colorRow(
+                        title: "live_island_edge_tint_b".localized,
+                        color: islandSettings.edgeConfig.secondColor
+                    ) {
+                        let c = islandSettings.edgeConfig
+                        secondTintDraft = Color(
+                            red: Double(c.secondRed),
+                            green: Double(c.secondGreen),
+                            blue: Double(c.secondBlue)
+                        )
+                        showSecondTintPicker = true
+                    }
+                }
+
+                if islandSettings.edgeConfig.colorMode == .rainbow {
+                    islandSlider(
+                        title: "live_island_edge_rainbow_speed".localized,
+                        value: edgeBinding(\.rainbowSpeed),
+                        range: EdgeIndicatorConfig.minRainbowSpeed...EdgeIndicatorConfig.maxRainbowSpeed,
+                        format: { String(format: "%.2fx", $0) },
+                        step: 0.05
+                    )
+                    rainbowSwatch
                 }
             } header: {
                 Text("live_island_edge_appearance".localized)
@@ -174,6 +189,7 @@ struct SettingsIslandView: View {
         .sheet(isPresented: $showTintPicker, onDismiss: {
             var config = islandSettings.edgeConfig
             config.setTint(tintDraft)
+            if config.colorMode == .accent { config.colorMode = .solid }
             islandSettings.edgeConfig = config
         }) {
             NavigationView {
@@ -189,6 +205,65 @@ struct SettingsIslandView: View {
             }
             .preferredColorScheme(.dark)
         }
+        .sheet(isPresented: $showSecondTintPicker, onDismiss: {
+            var config = islandSettings.edgeConfig
+            config.setSecondTint(secondTintDraft)
+            islandSettings.edgeConfig = config
+        }) {
+            NavigationView {
+                ColorPickerView(selectedColor: $secondTintDraft)
+                    .navigationTitle("live_island_edge_tint_b".localized)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("done".localized) { showSecondTintPicker = false }
+                                .fontWeight(.semibold)
+                        }
+                    }
+            }
+            .preferredColorScheme(.dark)
+        }
+    }
+
+    private var colorModeBinding: Binding<EdgeBorderColorMode> {
+        Binding(
+            get: { islandSettings.edgeConfig.colorMode },
+            set: { mode in
+                var config = islandSettings.edgeConfig
+                config.colorMode = mode
+                islandSettings.edgeConfig = config
+            }
+        )
+    }
+
+    private func colorRow(title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.primary)
+                Spacer()
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(color)
+                    .frame(width: 28, height: 28)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
+                    )
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var rainbowSwatch: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(EdgeIndicatorConfig.rainbowColors.dropLast().enumerated()), id: \.offset) { _, color in
+                color.frame(maxWidth: .infinity, minHeight: 18)
+            }
+        }
+        .clipShape(Capsule(style: .continuous))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.15), lineWidth: 1))
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
     private var edgeSubtitle: String {
@@ -203,40 +278,30 @@ struct SettingsIslandView: View {
     }
 
     private var previewTint: Color {
-        islandSettings.edgeConfig.useCustomTint
-            ? islandSettings.edgeConfig.tintColor
-            : themeManager.accentColor
+        switch islandSettings.edgeConfig.colorMode {
+        case .accent: return themeManager.accentColor
+        case .solid, .mismatch, .rainbow: return islandSettings.edgeConfig.tintColor
+        }
     }
 
     // MARK: - Preview
 
     private var edgePreview: some View {
         let config = islandSettings.edgeConfig
-        let tint = previewTint.opacity(config.opacity)
         let line = max(1.5, config.borderWidth)
         let shape = DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset)
+        let trimTo: CGFloat = config.progressTrimEnabled ? 0.42 : 1
         return ZStack {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(Color.black)
 
-            // Fake hardware notch
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Color.black)
                 .frame(width: 88, height: 22)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 6)
 
-            shape
-                .trim(from: 0, to: config.progressTrimEnabled ? 0.42 : 1)
-                .stroke(tint.opacity(0.35), lineWidth: line + 6)
-                .blur(radius: 4)
-            shape
-                .trim(from: 0, to: config.progressTrimEnabled ? 0.42 : 1)
-                .stroke(
-                    tint,
-                    style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
-                )
-                .shadow(color: tint.opacity(0.7), radius: 4)
+            previewStroke(shape: shape, config: config, line: line, trimTo: trimTo)
 
             VStack(spacing: 6) {
                 Spacer(minLength: 36)
@@ -254,6 +319,47 @@ struct SettingsIslandView: View {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private func previewStroke(
+        shape: DisplayEdgeBorderShape,
+        config: EdgeIndicatorConfig,
+        line: CGFloat,
+        trimTo: CGFloat
+    ) -> some View {
+        let opacity = config.opacity
+        switch config.colorMode {
+        case .rainbow:
+            shape
+                .trim(from: 0, to: trimTo)
+                .stroke(
+                    AngularGradient(colors: EdgeIndicatorConfig.rainbowColors, center: .center),
+                    style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
+                )
+                .shadow(color: Color.blue.opacity(0.55), radius: 4)
+        case .mismatch:
+            shape
+                .trim(from: 0, to: trimTo)
+                .stroke(
+                    AngularGradient(
+                        colors: [config.tintColor, config.secondColor, config.tintColor],
+                        center: .center
+                    ),
+                    style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
+                )
+                .shadow(color: config.tintColor.opacity(0.55), radius: 4)
+        case .accent, .solid:
+            let tint = previewTint.opacity(opacity)
+            shape
+                .trim(from: 0, to: trimTo)
+                .stroke(tint.opacity(0.35), lineWidth: line + 6)
+                .blur(radius: 4)
+            shape
+                .trim(from: 0, to: trimTo)
+                .stroke(tint, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+                .shadow(color: tint.opacity(0.7), radius: 4)
+        }
     }
 
     // MARK: - Helpers
