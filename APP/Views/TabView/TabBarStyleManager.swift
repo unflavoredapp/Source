@@ -1,30 +1,77 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 enum TabBarStyle: String, CaseIterable, Identifiable {
-    case systemDefault
     case floatingCard
 
     var id: String { rawValue }
 
-    var name: String {
-        switch self {
-        case .systemDefault: return "tab_style_default".localized
-        case .floatingCard: return "tab_style_floating".localized
-        }
-    }
+    var name: String { "tab_style_floating".localized }
 
-    var icon: String {
-        switch self {
-        case .systemDefault: return "square"
-        case .floatingCard: return "square.stack.3d.up"
-        }
-    }
+    var icon: String { "square.stack.3d.up" }
 
-    /// Top chrome follows the same Default / Floating Card switch.
-    /// Top chrome always floats like the floating tab pill (never edge-to-edge black).
     var usesFloatingTopBar: Bool { true }
-    var usesFloatingTabBar: Bool { self == .floatingCard }
+    var usesFloatingTabBar: Bool { true }
+}
+
+/// Shared glass / fill / tint knobs for floating tab pill and top bar.
+struct FloatingChromeAppearance: Equatable {
+    /// Soft material behind the solid fill (frosted look).
+    var useMaterial: Bool
+    /// 0…1 dark fill brightness (0 = black).
+    var fillBrightness: CGFloat
+    /// 0…1 opacity of the dark fill over the material.
+    var fillOpacity: CGFloat
+    /// Optional tint color (RGBA 0…1).
+    var tintRed: CGFloat
+    var tintGreen: CGFloat
+    var tintBlue: CGFloat
+    var tintOpacity: CGFloat
+    /// Border / stroke opacity.
+    var borderOpacity: CGFloat
+    /// Drop shadow opacity.
+    var shadowOpacity: CGFloat
+    var shadowRadius: CGFloat
+
+    static let `default` = FloatingChromeAppearance(
+        useMaterial: true,
+        fillBrightness: 0.08,
+        fillOpacity: 0.35,
+        tintRed: 0,
+        tintGreen: 0,
+        tintBlue: 0,
+        tintOpacity: 0,
+        borderOpacity: 0.32,
+        shadowOpacity: 0.45,
+        shadowRadius: 14
+    )
+
+    var tintColor: Color {
+        Color(
+            red: Double(tintRed),
+            green: Double(tintGreen),
+            blue: Double(tintBlue),
+            opacity: Double(max(0, min(1, tintOpacity)))
+        )
+    }
+
+    var fillColor: Color {
+        Color(
+            white: Double(max(0, min(1, fillBrightness))),
+            opacity: Double(max(0, min(1, fillOpacity)))
+        )
+    }
+
+    mutating func setTint(_ color: Color) {
+        let ui = UIColor(color)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        tintRed = r
+        tintGreen = g
+        tintBlue = b
+        if tintOpacity < 0.05 { tintOpacity = 0.45 }
+    }
 }
 
 struct FloatingTabBarConfig: Equatable {
@@ -32,94 +79,119 @@ struct FloatingTabBarConfig: Equatable {
     var bottomOffset: CGFloat
     var height: CGFloat
     var cornerRadius: CGFloat
-
-    /// Docked full-width Default bar.
-    static let docked = FloatingTabBarConfig(
-        horizontalPadding: 0,
-        bottomOffset: 0,
-        height: 56,
-        cornerRadius: 0
-    )
+    var appearance: FloatingChromeAppearance
 
     /// Floating pill defaults (AirShare-style dock).
     static let floatingPill = FloatingTabBarConfig(
         horizontalPadding: 16,
         bottomOffset: 12,
         height: 66,
-        cornerRadius: 30
+        cornerRadius: 30,
+        appearance: .default
     )
 
-    /// Product default is the floating pill.
     static let `default` = floatingPill
 
-    static let minHorizontalPadding: CGFloat = 0
-    static let maxHorizontalPadding: CGFloat = 100
-    static let minBottomOffset: CGFloat = -50
-    static let maxBottomOffset: CGFloat = 80
-    static let minHeight: CGFloat = 36
-    static let maxHeight: CGFloat = 120
-    static let minCornerRadius: CGFloat = 0
-    static let maxCornerRadius: CGFloat = 60
+    static let minHorizontalPadding: CGFloat = 8
+    static let maxHorizontalPadding: CGFloat = 40
+    /// Keep ≥ 0 so the pill never sinks into the home indicator.
+    static let minBottomOffset: CGFloat = 0
+    static let maxBottomOffset: CGFloat = 48
+    static let minHeight: CGFloat = 52
+    static let maxHeight: CGFloat = 96
+    static let minCornerRadius: CGFloat = 12
+    static let maxCornerRadius: CGFloat = 48
+}
+
+struct FloatingTopBarConfig: Equatable {
+    var horizontalPadding: CGFloat
+    var topOffset: CGFloat
+    var cornerRadius: CGFloat
+    var appearance: FloatingChromeAppearance
+
+    static let `default` = FloatingTopBarConfig(
+        horizontalPadding: 12,
+        topOffset: 6,
+        cornerRadius: 28,
+        appearance: .default
+    )
+
+    static let minHorizontalPadding: CGFloat = 4
+    static let maxHorizontalPadding: CGFloat = 32
+    static let minTopOffset: CGFloat = 0
+    static let maxTopOffset: CGFloat = 28
+    static let minCornerRadius: CGFloat = 12
+    static let maxCornerRadius: CGFloat = 40
+}
+
+enum ScreenSafeArea {
+    static var bottom: CGFloat {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            let window = windowScene.windows.first(where: \.isKeyWindow) ?? windowScene.windows.first
+            if let window { return window.safeAreaInsets.bottom }
+        }
+        return 0
+    }
+
+    static var top: CGFloat {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            let window = windowScene.windows.first(where: \.isKeyWindow) ?? windowScene.windows.first
+            if let window { return window.safeAreaInsets.top }
+        }
+        return 0
+    }
 }
 
 final class TabBarStyleManager: ObservableObject {
     static let shared = TabBarStyleManager()
 
-    @Published var currentStyle: TabBarStyle {
+    /// Product chrome is floating-card only.
+    @Published var currentStyle: TabBarStyle = .floatingCard {
         didSet {
             UserDefaults.standard.set(currentStyle.rawValue, forKey: "TabBarStyle")
         }
     }
 
-    /// Per-style customization — switching styles keeps each set of values.
-    @Published var dockedConfig: FloatingTabBarConfig {
-        didSet { saveConfig(dockedConfig, prefix: "DockedTabBar") }
-    }
-
     @Published var floatingConfig: FloatingTabBarConfig {
-        didSet { saveConfig(floatingConfig, prefix: "FloatingTabBar") }
+        didSet { saveTabConfig(floatingConfig, prefix: "FloatingTabBar") }
     }
 
-    /// Active metrics for the current style.
+    @Published var topBarConfig: FloatingTopBarConfig {
+        didSet { saveTopConfig(topBarConfig, prefix: "FloatingTopBar") }
+    }
+
     var activeConfig: FloatingTabBarConfig {
-        get { currentStyle == .floatingCard ? floatingConfig : dockedConfig }
-        set {
-            if currentStyle == .floatingCard {
-                floatingConfig = newValue
-            } else {
-                dockedConfig = newValue
-            }
-        }
+        get { floatingConfig }
+        set { floatingConfig = newValue }
     }
 
     private init() {
-        let userChoseSystem = UserDefaults.standard.bool(forKey: "TabBarStyle.userChoseSystem")
-        var style: TabBarStyle = .floatingCard
+        // Migrate away from the removed Default / system dock style.
+        UserDefaults.standard.set(TabBarStyle.floatingCard.rawValue, forKey: "TabBarStyle")
+        UserDefaults.standard.set(false, forKey: "TabBarStyle.userChoseSystem")
+        UserDefaults.standard.set(true, forKey: "APP.tabChrome.v5")
 
-        if let saved = UserDefaults.standard.string(forKey: "TabBarStyle"),
-           let parsed = TabBarStyle(rawValue: saved) {
-            style = parsed
-        }
-
-        // v4: Floating dock + floating top bar is the product default on every tab.
-        // Keep system/docked only if the user explicitly chose it.
-        if UserDefaults.standard.object(forKey: "APP.tabChrome.v4") == nil {
-            UserDefaults.standard.set(true, forKey: "APP.tabChrome.v4")
-            if !userChoseSystem {
-                style = .floatingCard
-            }
-        } else if !userChoseSystem, UserDefaults.standard.object(forKey: "TabBarStyle") == nil {
-            style = .floatingCard
-        }
-
-        self.currentStyle = style
-        self.dockedConfig = Self.loadConfig(prefix: "DockedTabBar", fallback: .docked)
-        self.floatingConfig = Self.loadConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
-        UserDefaults.standard.set(style.rawValue, forKey: "TabBarStyle")
-        UserDefaults.standard.set(true, forKey: "APP.tabChrome.v3")
+        self.floatingConfig = Self.loadTabConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
+        self.topBarConfig = Self.loadTopConfig(prefix: "FloatingTopBar", fallback: .default)
     }
 
-    private static func loadConfig(prefix: String, fallback: FloatingTabBarConfig) -> FloatingTabBarConfig {
+    func resetActiveConfig() {
+        floatingConfig = .floatingPill
+    }
+
+    func resetFloatingConfig() {
+        resetActiveConfig()
+    }
+
+    func resetTopBarConfig() {
+        topBarConfig = .default
+    }
+
+    // MARK: - Persistence
+
+    private static func loadTabConfig(prefix: String, fallback: FloatingTabBarConfig) -> FloatingTabBarConfig {
         var config = fallback
         if UserDefaults.standard.object(forKey: "\(prefix)_horizontalPadding") != nil {
             config.horizontalPadding = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_horizontalPadding"))
@@ -133,25 +205,84 @@ final class TabBarStyleManager: ObservableObject {
         if UserDefaults.standard.object(forKey: "\(prefix)_cornerRadius") != nil {
             config.cornerRadius = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_cornerRadius"))
         }
+        // Clamp after removing negative bottom offsets from older builds.
+        config.bottomOffset = max(FloatingTabBarConfig.minBottomOffset, config.bottomOffset)
+        config.horizontalPadding = max(FloatingTabBarConfig.minHorizontalPadding, config.horizontalPadding)
+        config.appearance = loadAppearance(prefix: prefix, fallback: fallback.appearance)
         return config
     }
 
-    private func saveConfig(_ config: FloatingTabBarConfig, prefix: String) {
+    private static func loadTopConfig(prefix: String, fallback: FloatingTopBarConfig) -> FloatingTopBarConfig {
+        var config = fallback
+        if UserDefaults.standard.object(forKey: "\(prefix)_horizontalPadding") != nil {
+            config.horizontalPadding = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_horizontalPadding"))
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix)_topOffset") != nil {
+            config.topOffset = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_topOffset"))
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix)_cornerRadius") != nil {
+            config.cornerRadius = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_cornerRadius"))
+        }
+        config.appearance = loadAppearance(prefix: prefix, fallback: fallback.appearance)
+        return config
+    }
+
+    private static func loadAppearance(prefix: String, fallback: FloatingChromeAppearance) -> FloatingChromeAppearance {
+        var appearance = fallback
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "\(prefix)_useMaterial") != nil {
+            appearance.useMaterial = defaults.bool(forKey: "\(prefix)_useMaterial")
+        }
+        if defaults.object(forKey: "\(prefix)_fillBrightness") != nil {
+            appearance.fillBrightness = CGFloat(defaults.float(forKey: "\(prefix)_fillBrightness"))
+        }
+        if defaults.object(forKey: "\(prefix)_fillOpacity") != nil {
+            appearance.fillOpacity = CGFloat(defaults.float(forKey: "\(prefix)_fillOpacity"))
+        }
+        if defaults.object(forKey: "\(prefix)_tintRed") != nil {
+            appearance.tintRed = CGFloat(defaults.float(forKey: "\(prefix)_tintRed"))
+            appearance.tintGreen = CGFloat(defaults.float(forKey: "\(prefix)_tintGreen"))
+            appearance.tintBlue = CGFloat(defaults.float(forKey: "\(prefix)_tintBlue"))
+            appearance.tintOpacity = CGFloat(defaults.float(forKey: "\(prefix)_tintOpacity"))
+        }
+        if defaults.object(forKey: "\(prefix)_borderOpacity") != nil {
+            appearance.borderOpacity = CGFloat(defaults.float(forKey: "\(prefix)_borderOpacity"))
+        }
+        if defaults.object(forKey: "\(prefix)_shadowOpacity") != nil {
+            appearance.shadowOpacity = CGFloat(defaults.float(forKey: "\(prefix)_shadowOpacity"))
+        }
+        if defaults.object(forKey: "\(prefix)_shadowRadius") != nil {
+            appearance.shadowRadius = CGFloat(defaults.float(forKey: "\(prefix)_shadowRadius"))
+        }
+        return appearance
+    }
+
+    private func saveTabConfig(_ config: FloatingTabBarConfig, prefix: String) {
         UserDefaults.standard.set(Float(config.horizontalPadding), forKey: "\(prefix)_horizontalPadding")
         UserDefaults.standard.set(Float(config.bottomOffset), forKey: "\(prefix)_bottomOffset")
         UserDefaults.standard.set(Float(config.height), forKey: "\(prefix)_height")
         UserDefaults.standard.set(Float(config.cornerRadius), forKey: "\(prefix)_cornerRadius")
+        saveAppearance(config.appearance, prefix: prefix)
     }
 
-    func resetActiveConfig() {
-        if currentStyle == .floatingCard {
-            floatingConfig = .floatingPill
-        } else {
-            dockedConfig = .docked
-        }
+    private func saveTopConfig(_ config: FloatingTopBarConfig, prefix: String) {
+        UserDefaults.standard.set(Float(config.horizontalPadding), forKey: "\(prefix)_horizontalPadding")
+        UserDefaults.standard.set(Float(config.topOffset), forKey: "\(prefix)_topOffset")
+        UserDefaults.standard.set(Float(config.cornerRadius), forKey: "\(prefix)_cornerRadius")
+        saveAppearance(config.appearance, prefix: prefix)
     }
 
-    func resetFloatingConfig() {
-        resetActiveConfig()
+    private func saveAppearance(_ appearance: FloatingChromeAppearance, prefix: String) {
+        let defaults = UserDefaults.standard
+        defaults.set(appearance.useMaterial, forKey: "\(prefix)_useMaterial")
+        defaults.set(Float(appearance.fillBrightness), forKey: "\(prefix)_fillBrightness")
+        defaults.set(Float(appearance.fillOpacity), forKey: "\(prefix)_fillOpacity")
+        defaults.set(Float(appearance.tintRed), forKey: "\(prefix)_tintRed")
+        defaults.set(Float(appearance.tintGreen), forKey: "\(prefix)_tintGreen")
+        defaults.set(Float(appearance.tintBlue), forKey: "\(prefix)_tintBlue")
+        defaults.set(Float(appearance.tintOpacity), forKey: "\(prefix)_tintOpacity")
+        defaults.set(Float(appearance.borderOpacity), forKey: "\(prefix)_borderOpacity")
+        defaults.set(Float(appearance.shadowOpacity), forKey: "\(prefix)_shadowOpacity")
+        defaults.set(Float(appearance.shadowRadius), forKey: "\(prefix)_shadowRadius")
     }
 }

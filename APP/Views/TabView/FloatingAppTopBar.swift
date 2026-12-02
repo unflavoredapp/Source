@@ -4,41 +4,81 @@ import SwiftUI
 /// Named apart from `GlassSurface` (Views/Common) to avoid a type clash.
 struct FloatingGlassChrome: ViewModifier {
     var cornerRadius: CGFloat = 26
+    var appearance: FloatingChromeAppearance = .default
+    /// When true, use a capsule (tab pill). Otherwise a continuous rounded rect (top bar).
+    var capsule: Bool = false
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(.ultraThinMaterial, in: shape)
-            .background(Color(white: 0.08).opacity(0.35), in: shape)
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            .white.opacity(0.32),
-                            .white.opacity(0.06),
-                            .white.opacity(0.14)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
-            )
-            .shadow(color: Color.black.opacity(0.45), radius: 14, y: 6)
+        Group {
+            if capsule {
+                content
+                    .background { fillStack(Capsule(style: .continuous)) }
+                    .overlay { borderStack(Capsule(style: .continuous)) }
+            } else {
+                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                content
+                    .background { fillStack(shape) }
+                    .overlay { borderStack(shape) }
+            }
+        }
+        .shadow(
+            color: Color.black.opacity(appearance.shadowOpacity),
+            radius: appearance.shadowRadius,
+            y: 6
+        )
+    }
+
+    @ViewBuilder
+    private func fillStack<S: Shape>(_ shape: S) -> some View {
+        ZStack {
+            if appearance.useMaterial {
+                shape.fill(.ultraThinMaterial)
+            }
+            shape.fill(appearance.fillColor)
+            if appearance.tintOpacity > 0.01 {
+                shape.fill(appearance.tintColor)
+            }
+        }
+    }
+
+    private func borderStack<S: InsettableShape>(_ shape: S) -> some View {
+        let peak = max(0.05, appearance.borderOpacity)
+        return shape.strokeBorder(
+            LinearGradient(
+                colors: [
+                    .white.opacity(peak),
+                    .white.opacity(peak * 0.2),
+                    .white.opacity(peak * 0.45)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            lineWidth: 0.8
+        )
     }
 }
 
 extension View {
-    func floatingGlassChrome(cornerRadius: CGFloat = 26) -> some View {
-        modifier(FloatingGlassChrome(cornerRadius: cornerRadius))
+    func floatingGlassChrome(
+        cornerRadius: CGFloat = 26,
+        appearance: FloatingChromeAppearance = .default,
+        capsule: Bool = false
+    ) -> some View {
+        modifier(FloatingGlassChrome(cornerRadius: cornerRadius, appearance: appearance, capsule: capsule))
     }
 
     /// Floating glass bar inset from the screen edges — same inset language as the tab pill.
-    func floatingGlassBar(edge: Edge = .bottom, cornerRadius: CGFloat = 26) -> some View {
-        self.floatingGlassChrome(cornerRadius: cornerRadius)
-            .padding(.horizontal, 12)
-            .padding(edge == .top ? .bottom : .top, 6)
-            .padding(edge == .top ? .top : .bottom, 6)
+    func floatingGlassBar(
+        edge: Edge = .bottom,
+        cornerRadius: CGFloat = 26,
+        horizontalPadding: CGFloat = 12,
+        outerPadding: CGFloat = 6,
+        appearance: FloatingChromeAppearance = .default
+    ) -> some View {
+        self.floatingGlassChrome(cornerRadius: cornerRadius, appearance: appearance)
+            .padding(.horizontal, horizontalPadding)
+            .padding(edge == .top ? .bottom : .top, outerPadding)
+            .padding(edge == .top ? .top : .bottom, outerPadding)
     }
 }
 
@@ -144,7 +184,11 @@ struct FloatingAppTopBar: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .modifier(FloatingChromeShell(floating: floating, cornerRadius: 26))
+        .modifier(FloatingChromeShell(
+            floating: floating,
+            cornerRadius: tabBarStyleManager.topBarConfig.cornerRadius,
+            config: tabBarStyleManager.topBarConfig
+        ))
     }
 }
 
@@ -258,7 +302,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                 .background(Color.white.opacity(0.04))
             }
         }
-        .floatingGlassBar(edge: .top, cornerRadius: 28)
+        .modifier(TopBarFloatingChrome())
     }
 
     @ViewBuilder
@@ -378,11 +422,34 @@ extension ChromeTopBar where LeadingAccessory == EmptyView {
 private struct FloatingChromeShell: ViewModifier {
     let floating: Bool
     let cornerRadius: CGFloat
+    var config: FloatingTopBarConfig = .default
 
     func body(content: Content) -> some View {
         // `floating` kept for call-site compatibility; chrome always insets like the tab pill.
         _ = floating
-        return content.floatingGlassBar(edge: .top, cornerRadius: cornerRadius)
+        return content.floatingGlassBar(
+            edge: .top,
+            cornerRadius: cornerRadius,
+            horizontalPadding: config.horizontalPadding,
+            outerPadding: max(4, config.topOffset),
+            appearance: config.appearance
+        )
+    }
+}
+
+/// Applies live `TabBarStyleManager.topBarConfig` to `ChromeTopBar`.
+private struct TopBarFloatingChrome: ViewModifier {
+    @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
+
+    func body(content: Content) -> some View {
+        let config = tabBarStyleManager.topBarConfig
+        return content.floatingGlassBar(
+            edge: .top,
+            cornerRadius: config.cornerRadius,
+            horizontalPadding: config.horizontalPadding,
+            outerPadding: max(4, config.topOffset),
+            appearance: config.appearance
+        )
     }
 }
 
