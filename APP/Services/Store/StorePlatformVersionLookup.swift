@@ -226,14 +226,16 @@ enum StorePlatformVersionLookup {
             bundleId: bundleId,
             appPlatformToken: appPlatformToken
         )
-        guard !evids.isEmpty else {
+        do {
+            let evid = try ProductPageEvidSelection.select(evids, platform: label)
+            return Offer(externalVersionId: evid, displayVersion: nil)
+        } catch ProductPageEvidSelection.SelectionError.notFound {
+            throw LookupError.productVersionNotFound(label)
+        } catch ProductPageEvidSelection.SelectionError.ambiguous(_, let count) {
+            throw LookupError.ambiguousExternalVersionId(label, count)
+        } catch {
             throw LookupError.productVersionNotFound(label)
         }
-        // ipatool errors on conflicting Mac/vision purchase configs — never pick arbitrarily.
-        guard evids.count == 1, let evid = evids.first else {
-            throw LookupError.ambiguousExternalVersionId(label, evids.count)
-        }
-        return Offer(externalVersionId: evid, displayVersion: nil)
     }
 
     private static func serializedServerData(from html: String) -> Any? {

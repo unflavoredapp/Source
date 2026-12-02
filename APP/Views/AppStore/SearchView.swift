@@ -950,7 +950,8 @@ struct SearchView: SwiftUI.View {
                 results.append(Self.delistedResult(fromDirectory: entry))
             }
         }
-        return results
+        // Legacy / directory dumps are phone-oriented — hide incompatible rows for Mac/TV/Watch/Vision.
+        return searchType.filterSearchHits(results, source: .curatedOrLegacy)
     }
 
     private struct AgzyCandidate: Sendable {
@@ -1538,7 +1539,14 @@ struct SearchView: SwiftUI.View {
         var seen = Set<Int>()
         for bid in bids {
             for region in regions {
-                if case .some(let hit) = try? await iTunesClient.shared.lookup(bundleIdentifier: bid, countryCode: region),
+                // Curated entries are phone-oriented — look up with the active family and
+                // still filter so Mac/TV/Watch/Vision don't surface iPhone-only curated hits.
+                if case .some(let hit) = try? await iTunesClient.shared.lookup(
+                    bundleIdentifier: bid,
+                    countryCode: region,
+                    deviceFamily: searchType
+                ),
+                   searchType.allowsSearchHit(hit, source: .curatedOrLegacy),
                    !seen.contains(hit.trackId) {
                     seen.insert(hit.trackId)
                     out.append(hit)

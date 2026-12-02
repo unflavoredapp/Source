@@ -52,16 +52,26 @@ enum DeviceCatalogSearchResult: Sendable {
 }
 
 enum DeviceFamily: String, CaseIterable, Codable {
-    case phone = "iPhone"
-    case pad = "iPad"
-    case mac = "Mac"
-    case tv = "Apple TV"
-    case watch = "Apple Watch"
-    case vision = "Vision"
+    /// Stable persistence tokens — never use display names as raw values.
+    case phone = "phone"
+    case pad = "pad"
+    case mac = "mac"
+    case tv = "tv"
+    case watch = "watch"
+    case vision = "vision"
 
     static let `default` = DeviceFamily.phone
 
-    var displayName: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .phone: return "iPhone"
+        case .pad: return "iPad"
+        case .mac: return "Mac"
+        case .tv: return "Apple TV"
+        case .watch: return "Apple Watch"
+        case .vision: return "Vision"
+        }
+    }
 
     /// SF Symbol for chrome / menus (`laptopcomputer` keeps iOS 16 compatibility).
     var systemImage: String {
@@ -176,7 +186,7 @@ enum DeviceFamily: String, CaseIterable, Codable {
         }
     }
 
-    var identifier: String { rawValue }
+    var identifier: String { persistenceToken }
 }
 
 struct iTunesResponse: Codable {

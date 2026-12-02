@@ -448,8 +448,8 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
             resumeDataPath = saveResumeData(resumeData, for: downloadId)
         }
 
-        let familyRaw = downloadDeviceFamilies[downloadId]?.rawValue
-            ?? (destination.pathExtension.lowercased() == "pkg" ? DeviceFamily.mac.rawValue : nil)
+        let familyRaw = downloadDeviceFamilies[downloadId]?.persistenceToken
+            ?? (destination.pathExtension.lowercased() == "pkg" ? DeviceFamily.mac.persistenceToken : nil)
         let context = DownloadContext(
             downloadId: downloadId,
             destinationPath: destination.path,
@@ -464,7 +464,7 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
     }
 
     private func restoreDeviceFamily(from context: DownloadContext, downloadId: String) {
-        if let raw = context.deviceFamilyRaw, let family = DeviceFamily(rawValue: raw) {
+        if let family = DeviceFamily.decode(context.deviceFamilyRaw) {
             downloadDeviceFamilies[downloadId] = family
             return
         }
@@ -650,10 +650,11 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                 }
 
                 var downloadStoreItem: DownloadStoreItem?
+                var firstSongMetadata: [String: Any]?
 
                 if let songList = plistResponse["songList"] as? [[String: Any]], !songList.isEmpty {
                     let firstSongItem = songList[0]
-
+                    firstSongMetadata = firstSongItem["metadata"] as? [String: Any]
                     downloadStoreItem = convertToDownloadStoreItem(from: firstSongItem)
                 } else {
 
@@ -678,6 +679,19 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                     let error: DownloadError = .unknownError("dl_err_create_item".localized)
                     DispatchQueue.main.async {
                         completion(.failure(error))
+                    }
+                    return
+                }
+
+                let family = self.downloadDeviceFamilies[downloadId] ?? .phone
+                if let reason = StoreAssetPlatformGate.rejectionReason(
+                    family: family,
+                    metadata: firstSongMetadata,
+                    hasDPInfo: storeItem.dpInfo != nil
+                ) {
+                    self.downloadDeviceFamilies.removeValue(forKey: downloadId)
+                    DispatchQueue.main.async {
+                        completion(.failure(.fileSystemError(reason)))
                     }
                     return
                 }
@@ -839,7 +853,11 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
     }
 
     /// Decrypt Mac App Store CDN payload with the StoreAgent unwrap already in AppleAuth.
-    private func unwrapMacPackageIfNeeded(at encryptedURL: URL, storeItem: DownloadStoreItem) throws -> URL {
+    /// Nonisolated so large `.pkg` unwrap can run off the main actor.
+    nonisolated private static func unwrapMacPackageIfNeeded(
+        at encryptedURL: URL,
+        storeItem: DownloadStoreItem
+    ) throws -> URL {
         guard let dpInfo = storeItem.dpInfo else {
             throw NSError(
                 domain: "DownloadManager",
@@ -896,6 +914,46 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         return finalURL
     }
 
+    private func completeMacUnwrap(
+        downloadId: String,
+        destinationURL: URL,
+        storeItem: DownloadStoreItem,
+        result: DownloadResult
+    ) {
+        Task.detached(priority: .userInitiated) {
+            do {
+                let finalURL = try Self.unwrapMacPackageIfNeeded(
+                    at: destinationURL,
+                    storeItem: storeItem
+                )
+                let size = (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64)
+                    ?? result.fileSize
+                let unwrapped = DownloadResult(
+                    downloadId: result.downloadId,
+                    fileURL: finalURL,
+                    fileSize: size,
+                    metadata: result.metadata,
+                    sinfs: result.sinfs,
+                    expectedMD5: result.expectedMD5
+                )
+                await MainActor.run {
+                    self.downloadDeviceFamilies.removeValue(forKey: downloadId)
+                    self.safeComplete(downloadId: downloadId, result: .success(unwrapped))
+                }
+            } catch {
+                await MainActor.run {
+                    self.downloadDeviceFamilies.removeValue(forKey: downloadId)
+                    self.safeComplete(
+                        downloadId: downloadId,
+                        result: .failure(.fileSystemError(
+                            "Mac package decrypt failed: \(error.localizedDescription)"
+                        ))
+                    )
+                }
+            }
+        }
+    }
+
     /// ipatool-style gate: reject when the IPA doesn't declare the requested platform.
     private func finishIPADownload(
         downloadId: String,
@@ -921,33 +979,25 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         safeComplete(downloadId: downloadId, result: .success(result))
     }
 
-    private enum PlatformValidationOutcome {
-        case valid
-        case mismatch(String)
-        /// Archive / Info.plist could not be inspected — not the same as "valid".
-        case impossible(String)
-    }
-
     /// Validate `CFBundleSupportedPlatforms` / `DTPlatformName` against the requested family.
     /// Distinguishes valid / mismatch / impossible so callers never treat "couldn't read" as success.
     private static func validatePackagePlatform(
         at ipaURL: URL,
         expected: String
-    ) -> PlatformValidationOutcome {
+    ) -> PackagePlatformValidation.Outcome {
         guard let data = try? Data(contentsOf: ipaURL, options: [.mappedIfSafe]),
               let eocd = FastZipArchive.findEndOfCentralDirectory(in: data),
               let entries = try? FastZipArchive.readCentralDirectory(from: data, eocd: eocd) else {
             return .impossible("Could not read package archive to verify \(expected) support")
         }
 
-        let candidates = infoPlistCandidates(in: entries, expected: expected)
-        guard !candidates.isEmpty else {
-            return .impossible("Package is missing a readable Info.plist for \(expected) validation")
-        }
-
-        var lastPlatforms: [String] = []
-        var readAny = false
-        for entry in candidates {
+        let filenames = entries.map(\.filename)
+        let candidatePaths = PackagePlatformValidation.infoPlistCandidatePaths(
+            filenames: filenames,
+            expected: expected
+        )
+        var platformsByPath: [String: [String]] = [:]
+        for entry in entries where candidatePaths.contains(entry.filename) {
             guard let infoData = try? FastZipArchive.extractSingleEntry(from: data, entry: entry),
                   let plist = try? PropertyListSerialization.propertyList(
                     from: infoData,
@@ -956,96 +1006,20 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                   ) as? [String: Any] else {
                 continue
             }
-            readAny = true
-            let platforms = platformsDeclared(in: plist)
-            lastPlatforms = platforms
-            if platformsMatch(platforms, expected: expected) {
-                return .valid
+            var platforms: [String] = []
+            if let supported = plist["CFBundleSupportedPlatforms"] as? [String] {
+                platforms.append(contentsOf: supported)
             }
+            if let dt = plist["DTPlatformName"] as? String, !dt.isEmpty {
+                platforms.append(dt)
+            }
+            platformsByPath[entry.filename] = platforms
         }
-
-        guard readAny else {
-            return .impossible("Package is missing a readable Info.plist for \(expected) validation")
-        }
-        if lastPlatforms.isEmpty {
-            return .mismatch("Downloaded package does not declare \(expected) support")
-        }
-        return .mismatch(
-            "Downloaded package does not declare \(expected) support (got \(lastPlatforms.joined(separator: ", ")))"
+        return PackagePlatformValidation.evaluate(
+            platformsByPath: platformsByPath,
+            candidatePaths: candidatePaths,
+            expected: expected
         )
-    }
-
-    /// Pick Info.plist entries appropriate for the expected platform.
-    /// WatchOS must consider nested `Watch/*.app` bundles; other platforms must not
-    /// validate against an embedded Watch companion's Info.plist.
-    private static func infoPlistCandidates(
-        in entries: [FastZipArchive.CentralDirectoryEntry],
-        expected: String
-    ) -> [FastZipArchive.CentralDirectoryEntry] {
-        let allInfo = entries.filter { entry in
-            let name = entry.filename
-            guard name.hasSuffix("Info.plist") else { return false }
-            guard name.contains(".app/") else { return false }
-            if name.contains(".appex/") || name.contains("AppClips/") { return false }
-            return true
-        }
-
-        let isTopLevel: (FastZipArchive.CentralDirectoryEntry) -> Bool = { entry in
-            let parts = entry.filename.split(separator: "/")
-            return parts.count == 3
-                && parts[0] == "Payload"
-                && parts[1].hasSuffix(".app")
-                && parts[2] == "Info.plist"
-        }
-
-        if expected == "WatchOS" {
-            // 1) Nested Watch companion: Payload/Host.app/Watch/WatchApp.app/Info.plist
-            // 2) Native watchOS IPA top-level Payload/WatchApp.app/Info.plist
-            // Never skip /Watch/ here — that was validating the host iOS app instead.
-            let nestedWatch = allInfo.filter {
-                $0.filename.contains("/Watch/") && $0.filename.contains(".app/Info.plist")
-            }
-            if !nestedWatch.isEmpty { return nestedWatch + allInfo.filter(isTopLevel) }
-            let topLevel = allInfo.filter(isTopLevel)
-            if !topLevel.isEmpty { return topLevel }
-            return allInfo
-        }
-
-        // Phone / Pad / TV / Vision: prefer host app, never an embedded Watch companion.
-        let withoutWatch = allInfo.filter { !$0.filename.contains("/Watch/") }
-        let topLevel = withoutWatch.filter(isTopLevel)
-        if !topLevel.isEmpty { return topLevel }
-        if !withoutWatch.isEmpty { return withoutWatch }
-        return []
-    }
-
-    private static func platformsDeclared(in plist: [String: Any]) -> [String] {
-        var platforms: [String] = []
-        if let supported = plist["CFBundleSupportedPlatforms"] as? [String] {
-            platforms.append(contentsOf: supported)
-        }
-        if let dt = plist["DTPlatformName"] as? String, !dt.isEmpty {
-            platforms.append(dt)
-        }
-        return platforms
-    }
-
-    private static func platformsMatch(_ platforms: [String], expected: String) -> Bool {
-        // Case-fold + strip spaces so DTPlatformName like "appletvos" matches.
-        let normalized = Set(
-            platforms.map {
-                $0.replacingOccurrences(of: " ", with: "").lowercased()
-            }
-        )
-        guard !normalized.isEmpty else { return false }
-        let aliases: [String: [String]] = [
-            "iPhoneOS": ["iphoneos", "ios"],
-            "AppleTVOS": ["appletvos", "tvos"],
-            "WatchOS": ["watchos"],
-            "XROS": ["xros", "visionos"]
-        ]
-        let accepted = Set((aliases[expected] ?? [expected]).map { $0.lowercased() })
-        return !normalized.isDisjoint(with: accepted)
     }
 
     private func createDefaultDownloadStoreItem() -> DownloadStoreItem {
@@ -1607,34 +1581,15 @@ extension AppStoreDownloadManager {
             Task { @MainActor in
                 let family = self.resolvedDeviceFamily(for: downloadId, destinationURL: destinationURL)
 
-                // Mac Store assets are encrypted `.pkg` — unwrap with AppleAuth StoreAgent
-                // (ipatool / iPadn MacPKGBridge parity: dpInfo + 6-byte hardware GUID).
+                // Mac Store assets are encrypted `.pkg` — unwrap off-main with AppleAuth StoreAgent.
                 if destinationURL.pathExtension.lowercased() == "pkg"
                     || family == .mac {
-                    do {
-                        let finalURL = try self.unwrapMacPackageIfNeeded(
-                            at: destinationURL,
-                            storeItem: storeItem
-                        )
-                        let unwrapped = DownloadResult(
-                            downloadId: result.downloadId,
-                            fileURL: finalURL,
-                            fileSize: (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64) ?? result.fileSize,
-                            metadata: result.metadata,
-                            sinfs: result.sinfs,
-                            expectedMD5: result.expectedMD5
-                        )
-                        self.downloadDeviceFamilies.removeValue(forKey: downloadId)
-                        self.safeComplete(downloadId: downloadId, result: .success(unwrapped))
-                    } catch {
-                        self.downloadDeviceFamilies.removeValue(forKey: downloadId)
-                        self.safeComplete(
-                            downloadId: downloadId,
-                            result: .failure(.fileSystemError(
-                                "Mac package decrypt failed: \(error.localizedDescription)"
-                            ))
-                        )
-                    }
+                    self.completeMacUnwrap(
+                        downloadId: downloadId,
+                        destinationURL: destinationURL,
+                        storeItem: storeItem,
+                        result: result
+                    )
                     return
                 }
 
@@ -2445,30 +2400,12 @@ extension AppStoreDownloadManager {
             Task { @MainActor in
                 let family = self.resolvedDeviceFamily(for: downloadId, destinationURL: destinationURL)
                 if destinationURL.pathExtension.lowercased() == "pkg" || family == .mac {
-                    do {
-                        let finalURL = try self.unwrapMacPackageIfNeeded(
-                            at: destinationURL,
-                            storeItem: storeItem
-                        )
-                        let unwrapped = DownloadResult(
-                            downloadId: result.downloadId,
-                            fileURL: finalURL,
-                            fileSize: (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64) ?? result.fileSize,
-                            metadata: result.metadata,
-                            sinfs: result.sinfs,
-                            expectedMD5: result.expectedMD5
-                        )
-                        self.downloadDeviceFamilies.removeValue(forKey: downloadId)
-                        self.safeComplete(downloadId: downloadId, result: .success(unwrapped))
-                    } catch {
-                        self.downloadDeviceFamilies.removeValue(forKey: downloadId)
-                        self.safeComplete(
-                            downloadId: downloadId,
-                            result: .failure(.fileSystemError(
-                                "Mac package decrypt failed: \(error.localizedDescription)"
-                            ))
-                        )
-                    }
+                    self.completeMacUnwrap(
+                        downloadId: downloadId,
+                        destinationURL: destinationURL,
+                        storeItem: storeItem,
+                        result: result
+                    )
                     return
                 }
 

@@ -101,8 +101,8 @@ class PurchaseManager: @unchecked Sendable {
         guard !trimmed.isEmpty else {
             throw SearchError.missingIdentifier
         }
-        if Int(trimmed) != nil {
-            return trimmed
+        if let numeric = TrackIdentifier.numericIfAlreadyResolved(trimmed) {
+            return numeric
         }
         let trackIdResult = await searchManager.getTrackId(
             bundleIdentifier: trimmed,

@@ -556,7 +556,11 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
 
             switch purchaseResult {
             case .success(let purchase):
-                let ownershipSongList = purchase.downloadSongList ?? []
+                // Free-app skip paths set licenseVerified=false — never treat that as ownership prefetch.
+                let ownershipSongList: [[String: Any]] = {
+                    guard purchase.licenseVerified else { return [] }
+                    return purchase.downloadSongList ?? []
+                }()
                 var prefetchedSongList: [[String: Any]]? = nil
                 var effectiveVersionId: String?
                 let family = request.package.deviceFamily
@@ -1511,6 +1515,8 @@ extension UnifiedDownloadManager {
             if seenKeys.contains(key) {
                 continue
             }
+            // Unknown device-family tokens fail closed — skip the row.
+            guard let archive = saveRequest.package else { continue }
             seenKeys.insert(key)
 
             let request = DownloadRequest(
@@ -1518,7 +1524,7 @@ extension UnifiedDownloadManager {
                 bundleIdentifier: saveRequest.bundleIdentifier,
                 version: saveRequest.version,
                 name: saveRequest.name,
-                package: saveRequest.package,
+                package: archive,
                 versionId: saveRequest.versionId,
                 maxConnections: saveRequest.maxConnections
             )
@@ -1691,14 +1697,18 @@ struct DownloadRequestSaveData: Codable {
         self.packagePrice = package.price
         self.packageCurrency = package.currency
         self.packageIsTestFlight = package.isTestFlight
-        self.packageDeviceFamily = package.deviceFamily.rawValue
+        self.packageDeviceFamily = package.deviceFamily.persistenceToken
         self.versionId = versionId
         self.runtime = runtime
         self.createdAt = createdAt
         self.maxConnections = maxConnections
     }
 
-    var package: DownloadArchive {
+    var package: DownloadArchive? {
+        guard let family = DeviceFamily.decodePersisted(packageDeviceFamily) else {
+            // Unknown token — fail closed rather than silently becoming phone.
+            return nil
+        }
         return DownloadArchive(
             bundleIdentifier: bundleIdentifier,
             name: name,
@@ -1708,7 +1718,7 @@ struct DownloadRequestSaveData: Codable {
             price: packagePrice,
             currency: packageCurrency,
             isTestFlight: packageIsTestFlight ?? false,
-            deviceFamily: DeviceFamily(rawValue: packageDeviceFamily ?? "") ?? .phone
+            deviceFamily: family
         )
     }
 }
