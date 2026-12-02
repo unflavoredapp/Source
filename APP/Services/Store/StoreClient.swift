@@ -141,14 +141,18 @@ public class StoreClient: @unchecked Sendable {
     public func getAppVersions(
         trackId: String,
         account: Account,
-        countryCode: String? = nil
+        countryCode: String? = nil,
+        deviceFamily: DeviceFamily = .phone
     ) async -> Result<[StoreAppVersion], StoreError> {
         let winner: [StoreAppVersion]? = await withTaskGroup(
             of: [StoreAppVersion]?.self,
             returning: [StoreAppVersion]?.self
         ) { group in
-            group.addTask {
-                (try? await self.fetchVersionsFromThirdPartyAPI(appId: trackId)) ?? nil
+            // Third-party history is iOS-oriented — skip for Mac/TV/Watch/Vision pins.
+            if !deviceFamily.requiresPlatformVersionPin {
+                group.addTask {
+                    (try? await self.fetchVersionsFromThirdPartyAPI(appId: trackId)) ?? nil
+                }
             }
             if let trackIdInt = Int(trackId) {
                 let regionToUse = countryCode ?? account.countryCode
@@ -156,7 +160,11 @@ public class StoreClient: @unchecked Sendable {
                 let countries = primaryCountry.uppercased() == "US" ? ["US"] : [primaryCountry, "US"]
                 for cc in countries {
                     group.addTask {
-                        guard let infos = try? await iTunesClient.shared.versionHistory(id: trackIdInt, country: cc),
+                        guard let infos = try? await iTunesClient.shared.versionHistory(
+                            id: trackIdInt,
+                            country: cc,
+                            deviceFamily: deviceFamily
+                        ),
                               !infos.isEmpty else { return nil }
                         return infos.enumerated().map { idx, info in
                             StoreAppVersion(

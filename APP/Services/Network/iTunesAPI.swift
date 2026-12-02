@@ -186,6 +186,35 @@ enum DeviceFamily: String, CaseIterable, Codable {
         }
     }
 
+    /// OS label for minimum-version chrome ("Requires iOS 17.0" → family-correct).
+    var osName: String {
+        switch self {
+        case .phone: return "iOS"
+        case .pad: return "iPadOS"
+        case .mac: return "macOS"
+        case .tv: return "tvOS"
+        case .watch: return "watchOS"
+        case .vision: return "visionOS"
+        }
+    }
+
+    /// Short storefront badge for detail chrome ("MAC · APP STORE").
+    var storefrontBadge: String {
+        switch self {
+        case .phone: return "IPHONE"
+        case .pad: return "IPAD"
+        case .mac: return "MAC"
+        case .tv: return "APPLE TV"
+        case .watch: return "WATCH"
+        case .vision: return "VISION"
+        }
+    }
+
+    func formattedMinimumOS(_ version: String?) -> String? {
+        guard let version, !version.isEmpty else { return nil }
+        return "\(osName) \(version)"
+    }
+
     var identifier: String { persistenceToken }
 }
 
@@ -238,6 +267,20 @@ struct iTunesSearchResult: Codable, Identifiable, Hashable {
         case minimumOsVersion, currentVersionReleaseDate, releaseDate
         case isGameCenterEnabled, supportedDevices, languageCodesISO2A
         case advisories, features
+    }
+
+    /// Prefer family-appropriate screenshot arrays from the iTunes lookup payload.
+    func screenshotURLs(for deviceFamily: DeviceFamily) -> [String] {
+        switch deviceFamily {
+        case .pad:
+            let pad = ipadScreenshotUrls ?? []
+            if !pad.isEmpty { return pad }
+            return screenshotUrls ?? []
+        case .phone, .mac, .tv, .watch, .vision:
+            let phone = screenshotUrls ?? []
+            if !phone.isEmpty { return phone }
+            return ipadScreenshotUrls ?? []
+        }
     }
 }
 
