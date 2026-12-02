@@ -55,10 +55,10 @@ struct SettingsIslandView: View {
             .opacity(islandSettings.isEnabled ? 1 : 0.45)
 
             Section {
-                Toggle(isOn: $islandSettings.showsNotchIsland) {
+                Toggle(isOn: $islandSettings.showsEdgeIndicator) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("live_island_notch".localized)
-                        Text(notchSubtitle)
+                        Text("live_island_edge".localized)
+                        Text(edgeSubtitle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -67,10 +67,10 @@ struct SettingsIslandView: View {
                 .toggleStyle(SoundingToggleStyle())
 
                 if cutout == .dynamicIsland {
-                    Toggle(isOn: $islandSettings.showsNotchIslandOnAllDevices) {
+                    Toggle(isOn: $islandSettings.showsEdgeIndicatorOnAllDevices) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("live_island_notch_all".localized)
-                            Text("live_island_notch_all_desc".localized)
+                            Text("live_island_edge_all".localized)
+                            Text("live_island_edge_all_desc".localized)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -78,57 +78,92 @@ struct SettingsIslandView: View {
                     .toggleStyle(SoundingToggleStyle())
                 }
 
-                notchPreview
+                edgePreview
                     .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
             } header: {
-                Text("live_island_notch_section".localized)
+                Text("live_island_edge_section".localized)
             }
             .disabled(!islandSettings.isEnabled)
             .opacity(islandSettings.isEnabled ? 1 : 0.45)
 
             Section {
                 islandSlider(
-                    title: "live_island_width".localized,
-                    value: notchBinding(\.widthScale),
-                    range: NotchIslandConfig.minWidthScale...NotchIslandConfig.maxWidthScale,
-                    format: { String(format: "%.0f%%", $0 * 100) }
+                    title: "live_island_edge_width".localized,
+                    value: edgeBinding(\.borderWidth),
+                    range: EdgeIndicatorConfig.minBorderWidth...EdgeIndicatorConfig.maxBorderWidth
                 )
                 islandSlider(
-                    title: "floating_topbar_horizontal_padding".localized,
-                    value: notchBinding(\.horizontalPadding),
-                    range: NotchIslandConfig.minHorizontalPadding...NotchIslandConfig.maxHorizontalPadding
+                    title: "live_island_edge_inset".localized,
+                    value: edgeBinding(\.cornerInset),
+                    range: EdgeIndicatorConfig.minCornerInset...EdgeIndicatorConfig.maxCornerInset,
+                    step: 0.5
                 )
                 islandSlider(
-                    title: "floating_topbar_top_offset".localized,
-                    value: notchBinding(\.topOffset),
-                    range: NotchIslandConfig.minTopOffset...NotchIslandConfig.maxTopOffset
+                    title: "live_island_edge_touch".localized,
+                    value: edgeBinding(\.touchSlop),
+                    range: EdgeIndicatorConfig.minTouchSlop...EdgeIndicatorConfig.maxTouchSlop
                 )
-                islandSlider(
-                    title: "floating_tabbar_height".localized,
-                    value: notchBinding(\.height),
-                    range: NotchIslandConfig.minHeight...NotchIslandConfig.maxHeight
-                )
-                islandSlider(
-                    title: "floating_topbar_corner_radius".localized,
-                    value: notchBinding(\.cornerRadius),
-                    range: NotchIslandConfig.minCornerRadius...NotchIslandConfig.maxCornerRadius
-                )
+                Toggle(isOn: edgeBoolBinding(\.progressTrimEnabled)) {
+                    Text("live_island_edge_progress".localized)
+                        .font(.system(size: 14))
+                }
+                .tint(themeManager.accentColor)
+                Toggle(isOn: edgeBoolBinding(\.pulseEnabled)) {
+                    Text("live_island_edge_pulse".localized)
+                        .font(.system(size: 14))
+                }
+                .tint(themeManager.accentColor)
             } header: {
                 sectionHeader(
-                    title: "live_island_layout".localized,
-                    reset: { islandSettings.resetNotchConfig() }
+                    title: "live_island_edge_layout".localized,
+                    reset: { islandSettings.resetEdgeConfig() }
                 )
             }
-            .disabled(!islandSettings.isEnabled || !islandSettings.showsNotchIsland)
-            .opacity(islandSettings.isEnabled && islandSettings.showsNotchIsland ? 1 : 0.45)
+            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
 
             Section {
-                appearanceControls
+                percentSlider(
+                    title: "live_island_edge_opacity".localized,
+                    value: edgeBinding(\.opacity)
+                )
+
+                Button {
+                    let c = islandSettings.edgeConfig
+                    tintDraft = Color(red: Double(c.tintRed), green: Double(c.tintGreen), blue: Double(c.tintBlue))
+                    showTintPicker = true
+                } label: {
+                    HStack {
+                        Text("live_island_edge_tint".localized)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(previewTint)
+                            .frame(width: 28, height: 28)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
+                            )
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if islandSettings.edgeConfig.useCustomTint {
+                    Button("live_island_edge_tint_accent".localized) {
+                        var config = islandSettings.edgeConfig
+                        config.useCustomTint = false
+                        islandSettings.edgeConfig = config
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(themeManager.accentColor)
+                }
             } header: {
-                Text("live_island_background".localized)
+                Text("live_island_edge_appearance".localized)
             }
-            .disabled(!islandSettings.isEnabled || !islandSettings.showsNotchIsland)
-            .opacity(islandSettings.isEnabled && islandSettings.showsNotchIsland ? 1 : 0.45)
+            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
         }
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -137,11 +172,13 @@ struct SettingsIslandView: View {
         .navigationTitle("settings_island".localized)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showTintPicker, onDismiss: {
-            applyTint(tintDraft)
+            var config = islandSettings.edgeConfig
+            config.setTint(tintDraft)
+            islandSettings.edgeConfig = config
         }) {
             NavigationView {
                 ColorPickerView(selectedColor: $tintDraft)
-                    .navigationTitle("floating_chrome_tint_color".localized)
+                    .navigationTitle("live_island_edge_tint".localized)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .navigationBarTrailing) {
@@ -154,122 +191,60 @@ struct SettingsIslandView: View {
         }
     }
 
-    private var notchSubtitle: String {
+    private var edgeSubtitle: String {
         switch cutout {
         case .notch:
-            return "live_island_notch_desc".localized
+            return "live_island_edge_desc".localized
         case .dynamicIsland:
-            return "live_island_notch_desc_di".localized
+            return "live_island_edge_desc_di".localized
         case .none:
-            return "live_island_notch_desc_none".localized
+            return "live_island_edge_desc_none".localized
         }
+    }
+
+    private var previewTint: Color {
+        islandSettings.edgeConfig.useCustomTint
+            ? islandSettings.edgeConfig.tintColor
+            : themeManager.accentColor
     }
 
     // MARK: - Preview
 
-    private var notchPreview: some View {
-        let config = islandSettings.notchConfig
-        let appearance = config.appearance
-        return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+    private var edgePreview: some View {
+        let config = islandSettings.edgeConfig
+        let tint = previewTint.opacity(config.opacity)
+        return ZStack {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(Color.black)
-            // Fake notch
-            Capsule(style: .continuous)
-                .fill(Color.black)
-                .frame(width: 120, height: 28)
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-                .padding(.top, 8)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(tint.opacity(0.25), lineWidth: max(1, config.borderWidth))
+                .padding(10 + config.cornerInset)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .trim(from: 0, to: config.progressTrimEnabled ? 0.42 : 1)
+                .stroke(
+                    tint,
+                    style: StrokeStyle(lineWidth: max(1, config.borderWidth), lineCap: .round)
+                )
+                .padding(10 + config.cornerInset)
+                .shadow(color: tint.opacity(0.45), radius: 5)
 
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.down.to.line")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(themeManager.accentColor)
-                Text("live_island_download".localized)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                Spacer(minLength: 4)
+            VStack(spacing: 6) {
+                Capsule().fill(Color.black).frame(width: 72, height: 10)
                 Text("42%")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(themeManager.accentColor)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(tint)
+                Text("live_island_edge_hint".localized)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 12)
-            .frame(width: 160, height: max(28, config.height * 0.85))
-            .background {
-                ZStack {
-                    if appearance.useMaterial {
-                        Capsule(style: .continuous).fill(.ultraThinMaterial)
-                    }
-                    Capsule(style: .continuous).fill(appearance.fillColor)
-                    if appearance.tintOpacity > 0.01 {
-                        Capsule(style: .continuous).fill(appearance.tintColor)
-                    }
-                }
-            }
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(Color.white.opacity(appearance.borderOpacity), lineWidth: 0.8)
-            )
-            .padding(.top, 34 + max(0, config.topOffset) * 0.5)
         }
-        .frame(height: 96)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frame(height: 150)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-        )
-    }
-
-    // MARK: - Appearance
-
-    @ViewBuilder
-    private var appearanceControls: some View {
-        Toggle(isOn: appearanceBinding(\.useMaterial)) {
-            Text("floating_chrome_frosted".localized)
-                .font(.system(size: 14))
-        }
-        .tint(themeManager.accentColor)
-
-        percentSlider(title: "floating_chrome_fill_opacity".localized, keyPath: \.fillOpacity)
-        percentSlider(title: "floating_chrome_fill_brightness".localized, keyPath: \.fillBrightness)
-        percentSlider(title: "floating_chrome_tint_opacity".localized, keyPath: \.tintOpacity)
-
-        Button {
-            let a = islandSettings.notchConfig.appearance
-            tintDraft = Color(red: Double(a.tintRed), green: Double(a.tintGreen), blue: Double(a.tintBlue))
-            showTintPicker = true
-        } label: {
-            HStack {
-                Text("floating_chrome_tint_color".localized)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.primary)
-                Spacer()
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(
-                        islandSettings.notchConfig.appearance.tintColor
-                            .opacity(max(0.25, islandSettings.notchConfig.appearance.tintOpacity))
-                    )
-                    .frame(width: 28, height: 28)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
-                    )
-            }
-        }
-        .buttonStyle(.plain)
-
-        percentSlider(title: "floating_chrome_border_opacity".localized, keyPath: \.borderOpacity)
-        percentSlider(title: "floating_chrome_shadow_opacity".localized, keyPath: \.shadowOpacity)
-        islandSlider(
-            title: "floating_chrome_shadow_radius".localized,
-            value: Binding(
-                get: { islandSettings.notchConfig.appearance.shadowRadius },
-                set: { newValue in
-                    var config = islandSettings.notchConfig
-                    config.appearance.shadowRadius = newValue
-                    islandSettings.notchConfig = config
-                }
-            ),
-            range: 0...28
         )
     }
 
@@ -288,43 +263,33 @@ struct SettingsIslandView: View {
         }
     }
 
-    private func notchBinding(_ keyPath: WritableKeyPath<NotchIslandConfig, CGFloat>) -> Binding<CGFloat> {
+    private func edgeBinding(_ keyPath: WritableKeyPath<EdgeIndicatorConfig, CGFloat>) -> Binding<CGFloat> {
         Binding(
-            get: { islandSettings.notchConfig[keyPath: keyPath] },
+            get: { islandSettings.edgeConfig[keyPath: keyPath] },
             set: { newValue in
-                var config = islandSettings.notchConfig
+                var config = islandSettings.edgeConfig
                 config[keyPath: keyPath] = newValue
-                islandSettings.notchConfig = config
+                islandSettings.edgeConfig = config
             }
         )
     }
 
-    private func appearanceBinding(_ keyPath: WritableKeyPath<FloatingChromeAppearance, Bool>) -> Binding<Bool> {
+    private func edgeBoolBinding(_ keyPath: WritableKeyPath<EdgeIndicatorConfig, Bool>) -> Binding<Bool> {
         Binding(
-            get: { islandSettings.notchConfig.appearance[keyPath: keyPath] },
+            get: { islandSettings.edgeConfig[keyPath: keyPath] },
             set: { newValue in
-                var config = islandSettings.notchConfig
-                config.appearance[keyPath: keyPath] = newValue
-                islandSettings.notchConfig = config
+                var config = islandSettings.edgeConfig
+                config[keyPath: keyPath] = newValue
+                islandSettings.edgeConfig = config
             }
         )
     }
 
-    private func percentSlider(
-        title: String,
-        keyPath: WritableKeyPath<FloatingChromeAppearance, CGFloat>
-    ) -> some View {
+    private func percentSlider(title: String, value: Binding<CGFloat>) -> some View {
         islandSlider(
             title: title,
-            value: Binding(
-                get: { islandSettings.notchConfig.appearance[keyPath: keyPath] },
-                set: { newValue in
-                    var config = islandSettings.notchConfig
-                    config.appearance[keyPath: keyPath] = newValue
-                    islandSettings.notchConfig = config
-                }
-            ),
-            range: 0...1,
+            value: value,
+            range: EdgeIndicatorConfig.minOpacity...EdgeIndicatorConfig.maxOpacity,
             format: { String(format: "%.0f%%", $0 * 100) },
             step: 0.01
         )
@@ -350,11 +315,5 @@ struct SettingsIslandView: View {
                 .tint(themeManager.accentColor)
         }
         .padding(.vertical, 4)
-    }
-
-    private func applyTint(_ color: Color) {
-        var config = islandSettings.notchConfig
-        config.appearance.setTint(color)
-        islandSettings.notchConfig = config
     }
 }

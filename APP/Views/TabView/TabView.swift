@@ -121,8 +121,8 @@ struct TabbarView: View {
                 }
             }
             .background { TouchProbe().frame(width: 0, height: 0) }
-            .overlay(alignment: .top) {
-                NotchIslandOverlay()
+            .overlay {
+                EdgeProcessBorderOverlay()
                     .environmentObject(themeManager)
                     .zIndex(40)
             }
@@ -131,7 +131,7 @@ struct TabbarView: View {
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: accountChrome.panelShown)
             .onAppear {
                 themePalette.startCycleIfNeeded()
-                NotchIslandController.shared.refresh()
+                EdgeProcessController.shared.refresh()
             }
             .sheet(isPresented: $accountChrome.presentInstallLog) {
                 NavigationStack {

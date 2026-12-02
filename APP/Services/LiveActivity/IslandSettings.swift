@@ -7,45 +7,60 @@ extension Notification.Name {
     static let islandSnapshotsChanged = Notification.Name("APP.island.snapshotsChanged")
 }
 
-/// Soft Dynamic Island layout for notch screens (iPhone 13 family).
-struct NotchIslandConfig: Equatable {
-    var horizontalPadding: CGFloat
-    var topOffset: CGFloat
-    var height: CGFloat
-    var cornerRadius: CGFloat
-    var widthScale: CGFloat
-    var appearance: FloatingChromeAppearance
+/// Screen-edge process rim — visible while a task runs; touch the border to reveal details.
+struct EdgeIndicatorConfig: Equatable {
+    var borderWidth: CGFloat
+    var cornerInset: CGFloat
+    var touchSlop: CGFloat
+    var opacity: CGFloat
+    var pulseEnabled: Bool
+    var progressTrimEnabled: Bool
+    /// 0…1 RGB tint (opacity uses `opacity`).
+    var tintRed: CGFloat
+    var tintGreen: CGFloat
+    var tintBlue: CGFloat
+    /// When false, uses the app accent color.
+    var useCustomTint: Bool
 
-    static let `default` = NotchIslandConfig(
-        horizontalPadding: 72,
-        topOffset: 2,
-        height: 36,
-        cornerRadius: 20,
-        widthScale: 0.42,
-        appearance: FloatingChromeAppearance(
-            useMaterial: true,
-            fillBrightness: 0.02,
-            fillOpacity: 0.92,
-            tintRed: 0,
-            tintGreen: 0,
-            tintBlue: 0,
-            tintOpacity: 0,
-            borderOpacity: 0.18,
-            shadowOpacity: 0.35,
-            shadowRadius: 10
-        )
+    static let `default` = EdgeIndicatorConfig(
+        borderWidth: 3,
+        cornerInset: 1.5,
+        touchSlop: 18,
+        opacity: 0.92,
+        pulseEnabled: true,
+        progressTrimEnabled: true,
+        tintRed: 0.25,
+        tintGreen: 0.55,
+        tintBlue: 1.0,
+        useCustomTint: false
     )
 
-    static let minHorizontalPadding: CGFloat = 24
-    static let maxHorizontalPadding: CGFloat = 120
-    static let minTopOffset: CGFloat = 0
-    static let maxTopOffset: CGFloat = 24
-    static let minHeight: CGFloat = 28
-    static let maxHeight: CGFloat = 52
-    static let minCornerRadius: CGFloat = 10
-    static let maxCornerRadius: CGFloat = 28
-    static let minWidthScale: CGFloat = 0.28
-    static let maxWidthScale: CGFloat = 0.72
+    static let minBorderWidth: CGFloat = 1
+    static let maxBorderWidth: CGFloat = 8
+    static let minCornerInset: CGFloat = 0
+    static let maxCornerInset: CGFloat = 10
+    static let minTouchSlop: CGFloat = 10
+    static let maxTouchSlop: CGFloat = 36
+    static let minOpacity: CGFloat = 0.25
+    static let maxOpacity: CGFloat = 1
+
+    var tintColor: Color {
+        Color(
+            red: Double(tintRed),
+            green: Double(tintGreen),
+            blue: Double(tintBlue)
+        )
+    }
+
+    mutating func setTint(_ color: Color) {
+        let ui = UIColor(color)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        tintRed = r
+        tintGreen = g
+        tintBlue = b
+        useCustomTint = true
+    }
 }
 
 final class IslandSettings: ObservableObject {
@@ -57,9 +72,12 @@ final class IslandSettings: ObservableObject {
         static let sign = "APP.island.sign"
         static let decrypt = "APP.island.decrypt"
         static let install = "APP.island.install"
+        static let edgeIndicator = "APP.island.edgeIndicator"
+        static let edgeAlways = "APP.island.edgeAlways"
+        static let edgePrefix = "EdgeIndicator"
+        // Legacy keys from the soft-island experiment.
         static let notchIsland = "APP.island.notchIsland"
         static let notchAlways = "APP.island.notchAlways"
-        static let notchPrefix = "NotchIsland"
     }
 
     @Published var isEnabled: Bool {
@@ -97,25 +115,25 @@ final class IslandSettings: ObservableObject {
         }
     }
 
-    /// In-app soft island under the notch (iPhone 13 / notch family).
-    @Published var showsNotchIsland: Bool {
+    /// Screen-edge border while a process runs (defaults on for notch / iPhone 13–style).
+    @Published var showsEdgeIndicator: Bool {
         didSet {
             persist()
             notify()
         }
     }
 
-    /// When on, soft island also appears on Dynamic Island hardware (for preview / preference).
-    @Published var showsNotchIslandOnAllDevices: Bool {
+    /// Also show the edge rim on hardware Dynamic Island devices.
+    @Published var showsEdgeIndicatorOnAllDevices: Bool {
         didSet {
             persist()
             notify()
         }
     }
 
-    @Published var notchConfig: NotchIslandConfig {
+    @Published var edgeConfig: EdgeIndicatorConfig {
         didSet {
-            saveNotchConfig(notchConfig)
+            saveEdgeConfig(edgeConfig)
             notify()
         }
     }
@@ -128,15 +146,32 @@ final class IslandSettings: ObservableObject {
         showsSign = defaults.object(forKey: Key.sign) as? Bool ?? true
         showsDecrypt = defaults.object(forKey: Key.decrypt) as? Bool ?? true
         showsInstall = defaults.object(forKey: Key.install) as? Bool ?? true
-        showsNotchIsland = defaults.object(forKey: Key.notchIsland) as? Bool ?? true
-        showsNotchIslandOnAllDevices = defaults.object(forKey: Key.notchAlways) as? Bool ?? false
-        notchConfig = Self.loadNotchConfig(prefix: Key.notchPrefix, fallback: .default)
+
+        if defaults.object(forKey: Key.edgeIndicator) != nil {
+            showsEdgeIndicator = defaults.bool(forKey: Key.edgeIndicator)
+        } else if defaults.object(forKey: Key.notchIsland) != nil {
+            showsEdgeIndicator = defaults.bool(forKey: Key.notchIsland)
+        } else {
+            showsEdgeIndicator = true
+        }
+
+        if defaults.object(forKey: Key.edgeAlways) != nil {
+            showsEdgeIndicatorOnAllDevices = defaults.bool(forKey: Key.edgeAlways)
+        } else if defaults.object(forKey: Key.notchAlways) != nil {
+            showsEdgeIndicatorOnAllDevices = defaults.bool(forKey: Key.notchAlways)
+        } else {
+            showsEdgeIndicatorOnAllDevices = false
+        }
+
+        edgeConfig = Self.loadEdgeConfig(prefix: Key.edgePrefix, fallback: .default)
     }
 
-    var shouldPresentSoftIsland: Bool {
-        guard isEnabled, showsNotchIsland else { return false }
-        if showsNotchIslandOnAllDevices { return true }
-        return DeviceDisplayCutout.current.prefersSoftIsland
+    var shouldPresentEdgeIndicator: Bool {
+        guard isEnabled, showsEdgeIndicator else { return false }
+        if showsEdgeIndicatorOnAllDevices { return true }
+        // Default audience: notch screens (iPhone 13 family). Also show on non-cutout
+        // phones — the rim still works. Skip auto-enable only on hardware DI unless opted in.
+        return DeviceDisplayCutout.current != .dynamicIsland
     }
 
     func isVisible(_ kind: String) -> Bool {
@@ -155,8 +190,8 @@ final class IslandSettings: ObservableObject {
         }
     }
 
-    func resetNotchConfig() {
-        notchConfig = .default
+    func resetEdgeConfig() {
+        edgeConfig = .default
     }
 
     private func persist() {
@@ -165,99 +200,70 @@ final class IslandSettings: ObservableObject {
         defaults.set(showsSign, forKey: Key.sign)
         defaults.set(showsDecrypt, forKey: Key.decrypt)
         defaults.set(showsInstall, forKey: Key.install)
-        defaults.set(showsNotchIsland, forKey: Key.notchIsland)
-        defaults.set(showsNotchIslandOnAllDevices, forKey: Key.notchAlways)
+        defaults.set(showsEdgeIndicator, forKey: Key.edgeIndicator)
+        defaults.set(showsEdgeIndicatorOnAllDevices, forKey: Key.edgeAlways)
     }
 
     private func notify() {
         NotificationCenter.default.post(name: .islandSettingsChanged, object: self)
     }
 
-    // MARK: - Notch config persistence
+    // MARK: - Persistence
 
-    private static func loadNotchConfig(prefix: String, fallback: NotchIslandConfig) -> NotchIslandConfig {
+    private static func loadEdgeConfig(prefix: String, fallback: EdgeIndicatorConfig) -> EdgeIndicatorConfig {
         var config = fallback
         let defaults = UserDefaults.standard
-        if defaults.object(forKey: "\(prefix)_horizontalPadding") != nil {
-            config.horizontalPadding = CGFloat(defaults.float(forKey: "\(prefix)_horizontalPadding"))
+        if defaults.object(forKey: "\(prefix)_borderWidth") != nil {
+            config.borderWidth = CGFloat(defaults.float(forKey: "\(prefix)_borderWidth"))
         }
-        if defaults.object(forKey: "\(prefix)_topOffset") != nil {
-            config.topOffset = CGFloat(defaults.float(forKey: "\(prefix)_topOffset"))
+        if defaults.object(forKey: "\(prefix)_cornerInset") != nil {
+            config.cornerInset = CGFloat(defaults.float(forKey: "\(prefix)_cornerInset"))
         }
-        if defaults.object(forKey: "\(prefix)_height") != nil {
-            config.height = CGFloat(defaults.float(forKey: "\(prefix)_height"))
+        if defaults.object(forKey: "\(prefix)_touchSlop") != nil {
+            config.touchSlop = CGFloat(defaults.float(forKey: "\(prefix)_touchSlop"))
         }
-        if defaults.object(forKey: "\(prefix)_cornerRadius") != nil {
-            config.cornerRadius = CGFloat(defaults.float(forKey: "\(prefix)_cornerRadius"))
+        if defaults.object(forKey: "\(prefix)_opacity") != nil {
+            config.opacity = CGFloat(defaults.float(forKey: "\(prefix)_opacity"))
         }
-        if defaults.object(forKey: "\(prefix)_widthScale") != nil {
-            config.widthScale = CGFloat(defaults.float(forKey: "\(prefix)_widthScale"))
+        if defaults.object(forKey: "\(prefix)_pulseEnabled") != nil {
+            config.pulseEnabled = defaults.bool(forKey: "\(prefix)_pulseEnabled")
         }
-        config.appearance = loadAppearance(prefix: prefix, fallback: fallback.appearance)
-        config.horizontalPadding = min(
-            max(config.horizontalPadding, NotchIslandConfig.minHorizontalPadding),
-            NotchIslandConfig.maxHorizontalPadding
-        )
-        config.topOffset = min(max(config.topOffset, NotchIslandConfig.minTopOffset), NotchIslandConfig.maxTopOffset)
-        config.height = min(max(config.height, NotchIslandConfig.minHeight), NotchIslandConfig.maxHeight)
-        config.cornerRadius = min(
-            max(config.cornerRadius, NotchIslandConfig.minCornerRadius),
-            NotchIslandConfig.maxCornerRadius
-        )
-        config.widthScale = min(
-            max(config.widthScale, NotchIslandConfig.minWidthScale),
-            NotchIslandConfig.maxWidthScale
-        )
+        if defaults.object(forKey: "\(prefix)_progressTrimEnabled") != nil {
+            config.progressTrimEnabled = defaults.bool(forKey: "\(prefix)_progressTrimEnabled")
+        }
+        if defaults.object(forKey: "\(prefix)_useCustomTint") != nil {
+            config.useCustomTint = defaults.bool(forKey: "\(prefix)_useCustomTint")
+            config.tintRed = CGFloat(defaults.float(forKey: "\(prefix)_tintRed"))
+            config.tintGreen = CGFloat(defaults.float(forKey: "\(prefix)_tintGreen"))
+            config.tintBlue = CGFloat(defaults.float(forKey: "\(prefix)_tintBlue"))
+        }
+        config.borderWidth = min(max(config.borderWidth, minBorderWidth), maxBorderWidth)
+        config.cornerInset = min(max(config.cornerInset, minCornerInset), maxCornerInset)
+        config.touchSlop = min(max(config.touchSlop, minTouchSlop), maxTouchSlop)
+        config.opacity = min(max(config.opacity, minOpacity), maxOpacity)
         return config
     }
 
-    private static func loadAppearance(prefix: String, fallback: FloatingChromeAppearance) -> FloatingChromeAppearance {
-        var appearance = fallback
-        let defaults = UserDefaults.standard
-        if defaults.object(forKey: "\(prefix)_useMaterial") != nil {
-            appearance.useMaterial = defaults.bool(forKey: "\(prefix)_useMaterial")
-        }
-        if defaults.object(forKey: "\(prefix)_fillBrightness") != nil {
-            appearance.fillBrightness = CGFloat(defaults.float(forKey: "\(prefix)_fillBrightness"))
-        }
-        if defaults.object(forKey: "\(prefix)_fillOpacity") != nil {
-            appearance.fillOpacity = CGFloat(defaults.float(forKey: "\(prefix)_fillOpacity"))
-        }
-        if defaults.object(forKey: "\(prefix)_tintRed") != nil {
-            appearance.tintRed = CGFloat(defaults.float(forKey: "\(prefix)_tintRed"))
-            appearance.tintGreen = CGFloat(defaults.float(forKey: "\(prefix)_tintGreen"))
-            appearance.tintBlue = CGFloat(defaults.float(forKey: "\(prefix)_tintBlue"))
-            appearance.tintOpacity = CGFloat(defaults.float(forKey: "\(prefix)_tintOpacity"))
-        }
-        if defaults.object(forKey: "\(prefix)_borderOpacity") != nil {
-            appearance.borderOpacity = CGFloat(defaults.float(forKey: "\(prefix)_borderOpacity"))
-        }
-        if defaults.object(forKey: "\(prefix)_shadowOpacity") != nil {
-            appearance.shadowOpacity = CGFloat(defaults.float(forKey: "\(prefix)_shadowOpacity"))
-        }
-        if defaults.object(forKey: "\(prefix)_shadowRadius") != nil {
-            appearance.shadowRadius = CGFloat(defaults.float(forKey: "\(prefix)_shadowRadius"))
-        }
-        return appearance
-    }
+    private static var minBorderWidth: CGFloat { EdgeIndicatorConfig.minBorderWidth }
+    private static var maxBorderWidth: CGFloat { EdgeIndicatorConfig.maxBorderWidth }
+    private static var minCornerInset: CGFloat { EdgeIndicatorConfig.minCornerInset }
+    private static var maxCornerInset: CGFloat { EdgeIndicatorConfig.maxCornerInset }
+    private static var minTouchSlop: CGFloat { EdgeIndicatorConfig.minTouchSlop }
+    private static var maxTouchSlop: CGFloat { EdgeIndicatorConfig.maxTouchSlop }
+    private static var minOpacity: CGFloat { EdgeIndicatorConfig.minOpacity }
+    private static var maxOpacity: CGFloat { EdgeIndicatorConfig.maxOpacity }
 
-    private func saveNotchConfig(_ config: NotchIslandConfig) {
-        let prefix = Key.notchPrefix
-        defaults.set(Float(config.horizontalPadding), forKey: "\(prefix)_horizontalPadding")
-        defaults.set(Float(config.topOffset), forKey: "\(prefix)_topOffset")
-        defaults.set(Float(config.height), forKey: "\(prefix)_height")
-        defaults.set(Float(config.cornerRadius), forKey: "\(prefix)_cornerRadius")
-        defaults.set(Float(config.widthScale), forKey: "\(prefix)_widthScale")
-        let appearance = config.appearance
-        defaults.set(appearance.useMaterial, forKey: "\(prefix)_useMaterial")
-        defaults.set(Float(appearance.fillBrightness), forKey: "\(prefix)_fillBrightness")
-        defaults.set(Float(appearance.fillOpacity), forKey: "\(prefix)_fillOpacity")
-        defaults.set(Float(appearance.tintRed), forKey: "\(prefix)_tintRed")
-        defaults.set(Float(appearance.tintGreen), forKey: "\(prefix)_tintGreen")
-        defaults.set(Float(appearance.tintBlue), forKey: "\(prefix)_tintBlue")
-        defaults.set(Float(appearance.tintOpacity), forKey: "\(prefix)_tintOpacity")
-        defaults.set(Float(appearance.borderOpacity), forKey: "\(prefix)_borderOpacity")
-        defaults.set(Float(appearance.shadowOpacity), forKey: "\(prefix)_shadowOpacity")
-        defaults.set(Float(appearance.shadowRadius), forKey: "\(prefix)_shadowRadius")
+    private func saveEdgeConfig(_ config: EdgeIndicatorConfig) {
+        let prefix = Key.edgePrefix
+        defaults.set(Float(config.borderWidth), forKey: "\(prefix)_borderWidth")
+        defaults.set(Float(config.cornerInset), forKey: "\(prefix)_cornerInset")
+        defaults.set(Float(config.touchSlop), forKey: "\(prefix)_touchSlop")
+        defaults.set(Float(config.opacity), forKey: "\(prefix)_opacity")
+        defaults.set(config.pulseEnabled, forKey: "\(prefix)_pulseEnabled")
+        defaults.set(config.progressTrimEnabled, forKey: "\(prefix)_progressTrimEnabled")
+        defaults.set(config.useCustomTint, forKey: "\(prefix)_useCustomTint")
+        defaults.set(Float(config.tintRed), forKey: "\(prefix)_tintRed")
+        defaults.set(Float(config.tintGreen), forKey: "\(prefix)_tintGreen")
+        defaults.set(Float(config.tintBlue), forKey: "\(prefix)_tintBlue")
     }
 }

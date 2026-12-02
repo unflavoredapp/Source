@@ -1348,6 +1348,25 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "live_island_layout" = "Island Layout";
 "live_island_background" = "Island Background";
 "live_island_width" = "Width";
+"live_island_edge_section" = "Edge Indicator";
+"live_island_edge" = "Edge Border";
+"live_island_edge_desc" = "Draw a thin border around the phone edge while a process runs. Touch the border to reveal progress.";
+"live_island_edge_desc_di" = "Optional edge border while tasks run. Hardware Dynamic Island still handles the system Live Activity.";
+"live_island_edge_desc_none" = "Draw a thin border around the screen while a process runs. Touch the border to reveal progress.";
+"live_island_edge_all" = "Show on this device too";
+"live_island_edge_all_desc" = "Also render the edge border on Dynamic Island hardware.";
+"live_island_edge_layout" = "Edge Layout";
+"live_island_edge_appearance" = "Edge Appearance";
+"live_island_edge_width" = "Border Width";
+"live_island_edge_inset" = "Corner Inset";
+"live_island_edge_touch" = "Touch Target";
+"live_island_edge_progress" = "Progress Trim";
+"live_island_edge_pulse" = "Pulse Animation";
+"live_island_edge_opacity" = "Opacity";
+"live_island_edge_tint" = "Border Color";
+"live_island_edge_tint_accent" = "Use Accent Color";
+"live_island_edge_hint" = "Touch the border to reveal the process";
+"live_island_open_task" = "Open Task";
 
 
 "sign_extension_ids" = "Extension Bundle IDs";
