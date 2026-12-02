@@ -24,63 +24,88 @@ class PurchaseManager: @unchecked Sendable {
         return result.map { $0.owned }
     }
 
+    /// Ownership check that resolves bundle IDs → numeric track IDs once (device-family aware)
+    /// and preserves the raw Store `songList` for the download manager / dpInfo path.
     func checkAppOwnershipDetailed(
         appIdentifier: String,
         account: Account,
         countryCode: String = "",
         isFree: Bool = false,
         deviceFamily: DeviceFamily = .phone
-    ) async -> Result<(owned: Bool, songList: [[String: Any]]?), PurchaseError> {
+    ) async -> Result<(trackId: String, owned: Bool, songList: [[String: Any]]?), PurchaseError> {
+        let trackId: String
         do {
-            let trackId = try await resolveTrackId(
+            trackId = try await resolveTrackId(
                 appIdentifier: appIdentifier,
                 countryCode: countryCode,
                 deviceFamily: deviceFamily
             )
+        } catch {
+            return .failure(mapLookupError(error))
+        }
 
-            do {
-                let downloadResult = try await StoreRequest.shared.downloadWithRawSongList(
-                    appIdentifier: trackId,
-                    account: account
-                )
-                let owned = !downloadResult.response.songList.isEmpty
-                return .success((owned: owned,
-                                 songList: owned ? downloadResult.rawSongList : nil))
-            } catch let storeError as StoreError {
-                switch storeError {
-                case .licenseExpired:
-                    do {
-                        let redownloadResponse = try await StoreRequest.shared.redownload(
-                            appIdentifier: trackId,
-                            account: account
-                        )
-                        return .success((owned: !redownloadResponse.songList.isEmpty, songList: nil))
-                    } catch {
-                        return handleOwnershipError(error, isFree: isFree).map { (owned: $0, songList: nil) }
+        do {
+            let downloadResult = try await StoreRequest.shared.downloadWithRawSongList(
+                appIdentifier: trackId,
+                account: account
+            )
+            let owned = !downloadResult.response.songList.isEmpty
+            return .success((
+                trackId: trackId,
+                owned: owned,
+                songList: owned ? downloadResult.rawSongList : nil
+            ))
+        } catch let storeError as StoreError {
+            switch storeError {
+            case .licenseExpired:
+                // Expired license → redownload / download again, keep raw songList for prefetch.
+                do {
+                    let renewed = try await StoreRequest.shared.downloadWithRawSongList(
+                        appIdentifier: trackId,
+                        account: account
+                    )
+                    let owned = !renewed.response.songList.isEmpty
+                    return .success((
+                        trackId: trackId,
+                        owned: owned,
+                        songList: owned ? renewed.rawSongList : nil
+                    ))
+                } catch {
+                    return handleOwnershipError(error, isFree: isFree).map {
+                        (trackId: trackId, owned: $0, songList: nil)
                     }
-            case .notOwned, .invalidLicense:
-                return handleOwnershipError(storeError, isFree: isFree).map { (owned: $0, songList: nil) }
-                default:
-                    return handleOwnershipError(storeError, isFree: isFree).map { (owned: $0, songList: nil) }
                 }
-            } catch {
-                return handleOwnershipError(error, isFree: isFree).map { (owned: $0, songList: nil) }
+            case .notOwned, .invalidLicense:
+                return handleOwnershipError(storeError, isFree: isFree).map {
+                    (trackId: trackId, owned: $0, songList: nil)
+                }
+            default:
+                return handleOwnershipError(storeError, isFree: isFree).map {
+                    (trackId: trackId, owned: $0, songList: nil)
+                }
             }
         } catch {
-            return .failure(.appNotFound(error.localizedDescription))
+            return handleOwnershipError(error, isFree: isFree).map {
+                (trackId: trackId, owned: $0, songList: nil)
+            }
         }
     }
 
+    /// Resolve a bundle id or numeric adam id into the Store track id for this device family.
     private func resolveTrackId(
         appIdentifier: String,
         countryCode: String,
         deviceFamily: DeviceFamily = .phone
     ) async throws -> String {
-        if Int(appIdentifier) != nil {
-            return appIdentifier
+        let trimmed = appIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SearchError.missingIdentifier
+        }
+        if Int(trimmed) != nil {
+            return trimmed
         }
         let trackIdResult = await searchManager.getTrackId(
-            bundleIdentifier: appIdentifier,
+            bundleIdentifier: trimmed,
             countryCode: countryCode,
             deviceFamily: deviceFamily
         )
@@ -92,6 +117,30 @@ class PurchaseManager: @unchecked Sendable {
         }
     }
 
+    /// Keep lookup failures in their real category — don't collapse network/rate-limit into appNotFound.
+    private func mapLookupError(_ error: Error) -> PurchaseError {
+        if let searchError = error as? SearchError {
+            switch searchError {
+            case .appNotFound, .noResults:
+                return .appNotFound(searchError.localizedDescription)
+            case .networkError(let underlying):
+                return .networkError(underlying)
+            case .rateLimited:
+                return .networkError(searchError)
+            case .invalidBundleId, .invalidTrackId, .invalidAppIdentifier, .missingIdentifier, .emptyQuery, .invalidLimit:
+                return .invalidIdentifier(searchError.localizedDescription)
+            case .deviceFamilyUnavailable:
+                return .appNotFound(searchError.localizedDescription)
+            case .invalidResponse:
+                return .networkError(searchError)
+            }
+        }
+        if let purchaseError = error as? PurchaseError {
+            return purchaseError
+        }
+        return .networkError(error)
+    }
+
     private func handleOwnershipError(_ error: Error, isFree: Bool) -> Result<Bool, PurchaseError> {
         if let storeError = error as? StoreError {
             switch storeError {
@@ -101,6 +150,7 @@ class PurchaseManager: @unchecked Sendable {
                 return .failure(.passwordTokenExpired("dl_err_itunes_session_2fa".localized))
             case .authenticationFailed, .userInteractionRequired, .paymentVerificationRequired, .lockedAccount, .invalidCredentials:
                 if isFree {
+                    // Not verified ownership — caller must treat as "unowned / try purchase", not licensed.
                     return .success(false)
                 }
                 return .failure(.passwordTokenExpired(storeError.localizedDescription))
@@ -122,13 +172,25 @@ class PurchaseManager: @unchecked Sendable {
         isFree: Bool = false,
         deviceFamily: DeviceFamily = .phone
     ) async -> Result<PurchaseResult, PurchaseError> {
+        // Resolve once — every Store call and PurchaseResult carries the numeric track id.
+        let trackId: String
+        do {
+            trackId = try await resolveTrackId(
+                appIdentifier: appIdentifier,
+                countryCode: countryCode,
+                deviceFamily: deviceFamily
+            )
+        } catch {
+            return .failure(mapLookupError(error))
+        }
+
         if isFree {
-            let purchaseRes = await performPurchase(appIdentifier: appIdentifier, account: account)
+            let purchaseRes = await performPurchase(trackId: trackId, account: account)
             if case .success = purchaseRes {
                 return purchaseRes
             }
             let ownershipFallback = await checkAppOwnershipDetailed(
-                appIdentifier: appIdentifier,
+                appIdentifier: trackId,
                 account: account,
                 countryCode: countryCode,
                 isFree: true,
@@ -137,14 +199,29 @@ class PurchaseManager: @unchecked Sendable {
             switch ownershipFallback {
             case .success(let fallback):
                 if fallback.owned {
-                    return .success(PurchaseResult(trackId: appIdentifier, success: true, message: "purchase_ok_existing_license".localized, licenseInfo: nil, downloadSongList: fallback.songList))
+                    return .success(PurchaseResult(
+                        trackId: fallback.trackId,
+                        success: true,
+                        message: "purchase_ok_existing_license".localized,
+                        licenseInfo: nil,
+                        downloadSongList: fallback.songList,
+                        licenseVerified: true
+                    ))
                 }
                 if case .failure(let pe) = purchaseRes {
                     switch pe {
                     case .passwordTokenExpired:
                         return purchaseRes
                     case .paymentRequired, .licenseCheckFailed, .networkError, .unknownError:
-                        return .success(PurchaseResult(trackId: appIdentifier, success: true, message: "purchase_skip_free_purchase".localized, licenseInfo: nil))
+                        // Skipped purchase ≠ verified license. Downstream must not treat this as owned.
+                        return .success(PurchaseResult(
+                            trackId: trackId,
+                            success: true,
+                            message: "purchase_skip_free_purchase".localized,
+                            licenseInfo: nil,
+                            downloadSongList: nil,
+                            licenseVerified: false
+                        ))
                     default:
                         return purchaseRes
                     }
@@ -155,7 +232,14 @@ class PurchaseManager: @unchecked Sendable {
                 case .passwordTokenExpired:
                     return .failure(pe)
                 case .paymentRequired, .licenseCheckFailed, .networkError, .unknownError:
-                    return .success(PurchaseResult(trackId: appIdentifier, success: true, message: "purchase_skip_free_ownership".localized, licenseInfo: nil))
+                    return .success(PurchaseResult(
+                        trackId: trackId,
+                        success: true,
+                        message: "purchase_skip_free_ownership".localized,
+                        licenseInfo: nil,
+                        downloadSongList: nil,
+                        licenseVerified: false
+                    ))
                 default:
                     if case .failure = purchaseRes {
                         return purchaseRes
@@ -166,7 +250,7 @@ class PurchaseManager: @unchecked Sendable {
         }
 
         let ownershipResult = await checkAppOwnershipDetailed(
-            appIdentifier: appIdentifier,
+            appIdentifier: trackId,
             account: account,
             countryCode: countryCode,
             isFree: false,
@@ -175,59 +259,60 @@ class PurchaseManager: @unchecked Sendable {
         switch ownershipResult {
         case .success(let ownership):
             if ownership.owned {
-                let result = PurchaseResult(
-                    trackId: appIdentifier,
+                return .success(PurchaseResult(
+                    trackId: ownership.trackId,
                     success: true,
                     message: "purchase_ok_already_owned".localized,
                     licenseInfo: nil,
-                    downloadSongList: ownership.songList
-                )
-                return .success(result)
-            } else {
-                return await performPurchase(appIdentifier: appIdentifier, account: account)
+                    downloadSongList: ownership.songList,
+                    licenseVerified: true
+                ))
             }
+            return await performPurchase(trackId: ownership.trackId, account: account)
         case .failure(let error):
             return .failure(error)
         }
     }
 
     private func performPurchase(
-        appIdentifier: String,
+        trackId: String,
         account: Account
     ) async -> Result<PurchaseResult, PurchaseError> {
         do {
             let _ = try await StoreRequest.shared.purchase(
-                appIdentifier: String(appIdentifier),
+                appIdentifier: trackId,
                 account: account
             )
-            let result = PurchaseResult(
-                trackId: appIdentifier,
+            return .success(PurchaseResult(
+                trackId: trackId,
                 success: true,
                 message: "purchase_ok_zero_price".localized,
-                licenseInfo: nil
-            )
-            return .success(result)
+                licenseInfo: nil,
+                downloadSongList: nil,
+                licenseVerified: true
+            ))
         } catch let storeError as StoreError {
             switch storeError {
             case .authenticationFailed, .invalidCredentials:
                 if let refreshed = await attemptRefreshToken(account: account) {
                     do {
                         let _ = try await StoreRequest.shared.purchase(
-                            appIdentifier: String(appIdentifier),
+                            appIdentifier: trackId,
                             account: refreshed
                         )
                         NotificationCenter.default.post(name: .accountStoreTokensRefreshed, object: refreshed)
-                        let result = PurchaseResult(
-                            trackId: appIdentifier,
+                        return .success(PurchaseResult(
+                            trackId: trackId,
                             success: true,
                             message: "purchase_ok_token_refreshed".localized,
-                            licenseInfo: nil
-                        )
-                        return .success(result)
+                            licenseInfo: nil,
+                            downloadSongList: nil,
+                            licenseVerified: true
+                        ))
                     } catch {
                         return await handlePurchaseError(
                             error as? StoreError ?? .unknownError,
-                            appIdentifier: appIdentifier,
+                            trackId: trackId,
                             account: refreshed
                         )
                     }
@@ -235,7 +320,7 @@ class PurchaseManager: @unchecked Sendable {
             default:
                 break
             }
-            return await handlePurchaseError(storeError, appIdentifier: appIdentifier, account: account)
+            return await handlePurchaseError(storeError, trackId: trackId, account: account)
         } catch {
             return .failure(.networkError(error))
         }
@@ -263,24 +348,25 @@ class PurchaseManager: @unchecked Sendable {
 
     private func handlePurchaseError(
         _ error: StoreError,
-        appIdentifier: String,
+        trackId: String,
         account: Account
     ) async -> Result<PurchaseResult, PurchaseError> {
         switch error {
         case .licenseExpired, .invalidLicense:
             do {
-                let redownloadResponse = try await StoreRequest.shared.redownload(
-                    appIdentifier: appIdentifier,
+                let renewed = try await StoreRequest.shared.downloadWithRawSongList(
+                    appIdentifier: trackId,
                     account: account
                 )
-                if !redownloadResponse.songList.isEmpty {
-                    let result = PurchaseResult(
-                        trackId: appIdentifier,
+                if !renewed.response.songList.isEmpty {
+                    return .success(PurchaseResult(
+                        trackId: trackId,
                         success: true,
                         message: "purchase_ok_redownload".localized,
-                        licenseInfo: nil
-                    )
-                    return .success(result)
+                        licenseInfo: nil,
+                        downloadSongList: renewed.rawSongList,
+                        licenseVerified: true
+                    ))
                 }
                 return .failure(.licenseCheckFailed("purchase_err_no_license".localized))
             } catch {
@@ -318,6 +404,9 @@ struct PurchaseResult {
     let message: String
     let licenseInfo: LicenseInfo?
     var downloadSongList: [[String: Any]]? = nil
+    /// `true` when Store confirmed ownership or a purchase completed.
+    /// `false` for free-app skip paths where purchase/ownership was bypassed — not a verified license.
+    var licenseVerified: Bool = true
 }
 
 struct LicenseInfo {
