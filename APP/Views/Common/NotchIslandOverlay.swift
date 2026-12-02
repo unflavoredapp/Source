@@ -76,31 +76,16 @@ struct EdgeProcessBorderOverlay: View {
                     let config = islandSettings.edgeConfig
                     let tint = borderTint(for: item, config: config)
                     let progress = min(max(item.progress, 0.02), 1)
-                    let inset = max(0, config.cornerInset)
-                    let line = max(1.5, config.borderWidth)
 
                     ZStack {
-                        animatedEdge(
+                        indicatorContent(
+                            kind: config.kind,
                             item: item,
                             config: config,
-                            opacity: config.opacity,
-                            line: line,
-                            inset: inset,
-                            progress: progress
+                            tint: tint,
+                            progress: progress,
+                            size: geo.size
                         )
-                        .allowsHitTesting(false)
-
-                        edgeHitZones(
-                            size: geo.size,
-                            slop: max(config.touchSlop, line + 10),
-                            inset: inset
-                        ) { point in
-                            revealAnchor = anchor(for: point, in: geo.size)
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                revealed = true
-                            }
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        }
 
                         if revealed {
                             Color.black.opacity(0.28)
@@ -149,6 +134,225 @@ struct EdgeProcessBorderOverlay: View {
         case .bottom: return EdgeInsets(top: 0, leading: 24, bottom: ScreenSafeArea.bottom + 88, trailing: 24)
         default: return EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24)
         }
+    }
+
+    // MARK: - Indicator kinds (line is only one option)
+
+    @ViewBuilder
+    private func indicatorContent(
+        kind: EdgeIndicatorKind,
+        item: TaskSnapshotItem,
+        config: EdgeIndicatorConfig,
+        tint: Color,
+        progress: CGFloat,
+        size: CGSize
+    ) -> some View {
+        switch kind {
+        case .edge:
+            let inset = max(0, config.cornerInset)
+            let line = max(1.5, config.borderWidth)
+            ZStack {
+                animatedEdge(
+                    item: item,
+                    config: config,
+                    opacity: config.opacity,
+                    line: line,
+                    inset: inset,
+                    progress: progress
+                )
+                .allowsHitTesting(false)
+                edgeHitZones(
+                    size: size,
+                    slop: max(config.touchSlop, line + 10),
+                    inset: inset
+                ) { point in
+                    reveal(at: point, in: size)
+                }
+            }
+
+        case .capsule:
+            capsuleIndicator(item: item, config: config, tint: tint, progress: progress, size: size)
+
+        case .ambient:
+            ambientIndicator(config: config, tint: tint, progress: progress, size: size)
+
+        case .corners:
+            cornersIndicator(config: config, tint: tint, progress: progress, size: size)
+
+        case .orb:
+            orbIndicator(item: item, config: config, tint: tint, progress: progress, size: size)
+        }
+    }
+
+    private func reveal(at point: CGPoint, in size: CGSize) {
+        revealAnchor = anchor(for: point, in: size)
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            revealed = true
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    private func capsuleIndicator(
+        item: TaskSnapshotItem,
+        config: EdgeIndicatorConfig,
+        tint: Color,
+        progress: CGFloat,
+        size: CGSize
+    ) -> some View {
+        let width = min(size.width * 0.56, 220)
+        return VStack {
+            Button {
+                reveal(at: CGPoint(x: size.width / 2, y: 40), in: size)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol(for: item.kind))
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(tint)
+                    Text(item.title.isEmpty ? label(for: item.kind) : item.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(progressLabel(Double(progress)))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(tint)
+                }
+                .padding(.horizontal, 14)
+                .frame(width: width, height: 34)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .background(Capsule().fill(Color.black.opacity(0.55)))
+                }
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(tint.opacity(config.opacity), lineWidth: 1.2)
+                        .shadow(color: tint.opacity(0.55), radius: 6)
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.top, ScreenSafeArea.top * 0.42 + max(0, config.cornerInset))
+            Spacer(minLength: 0)
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func ambientIndicator(
+        config: EdgeIndicatorConfig,
+        tint: Color,
+        progress: CGFloat,
+        size: CGSize
+    ) -> some View {
+        TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { context in
+            let speed = max(EdgeIndicatorConfig.minAnimationSpeed, config.animationSpeed)
+            let pulse = 0.35 + 0.65 * (0.5 + 0.5 * sin(context.date.timeIntervalSinceReferenceDate * Double(speed) * .pi * 2))
+            let strength = config.opacity * CGFloat(pulse) * (0.45 + 0.55 * progress)
+            ZStack {
+                RadialGradient(
+                    colors: [tint.opacity(strength * 0.35), .clear],
+                    center: .top,
+                    startRadius: 10,
+                    endRadius: size.height * 0.55
+                )
+                RadialGradient(
+                    colors: [tint.opacity(strength * 0.22), .clear],
+                    center: .bottom,
+                    startRadius: 4,
+                    endRadius: size.height * 0.4
+                )
+                // Soft corner washes
+                RadialGradient(
+                    colors: [tint.opacity(strength * 0.28), .clear],
+                    center: .topLeading,
+                    startRadius: 0,
+                    endRadius: 160
+                )
+                RadialGradient(
+                    colors: [tint.opacity(strength * 0.28), .clear],
+                    center: .topTrailing,
+                    startRadius: 0,
+                    endRadius: 160
+                )
+            }
+            .allowsHitTesting(false)
+        }
+        .overlay {
+            // Invisible edge strip so user can tap “the glow” to reveal.
+            edgeHitZones(size: size, slop: max(config.touchSlop, 28), inset: 0) { point in
+                reveal(at: point, in: size)
+            }
+        }
+    }
+
+    private func cornersIndicator(
+        config: EdgeIndicatorConfig,
+        tint: Color,
+        progress: CGFloat,
+        size: CGSize
+    ) -> some View {
+        let arm: CGFloat = 28
+        let thickness = max(2, config.borderWidth)
+        let inset = 10 + config.cornerInset
+        return ZStack {
+            ForEach(0..<4, id: \.self) { index in
+                CornerMark(arm: arm, thickness: thickness)
+                    .stroke(tint.opacity(config.opacity), style: StrokeStyle(lineWidth: thickness, lineCap: .round))
+                    .shadow(color: tint.opacity(0.7), radius: 5)
+                    .frame(width: arm, height: arm)
+                    .rotationEffect(.degrees(Double(index) * 90))
+                    .position(cornerPoint(index: index, size: size, inset: inset, arm: arm))
+                    .opacity(0.45 + 0.55 * progress)
+                    .onTapGesture {
+                        reveal(at: cornerPoint(index: index, size: size, inset: inset, arm: arm), in: size)
+                    }
+            }
+        }
+    }
+
+    private func cornerPoint(index: Int, size: CGSize, inset: CGFloat, arm: CGFloat) -> CGPoint {
+        switch index {
+        case 0: return CGPoint(x: inset + arm / 2, y: inset + arm / 2) // topLeading
+        case 1: return CGPoint(x: size.width - inset - arm / 2, y: inset + arm / 2) // topTrailing
+        case 2: return CGPoint(x: size.width - inset - arm / 2, y: size.height - inset - arm / 2)
+        default: return CGPoint(x: inset + arm / 2, y: size.height - inset - arm / 2)
+        }
+    }
+
+    private func orbIndicator(
+        item: TaskSnapshotItem,
+        config: EdgeIndicatorConfig,
+        tint: Color,
+        progress: CGFloat,
+        size: CGSize
+    ) -> some View {
+        let diameter: CGFloat = 46
+        return ZStack(alignment: .topTrailing) {
+            Color.clear
+            Button {
+                reveal(at: CGPoint(x: size.width - 36, y: ScreenSafeArea.top + 24), in: size)
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(.ultraThinMaterial)
+                        .background(Circle().fill(Color.black.opacity(0.55)))
+                    Circle()
+                        .stroke(tint.opacity(0.22), lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(tint.opacity(config.opacity), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .shadow(color: tint.opacity(0.7), radius: 5)
+                    Image(systemName: symbol(for: item.kind))
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(tint)
+                }
+                .frame(width: diameter, height: diameter)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, ScreenSafeArea.top * 0.55 + 4)
+            .padding(.trailing, 14 + config.cornerInset)
+        }
+        .frame(width: size.width, height: size.height)
     }
 
     // MARK: - Border animations
@@ -536,6 +740,20 @@ struct EdgeProcessBorderOverlay: View {
         default:
             break
         }
+    }
+}
+
+/// Simple L-shaped corner tick used by the corners indicator.
+private struct CornerMark: Shape {
+    var arm: CGFloat
+    var thickness: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
+        return path
     }
 }
 

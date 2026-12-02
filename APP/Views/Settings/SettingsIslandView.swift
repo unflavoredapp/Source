@@ -59,7 +59,7 @@ struct SettingsIslandView: View {
             Section {
                 Toggle(isOn: $islandSettings.showsEdgeIndicator) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("live_island_edge".localized)
+                        Text("live_island_indicator".localized)
                         Text(edgeSubtitle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -80,48 +80,82 @@ struct SettingsIslandView: View {
                     .toggleStyle(SoundingToggleStyle())
                 }
 
+                Picker("live_island_kind".localized, selection: kindBinding) {
+                    ForEach(EdgeIndicatorKind.allCases) { kind in
+                        Text(kind.titleKey.localized).tag(kind)
+                    }
+                }
+
+                Text(islandSettings.edgeConfig.kind.hintKey.localized)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 edgePreview
                     .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
             } header: {
-                Text("live_island_edge_section".localized)
+                Text("live_island_indicator_section".localized)
             }
             .disabled(!islandSettings.isEnabled)
             .opacity(islandSettings.isEnabled ? 1 : 0.45)
 
-            Section {
-                islandSlider(
-                    title: "live_island_edge_width".localized,
-                    value: edgeBinding(\.borderWidth),
-                    range: EdgeIndicatorConfig.minBorderWidth...EdgeIndicatorConfig.maxBorderWidth
-                )
-                islandSlider(
-                    title: "live_island_edge_inset".localized,
-                    value: edgeBinding(\.cornerInset),
-                    range: EdgeIndicatorConfig.minCornerInset...EdgeIndicatorConfig.maxCornerInset,
-                    step: 0.5
-                )
-                islandSlider(
-                    title: "live_island_edge_touch".localized,
-                    value: edgeBinding(\.touchSlop),
-                    range: EdgeIndicatorConfig.minTouchSlop...EdgeIndicatorConfig.maxTouchSlop
-                )
-            } header: {
-                sectionHeader(
-                    title: "live_island_edge_layout".localized,
-                    reset: { islandSettings.resetEdgeConfig() }
-                )
-            }
-            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
-            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
-
-            Section {
-                Picker("live_island_edge_anim".localized, selection: animationStyleBinding) {
-                    ForEach(EdgeBorderAnimationStyle.allCases) { style in
-                        Text(style.titleKey.localized).tag(style)
-                    }
+            if islandSettings.edgeConfig.kind.usesEdgeLayout {
+                Section {
+                    islandSlider(
+                        title: "live_island_edge_width".localized,
+                        value: edgeBinding(\.borderWidth),
+                        range: EdgeIndicatorConfig.minBorderWidth...EdgeIndicatorConfig.maxBorderWidth
+                    )
+                    islandSlider(
+                        title: "live_island_edge_inset".localized,
+                        value: edgeBinding(\.cornerInset),
+                        range: EdgeIndicatorConfig.minCornerInset...EdgeIndicatorConfig.maxCornerInset,
+                        step: 0.5
+                    )
+                    islandSlider(
+                        title: "live_island_edge_touch".localized,
+                        value: edgeBinding(\.touchSlop),
+                        range: EdgeIndicatorConfig.minTouchSlop...EdgeIndicatorConfig.maxTouchSlop
+                    )
+                } header: {
+                    sectionHeader(
+                        title: "live_island_edge_layout".localized,
+                        reset: { islandSettings.resetEdgeConfig() }
+                    )
                 }
+                .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+                .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
+            }
 
-                if islandSettings.edgeConfig.animationStyle.needsTimeline {
+            if islandSettings.edgeConfig.kind.usesEdgeAnimation {
+                Section {
+                    Picker("live_island_edge_anim".localized, selection: animationStyleBinding) {
+                        ForEach(EdgeBorderAnimationStyle.allCases) { style in
+                            Text(style.titleKey.localized).tag(style)
+                        }
+                    }
+
+                    if islandSettings.edgeConfig.animationStyle.needsTimeline {
+                        islandSlider(
+                            title: "live_island_edge_anim_speed".localized,
+                            value: edgeBinding(\.animationSpeed),
+                            range: EdgeIndicatorConfig.minAnimationSpeed...EdgeIndicatorConfig.maxAnimationSpeed,
+                            format: { String(format: "%.2fx", $0) },
+                            step: 0.05
+                        )
+                    }
+
+                    Text(animationHint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("live_island_edge_anim_section".localized)
+                }
+                .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+                .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
+            }
+
+            if islandSettings.edgeConfig.kind == .ambient || islandSettings.edgeConfig.kind == .orb {
+                Section {
                     islandSlider(
                         title: "live_island_edge_anim_speed".localized,
                         value: edgeBinding(\.animationSpeed),
@@ -129,16 +163,12 @@ struct SettingsIslandView: View {
                         format: { String(format: "%.2fx", $0) },
                         step: 0.05
                     )
+                } header: {
+                    Text("live_island_edge_anim_section".localized)
                 }
-
-                Text(animationHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } header: {
-                Text("live_island_edge_anim_section".localized)
+                .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+                .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
             }
-            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
-            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
 
             Section {
                 percentSlider(
@@ -252,6 +282,17 @@ struct SettingsIslandView: View {
         )
     }
 
+    private var kindBinding: Binding<EdgeIndicatorKind> {
+        Binding(
+            get: { islandSettings.edgeConfig.kind },
+            set: { kind in
+                var config = islandSettings.edgeConfig
+                config.kind = kind
+                islandSettings.edgeConfig = config
+            }
+        )
+    }
+
     private var animationStyleBinding: Binding<EdgeBorderAnimationStyle> {
         Binding(
             get: { islandSettings.edgeConfig.animationStyle },
@@ -310,11 +351,11 @@ struct SettingsIslandView: View {
     private var edgeSubtitle: String {
         switch cutout {
         case .notch:
-            return "live_island_edge_desc".localized
+            return "live_island_indicator_desc".localized
         case .dynamicIsland:
-            return "live_island_edge_desc_di".localized
+            return "live_island_indicator_desc_di".localized
         case .none:
-            return "live_island_edge_desc_none".localized
+            return "live_island_indicator_desc_none".localized
         }
     }
 
@@ -329,9 +370,7 @@ struct SettingsIslandView: View {
 
     private var edgePreview: some View {
         let config = islandSettings.edgeConfig
-        let line = max(1.5, config.borderWidth)
-        let shape = DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset)
-        let trimTo: CGFloat = config.animationStyle == .progress ? 0.42 : 1
+        let tint = previewTint.opacity(config.opacity)
         return ZStack {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(Color.black)
@@ -342,11 +381,56 @@ struct SettingsIslandView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 6)
 
-            previewStroke(shape: shape, config: config, line: line, trimTo: trimTo)
+            switch config.kind {
+            case .edge:
+                let line = max(1.5, config.borderWidth)
+                let shape = DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset)
+                let trimTo: CGFloat = config.animationStyle == .progress ? 0.42 : 1
+                previewStroke(shape: shape, config: config, line: line, trimTo: trimTo)
+            case .capsule:
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+                    .overlay(Capsule().strokeBorder(tint, lineWidth: 1.2))
+                    .frame(width: 140, height: 28)
+                    .padding(.top, 36)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            case .ambient:
+                RadialGradient(colors: [tint.opacity(0.45), .clear], center: .top, startRadius: 4, endRadius: 90)
+                RadialGradient(colors: [tint.opacity(0.25), .clear], center: .bottom, startRadius: 2, endRadius: 70)
+            case .corners:
+                ForEach(0..<4, id: \.self) { index in
+                    Path { path in
+                        path.move(to: .zero)
+                        path.addLine(to: CGPoint(x: 0, y: 16))
+                        path.move(to: .zero)
+                        path.addLine(to: CGPoint(x: 16, y: 0))
+                    }
+                    .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .frame(width: 16, height: 16)
+                    .rotationEffect(.degrees(Double(index) * 90))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(forCorner: index))
+                    .padding(14)
+                }
+            case .orb:
+                ZStack {
+                    Circle().stroke(tint.opacity(0.25), lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: 0.42)
+                        .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(tint)
+                }
+                .frame(width: 36, height: 36)
+                .padding(.top, 34)
+                .padding(.trailing, 18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
 
             VStack(spacing: 6) {
                 Spacer(minLength: 36)
-                Text("live_island_edge_hint".localized)
+                Text(config.kind.hintKey.localized)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
                     .multilineTextAlignment(.center)
@@ -360,6 +444,15 @@ struct SettingsIslandView: View {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    private func alignment(forCorner index: Int) -> Alignment {
+        switch index {
+        case 0: return .topLeading
+        case 1: return .topTrailing
+        case 2: return .bottomTrailing
+        default: return .bottomLeading
+        }
     }
 
     @ViewBuilder

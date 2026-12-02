@@ -25,6 +25,40 @@ enum EdgeBorderColorMode: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
+/// What kind of in-app process indicator to show (line is only one option).
+enum EdgeIndicatorKind: String, CaseIterable, Identifiable, Equatable {
+    case edge
+    case capsule
+    case ambient
+    case corners
+    case orb
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .edge: return "live_island_kind_edge"
+        case .capsule: return "live_island_kind_capsule"
+        case .ambient: return "live_island_kind_ambient"
+        case .corners: return "live_island_kind_corners"
+        case .orb: return "live_island_kind_orb"
+        }
+    }
+
+    var hintKey: String {
+        switch self {
+        case .edge: return "live_island_kind_edge_hint"
+        case .capsule: return "live_island_kind_capsule_hint"
+        case .ambient: return "live_island_kind_ambient_hint"
+        case .corners: return "live_island_kind_corners_hint"
+        case .orb: return "live_island_kind_orb_hint"
+        }
+    }
+
+    var usesEdgeLayout: Bool { self == .edge }
+    var usesEdgeAnimation: Bool { self == .edge }
+}
+
 /// Motion style for the screen-edge process indicator (not just a static line).
 enum EdgeBorderAnimationStyle: String, CaseIterable, Identifiable, Equatable {
     case glow
@@ -57,8 +91,9 @@ enum EdgeBorderAnimationStyle: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// Screen-edge process rim — visible while a task runs; touch the border to reveal details.
+/// In-app process indicator — rim, capsule, ambient wash, corners, or orb.
 struct EdgeIndicatorConfig: Equatable {
+    var kind: EdgeIndicatorKind
     var borderWidth: CGFloat
     var cornerInset: CGFloat
     var touchSlop: CGFloat
@@ -80,8 +115,9 @@ struct EdgeIndicatorConfig: Equatable {
     /// Rainbow spin speed (cycles per second).
     var rainbowSpeed: CGFloat
 
-    /// Defaults match the continuous glowing rim mockup (full loop, wraps notch).
+    /// Defaults: capsule under the notch (non-line), not a full edge rim.
     static let `default` = EdgeIndicatorConfig(
+        kind: .capsule,
         borderWidth: 2.5,
         cornerInset: 1,
         touchSlop: 20,
@@ -307,6 +343,10 @@ final class IslandSettings: ObservableObject {
     private static func loadEdgeConfig(prefix: String, fallback: EdgeIndicatorConfig) -> EdgeIndicatorConfig {
         var config = fallback
         let defaults = UserDefaults.standard
+        if let kindRaw = defaults.string(forKey: "\(prefix)_kind"),
+           let kind = EdgeIndicatorKind(rawValue: kindRaw) {
+            config.kind = kind
+        }
         if defaults.object(forKey: "\(prefix)_borderWidth") != nil {
             config.borderWidth = CGFloat(defaults.float(forKey: "\(prefix)_borderWidth"))
         }
@@ -385,6 +425,7 @@ final class IslandSettings: ObservableObject {
 
     private func saveEdgeConfig(_ config: EdgeIndicatorConfig) {
         let prefix = Key.edgePrefix
+        defaults.set(config.kind.rawValue, forKey: "\(prefix)_kind")
         defaults.set(Float(config.borderWidth), forKey: "\(prefix)_borderWidth")
         defaults.set(Float(config.cornerInset), forKey: "\(prefix)_cornerInset")
         defaults.set(Float(config.touchSlop), forKey: "\(prefix)_touchSlop")
