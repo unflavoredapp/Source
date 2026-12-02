@@ -1338,6 +1338,16 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "live_island_sign" = "Signing";
 "live_island_decrypt" = "Decryption";
 "live_island_install" = "Installation";
+"live_island_notch_section" = "Notch Island";
+"live_island_notch" = "In-App Island";
+"live_island_notch_desc" = "Show a customizable progress pill under the notch while tasks run (iPhone 13–style screens).";
+"live_island_notch_desc_di" = "Optional in-app progress pill. Hardware Dynamic Island still handles the system Live Activity.";
+"live_island_notch_desc_none" = "Show an in-app progress pill at the top while tasks run.";
+"live_island_notch_all" = "Show on this device too";
+"live_island_notch_all_desc" = "Also render the soft island on Dynamic Island hardware.";
+"live_island_layout" = "Island Layout";
+"live_island_background" = "Island Background";
+"live_island_width" = "Width";
 
 
 "sign_extension_ids" = "Extension Bundle IDs";
