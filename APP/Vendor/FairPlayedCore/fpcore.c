@@ -1,4 +1,5 @@
 #include "fpcore.h"
+#include "fp_page.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -140,11 +141,23 @@ static bool pwrite_full(int fd, const void *buf, size_t n, off_t off) {
     return true;
 }
 
+#ifndef CPU_ARCH_ABI64_32
+#define CPU_ARCH_ABI64_32 0x02000000
+#endif
+#ifndef CPU_TYPE_ARM64_32
+#define CPU_TYPE_ARM64_32 (CPU_TYPE_ARM | CPU_ARCH_ABI64_32)
+#endif
+
+static bool fp_is_arm64_family(uint32_t cputype) {
+    return cputype == CPU_TYPE_ARM64 || cputype == CPU_TYPE_ARM64_32;
+}
+
 const char *fp_mode_name(int mode) {
     switch (mode) {
         case FP_MODE_R_CID2:  return "R/cryptid2";
         case FP_MODE_RX_CID1: return "RX/cryptid1";
         case FP_MODE_R_CID1:  return "R/cryptid1";
+        case FP_MODE_NATIVE:  return "native/cryptid";
     }
     return "?";
 }
@@ -221,7 +234,8 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *er
                 struct fat_arch fa; if (!pread_full(fd, &fa, sizeof fa, p)) break; p += sizeof fa;
                 o = OSSwapBigToHostInt32(fa.offset); sz = OSSwapBigToHostInt32(fa.size); ct = OSSwapBigToHostInt32(fa.cputype);
             }
-            if (ct != CPU_TYPE_ARM64) continue;
+            // ARM64 (iPhone/TV/Vision) + ARM64_32 (Watch) — hand-rolled for device packages.
+            if (!fp_is_arm64_family(ct)) continue;
             if (o + sz > (uint64_t)st.st_size) {
                 snprintf(err, errlen, "slice %u exceeds file", i);
                 rc = -1;
@@ -240,7 +254,7 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *er
         fp_slice_t parsed;
         rc = parse_thin(fd, 0, (uint64_t)st.st_size, &parsed, err, errlen);
         if (rc == 0) {
-            if (parsed.cputype == CPU_TYPE_ARM64) {
+            if (fp_is_arm64_family(parsed.cputype)) {
                 slices[0] = parsed;
                 *count = 1;
             } else {
@@ -267,7 +281,18 @@ int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, ui
     if (!s->has_enc || s->cryptsize == 0) return -1;
     if ((uint64_t)s->cryptoff + s->cryptsize > s->slice_size) { res->mmap_errno = EINVAL; return -1; }
     if (s->slice_off % pg) { res->mmap_errno = EINVAL; return -1; }
-    if (s->cryptoff % pg) { res->mremap_errno = EINVAL; return -1; }
+
+    // Page-align the remap window so 4K LC crypt ranges work on 16K devices
+    // (tvOS / watchOS / visionOS Store packages often need this).
+    uint64_t remap_off = 0, remap_len = 0;
+    uint64_t map_file_off = 0, map_len = 0, read_bias = 0;
+    if (!fp_map_window_for_crypt(
+            s->slice_off, s->cryptoff, s->cryptsize, s->slice_size, pg,
+            &map_file_off, &map_len, &read_bias, &remap_off, &remap_len
+        )) {
+        res->mremap_errno = EINVAL;
+        return -1;
+    }
 
     int fd = open(path, O_RDONLY);
     if (fd < 0) { res->mmap_errno = errno; return -1; }
@@ -284,9 +309,8 @@ int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, ui
         }
     }
 
-    uint64_t map_len = ((uint64_t)s->cryptoff + s->cryptsize + pg - 1) & ~(pg - 1);
     int prot = PROT_READ | (mode == FP_MODE_RX_CID1 ? PROT_EXEC : 0);
-    uint8_t *base = mmap(NULL, map_len, prot, MAP_PRIVATE, fd, (off_t)s->slice_off);
+    uint8_t *base = mmap(NULL, map_len, prot, MAP_PRIVATE, fd, (off_t)map_file_off);
     if (base == MAP_FAILED) { res->mmap_errno = errno; close(fd); res->ms = now_ms() - t0; return -1; }
 
     uint8_t *orig = mmap(NULL, s->cryptsize, PROT_READ, MAP_PRIVATE, fd, (off_t)(s->slice_off + s->cryptoff));
@@ -303,9 +327,15 @@ int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, ui
         munmap(orig, s->cryptsize); munmap(base, map_len); close(fd); res->mmap_errno = EIO; return -1;
     }
 
-    uint32_t cid = (mode == FP_MODE_R_CID2) ? 2 : 1;
+    uint32_t cid;
+    switch (mode) {
+        case FP_MODE_R_CID2:  cid = 2; break;
+        case FP_MODE_NATIVE:  cid = s->cryptid ? s->cryptid : 1; break;
+        default:              cid = 1; break;
+    }
     errno = 0;
-    res->mremap_ret = do_mremap_encrypted(base + s->cryptoff, s->cryptsize, cid, s->cputype, s->cpusubtype);
+    // Remap the full page-aligned window; clear text is later copied from cryptoff bias.
+    res->mremap_ret = do_mremap_encrypted(base, remap_len, cid, s->cputype, s->cpusubtype);
     res->mremap_errno = res->mremap_ret == 0 ? 0 : errno;
 
     if (res->mremap_ret == 0) {
@@ -315,12 +345,20 @@ int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, ui
             uint64_t off = i * pg;
             uint64_t n = (off + pg <= s->cryptsize) ? pg : (s->cryptsize - off);
             vm_size_t got = 0;
-            kern_return_t kr = vm_read_overwrite(mach_task_self(), (vm_address_t)(base + s->cryptoff + off), (vm_size_t)n,
-                                                 (vm_address_t)(dec + off), &got);
+            kern_return_t kr = vm_read_overwrite(
+                mach_task_self(),
+                (vm_address_t)(base + read_bias + off),
+                (vm_size_t)n,
+                (vm_address_t)(dec + off),
+                &got
+            );
             if (kr == KERN_SUCCESS && got == n) {
                 res->pages_ok++;
             } else {
-                if (!res->first_fail_kr) { res->first_fail_kr = kr ? kr : -1; res->first_fail_off = s->cryptoff + off; }
+                if (!res->first_fail_kr) {
+                    res->first_fail_kr = kr ? kr : -1;
+                    res->first_fail_off = s->cryptoff + off;
+                }
                 memset(dec + off, 0, n);
             }
         }
@@ -415,8 +453,11 @@ int fp_decrypt_file(const char *in_path, const char *out_path, fp_log_t log,
 
     int out = open(out_path, O_RDWR);
     if (out < 0) { logf_(log, ctx, "  open out: %s", strerror(errno)); return -1; }
+    // Hand-rolled order: FairPlayed R/cid2 first, then native LC cryptid (Store IPAs),
+    // then classic RX/R cid1. Applies to phone/pad/tv/watch/vision packages.
     const int order[][2] = {
         {FP_MODE_R_CID2, 0}, {FP_MODE_R_CID2, 1},
+        {FP_MODE_NATIVE, 0}, {FP_MODE_NATIVE, 1},
         {FP_MODE_RX_CID1, 0}, {FP_MODE_RX_CID1, 1},
         {FP_MODE_R_CID1, 0}, {FP_MODE_R_CID1, 1},
     };

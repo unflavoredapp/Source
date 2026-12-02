@@ -22,6 +22,25 @@ final class DeviceFamilySupportTests: XCTestCase {
         XCTAssertNil(DeviceFamily.phone.formattedMinimumOS(""))
     }
 
+    func testHandRolledFairPlayProfiles() {
+        let phone = DeviceFamilyFairPlay.profile(for: .phone)
+        XCTAssertTrue(phone.supportsMremap)
+        XCTAssertTrue(phone.skipNestedWatch)
+        XCTAssertNotEqual(phone.treeFlags, 0)
+
+        let watch = DeviceFamilyFairPlay.profile(for: .watch)
+        XCTAssertTrue(watch.supportsMremap)
+        XCTAssertFalse(watch.skipNestedWatch)
+        XCTAssertEqual(watch.treeFlags, 0)
+
+        let tv = DeviceFamilyFairPlay.profile(for: .tv)
+        XCTAssertEqual(tv.treeFlags, 0)
+        XCTAssertTrue(tv.supportsMremap)
+
+        let mac = DeviceFamilyFairPlay.profile(for: .mac)
+        XCTAssertFalse(mac.supportsMremap)
+    }
+
     func testDecodeAcceptsTokensAndLegacyDisplayNames() {
         XCTAssertEqual(DeviceFamily.decode("tv"), .tv)
         XCTAssertEqual(DeviceFamily.decode("Apple TV"), .tv)
