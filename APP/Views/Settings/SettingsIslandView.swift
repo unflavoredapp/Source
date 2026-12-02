@@ -80,13 +80,9 @@ struct SettingsIslandView: View {
                     .toggleStyle(SoundingToggleStyle())
                 }
 
-                Picker("live_island_kind".localized, selection: kindBinding) {
-                    ForEach(EdgeIndicatorKind.allCases) { kind in
-                        Text(kind.titleKey.localized).tag(kind)
-                    }
-                }
-
-                Text(islandSettings.edgeConfig.kind.hintKey.localized)
+                Text("live_island_kind_edge".localized)
+                    .font(.body.weight(.semibold))
+                Text("live_island_kind_edge_hint".localized)
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -97,65 +93,48 @@ struct SettingsIslandView: View {
             }
             .disabled(!islandSettings.isEnabled)
             .opacity(islandSettings.isEnabled ? 1 : 0.45)
-
-            if islandSettings.edgeConfig.kind.usesEdgeLayout {
-                Section {
-                    islandSlider(
-                        title: "live_island_edge_width".localized,
-                        value: edgeBinding(\.borderWidth),
-                        range: EdgeIndicatorConfig.minBorderWidth...EdgeIndicatorConfig.maxBorderWidth
-                    )
-                    islandSlider(
-                        title: "live_island_edge_inset".localized,
-                        value: edgeBinding(\.cornerInset),
-                        range: EdgeIndicatorConfig.minCornerInset...EdgeIndicatorConfig.maxCornerInset,
-                        step: 0.5
-                    )
-                    islandSlider(
-                        title: "live_island_edge_touch".localized,
-                        value: edgeBinding(\.touchSlop),
-                        range: EdgeIndicatorConfig.minTouchSlop...EdgeIndicatorConfig.maxTouchSlop
-                    )
-                } header: {
-                    sectionHeader(
-                        title: "live_island_edge_layout".localized,
-                        reset: { islandSettings.resetEdgeConfig() }
-                    )
+            .onAppear {
+                if islandSettings.edgeConfig.kind != .edge {
+                    var config = islandSettings.edgeConfig
+                    config.kind = .edge
+                    islandSettings.edgeConfig = config
                 }
-                .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
-                .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
             }
 
-            if islandSettings.edgeConfig.kind.usesEdgeAnimation {
-                Section {
-                    Picker("live_island_edge_anim".localized, selection: animationStyleBinding) {
-                        ForEach(EdgeBorderAnimationStyle.allCases) { style in
-                            Text(style.titleKey.localized).tag(style)
-                        }
-                    }
-
-                    if islandSettings.edgeConfig.animationStyle.needsTimeline {
-                        islandSlider(
-                            title: "live_island_edge_anim_speed".localized,
-                            value: edgeBinding(\.animationSpeed),
-                            range: EdgeIndicatorConfig.minAnimationSpeed...EdgeIndicatorConfig.maxAnimationSpeed,
-                            format: { String(format: "%.2fx", $0) },
-                            step: 0.05
-                        )
-                    }
-
-                    Text(animationHint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    Text("live_island_edge_anim_section".localized)
-                }
-                .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
-                .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
+            Section {
+                islandSlider(
+                    title: "live_island_edge_width".localized,
+                    value: edgeBinding(\.borderWidth),
+                    range: EdgeIndicatorConfig.minBorderWidth...EdgeIndicatorConfig.maxBorderWidth
+                )
+                islandSlider(
+                    title: "live_island_edge_inset".localized,
+                    value: edgeBinding(\.cornerInset),
+                    range: EdgeIndicatorConfig.minCornerInset...EdgeIndicatorConfig.maxCornerInset,
+                    step: 0.5
+                )
+                islandSlider(
+                    title: "live_island_edge_touch".localized,
+                    value: edgeBinding(\.touchSlop),
+                    range: EdgeIndicatorConfig.minTouchSlop...EdgeIndicatorConfig.maxTouchSlop
+                )
+            } header: {
+                sectionHeader(
+                    title: "live_island_edge_layout".localized,
+                    reset: { islandSettings.resetEdgeConfig() }
+                )
             }
+            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
 
-            if islandSettings.edgeConfig.kind == .ambient || islandSettings.edgeConfig.kind == .orb {
-                Section {
+            Section {
+                Picker("live_island_edge_anim".localized, selection: animationStyleBinding) {
+                    ForEach(EdgeBorderAnimationStyle.allCases) { style in
+                        Text(style.titleKey.localized).tag(style)
+                    }
+                }
+
+                if islandSettings.edgeConfig.animationStyle.needsTimeline {
                     islandSlider(
                         title: "live_island_edge_anim_speed".localized,
                         value: edgeBinding(\.animationSpeed),
@@ -163,12 +142,16 @@ struct SettingsIslandView: View {
                         format: { String(format: "%.2fx", $0) },
                         step: 0.05
                     )
-                } header: {
-                    Text("live_island_edge_anim_section".localized)
                 }
-                .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
-                .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
+
+                Text(animationHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("live_island_edge_anim_section".localized)
             }
+            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
 
             Section {
                 percentSlider(
@@ -369,7 +352,8 @@ struct SettingsIslandView: View {
     // MARK: - Preview
 
     private var edgePreview: some View {
-        let config = islandSettings.edgeConfig
+        var config = islandSettings.edgeConfig
+        config.kind = .edge
         let tint = previewTint.opacity(config.opacity)
         return ZStack {
             RoundedRectangle(cornerRadius: 26, style: .continuous)

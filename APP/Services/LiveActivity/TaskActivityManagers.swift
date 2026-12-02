@@ -42,8 +42,16 @@ final class DecryptActivityManager {
     }
 
     func start(key: String, title: String, step: String, detail: String = "") {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled,
-              IslandSettings.shared.isVisible(IslandTaskKind.decrypt) else { return }
+        guard IslandSettings.shared.isVisible(IslandTaskKind.decrypt) else { return }
+        TaskSnapshotStore.upsert(
+            key: key,
+            title: title,
+            kind: IslandTaskKind.decrypt,
+            phase: step,
+            progress: 0,
+            status: "running"
+        )
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         if activities[key] != nil {
             update(key: key, step: step, detail: detail)
             return
@@ -66,14 +74,6 @@ final class DecryptActivityManager {
             activities[key] = activity
             lastSteps[key] = step
             lastCounts[key] = 0
-            TaskSnapshotStore.upsert(
-                key: key,
-                title: title,
-                kind: IslandTaskKind.decrypt,
-                phase: step,
-                progress: 0,
-                status: "running"
-            )
             observeEnd(for: key, activity: activity)
         } catch {
             log.error("decrypt start failed \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -222,8 +222,16 @@ final class InstallActivityManager {
     }
 
     func start(key: String, title: String, step: String, detail: String = "") {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled,
-              IslandSettings.shared.isVisible(IslandTaskKind.install) else { return }
+        guard IslandSettings.shared.isVisible(IslandTaskKind.install) else { return }
+        TaskSnapshotStore.upsert(
+            key: key,
+            title: title,
+            kind: IslandTaskKind.install,
+            phase: step,
+            progress: 0,
+            status: "running"
+        )
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         if activities[key] != nil {
             update(key: key, step: step, detail: detail)
             return
@@ -244,14 +252,6 @@ final class InstallActivityManager {
             )
             activities[key] = activity
             lastSteps[key] = step
-            TaskSnapshotStore.upsert(
-                key: key,
-                title: title,
-                kind: IslandTaskKind.install,
-                phase: step,
-                progress: 0,
-                status: "running"
-            )
             observeEnd(for: key, activity: activity)
         } catch {
             log.error("install start failed \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")

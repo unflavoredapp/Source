@@ -40,6 +40,53 @@ enum StorePlatformVersionLookup {
         let displayVersion: String?
     }
 
+    /// One platform row for the all-device IPA lookup sheet.
+    struct DeviceOffer: Identifiable, Equatable {
+        let family: DeviceFamily
+        let offer: Offer?
+        let errorDescription: String?
+
+        var id: String { family.rawValue }
+        var isAvailable: Bool { offer != nil }
+    }
+
+    /// Lookup latest Store offers for every supported device family in parallel.
+    static func lookupAllDeviceOffers(
+        adamId: Int,
+        countryCode: String,
+        bundleId: String = ""
+    ) async -> [DeviceOffer] {
+        await withTaskGroup(of: DeviceOffer.self) { group in
+            for family in DeviceFamily.allCases {
+                group.addTask {
+                    do {
+                        let offer = try await latestOffer(
+                            adamId: adamId,
+                            countryCode: countryCode,
+                            deviceFamily: family,
+                            bundleId: bundleId
+                        )
+                        return DeviceOffer(family: family, offer: offer, errorDescription: nil)
+                    } catch {
+                        return DeviceOffer(
+                            family: family,
+                            offer: nil,
+                            errorDescription: error.localizedDescription
+                        )
+                    }
+                }
+            }
+            var rows: [DeviceOffer] = []
+            for await row in group {
+                rows.append(row)
+            }
+            let order = DeviceFamily.allCases
+            return rows.sorted {
+                (order.firstIndex(of: $0.family) ?? 0) < (order.firstIndex(of: $1.family) ?? 0)
+            }
+        }
+    }
+
     static func latestOffer(
         adamId: Int,
         countryCode: String,

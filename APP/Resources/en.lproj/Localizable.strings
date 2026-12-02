@@ -1463,3 +1463,8 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "appstorectl_err_missing_dep" = "Missing dependency: %@. Install zip and the full appstorectl .deb (includes appstorectl-decrypt).";
 "appstorectl_copy_command" = "Copy NewTerm command";
 "dc_reason_ctl_preferred" = "AppStoreCTL is preferred. Use Search › AppStoreCTL to install and export a decrypted IPA instead of FairPlay on a CDN download.";
+
+"mac_dpinfo_fallback_phone" = "Mac package uses an unsupported Store transport. Queued the iPhone IPA instead.";
+"device_packages_title" = "Packages by Device";
+"device_packages_unavailable" = "Not listed";
+"device_packages_download" = "Get";

@@ -818,6 +818,12 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                         SoundEffects.play(.success)
                     } else if request.runtime.status == .failed {
                         SoundEffects.play(.error)
+                        // Mac StoreAgent only unwraps dpInfo version 3. Newer packages fail —
+                        // automatically queue the iPhone IPA when that happens.
+                        if request.package.deviceFamily == .mac,
+                           Self.isUnsupportedMacDPInfoError(request.runtime.error) {
+                            self.queuePhoneIPAFallback(from: request)
+                        }
                     }
 
                     self.activeDownloads.remove(request.id)
@@ -826,6 +832,47 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 }
             }
         )
+    }
+
+    private static func isUnsupportedMacDPInfoError(_ message: String?) -> Bool {
+        guard let message, !message.isEmpty else { return false }
+        let lower = message.lowercased()
+        return lower.contains("unsupported mac transport dpinfo")
+            || lower.contains("unsupported mac transport dplnfo")
+    }
+
+    /// When Mac unwrap can't handle the Store transport version, fetch the iPhone IPA instead.
+    @MainActor
+    private func queuePhoneIPAFallback(from failed: DownloadRequest) {
+        guard !failed.package.isTestFlight else { return }
+        let adamId = failed.package.identifier
+        guard adamId > 0 else { return }
+
+        failed.runtime.error = [
+            failed.runtime.error,
+            "mac_dpinfo_fallback_phone".localized
+        ]
+        .compactMap { $0 }
+        .filter { !$0.isEmpty }
+        .joined(separator: "\n")
+
+        let downloadId = addDownload(
+            bundleIdentifier: failed.bundleIdentifier,
+            name: failed.name,
+            version: failed.version,
+            identifier: adamId,
+            iconURL: failed.package.iconURL,
+            versionId: nil,
+            price: failed.package.price,
+            currency: failed.package.currency,
+            deviceFamily: .phone
+        )
+        guard let phoneRequest = downloadRequests.first(where: { $0.id == downloadId }) else { return }
+        phoneRequest.runtime.error = nil
+        if phoneRequest.runtime.status == .waiting || phoneRequest.runtime.status == .failed
+            || phoneRequest.runtime.status == .cancelled {
+            startDownload(for: phoneRequest)
+        }
     }
 
     private func processNextInQueue() {

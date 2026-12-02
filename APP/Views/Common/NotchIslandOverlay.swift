@@ -45,7 +45,34 @@ final class EdgeProcessController: ObservableObject {
         let items = TaskSnapshotStore.load()
             .filter { $0.isRunning && settings.isVisible($0.kind) && $0.kind != IslandTaskKind.app }
             .sorted { $0.updatedAt > $1.updatedAt }
-        activeItem = items.first
+        if let first = items.first {
+            activeItem = first
+            return
+        }
+        // Belt-and-suspenders: synthesize from live Library downloads if snapshots lagged.
+        guard settings.isVisible(IslandTaskKind.download) else {
+            activeItem = nil
+            return
+        }
+        let live = UnifiedDownloadManager.shared.downloadRequests.first {
+            switch $0.runtime.status {
+            case .waiting, .downloading, .paused: return true
+            default: return false
+            }
+        }
+        if let live {
+            activeItem = TaskSnapshotItem(
+                id: IslandTaskKey.download(live.id),
+                title: live.name,
+                kind: IslandTaskKind.download,
+                phase: live.runtime.status == .paused ? "download_paused".localized : "downloading".localized,
+                progress: live.runtime.progressValue,
+                status: live.runtime.status == .paused ? "paused" : "running",
+                updatedAt: Date()
+            )
+        } else {
+            activeItem = nil
+        }
     }
 
     private func startPolling() {
@@ -73,13 +100,14 @@ struct EdgeProcessBorderOverlay: View {
         Group {
             if islandSettings.shouldPresentEdgeIndicator, let item = controller.activeItem {
                 GeometryReader { geo in
-                    let config = islandSettings.edgeConfig
+                    var config = islandSettings.edgeConfig
+                    config.kind = .edge
                     let tint = borderTint(for: item, config: config)
                     let progress = min(max(item.progress, 0.02), 1)
 
                     ZStack {
                         indicatorContent(
-                            kind: config.kind,
+                            kind: .edge,
                             item: item,
                             config: config,
                             tint: tint,
