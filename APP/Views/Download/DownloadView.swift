@@ -918,10 +918,10 @@ struct DownloadView: SwiftUI.View {
 
     /// Scroll clearance under the custom tab dock (List + bottom fade otherwise clips cards).
     private var scrollBottomPadding: CGFloat {
-        guard tabBarStyleManager.currentStyle.usesFloatingTabBar else { return 36 }
         let config = tabBarStyleManager.activeConfig
         let tabHeight = max(config.height, 60)
-        return tabHeight + max(0, config.bottomOffset) + 36
+        let homeLift = max(ScreenSafeArea.bottom, 10)
+        return tabHeight + max(0, config.bottomOffset) + homeLift + 36
     }
 
     // Qualify SwiftUI.View — this file also imports Vapor, which defines View.

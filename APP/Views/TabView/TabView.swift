@@ -234,10 +234,11 @@ struct TabbarView: View {
 
     private var assassinStyleRoot: some View {
         let config = tabBarStyleManager.activeConfig
-        let floating = tabBarStyleManager.currentStyle.usesFloatingTabBar
-        let tabHeight = max(config.height, floating ? 60 : 56)
-        // Bottom offset applies to both Default (push dock up) and Floating Card.
-        let reserved = tabHeight + max(0, config.bottomOffset) + (floating ? 6 : 0)
+        let tabHeight = max(config.height, 60)
+        // Always clear the home indicator — bottomOffset sits above that floor.
+        let homeLift = max(ScreenSafeArea.bottom, 10)
+        let bottomLift = max(0, config.bottomOffset) + homeLift
+        let reserved = tabHeight + bottomLift + 8
         return ZStack(alignment: .bottom) {
             FlatChrome.canvas.ignoresSafeArea()
 
@@ -257,7 +258,7 @@ struct TabbarView: View {
             }
 
             floatingTabBarContent
-                .padding(.bottom, max(0, config.bottomOffset))
+                .padding(.bottom, bottomLift)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -318,96 +319,59 @@ struct TabbarView: View {
 
     private var floatingTabBarContent: some View {
         let config = tabBarStyleManager.activeConfig
-        let floating = tabBarStyleManager.currentStyle.usesFloatingTabBar
-        let tabHeight = max(config.height, floating ? 60 : 56)
+        let appearance = config.appearance
+        let tabHeight = max(config.height, 60)
+        let corner = min(config.cornerRadius, tabHeight / 2)
 
         let tabs = HStack(spacing: 0) {
             ForEach(tabOrder.order, id: \.self) { tab in
-                tabButton(for: tab, height: tabHeight, floating: floating)
+                tabButton(for: tab, height: tabHeight)
                     .frame(minWidth: Self.floatingTabMinWidth, maxWidth: .infinity)
             }
         }
-        .padding(.horizontal, floating ? 4 : 16)
-        // Push icons/labels up inside the dock / pill.
-        .padding(.top, floating ? 4 : 8)
-        .padding(.bottom, floating ? 2 : 12)
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
         .frame(height: tabHeight)
         .frame(maxWidth: .infinity)
 
-        return Group {
-            if floating {
-                // AirShare FloatingTabBar — liquid-glass capsule dock.
-                tabs
-                    .background {
-                        Capsule(style: .continuous)
-                            .fill(.ultraThinMaterial)
-                            .background(Capsule().fill(Color(white: 0.08).opacity(0.35)))
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    LinearGradient(
-                                        colors: [
-                                            .white.opacity(0.32),
-                                            .white.opacity(0.06),
-                                            .white.opacity(0.14)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    lineWidth: 0.8
-                                )
-                            )
-                            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
-                    }
-                    .padding(.horizontal, max(config.horizontalPadding, 12))
-                    .padding(.bottom, 6)
-            } else {
-                // Default: frosted dock — optional side inset via horizontal padding.
-                tabs
-                    .background {
-                        ZStack {
-                            Rectangle().fill(.ultraThinMaterial)
-                            Color.black.opacity(0.22)
-                        }
-                        .ignoresSafeArea(edges: .bottom)
-                    }
-                    .overlay(alignment: .top) {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.14))
-                            .frame(height: 0.5)
-                    }
-                    .padding(.horizontal, max(0, config.horizontalPadding))
-            }
-        }
+        // Floating pill only — customizable glass / tint / corner.
+        return tabs
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .floatingGlassChrome(
+                cornerRadius: corner,
+                appearance: appearance,
+                capsule: false
+            )
+            .padding(.horizontal, max(config.horizontalPadding, FloatingTabBarConfig.minHorizontalPadding))
     }
 
-    private func tabButton(for tab: TabEnum, height: CGFloat, floating: Bool) -> some View {
+    private func tabButton(for tab: TabEnum, height: CGFloat) -> some View {
         let active = selectedTab == tab
-        // Floating uses accent; Default uses white. Never paint a selection chip behind the icon.
-        let activeColor = floating ? themeManager.accentColor : Color.white
-        let inactiveColor = Color.white.opacity(floating ? 0.55 : 0.42)
+        let activeColor = themeManager.accentColor
+        let inactiveColor = Color.white.opacity(0.55)
         return Button(action: {
             withAnimation(.snappy(duration: 0.25)) {
                 selectedTab = tab
             }
             UISelectionFeedbackGenerator().selectionChanged()
         }) {
-            VStack(spacing: floating ? 3 : 4) {
+            VStack(spacing: 3) {
                 Image(systemName: tab.icon)
-                    .font(.system(size: 18, weight: active && floating ? .semibold : .regular))
+                    .font(.system(size: 18, weight: active ? .semibold : .regular))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(active ? activeColor : inactiveColor)
 
                 Text(tab.title)
-                    .font(.system(size: 10, weight: floating ? .semibold : .medium))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(active ? activeColor : inactiveColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
             .padding(.horizontal, 4)
-            .padding(.vertical, floating ? 10 : 0)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Explicitly no selection background / capsule.
             .background(Color.clear)
         }
         .buttonStyle(PlainButtonStyle())

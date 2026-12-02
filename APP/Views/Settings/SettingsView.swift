@@ -21,10 +21,10 @@ struct SettingsView: View {
 
     /// Scroll clearance under the custom tab dock (floating pill clips without this).
     private var scrollBottomPadding: CGFloat {
-        guard tabBarStyleManager.currentStyle.usesFloatingTabBar else { return 28 }
         let config = tabBarStyleManager.activeConfig
         let tabHeight = max(config.height, 60)
-        return tabHeight + max(0, config.bottomOffset) + 28
+        let homeLift = max(ScreenSafeArea.bottom, 10)
+        return tabHeight + max(0, config.bottomOffset) + homeLift + 28
     }
 
     var body: some View {

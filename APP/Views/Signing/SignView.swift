@@ -453,7 +453,7 @@ struct SignView: SwiftUI.View {
                     Spacer(minLength: 15)
                 }
                 .padding(12)
-                .padding(.bottom, presentedAsSheet ? 8 : (tabBarStyleManager.currentStyle == .floatingCard ? 110 : 28))
+                .padding(.bottom, presentedAsSheet ? 8 : 110)
             }
             .safeAreaInset(edge: .top, spacing: 0) { airShareTitleBar }
             .safeAreaInset(edge: .bottom, spacing: 0) { signActionView }
