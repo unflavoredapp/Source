@@ -301,6 +301,12 @@
 "search_history" = "Search History";
 "search_suggestions" = "Search Suggestions";
 "no_results" = "No Results Found";
+"search_empty_catalog_title" = "No %@ Results";
+"search_empty_catalog_body" = "The App Store catalog has no %@ apps matching “%@”.";
+"search_family_unsupported_title" = "%@ Unavailable";
+"search_family_unsupported_body" = "This Apple ID / storefront doesn’t expose an %@ App Store catalog. Try another region or device.";
+"versions_empty_catalog" = "No %@ build is listed in this storefront’s catalog for this app.";
+"versions_family_unsupported" = "%@ downloads aren’t available for this account or storefront.";
 "searching" = "Searching...";
 
 "version_history" = "Version History";

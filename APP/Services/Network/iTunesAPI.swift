@@ -4,6 +4,8 @@ enum SearchError: Error, LocalizedError {
     case networkError(Error)
     case invalidResponse
     case noResults
+    /// iTunes rejected / could not serve the device family's catalog entity for this storefront.
+    case deviceFamilyUnavailable(DeviceFamily)
     case invalidAppIdentifier
     case rateLimited
     case emptyQuery
@@ -20,6 +22,8 @@ enum SearchError: Error, LocalizedError {
             return "api_err_invalid_response".localized
         case .noResults:
             return "api_err_no_apps".localized
+        case .deviceFamilyUnavailable(let family):
+            return String(format: "search_family_unsupported_body".localized, family.displayName)
         case .invalidAppIdentifier:
             return "api_err_invalid_app_id".localized
         case .rateLimited:
@@ -38,6 +42,13 @@ enum SearchError: Error, LocalizedError {
             return "api_err_app_not_found".localized
         }
     }
+}
+
+/// Distinguishes a real empty App Store catalog from a device family the storefront won't serve.
+enum DeviceCatalogSearchResult: Sendable {
+    case results([iTunesSearchResult])
+    case emptyCatalog
+    case familyUnavailable
 }
 
 enum DeviceFamily: String, CaseIterable, Codable {
@@ -351,24 +362,89 @@ class iTunesClient: @unchecked Sendable {
         countryCode: String = "",
         deviceFamily: DeviceFamily = .phone
     ) async throws -> [iTunesSearchResult]? {
-        if let primary = try await search(
+        switch try await searchCatalog(
+            term: term,
+            limit: limit,
+            countryCode: countryCode,
+            deviceFamily: deviceFamily
+        ) {
+        case .results(let hits):
+            return hits
+        case .emptyCatalog:
+            return nil
+        case .familyUnavailable:
+            throw SearchError.deviceFamilyUnavailable(deviceFamily)
+        }
+    }
+
+    /// Prefer this over `search` when the UI must tell empty catalog apart from an unsupported family.
+    func searchCatalog(
+        term: String,
+        limit: Int = 50,
+        countryCode: String = "",
+        deviceFamily: DeviceFamily = .phone
+    ) async throws -> DeviceCatalogSearchResult {
+        let primary = await searchEntityOutcome(
             term: term,
             limit: limit,
             countryCode: countryCode,
             entity: deviceFamily.softwareType
-        ), !primary.isEmpty {
-            return primary
+        )
+        if case .results(let hits) = primary {
+            return .results(hits)
         }
-        if let fallback = deviceFamily.softwareTypeFallback,
-           let secondary = try await search(
-            term: term,
-            limit: limit,
-            countryCode: countryCode,
-            entity: fallback
-           ), !secondary.isEmpty {
-            return secondary
+
+        if let fallback = deviceFamily.softwareTypeFallback {
+            let secondary = await searchEntityOutcome(
+                term: term,
+                limit: limit,
+                countryCode: countryCode,
+                entity: fallback
+            )
+            if case .results(let hits) = secondary {
+                return .results(hits)
+            }
+            // Primary entity rejected and fallback also empty/unavailable → family unsupported
+            // for this storefront (not merely "no matches").
+            if case .unavailable = primary {
+                return .familyUnavailable
+            }
+            if case .empty = primary, case .unavailable = secondary {
+                return .familyUnavailable
+            }
+            return .emptyCatalog
         }
-        return nil
+
+        if case .unavailable = primary {
+            return .familyUnavailable
+        }
+        return .emptyCatalog
+    }
+
+    private enum EntitySearchOutcome {
+        case results([iTunesSearchResult])
+        case empty
+        case unavailable
+    }
+
+    private func searchEntityOutcome(
+        term: String,
+        limit: Int,
+        countryCode: String,
+        entity: String
+    ) async -> EntitySearchOutcome {
+        do {
+            let hits = try await search(
+                term: term,
+                limit: limit,
+                countryCode: countryCode,
+                entity: entity
+            )
+            if let hits, !hits.isEmpty { return .results(hits) }
+            return .empty
+        } catch {
+            return .unavailable
+        }
     }
 
     private func search(
