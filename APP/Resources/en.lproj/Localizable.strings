@@ -1465,6 +1465,8 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "dc_reason_ctl_preferred" = "AppStoreCTL is preferred. Use Search › AppStoreCTL to install and export a decrypted IPA instead of FairPlay on a CDN download.";
 
 "mac_dpinfo_fallback_phone" = "Mac package uses an unsupported Store transport. Queued the iPhone IPA instead.";
+"mac_pkg_already_unwrapped" = "Mac packages are unwrapped during download. There’s no separate FairPlay step for .pkg.";
 "device_packages_title" = "Packages by Device";
 "device_packages_unavailable" = "Not listed";
 "device_packages_download" = "Get";
+"dc_err_family_fairplay" = "On-device FairPlay for %@ often needs a matching device ticket. AppStoreCTL can’t install this package on iPhone.";

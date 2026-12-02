@@ -1958,6 +1958,30 @@ struct SearchView: SwiftUI.View {
             )
             await downloadVersion(app: app, version: version)
         }
+
+        // Fetch → decrypt: after a successful IPA download, start FairPlay (CTL skipped for
+        // TV/Watch/Vision inside DecryptInbox). Mac packages are already unwrapped.
+        guard let request = detailDownloadRequest else { return }
+        let outcome = await waitForDetailDownload(request)
+        guard outcome == .completed else { return }
+        if row.family.supportsOnDeviceFairPlayDecrypt {
+            openDecryptForDetailDownload(request)
+        }
+    }
+
+    /// Poll the in-sheet download until it finishes (or fails/cancels).
+    @MainActor
+    private func waitForDetailDownload(_ request: DownloadRequest) async -> DownloadStatus {
+        let deadline = Date().addingTimeInterval(60 * 45)
+        while Date() < deadline {
+            switch request.runtime.status {
+            case .completed, .failed, .cancelled:
+                return request.runtime.status
+            case .waiting, .downloading, .paused:
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+        return request.runtime.status
     }
 
     func loadVersionsForApp(_ app: iTunesSearchResult, allowRetry: Bool = true) {
@@ -2879,6 +2903,15 @@ struct SearchView: SwiftUI.View {
     private func openDecryptForDetailDownload(_ request: DownloadRequest) {
         guard let path = request.localFilePath else { return }
         let url = URL(fileURLWithPath: path)
+        let family = request.package.deviceFamily
+
+        // Mac `.pkg` is already unwrapped during download (AppleAuth StoreAgent).
+        if family == .mac || url.pathExtension.lowercased() == "pkg" {
+            purchaseAlertText = "mac_pkg_already_unwrapped".localized
+            showPurchaseAlert = true
+            return
+        }
+
         showVersionPicker = false
         detailDownloadRequest = nil
         Task {
@@ -3815,6 +3848,18 @@ private struct DecryptDetailFooterBar: View {
         request.runtime.status == .completed && request.localFilePath != nil
     }
 
+    private var isMacPackage: Bool {
+        request.package.deviceFamily == .mac
+            || (request.localFilePath?.lowercased().hasSuffix(".pkg") == true)
+    }
+
+    /// Mac unwraps during download; other families use FairPlay (or CTL for phone/pad).
+    private var decryptLabel: String {
+        if preferCTL { return "appstorectl_action".localized }
+        if isMacPackage, completed { return "Unwrapped" }
+        return "Decrypt"
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Button(action: onDownload) {
@@ -3843,10 +3888,10 @@ private struct DecryptDetailFooterBar: View {
 
             Button(action: onDecrypt) {
                 VStack(spacing: 4) {
-                    Image(systemName: "lock.open.fill")
+                    Image(systemName: isMacPackage && completed ? "checkmark.seal.fill" : "lock.open.fill")
                         .font(.system(size: 26))
                         .frame(width: 28, height: 28)
-                    Text(preferCTL ? "appstorectl_action".localized : "Decrypt")
+                    Text(decryptLabel)
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
                         .lineLimit(1)
@@ -3857,7 +3902,7 @@ private struct DecryptDetailFooterBar: View {
             }
             .disabled(preferCTL ? busy : !completed)
             .buttonStyle(.plain)
-            .accessibilityLabel(preferCTL ? "appstorectl_action".localized : "Decrypt")
+            .accessibilityLabel(decryptLabel)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

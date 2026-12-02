@@ -1208,6 +1208,8 @@
 "dc_reason_ctl_preferred" = "已优先使用 AppStoreCTL。请在搜索页用 AppStoreCTL 安装并导出解密 IPA，不要对 CDN 下载做 FairPlay。";
 
 "mac_dpinfo_fallback_phone" = "Mac 包使用了不支持的 Store 传输版本，已改为排队下载 iPhone IPA。";
+"mac_pkg_already_unwrapped" = "Mac 包在下载时已解包，.pkg 没有单独的 FairPlay 脱壳步骤。";
 "device_packages_title" = "按设备查找安装包";
 "device_packages_unavailable" = "无此平台";
 "device_packages_download" = "获取";
+"dc_err_family_fairplay" = "%@ 的机上 FairPlay 通常需要匹配设备的票据；AppStoreCTL 无法在 iPhone 上安装此包。";
