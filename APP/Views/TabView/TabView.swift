@@ -121,10 +121,18 @@ struct TabbarView: View {
                 }
             }
             .background { TouchProbe().frame(width: 0, height: 0) }
+            .overlay(alignment: .top) {
+                NotchIslandOverlay()
+                    .environmentObject(themeManager)
+                    .zIndex(40)
+            }
             .overlay { chromeDropdownLayer }
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: themePalette.panelShown)
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: accountChrome.panelShown)
-            .onAppear { themePalette.startCycleIfNeeded() }
+            .onAppear {
+                themePalette.startCycleIfNeeded()
+                NotchIslandController.shared.refresh()
+            }
             .sheet(isPresented: $accountChrome.presentInstallLog) {
                 NavigationStack {
                     InstallLogView()

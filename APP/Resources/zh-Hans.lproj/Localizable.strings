@@ -1088,6 +1088,16 @@
 "live_island_sign" = "签名任务";
 "live_island_decrypt" = "解密任务";
 "live_island_install" = "安装任务";
+"live_island_notch_section" = "刘海岛";
+"live_island_notch" = "应用内灵动岛";
+"live_island_notch_desc" = "任务进行时在刘海下方显示可自定义的进度胶囊（适配 iPhone 13 等刘海屏）。";
+"live_island_notch_desc_di" = "可选的应用内进度胶囊。硬件灵动岛仍由系统实时活动处理。";
+"live_island_notch_desc_none" = "任务进行时在顶部显示应用内进度胶囊。";
+"live_island_notch_all" = "在此设备上也显示";
+"live_island_notch_all_desc" = "在硬件灵动岛设备上也渲染软件岛。";
+"live_island_layout" = "灵动岛布局";
+"live_island_background" = "灵动岛背景";
+"live_island_width" = "宽度";
 
 
 "sign_extension_ids" = "扩展 Bundle ID";
