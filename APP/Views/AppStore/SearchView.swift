@@ -574,7 +574,7 @@ struct SearchView: SwiftUI.View {
                     searchType = type
                 } label: {
                     HStack {
-                        Image(systemName: "iphone")
+                        Image(systemName: type.systemImage)
                         Text(type.displayName)
                         if searchType == type {
                             Image(systemName: "checkmark")
@@ -583,7 +583,7 @@ struct SearchView: SwiftUI.View {
                 }
             }
         } label: {
-            Image(systemName: "iphone")
+            Image(systemName: searchType.systemImage)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(themeManager.accentColor)
                 .frame(width: 28, height: 28)
@@ -733,7 +733,7 @@ struct SearchView: SwiftUI.View {
                         searchType = type
                     } label: {
                         HStack {
-                            Image(systemName: "iphone")
+                            Image(systemName: type.systemImage)
                             Text(type.displayName)
                             if searchType == type {
                                 Image(systemName: "checkmark")
@@ -743,7 +743,7 @@ struct SearchView: SwiftUI.View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "iphone")
+                    Image(systemName: searchType.systemImage)
                         .font(.system(size: 14, weight: .medium))
                     Text(searchType.displayName)
                         .font(.caption)
