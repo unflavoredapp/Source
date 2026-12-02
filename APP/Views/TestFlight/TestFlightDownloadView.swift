@@ -1020,9 +1020,21 @@ struct TestFlightAccountsSheet: View {
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: "person.crop.circle")
-                                    Text(email)
-                                        .lineLimit(1)
-                                        .foregroundStyle(.primary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(email)
+                                            .lineLimit(1)
+                                            .foregroundStyle(.primary)
+                                        let country = manager.countryCode(forSavedEmail: email)
+                                        if !country.isEmpty {
+                                            HStack(spacing: 4) {
+                                                Text(CountryHelpers.flag(country: country))
+                                                    .font(.system(size: 11))
+                                                Text(RegionNames.localizedName(for: country))
+                                                    .font(.system(size: 11, weight: .medium))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }
                                     Spacer(minLength: 6)
                                     if email == manager.accountEmail?.lowercased() {
                                         Image(systemName: "checkmark")

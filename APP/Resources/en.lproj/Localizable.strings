@@ -718,6 +718,7 @@
 "testflight_showing_filtered" = "Showing %d of %d";
 "testflight_catalog_count" = "%d apps";
 "testflight_region_auto" = "TestFlight…";
+"testflight_account_storefront" = "Account storefront: %@";
 "testflight_my_apps" = "My TestFlight Apps";
 "testflight_tab_telegram" = "Telegram · %d";
 "testflight_tab_my_apps" = "My TestFlight Apps · %d";
