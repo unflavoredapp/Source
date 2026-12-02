@@ -46,6 +46,7 @@ enum DeviceFamily: String, CaseIterable, Codable {
     case mac = "Mac"
     case tv = "Apple TV"
     case watch = "Apple Watch"
+    case vision = "Vision"
 
     static let `default` = DeviceFamily.phone
 
@@ -59,6 +60,7 @@ enum DeviceFamily: String, CaseIterable, Codable {
         case .mac: return "laptopcomputer"
         case .tv: return "appletv"
         case .watch: return "applewatch"
+        case .vision: return "eyeglasses" // iOS 16–safe stand-in for Vision Pro
         }
     }
 
@@ -71,47 +73,69 @@ enum DeviceFamily: String, CaseIterable, Codable {
         case .mac: return "desktopSoftware"
         case .tv: return "tvSoftware"
         case .watch: return "watchSoftware"
+        case .vision: return "xrosSoftware"
         }
     }
 
-    /// Extra entity to try when the primary returns nothing (Mac only today).
+    /// Extra entity to try when the primary returns nothing (ipatool searchEntity parity).
     var softwareTypeFallback: String? {
         switch self {
         case .mac: return "macSoftware"
+        // Catalog entity can be empty on some storefronts; software still surfaces universals.
+        case .tv, .watch: return "software"
         default: return nil
         }
     }
 
     /// Unpinned Store downloads can return the iOS build of a universal app.
-    /// TV / Watch / Mac must pin `externalVersionId` from a platform-aware lookup.
+    /// TV / Watch / Mac / Vision must pin `externalVersionId` from a platform-aware lookup.
     var requiresPlatformVersionPin: Bool {
         switch self {
-        case .tv, .watch, .mac: return true
+        case .tv, .watch, .mac, .vision: return true
         case .phone, .pad: return false
         }
     }
 
-    /// AppStoreCTL installs onto this phone/pad — not TV / Watch / Mac packages.
+    /// AppStoreCTL installs onto this phone/pad — not TV / Watch / Mac / Vision packages.
     var supportsAppStoreCtl: Bool {
         switch self {
         case .phone, .pad: return true
-        case .mac, .tv, .watch: return false
+        case .mac, .tv, .watch, .vision: return false
         }
     }
 
-    /// On-device FairPlay mremap works for IPA-shaped packages only.
-    /// Mac Store assets are encrypted `.pkg` and need a separate Mac decrypter.
+    /// FairPlay mremap path for IPA-shaped packages (iOS/tvOS/watchOS/visionOS).
+    /// Mac uses `StoreSupport.unwrapMacPackage` (dpInfo + 6-byte hardware) instead.
     var supportsOnDeviceFairPlayDecrypt: Bool {
         switch self {
         case .mac: return false
-        case .phone, .pad, .tv, .watch: return true
+        case .phone, .pad, .tv, .watch, .vision: return true
+        }
+    }
+
+    /// Mac packages decrypt during download via AppleAuth StoreAgent unwrap.
+    var supportsOnDeviceDecrypt: Bool {
+        switch self {
+        case .mac: return true
+        default: return supportsOnDeviceFairPlayDecrypt
         }
     }
 
     var packageExtension: String {
         switch self {
         case .mac: return "pkg"
-        case .phone, .pad, .tv, .watch: return "ipa"
+        case .phone, .pad, .tv, .watch, .vision: return "ipa"
+        }
+    }
+
+    /// Expected `CFBundleSupportedPlatforms` token after download (ipatool validatePackagePlatform).
+    var expectedSupportedPlatform: String? {
+        switch self {
+        case .phone, .pad: return "iPhoneOS"
+        case .tv: return "AppleTVOS"
+        case .watch: return "WatchOS"
+        case .vision: return "XROS"
+        case .mac: return nil
         }
     }
 
@@ -122,6 +146,8 @@ enum DeviceFamily: String, CaseIterable, Codable {
             return ["enterprisestore", "iphone", "ipad"]
         case .tv:
             return ["atv9"]
+        case .vision:
+            return ["realityDevice"]
         case .mac:
             return []
         }
@@ -135,6 +161,7 @@ enum DeviceFamily: String, CaseIterable, Codable {
         case .tv: return ["appleTV", "tvos", "tvOS"]
         case .watch: return ["watch", "watchOS", "watchos"]
         case .mac: return ["mac", "osx", "macos"]
+        case .vision: return ["visionOS", "xros", "reality"]
         }
     }
 

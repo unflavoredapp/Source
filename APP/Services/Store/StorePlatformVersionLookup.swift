@@ -8,8 +8,8 @@ enum StorePlatformVersionLookup {
         case appNotFound
         case offersNotFound
         case missingExternalVersionId
-        case macPageFailed(Int)
-        case macVersionNotFound
+        case productPageFailed(String, Int)
+        case productVersionNotFound(String)
         case network(Error)
 
         var errorDescription: String? {
@@ -22,10 +22,10 @@ enum StorePlatformVersionLookup {
                 return "Platform catalog returned no offers"
             case .missingExternalVersionId:
                 return "Platform catalog returned no external version id"
-            case .macPageFailed(let code):
-                return "Mac product page returned HTTP \(code)"
-            case .macVersionNotFound:
-                return "Mac purchase configuration has no external version id"
+            case .productPageFailed(let platform, let code):
+                return "\(platform) product page returned HTTP \(code)"
+            case .productVersionNotFound(let platform):
+                return "\(platform) purchase configuration has no external version id"
             case .network(let error):
                 return error.localizedDescription
             }
@@ -48,7 +48,29 @@ enum StorePlatformVersionLookup {
 
         switch deviceFamily {
         case .mac:
-            return try await lookupMacOffer(adamId: adamId, countryCode: cc, bundleId: bundleId)
+            return try await lookupProductPageOffer(
+                adamId: adamId,
+                countryCode: cc,
+                bundleId: bundleId,
+                platformQuery: "mac",
+                appPlatformToken: "mac"
+            )
+        case .vision:
+            // ipatool: visionOS uses the product page (not MDM) for the native offer.
+            if let mdm = try? await lookupMDMOffer(
+                adamId: adamId,
+                countryCode: cc,
+                deviceFamily: .vision
+            ) {
+                return mdm
+            }
+            return try await lookupProductPageOffer(
+                adamId: adamId,
+                countryCode: cc,
+                bundleId: bundleId,
+                platformQuery: "vision",
+                appPlatformToken: "vision"
+            )
         case .tv, .watch, .phone, .pad:
             return try await lookupMDMOffer(adamId: adamId, countryCode: cc, deviceFamily: deviceFamily)
         }
@@ -150,15 +172,21 @@ enum StorePlatformVersionLookup {
         return Offer(externalVersionId: evid, displayVersion: display)
     }
 
-    // MARK: - Mac product page
+    // MARK: - Product page (Mac / visionOS)
 
-    private static func lookupMacOffer(
+    private static func lookupProductPageOffer(
         adamId: Int,
         countryCode: String,
-        bundleId: String
+        bundleId: String,
+        platformQuery: String,
+        appPlatformToken: String
     ) async throws -> Offer {
-        let urlString = "https://apps.apple.com/\(countryCode.lowercased())/app/id\(adamId)?platform=mac"
-        guard let url = URL(string: urlString) else { throw LookupError.macVersionNotFound }
+        let label = platformQuery
+        let urlString =
+            "https://apps.apple.com/\(countryCode.lowercased())/app/id\(adamId)?platform=\(platformQuery)"
+        guard let url = URL(string: urlString) else {
+            throw LookupError.productVersionNotFound(label)
+        }
 
         var request = URLRequest(url: url)
         request.setValue(
@@ -174,16 +202,21 @@ enum StorePlatformVersionLookup {
             throw LookupError.network(error)
         }
         guard let http = response as? HTTPURLResponse else {
-            throw LookupError.macPageFailed(-1)
+            throw LookupError.productPageFailed(label, -1)
         }
         guard http.statusCode == 200 else {
-            throw LookupError.macPageFailed(http.statusCode)
+            throw LookupError.productPageFailed(label, http.statusCode)
         }
 
         guard let html = String(data: data, encoding: .utf8),
               let payload = serializedServerData(from: html),
-              let evid = macExternalVersionID(in: payload, adamId: adamId, bundleId: bundleId) else {
-            throw LookupError.macVersionNotFound
+              let evid = productExternalVersionID(
+                in: payload,
+                adamId: adamId,
+                bundleId: bundleId,
+                appPlatformToken: appPlatformToken
+              ) else {
+            throw LookupError.productVersionNotFound(label)
         }
         return Offer(externalVersionId: evid, displayVersion: nil)
     }
@@ -211,22 +244,40 @@ enum StorePlatformVersionLookup {
         return nil
     }
 
-    private static func macExternalVersionID(in value: Any, adamId: Int, bundleId: String) -> String? {
+    private static func productExternalVersionID(
+        in value: Any,
+        adamId: Int,
+        bundleId: String,
+        appPlatformToken: String
+    ) -> String? {
         var found = Set<String>()
-        collectMacExternalVersions(value, adamId: adamId, bundleId: bundleId, into: &found)
+        collectProductExternalVersions(
+            value,
+            adamId: adamId,
+            bundleId: bundleId,
+            appPlatformToken: appPlatformToken,
+            into: &found
+        )
         guard found.count == 1, let only = found.first else { return found.first }
         return only
     }
 
-    private static func collectMacExternalVersions(
+    private static func collectProductExternalVersions(
         _ value: Any,
         adamId: Int,
         bundleId: String,
+        appPlatformToken: String,
         into found: inout Set<String>
     ) {
         if let array = value as? [Any] {
             for child in array {
-                collectMacExternalVersions(child, adamId: adamId, bundleId: bundleId, into: &found)
+                collectProductExternalVersions(
+                    child,
+                    adamId: adamId,
+                    bundleId: bundleId,
+                    appPlatformToken: appPlatformToken,
+                    into: &found
+                )
             }
             return
         }
@@ -234,14 +285,24 @@ enum StorePlatformVersionLookup {
 
         if let configuration = dict["purchaseConfiguration"] as? [String: Any] {
             let platforms = configuration["appPlatforms"] as? [Any] ?? []
-            let isMac = platforms.contains { stringValue($0).lowercased() == "mac" }
+            let token = appPlatformToken.lowercased()
+            let matchesPlatform = platforms.contains {
+                stringValue($0).lowercased() == token
+            }
+            // visionOS configs also set metricsPlatformDisplayStyle == "vision".
+            let styleOK: Bool = {
+                guard token == "vision" else { return true }
+                let style = stringValue(configuration["metricsPlatformDisplayStyle"]).lowercased()
+                return style.isEmpty || style == "vision"
+            }()
             let configBundle = stringValue(configuration["bundleId"])
             let buyParams = stringValue(configuration["buyParams"])
             let params = queryItems(from: buyParams)
             let salable = params["salableAdamId"] ?? ""
             let evid = params["appExtVrsId"] ?? ""
             let bundleOK = bundleId.isEmpty || bundleId == configBundle
-            if isMac,
+            if matchesPlatform,
+               styleOK,
                salable == String(adamId),
                bundleOK,
                let id = UInt64(evid), id != 0 {
@@ -250,7 +311,13 @@ enum StorePlatformVersionLookup {
         }
 
         for child in dict.values {
-            collectMacExternalVersions(child, adamId: adamId, bundleId: bundleId, into: &found)
+            collectProductExternalVersions(
+                child,
+                adamId: adamId,
+                bundleId: bundleId,
+                appPlatformToken: appPlatformToken,
+                into: &found
+            )
         }
     }
 

@@ -2509,13 +2509,6 @@ struct SearchView: SwiftUI.View {
 
         selectedVersionId = version.versionId
 
-        // Mac packages decrypt off-device only; still allow encrypted .pkg fetch.
-        if searchType == .mac {
-            purchaseAlertText =
-                "Mac apps download as an encrypted .pkg. On-device FairPlay decrypt is iOS/tvOS/watchOS IPA only — Mac package decrypt isn’t available here yet."
-            showPurchaseAlert = true
-        }
-
         let downloadId = UnifiedDownloadManager.shared.addDownload(
             bundleIdentifier: resolvedApp.bundleId,
             name: resolvedApp.trackName,

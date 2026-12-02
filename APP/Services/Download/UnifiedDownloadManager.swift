@@ -724,6 +724,7 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
             downloadId: request.id.uuidString,
             prefetchedSongList: prefetchedSongList,
             maxConnections: request.maxConnections,
+            deviceFamily: request.package.deviceFamily,
             progressHandler: { downloadProgress in
                 Task { @MainActor in
 

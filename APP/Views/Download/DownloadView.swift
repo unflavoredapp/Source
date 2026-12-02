@@ -1944,10 +1944,17 @@ struct DownloadCardView: SwiftUI.View {
         }
 
         let family = request.package.deviceFamily
-        if !family.supportsOnDeviceFairPlayDecrypt
-            || path.lowercased().hasSuffix(".pkg") {
+        // Mac `.pkg` is unwrapped during download (StoreAgent / AppleAuth). FairPlay mremap is IPA-only.
+        if family == .mac || path.lowercased().hasSuffix(".pkg") {
             decryptMessage =
-                "Mac App Store packages can’t be FairPlay-decrypted on-device. Download keeps the encrypted .pkg only."
+                "Mac packages are unwrapped during download. There’s no separate FairPlay step for .pkg."
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                decryptOutcome = .failed
+            }
+            return
+        }
+        if !family.supportsOnDeviceFairPlayDecrypt {
+            decryptMessage = "On-device FairPlay decrypt isn’t available for \(family.displayName) packages."
             withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
                 decryptOutcome = .failed
             }
