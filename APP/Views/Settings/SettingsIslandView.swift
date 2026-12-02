@@ -105,21 +105,37 @@ struct SettingsIslandView: View {
                     value: edgeBinding(\.touchSlop),
                     range: EdgeIndicatorConfig.minTouchSlop...EdgeIndicatorConfig.maxTouchSlop
                 )
-                Toggle(isOn: edgeBoolBinding(\.progressTrimEnabled)) {
-                    Text("live_island_edge_progress".localized)
-                        .font(.system(size: 14))
-                }
-                .tint(themeManager.accentColor)
-                Toggle(isOn: edgeBoolBinding(\.pulseEnabled)) {
-                    Text("live_island_edge_pulse".localized)
-                        .font(.system(size: 14))
-                }
-                .tint(themeManager.accentColor)
             } header: {
                 sectionHeader(
                     title: "live_island_edge_layout".localized,
                     reset: { islandSettings.resetEdgeConfig() }
                 )
+            }
+            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
+
+            Section {
+                Picker("live_island_edge_anim".localized, selection: animationStyleBinding) {
+                    ForEach(EdgeBorderAnimationStyle.allCases) { style in
+                        Text(style.titleKey.localized).tag(style)
+                    }
+                }
+
+                if islandSettings.edgeConfig.animationStyle.needsTimeline {
+                    islandSlider(
+                        title: "live_island_edge_anim_speed".localized,
+                        value: edgeBinding(\.animationSpeed),
+                        range: EdgeIndicatorConfig.minAnimationSpeed...EdgeIndicatorConfig.maxAnimationSpeed,
+                        format: { String(format: "%.2fx", $0) },
+                        step: 0.05
+                    )
+                }
+
+                Text(animationHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("live_island_edge_anim_section".localized)
             }
             .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
             .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
@@ -236,6 +252,31 @@ struct SettingsIslandView: View {
         )
     }
 
+    private var animationStyleBinding: Binding<EdgeBorderAnimationStyle> {
+        Binding(
+            get: { islandSettings.edgeConfig.animationStyle },
+            set: { style in
+                var config = islandSettings.edgeConfig
+                config.animationStyle = style
+                config.pulseEnabled = (style == .pulse)
+                config.progressTrimEnabled = (style == .progress)
+                islandSettings.edgeConfig = config
+            }
+        )
+    }
+
+    private var animationHint: String {
+        switch islandSettings.edgeConfig.animationStyle {
+        case .glow: return "live_island_edge_anim_glow_hint".localized
+        case .pulse: return "live_island_edge_anim_pulse_hint".localized
+        case .chase: return "live_island_edge_anim_chase_hint".localized
+        case .comet: return "live_island_edge_anim_comet_hint".localized
+        case .dash: return "live_island_edge_anim_dash_hint".localized
+        case .sparkle: return "live_island_edge_anim_sparkle_hint".localized
+        case .progress: return "live_island_edge_anim_progress_hint".localized
+        }
+    }
+
     private func colorRow(title: String, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
@@ -290,7 +331,7 @@ struct SettingsIslandView: View {
         let config = islandSettings.edgeConfig
         let line = max(1.5, config.borderWidth)
         let shape = DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset)
-        let trimTo: CGFloat = config.progressTrimEnabled ? 0.42 : 1
+        let trimTo: CGFloat = config.animationStyle == .progress ? 0.42 : 1
         return ZStack {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(Color.black)

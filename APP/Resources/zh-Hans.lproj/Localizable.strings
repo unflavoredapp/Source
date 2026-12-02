@@ -1125,6 +1125,23 @@
 "live_island_edge_tint_a" = "颜色 A";
 "live_island_edge_tint_b" = "颜色 B";
 "live_island_edge_rainbow_speed" = "彩虹速度";
+"live_island_edge_anim_section" = "边缘动画";
+"live_island_edge_anim" = "动画";
+"live_island_edge_anim_speed" = "动画速度";
+"live_island_edge_anim_glow" = "光晕";
+"live_island_edge_anim_pulse" = "脉冲";
+"live_island_edge_anim_chase" = "追逐";
+"live_island_edge_anim_comet" = "彗星";
+"live_island_edge_anim_dash" = "虚线";
+"live_island_edge_anim_sparkle" = "火花";
+"live_island_edge_anim_progress" = "进度";
+"live_island_edge_anim_glow_hint" = "连续发光边框环绕屏幕。";
+"live_island_edge_anim_pulse_hint" = "整圈边框呼吸式明暗变化。";
+"live_island_edge_anim_chase_hint" = "短高亮段沿边框快速追逐。";
+"live_island_edge_anim_comet_hint" = "更长的彗星拖尾沿边框循环。";
+"live_island_edge_anim_dash_hint" = "虚线沿边缘行进。";
+"live_island_edge_anim_sparkle_hint" = "多个火花点沿周界移动。";
+"live_island_edge_anim_progress_hint" = "边框填充跟随当前任务进度。";
 
 
 "sign_extension_ids" = "扩展 Bundle ID";

@@ -65,7 +65,6 @@ struct EdgeProcessBorderOverlay: View {
     @ObservedObject private var islandSettings = IslandSettings.shared
     @EnvironmentObject private var themeManager: ThemeManager
     @State private var revealed = false
-    @State private var pulse = false
     @State private var revealAnchor: UnitPoint = .trailing
 
     private var cutout: DeviceDisplayCutout { DeviceDisplayCutout.current }
@@ -79,13 +78,12 @@ struct EdgeProcessBorderOverlay: View {
                     let progress = min(max(item.progress, 0.02), 1)
                     let inset = max(0, config.cornerInset)
                     let line = max(1.5, config.borderWidth)
-                    let glow = config.opacity * (config.pulseEnabled && pulse ? 0.62 : 1)
 
                     ZStack {
-                        glowingEdge(
+                        animatedEdge(
                             item: item,
                             config: config,
-                            opacity: glow,
+                            opacity: config.opacity,
                             line: line,
                             inset: inset,
                             progress: progress
@@ -124,19 +122,6 @@ struct EdgeProcessBorderOverlay: View {
                 }
                 .ignoresSafeArea()
                 .allowsHitTesting(true)
-                .onAppear {
-                    guard islandSettings.edgeConfig.pulseEnabled else { return }
-                    withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
-                        pulse = true
-                    }
-                }
-                .onChangeCompat(of: islandSettings.edgeConfig.pulseEnabled) { enabled in
-                    pulse = false
-                    guard enabled else { return }
-                    withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
-                        pulse = true
-                    }
-                }
                 .onChangeCompat(of: controller.activeItem?.id) { _ in
                     revealed = false
                 }
@@ -166,10 +151,10 @@ struct EdgeProcessBorderOverlay: View {
         }
     }
 
-    // MARK: - Border (mockup-matched glow + notch wrap)
+    // MARK: - Border animations
 
     @ViewBuilder
-    private func glowingEdge(
+    private func animatedEdge(
         item: TaskSnapshotItem,
         config: EdgeIndicatorConfig,
         opacity: CGFloat,
@@ -177,89 +162,217 @@ struct EdgeProcessBorderOverlay: View {
         inset: CGFloat,
         progress: CGFloat
     ) -> some View {
-        let trimEnabled = config.progressTrimEnabled
-        let trimTo: CGFloat = trimEnabled ? progress : 1
         let shape = DisplayEdgeBorderShape(cutout: cutout, inset: inset)
         let solid = borderTint(for: item, config: config)
+        let needsClock = config.animationStyle.needsTimeline
+            || config.colorMode == .rainbow
 
-        if config.colorMode == .rainbow {
+        if needsClock {
             TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { context in
-                let speed = max(EdgeIndicatorConfig.minRainbowSpeed, config.rainbowSpeed)
-                let phase = context.date.timeIntervalSinceReferenceDate * Double(speed)
-                let angle = Angle.degrees(phase.truncatingRemainder(dividingBy: 1) * 360)
-                layeredStroke(
+                let t = context.date.timeIntervalSinceReferenceDate
+                edgeFrame(
                     shape: shape,
-                    style: AngularGradient(
-                        colors: EdgeIndicatorConfig.rainbowColors.map { $0.opacity(opacity) },
-                        center: .center,
-                        angle: angle
-                    ),
-                    glow: EdgeIndicatorConfig.rainbowColors[4].opacity(opacity),
+                    item: item,
+                    config: config,
+                    solid: solid,
                     opacity: opacity,
                     line: line,
-                    trimTo: trimTo,
-                    trimEnabled: trimEnabled
+                    progress: progress,
+                    time: t
                 )
             }
-        } else if config.colorMode == .mismatch {
-            layeredStroke(
-                shape: shape,
-                style: AngularGradient(
-                    colors: [
-                        config.tintColor.opacity(opacity),
-                        config.secondColor.opacity(opacity),
-                        config.tintColor.opacity(opacity * 0.85),
-                        config.secondColor.opacity(opacity),
-                        config.tintColor.opacity(opacity)
-                    ],
-                    center: .center
-                ),
-                glow: config.tintColor.opacity(opacity),
-                opacity: opacity,
-                line: line,
-                trimTo: trimTo,
-                trimEnabled: trimEnabled
-            )
         } else {
-            layeredStroke(
+            edgeFrame(
                 shape: shape,
-                style: solid.opacity(opacity),
-                glow: solid.opacity(opacity),
+                item: item,
+                config: config,
+                solid: solid,
                 opacity: opacity,
                 line: line,
-                trimTo: trimTo,
-                trimEnabled: trimEnabled
+                progress: progress,
+                time: 0
             )
         }
     }
 
-    private func layeredStroke<S: ShapeStyle>(
+    @ViewBuilder
+    private func edgeFrame(
         shape: DisplayEdgeBorderShape,
-        style: S,
-        glow: Color,
+        item: TaskSnapshotItem,
+        config: EdgeIndicatorConfig,
+        solid: Color,
         opacity: CGFloat,
         line: CGFloat,
-        trimTo: CGFloat,
-        trimEnabled: Bool
+        progress: CGFloat,
+        time: TimeInterval
+    ) -> some View {
+        let paint = strokePaint(for: item, config: config, opacity: opacity, time: time, solid: solid)
+        let glow = glowColor(for: config, solid: solid, opacity: opacity)
+        let speed = max(EdgeIndicatorConfig.minAnimationSpeed, config.animationSpeed)
+        let phase = CGFloat(time * Double(speed)).truncatingRemainder(dividingBy: 1)
+
+        switch config.animationStyle {
+        case .glow:
+            layeredStroke(shape: shape, paint: paint, glow: glow, line: line, from: 0, to: 1, track: false)
+
+        case .pulse:
+            let pulse = 0.55 + 0.45 * (0.5 + 0.5 * sin(time * Double(speed) * .pi * 2))
+            layeredStroke(
+                shape: shape,
+                paint: paint,
+                glow: glow,
+                line: line * (0.85 + 0.35 * CGFloat(pulse)),
+                from: 0,
+                to: 1,
+                track: false
+            )
+            .opacity(opacity * CGFloat(pulse))
+
+        case .chase:
+            chaseStroke(shape: shape, paint: paint, glow: glow, line: line, head: phase, length: 0.14, trackOpacity: 0.16)
+
+        case .comet:
+            chaseStroke(shape: shape, paint: paint, glow: glow, line: line, head: phase, length: 0.32, trackOpacity: 0.12)
+
+        case .dash:
+            ZStack {
+                shape.stroke(glow.opacity(0.14), lineWidth: line)
+                shape.stroke(
+                    paint,
+                    style: StrokeStyle(
+                        lineWidth: line,
+                        lineCap: .round,
+                        lineJoin: .round,
+                        dash: [7, 9],
+                        dashPhase: -phase * 64
+                    )
+                )
+                .shadow(color: glow.opacity(0.75), radius: 5)
+            }
+
+        case .sparkle:
+            ZStack {
+                shape.stroke(glow.opacity(0.12), lineWidth: max(1, line - 0.5))
+                ForEach(0..<5, id: \.self) { index in
+                    let offset = (phase + CGFloat(index) / 5).truncatingRemainder(dividingBy: 1)
+                    shape
+                        .trim(from: max(0, offset - 0.018), to: min(1, offset + 0.018))
+                        .stroke(paint, style: StrokeStyle(lineWidth: line + 1.5, lineCap: .round))
+                        .shadow(color: glow.opacity(0.9), radius: 4)
+                }
+            }
+
+        case .progress:
+            layeredStroke(
+                shape: shape,
+                paint: paint,
+                glow: glow,
+                line: line,
+                from: 0,
+                to: progress,
+                track: true
+            )
+        }
+    }
+
+    private func chaseStroke(
+        shape: DisplayEdgeBorderShape,
+        paint: AngularGradient,
+        glow: Color,
+        line: CGFloat,
+        head: CGFloat,
+        length: CGFloat,
+        trackOpacity: CGFloat
+    ) -> some View {
+        let wrappedHead = ((head % 1) + 1).truncatingRemainder(dividingBy: 1)
+        let start = wrappedHead - length
+        return ZStack {
+            shape.stroke(glow.opacity(trackOpacity), lineWidth: line)
+            if start >= 0 {
+                shape
+                    .trim(from: start, to: wrappedHead)
+                    .stroke(paint, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+                    .shadow(color: glow.opacity(0.9), radius: 6)
+            } else {
+                shape
+                    .trim(from: 0, to: wrappedHead)
+                    .stroke(paint, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+                shape
+                    .trim(from: 1 + start, to: 1)
+                    .stroke(paint, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+                    .shadow(color: glow.opacity(0.9), radius: 6)
+            }
+        }
+    }
+
+    private func layeredStroke(
+        shape: DisplayEdgeBorderShape,
+        paint: AngularGradient,
+        glow: Color,
+        line: CGFloat,
+        from: CGFloat,
+        to: CGFloat,
+        track: Bool
     ) -> some View {
         ZStack {
             shape
-                .trim(from: 0, to: trimTo)
+                .trim(from: from, to: to)
                 .stroke(glow.opacity(0.35), lineWidth: line + 10)
                 .blur(radius: 8)
             shape
-                .trim(from: 0, to: trimTo)
+                .trim(from: from, to: to)
                 .stroke(glow.opacity(0.55), lineWidth: line + 4)
                 .blur(radius: 3)
-            if trimEnabled {
+            if track {
                 shape.stroke(glow.opacity(0.18), lineWidth: line)
             }
             shape
-                .trim(from: 0, to: trimTo)
-                .stroke(style, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+                .trim(from: from, to: to)
+                .stroke(paint, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
                 .shadow(color: glow.opacity(0.85), radius: 5)
         }
-        .opacity(opacity > 0.01 ? 1 : 0)
+    }
+
+    private func strokePaint(
+        for item: TaskSnapshotItem,
+        config: EdgeIndicatorConfig,
+        opacity: CGFloat,
+        time: TimeInterval,
+        solid: Color
+    ) -> AngularGradient {
+        switch config.colorMode {
+        case .rainbow:
+            let speed = max(EdgeIndicatorConfig.minRainbowSpeed, config.rainbowSpeed)
+            let phase = time * Double(speed)
+            let angle = Angle.degrees(phase.truncatingRemainder(dividingBy: 1) * 360)
+            return AngularGradient(
+                colors: EdgeIndicatorConfig.rainbowColors.map { $0.opacity(opacity) },
+                center: .center,
+                angle: angle
+            )
+        case .mismatch:
+            return AngularGradient(
+                colors: [
+                    config.tintColor.opacity(opacity),
+                    config.secondColor.opacity(opacity),
+                    config.tintColor.opacity(opacity * 0.85),
+                    config.secondColor.opacity(opacity),
+                    config.tintColor.opacity(opacity)
+                ],
+                center: .center
+            )
+        case .accent, .solid:
+            let c = solid.opacity(opacity)
+            return AngularGradient(colors: [c, c], center: .center)
+        }
+    }
+
+    private func glowColor(for config: EdgeIndicatorConfig, solid: Color, opacity: CGFloat) -> Color {
+        switch config.colorMode {
+        case .rainbow: return EdgeIndicatorConfig.rainbowColors[4].opacity(opacity)
+        case .mismatch: return config.tintColor.opacity(opacity)
+        case .accent, .solid: return solid.opacity(opacity)
+        }
     }
 
     // MARK: - Hit zones

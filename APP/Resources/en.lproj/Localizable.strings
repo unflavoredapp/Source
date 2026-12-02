@@ -1375,6 +1375,23 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "live_island_edge_tint_a" = "Color A";
 "live_island_edge_tint_b" = "Color B";
 "live_island_edge_rainbow_speed" = "Rainbow Speed";
+"live_island_edge_anim_section" = "Edge Animation";
+"live_island_edge_anim" = "Animation";
+"live_island_edge_anim_speed" = "Animation Speed";
+"live_island_edge_anim_glow" = "Glow";
+"live_island_edge_anim_pulse" = "Pulse";
+"live_island_edge_anim_chase" = "Chase";
+"live_island_edge_anim_comet" = "Comet";
+"live_island_edge_anim_dash" = "Dash";
+"live_island_edge_anim_sparkle" = "Sparkle";
+"live_island_edge_anim_progress" = "Progress";
+"live_island_edge_anim_glow_hint" = "Continuous glowing rim around the display.";
+"live_island_edge_anim_pulse_hint" = "Breathing brightness along the full edge.";
+"live_island_edge_anim_chase_hint" = "A short highlight races around the border.";
+"live_island_edge_anim_comet_hint" = "A longer trailing comet loops the rim.";
+"live_island_edge_anim_dash_hint" = "Marching dashes travel around the edge.";
+"live_island_edge_anim_sparkle_hint" = "Multiple sparks travel the perimeter.";
+"live_island_edge_anim_progress_hint" = "Rim fill follows the active task’s progress.";
 
 
 "sign_extension_ids" = "Extension Bundle IDs";
