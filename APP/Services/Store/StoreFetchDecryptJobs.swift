@@ -22,13 +22,20 @@ enum StoreFetchDecryptJobs {
     }
 
     /// Resolve bundle id, numeric adam/track id, or App Store URL → iTunes result
-    /// using the signed-in account’s session storefront.
-    static func resolveApp(_ target: String) async throws -> iTunesSearchResult {
+    /// using the signed-in account’s session storefront and device family entity.
+    static func resolveApp(
+        _ target: String,
+        deviceFamily: DeviceFamily = .phone
+    ) async throws -> iTunesSearchResult {
         let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
         let region = AppStore.this.sessionStorefrontCountry
 
         if let trackId = AppStoreLink.extractAdamID(from: trimmed) {
-            if let hit = try await iTunesClient.shared.lookup(trackId: trackId, countryCode: region) {
+            if let hit = try await iTunesClient.shared.lookup(
+                trackId: trackId,
+                countryCode: region,
+                deviceFamily: deviceFamily
+            ) {
                 return hit
             }
         }
@@ -36,11 +43,20 @@ enum StoreFetchDecryptJobs {
         if trimmed.contains("."),
            !trimmed.contains(" "),
            !AppStoreLink.looksLikeStoreURL(trimmed),
-           let hit = try await iTunesClient.shared.lookup(bundleIdentifier: trimmed, countryCode: region) {
+           let hit = try await iTunesClient.shared.lookup(
+            bundleIdentifier: trimmed,
+            countryCode: region,
+            deviceFamily: deviceFamily
+           ) {
             return hit
         }
 
-        if let results = try await iTunesClient.shared.search(term: trimmed, limit: 5, countryCode: region),
+        if let results = try await iTunesClient.shared.search(
+            term: trimmed,
+            limit: 5,
+            countryCode: region,
+            deviceFamily: deviceFamily
+        ),
            let first = results.first {
             return first
         }
@@ -53,6 +69,8 @@ enum StoreFetchDecryptJobs {
 
     static func fetch(
         app: iTunesSearchResult,
+        deviceFamily: DeviceFamily = .phone,
+        versionId: String? = nil,
         onProgress: @escaping ProgressHandler,
         onTransfer: TransferHandler? = nil
     ) async throws -> URL {
@@ -69,15 +87,30 @@ enum StoreFetchDecryptJobs {
             throw JobError.downloadFailed(error.localizedDescription)
         }
 
+        // Pin platform evid for Mac/TV/Watch/Vision so we don't fetch the iOS IPA.
+        var pinnedVersionId = versionId
+        if pinnedVersionId == nil, deviceFamily.requiresPlatformVersionPin, app.trackId > 0 {
+            let country = AppStore.this.sessionStorefrontCountry
+            if let evid = try? await StorePlatformVersionLookup.latestExternalVersionID(
+                adamId: app.trackId,
+                countryCode: country,
+                deviceFamily: deviceFamily,
+                bundleId: app.bundleId
+            ) {
+                pinnedVersionId = evid
+            }
+        }
+
         let downloadId = UnifiedDownloadManager.shared.addDownload(
             bundleIdentifier: app.bundleId,
             name: app.trackName,
             version: app.version,
             identifier: app.trackId,
             iconURL: app.artworkUrl512,
-            versionId: nil,
+            versionId: pinnedVersionId,
             price: app.price,
-            currency: app.currency
+            currency: app.currency,
+            deviceFamily: deviceFamily
         )
 
         guard let request = UnifiedDownloadManager.shared.downloadRequests.first(where: { $0.id == downloadId }) else {
@@ -191,11 +224,27 @@ enum StoreFetchDecryptJobs {
         throw JobError.timeout("decrypt")
     }
 
-    static func fetchAndDecrypt(_ target: String, onProgress: @escaping ProgressHandler) async throws -> URL {
-        let app = try await resolveApp(target)
-        await onProgress("Resolved \(app.trackName) (\(app.bundleId))", 0)
-        let ipa = try await fetch(app: app, onProgress: onProgress)
+    static func fetchAndDecrypt(
+        _ target: String,
+        deviceFamily: DeviceFamily = .phone,
+        onProgress: @escaping ProgressHandler
+    ) async throws -> URL {
+        let app = try await resolveApp(target, deviceFamily: deviceFamily)
+        await onProgress(
+            "Resolved \(app.trackName) (\(app.bundleId)) · \(deviceFamily.displayName)",
+            0
+        )
+        let package = try await fetch(
+            app: app,
+            deviceFamily: deviceFamily,
+            onProgress: onProgress
+        )
+        if deviceFamily == .mac || package.pathExtension.lowercased() == "pkg" {
+            // Mac packages are unwrapped during download — nothing more to decrypt.
+            await onProgress("Mac package unwrapped", 98)
+            return package
+        }
         await onProgress("Downloaded — starting decrypt", 70)
-        return try await decrypt(ipaURL: ipa, onProgress: onProgress)
+        return try await decrypt(ipaURL: package, onProgress: onProgress)
     }
 }

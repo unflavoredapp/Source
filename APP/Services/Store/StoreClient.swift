@@ -138,7 +138,7 @@ public class StoreClient: @unchecked Sendable {
         self.session = URLSession(configuration: config)
     }
 
-    public func getAppVersions(
+    func getAppVersions(
         trackId: String,
         account: Account,
         countryCode: String? = nil,

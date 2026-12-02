@@ -41,21 +41,64 @@ struct IPAMetadata {
     let bundleIdentifier: String
     let version: String
     let iconPNG: Data?
+    /// `CFBundleSupportedPlatforms` / `DTPlatformName` from the primary Info.plist.
+    let supportedPlatforms: [String]
+
+    /// Best-effort family from package platforms (Watch/TV/Vision/iPhone).
+    var inferredDeviceFamily: DeviceFamily {
+        let normalized = Set(
+            supportedPlatforms.map {
+                $0.replacingOccurrences(of: " ", with: "").lowercased()
+            }
+        )
+        if normalized.contains("watchos") { return .watch }
+        if normalized.contains("appletvos") || normalized.contains("tvos") { return .tv }
+        if normalized.contains("xros") || normalized.contains("visionos") { return .vision }
+        if normalized.contains("macos") || normalized.contains("osx") { return .mac }
+        return .phone
+    }
+
+    /// AppStoreCTL only installs onto this phone/pad — never for TV/Watch/Vision/Mac IPAs.
+    var supportsAppStoreCtl: Bool { inferredDeviceFamily.supportsAppStoreCtl }
+
+    var supportsOnDeviceFairPlayDecrypt: Bool {
+        inferredDeviceFamily.supportsOnDeviceFairPlayDecrypt
+    }
 
     static func read(at url: URL) -> IPAMetadata? {
+        // Mac Store packages are `.pkg`, not IPA zip — callers must unwrap those separately.
+        if url.pathExtension.lowercased() == "pkg" { return nil }
+
         guard let data = try? Data(contentsOf: url, options: .alwaysMapped),
               let eocd = FastZipArchive.findEndOfCentralDirectory(in: data),
-              let entries = try? FastZipArchive.readCentralDirectory(from: data, eocd: eocd),
-              let infoEntry = entries.first(where: { entry in
-                  let parts = entry.filename.split(separator: "/")
-                  return parts.count == 3
-                      && parts[0] == "Payload"
-                      && parts[1].hasSuffix(".app")
-                      && parts[2] == "Info.plist"
-              }),
-              let infoData = try? FastZipArchive.extractSingleEntry(from: data, entry: infoEntry),
-              let info = try? PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any]
+              let entries = try? FastZipArchive.readCentralDirectory(from: data, eocd: eocd)
         else { return nil }
+
+        let filenames = entries.map(\.filename)
+        // Prefer top-level Payload/*.app/Info.plist for metadata + family inference.
+        // (Nested Watch companions inside phone IPAs must not flip the package to .watch.)
+        let topLevelPath = filenames.first(where: { name in
+            let parts = name.split(separator: "/")
+            return parts.count == 3
+                && parts[0] == "Payload"
+                && parts[1].hasSuffix(".app")
+                && parts[2] == "Info.plist"
+        })
+        guard let topLevelPath,
+              let infoEntry = entries.first(where: { $0.filename == topLevelPath }),
+              let infoData = try? FastZipArchive.extractSingleEntry(from: data, entry: infoEntry),
+              let info = try? PropertyListSerialization.propertyList(
+                from: infoData, format: nil
+              ) as? [String: Any]
+        else { return nil }
+
+        var platforms: [String] = []
+        if let supported = info["CFBundleSupportedPlatforms"] as? [String] {
+            platforms.append(contentsOf: supported)
+        }
+        if let dt = info["DTPlatformName"] as? String, !dt.isEmpty {
+            platforms.append(dt)
+        }
 
         let bundleIdentifier = info["CFBundleIdentifier"] as? String ?? ""
         let name = (info["CFBundleDisplayName"] as? String)
@@ -77,7 +120,8 @@ struct IPAMetadata {
             appName: name,
             bundleIdentifier: bundleIdentifier,
             version: version,
-            iconPNG: iconPNG
+            iconPNG: iconPNG,
+            supportedPlatforms: platforms
         )
     }
 }
@@ -204,7 +248,13 @@ final class DecryptInboxStore: ObservableObject {
             let values = try? url.resourceValues(forKeys: [.fileSizeKey, .creationDateKey])
             let size = Int64(values?.fileSize ?? 0)
             let metadata = IPAMetadata.read(at: url)
-                ?? IPAMetadata(appName: url.deletingPathExtension().lastPathComponent, bundleIdentifier: "", version: "", iconPNG: nil)
+                ?? IPAMetadata(
+                    appName: url.deletingPathExtension().lastPathComponent,
+                    bundleIdentifier: "",
+                    version: "",
+                    iconPNG: nil,
+                    supportedPlatforms: []
+                )
             let job = DecryptJob(
                 url: url,
                 size: size,
@@ -366,14 +416,24 @@ final class DecryptInboxStore: ObservableObject {
 
         beginBackgroundAssertion()
 
-        // Prefer AppStoreCTL: never FairPlay-mremap a CDN/inbox IPA when the toggle is on.
-        // Soft fallback to FairPlay happens inside runViaAppStoreCtl on spawn/deps failure.
-        if AppStoreCtl.shared.isPreferred, !job.metadata.bundleIdentifier.isEmpty {
+        // Prefer AppStoreCTL only for phone/pad packages it can install on this device.
+        // TV / Watch / Vision acquisitions must FairPlay-mremap the CDN IPA (CTL can't install them).
+        if AppStoreCtl.shared.isPreferred,
+           job.metadata.supportsAppStoreCtl,
+           !job.metadata.bundleIdentifier.isEmpty {
             runViaAppStoreCtl(job, token: token)
             return
         }
 
-        runViaFairPlay(job, token: token, bypassCtlPreferGate: false)
+        // Non-phone/pad packages: always allow FairPlay even when CTL prefer is on.
+        let bypassCtl = !job.metadata.supportsAppStoreCtl
+        if bypassCtl {
+            job.log.append(
+                "note   \(job.metadata.inferredDeviceFamily.displayName) package — FairPlay path (CTL cannot install)",
+                level: .info
+            )
+        }
+        runViaFairPlay(job, token: token, bypassCtlPreferGate: bypassCtl)
     }
 
     private func runViaFairPlay(
@@ -418,10 +478,11 @@ final class DecryptInboxStore: ObservableObject {
                 }
                 job.message = record.message
             } else if AppStoreCtlError.looksLikeFairPlayENOMEM(record.message),
+                      job.metadata.supportsAppStoreCtl,
                       !job.metadata.bundleIdentifier.isEmpty,
                       !bypassCtlPreferGate,
                       EnvironmentDetector.shared.isJailbroken {
-                // FairPlay ENOMEM on JB → AppStoreCTL install/export (not a dead-end hint).
+                // FairPlay ENOMEM on JB → AppStoreCTL install/export (phone/pad only).
                 job.log.append("note   FairPlay ENOMEM — switching to AppStoreCTL", level: .warning)
                 DecryptActivityManager.shared.update(
                     key: IslandTaskKey.decrypt(job.id),
@@ -431,8 +492,21 @@ final class DecryptInboxStore: ObservableObject {
                 return
             } else {
                 job.state = .failed
-                job.message = record.message
-                let reason = record.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                var reason = record.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                // Clarify TV/Watch/Vision FairPlay failures vs phone CTL path.
+                if !job.metadata.supportsAppStoreCtl {
+                    let hint = String(
+                        format: "dc_err_family_fairplay".localized,
+                        job.metadata.inferredDeviceFamily.displayName
+                    )
+                    if reason.isEmpty {
+                        reason = hint
+                    } else if !reason.localizedCaseInsensitiveContains(job.metadata.inferredDeviceFamily.displayName) {
+                        reason = "\(reason)\n\n\(hint)"
+                    }
+                    job.log.append(hint, level: .warning)
+                }
+                job.message = reason.isEmpty ? record.message : reason
                 failureAlert = reason.isEmpty
                     ? job.displayName
                     : "\(job.displayName)\n\n\(reason)"

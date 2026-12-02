@@ -2028,10 +2028,14 @@ struct DownloadCardView: SwiftUI.View {
                     return
                 }
             }
+            // TV/Watch/Vision: always bypass CTL prefer so FairPlay mremap actually runs.
+            let bypassCtl = forceFairPlay
+                || request.isTestFlight
+                || !family.supportsAppStoreCtl
             let record = await DecryptService.decryptFull(
                 ipaPath: path,
                 cancelToken: token,
-                bypassCtlPreferGate: forceFairPlay || request.isTestFlight
+                bypassCtlPreferGate: bypassCtl
             ) { event in
                 log.consume(event)
             }
@@ -2040,9 +2044,10 @@ struct DownloadCardView: SwiftUI.View {
                     UIApplication.shared.endBackgroundTask(backgroundTask)
                 }
 
-                // FairPlay ENOMEM on JB → hand off to AppStoreCTL before finishing as failed.
+                // FairPlay ENOMEM on JB → hand off to AppStoreCTL (phone/pad only).
                 let shouldHandoffCtl = record.status != .completed
                     && AppStoreCtlError.looksLikeFairPlayENOMEM(record.message)
+                    && family.supportsAppStoreCtl
                     && !request.isTestFlight
                     && !request.bundleIdentifier.isEmpty
                     && !forceFairPlay

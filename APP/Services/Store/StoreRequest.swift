@@ -313,7 +313,7 @@ class StoreRequest {
         let kbsync = try await SAPSigner.shared.kbsync(guid: guid, dsid: account.dsPersonId, useCache: true)
         body["kbsync"] = kbsync
         let headers = downloadHeaders(account: account, deviceFamily: deviceFamily)
-        let encoded = HTTPClient.encodePlist(body)
+        let encoded = try HTTPClient.encodePlist(body)
 
         var lastError: Error?
         for url in downloadDispatchURLs(guid: guid, account: account, deviceFamily: deviceFamily) {
@@ -438,7 +438,7 @@ class StoreRequest {
         let url = URL(string: "\(buyHost)/WebObjects/MZFinance.woa/wa/buyProduct")!
         let (plist, _) = try await storePlist(
             url,
-            body: HTTPClient.encodePlist(body),
+            body: try HTTPClient.encodePlist(body),
             headers: headers,
             guid: guid
         )

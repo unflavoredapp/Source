@@ -100,8 +100,11 @@ struct EdgeProcessBorderOverlay: View {
         Group {
             if islandSettings.shouldPresentEdgeIndicator, let item = controller.activeItem {
                 GeometryReader { geo in
-                    var config = islandSettings.edgeConfig
-                    config.kind = .edge
+                    let config: EdgeIndicatorConfig = {
+                        var value = islandSettings.edgeConfig
+                        value.kind = .edge
+                        return value
+                    }()
                     let tint = borderTint(for: item, config: config)
                     let progress = min(max(item.progress, 0.02), 1)
 
