@@ -25,14 +25,84 @@ enum EdgeBorderColorMode: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// Screen-edge process rim — visible while a task runs; touch the border to reveal details.
+/// What kind of in-app process indicator to show (line is only one option).
+enum EdgeIndicatorKind: String, CaseIterable, Identifiable, Equatable {
+    case edge
+    case capsule
+    case ambient
+    case corners
+    case orb
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .edge: return "live_island_kind_edge"
+        case .capsule: return "live_island_kind_capsule"
+        case .ambient: return "live_island_kind_ambient"
+        case .corners: return "live_island_kind_corners"
+        case .orb: return "live_island_kind_orb"
+        }
+    }
+
+    var hintKey: String {
+        switch self {
+        case .edge: return "live_island_kind_edge_hint"
+        case .capsule: return "live_island_kind_capsule_hint"
+        case .ambient: return "live_island_kind_ambient_hint"
+        case .corners: return "live_island_kind_corners_hint"
+        case .orb: return "live_island_kind_orb_hint"
+        }
+    }
+
+    var usesEdgeLayout: Bool { self == .edge }
+    var usesEdgeAnimation: Bool { self == .edge }
+}
+
+/// Motion style for the screen-edge process indicator (not just a static line).
+enum EdgeBorderAnimationStyle: String, CaseIterable, Identifiable, Equatable {
+    case glow
+    case pulse
+    case chase
+    case comet
+    case dash
+    case sparkle
+    case progress
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .glow: return "live_island_edge_anim_glow"
+        case .pulse: return "live_island_edge_anim_pulse"
+        case .chase: return "live_island_edge_anim_chase"
+        case .comet: return "live_island_edge_anim_comet"
+        case .dash: return "live_island_edge_anim_dash"
+        case .sparkle: return "live_island_edge_anim_sparkle"
+        case .progress: return "live_island_edge_anim_progress"
+        }
+    }
+
+    var needsTimeline: Bool {
+        switch self {
+        case .glow, .progress: return false
+        case .pulse, .chase, .comet, .dash, .sparkle: return true
+        }
+    }
+}
+
+/// In-app process indicator — rim, capsule, ambient wash, corners, or orb.
 struct EdgeIndicatorConfig: Equatable {
+    var kind: EdgeIndicatorKind
     var borderWidth: CGFloat
     var cornerInset: CGFloat
     var touchSlop: CGFloat
     var opacity: CGFloat
     var pulseEnabled: Bool
     var progressTrimEnabled: Bool
+    var animationStyle: EdgeBorderAnimationStyle
+    /// Motion speed for chase / comet / dash / sparkle / pulse (cycles per second).
+    var animationSpeed: CGFloat
     var colorMode: EdgeBorderColorMode
     /// Primary custom color (solid / mismatch / legacy).
     var tintRed: CGFloat
@@ -45,14 +115,17 @@ struct EdgeIndicatorConfig: Equatable {
     /// Rainbow spin speed (cycles per second).
     var rainbowSpeed: CGFloat
 
-    /// Defaults match the continuous glowing rim mockup (full loop, wraps notch).
+    /// Defaults: capsule under the notch (non-line), not a full edge rim.
     static let `default` = EdgeIndicatorConfig(
+        kind: .capsule,
         borderWidth: 2.5,
         cornerInset: 1,
         touchSlop: 20,
         opacity: 0.95,
         pulseEnabled: false,
         progressTrimEnabled: false,
+        animationStyle: .glow,
+        animationSpeed: 0.55,
         colorMode: .accent,
         tintRed: 0.20,
         tintGreen: 0.55,
@@ -73,6 +146,8 @@ struct EdgeIndicatorConfig: Equatable {
     static let maxOpacity: CGFloat = 1
     static let minRainbowSpeed: CGFloat = 0.05
     static let maxRainbowSpeed: CGFloat = 1.5
+    static let minAnimationSpeed: CGFloat = 0.1
+    static let maxAnimationSpeed: CGFloat = 2.0
 
     var tintColor: Color {
         Color(red: Double(tintRed), green: Double(tintGreen), blue: Double(tintBlue))
@@ -268,6 +343,10 @@ final class IslandSettings: ObservableObject {
     private static func loadEdgeConfig(prefix: String, fallback: EdgeIndicatorConfig) -> EdgeIndicatorConfig {
         var config = fallback
         let defaults = UserDefaults.standard
+        if let kindRaw = defaults.string(forKey: "\(prefix)_kind"),
+           let kind = EdgeIndicatorKind(rawValue: kindRaw) {
+            config.kind = kind
+        }
         if defaults.object(forKey: "\(prefix)_borderWidth") != nil {
             config.borderWidth = CGFloat(defaults.float(forKey: "\(prefix)_borderWidth"))
         }
@@ -285,6 +364,17 @@ final class IslandSettings: ObservableObject {
         }
         if defaults.object(forKey: "\(prefix)_progressTrimEnabled") != nil {
             config.progressTrimEnabled = defaults.bool(forKey: "\(prefix)_progressTrimEnabled")
+        }
+        if let animRaw = defaults.string(forKey: "\(prefix)_animationStyle"),
+           let style = EdgeBorderAnimationStyle(rawValue: animRaw) {
+            config.animationStyle = style
+        } else if config.progressTrimEnabled {
+            config.animationStyle = .progress
+        } else if config.pulseEnabled {
+            config.animationStyle = .pulse
+        }
+        if defaults.object(forKey: "\(prefix)_animationSpeed") != nil {
+            config.animationSpeed = CGFloat(defaults.float(forKey: "\(prefix)_animationSpeed"))
         }
         if let modeRaw = defaults.string(forKey: "\(prefix)_colorMode"),
            let mode = EdgeBorderColorMode(rawValue: modeRaw) {
@@ -314,6 +404,13 @@ final class IslandSettings: ObservableObject {
             max(config.rainbowSpeed, EdgeIndicatorConfig.minRainbowSpeed),
             EdgeIndicatorConfig.maxRainbowSpeed
         )
+        config.animationSpeed = min(
+            max(config.animationSpeed, EdgeIndicatorConfig.minAnimationSpeed),
+            EdgeIndicatorConfig.maxAnimationSpeed
+        )
+        // Keep legacy toggles in sync with the selected animation style.
+        config.pulseEnabled = (config.animationStyle == .pulse)
+        config.progressTrimEnabled = (config.animationStyle == .progress)
         return config
     }
 
@@ -328,12 +425,15 @@ final class IslandSettings: ObservableObject {
 
     private func saveEdgeConfig(_ config: EdgeIndicatorConfig) {
         let prefix = Key.edgePrefix
+        defaults.set(config.kind.rawValue, forKey: "\(prefix)_kind")
         defaults.set(Float(config.borderWidth), forKey: "\(prefix)_borderWidth")
         defaults.set(Float(config.cornerInset), forKey: "\(prefix)_cornerInset")
         defaults.set(Float(config.touchSlop), forKey: "\(prefix)_touchSlop")
         defaults.set(Float(config.opacity), forKey: "\(prefix)_opacity")
-        defaults.set(config.pulseEnabled, forKey: "\(prefix)_pulseEnabled")
-        defaults.set(config.progressTrimEnabled, forKey: "\(prefix)_progressTrimEnabled")
+        defaults.set(config.animationStyle == .pulse, forKey: "\(prefix)_pulseEnabled")
+        defaults.set(config.animationStyle == .progress, forKey: "\(prefix)_progressTrimEnabled")
+        defaults.set(config.animationStyle.rawValue, forKey: "\(prefix)_animationStyle")
+        defaults.set(Float(config.animationSpeed), forKey: "\(prefix)_animationSpeed")
         defaults.set(config.colorMode.rawValue, forKey: "\(prefix)_colorMode")
         defaults.set(config.colorMode == .solid || config.colorMode == .mismatch, forKey: "\(prefix)_useCustomTint")
         defaults.set(Float(config.tintRed), forKey: "\(prefix)_tintRed")
