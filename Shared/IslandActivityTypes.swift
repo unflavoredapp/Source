@@ -165,6 +165,7 @@ enum TaskSnapshotStore {
         encoder.dateEncodingStrategy = .secondsSince1970
         guard let data = try? encoder.encode(items) else { return }
         try? data.write(to: url, options: .atomic)
+        NotificationCenter.default.post(name: Notification.Name("APP.island.snapshotsChanged"), object: nil)
         reloadIfNeeded()
     }
 

@@ -1,8 +1,20 @@
 import SwiftUI
+import UIKit
 
 struct SettingsIslandView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var islandSettings = IslandSettings.shared
+    @State private var showTintPicker = false
+    @State private var tintDraft = Color.blue
+
+    private var cutout: DeviceDisplayCutout { DeviceDisplayCutout.current }
+
+    private var tabBottomClearance: CGFloat {
+        let config = TabBarStyleManager.shared.activeConfig
+        let tabHeight = max(config.height, 60)
+        let homeLift = max(ScreenSafeArea.bottom, 10)
+        return tabHeight + max(0, config.bottomOffset) + homeLift + 24
+    }
 
     var body: some View {
         List {
@@ -41,8 +53,275 @@ struct SettingsIslandView: View {
             }
             .disabled(!islandSettings.isEnabled)
             .opacity(islandSettings.isEnabled ? 1 : 0.45)
+
+            Section {
+                Toggle(isOn: $islandSettings.showsEdgeIndicator) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("live_island_edge".localized)
+                        Text(edgeSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(SoundingToggleStyle())
+
+                if cutout == .dynamicIsland {
+                    Toggle(isOn: $islandSettings.showsEdgeIndicatorOnAllDevices) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("live_island_edge_all".localized)
+                            Text("live_island_edge_all_desc".localized)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(SoundingToggleStyle())
+                }
+
+                edgePreview
+                    .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+            } header: {
+                Text("live_island_edge_section".localized)
+            }
+            .disabled(!islandSettings.isEnabled)
+            .opacity(islandSettings.isEnabled ? 1 : 0.45)
+
+            Section {
+                islandSlider(
+                    title: "live_island_edge_width".localized,
+                    value: edgeBinding(\.borderWidth),
+                    range: EdgeIndicatorConfig.minBorderWidth...EdgeIndicatorConfig.maxBorderWidth
+                )
+                islandSlider(
+                    title: "live_island_edge_inset".localized,
+                    value: edgeBinding(\.cornerInset),
+                    range: EdgeIndicatorConfig.minCornerInset...EdgeIndicatorConfig.maxCornerInset,
+                    step: 0.5
+                )
+                islandSlider(
+                    title: "live_island_edge_touch".localized,
+                    value: edgeBinding(\.touchSlop),
+                    range: EdgeIndicatorConfig.minTouchSlop...EdgeIndicatorConfig.maxTouchSlop
+                )
+                Toggle(isOn: edgeBoolBinding(\.progressTrimEnabled)) {
+                    Text("live_island_edge_progress".localized)
+                        .font(.system(size: 14))
+                }
+                .tint(themeManager.accentColor)
+                Toggle(isOn: edgeBoolBinding(\.pulseEnabled)) {
+                    Text("live_island_edge_pulse".localized)
+                        .font(.system(size: 14))
+                }
+                .tint(themeManager.accentColor)
+            } header: {
+                sectionHeader(
+                    title: "live_island_edge_layout".localized,
+                    reset: { islandSettings.resetEdgeConfig() }
+                )
+            }
+            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
+
+            Section {
+                percentSlider(
+                    title: "live_island_edge_opacity".localized,
+                    value: edgeBinding(\.opacity)
+                )
+
+                Button {
+                    let c = islandSettings.edgeConfig
+                    tintDraft = Color(red: Double(c.tintRed), green: Double(c.tintGreen), blue: Double(c.tintBlue))
+                    showTintPicker = true
+                } label: {
+                    HStack {
+                        Text("live_island_edge_tint".localized)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(previewTint)
+                            .frame(width: 28, height: 28)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
+                            )
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if islandSettings.edgeConfig.useCustomTint {
+                    Button("live_island_edge_tint_accent".localized) {
+                        var config = islandSettings.edgeConfig
+                        config.useCustomTint = false
+                        islandSettings.edgeConfig = config
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(themeManager.accentColor)
+                }
+            } header: {
+                Text("live_island_edge_appearance".localized)
+            }
+            .disabled(!islandSettings.isEnabled || !islandSettings.showsEdgeIndicator)
+            .opacity(islandSettings.isEnabled && islandSettings.showsEdgeIndicator ? 1 : 0.45)
+        }
+        .listStyle(.insetGrouped)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: tabBottomClearance)
         }
         .navigationTitle("settings_island".localized)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showTintPicker, onDismiss: {
+            var config = islandSettings.edgeConfig
+            config.setTint(tintDraft)
+            islandSettings.edgeConfig = config
+        }) {
+            NavigationView {
+                ColorPickerView(selectedColor: $tintDraft)
+                    .navigationTitle("live_island_edge_tint".localized)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("done".localized) { showTintPicker = false }
+                                .fontWeight(.semibold)
+                        }
+                    }
+            }
+            .preferredColorScheme(.dark)
+        }
+    }
+
+    private var edgeSubtitle: String {
+        switch cutout {
+        case .notch:
+            return "live_island_edge_desc".localized
+        case .dynamicIsland:
+            return "live_island_edge_desc_di".localized
+        case .none:
+            return "live_island_edge_desc_none".localized
+        }
+    }
+
+    private var previewTint: Color {
+        islandSettings.edgeConfig.useCustomTint
+            ? islandSettings.edgeConfig.tintColor
+            : themeManager.accentColor
+    }
+
+    // MARK: - Preview
+
+    private var edgePreview: some View {
+        let config = islandSettings.edgeConfig
+        let tint = previewTint.opacity(config.opacity)
+        let line = max(1.5, config.borderWidth)
+        let shape = DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset)
+        return ZStack {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(Color.black)
+
+            // Fake hardware notch
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.black)
+                .frame(width: 88, height: 22)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 6)
+
+            shape
+                .trim(from: 0, to: config.progressTrimEnabled ? 0.42 : 1)
+                .stroke(tint.opacity(0.35), lineWidth: line + 6)
+                .blur(radius: 4)
+            shape
+                .trim(from: 0, to: config.progressTrimEnabled ? 0.42 : 1)
+                .stroke(
+                    tint,
+                    style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
+                )
+                .shadow(color: tint.opacity(0.7), radius: 4)
+
+            VStack(spacing: 6) {
+                Spacer(minLength: 36)
+                Text("live_island_edge_hint".localized)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+                Spacer(minLength: 12)
+            }
+        }
+        .frame(height: 168)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Helpers
+
+    private func sectionHeader(title: String, reset: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Button("reset".localized) {
+                reset()
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundColor(themeManager.accentColor)
+        }
+    }
+
+    private func edgeBinding(_ keyPath: WritableKeyPath<EdgeIndicatorConfig, CGFloat>) -> Binding<CGFloat> {
+        Binding(
+            get: { islandSettings.edgeConfig[keyPath: keyPath] },
+            set: { newValue in
+                var config = islandSettings.edgeConfig
+                config[keyPath: keyPath] = newValue
+                islandSettings.edgeConfig = config
+            }
+        )
+    }
+
+    private func edgeBoolBinding(_ keyPath: WritableKeyPath<EdgeIndicatorConfig, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { islandSettings.edgeConfig[keyPath: keyPath] },
+            set: { newValue in
+                var config = islandSettings.edgeConfig
+                config[keyPath: keyPath] = newValue
+                islandSettings.edgeConfig = config
+            }
+        )
+    }
+
+    private func percentSlider(title: String, value: Binding<CGFloat>) -> some View {
+        islandSlider(
+            title: title,
+            value: value,
+            range: EdgeIndicatorConfig.minOpacity...EdgeIndicatorConfig.maxOpacity,
+            format: { String(format: "%.0f%%", $0 * 100) },
+            step: 0.01
+        )
+    }
+
+    private func islandSlider(
+        title: String,
+        value: Binding<CGFloat>,
+        range: ClosedRange<CGFloat>,
+        format: ((CGFloat) -> String)? = nil,
+        step: CGFloat = 1
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 14))
+                Spacer()
+                Text(format?(value.wrappedValue) ?? String(format: "%.0f pt", value.wrappedValue))
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundColor(themeManager.accentColor)
+            }
+            Slider(value: value, in: range, step: step)
+                .tint(themeManager.accentColor)
+        }
+        .padding(.vertical, 4)
     }
 }
