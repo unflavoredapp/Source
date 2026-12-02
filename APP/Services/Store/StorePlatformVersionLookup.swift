@@ -8,6 +8,7 @@ enum StorePlatformVersionLookup {
         case appNotFound
         case offersNotFound
         case missingExternalVersionId
+        case ambiguousExternalVersionId(String, Int)
         case productPageFailed(String, Int)
         case productVersionNotFound(String)
         case network(Error)
@@ -22,6 +23,8 @@ enum StorePlatformVersionLookup {
                 return "Platform catalog returned no offers"
             case .missingExternalVersionId:
                 return "Platform catalog returned no external version id"
+            case .ambiguousExternalVersionId(let platform, let count):
+                return "\(platform) product page returned \(count) conflicting external version ids"
             case .productPageFailed(let platform, let code):
                 return "\(platform) product page returned HTTP \(code)"
             case .productVersionNotFound(let platform):
@@ -57,20 +60,25 @@ enum StorePlatformVersionLookup {
             )
         case .vision:
             // ipatool: visionOS uses the product page (not MDM) for the native offer.
-            if let mdm = try? await lookupMDMOffer(
-                adamId: adamId,
-                countryCode: cc,
-                deviceFamily: .vision
-            ) {
-                return mdm
+            // Prefer product page first so a soft MDM hit can't pin the wrong evid.
+            do {
+                return try await lookupProductPageOffer(
+                    adamId: adamId,
+                    countryCode: cc,
+                    bundleId: bundleId,
+                    platformQuery: "vision",
+                    appPlatformToken: "vision"
+                )
+            } catch {
+                if let mdm = try? await lookupMDMOffer(
+                    adamId: adamId,
+                    countryCode: cc,
+                    deviceFamily: .vision
+                ) {
+                    return mdm
+                }
+                throw error
             }
-            return try await lookupProductPageOffer(
-                adamId: adamId,
-                countryCode: cc,
-                bundleId: bundleId,
-                platformQuery: "vision",
-                appPlatformToken: "vision"
-            )
         case .tv, .watch, .phone, .pad:
             return try await lookupMDMOffer(adamId: adamId, countryCode: cc, deviceFamily: deviceFamily)
         }
@@ -209,14 +217,21 @@ enum StorePlatformVersionLookup {
         }
 
         guard let html = String(data: data, encoding: .utf8),
-              let payload = serializedServerData(from: html),
-              let evid = productExternalVersionID(
-                in: payload,
-                adamId: adamId,
-                bundleId: bundleId,
-                appPlatformToken: appPlatformToken
-              ) else {
+              let payload = serializedServerData(from: html) else {
             throw LookupError.productVersionNotFound(label)
+        }
+        let evids = productExternalVersionIDs(
+            in: payload,
+            adamId: adamId,
+            bundleId: bundleId,
+            appPlatformToken: appPlatformToken
+        )
+        guard !evids.isEmpty else {
+            throw LookupError.productVersionNotFound(label)
+        }
+        // ipatool errors on conflicting Mac/vision purchase configs — never pick arbitrarily.
+        guard evids.count == 1, let evid = evids.first else {
+            throw LookupError.ambiguousExternalVersionId(label, evids.count)
         }
         return Offer(externalVersionId: evid, displayVersion: nil)
     }
@@ -244,12 +259,12 @@ enum StorePlatformVersionLookup {
         return nil
     }
 
-    private static func productExternalVersionID(
+    private static func productExternalVersionIDs(
         in value: Any,
         adamId: Int,
         bundleId: String,
         appPlatformToken: String
-    ) -> String? {
+    ) -> Set<String> {
         var found = Set<String>()
         collectProductExternalVersions(
             value,
@@ -258,8 +273,7 @@ enum StorePlatformVersionLookup {
             appPlatformToken: appPlatformToken,
             into: &found
         )
-        guard found.count == 1, let only = found.first else { return found.first }
-        return only
+        return found
     }
 
     private static func collectProductExternalVersions(
@@ -289,11 +303,11 @@ enum StorePlatformVersionLookup {
             let matchesPlatform = platforms.contains {
                 stringValue($0).lowercased() == token
             }
-            // visionOS configs also set metricsPlatformDisplayStyle == "vision".
+            // ipatool: visionOS configs require metricsPlatformDisplayStyle == "vision"
+            // (empty style can match non-vision purchase configs).
             let styleOK: Bool = {
                 guard token == "vision" else { return true }
-                let style = stringValue(configuration["metricsPlatformDisplayStyle"]).lowercased()
-                return style.isEmpty || style == "vision"
+                return stringValue(configuration["metricsPlatformDisplayStyle"]).lowercased() == "vision"
             }()
             let configBundle = stringValue(configuration["bundleId"])
             let buyParams = stringValue(configuration["buyParams"])

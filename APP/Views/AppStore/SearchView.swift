@@ -1935,22 +1935,26 @@ struct SearchView: SwiftUI.View {
                             if let lookup = error as? StorePlatformVersionLookup.LookupError {
                                 switch lookup {
                                 case .appNotFound, .offersNotFound, .missingExternalVersionId,
-                                        .productVersionNotFound:
+                                        .productVersionNotFound, .ambiguousExternalVersionId:
                                     return String(
                                         format: "versions_empty_catalog".localized,
                                         deviceFamily.displayName
                                     )
-                                case .invalidAdamId, .productPageFailed, .network:
+                                case .invalidAdamId:
                                     return String(
                                         format: "versions_family_unsupported".localized,
                                         deviceFamily.displayName
                                     )
+                                case .productPageFailed, .network:
+                                    // Transient / HTTP failures — not "family unsupported".
+                                    return lookup.errorDescription
+                                        ?? String(
+                                            format: "versions_family_unsupported".localized,
+                                            deviceFamily.displayName
+                                        )
                                 }
                             }
-                            return String(
-                                format: "versions_family_unsupported".localized,
-                                deviceFamily.displayName
-                            )
+                            return error.localizedDescription
                         }()
                         await MainActor.run {
                             guard self.selectedApp?.trackId == trackId else { return }
