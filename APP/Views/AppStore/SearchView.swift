@@ -2761,7 +2761,8 @@ struct SearchView: SwiftUI.View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    /// Prefer AppStoreCTL when toggled on for free apps — never silent FairPlay/CDN fallback.
+    /// Prefer AppStoreCTL when toggled on for free apps.
+    /// Spawn EPERM falls back to Store CDN + FairPlay inside `AppStoreCtlSession`.
     /// Availability is checked when starting CTL (refresh + error), not used to gate routing.
     /// CTL only installs onto this phone/pad — TV / Watch / Mac must use CDN download.
     private var prefersAppStoreCtlPath: Bool {
@@ -2838,7 +2839,8 @@ struct SearchView: SwiftUI.View {
             return
         }
         appStoreCtl.refresh()
-        // Prefer path never falls back to CDN/FairPlay — surface a clear missing-CLI error.
+        // Missing CLI → still open the session so spawn-blocked FairPlay fallback can run
+        // after a clear console note (or surface missing when Prefer is off elsewhere).
         guard appStoreCtl.isAvailable else {
             purchaseAlertText = "appstorectl_err_missing".localized
             showPurchaseAlert = true

@@ -858,7 +858,7 @@ final class AppStoreCtl: ObservableObject {
     }
 
     nonisolated static func spawnBlockedTip() -> String {
-        "Keep Dopamine jailbreak active so jbserver can grant /var/jb exec, then retry Decrypt — worker runs appstorectl like NewTerm"
+        "Keep Dopamine jailbreak active so jbserver can grant /var/jb exec — or let Get fall back to Store CDN + FairPlay"
     }
 
     /// Newest `bundleID*.ipa` under the CTL export directory (NewTerm / prior runs).
@@ -1017,15 +1017,14 @@ enum AppStoreCtlError: LocalizedError {
     /// Host app cannot posix_spawn jailbreak tools — same command works in NewTerm.
     case spawnBlocked(command: String, detail: String)
 
-    /// Soft FairPlay fallback is only safe off-jailbreak. On JB, FairPlay hits ENOMEM —
-    /// falling back there turns a copyable NewTerm command into a dead-end.
+    /// Soft FairPlay fallback when the CTL worker cannot run from this host.
+    /// Spawn EPERM is unrelated to FairPlay mremap (different syscall / entitlement) —
+    /// falling back keeps Get/Decrypt usable when Dopamine jbserver won't grant /var/jb exec.
+    /// NewTerm command remains copyable for users who prefer the CLI path.
     var allowsFairPlayFallback: Bool {
         switch self {
-        case .spawnBlocked:
-            // Spawn EPERM on jailbreak → never FairPlay (ENOMEM). Keep the NewTerm command.
-            return !EnvironmentDetector.shared.isJailbroken
-        case .notInstalled, .missingDependency:
-            return !EnvironmentDetector.shared.isJailbroken
+        case .spawnBlocked, .notInstalled, .missingDependency:
+            return true
         default:
             return false
         }
