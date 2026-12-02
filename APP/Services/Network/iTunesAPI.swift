@@ -43,28 +43,46 @@ enum SearchError: Error, LocalizedError {
 enum DeviceFamily: String, CaseIterable, Codable {
     case phone = "iPhone"
     case pad = "iPad"
+    case mac = "Mac"
+    case tv = "Apple TV"
+    case watch = "Apple Watch"
 
     static let `default` = DeviceFamily.phone
 
-    var displayName: String {
+    var displayName: String { rawValue }
+
+    /// SF Symbol for chrome / menus (`laptopcomputer` keeps iOS 16 compatibility).
+    var systemImage: String {
         switch self {
-        case .phone:
-            return "iPhone"
-        case .pad:
-            return "iPad"
+        case .phone: return "iphone"
+        case .pad: return "ipad"
+        case .mac: return "laptopcomputer"
+        case .tv: return "appletv"
+        case .watch: return "applewatch"
         }
     }
 
+    /// iTunes Search / Lookup `entity` for this device family.
     var softwareType: String {
         switch self {
         case .phone: return "software"
         case .pad: return "iPadSoftware"
+        // Prefer desktopSoftware for Mac-native; macSoftware is broader (Catalyst / iOS).
+        case .mac: return "desktopSoftware"
+        case .tv: return "tvSoftware"
+        case .watch: return "watchSoftware"
         }
     }
 
-    var identifier: String {
-        return self.rawValue
+    /// Extra entity to try when the primary returns nothing (Mac only today).
+    var softwareTypeFallback: String? {
+        switch self {
+        case .mac: return "macSoftware"
+        default: return nil
+        }
     }
+
+    var identifier: String { rawValue }
 }
 
 struct iTunesResponse: Codable {
@@ -250,12 +268,38 @@ class iTunesClient: @unchecked Sendable {
         countryCode: String = "",
         deviceFamily: DeviceFamily = .phone
     ) async throws -> [iTunesSearchResult]? {
+        if let primary = try await search(
+            term: term,
+            limit: limit,
+            countryCode: countryCode,
+            entity: deviceFamily.softwareType
+        ), !primary.isEmpty {
+            return primary
+        }
+        if let fallback = deviceFamily.softwareTypeFallback,
+           let secondary = try await search(
+            term: term,
+            limit: limit,
+            countryCode: countryCode,
+            entity: fallback
+           ), !secondary.isEmpty {
+            return secondary
+        }
+        return nil
+    }
+
+    private func search(
+        term: String,
+        limit: Int,
+        countryCode: String,
+        entity: String
+    ) async throws -> [iTunesSearchResult]? {
         var components = URLComponents(string: "\(baseURL)/search")!
         components.queryItems = [
             URLQueryItem(name: "term", value: term),
             URLQueryItem(name: "country", value: countryCode.lowercased()),
             URLQueryItem(name: "media", value: "software"),
-            URLQueryItem(name: "entity", value: deviceFamily.softwareType),
+            URLQueryItem(name: "entity", value: entity),
             URLQueryItem(name: "limit", value: String(limit))
         ]
         guard let url = components.url else {
@@ -279,12 +323,34 @@ class iTunesClient: @unchecked Sendable {
         countryCode: String = "",
         deviceFamily: DeviceFamily = .phone
     ) async throws -> iTunesSearchResult? {
+        if let hit = try await lookup(
+            bundleIdentifier: bundleIdentifier,
+            countryCode: countryCode,
+            entity: deviceFamily.softwareType
+        ) {
+            return hit
+        }
+        if let fallback = deviceFamily.softwareTypeFallback {
+            return try await lookup(
+                bundleIdentifier: bundleIdentifier,
+                countryCode: countryCode,
+                entity: fallback
+            )
+        }
+        return nil
+    }
+
+    private func lookup(
+        bundleIdentifier: String,
+        countryCode: String,
+        entity: String
+    ) async throws -> iTunesSearchResult? {
         var components = URLComponents(string: "\(baseURL)/lookup")!
         components.queryItems = [
             URLQueryItem(name: "bundleId", value: bundleIdentifier),
             URLQueryItem(name: "country", value: countryCode.lowercased()),
             URLQueryItem(name: "media", value: "software"),
-            URLQueryItem(name: "entity", value: deviceFamily.softwareType),
+            URLQueryItem(name: "entity", value: entity),
             URLQueryItem(name: "limit", value: "1")
         ]
         guard let url = components.url else {
@@ -308,12 +374,34 @@ class iTunesClient: @unchecked Sendable {
         countryCode: String = "",
         deviceFamily: DeviceFamily = .phone
     ) async throws -> iTunesSearchResult? {
+        if let hit = try await lookup(
+            trackId: trackId,
+            countryCode: countryCode,
+            entity: deviceFamily.softwareType
+        ) {
+            return hit
+        }
+        if let fallback = deviceFamily.softwareTypeFallback {
+            return try await lookup(
+                trackId: trackId,
+                countryCode: countryCode,
+                entity: fallback
+            )
+        }
+        return nil
+    }
+
+    private func lookup(
+        trackId: Int,
+        countryCode: String,
+        entity: String
+    ) async throws -> iTunesSearchResult? {
         var components = URLComponents(string: "\(baseURL)/lookup")!
         components.queryItems = [
             URLQueryItem(name: "id", value: String(trackId)),
             URLQueryItem(name: "country", value: countryCode.lowercased()),
             URLQueryItem(name: "media", value: "software"),
-            URLQueryItem(name: "entity", value: deviceFamily.softwareType),
+            URLQueryItem(name: "entity", value: entity),
             URLQueryItem(name: "limit", value: "1")
         ]
         guard let url = components.url else {
