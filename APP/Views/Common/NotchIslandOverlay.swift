@@ -497,7 +497,7 @@ struct EdgeProcessBorderOverlay: View {
         length: CGFloat,
         trackOpacity: CGFloat
     ) -> some View {
-        let wrappedHead = ((head % 1) + 1).truncatingRemainder(dividingBy: 1)
+        let wrappedHead = (head.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1)
         let start = wrappedHead - length
         return ZStack {
             shape.stroke(glow.opacity(trackOpacity), lineWidth: line)
