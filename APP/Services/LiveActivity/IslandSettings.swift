@@ -22,14 +22,15 @@ struct EdgeIndicatorConfig: Equatable {
     /// When false, uses the app accent color.
     var useCustomTint: Bool
 
+    /// Defaults match the continuous glowing rim mockup (full loop, wraps notch).
     static let `default` = EdgeIndicatorConfig(
-        borderWidth: 3,
-        cornerInset: 1.5,
-        touchSlop: 18,
-        opacity: 0.92,
-        pulseEnabled: true,
-        progressTrimEnabled: true,
-        tintRed: 0.25,
+        borderWidth: 2.5,
+        cornerInset: 1,
+        touchSlop: 20,
+        opacity: 0.95,
+        pulseEnabled: false,
+        progressTrimEnabled: false,
+        tintRed: 0.20,
         tintGreen: 0.55,
         tintBlue: 1.0,
         useCustomTint: false

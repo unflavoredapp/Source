@@ -58,7 +58,8 @@ final class EdgeProcessController: ObservableObject {
     }
 }
 
-/// Screen-edge border while a process runs. Touch the rim to reveal task details.
+/// Screen-edge border while a process runs — wraps the display + notch like the mockup.
+/// Touch the rim to reveal task details.
 struct EdgeProcessBorderOverlay: View {
     @ObservedObject private var controller = EdgeProcessController.shared
     @ObservedObject private var islandSettings = IslandSettings.shared
@@ -66,6 +67,8 @@ struct EdgeProcessBorderOverlay: View {
     @State private var revealed = false
     @State private var pulse = false
     @State private var revealAnchor: UnitPoint = .trailing
+
+    private var cutout: DeviceDisplayCutout { DeviceDisplayCutout.current }
 
     var body: some View {
         Group {
@@ -75,24 +78,23 @@ struct EdgeProcessBorderOverlay: View {
                     let tint = borderTint(for: item, config: config)
                     let progress = min(max(item.progress, 0.02), 1)
                     let inset = max(0, config.cornerInset)
-                    let line = max(1, config.borderWidth)
-                    let corner = max(18, min(geo.size.width, geo.size.height) * 0.12)
+                    let line = max(1.5, config.borderWidth)
+                    let glow = config.opacity * (config.pulseEnabled && pulse ? 0.62 : 1)
 
                     ZStack {
-                        edgeStroke(
+                        glowingEdge(
                             progress: progress,
                             tint: tint,
-                            opacity: config.opacity * (config.pulseEnabled && pulse ? 0.55 : 1),
+                            opacity: glow,
                             line: line,
                             inset: inset,
-                            corner: corner,
                             trimEnabled: config.progressTrimEnabled
                         )
                         .allowsHitTesting(false)
 
                         edgeHitZones(
                             size: geo.size,
-                            slop: max(config.touchSlop, line + 8),
+                            slop: max(config.touchSlop, line + 10),
                             inset: inset
                         ) { point in
                             revealAnchor = anchor(for: point, in: geo.size)
@@ -124,14 +126,14 @@ struct EdgeProcessBorderOverlay: View {
                 .allowsHitTesting(true)
                 .onAppear {
                     guard islandSettings.edgeConfig.pulseEnabled else { return }
-                    withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+                    withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
                         pulse = true
                     }
                 }
                 .onChangeCompat(of: islandSettings.edgeConfig.pulseEnabled) { enabled in
                     pulse = false
                     guard enabled else { return }
-                    withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+                    withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
                         pulse = true
                     }
                 }
@@ -164,39 +166,43 @@ struct EdgeProcessBorderOverlay: View {
         }
     }
 
-    // MARK: - Border
+    // MARK: - Border (mockup-matched glow + notch wrap)
 
-    private func edgeStroke(
+    private func glowingEdge(
         progress: CGFloat,
         tint: Color,
         opacity: CGFloat,
         line: CGFloat,
         inset: CGFloat,
-        corner: CGFloat,
         trimEnabled: Bool
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        let shape = DisplayEdgeBorderShape(cutout: cutout, inset: inset)
+        let trimTo: CGFloat = trimEnabled ? progress : 1
         return ZStack {
+            // Soft outer bloom
             shape
-                .stroke(tint.opacity(opacity * 0.22), lineWidth: line)
+                .trim(from: 0, to: trimTo)
+                .stroke(tint.opacity(opacity * 0.35), lineWidth: line + 10)
+                .blur(radius: 8)
+            // Mid glow
             shape
-                .trim(from: 0, to: trimEnabled ? progress : 1)
+                .trim(from: 0, to: trimTo)
+                .stroke(tint.opacity(opacity * 0.55), lineWidth: line + 4)
+                .blur(radius: 3)
+            // Dim full track (when progress trim is on)
+            if trimEnabled {
+                shape
+                    .stroke(tint.opacity(opacity * 0.18), lineWidth: line)
+            }
+            // Crisp core line
+            shape
+                .trim(from: 0, to: trimTo)
                 .stroke(
-                    AngularGradient(
-                        colors: [
-                            tint.opacity(opacity),
-                            tint.opacity(opacity * 0.55),
-                            tint.opacity(opacity),
-                            tint.opacity(opacity * 0.75),
-                            tint.opacity(opacity)
-                        ],
-                        center: .center
-                    ),
+                    tint.opacity(opacity),
                     style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
                 )
-                .shadow(color: tint.opacity(opacity * 0.55), radius: 6)
+                .shadow(color: tint.opacity(opacity * 0.85), radius: 5)
         }
-        .padding(inset)
     }
 
     // MARK: - Hit zones
@@ -209,25 +215,21 @@ struct EdgeProcessBorderOverlay: View {
     ) -> some View {
         let outer = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
         return ZStack {
-            // Top
             Color.clear
                 .frame(width: outer.width, height: slop)
                 .contentShape(Rectangle())
                 .position(x: outer.midX, y: outer.minY + slop / 2)
                 .onTapGesture { onHit(CGPoint(x: outer.midX, y: outer.minY)) }
-            // Bottom
             Color.clear
                 .frame(width: outer.width, height: slop)
                 .contentShape(Rectangle())
                 .position(x: outer.midX, y: outer.maxY - slop / 2)
                 .onTapGesture { onHit(CGPoint(x: outer.midX, y: outer.maxY)) }
-            // Leading
             Color.clear
                 .frame(width: slop, height: max(0, outer.height - slop * 2))
                 .contentShape(Rectangle())
                 .position(x: outer.minX + slop / 2, y: outer.midY)
                 .onTapGesture { onHit(CGPoint(x: outer.minX, y: outer.midY)) }
-            // Trailing
             Color.clear
                 .frame(width: slop, height: max(0, outer.height - slop * 2))
                 .contentShape(Rectangle())
@@ -364,6 +366,5 @@ struct EdgeProcessBorderOverlay: View {
     }
 }
 
-// Compatibility aliases for the previous soft-island naming.
 typealias NotchIslandController = EdgeProcessController
 typealias NotchIslandOverlay = EdgeProcessBorderOverlay

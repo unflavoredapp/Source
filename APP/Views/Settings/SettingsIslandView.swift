@@ -213,37 +213,45 @@ struct SettingsIslandView: View {
     private var edgePreview: some View {
         let config = islandSettings.edgeConfig
         let tint = previewTint.opacity(config.opacity)
+        let line = max(1.5, config.borderWidth)
+        let shape = DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset)
         return ZStack {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(Color.black)
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(tint.opacity(0.25), lineWidth: max(1, config.borderWidth))
-                .padding(10 + config.cornerInset)
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+            // Fake hardware notch
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.black)
+                .frame(width: 88, height: 22)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 6)
+
+            shape
+                .trim(from: 0, to: config.progressTrimEnabled ? 0.42 : 1)
+                .stroke(tint.opacity(0.35), lineWidth: line + 6)
+                .blur(radius: 4)
+            shape
                 .trim(from: 0, to: config.progressTrimEnabled ? 0.42 : 1)
                 .stroke(
                     tint,
-                    style: StrokeStyle(lineWidth: max(1, config.borderWidth), lineCap: .round)
+                    style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
                 )
-                .padding(10 + config.cornerInset)
-                .shadow(color: tint.opacity(0.45), radius: 5)
+                .shadow(color: tint.opacity(0.7), radius: 4)
 
             VStack(spacing: 6) {
-                Capsule().fill(Color.black).frame(width: 72, height: 10)
-                Text("42%")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(tint)
+                Spacer(minLength: 36)
                 Text("live_island_edge_hint".localized)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
+                Spacer(minLength: 12)
             }
         }
-        .frame(height: 150)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .frame(height: 168)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
     }
