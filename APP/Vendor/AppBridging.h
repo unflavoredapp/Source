@@ -2,6 +2,7 @@
 #define AppBridging_h
 
 #include "FPBridge.h"
+#include "DopamineCheckin.h"
 
 
 #import "UCDisassembler.h"

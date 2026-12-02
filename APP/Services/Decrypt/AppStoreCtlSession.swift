@@ -48,7 +48,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         if let evid, !evid.isEmpty {
             log.append("evid   \(evid)")
         }
-        log.append("mode   terminal-parity shell + persona spawn")
+        log.append("mode   background worker · terminal-parity CTL")
 
         let request = AppStoreCtl.InstallRequest(
             bundleID: bundleID,

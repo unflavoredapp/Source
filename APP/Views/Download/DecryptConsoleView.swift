@@ -189,26 +189,12 @@ struct DecryptConsoleView: SwiftUI.View {
 
                         if outcome == .running {
                             DecryptAgentWorkingRow(
-                                text: (terminalCommand?.isEmpty == false)
-                                    ? "appstorectl_waiting_newterm".localized
-                                    : "uN is decrypting…",
+                                text: "uN is decrypting…",
                                 since: log.lines.first?.time,
                                 now: now
                             )
                             .padding(.top, 6)
                             .id("WORKING")
-                            if let terminalCommand, !terminalCommand.isEmpty {
-                                Button {
-                                    UIPasteboard.general.string = terminalCommand
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                } label: {
-                                    Label("appstorectl_copy_command".localized, systemImage: "doc.on.doc")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(accentColor)
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.top, 8)
-                            }
                         } else if outcome == .completed {
                             DecryptAgentStepRow(
                                 step: DecryptAgentStep(

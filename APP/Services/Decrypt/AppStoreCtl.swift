@@ -244,11 +244,11 @@ final class AppStoreCtl: ObservableObject {
         let pretty = "appstorectl \(args.joined(separator: " "))"
         onLine("$ \(pretty)")
         onLine("binary  \(binary)")
-        onLine("via     login shell + persona spawn (terminal parity)")
+        onLine("via     background worker · login shell + dopamine jb exec")
         onLine("host    \(EnvironmentDetector.shared.environmentDescription)")
 
-        // (8) Deps + spawn preflight before claiming install started.
-        // On EPERM, import a NewTerm export (existing or awaited) instead of dying.
+        // (8) Deps + spawn preflight. Dopamine checkin runs inside ExternalProcess
+        // so /var/jb tools can posix_spawn from a sandboxed host (terminal parity).
         do {
             try await Task.detached(priority: .userInitiated) {
                 try Self.runPreflight(
@@ -258,15 +258,17 @@ final class AppStoreCtl: ObservableObject {
                 )
             }.value
         } catch let blocked as AppStoreCtlError where blocked.terminalCommand != nil {
+            // Last resort: import an IPA NewTerm already wrote — do not sit in a wait loop.
             onSpawnBlocked?(blocked.terminalCommand ?? pretty)
-            return try await Self.recoverViaExternalExport(
+            if let imported = try? Self.importExistingExportIfPresent(
                 bundleID: request.bundleID,
                 preferredJBPath: jbOut,
                 destination: finalURL,
-                command: blocked.terminalCommand ?? pretty,
-                detail: blocked.localizedDescription,
                 onLine: onLine
-            )
+            ) {
+                return imported
+            }
+            throw blocked
         }
 
         // Spawn works — clear the deterministic -o path so CTL can rewrite it.
@@ -310,20 +312,20 @@ final class AppStoreCtl: ObservableObject {
                 try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
             }.value
         } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
-            // (1) EPERM — NewTerm bridge (import existing / wait for export).
-            onLine("hint   Sandbox blocked spawning appstorectl (EPERM).")
+            onLine("hint   Sandbox blocked spawning appstorectl (EPERM) after dopamine checkin.")
             onLine("run    \(pretty)")
             onLine("tip    \(Self.spawnBlockedTip())")
             lastError = spawn.localizedDescription
             onSpawnBlocked?(pretty)
-            return try await Self.recoverViaExternalExport(
+            if let imported = try? Self.importExistingExportIfPresent(
                 bundleID: request.bundleID,
                 preferredJBPath: jbOut,
                 destination: finalURL,
-                command: pretty,
-                detail: spawn.localizedDescription,
                 onLine: onLine
-            )
+            ) {
+                return imported
+            }
+            throw AppStoreCtlError.spawnBlocked(command: pretty, detail: spawn.localizedDescription)
         } catch {
             lastError = error.localizedDescription
             throw error
@@ -504,12 +506,18 @@ final class AppStoreCtl: ObservableObject {
                 onLine("cli    \(first)")
             }
         } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
-            onLine("hint   spawn smoke failed (EPERM) — sandboxed Dopamine host cannot launch jailbreak tools")
+            if let note = ExternalProcess.dopamineCheckinNote {
+                onLine("jb     \(note)")
+            }
+            onLine("hint   spawn smoke failed (EPERM) — host still cannot launch jailbreak tools")
             onLine("tip    \(Self.spawnBlockedTip())")
             let cmd = (spawnFailCommand?.isEmpty == false)
                 ? spawnFailCommand!
                 : "appstorectl install <bundleId> --accept"
             throw AppStoreCtlError.spawnBlocked(command: cmd, detail: spawn.localizedDescription)
+        }
+        if let note = ExternalProcess.dopamineCheckinNote {
+            onLine("jb     \(note)")
         }
 
         // zip
@@ -849,13 +857,8 @@ final class AppStoreCtl: ObservableObject {
         return path
     }
 
-    /// Dopamine 26+ has no classic TrollStore — NewTerm (or an unsandboxed install) is the path.
     nonisolated static func spawnBlockedTip() -> String {
-        let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        if major >= 26 {
-            return "Dopamine host is sandboxed — paste the install command in NewTerm (we import the IPA), or install this app unsandboxed"
-        }
-        return "Paste the install command in NewTerm (we import the IPA), or reinstall this app unsandboxed / via TrollStore"
+        "Keep Dopamine jailbreak active so jbserver can grant /var/jb exec, then retry Decrypt — worker runs appstorectl like NewTerm"
     }
 
     /// Newest `bundleID*.ipa` under the CTL export directory (NewTerm / prior runs).
@@ -913,48 +916,19 @@ final class AppStoreCtl: ObservableObject {
         return candidates.max(by: { $0.mtime < $1.mtime })?.path
     }
 
-    /// When posix_spawn is blocked: import an existing NewTerm export, or wait for one.
-    nonisolated private static func recoverViaExternalExport(
+    /// Import a decrypted IPA already on disk (e.g. prior NewTerm run). No wait loop.
+    nonisolated private static func importExistingExportIfPresent(
         bundleID: String,
         preferredJBPath: String,
         destination: URL,
-        command: String,
-        detail: String,
-        onLine: @escaping @Sendable (String) -> Void,
-        timeoutSeconds: TimeInterval = 900
-    ) async throws -> URL {
-        onLine("▸ WAIT  NewTerm export")
-        onLine("path   \(jbExportDirectory)")
-        onLine("run    \(command)")
-        onLine("tip    \(spawnBlockedTip())")
-        onLine("tip    After NewTerm finishes, stay on this screen — we import \(bundleID)*.ipa automatically")
-
-        if let existing = findNewestExport(bundleID: bundleID, preferredPath: preferredJBPath) {
-            onLine("note   found existing export — \(existing)")
-            try copyIntoAppContainer(from: existing, to: destination, onLine: onLine)
-            return destination
+        onLine: @escaping @Sendable (String) -> Void
+    ) throws -> URL? {
+        guard let existing = findNewestExport(bundleID: bundleID, preferredPath: preferredJBPath) else {
+            return nil
         }
-
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        var ticks = 0
-        while Date() < deadline {
-            try await Task.sleep(nanoseconds: 2_000_000_000)
-            if Task.isCancelled {
-                throw AppStoreCtlError.spawnBlocked(command: command, detail: detail)
-            }
-            ticks += 1
-            if let found = findNewestExport(bundleID: bundleID, preferredPath: preferredJBPath) {
-                onLine("note   NewTerm export appeared — \(found)")
-                try copyIntoAppContainer(from: found, to: destination, onLine: onLine)
-                return destination
-            }
-            if ticks % 15 == 0 {
-                onLine("…     still waiting for \(bundleID)*.ipa under \(jbExportDirectory)")
-            }
-        }
-
-        onLine("hint   timed out waiting for NewTerm export")
-        throw AppStoreCtlError.spawnBlocked(command: command, detail: detail)
+        onLine("note   importing existing export — \(existing)")
+        try copyIntoAppContainer(from: existing, to: destination, onLine: onLine)
+        return destination
     }
 
     private nonisolated static func resolveWrittenIPA(

@@ -1357,11 +1357,11 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "appstorectl_missing" = "Not installed — needs a rootless jailbreak";
 "appstorectl_missing_jb" = "Jailbreak detected, but appstorectl is not installed";
 "appstorectl_prefer" = "Prefer for free App Store apps";
-"appstorectl_prefer_hint" = "Pull + decrypt via AppStoreCTL install/export (avoids FairPlay ENOMEM on jailbreaks). Sandboxed Dopamine hosts cannot spawn appstorectl — Copy the NewTerm command; we import the IPA when it appears. Does not fall back to FairPlay on jailbreak.";
-"appstorectl_err_enomem_enable_prefer" = "Enable Prefer AppStoreCTL in Install settings, then retry (or run the Copy NewTerm command). FairPlay cannot decrypt on this jailbreak.";
-"appstorectl_waiting_newterm" = "Waiting for NewTerm… Copy the command, run it there, then return — we import the decrypted IPA automatically.";
-"appstorectl_err_spawn" = "This app cannot spawn appstorectl (sandbox EPERM). The same command works in NewTerm.";
-"appstorectl_err_spawn_run" = "Run in NewTerm:";
+"appstorectl_prefer_hint" = "Pull + decrypt via AppStoreCTL in a background worker (same terminal command as NewTerm), streamed into the decrypt console. Uses Dopamine jbserver exec extensions so sandboxed hosts can spawn /var/jb tools. Does not fall back to FairPlay on jailbreak.";
+"appstorectl_err_enomem_enable_prefer" = "Enable Prefer AppStoreCTL in Install settings, then retry. FairPlay cannot decrypt on this jailbreak.";
+"appstorectl_waiting_newterm" = "AppStoreCTL worker could not spawn — check Dopamine is active, then retry.";
+"appstorectl_err_spawn" = "This app cannot spawn appstorectl (sandbox EPERM) even after Dopamine checkin.";
+"appstorectl_err_spawn_run" = "Retry with Dopamine active, or run in NewTerm:";
 "appstorectl_hint" = "Installs free apps through the signed-in App Store account via appstored, then exports a decrypted IPA. Install the package from github.com/appknox/appstorectl (requires zip). Paid apps are not supported.";
 "appstorectl_learn" = "Open appstorectl on GitHub";
 "appstorectl_err_missing" = "appstorectl is not installed. On a jailbroken device: apt install the release .deb from github.com/appknox/appstorectl";
