@@ -11,13 +11,15 @@ class PurchaseManager: @unchecked Sendable {
         appIdentifier: String,
         account: Account,
         countryCode: String = "",
-        isFree: Bool = false
+        isFree: Bool = false,
+        deviceFamily: DeviceFamily = .phone
     ) async -> Result<Bool, PurchaseError> {
         let result = await checkAppOwnershipDetailed(
             appIdentifier: appIdentifier,
             account: account,
             countryCode: countryCode,
-            isFree: isFree
+            isFree: isFree,
+            deviceFamily: deviceFamily
         )
         return result.map { $0.owned }
     }
@@ -26,10 +28,15 @@ class PurchaseManager: @unchecked Sendable {
         appIdentifier: String,
         account: Account,
         countryCode: String = "",
-        isFree: Bool = false
+        isFree: Bool = false,
+        deviceFamily: DeviceFamily = .phone
     ) async -> Result<(owned: Bool, songList: [[String: Any]]?), PurchaseError> {
         do {
-            let trackId = try await resolveTrackId(appIdentifier: appIdentifier, countryCode: countryCode)
+            let trackId = try await resolveTrackId(
+                appIdentifier: appIdentifier,
+                countryCode: countryCode,
+                deviceFamily: deviceFamily
+            )
 
             do {
                 let downloadResult = try await StoreRequest.shared.downloadWithRawSongList(
@@ -64,14 +71,18 @@ class PurchaseManager: @unchecked Sendable {
         }
     }
 
-    private func resolveTrackId(appIdentifier: String, countryCode: String) async throws -> String {
+    private func resolveTrackId(
+        appIdentifier: String,
+        countryCode: String,
+        deviceFamily: DeviceFamily = .phone
+    ) async throws -> String {
         if Int(appIdentifier) != nil {
             return appIdentifier
         }
         let trackIdResult = await searchManager.getTrackId(
             bundleIdentifier: appIdentifier,
             countryCode: countryCode,
-            deviceFamily: .phone
+            deviceFamily: deviceFamily
         )
         switch trackIdResult {
         case .success(let id):
@@ -120,7 +131,8 @@ class PurchaseManager: @unchecked Sendable {
                 appIdentifier: appIdentifier,
                 account: account,
                 countryCode: countryCode,
-                isFree: true
+                isFree: true,
+                deviceFamily: deviceFamily
             )
             switch ownershipFallback {
             case .success(let fallback):
@@ -157,7 +169,8 @@ class PurchaseManager: @unchecked Sendable {
             appIdentifier: appIdentifier,
             account: account,
             countryCode: countryCode,
-            isFree: false
+            isFree: false,
+            deviceFamily: deviceFamily
         )
         switch ownershipResult {
         case .success(let ownership):

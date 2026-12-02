@@ -184,8 +184,7 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                         request.runtime.status = DownloadStatus.downloading
                     case .paused:
                         request.runtime.status = DownloadStatus.paused
-                request.runtime.activeConnections = 0
-            request.runtime.activeConnections = 0
+                        request.runtime.activeConnections = 0
                     case .completed:
                         request.runtime.status = DownloadStatus.completed
                     case .failed:
@@ -562,29 +561,34 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 var effectiveVersionId: String?
                 let family = request.package.deviceFamily
 
-                // TV / Watch / Mac: unpinned (or iOS-history) evid can return the wrong
-                // platform package. Always resolve a platform-correct externalVersionId.
+                // TV / Watch / Mac / Vision: unpinned (or iOS-history) evid can return the wrong
+                // platform package. Prefer a UI-seeded platform evid; otherwise resolve latest.
                 if family.requiresPlatformVersionPin {
-                    // Never reuse an iOS ownership/history songList for TV/Watch/Mac.
+                    // Never reuse an iOS ownership/history songList for TV/Watch/Mac/Vision.
                     prefetchedSongList = nil
-                    do {
-                        let pinned = try await StorePlatformVersionLookup.latestExternalVersionID(
-                            adamId: request.package.identifier,
-                            countryCode: workingAccount.countryCode,
-                            deviceFamily: family,
-                            bundleId: request.bundleIdentifier
-                        )
-                        effectiveVersionId = pinned
-                    } catch {
-                        await MainActor.run {
-                            request.runtime.error =
-                                "Could not resolve a \(family.displayName) build: \(error.localizedDescription)"
-                            request.runtime.status = DownloadStatus.failed
-                            self.activeDownloads.remove(request.id)
-                            self.syncBackgroundKeepAlive()
+                    if let seeded = request.versionId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !seeded.isEmpty {
+                        effectiveVersionId = seeded
+                    } else {
+                        do {
+                            let pinned = try await StorePlatformVersionLookup.latestExternalVersionID(
+                                adamId: request.package.identifier,
+                                countryCode: workingAccount.countryCode,
+                                deviceFamily: family,
+                                bundleId: request.bundleIdentifier
+                            )
+                            effectiveVersionId = pinned
+                        } catch {
+                            await MainActor.run {
+                                request.runtime.error =
+                                    "Could not resolve a \(family.displayName) build: \(error.localizedDescription)"
+                                request.runtime.status = DownloadStatus.failed
+                                self.activeDownloads.remove(request.id)
+                                self.syncBackgroundKeepAlive()
+                            }
+                            self.processNextInQueue()
+                            return
                         }
-                        self.processNextInQueue()
-                        return
                     }
                 } else if let v = request.versionId, !v.isEmpty {
                     effectiveVersionId = v
@@ -744,8 +748,7 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                         request.runtime.status = DownloadStatus.downloading
                     case .paused:
                         request.runtime.status = DownloadStatus.paused
-                request.runtime.activeConnections = 0
-            request.runtime.activeConnections = 0
+                        request.runtime.activeConnections = 0
                     case .completed:
                         request.runtime.status = DownloadStatus.completed
                     case .failed:
@@ -1623,14 +1626,12 @@ extension UnifiedDownloadManager {
                 downloadManager.pauseDownload(downloadId: request.id.uuidString)
                 request.runtime.status = DownloadStatus.paused
                 request.runtime.activeConnections = 0
-            request.runtime.activeConnections = 0
                 activeDownloads.remove(request.id)
                 reportIslandProgress(request)
             }
             if request.runtime.status == DownloadStatus.waiting {
                 request.runtime.status = DownloadStatus.paused
                 request.runtime.activeConnections = 0
-            request.runtime.activeConnections = 0
                 waitingDownloads.remove(request.id)
                 reportIslandProgress(request)
             }

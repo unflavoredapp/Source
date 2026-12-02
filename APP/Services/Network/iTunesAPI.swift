@@ -92,9 +92,9 @@ enum DeviceFamily: String, CaseIterable, Codable {
     var softwareTypeFallback: String? {
         switch self {
         case .mac: return "macSoftware"
-        // Catalog entity can be empty on some storefronts; software still surfaces universals.
-        case .tv, .watch: return "software"
-        default: return nil
+        // Do not fall back to iOS `software` for TV/Watch/Vision — that surfaces
+        // phone apps which then fail (or worse, succeed with the wrong IPA) at pin time.
+        case .phone, .pad, .tv, .watch, .vision: return nil
         }
     }
 
@@ -393,6 +393,10 @@ class iTunesClient: @unchecked Sendable {
         if case .results(let hits) = primary {
             return .results(hits)
         }
+        // Transport failures are not "family unsupported" — surface as network errors.
+        if case .transport(let error) = primary {
+            throw SearchError.networkError(error)
+        }
 
         if let fallback = deviceFamily.softwareTypeFallback {
             let secondary = await searchEntityOutcome(
@@ -403,6 +407,13 @@ class iTunesClient: @unchecked Sendable {
             )
             if case .results(let hits) = secondary {
                 return .results(hits)
+            }
+            if case .transport(let error) = secondary {
+                // Primary was empty/unavailable and fallback couldn't be reached — keep
+                // the transport error rather than labeling the family unsupported.
+                if case .empty = primary {
+                    throw SearchError.networkError(error)
+                }
             }
             // Primary entity rejected and fallback also empty/unavailable → family unsupported
             // for this storefront (not merely "no matches").
@@ -424,7 +435,10 @@ class iTunesClient: @unchecked Sendable {
     private enum EntitySearchOutcome {
         case results([iTunesSearchResult])
         case empty
+        /// Storefront / entity rejected (HTTP non-200, unparseable entity response).
         case unavailable
+        /// Transient network / transport failure — not "family unsupported".
+        case transport(Error)
     }
 
     private func searchEntityOutcome(
@@ -442,8 +456,15 @@ class iTunesClient: @unchecked Sendable {
             )
             if let hits, !hits.isEmpty { return .results(hits) }
             return .empty
+        } catch let urlError as URLError {
+            switch urlError.code {
+            case .badServerResponse, .cannotParseResponse, .badURL:
+                return .unavailable
+            default:
+                return .transport(urlError)
+            }
         } catch {
-            return .unavailable
+            return .transport(error)
         }
     }
 
@@ -787,7 +808,16 @@ class iTunesClient: @unchecked Sendable {
         if let platformAttrs = attributes["platformAttributes"] as? [String: Any] {
             // Prefer the selected device family's AMP keys before falling back.
             var keys = deviceFamily.ampPlatformKeys
-            for fallback in ["ios", "iPhone OS", "ipad", "appleTV", "mac", "watch", "watchOS"] where !keys.contains(fallback) {
+            // Prefer the selected family's keys first; only then fall back to other platforms.
+            // Don't append iOS keys ahead of TV/Watch/Mac/Vision — that reintroduces wrong history.
+            let sharedFallback = [
+                "ios", "iPhone OS", "ipad",
+                "appleTV", "tvos", "tvOS",
+                "mac", "osx", "macos",
+                "watch", "watchOS", "watchos",
+                "visionOS", "xros", "reality"
+            ]
+            for fallback in sharedFallback where !keys.contains(fallback) {
                 keys.append(fallback)
             }
             for platformKey in keys {
