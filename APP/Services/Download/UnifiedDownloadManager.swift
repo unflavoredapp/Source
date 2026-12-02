@@ -609,7 +609,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                         let dlResp = try await StoreRequest.shared.download(
                             appIdentifier: String(request.package.identifier),
                             account: storeAccount,
-                            appVersion: nil
+                            appVersion: nil,
+                            deviceFamily: family
                         )
                         if let firstSong = dlResp.songList.first {
                             let latestId = firstSong.metadata.softwareVersionExternalIdentifier

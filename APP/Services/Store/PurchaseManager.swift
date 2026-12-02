@@ -47,7 +47,8 @@ class PurchaseManager: @unchecked Sendable {
         do {
             let downloadResult = try await StoreRequest.shared.downloadWithRawSongList(
                 appIdentifier: trackId,
-                account: account
+                account: account,
+                deviceFamily: deviceFamily
             )
             let owned = !downloadResult.response.songList.isEmpty
             return .success((
@@ -62,7 +63,8 @@ class PurchaseManager: @unchecked Sendable {
                 do {
                     let renewed = try await StoreRequest.shared.downloadWithRawSongList(
                         appIdentifier: trackId,
-                        account: account
+                        account: account,
+                        deviceFamily: deviceFamily
                     )
                     let owned = !renewed.response.songList.isEmpty
                     return .success((
@@ -185,7 +187,11 @@ class PurchaseManager: @unchecked Sendable {
         }
 
         if isFree {
-            let purchaseRes = await performPurchase(trackId: trackId, account: account)
+            let purchaseRes = await performPurchase(
+                trackId: trackId,
+                account: account,
+                deviceFamily: deviceFamily
+            )
             if case .success = purchaseRes {
                 return purchaseRes
             }
@@ -268,7 +274,11 @@ class PurchaseManager: @unchecked Sendable {
                     licenseVerified: true
                 ))
             }
-            return await performPurchase(trackId: ownership.trackId, account: account)
+            return await performPurchase(
+                trackId: ownership.trackId,
+                account: account,
+                deviceFamily: deviceFamily
+            )
         case .failure(let error):
             return .failure(error)
         }
@@ -276,12 +286,14 @@ class PurchaseManager: @unchecked Sendable {
 
     private func performPurchase(
         trackId: String,
-        account: Account
+        account: Account,
+        deviceFamily: DeviceFamily = .phone
     ) async -> Result<PurchaseResult, PurchaseError> {
         do {
             let _ = try await StoreRequest.shared.purchase(
                 appIdentifier: trackId,
-                account: account
+                account: account,
+                deviceFamily: deviceFamily
             )
             return .success(PurchaseResult(
                 trackId: trackId,
@@ -298,7 +310,8 @@ class PurchaseManager: @unchecked Sendable {
                     do {
                         let _ = try await StoreRequest.shared.purchase(
                             appIdentifier: trackId,
-                            account: refreshed
+                            account: refreshed,
+                            deviceFamily: deviceFamily
                         )
                         NotificationCenter.default.post(name: .accountStoreTokensRefreshed, object: refreshed)
                         return .success(PurchaseResult(
@@ -313,14 +326,20 @@ class PurchaseManager: @unchecked Sendable {
                         return await handlePurchaseError(
                             error as? StoreError ?? .unknownError,
                             trackId: trackId,
-                            account: refreshed
+                            account: refreshed,
+                            deviceFamily: deviceFamily
                         )
                     }
                 }
             default:
                 break
             }
-            return await handlePurchaseError(storeError, trackId: trackId, account: account)
+            return await handlePurchaseError(
+                storeError,
+                trackId: trackId,
+                account: account,
+                deviceFamily: deviceFamily
+            )
         } catch {
             return .failure(.networkError(error))
         }
@@ -349,14 +368,16 @@ class PurchaseManager: @unchecked Sendable {
     private func handlePurchaseError(
         _ error: StoreError,
         trackId: String,
-        account: Account
+        account: Account,
+        deviceFamily: DeviceFamily = .phone
     ) async -> Result<PurchaseResult, PurchaseError> {
         switch error {
         case .licenseExpired, .invalidLicense:
             do {
                 let renewed = try await StoreRequest.shared.downloadWithRawSongList(
                     appIdentifier: trackId,
-                    account: account
+                    account: account,
+                    deviceFamily: deviceFamily
                 )
                 if !renewed.response.songList.isEmpty {
                     return .success(PurchaseResult(

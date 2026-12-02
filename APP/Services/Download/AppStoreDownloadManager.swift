@@ -645,7 +645,8 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                     plistResponse = try await StoreRequest.shared.downloadRawPlist(
                         appIdentifier: appIdentifier,
                         account: liveAccount,
-                        appVersion: appVersion
+                        appVersion: appVersion,
+                        deviceFamily: deviceFamily
                     )
                 }
 
