@@ -1288,6 +1288,12 @@ extension AppStoreDownloadManager {
             )
 
             Task { @MainActor in
+                // Mac Store assets are `.pkg` (XAR), not IPA — skip sinf/iTunesMetadata injection.
+                if destinationURL.pathExtension.lowercased() != "ipa" {
+                    self.safeComplete(downloadId: downloadId, result: .success(result))
+                    return
+                }
+
                 IPAProcessor.shared.processIPA(at: destinationURL, withSinfs: storeItem.sinfs) { processingResult in
                 switch processingResult {
                 case .success(let processedIPA):
@@ -1559,6 +1565,7 @@ extension AppStoreDownloadManager {
             let isPossibleMatch = fileName.contains(locationLastPath)
                 || fileName.contains(downloadId)
                 || fileName.hasSuffix(".ipa")
+                || fileName.hasSuffix(".pkg")
                 || fileName.hasSuffix(".tmp")
                 || fileName.hasSuffix(".download")
 
@@ -1630,6 +1637,7 @@ extension AppStoreDownloadManager {
                 let fileName = (fullPath as NSString).lastPathComponent
 
                 let isPossible = fileName.hasSuffix(".ipa")
+                    || fileName.hasSuffix(".pkg")
                     || fileName.hasSuffix(".tmp")
                     || fileName.hasSuffix(".download")
                     || fileName.contains("CFNetwork")

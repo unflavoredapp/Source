@@ -1682,6 +1682,7 @@ struct SearchView: SwiftUI.View {
 
         Task {
             let accountCountry = self.appStore.sessionStorefrontCountry
+            let deviceFamily = self.searchType
 
             var targetApp = app
             if targetApp.trackId <= 0, !targetApp.bundleId.isEmpty {
@@ -1719,10 +1720,34 @@ struct SearchView: SwiftUI.View {
                 let histTask = Task { () -> [iTunesClient.AppVersionInfo] in
                     for cc in primaryCountries {
                         if let r = try? await withTimeout(seconds: 10, operation: {
-                            try await iTunesClient.shared.versionHistory(id: trackId, country: cc)
+                            try await iTunesClient.shared.versionHistory(
+                                id: trackId,
+                                country: cc,
+                                deviceFamily: deviceFamily
+                            )
                         }), !r.isEmpty { return r }
                     }
                     return []
+                }
+
+                // Seed TV/Watch/Mac with the platform-pinned current offer so Download
+                // doesn't rely on iOS-only third-party evid lists.
+                let platformSeedTask = Task { () -> StoreAppVersion? in
+                    guard deviceFamily.requiresPlatformVersionPin else { return nil }
+                    guard let offer = try? await StorePlatformVersionLookup.latestOffer(
+                        adamId: trackId,
+                        countryCode: accountCountry,
+                        deviceFamily: deviceFamily,
+                        bundleId: targetApp.bundleId
+                    ) else { return nil }
+                    let label = offer.displayVersion?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return StoreAppVersion(
+                        versionString: (label?.isEmpty == false) ? label! : (targetApp.version.isEmpty ? "Current" : targetApp.version),
+                        versionId: offer.externalVersionId,
+                        isCurrent: true,
+                        releaseDate: nil,
+                        releaseNotes: nil
+                    )
                 }
 
                 let proVersions = await proTask.value
@@ -1745,6 +1770,21 @@ struct SearchView: SwiftUI.View {
                 var storeVersionsResult: Result<[StoreAppVersion], StoreError>? = nil
                 if let storeTask { storeVersionsResult = await storeTask.value }
                 let hist = await histTask.value
+                let platformSeed = await platformSeedTask.value
+
+                // TV / Watch / Mac: iOS history evid downloads the wrong package. Prefer the
+                // platform-pinned current offer as the only selectable download target.
+                if let seed = platformSeed, deviceFamily.requiresPlatformVersionPin {
+                    await MainActor.run {
+                        guard self.selectedApp?.trackId == trackId else { return }
+                        self.availableVersions = [seed]
+                        self.selectedVersionId = seed.versionId
+                        self.versionHistory = hist.sorted { $0.releaseDate > $1.releaseDate }
+                        self.versionError = nil
+                        self.isLoadingVersions = false
+                    }
+                    return
+                }
 
                 if let result = storeVersionsResult, case .success(let versions) = result, !versions.isEmpty {
                     await MainActor.run {
@@ -2272,9 +2312,10 @@ struct SearchView: SwiftUI.View {
 
     /// Prefer AppStoreCTL when toggled on for free apps — never silent FairPlay/CDN fallback.
     /// Availability is checked when starting CTL (refresh + error), not used to gate routing.
+    /// CTL only installs onto this phone/pad — TV / Watch / Mac must use CDN download.
     private var prefersAppStoreCtlPath: Bool {
         let freeApp = (selectedApp?.price ?? 0) == 0
-        return freeApp && preferAppStoreCtl
+        return freeApp && preferAppStoreCtl && searchType.supportsAppStoreCtl
     }
 
     private func decryptDetailBottomBar(accent: Color) -> some View {
@@ -2468,6 +2509,13 @@ struct SearchView: SwiftUI.View {
 
         selectedVersionId = version.versionId
 
+        // Mac packages decrypt off-device only; still allow encrypted .pkg fetch.
+        if searchType == .mac {
+            purchaseAlertText =
+                "Mac apps download as an encrypted .pkg. On-device FairPlay decrypt is iOS/tvOS/watchOS IPA only — Mac package decrypt isn’t available here yet."
+            showPurchaseAlert = true
+        }
+
         let downloadId = UnifiedDownloadManager.shared.addDownload(
             bundleIdentifier: resolvedApp.bundleId,
             name: resolvedApp.trackName,
@@ -2476,7 +2524,8 @@ struct SearchView: SwiftUI.View {
             iconURL: resolvedApp.artworkUrl512,
             versionId: version.versionId,
             price: resolvedApp.price,
-            currency: resolvedApp.currency
+            currency: resolvedApp.currency,
+            deviceFamily: searchType
         )
 
         if let request = UnifiedDownloadManager.shared.downloadRequests.first(where: { $0.id == downloadId }) {

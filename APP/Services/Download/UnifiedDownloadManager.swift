@@ -67,7 +67,12 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         return downloads
     }
 
-    private func uniqueDestinationURL(bundleId: String, version: String, fallbackName: String = "") -> URL {
+    private func uniqueDestinationURL(
+        bundleId: String,
+        version: String,
+        fallbackName: String = "",
+        fileExtension: String = "ipa"
+    ) -> URL {
         let sanitizedName = fallbackName
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
@@ -78,8 +83,11 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         } else {
             base = bundleId
         }
+        let ext = fileExtension.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
         let baseName = "\(base)_\(version)"
-        let baseURL = downloadsDirectory.appendingPathComponent(baseName).appendingPathExtension("ipa")
+        let baseURL = downloadsDirectory
+            .appendingPathComponent(baseName)
+            .appendingPathExtension(ext.isEmpty ? "ipa" : ext)
 
         return baseURL
     }
@@ -360,13 +368,15 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         versionId: String? = nil,
         price: Double? = nil,
         currency: String? = nil,
-        isTestFlight: Bool = false
+        isTestFlight: Bool = false,
+        deviceFamily: DeviceFamily = .phone
     ) -> UUID {
 
         if let existing = downloadRequests.first(where: {
             $0.bundleIdentifier == bundleIdentifier
                 && $0.version == version
                 && $0.package.isTestFlight == isTestFlight
+                && $0.package.deviceFamily == deviceFamily
                 && (bundleIdentifier.isEmpty ? $0.name == name : true)
         }) {
             return existing.id
@@ -380,7 +390,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
             iconURL: iconURL,
             price: price,
             currency: currency,
-            isTestFlight: isTestFlight
+            isTestFlight: isTestFlight,
+            deviceFamily: deviceFamily
         )
 
         let request = DownloadRequest(
@@ -548,8 +559,34 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
             case .success(let purchase):
                 let ownershipSongList = purchase.downloadSongList ?? []
                 var prefetchedSongList: [[String: Any]]? = nil
-                let effectiveVersionId: String?
-                if let v = request.versionId, !v.isEmpty {
+                var effectiveVersionId: String?
+                let family = request.package.deviceFamily
+
+                // TV / Watch / Mac: unpinned (or iOS-history) evid can return the wrong
+                // platform package. Always resolve a platform-correct externalVersionId.
+                if family.requiresPlatformVersionPin {
+                    // Never reuse an iOS ownership/history songList for TV/Watch/Mac.
+                    prefetchedSongList = nil
+                    do {
+                        let pinned = try await StorePlatformVersionLookup.latestExternalVersionID(
+                            adamId: request.package.identifier,
+                            countryCode: workingAccount.countryCode,
+                            deviceFamily: family,
+                            bundleId: request.bundleIdentifier
+                        )
+                        effectiveVersionId = pinned
+                    } catch {
+                        await MainActor.run {
+                            request.runtime.error =
+                                "Could not resolve a \(family.displayName) build: \(error.localizedDescription)"
+                            request.runtime.status = DownloadStatus.failed
+                            self.activeDownloads.remove(request.id)
+                            self.syncBackgroundKeepAlive()
+                        }
+                        self.processNextInQueue()
+                        return
+                    }
+                } else if let v = request.versionId, !v.isEmpty {
                     effectiveVersionId = v
                     if let first = ownershipSongList.first,
                        let ownedVersionId = Self.songVersionId(fromRawMetadata: first["metadata"]),
@@ -575,6 +612,19 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                     } catch {
                         effectiveVersionId = nil
                     }
+                }
+
+                if family.requiresPlatformVersionPin,
+                   (effectiveVersionId ?? "").isEmpty {
+                    await MainActor.run {
+                        request.runtime.error = request.runtime.error
+                            ?? "Could not resolve a \(family.displayName) build for download"
+                        request.runtime.status = DownloadStatus.failed
+                        self.activeDownloads.remove(request.id)
+                        self.syncBackgroundKeepAlive()
+                    }
+                    self.processNextInQueue()
+                    return
                 }
 
                 if effectiveVersionId != request.versionId {
@@ -614,7 +664,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
             appIdentifier: String(request.package.identifier),
             account: storeAccount,
             countryCode: account.countryCode,
-            isFree: request.package.isFree
+            isFree: request.package.isFree,
+            deviceFamily: request.package.deviceFamily
         )
     }
 
@@ -658,7 +709,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         let destinationURL = uniqueDestinationURL(
             bundleId: bundleId,
             version: version,
-            fallbackName: request.package.name
+            fallbackName: request.package.name,
+            fileExtension: request.package.deviceFamily.packageExtension
         )
 
         reservedDestinationPaths.insert(destinationURL.path)
@@ -1030,10 +1082,22 @@ struct DownloadArchive {
     let price: Double?
     let currency: String?
     let isTestFlight: Bool
+    let deviceFamily: DeviceFamily
 
     var isFree: Bool { (price ?? 0.0) == 0.0 }
 
-    init(bundleIdentifier: String, name: String, version: String, identifier: Int = 0, iconURL: String? = nil, description: String? = nil, price: Double? = nil, currency: String? = nil, isTestFlight: Bool = false) {
+    init(
+        bundleIdentifier: String,
+        name: String,
+        version: String,
+        identifier: Int = 0,
+        iconURL: String? = nil,
+        description: String? = nil,
+        price: Double? = nil,
+        currency: String? = nil,
+        isTestFlight: Bool = false,
+        deviceFamily: DeviceFamily = .phone
+    ) {
         self.bundleIdentifier = bundleIdentifier
         self.name = name
         self.version = version
@@ -1043,6 +1107,7 @@ struct DownloadArchive {
         self.price = price
         self.currency = currency
         self.isTestFlight = isTestFlight
+        self.deviceFamily = deviceFamily
     }
 }
 
@@ -1608,6 +1673,7 @@ struct DownloadRequestSaveData: Codable {
     let packagePrice: Double?
     let packageCurrency: String?
     var packageIsTestFlight: Bool?
+    var packageDeviceFamily: String?
     let versionId: String?
     let runtime: DownloadRuntimeSaveData
     var createdAt: Date
@@ -1623,6 +1689,7 @@ struct DownloadRequestSaveData: Codable {
         self.packagePrice = package.price
         self.packageCurrency = package.currency
         self.packageIsTestFlight = package.isTestFlight
+        self.packageDeviceFamily = package.deviceFamily.rawValue
         self.versionId = versionId
         self.runtime = runtime
         self.createdAt = createdAt
@@ -1638,7 +1705,8 @@ struct DownloadRequestSaveData: Codable {
             iconURL: packageIconURL,
             price: packagePrice,
             currency: packageCurrency,
-            isTestFlight: packageIsTestFlight ?? false
+            isTestFlight: packageIsTestFlight ?? false,
+            deviceFamily: DeviceFamily(rawValue: packageDeviceFamily ?? "") ?? .phone
         )
     }
 }

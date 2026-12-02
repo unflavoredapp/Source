@@ -82,6 +82,62 @@ enum DeviceFamily: String, CaseIterable, Codable {
         }
     }
 
+    /// Unpinned Store downloads can return the iOS build of a universal app.
+    /// TV / Watch / Mac must pin `externalVersionId` from a platform-aware lookup.
+    var requiresPlatformVersionPin: Bool {
+        switch self {
+        case .tv, .watch, .mac: return true
+        case .phone, .pad: return false
+        }
+    }
+
+    /// AppStoreCTL installs onto this phone/pad — not TV / Watch / Mac packages.
+    var supportsAppStoreCtl: Bool {
+        switch self {
+        case .phone, .pad: return true
+        case .mac, .tv, .watch: return false
+        }
+    }
+
+    /// On-device FairPlay mremap works for IPA-shaped packages only.
+    /// Mac Store assets are encrypted `.pkg` and need a separate Mac decrypter.
+    var supportsOnDeviceFairPlayDecrypt: Bool {
+        switch self {
+        case .mac: return false
+        case .phone, .pad, .tv, .watch: return true
+        }
+    }
+
+    var packageExtension: String {
+        switch self {
+        case .mac: return "pkg"
+        case .phone, .pad, .tv, .watch: return "ipa"
+        }
+    }
+
+    /// MDM / uclient-api `platform=` catalogs to try (ipatool parity).
+    var storePlatformCatalogs: [String] {
+        switch self {
+        case .phone, .pad, .watch:
+            return ["enterprisestore", "iphone", "ipad"]
+        case .tv:
+            return ["atv9"]
+        case .mac:
+            return []
+        }
+    }
+
+    /// AMP `platformAttributes` keys preferred for version history.
+    var ampPlatformKeys: [String] {
+        switch self {
+        case .phone: return ["ios", "iPhone OS"]
+        case .pad: return ["ipad", "ios", "iPhone OS"]
+        case .tv: return ["appleTV", "tvos", "tvOS"]
+        case .watch: return ["watch", "watchOS", "watchos"]
+        case .mac: return ["mac", "osx", "macos"]
+        }
+    }
+
     var identifier: String { rawValue }
 }
 
@@ -575,10 +631,18 @@ class iTunesClient: @unchecked Sendable {
         }
     }
 
-    func versionHistory(id: Int, country: String = "US") async throws -> [AppVersionInfo] {
+    func versionHistory(
+        id: Int,
+        country: String = "US",
+        deviceFamily: DeviceFamily = .phone
+    ) async throws -> [AppVersionInfo] {
         let countryCode = country.isEmpty ? "US" : country
 
-        if let versions = try? await fetchVersionHistoryFromAMPApi(id: id, country: countryCode), !versions.isEmpty {
+        if let versions = try? await fetchVersionHistoryFromAMPApi(
+            id: id,
+            country: countryCode,
+            deviceFamily: deviceFamily
+        ), !versions.isEmpty {
             return Self.sortVersionInfo(versions)
         }
 
@@ -589,7 +653,11 @@ class iTunesClient: @unchecked Sendable {
         throw SearchError.invalidResponse
     }
 
-    private func fetchVersionHistoryFromAMPApi(id: Int, country: String) async throws -> [AppVersionInfo] {
+    private func fetchVersionHistoryFromAMPApi(
+        id: Int,
+        country: String,
+        deviceFamily: DeviceFamily
+    ) async throws -> [AppVersionInfo] {
         let token = try await fetchAMPTargetToken(country: country, appId: id)
         let urlString = "https://amp-api-edge.apps.apple.com/v1/catalog/\(country.lowercased())/apps/\(id)?platform=web&extend=versionHistory"
         guard let url = URL(string: urlString) else {
@@ -614,7 +682,12 @@ class iTunesClient: @unchecked Sendable {
         }
 
         if let platformAttrs = attributes["platformAttributes"] as? [String: Any] {
-            for platformKey in ["ios", "iPhone OS", "ipad", "appleTV", "mac"] {
+            // Prefer the selected device family's AMP keys before falling back.
+            var keys = deviceFamily.ampPlatformKeys
+            for fallback in ["ios", "iPhone OS", "ipad", "appleTV", "mac", "watch", "watchOS"] where !keys.contains(fallback) {
+                keys.append(fallback)
+            }
+            for platformKey in keys {
                 if let platform = platformAttrs[platformKey] as? [String: Any],
                    let versions = platform["versionHistory"] as? [Any], !versions.isEmpty {
                     return try parseVersionHistory(from: versions)

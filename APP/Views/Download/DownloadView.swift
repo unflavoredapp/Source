@@ -1943,10 +1943,23 @@ struct DownloadCardView: SwiftUI.View {
             return
         }
 
+        let family = request.package.deviceFamily
+        if !family.supportsOnDeviceFairPlayDecrypt
+            || path.lowercased().hasSuffix(".pkg") {
+            decryptMessage =
+                "Mac App Store packages can’t be FairPlay-decrypted on-device. Download keeps the encrypted .pkg only."
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                decryptOutcome = .failed
+            }
+            return
+        }
+
         // Prefer AppStoreCTL: pull + decrypt via CLI — never FairPlay mremap on CDN IPAs.
         // (5) Soft fallback: forceFairPlay after CTL spawn/deps failure.
+        // CTL installs onto this phone/pad only — skip for TV / Watch / Mac packages.
         if !forceFairPlay,
            AppStoreCtl.shared.isPreferred,
+           family.supportsAppStoreCtl,
            !request.bundleIdentifier.isEmpty,
            !request.isTestFlight {
             startAppStoreCtlDecrypt()
