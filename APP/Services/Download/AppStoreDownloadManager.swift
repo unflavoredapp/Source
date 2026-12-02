@@ -91,7 +91,7 @@ class IPAProcessor: @unchecked Sendable {
             throw NSError(domain: "IPAProcessing", code: 11, userInfo: [NSLocalizedDescriptionKey: "dl_err_ipa_no_app_folder".localized])
         }
 
-        let sinfFiles = generateSinfFiles(sinfs: sinfs, appName: appName)
+        let sinfFiles = try generateSinfFiles(sinfs: sinfs, appName: appName)
         let metadataPlist = generateiTunesMetadataPlist(
             appName: appName,
             entries: entries,
@@ -147,32 +147,33 @@ class IPAProcessor: @unchecked Sendable {
         return nil
     }
 
-    nonisolated private func generateSinfFiles(sinfs: [Any], appName: String) -> [Data] {
+    /// Decode Store-issued SINF blobs only. Never fabricate licensing metadata.
+    nonisolated private func generateSinfFiles(sinfs: [Any], appName: String) throws -> [Data] {
         var result: [Data] = []
-
-        if sinfs.isEmpty {
-            let defaultSinf = createDefaultSinfData(for: appName)
-            result.append(defaultSinf)
-            return result
-        }
 
         for sinf in sinfs {
             if let sinfInfo = sinf as? DownloadSinfInfo {
-                if let data = Data(base64Encoded: sinfInfo.sinf) {
+                if let data = Data(base64Encoded: sinfInfo.sinf), !data.isEmpty {
                     result.append(data)
                 }
             } else if let sinfDict = sinf as? [String: Any],
                       let sinfString = sinfDict["sinf"] as? String,
-                      let data = Data(base64Encoded: sinfString) {
+                      let data = Data(base64Encoded: sinfString),
+                      !data.isEmpty {
+                result.append(data)
+            } else if let data = sinf as? Data, !data.isEmpty {
                 result.append(data)
             }
         }
 
-        if result.isEmpty {
-            let defaultSinf = createDefaultSinfData(for: appName)
-            result.append(defaultSinf)
+        guard !result.isEmpty else {
+            throw NSError(
+                domain: "IPAProcessing",
+                code: 13,
+                userInfo: [NSLocalizedDescriptionKey:
+                    "Store download is missing SINF licensing data for \(appName) — refusing to synthesize a placeholder"]
+            )
         }
-
         return result
     }
 
@@ -253,33 +254,6 @@ class IPAProcessor: @unchecked Sendable {
         return Data()
     }
 
-    nonisolated private func createDefaultSinfData(for appName: String) -> Data {
-        var sinfData = Data()
-
-        let header = "SINF".data(using: .utf8) ?? Data()
-        sinfData.append(header)
-
-        let version: UInt32 = 1
-        var versionBytes = version
-        sinfData.append(Data(bytes: &versionBytes, count: MemoryLayout<UInt32>.size))
-
-        if let appNameData = appName.data(using: .utf8) {
-            let nameLength: UInt32 = UInt32(appNameData.count)
-            var nameLengthBytes = nameLength
-            sinfData.append(Data(bytes: &nameLengthBytes, count: MemoryLayout<UInt32>.size))
-            sinfData.append(appNameData)
-        }
-
-        let timestamp: UInt64 = UInt64(Date().timeIntervalSince1970)
-        var timestampBytes = timestamp
-        sinfData.append(Data(bytes: &timestampBytes, count: MemoryLayout<UInt64>.size))
-
-        let checksum = sinfData.reduce(0) { $0 ^ $1 }
-        var checksumBytes = checksum
-        sinfData.append(Data(bytes: &checksumBytes, count: MemoryLayout<UInt8>.size))
-
-        return sinfData
-    }
 }
 
 class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDelegate, URLSessionDataDelegate, @unchecked Sendable {
@@ -932,14 +906,14 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         downloadDeviceFamilies.removeValue(forKey: downloadId)
         if let expected = family.expectedSupportedPlatform,
            family.requiresPlatformVersionPin {
-            if let error = Self.validatePackagePlatform(
-                at: packageURL,
-                expected: expected,
-                failClosed: true
-            ) {
+            // TV / Watch / Vision: never fail-open when the archive can't be inspected.
+            switch Self.validatePackagePlatform(at: packageURL, expected: expected) {
+            case .valid:
+                break
+            case .mismatch(let message), .impossible(let message):
                 safeComplete(
                     downloadId: downloadId,
-                    result: .failure(.fileSystemError(error))
+                    result: .failure(.fileSystemError(message))
                 )
                 return
             }
@@ -947,43 +921,105 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         safeComplete(downloadId: downloadId, result: .success(result))
     }
 
+    private enum PlatformValidationOutcome {
+        case valid
+        case mismatch(String)
+        /// Archive / Info.plist could not be inspected — not the same as "valid".
+        case impossible(String)
+    }
+
     /// Validate `CFBundleSupportedPlatforms` / `DTPlatformName` against the requested family.
-    /// - Parameter failClosed: when true (TV/Watch/Vision), unreadable archives and empty
-    ///   platform declarations reject the download instead of silently accepting an iOS IPA.
+    /// Distinguishes valid / mismatch / impossible so callers never treat "couldn't read" as success.
     private static func validatePackagePlatform(
         at ipaURL: URL,
-        expected: String,
-        failClosed: Bool
-    ) -> String? {
+        expected: String
+    ) -> PlatformValidationOutcome {
         guard let data = try? Data(contentsOf: ipaURL, options: [.mappedIfSafe]),
               let eocd = FastZipArchive.findEndOfCentralDirectory(in: data),
               let entries = try? FastZipArchive.readCentralDirectory(from: data, eocd: eocd) else {
-            return failClosed
-                ? "Could not read package archive to verify \(expected) support"
-                : nil
+            return .impossible("Could not read package archive to verify \(expected) support")
         }
-        // Prefer top-level Payload/<Name>.app/Info.plist (3 path components after Payload).
-        let infoEntry = entries.first(where: { entry in
-            let parts = entry.fileName.split(separator: "/")
+
+        let candidates = infoPlistCandidates(in: entries, expected: expected)
+        guard !candidates.isEmpty else {
+            return .impossible("Package is missing a readable Info.plist for \(expected) validation")
+        }
+
+        var lastPlatforms: [String] = []
+        var readAny = false
+        for entry in candidates {
+            guard let infoData = try? FastZipArchive.extractSingleEntry(from: data, entry: entry),
+                  let plist = try? PropertyListSerialization.propertyList(
+                    from: infoData,
+                    options: [],
+                    format: nil
+                  ) as? [String: Any] else {
+                continue
+            }
+            readAny = true
+            let platforms = platformsDeclared(in: plist)
+            lastPlatforms = platforms
+            if platformsMatch(platforms, expected: expected) {
+                return .valid
+            }
+        }
+
+        guard readAny else {
+            return .impossible("Package is missing a readable Info.plist for \(expected) validation")
+        }
+        if lastPlatforms.isEmpty {
+            return .mismatch("Downloaded package does not declare \(expected) support")
+        }
+        return .mismatch(
+            "Downloaded package does not declare \(expected) support (got \(lastPlatforms.joined(separator: ", ")))"
+        )
+    }
+
+    /// Pick Info.plist entries appropriate for the expected platform.
+    /// WatchOS must consider nested `Watch/*.app` bundles; other platforms must not
+    /// validate against an embedded Watch companion's Info.plist.
+    private static func infoPlistCandidates(
+        in entries: [FastZipArchive.CentralDirectoryEntry],
+        expected: String
+    ) -> [FastZipArchive.CentralDirectoryEntry] {
+        let allInfo = entries.filter { entry in
+            let name = entry.filename
+            guard name.hasSuffix("Info.plist") else { return false }
+            guard name.contains(".app/") else { return false }
+            if name.contains(".appex/") || name.contains("AppClips/") { return false }
+            return true
+        }
+
+        let isTopLevel: (FastZipArchive.CentralDirectoryEntry) -> Bool = { entry in
+            let parts = entry.filename.split(separator: "/")
             return parts.count == 3
                 && parts[0] == "Payload"
                 && parts[1].hasSuffix(".app")
                 && parts[2] == "Info.plist"
-        }) ?? entries.first(where: {
-            $0.fileName.contains(".app/Info.plist")
-                && !$0.fileName.contains("/Watch/")
-                && !$0.fileName.contains(".appex/")
-                && !$0.fileName.contains("AppClips/")
-        })
-        guard let infoEntry,
-              let infoData = try? FastZipArchive.extractSingleEntry(from: data, entry: infoEntry),
-              let plist = try? PropertyListSerialization.propertyList(from: infoData, options: [], format: nil) as? [String: Any]
-        else {
-            return failClosed
-                ? "Package is missing a readable Info.plist for \(expected) validation"
-                : nil
         }
 
+        if expected == "WatchOS" {
+            // 1) Nested Watch companion: Payload/Host.app/Watch/WatchApp.app/Info.plist
+            // 2) Native watchOS IPA top-level Payload/WatchApp.app/Info.plist
+            // Never skip /Watch/ here — that was validating the host iOS app instead.
+            let nestedWatch = allInfo.filter {
+                $0.filename.contains("/Watch/") && $0.filename.contains(".app/Info.plist")
+            }
+            if !nestedWatch.isEmpty { return nestedWatch + allInfo.filter(isTopLevel) }
+            let topLevel = allInfo.filter(isTopLevel)
+            if !topLevel.isEmpty { return topLevel }
+            return allInfo
+        }
+
+        // Phone / Pad / TV / Vision: prefer host app, never an embedded Watch companion.
+        let withoutWatch = allInfo.filter { !$0.filename.contains("/Watch/") }
+        let topLevel = withoutWatch.filter(isTopLevel)
+        if !topLevel.isEmpty { return topLevel }
+        if !withoutWatch.isEmpty { return withoutWatch }
+        return []
+    }
+
+    private static func platformsDeclared(in plist: [String: Any]) -> [String] {
         var platforms: [String] = []
         if let supported = plist["CFBundleSupportedPlatforms"] as? [String] {
             platforms.append(contentsOf: supported)
@@ -991,12 +1027,17 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         if let dt = plist["DTPlatformName"] as? String, !dt.isEmpty {
             platforms.append(dt)
         }
+        return platforms
+    }
+
+    private static func platformsMatch(_ platforms: [String], expected: String) -> Bool {
         // Case-fold + strip spaces so DTPlatformName like "appletvos" matches.
         let normalized = Set(
             platforms.map {
                 $0.replacingOccurrences(of: " ", with: "").lowercased()
             }
         )
+        guard !normalized.isEmpty else { return false }
         let aliases: [String: [String]] = [
             "iPhoneOS": ["iphoneos", "ios"],
             "AppleTVOS": ["appletvos", "tvos"],
@@ -1004,15 +1045,7 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
             "XROS": ["xros", "visionos"]
         ]
         let accepted = Set((aliases[expected] ?? [expected]).map { $0.lowercased() })
-        if normalized.isEmpty {
-            // ipatool only soft-allows missing declaration for legacy iPhoneOS.
-            if expected == "iPhoneOS", !failClosed { return nil }
-            return "Downloaded package does not declare \(expected) support"
-        }
-        if !normalized.isDisjoint(with: accepted) {
-            return nil
-        }
-        return "Downloaded package does not declare \(expected) support (got \(platforms.joined(separator: ", ")))"
+        return !normalized.isDisjoint(with: accepted)
     }
 
     private func createDefaultDownloadStoreItem() -> DownloadStoreItem {
