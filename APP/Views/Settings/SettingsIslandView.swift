@@ -381,52 +381,7 @@ struct SettingsIslandView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 6)
 
-            switch config.kind {
-            case .edge:
-                let line = max(1.5, config.borderWidth)
-                let shape = DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset)
-                let trimTo: CGFloat = config.animationStyle == .progress ? 0.42 : 1
-                previewStroke(shape: shape, config: config, line: line, trimTo: trimTo)
-            case .capsule:
-                Capsule(style: .continuous)
-                    .fill(Color.white.opacity(0.08))
-                    .overlay(Capsule().strokeBorder(tint, lineWidth: 1.2))
-                    .frame(width: 140, height: 28)
-                    .padding(.top, 36)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            case .ambient:
-                RadialGradient(colors: [tint.opacity(0.45), .clear], center: .top, startRadius: 4, endRadius: 90)
-                RadialGradient(colors: [tint.opacity(0.25), .clear], center: .bottom, startRadius: 2, endRadius: 70)
-            case .corners:
-                ForEach(0..<4, id: \.self) { index in
-                    Path { path in
-                        path.move(to: .zero)
-                        path.addLine(to: CGPoint(x: 0, y: 16))
-                        path.move(to: .zero)
-                        path.addLine(to: CGPoint(x: 16, y: 0))
-                    }
-                    .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .frame(width: 16, height: 16)
-                    .rotationEffect(.degrees(Double(index) * 90))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(forCorner: index))
-                    .padding(14)
-                }
-            case .orb:
-                ZStack {
-                    Circle().stroke(tint.opacity(0.25), lineWidth: 3)
-                    Circle()
-                        .trim(from: 0, to: 0.42)
-                        .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    Image(systemName: "arrow.down.to.line")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(tint)
-                }
-                .frame(width: 36, height: 36)
-                .padding(.top, 34)
-                .padding(.trailing, 18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            }
+            previewKindContent(config: config, tint: tint)
 
             VStack(spacing: 6) {
                 Spacer(minLength: 36)
@@ -456,13 +411,64 @@ struct SettingsIslandView: View {
     }
 
     @ViewBuilder
+    private func previewKindContent(config: EdgeIndicatorConfig, tint: Color) -> some View {
+        switch config.kind {
+        case .edge:
+            previewStroke(
+                shape: DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset),
+                config: config,
+                line: max(1.5, config.borderWidth),
+                trimTo: config.animationStyle == .progress ? 0.42 : 1
+            )
+        case .capsule:
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.08))
+                .overlay(Capsule().strokeBorder(tint, lineWidth: 1.2))
+                .frame(width: 140, height: 28)
+                .padding(.top, 36)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        case .ambient:
+            RadialGradient(colors: [tint.opacity(0.45), .clear], center: .top, startRadius: 4, endRadius: 90)
+            RadialGradient(colors: [tint.opacity(0.25), .clear], center: .bottom, startRadius: 2, endRadius: 70)
+        case .corners:
+            ForEach(0..<4, id: \.self) { index in
+                Path { path in
+                    path.move(to: .zero)
+                    path.addLine(to: CGPoint(x: 0, y: 16))
+                    path.move(to: .zero)
+                    path.addLine(to: CGPoint(x: 16, y: 0))
+                }
+                .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .frame(width: 16, height: 16)
+                .rotationEffect(.degrees(Double(index) * 90))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(forCorner: index))
+                .padding(14)
+            }
+        case .orb:
+            ZStack {
+                Circle().stroke(tint.opacity(0.25), lineWidth: 3)
+                Circle()
+                    .trim(from: 0, to: 0.42)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: "arrow.down.to.line")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(tint)
+            }
+            .frame(width: 36, height: 36)
+            .padding(.top, 34)
+            .padding(.trailing, 18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+    }
+
+    @ViewBuilder
     private func previewStroke(
         shape: DisplayEdgeBorderShape,
         config: EdgeIndicatorConfig,
         line: CGFloat,
         trimTo: CGFloat
     ) -> some View {
-        let opacity = config.opacity
         switch config.colorMode {
         case .rainbow:
             shape
@@ -484,7 +490,17 @@ struct SettingsIslandView: View {
                 )
                 .shadow(color: config.tintColor.opacity(0.55), radius: 4)
         case .accent, .solid:
-            let tint = previewTint.opacity(opacity)
+            previewSolidStroke(shape: shape, tint: previewTint.opacity(config.opacity), line: line, trimTo: trimTo)
+        }
+    }
+
+    private func previewSolidStroke(
+        shape: DisplayEdgeBorderShape,
+        tint: Color,
+        line: CGFloat,
+        trimTo: CGFloat
+    ) -> some View {
+        ZStack {
             shape
                 .trim(from: 0, to: trimTo)
                 .stroke(tint.opacity(0.35), lineWidth: line + 6)

@@ -149,26 +149,7 @@ struct EdgeProcessBorderOverlay: View {
     ) -> some View {
         switch kind {
         case .edge:
-            let inset = max(0, config.cornerInset)
-            let line = max(1.5, config.borderWidth)
-            ZStack {
-                animatedEdge(
-                    item: item,
-                    config: config,
-                    opacity: config.opacity,
-                    line: line,
-                    inset: inset,
-                    progress: progress
-                )
-                .allowsHitTesting(false)
-                edgeHitZones(
-                    size: size,
-                    slop: max(config.touchSlop, line + 10),
-                    inset: inset
-                ) { point in
-                    reveal(at: point, in: size)
-                }
-            }
+            edgeIndicator(item: item, config: config, progress: progress, size: size)
 
         case .capsule:
             capsuleIndicator(item: item, config: config, tint: tint, progress: progress, size: size)
@@ -181,6 +162,34 @@ struct EdgeProcessBorderOverlay: View {
 
         case .orb:
             orbIndicator(item: item, config: config, tint: tint, progress: progress, size: size)
+        }
+    }
+
+    private func edgeIndicator(
+        item: TaskSnapshotItem,
+        config: EdgeIndicatorConfig,
+        progress: CGFloat,
+        size: CGSize
+    ) -> some View {
+        let inset = max(0, config.cornerInset)
+        let line = max(1.5, config.borderWidth)
+        return ZStack {
+            animatedEdge(
+                item: item,
+                config: config,
+                opacity: config.opacity,
+                line: line,
+                inset: inset,
+                progress: progress
+            )
+            .allowsHitTesting(false)
+            edgeHitZones(
+                size: size,
+                slop: max(config.touchSlop, line + 10),
+                inset: inset
+            ) { point in
+                reveal(at: point, in: size)
+            }
         }
     }
 
@@ -295,7 +304,7 @@ struct EdgeProcessBorderOverlay: View {
         let inset = 10 + config.cornerInset
         return ZStack {
             ForEach(0..<4, id: \.self) { index in
-                CornerMark(arm: arm, thickness: thickness)
+                CornerMark(arm: arm)
                     .stroke(tint.opacity(config.opacity), style: StrokeStyle(lineWidth: thickness, lineCap: .round))
                     .shadow(color: tint.opacity(0.7), radius: 5)
                     .frame(width: arm, height: arm)
@@ -746,7 +755,6 @@ struct EdgeProcessBorderOverlay: View {
 /// Simple L-shaped corner tick used by the corners indicator.
 private struct CornerMark: Shape {
     var arm: CGFloat
-    var thickness: CGFloat
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
