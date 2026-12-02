@@ -2,6 +2,7 @@
 #define AppBridging_h
 
 #include "FPBridge.h"
+#include "fpcore.h"
 #include "DopamineCheckin.h"
 
 

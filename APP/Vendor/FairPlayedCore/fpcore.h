@@ -11,6 +11,14 @@ enum {
     FP_MODE_R_CID2  = 1,
     FP_MODE_RX_CID1 = 2,
     FP_MODE_R_CID1  = 3,
+    /// Remap with the Mach-O LC cryptid as-is (hand-rolled for Store IPAs).
+    FP_MODE_NATIVE  = 4,
+};
+
+/// Tree-walk flags for `fp_decrypt_tree_ex` / `fp_count_targets_ex`.
+enum {
+    /// Skip nested `Watch/` companions (phone/pad IPAs). Clear for pure watch packages.
+    FP_TREE_SKIP_WATCH = 1 << 0,
 };
 
 typedef struct {

@@ -441,11 +441,13 @@ final class DecryptInboxStore: ObservableObject {
         token: DecryptCancelToken,
         bypassCtlPreferGate: Bool
     ) {
+        let family = job.metadata.inferredDeviceFamily
         Task { @MainActor in
             let record = await DecryptService.decryptFull(
                 ipaPath: job.url.path,
                 cancelToken: token,
                 bypassCtlPreferGate: bypassCtlPreferGate,
+                deviceFamily: family,
                 onEvent: { event in
                     job.log.consume(event)
                     if case .phase(let phase) = event {

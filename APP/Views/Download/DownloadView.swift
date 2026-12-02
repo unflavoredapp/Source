@@ -2035,7 +2035,8 @@ struct DownloadCardView: SwiftUI.View {
             let record = await DecryptService.decryptFull(
                 ipaPath: path,
                 cancelToken: token,
-                bypassCtlPreferGate: bypassCtl
+                bypassCtlPreferGate: bypassCtl,
+                deviceFamily: family
             ) { event in
                 log.consume(event)
             }

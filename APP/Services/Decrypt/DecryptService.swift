@@ -299,6 +299,7 @@ enum DecryptService {
         _ record: DecryptRecord,
         cancelToken: DecryptCancelToken? = nil,
         bypassCtlPreferGate: Bool = false,
+        deviceFamily: DeviceFamily = .phone,
         onEvent: (@Sendable (DecryptEvent) -> Void)? = nil
     ) async -> DecryptRecord {
         var updated = record
@@ -314,6 +315,7 @@ enum DecryptService {
                     ipaURL: URL(fileURLWithPath: path),
                     cancelToken: cancelToken,
                     bypassCtlPreferGate: bypassCtlPreferGate,
+                    deviceFamily: deviceFamily,
                     onEvent: onEvent
                 )
             }.value
@@ -346,6 +348,7 @@ enum DecryptService {
         ipaPath: String,
         cancelToken: DecryptCancelToken? = nil,
         bypassCtlPreferGate: Bool = false,
+        deviceFamily: DeviceFamily = .phone,
         onEvent: (@Sendable (DecryptEvent) -> Void)? = nil
     ) async -> DecryptRecord {
         let fileManager = FileManager.default
@@ -371,6 +374,7 @@ enum DecryptService {
             record,
             cancelToken: cancelToken,
             bypassCtlPreferGate: bypassCtlPreferGate,
+            deviceFamily: deviceFamily,
             onEvent: onEvent
         )
     }

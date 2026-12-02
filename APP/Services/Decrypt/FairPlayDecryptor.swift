@@ -92,8 +92,14 @@ enum FairPlayDecryptor {
         cancelToken: DecryptCancelToken? = nil,
         /// TestFlight / explicit FairPlay callers may bypass the Prefer-AppStoreCTL jailbreak gate.
         bypassCtlPreferGate: Bool = false,
+        /// Hand-rolled FairPlay profile for the Store device family that produced this IPA.
+        deviceFamily: DeviceFamily = .phone,
         onEvent: (@Sendable (DecryptEvent) -> Void)? = nil
     ) throws -> Outcome {
+        let profile = DeviceFamilyFairPlay.profile(for: deviceFamily)
+        guard profile.supportsMremap else {
+            throw DecryptError.notDecryptable(profile.consoleNote)
+        }
         guard let groupRoot = containerURL() else { throw DecryptError.noAppGroup }
 
         let logHandle = makeDecryptLogHandle()
@@ -183,11 +189,17 @@ enum FairPlayDecryptor {
         emit(.line("payload  \(bundleName)", .info))
 
         emit(.phase("SINF"))
+        emit(.line(profile.consoleNote, .info))
+        let placed = placeManifestSinfs(appDir: appDir)
+        if placed > 0 {
+            emit(.line("placed \(placed) Manifest SinfPaths", .info))
+        }
         let replicated = replicateSinf(appDir: appDir)
         emit(.line("replicated to \(replicated) paths", replicated > 0 ? .info : .warning))
 
         var totalBytes: Int64 = 0
-        let total = Int(appDir.path.withCString { fp_count_targets($0, &totalBytes) })
+        let treeFlags = profile.treeFlags
+        let total = Int(appDir.path.withCString { fp_count_targets_ex($0, &totalBytes, treeFlags) })
         emit(.phase("DECRYPT"))
         emit(.total(total))
         emit(.totalBytes(totalBytes))
@@ -203,7 +215,7 @@ enum FairPlayDecryptor {
 
         let decrypted = withExtendedLifetime(box) { () -> Int32 in
             appDir.path.withCString { dir in
-                fp_decrypt_tree(
+                fp_decrypt_tree_ex(
                     dir,
                     { ctx, rel, status, size in
                         guard let ctx, let rel else { return }
@@ -228,7 +240,8 @@ enum FairPlayDecryptor {
                     &failedCount,
                     &skippedCount,
                     &errBuf,
-                    Int32(errBuf.count)
+                    Int32(errBuf.count),
+                    treeFlags
                 )
             }
         }
@@ -421,6 +434,50 @@ enum FairPlayDecryptor {
             }
         }
         return removed
+    }
+
+    /// Ensure every Manifest `SinfPaths` entry exists next to the binary fairplayd will open.
+    @discardableResult
+    private static func placeManifestSinfs(appDir: URL) -> Int {
+        let manager = FileManager.default
+        let scInfo = appDir.appendingPathComponent("SC_Info", isDirectory: true)
+        let manifestURL = scInfo.appendingPathComponent("Manifest.plist")
+        guard let data = try? Data(contentsOf: manifestURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
+              let manifest = plist as? [String: Any] else { return 0 }
+
+        let paths = manifest["SinfPaths"] as? [String] ?? []
+        guard !paths.isEmpty else { return 0 }
+
+        // Prefer an existing on-disk sinf under SC_Info as the seed.
+        let seed: URL? = {
+            if let first = paths.map({ appDir.appendingPathComponent($0) })
+                .first(where: { manager.fileExists(atPath: $0.path) }) {
+                return first
+            }
+            guard let contents = try? manager.contentsOfDirectory(
+                at: scInfo,
+                includingPropertiesForKeys: nil
+            ) else { return nil }
+            return contents.first(where: { $0.pathExtension.lowercased() == "sinf" })
+        }()
+        guard let seed else { return 0 }
+
+        var placed = 0
+        for relative in paths {
+            // Nested Watch companions on phone IPAs are skipped by the tree walk.
+            if relative.hasPrefix("Watch/") { continue }
+            let destination = appDir.appendingPathComponent(relative)
+            if manager.fileExists(atPath: destination.path) { continue }
+            try? manager.createDirectory(
+                at: destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if (try? manager.copyItem(at: seed, to: destination)) != nil {
+                placed += 1
+            }
+        }
+        return placed
     }
 
     @discardableResult

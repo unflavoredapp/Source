@@ -58,15 +58,17 @@ static bool tree_cancel(void *ctx) {
     return false;
 }
 
-static bool skip_subtree(FTS *fts, FTSENT *entry) {
+static bool skip_subtree(FTS *fts, FTSENT *entry, int flags) {
     if (entry->fts_info != FTS_D) return false;
-    if (entry->fts_level == 1 && strcmp(entry->fts_name, "Watch") == 0) {
+    if ((flags & FP_TREE_SKIP_WATCH) &&
+        entry->fts_level == 1 &&
+        strcmp(entry->fts_name, "Watch") == 0) {
         fts_set(fts, entry, FTS_SKIP);
     }
     return true;
 }
 
-int fp_count_targets(const char *appDir, int64_t *bytes) {
+int fp_count_targets_ex(const char *appDir, int64_t *bytes, int flags) {
     if (bytes) *bytes = 0;
     if (!appDir) return 0;
 
@@ -78,7 +80,7 @@ int fp_count_targets(const char *appDir, int64_t *bytes) {
     int64_t total = 0;
     FTSENT *entry;
     while ((entry = fts_read(fts)) != NULL) {
-        if (skip_subtree(fts, entry)) continue;
+        if (skip_subtree(fts, entry, flags)) continue;
         if (entry->fts_info != FTS_F) continue;
         if (!fp_is_macho(entry->fts_path)) continue;
         count++;
@@ -89,15 +91,20 @@ int fp_count_targets(const char *appDir, int64_t *bytes) {
     return count;
 }
 
-int fp_decrypt_tree(const char *appDir,
-                    fp_progress_cb cb,
-                    fp_line_cb line,
-                    fp_cancel_cb shouldCancel,
-                    void *ctx,
-                    int *failed,
-                    int *skipped,
-                    char *err,
-                    int errlen) {
+int fp_count_targets(const char *appDir, int64_t *bytes) {
+    return fp_count_targets_ex(appDir, bytes, FP_TREE_SKIP_WATCH);
+}
+
+int fp_decrypt_tree_ex(const char *appDir,
+                       fp_progress_cb cb,
+                       fp_line_cb line,
+                       fp_cancel_cb shouldCancel,
+                       void *ctx,
+                       int *failed,
+                       int *skipped,
+                       char *err,
+                       int errlen,
+                       int flags) {
     if (failed) *failed = 0;
     if (skipped) *skipped = 0;
     if (!appDir) {
@@ -120,7 +127,7 @@ int fp_decrypt_tree(const char *appDir,
 
     while ((entry = fts_read(fts)) != NULL) {
         if (shouldCancel && shouldCancel(ctx)) { done = -2; break; }
-        if (skip_subtree(fts, entry)) continue;
+        if (skip_subtree(fts, entry, flags)) continue;
         if (entry->fts_info != FTS_F) continue;
         if (!fp_is_macho(entry->fts_path)) continue;
 
@@ -160,6 +167,20 @@ int fp_decrypt_tree(const char *appDir,
     if (skipped) *skipped = skip;
     if (done == -2) return -2;
     return done;
+}
+
+int fp_decrypt_tree(const char *appDir,
+                    fp_progress_cb cb,
+                    fp_line_cb line,
+                    fp_cancel_cb shouldCancel,
+                    void *ctx,
+                    int *failed,
+                    int *skipped,
+                    char *err,
+                    int errlen) {
+    return fp_decrypt_tree_ex(
+        appDir, cb, line, shouldCancel, ctx, failed, skipped, err, errlen, FP_TREE_SKIP_WATCH
+    );
 }
 
 // Probe: if we can allocate executable anonymous memory, the signature has
