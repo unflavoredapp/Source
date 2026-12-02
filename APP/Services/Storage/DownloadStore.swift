@@ -154,6 +154,10 @@ final class DownloadStore {
         let requests: [DownloadRequestSaveData] = ordered.compactMap { record in
             guard let id = UUID(uuidString: record.id),
                   let status = DownloadStatus(rawValue: record.status) else { return nil }
+            // Unknown device-family tokens fail closed (drop the row) instead of becoming phone.
+            guard let family = DeviceFamily.decodePersisted(record.packageDeviceFamily) else {
+                return nil
+            }
 
             return DownloadRequestSaveData(
                 id: id,
@@ -168,7 +172,7 @@ final class DownloadStore {
                     iconURL: record.packageIconURL,
                     price: record.packagePrice,
                     currency: record.packageCurrency,
-                    deviceFamily: DeviceFamily(rawValue: record.packageDeviceFamily ?? "") ?? .phone
+                    deviceFamily: family
                 ),
                 versionId: record.versionId,
                 runtime: DownloadRuntimeSaveData(
