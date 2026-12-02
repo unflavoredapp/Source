@@ -198,9 +198,13 @@ final class AppStoreCtl: ObservableObject {
 
     /// Purchases (free), installs, decrypts, and exports an IPA via appstorectl.
     /// Streams CLI lines through `onLine`. Returns the written IPA URL inside the app container.
+    /// - Parameter onSpawnBlocked: Invoked when the host cannot posix_spawn jailbreak tools
+    ///   (sandbox EPERM). Callers should surface the NewTerm command (Copy button) while we
+    ///   wait for / import an export written outside the app.
     func installAndExport(
         _ request: InstallRequest,
-        onLine: @escaping @Sendable (String) -> Void
+        onLine: @escaping @Sendable (String) -> Void,
+        onSpawnBlocked: (@Sendable (String) -> Void)? = nil
     ) async throws -> URL {
         let binary = try requireBinary()
 
@@ -218,7 +222,9 @@ final class AppStoreCtl: ObservableObject {
         }
 
         // Write under /var/jb/tmp first — same default the CLI uses in terminal.
-        let jbOut = Self.prepareJBExportPath(named: "\(safeName)_appstorectl-decrypted.ipa")
+        // Do not delete an existing export yet — sandboxed Dopamine hosts may need to
+        // import a NewTerm IPA already sitting there when spawn fails (EPERM).
+        let jbOut = Self.prepareJBExportPath(named: "\(safeName)_appstorectl-decrypted.ipa", clearExisting: false)
 
         var evid = request.evid?.trimmingCharacters(in: .whitespacesAndNewlines)
         if evid?.isEmpty == true { evid = nil }
@@ -238,18 +244,35 @@ final class AppStoreCtl: ObservableObject {
         let pretty = "appstorectl \(args.joined(separator: " "))"
         onLine("$ \(pretty)")
         onLine("binary  \(binary)")
-        onLine("via     login shell + persona spawn (terminal parity)")
+        onLine("via     background worker · login shell + dopamine jb exec")
         onLine("host    \(EnvironmentDetector.shared.environmentDescription)")
 
-        // (8) Deps + spawn preflight before claiming install started.
-        // On EPERM, surface the *install* command (not `appstorectl version`).
-        try await Task.detached(priority: .userInitiated) {
-            try Self.runPreflight(
-                binaryHint: binary,
-                spawnFailCommand: pretty,
+        // (8) Deps + spawn preflight. Dopamine checkin runs inside ExternalProcess
+        // so /var/jb tools can posix_spawn from a sandboxed host (terminal parity).
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try Self.runPreflight(
+                    binaryHint: binary,
+                    spawnFailCommand: pretty,
+                    onLine: onLine
+                )
+            }.value
+        } catch let blocked as AppStoreCtlError where blocked.terminalCommand != nil {
+            // Last resort: import an IPA NewTerm already wrote — do not sit in a wait loop.
+            onSpawnBlocked?(blocked.terminalCommand ?? pretty)
+            if let imported = try? Self.importExistingExportIfPresent(
+                bundleID: request.bundleID,
+                preferredJBPath: jbOut,
+                destination: finalURL,
                 onLine: onLine
-            )
-        }.value
+            ) {
+                return imported
+            }
+            throw blocked
+        }
+
+        // Spawn works — clear the deterministic -o path so CTL can rewrite it.
+        try? FileManager.default.removeItem(atPath: jbOut)
 
         // (3) Device App Store account / storefront vs in-app session.
         await Task.detached(priority: .utility) {
@@ -289,11 +312,19 @@ final class AppStoreCtl: ObservableObject {
                 try Self.runCLI(arguments: args, binaryHint: binary, onLine: onLine)
             }.value
         } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
-            // (1) EPERM — copyable NewTerm command.
-            onLine("hint   Sandbox blocked spawning appstorectl (EPERM).")
+            onLine("hint   Sandbox blocked spawning appstorectl (EPERM) after dopamine checkin.")
             onLine("run    \(pretty)")
-            onLine("tip    Paste that command in NewTerm, or reinstall this app via TrollStore.")
+            onLine("tip    \(Self.spawnBlockedTip())")
             lastError = spawn.localizedDescription
+            onSpawnBlocked?(pretty)
+            if let imported = try? Self.importExistingExportIfPresent(
+                bundleID: request.bundleID,
+                preferredJBPath: jbOut,
+                destination: finalURL,
+                onLine: onLine
+            ) {
+                return imported
+            }
             throw AppStoreCtlError.spawnBlocked(command: pretty, detail: spawn.localizedDescription)
         } catch {
             lastError = error.localizedDescription
@@ -475,12 +506,18 @@ final class AppStoreCtl: ObservableObject {
                 onLine("cli    \(first)")
             }
         } catch let spawn as ExternalProcess.Failure where spawn.isPermissionDenied {
-            onLine("hint   spawn smoke failed (EPERM) — host cannot launch jailbreak tools")
-            onLine("tip    Reinstall THIS app via TrollStore, or paste the install command in NewTerm")
+            if let note = ExternalProcess.dopamineCheckinNote {
+                onLine("jb     \(note)")
+            }
+            onLine("hint   spawn smoke failed (EPERM) — host still cannot launch jailbreak tools")
+            onLine("tip    \(Self.spawnBlockedTip())")
             let cmd = (spawnFailCommand?.isEmpty == false)
                 ? spawnFailCommand!
                 : "appstorectl install <bundleId> --accept"
             throw AppStoreCtlError.spawnBlocked(command: cmd, detail: spawn.localizedDescription)
+        }
+        if let note = ExternalProcess.dopamineCheckinNote {
+            onLine("jb     \(note)")
         }
 
         // zip
@@ -804,15 +841,94 @@ final class AppStoreCtl: ObservableObject {
         return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    private nonisolated static func prepareJBExportPath(named fileName: String) -> String {
+    private nonisolated static func prepareJBExportPath(
+        named fileName: String,
+        clearExisting: Bool = true
+    ) -> String {
         let fm = FileManager.default
         let dir = jbExportDirectory
         try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
         // Fallback if /var/jb/tmp is not creatable from the app — still ask the CLI for it;
         // root/shell may succeed where FileManager fails.
         let path = (dir as NSString).appendingPathComponent(fileName)
-        try? fm.removeItem(atPath: path)
+        if clearExisting {
+            try? fm.removeItem(atPath: path)
+        }
         return path
+    }
+
+    nonisolated static func spawnBlockedTip() -> String {
+        "Keep Dopamine jailbreak active so jbserver can grant /var/jb exec, then retry Decrypt — worker runs appstorectl like NewTerm"
+    }
+
+    /// Newest `bundleID*.ipa` under the CTL export directory (NewTerm / prior runs).
+    nonisolated static func findNewestExport(
+        bundleID: String,
+        preferredPath: String? = nil
+    ) -> String? {
+        let fm = FileManager.default
+        var candidates: [(path: String, mtime: Date)] = []
+
+        func consider(_ path: String) {
+            guard !path.isEmpty else { return }
+            var st = stat()
+            let ok = path.withCString { stat($0, &st) == 0 }
+            guard ok || fm.fileExists(atPath: path) || access(path, F_OK) == 0 else { return }
+            let mtime: Date
+            if ok {
+                mtime = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
+            } else if let attrs = try? fm.attributesOfItem(atPath: path),
+                      let date = attrs[.modificationDate] as? Date {
+                mtime = date
+            } else {
+                mtime = .distantPast
+            }
+            // Ignore empty / partial writes.
+            let size = (try? fm.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value
+                ?? Int64(st.st_size)
+            guard size > 64_000 else { return }
+            candidates.append((path, mtime))
+        }
+
+        if let preferredPath { consider(preferredPath) }
+
+        let dir = jbExportDirectory
+        if let names = try? fm.contentsOfDirectory(atPath: dir) {
+            for name in names where name.hasPrefix(bundleID) && name.lowercased().hasSuffix(".ipa") {
+                consider((dir as NSString).appendingPathComponent(name))
+            }
+        } else {
+            // Sandbox may block readdir — probe deterministic -o name + common CTL default names.
+            consider((dir as NSString).appendingPathComponent("\(bundleID)_appstorectl-decrypted.ipa"))
+            // Darwin readdir may still work when FileManager cannot.
+            if let dirp = opendir(dir) {
+                defer { closedir(dirp) }
+                while let ent = readdir(dirp) {
+                    let name: String = withUnsafeBytes(of: ent.pointee.d_name) { raw in
+                        raw.bindMemory(to: CChar.self).baseAddress.map { String(cString: $0) } ?? ""
+                    }
+                    guard name.hasPrefix(bundleID), name.lowercased().hasSuffix(".ipa") else { continue }
+                    consider((dir as NSString).appendingPathComponent(name))
+                }
+            }
+        }
+
+        return candidates.max(by: { $0.mtime < $1.mtime })?.path
+    }
+
+    /// Import a decrypted IPA already on disk (e.g. prior NewTerm run). No wait loop.
+    nonisolated private static func importExistingExportIfPresent(
+        bundleID: String,
+        preferredJBPath: String,
+        destination: URL,
+        onLine: @escaping @Sendable (String) -> Void
+    ) throws -> URL? {
+        guard let existing = findNewestExport(bundleID: bundleID, preferredPath: preferredJBPath) else {
+            return nil
+        }
+        onLine("note   importing existing export — \(existing)")
+        try copyIntoAppContainer(from: existing, to: destination, onLine: onLine)
+        return destination
     }
 
     private nonisolated static func resolveWrittenIPA(
@@ -847,22 +963,34 @@ final class AppStoreCtl: ObservableObject {
             onLine?("copied  \(sourcePath) → \(destination.lastPathComponent)")
             return
         } catch {
-            // Root-owned file under /var/jb/tmp: copy via shell (cat/cp) into a staging path
-            // the app can then move — or read via shell into Documents.
-            let destEsc = shellEscape(destination.path)
-            let srcEsc = shellEscape(sourcePath)
-            let copyCmd = "cp -f \(srcEsc) \(destEsc) && chmod 644 \(destEsc)"
-            let result = try ExternalProcess.runLoginShell(
-                copyCmd,
-                environment: jailbreakProcessEnvironment()
-            )
-            if result.status == 0, fm.fileExists(atPath: destination.path) {
-                onLine?("copied  \(sourcePath) → \(destination.lastPathComponent) (shell)")
+            // Prefer a plain read/write — works when spawn is blocked (Dopamine sandboxed host)
+            // but the export IPA is world-readable under /var/jb/tmp.
+            do {
+                let data = try Data(contentsOf: URL(fileURLWithPath: sourcePath), options: [.mappedIfSafe])
+                try data.write(to: destination, options: .atomic)
+                onLine?("copied  \(sourcePath) → \(destination.lastPathComponent) (read)")
                 return
+            } catch {
+                // Last resort: shell cp (needs spawn — only for unsandboxed hosts).
+                do {
+                    let destEsc = shellEscape(destination.path)
+                    let srcEsc = shellEscape(sourcePath)
+                    let copyCmd = "cp -f \(srcEsc) \(destEsc) && chmod 644 \(destEsc)"
+                    let result = try ExternalProcess.runLoginShell(
+                        copyCmd,
+                        environment: jailbreakProcessEnvironment()
+                    )
+                    if result.status == 0, fm.fileExists(atPath: destination.path) {
+                        onLine?("copied  \(sourcePath) → \(destination.lastPathComponent) (shell)")
+                        return
+                    }
+                } catch {
+                    // fall through
+                }
+                throw AppStoreCtlError.commandFailed(
+                    "Could not copy IPA into app container: \(error.localizedDescription)"
+                )
             }
-            throw AppStoreCtlError.commandFailed(
-                "Could not copy IPA into app container: \(error.localizedDescription)"
-            )
         }
     }
 
@@ -936,6 +1064,7 @@ enum AppStoreCtlError: LocalizedError {
                 + "\n" + detail
                 + "\n\n" + "appstorectl_err_spawn_run".localized
                 + "\n" + command
+                + "\n\n" + AppStoreCtl.spawnBlockedTip()
         }
     }
 }

@@ -48,7 +48,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         if let evid, !evid.isEmpty {
             log.append("evid   \(evid)")
         }
-        log.append("mode   terminal-parity shell + persona spawn")
+        log.append("mode   background worker · terminal-parity CTL")
 
         let request = AppStoreCtl.InstallRequest(
             bundleID: bundleID,
@@ -64,11 +64,20 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
                 AppStoreCtl.shared.logInAppAccount { [weak self] line in
                     Task { @MainActor in self?.log.append(line) }
                 }
-                let url = try await AppStoreCtl.shared.installAndExport(request) { [weak self] line in
-                    Task { @MainActor in
-                        self?.log.append(line)
+                let url = try await AppStoreCtl.shared.installAndExport(
+                    request,
+                    onLine: { [weak self] line in
+                        Task { @MainActor in
+                            self?.log.append(line)
+                        }
+                    },
+                    onSpawnBlocked: { [weak self] command in
+                        Task { @MainActor in
+                            self?.terminalCommand = command
+                            self?.message = "appstorectl_waiting_newterm".localized
+                        }
                     }
-                }
+                )
                 self.outputURL = url
                 self.outcome = .completed
                 self.message = url.lastPathComponent

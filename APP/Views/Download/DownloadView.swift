@@ -2138,11 +2138,20 @@ struct DownloadCardView: SwiftUI.View {
                 AppStoreCtl.shared.logInAppAccount { line in
                     Task { @MainActor in log.append(line) }
                 }
-                let url = try await AppStoreCtl.shared.installAndExport(installRequest) { line in
-                    Task { @MainActor in
-                        log.append(line)
+                let url = try await AppStoreCtl.shared.installAndExport(
+                    installRequest,
+                    onLine: { line in
+                        Task { @MainActor in
+                            log.append(line)
+                        }
+                    },
+                    onSpawnBlocked: { command in
+                        Task { @MainActor in
+                            decryptTerminalCommand = command
+                            decryptMessage = "appstorectl_waiting_newterm".localized
+                        }
                     }
-                }
+                )
                 if token.isCancelled {
                     decryptOutcome = .cancelled
                     decryptMessage = "dc_err_cancelled".localized
@@ -2190,12 +2199,12 @@ struct DownloadCardView: SwiftUI.View {
                 isDecrypting = false
                 startDecrypt(forceFairPlay: true)
             } catch let ctl as AppStoreCtlError where ctl.terminalCommand != nil {
-                // Spawn EPERM on jailbreak: keep the full install command copyable — no FairPlay.
+                // Spawn EPERM + NewTerm wait timed out / cancelled.
                 decryptOutcome = .failed
                 decryptMessage = ctl.localizedDescription
                 decryptTerminalCommand = ctl.terminalCommand
                 log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
-                log.append("tip    FairPlay on jailbreak hits ENOMEM — use NewTerm or TrollStore", level: .warning)
+                log.append("tip    \(AppStoreCtl.spawnBlockedTip())", level: .warning)
                 log.finish()
                 isDecrypting = false
                 ActivityLogStore.shared.decryptFinished(

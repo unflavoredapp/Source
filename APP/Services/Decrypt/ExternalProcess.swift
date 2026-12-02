@@ -85,6 +85,10 @@ enum ExternalProcess {
             }
         }
 
+        // Dopamine 26: sandboxed hosts need jbserver /var/jb exec extensions
+        // before posix_spawn of jailbreak tools (same capability NewTerm gets via systemhook).
+        ensureDopamineJBExec()
+
         // Note: posix_spawn_file_actions_addchdir_np is unavailable on iOS.
         // Cwd is applied in runLoginShell via `cd … &&` (see below). Direct
         // `run` callers should pass absolute paths / TMPDIR instead.
@@ -155,6 +159,19 @@ enum ExternalProcess {
     }
 
     // MARK: - Internals
+
+    /// Cached Dopamine jbserver checkin status (for decrypt console lines).
+    private(set) static var dopamineCheckinNote: String?
+
+    private static func ensureDopamineJBExec() {
+        if dopamineCheckinNote != nil { return }
+        var buf = [CChar](repeating: 0, count: 256)
+        let rc = dopamine_ensure_jb_exec(&buf, buf.count)
+        let note = String(cString: buf)
+        dopamineCheckinNote = note.isEmpty
+            ? (rc > 0 ? "dopamine checkin ok" : "dopamine checkin skipped")
+            : note
+    }
 
     private static func runOnce(
         executable: String,

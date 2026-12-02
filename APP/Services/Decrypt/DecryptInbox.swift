@@ -503,11 +503,19 @@ final class DecryptInboxStore: ObservableObject {
         Task { @MainActor in
             do {
                 AppStoreCtl.shared.refresh()
-                let url = try await AppStoreCtl.shared.installAndExport(request) { [weak job] line in
-                    Task { @MainActor in
-                        job?.log.append(line)
+                let url = try await AppStoreCtl.shared.installAndExport(
+                    request,
+                    onLine: { [weak job] line in
+                        Task { @MainActor in
+                            job?.log.append(line)
+                        }
+                    },
+                    onSpawnBlocked: { [weak job] _ in
+                        Task { @MainActor in
+                            job?.message = "appstorectl_waiting_newterm".localized
+                        }
                     }
-                }
+                )
                 guard !token.isCancelled else {
                     job.state = .cancelled
                     job.message = "dc_err_cancelled".localized
