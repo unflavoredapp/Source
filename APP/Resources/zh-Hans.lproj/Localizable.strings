@@ -1106,8 +1106,9 @@
 "appstorectl_missing" = "未安装 — 需要 rootless 越狱";
 "appstorectl_missing_jb" = "已检测到越狱，但未安装 appstorectl";
 "appstorectl_prefer" = "免费 App Store 应用优先使用";
-"appstorectl_prefer_hint" = "通过 AppStoreCTL 安装并导出解密 IPA（避免越狱 FairPlay ENOMEM）。需要 TrollStore / 可 spawn 的安装；否则复制 NewTerm 命令。越狱上不会回退到 FairPlay。";
-"appstorectl_err_enomem_enable_prefer" = "请在安装设置中开启 Prefer AppStoreCTL（或用 TrollStore 重装本应用）后重试。此越狱环境无法用 FairPlay 解密。";
+"appstorectl_prefer_hint" = "通过 AppStoreCTL 安装并导出解密 IPA（避免越狱 FairPlay ENOMEM）。沙盒下的 Dopamine 宿主无法 spawn appstorectl — 复制 NewTerm 命令，完成后自动导入 IPA。越狱上不会回退到 FairPlay。";
+"appstorectl_err_enomem_enable_prefer" = "请在安装设置中开启 Prefer AppStoreCTL 后重试（或复制 NewTerm 命令运行）。此越狱环境无法用 FairPlay 解密。";
+"appstorectl_waiting_newterm" = "正在等待 NewTerm… 复制命令到 NewTerm 运行后回到本页，我们会自动导入解密 IPA。";
 "appstorectl_hint" = "通过已登录的 App Store 账号经 appstored 安装免费应用，再导出解密 IPA。请从 github.com/appknox/appstorectl 安装软件包（需要 zip）。不支持付费应用。";
 "appstorectl_learn" = "在 GitHub 打开 appstorectl";
 "appstorectl_err_missing" = "未安装 appstorectl。越狱设备请用 apt 安装 github.com/appknox/appstorectl 的 release .deb";
