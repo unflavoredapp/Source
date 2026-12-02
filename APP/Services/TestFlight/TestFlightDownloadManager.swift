@@ -60,6 +60,10 @@ final class TestFlightDownloadManager: ObservableObject {
     @Published private(set) var appleIDLoggedIn = false
     @Published private(set) var accountEmail: String?
     @Published private(set) var settingsAccountEmail: String?
+    /// ISO country for the active Apple ID session storefront (e.g. "US").
+    @Published private(set) var sessionCountryCode: String = ""
+    /// Lowercased email → ISO country for saved TestFlight Apple IDs.
+    @Published private(set) var savedAccountCountries: [String: String] = [:]
     @Published private(set) var preferredRegion: String = ""
     @Published var requiresCode = false
     @Published var error: String?
@@ -142,12 +146,77 @@ final class TestFlightDownloadManager: ObservableObject {
         return accountsDirectory.appendingPathComponent(safe + ".json")
     }
 
+    /// Map `X-Apple-Store-Front` / session storefront (`143441-1,29`) → ISO country.
+    static func countryCode(fromStorefront storefront: String) -> String {
+        let trimmed = storefront.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let code = trimmed.components(separatedBy: CharacterSet(charactersIn: "-,")).first ?? trimmed
+        return Apple.storeFrontCountryMap[code]?.uppercased() ?? ""
+    }
+
+    func countryCode(forSavedEmail email: String) -> String {
+        let key = email.lowercased()
+        if let cached = savedAccountCountries[key], !cached.isEmpty { return cached }
+        if let fromStore = AppStore.this.savedAccounts.first(where: {
+            $0.email.lowercased() == key
+        })?.countryCode.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fromStore.isEmpty {
+            return fromStore.uppercased()
+        }
+        return ""
+    }
+
+    private func refreshSessionCountryCode() {
+        if let front = tfContext?.storefront, !front.isEmpty {
+            let mapped = Self.countryCode(fromStorefront: front)
+            if !mapped.isEmpty {
+                sessionCountryCode = mapped
+                return
+            }
+        }
+        if let email = accountEmail?.lowercased(),
+           let fromSaved = savedAccountCountries[email], !fromSaved.isEmpty {
+            sessionCountryCode = fromSaved
+            return
+        }
+        if let email = accountEmail?.lowercased(),
+           let fromStore = AppStore.this.savedAccounts.first(where: {
+               $0.email.lowercased() == email
+           })?.countryCode.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fromStore.isEmpty {
+            sessionCountryCode = fromStore.uppercased()
+            return
+        }
+        sessionCountryCode = ""
+    }
+
     private func loadSavedAccountEmails() {
         let files = (try? FileManager.default.contentsOfDirectory(at: accountsDirectory, includingPropertiesForKeys: nil)) ?? []
-        savedAccountEmails = files
+        let emails = files
             .filter { $0.pathExtension == "json" }
             .map { $0.deletingPathExtension().lastPathComponent }
             .sorted()
+        savedAccountEmails = emails
+
+        var countries: [String: String] = [:]
+        for email in emails {
+            if let data = try? Data(contentsOf: accountSnapshotURL(email)),
+               let stored = try? JSONDecoder().decode(StoredTestFlightSession.self, from: data) {
+                let mapped = Self.countryCode(fromStorefront: stored.storefront)
+                if !mapped.isEmpty {
+                    countries[email] = mapped
+                    continue
+                }
+            }
+            if let fromStore = AppStore.this.savedAccounts.first(where: {
+                $0.email.lowercased() == email
+            })?.countryCode.trimmingCharacters(in: .whitespacesAndNewlines),
+               !fromStore.isEmpty {
+                countries[email] = fromStore.uppercased()
+            }
+        }
+        savedAccountCountries = countries
+        refreshSessionCountryCode()
     }
 
     private var storedSessionURL: URL {
@@ -224,6 +293,7 @@ final class TestFlightDownloadManager: ObservableObject {
             )
             transport.logStage("iPadn TestFlight context ready")
             tfContext = context
+            refreshSessionCountryCode()
             let session = try await TFAPI.authenticate(context: context, log: { [weak self] line in
                 self?.transport.logStage(line)
             })
@@ -302,6 +372,8 @@ final class TestFlightDownloadManager: ObservableObject {
         settingsAutoAttempted = true
         settingsAccountEmail = account.email
         accountEmail = account.email
+        let cc = account.countryCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cc.isEmpty { sessionCountryCode = cc.uppercased() }
         isLoggingIn = true
         defer { isLoggingIn = false }
         transport.logStage("Settings account bridge start \(account.email)")
@@ -1027,6 +1099,7 @@ final class TestFlightDownloadManager: ObservableObject {
         imported = false
         appleIDLoggedIn = false
         accountEmail = nil
+        sessionCountryCode = ""
         apps = []
         status = nil
         error = nil
@@ -1075,6 +1148,7 @@ final class TestFlightDownloadManager: ObservableObject {
         imported = false
         appleIDLoggedIn = false
         accountEmail = nil
+        sessionCountryCode = ""
         UserDefaults.standard.removeObject(forKey: lastAccountKey)
         settingsAccountEmail = nil
         settingsAutoAttempted = false
@@ -1277,6 +1351,7 @@ final class TestFlightDownloadManager: ObservableObject {
         tfSession = TFSession(id: stored.sessionID, dsid: stored.sessionDsid,
                               account: stored.account, baseHeaders: stored.baseHeaders,
                               storefrontOverride: effectiveStorefront)
+        refreshSessionCountryCode()
         apps = stored.apps
         normalizeIconURLs()
     }
