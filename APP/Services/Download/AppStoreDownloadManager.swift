@@ -865,6 +865,22 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                 userInfo: [NSLocalizedDescriptionKey: "Mac download is missing dpInfo (cannot unwrap .pkg)"]
             )
         }
+        // apple_auth AppStoreMacTransport only accepts dpInfo[0…3] == 00 00 00 03.
+        if dpInfo.count >= 4 {
+            let versionWord = UInt32(dpInfo[0]) << 24
+                | UInt32(dpInfo[1]) << 16
+                | UInt32(dpInfo[2]) << 8
+                | UInt32(dpInfo[3])
+            if versionWord != 3 {
+                let prefix = dpInfo.prefix(4).map { String(format: "%02X", $0) }.joined(separator: " ")
+                throw NSError(
+                    domain: "DownloadManager",
+                    code: -42,
+                    userInfo: [NSLocalizedDescriptionKey:
+                        "Unsupported Mac transport dpInfo version \(versionWord) (need 3); prefix \(prefix)"]
+                )
+            }
+        }
         // Never fall back to an all-zero GUID — StoreAgent rejects it / produces garbage.
         let identity: MachineIdentity
         do {

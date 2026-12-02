@@ -130,33 +130,46 @@ final class SearchResultCache: @unchecked Sendable {
 final class VersionListCache: @unchecked Sendable {
     static let shared = VersionListCache()
     private let lock = NSLock()
-    private var storage: [Int: [StoreAppVersion]] = [:]
+    /// Keyed by `"\(trackId):\(deviceFamily.persistenceToken)"` so phone history
+    /// never leaks into TV/Mac/Watch/Vision version sheets.
+    private var storage: [String: [StoreAppVersion]] = [:]
     private let maxAge: TimeInterval = 6 * 60 * 60
 
-    private func diskKey(_ trackId: Int) -> String { "versions_\(trackId)" }
+    private func memoryKey(_ trackId: Int, _ family: DeviceFamily) -> String {
+        "\(trackId):\(family.persistenceToken)"
+    }
+
+    private func diskKey(_ trackId: Int, _ family: DeviceFamily) -> String {
+        "versions_\(trackId)_\(family.persistenceToken)"
+    }
 
     static func isUsable(_ versions: [StoreAppVersion]) -> Bool {
         versions.count > 1 || versions.contains { !$0.versionId.isEmpty }
     }
 
-    func get(_ trackId: Int) -> [StoreAppVersion]? {
+    func get(_ trackId: Int, deviceFamily: DeviceFamily = .phone) -> [StoreAppVersion]? {
+        let key = memoryKey(trackId, deviceFamily)
         lock.lock()
-        if let hit = storage[trackId] {
+        if let hit = storage[key] {
             lock.unlock()
             return Self.isUsable(hit) ? hit : nil
         }
         lock.unlock()
 
-        guard let persisted = DiskCache.shared.read([StoreAppVersion].self, key: diskKey(trackId), maxAge: maxAge),
-              Self.isUsable(persisted) else { return nil }
-        lock.lock(); storage[trackId] = persisted; lock.unlock()
+        guard let persisted = DiskCache.shared.read(
+            [StoreAppVersion].self,
+            key: diskKey(trackId, deviceFamily),
+            maxAge: maxAge
+        ), Self.isUsable(persisted) else { return nil }
+        lock.lock(); storage[key] = persisted; lock.unlock()
         return persisted
     }
 
-    func set(_ versions: [StoreAppVersion], for trackId: Int) {
+    func set(_ versions: [StoreAppVersion], for trackId: Int, deviceFamily: DeviceFamily = .phone) {
         guard Self.isUsable(versions) else { return }
-        lock.lock(); storage[trackId] = versions; lock.unlock()
-        DiskCache.shared.write(versions, key: diskKey(trackId))
+        let key = memoryKey(trackId, deviceFamily)
+        lock.lock(); storage[key] = versions; lock.unlock()
+        DiskCache.shared.write(versions, key: diskKey(trackId, deviceFamily))
     }
 
 }
@@ -1150,27 +1163,51 @@ struct SearchView: SwiftUI.View {
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
-    static func lookupAcrossRegions(bundleId: String, accountRegion: String) async -> iTunesSearchResult? {
+    static func lookupAcrossRegions(
+        bundleId: String,
+        accountRegion: String,
+        deviceFamily: DeviceFamily = .phone
+    ) async -> iTunesSearchResult? {
         let regions = storeRegions(accountRegion, allowFallbacks: true)
         // Prefer the signed-in session storefront; never switch accounts based on where metadata was found.
-        if let hit = try? await iTunesClient.shared.lookup(bundleIdentifier: bundleId, countryCode: accountRegion) {
+        if let hit = try? await iTunesClient.shared.lookup(
+            bundleIdentifier: bundleId,
+            countryCode: accountRegion,
+            deviceFamily: deviceFamily
+        ) {
             return hit
         }
         for region in regions where region.uppercased() != accountRegion.uppercased() {
-            if let hit = try? await iTunesClient.shared.lookup(bundleIdentifier: bundleId, countryCode: region) {
+            if let hit = try? await iTunesClient.shared.lookup(
+                bundleIdentifier: bundleId,
+                countryCode: region,
+                deviceFamily: deviceFamily
+            ) {
                 return hit
             }
         }
         return nil
     }
 
-    static func lookupAcrossRegions(trackId: Int, accountRegion: String) async -> iTunesSearchResult? {
+    static func lookupAcrossRegions(
+        trackId: Int,
+        accountRegion: String,
+        deviceFamily: DeviceFamily = .phone
+    ) async -> iTunesSearchResult? {
         let regions = storeRegions(accountRegion, allowFallbacks: true)
-        if let hit = try? await iTunesClient.shared.lookup(trackId: trackId, countryCode: accountRegion) {
+        if let hit = try? await iTunesClient.shared.lookup(
+            trackId: trackId,
+            countryCode: accountRegion,
+            deviceFamily: deviceFamily
+        ) {
             return hit
         }
         for region in regions where region.uppercased() != accountRegion.uppercased() {
-            if let hit = try? await iTunesClient.shared.lookup(trackId: trackId, countryCode: region) {
+            if let hit = try? await iTunesClient.shared.lookup(
+                trackId: trackId,
+                countryCode: region,
+                deviceFamily: deviceFamily
+            ) {
                 return hit
             }
         }
@@ -1869,7 +1906,8 @@ struct SearchView: SwiftUI.View {
             loadDevicePackageOffers(for: app)
         }
 
-        if !isRetry, app.trackId > 0, var cached = VersionListCache.shared.get(app.trackId) {
+        if !isRetry, app.trackId > 0,
+           var cached = VersionListCache.shared.get(app.trackId, deviceFamily: searchType) {
             cached.normalizeVersionOrder()
             availableVersions = cached
             selectedVersionId = cached.first?.versionId ?? ""
@@ -1883,7 +1921,11 @@ struct SearchView: SwiftUI.View {
 
             var targetApp = app
             if targetApp.trackId <= 0, !targetApp.bundleId.isEmpty {
-                if let hit = await Self.lookupAcrossRegions(bundleId: targetApp.bundleId, accountRegion: accountCountry) {
+                if let hit = await Self.lookupAcrossRegions(
+                    bundleId: targetApp.bundleId,
+                    accountRegion: accountCountry,
+                    deviceFamily: deviceFamily
+                ) {
                     targetApp = hit
                     await MainActor.run {
                         if self.selectedApp?.bundleId == app.bundleId {
@@ -2101,7 +2143,7 @@ struct SearchView: SwiftUI.View {
                         self.versionHistory = hist.sorted { $0.releaseDate > $1.releaseDate }
                         self.versionError = nil
                         self.isLoadingVersions = false
-                        VersionListCache.shared.set(merged, for: trackId)
+                        VersionListCache.shared.set(merged, for: trackId, deviceFamily: deviceFamily)
                     }
                 } else if !hist.isEmpty {
                     var fallbackVersions = hist.map { info in
@@ -2120,7 +2162,7 @@ struct SearchView: SwiftUI.View {
                         self.versionHistory = hist.sorted { $0.releaseDate > $1.releaseDate }
                         self.versionError = nil
                         self.isLoadingVersions = false
-                        VersionListCache.shared.set(fallbackVersions, for: trackId)
+                        VersionListCache.shared.set(fallbackVersions, for: trackId, deviceFamily: deviceFamily)
                     }
                 } else {
                     var resolvedApp = targetApp
@@ -2162,7 +2204,7 @@ struct SearchView: SwiftUI.View {
                         self.versionError = nil
                         self.isLoadingVersions = keepLoading
                         if fromPro, resolved.count > 1 {
-                            VersionListCache.shared.set(resolved, for: trackId)
+                            VersionListCache.shared.set(resolved, for: trackId, deviceFamily: deviceFamily)
                         }
                     }
 
