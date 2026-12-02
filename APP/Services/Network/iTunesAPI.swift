@@ -4,6 +4,8 @@ enum SearchError: Error, LocalizedError {
     case networkError(Error)
     case invalidResponse
     case noResults
+    /// iTunes rejected / could not serve the device family's catalog entity for this storefront.
+    case deviceFamilyUnavailable(DeviceFamily)
     case invalidAppIdentifier
     case rateLimited
     case emptyQuery
@@ -20,6 +22,8 @@ enum SearchError: Error, LocalizedError {
             return "api_err_invalid_response".localized
         case .noResults:
             return "api_err_no_apps".localized
+        case .deviceFamilyUnavailable(let family):
+            return String(format: "search_family_unsupported_body".localized, family.displayName)
         case .invalidAppIdentifier:
             return "api_err_invalid_app_id".localized
         case .rateLimited:
@@ -40,12 +44,20 @@ enum SearchError: Error, LocalizedError {
     }
 }
 
+/// Distinguishes a real empty App Store catalog from a device family the storefront won't serve.
+enum DeviceCatalogSearchResult: Sendable {
+    case results([iTunesSearchResult])
+    case emptyCatalog
+    case familyUnavailable
+}
+
 enum DeviceFamily: String, CaseIterable, Codable {
     case phone = "iPhone"
     case pad = "iPad"
     case mac = "Mac"
     case tv = "Apple TV"
     case watch = "Apple Watch"
+    case vision = "Vision"
 
     static let `default` = DeviceFamily.phone
 
@@ -59,6 +71,7 @@ enum DeviceFamily: String, CaseIterable, Codable {
         case .mac: return "laptopcomputer"
         case .tv: return "appletv"
         case .watch: return "applewatch"
+        case .vision: return "eyeglasses" // iOS 16–safe stand-in for Vision Pro
         }
     }
 
@@ -71,14 +84,95 @@ enum DeviceFamily: String, CaseIterable, Codable {
         case .mac: return "desktopSoftware"
         case .tv: return "tvSoftware"
         case .watch: return "watchSoftware"
+        case .vision: return "xrosSoftware"
         }
     }
 
-    /// Extra entity to try when the primary returns nothing (Mac only today).
+    /// Extra entity to try when the primary returns nothing (ipatool searchEntity parity).
     var softwareTypeFallback: String? {
         switch self {
         case .mac: return "macSoftware"
+        // Catalog entity can be empty on some storefronts; software still surfaces universals.
+        case .tv, .watch: return "software"
         default: return nil
+        }
+    }
+
+    /// Unpinned Store downloads can return the iOS build of a universal app.
+    /// TV / Watch / Mac / Vision must pin `externalVersionId` from a platform-aware lookup.
+    var requiresPlatformVersionPin: Bool {
+        switch self {
+        case .tv, .watch, .mac, .vision: return true
+        case .phone, .pad: return false
+        }
+    }
+
+    /// AppStoreCTL installs onto this phone/pad — not TV / Watch / Mac / Vision packages.
+    var supportsAppStoreCtl: Bool {
+        switch self {
+        case .phone, .pad: return true
+        case .mac, .tv, .watch, .vision: return false
+        }
+    }
+
+    /// FairPlay mremap path for IPA-shaped packages (iOS/tvOS/watchOS/visionOS).
+    /// Mac uses `StoreSupport.unwrapMacPackage` (dpInfo + 6-byte hardware) instead.
+    var supportsOnDeviceFairPlayDecrypt: Bool {
+        switch self {
+        case .mac: return false
+        case .phone, .pad, .tv, .watch, .vision: return true
+        }
+    }
+
+    /// Mac packages decrypt during download via AppleAuth StoreAgent unwrap.
+    var supportsOnDeviceDecrypt: Bool {
+        switch self {
+        case .mac: return true
+        default: return supportsOnDeviceFairPlayDecrypt
+        }
+    }
+
+    var packageExtension: String {
+        switch self {
+        case .mac: return "pkg"
+        case .phone, .pad, .tv, .watch, .vision: return "ipa"
+        }
+    }
+
+    /// Expected `CFBundleSupportedPlatforms` token after download (ipatool validatePackagePlatform).
+    var expectedSupportedPlatform: String? {
+        switch self {
+        case .phone, .pad: return "iPhoneOS"
+        case .tv: return "AppleTVOS"
+        case .watch: return "WatchOS"
+        case .vision: return "XROS"
+        case .mac: return nil
+        }
+    }
+
+    /// MDM / uclient-api `platform=` catalogs to try (ipatool parity).
+    var storePlatformCatalogs: [String] {
+        switch self {
+        case .phone, .pad, .watch:
+            return ["enterprisestore", "iphone", "ipad"]
+        case .tv:
+            return ["atv9"]
+        case .vision:
+            return ["realityDevice"]
+        case .mac:
+            return []
+        }
+    }
+
+    /// AMP `platformAttributes` keys preferred for version history.
+    var ampPlatformKeys: [String] {
+        switch self {
+        case .phone: return ["ios", "iPhone OS"]
+        case .pad: return ["ipad", "ios", "iPhone OS"]
+        case .tv: return ["appleTV", "tvos", "tvOS"]
+        case .watch: return ["watch", "watchOS", "watchos"]
+        case .mac: return ["mac", "osx", "macos"]
+        case .vision: return ["visionOS", "xros", "reality"]
         }
     }
 
@@ -268,24 +362,89 @@ class iTunesClient: @unchecked Sendable {
         countryCode: String = "",
         deviceFamily: DeviceFamily = .phone
     ) async throws -> [iTunesSearchResult]? {
-        if let primary = try await search(
+        switch try await searchCatalog(
+            term: term,
+            limit: limit,
+            countryCode: countryCode,
+            deviceFamily: deviceFamily
+        ) {
+        case .results(let hits):
+            return hits
+        case .emptyCatalog:
+            return nil
+        case .familyUnavailable:
+            throw SearchError.deviceFamilyUnavailable(deviceFamily)
+        }
+    }
+
+    /// Prefer this over `search` when the UI must tell empty catalog apart from an unsupported family.
+    func searchCatalog(
+        term: String,
+        limit: Int = 50,
+        countryCode: String = "",
+        deviceFamily: DeviceFamily = .phone
+    ) async throws -> DeviceCatalogSearchResult {
+        let primary = await searchEntityOutcome(
             term: term,
             limit: limit,
             countryCode: countryCode,
             entity: deviceFamily.softwareType
-        ), !primary.isEmpty {
-            return primary
+        )
+        if case .results(let hits) = primary {
+            return .results(hits)
         }
-        if let fallback = deviceFamily.softwareTypeFallback,
-           let secondary = try await search(
-            term: term,
-            limit: limit,
-            countryCode: countryCode,
-            entity: fallback
-           ), !secondary.isEmpty {
-            return secondary
+
+        if let fallback = deviceFamily.softwareTypeFallback {
+            let secondary = await searchEntityOutcome(
+                term: term,
+                limit: limit,
+                countryCode: countryCode,
+                entity: fallback
+            )
+            if case .results(let hits) = secondary {
+                return .results(hits)
+            }
+            // Primary entity rejected and fallback also empty/unavailable → family unsupported
+            // for this storefront (not merely "no matches").
+            if case .unavailable = primary {
+                return .familyUnavailable
+            }
+            if case .empty = primary, case .unavailable = secondary {
+                return .familyUnavailable
+            }
+            return .emptyCatalog
         }
-        return nil
+
+        if case .unavailable = primary {
+            return .familyUnavailable
+        }
+        return .emptyCatalog
+    }
+
+    private enum EntitySearchOutcome {
+        case results([iTunesSearchResult])
+        case empty
+        case unavailable
+    }
+
+    private func searchEntityOutcome(
+        term: String,
+        limit: Int,
+        countryCode: String,
+        entity: String
+    ) async -> EntitySearchOutcome {
+        do {
+            let hits = try await search(
+                term: term,
+                limit: limit,
+                countryCode: countryCode,
+                entity: entity
+            )
+            if let hits, !hits.isEmpty { return .results(hits) }
+            return .empty
+        } catch {
+            return .unavailable
+        }
     }
 
     private func search(
@@ -575,10 +734,18 @@ class iTunesClient: @unchecked Sendable {
         }
     }
 
-    func versionHistory(id: Int, country: String = "US") async throws -> [AppVersionInfo] {
+    func versionHistory(
+        id: Int,
+        country: String = "US",
+        deviceFamily: DeviceFamily = .phone
+    ) async throws -> [AppVersionInfo] {
         let countryCode = country.isEmpty ? "US" : country
 
-        if let versions = try? await fetchVersionHistoryFromAMPApi(id: id, country: countryCode), !versions.isEmpty {
+        if let versions = try? await fetchVersionHistoryFromAMPApi(
+            id: id,
+            country: countryCode,
+            deviceFamily: deviceFamily
+        ), !versions.isEmpty {
             return Self.sortVersionInfo(versions)
         }
 
@@ -589,7 +756,11 @@ class iTunesClient: @unchecked Sendable {
         throw SearchError.invalidResponse
     }
 
-    private func fetchVersionHistoryFromAMPApi(id: Int, country: String) async throws -> [AppVersionInfo] {
+    private func fetchVersionHistoryFromAMPApi(
+        id: Int,
+        country: String,
+        deviceFamily: DeviceFamily
+    ) async throws -> [AppVersionInfo] {
         let token = try await fetchAMPTargetToken(country: country, appId: id)
         let urlString = "https://amp-api-edge.apps.apple.com/v1/catalog/\(country.lowercased())/apps/\(id)?platform=web&extend=versionHistory"
         guard let url = URL(string: urlString) else {
@@ -614,7 +785,12 @@ class iTunesClient: @unchecked Sendable {
         }
 
         if let platformAttrs = attributes["platformAttributes"] as? [String: Any] {
-            for platformKey in ["ios", "iPhone OS", "ipad", "appleTV", "mac"] {
+            // Prefer the selected device family's AMP keys before falling back.
+            var keys = deviceFamily.ampPlatformKeys
+            for fallback in ["ios", "iPhone OS", "ipad", "appleTV", "mac", "watch", "watchOS"] where !keys.contains(fallback) {
+                keys.append(fallback)
+            }
+            for platformKey in keys {
                 if let platform = platformAttrs[platformKey] as? [String: Any],
                    let versions = platform["versionHistory"] as? [Any], !versions.isEmpty {
                     return try parseVersionHistory(from: versions)

@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 import SwiftUI
 import UIKit
+import AppleAuth
 
 extension AppStoreDownloadManager {
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -23,6 +24,15 @@ struct DownloadStoreItem: Codable {
     let md5: String
     let sinfs: [DownloadSinfInfo]
     let metadata: DownloadAppMetadata
+    /// Mac App Store package unwrap blob (`sinfs[].dpInfo`, 88 bytes). Base64 when persisted.
+    var dpInfoBase64: String? = nil
+
+    var dpInfo: Data? {
+        guard let dpInfoBase64, let data = Data(base64Encoded: dpInfoBase64), data.count == 88 else {
+            return nil
+        }
+        return data
+    }
 }
 
 struct DownloadAppMetadata: Codable {
@@ -291,6 +301,7 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
     private var smoothedSpeed: [String: Double] = [:]
     private var downloadDestinations: [String: URL] = [:]
     private var downloadStoreItems: [String: DownloadStoreItem] = [:]
+    private var downloadDeviceFamilies: [String: DeviceFamily] = [:]
     private var startingDownloads: Set<String> = []
     private var segmentedDownloadIds: Set<String> = []
     private var suspendedTaskIds: Set<String> = []
@@ -562,6 +573,7 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         downloadId: String? = nil,
         prefetchedSongList: [[String: Any]]? = nil,
         maxConnections: Int = DownloadConnectionSettings.defaultValue,
+        deviceFamily: DeviceFamily = .phone,
         progressHandler: @escaping @Sendable (DownloadProgress) -> Void,
         completion: @escaping @Sendable (Result<DownloadResult, DownloadError>) -> Void
     ) {
@@ -576,6 +588,7 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         completedDownloads.remove(downloadId)
         isRetryingDownload.remove(downloadId)
         startingDownloads.insert(downloadId)
+        downloadDeviceFamilies[downloadId] = deviceFamily
 
         Task { @MainActor in
             defer {
@@ -675,6 +688,7 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
             }
 
             var sinfs: [DownloadSinfInfo] = []
+            var dpInfoBase64: String?
             if let sinfsArray = dict["sinfs"] as? [[String: Any]] {
 
                 for (index, sinfDict) in sinfsArray.enumerated() {
@@ -707,8 +721,16 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                         }
                     } else {
                     }
+
+                    // Mac StoreAgent unwrap needs the 88-byte dpInfo from the same sinf entry.
+                    if dpInfoBase64 == nil, let decoded = Self.decodeDPInfo(sinfDict["dpInfo"]) {
+                        dpInfoBase64 = decoded.base64EncodedString()
+                    }
                 }
             } else {
+            }
+            if dpInfoBase64 == nil, let decoded = Self.decodeDPInfo(dict["dpInfo"]) {
+                dpInfoBase64 = decoded.base64EncodedString()
             }
 
             guard !url.isEmpty && !md5.isEmpty else {
@@ -727,11 +749,140 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                 url: url,
                 md5: md5,
                 sinfs: sinfs,
-                metadata: downloadMetadata
+                metadata: downloadMetadata,
+                dpInfoBase64: dpInfoBase64
             )
         } else {
             return createDefaultDownloadStoreItem()
         }
+    }
+
+    private static func decodeDPInfo(_ raw: Any?) -> Data? {
+        if let data = raw as? Data, data.count == 88 { return data }
+        if let text = raw as? String {
+            if let data = Data(base64Encoded: text), data.count == 88 { return data }
+            // Some bags emit hex.
+            let hex = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if hex.count == 176 {
+                var bytes = [UInt8]()
+                bytes.reserveCapacity(88)
+                var idx = hex.startIndex
+                while idx < hex.endIndex {
+                    let next = hex.index(idx, offsetBy: 2, limitedBy: hex.endIndex) ?? hex.endIndex
+                    guard next > idx, let b = UInt8(hex[idx..<next], radix: 16) else { break }
+                    bytes.append(b)
+                    idx = next
+                }
+                if bytes.count == 88 { return Data(bytes) }
+            }
+        }
+        return nil
+    }
+
+    /// Decrypt Mac App Store CDN payload with the StoreAgent unwrap already in AppleAuth.
+    private func unwrapMacPackageIfNeeded(at encryptedURL: URL, storeItem: DownloadStoreItem) throws -> URL {
+        guard let dpInfo = storeItem.dpInfo else {
+            throw NSError(
+                domain: "DownloadManager",
+                code: -40,
+                userInfo: [NSLocalizedDescriptionKey: "Mac download is missing dpInfo (cannot unwrap .pkg)"]
+            )
+        }
+        let hardware = (try? MachineIdentityProvider.resolve().machineID)
+            ?? Data(repeating: 0, count: 6)
+        guard hardware.count == 6 else {
+            throw NSError(
+                domain: "DownloadManager",
+                code: -41,
+                userInfo: [NSLocalizedDescriptionKey: "Mac unwrap needs a 6-byte hardware GUID"]
+            )
+        }
+
+        let decryptedURL = encryptedURL
+            .deletingPathExtension()
+            .appendingPathExtension("decrypted")
+            .appendingPathExtension("pkg")
+        try? FileManager.default.removeItem(at: decryptedURL)
+        _ = try StoreSupport.unwrapMacPackage(
+            source: encryptedURL,
+            destination: decryptedURL,
+            hardware6: hardware,
+            dpInfo88: dpInfo
+        )
+
+        // Replace the encrypted stage with the decrypted package at the intended path.
+        let finalURL = encryptedURL.pathExtension.lowercased() == "pkg"
+            ? encryptedURL
+            : encryptedURL.appendingPathExtension("pkg")
+        if finalURL.path != decryptedURL.path {
+            if FileManager.default.fileExists(atPath: finalURL.path) {
+                try FileManager.default.removeItem(at: finalURL)
+            }
+            try FileManager.default.moveItem(at: decryptedURL, to: finalURL)
+        }
+        if encryptedURL.path != finalURL.path,
+           FileManager.default.fileExists(atPath: encryptedURL.path) {
+            try? FileManager.default.removeItem(at: encryptedURL)
+        }
+        return finalURL
+    }
+
+    /// ipatool-style gate: reject when the IPA doesn't declare the requested platform.
+    private func finishIPADownload(
+        downloadId: String,
+        family: DeviceFamily,
+        result: DownloadResult,
+        packageURL: URL
+    ) {
+        downloadDeviceFamilies.removeValue(forKey: downloadId)
+        if let expected = family.expectedSupportedPlatform,
+           family.requiresPlatformVersionPin {
+            if let error = Self.validatePackagePlatform(at: packageURL, expected: expected) {
+                safeComplete(
+                    downloadId: downloadId,
+                    result: .failure(.fileSystemError(error))
+                )
+                return
+            }
+        }
+        safeComplete(downloadId: downloadId, result: .success(result))
+    }
+
+    private static func validatePackagePlatform(at ipaURL: URL, expected: String) -> String? {
+        guard let data = try? Data(contentsOf: ipaURL, options: [.mappedIfSafe]),
+              let eocd = FastZipArchive.findEndOfCentralDirectory(in: data),
+              let entries = try? FastZipArchive.readCentralDirectory(from: data, eocd: eocd) else {
+            return nil // Soft: can't read archive — don't fail the download.
+        }
+        guard let infoEntry = entries.first(where: {
+            $0.fileName.contains(".app/Info.plist") && !$0.fileName.contains("/Watch/")
+        }),
+              let infoData = try? FastZipArchive.extractSingleEntry(from: data, entry: infoEntry),
+              let plist = try? PropertyListSerialization.propertyList(from: infoData, options: [], format: nil) as? [String: Any]
+        else {
+            return nil
+        }
+
+        var platforms: [String] = []
+        if let supported = plist["CFBundleSupportedPlatforms"] as? [String] {
+            platforms.append(contentsOf: supported)
+        }
+        if let dt = plist["DTPlatformName"] as? String, !dt.isEmpty {
+            platforms.append(dt)
+        }
+        // Normalize common aliases.
+        let normalized = Set(platforms.map { $0.replacingOccurrences(of: " ", with: "") })
+        let aliases: [String: [String]] = [
+            "iPhoneOS": ["iPhoneOS", "iOS"],
+            "AppleTVOS": ["AppleTVOS", "tvOS"],
+            "WatchOS": ["WatchOS", "watchOS"],
+            "XROS": ["XROS", "xrOS", "visionOS"]
+        ]
+        let accepted = Set(aliases[expected] ?? [expected])
+        if normalized.isEmpty || !normalized.isDisjoint(with: accepted) {
+            return nil
+        }
+        return "Downloaded package does not declare \(expected) support (got \(platforms.joined(separator: ", ")))"
     }
 
     private func createDefaultDownloadStoreItem() -> DownloadStoreItem {
@@ -745,7 +896,8 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                 bundleShortVersionString: "1.0",
                 softwareVersionExternalIdentifier: "0",
                 softwareVersionExternalIdentifiers: []
-            )
+            ),
+            dpInfoBase64: nil
         )
     }
 
@@ -1288,6 +1440,45 @@ extension AppStoreDownloadManager {
             )
 
             Task { @MainActor in
+                let family = self.downloadDeviceFamilies[downloadId] ?? .phone
+
+                // Mac Store assets are encrypted `.pkg` — unwrap with AppleAuth StoreAgent
+                // (ipatool / iPadn MacPKGBridge parity: dpInfo + 6-byte hardware GUID).
+                if destinationURL.pathExtension.lowercased() == "pkg"
+                    || family == .mac {
+                    do {
+                        let finalURL = try self.unwrapMacPackageIfNeeded(
+                            at: destinationURL,
+                            storeItem: storeItem
+                        )
+                        let unwrapped = DownloadResult(
+                            downloadId: result.downloadId,
+                            fileURL: finalURL,
+                            fileSize: (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64) ?? result.fileSize,
+                            metadata: result.metadata,
+                            sinfs: result.sinfs,
+                            expectedMD5: result.expectedMD5
+                        )
+                        self.downloadDeviceFamilies.removeValue(forKey: downloadId)
+                        self.safeComplete(downloadId: downloadId, result: .success(unwrapped))
+                    } catch {
+                        self.downloadDeviceFamilies.removeValue(forKey: downloadId)
+                        self.safeComplete(
+                            downloadId: downloadId,
+                            result: .failure(.fileSystemError(
+                                "Mac package decrypt failed: \(error.localizedDescription)"
+                            ))
+                        )
+                    }
+                    return
+                }
+
+                if destinationURL.pathExtension.lowercased() != "ipa" {
+                    self.downloadDeviceFamilies.removeValue(forKey: downloadId)
+                    self.safeComplete(downloadId: downloadId, result: .success(result))
+                    return
+                }
+
                 IPAProcessor.shared.processIPA(at: destinationURL, withSinfs: storeItem.sinfs) { processingResult in
                 switch processingResult {
                 case .success(let processedIPA):
@@ -1296,7 +1487,12 @@ extension AppStoreDownloadManager {
                         do {
 
                             guard let metadata = result.metadata else {
-                                self.safeComplete(downloadId: downloadId, result: .success(result))
+                                self.finishIPADownload(
+                                    downloadId: downloadId,
+                                    family: family,
+                                    result: result,
+                                    packageURL: destinationURL
+                                )
                                 return
                             }
 
@@ -1318,18 +1514,34 @@ extension AppStoreDownloadManager {
                                 expectedMD5: result.expectedMD5
                             )
 
-                            self.safeComplete(downloadId: downloadId, result: .success(finalResult))
+                            self.finishIPADownload(
+                                downloadId: downloadId,
+                                family: family,
+                                result: finalResult,
+                                packageURL: URL(fileURLWithPath: finalIPA)
+                            )
                         } catch {
-                            self.safeComplete(downloadId: downloadId, result: .success(result))
+                            self.finishIPADownload(
+                                downloadId: downloadId,
+                                family: family,
+                                result: result,
+                                packageURL: destinationURL
+                            )
                         }
                     }
                 case .failure(_):
 
-                    self.safeComplete(downloadId: downloadId, result: .success(result))
+                    self.finishIPADownload(
+                        downloadId: downloadId,
+                        family: family,
+                        result: result,
+                        packageURL: destinationURL
+                    )
                 }
             }
             }
         } catch {
+            downloadDeviceFamilies.removeValue(forKey: downloadId)
             safeComplete(downloadId: downloadId, result: .failure(.fileSystemError("dl_err_move_failed".localized(error.localizedDescription))))
         }
     }
@@ -1559,6 +1771,7 @@ extension AppStoreDownloadManager {
             let isPossibleMatch = fileName.contains(locationLastPath)
                 || fileName.contains(downloadId)
                 || fileName.hasSuffix(".ipa")
+                || fileName.hasSuffix(".pkg")
                 || fileName.hasSuffix(".tmp")
                 || fileName.hasSuffix(".download")
 
@@ -1630,6 +1843,7 @@ extension AppStoreDownloadManager {
                 let fileName = (fullPath as NSString).lastPathComponent
 
                 let isPossible = fileName.hasSuffix(".ipa")
+                    || fileName.hasSuffix(".pkg")
                     || fileName.hasSuffix(".tmp")
                     || fileName.hasSuffix(".download")
                     || fileName.contains("CFNetwork")
@@ -2064,6 +2278,35 @@ extension AppStoreDownloadManager {
             )
 
             Task { @MainActor in
+                let family = self.downloadDeviceFamilies[downloadId] ?? .phone
+                if destinationURL.pathExtension.lowercased() == "pkg" || family == .mac {
+                    do {
+                        let finalURL = try self.unwrapMacPackageIfNeeded(
+                            at: destinationURL,
+                            storeItem: storeItem
+                        )
+                        let unwrapped = DownloadResult(
+                            downloadId: result.downloadId,
+                            fileURL: finalURL,
+                            fileSize: (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64) ?? result.fileSize,
+                            metadata: result.metadata,
+                            sinfs: result.sinfs,
+                            expectedMD5: result.expectedMD5
+                        )
+                        self.downloadDeviceFamilies.removeValue(forKey: downloadId)
+                        self.safeComplete(downloadId: downloadId, result: .success(unwrapped))
+                    } catch {
+                        self.downloadDeviceFamilies.removeValue(forKey: downloadId)
+                        self.safeComplete(
+                            downloadId: downloadId,
+                            result: .failure(.fileSystemError(
+                                "Mac package decrypt failed: \(error.localizedDescription)"
+                            ))
+                        )
+                    }
+                    return
+                }
+
                 IPAProcessor.shared.processIPA(at: destinationURL, withSinfs: storeItem.sinfs) { processingResult in
                     switch processingResult {
                     case .success(let processedIPA):
@@ -2071,7 +2314,12 @@ extension AppStoreDownloadManager {
                         Task {
                             do {
                                 guard let metadata = result.metadata else {
-                                    self.safeComplete(downloadId: downloadId, result: .success(result))
+                                    self.finishIPADownload(
+                                        downloadId: downloadId,
+                                        family: family,
+                                        result: result,
+                                        packageURL: destinationURL
+                                    )
                                     return
                                 }
 
@@ -2093,13 +2341,28 @@ extension AppStoreDownloadManager {
                                     expectedMD5: result.expectedMD5
                                 )
 
-                                self.safeComplete(downloadId: downloadId, result: .success(finalResult))
+                                self.finishIPADownload(
+                                    downloadId: downloadId,
+                                    family: family,
+                                    result: finalResult,
+                                    packageURL: URL(fileURLWithPath: finalIPA)
+                                )
                             } catch {
-                                self.safeComplete(downloadId: downloadId, result: .success(result))
+                                self.finishIPADownload(
+                                    downloadId: downloadId,
+                                    family: family,
+                                    result: result,
+                                    packageURL: destinationURL
+                                )
                             }
                         }
                     case .failure(_):
-                        self.safeComplete(downloadId: downloadId, result: .success(result))
+                        self.finishIPADownload(
+                            downloadId: downloadId,
+                            family: family,
+                            result: result,
+                            packageURL: destinationURL
+                        )
                     }
                 }
             }

@@ -292,7 +292,14 @@ struct SearchView: SwiftUI.View {
     private let pageSize = 50
     @State var searchHistory: [String] = []
     @State var searchError: String? = nil
+    /// After a finished search with no hits: empty catalog vs unsupported device family.
+    @State private var catalogEmptyState: CatalogEmptyState? = nil
     @State var searchSuggestions: [String] = []
+
+    private enum CatalogEmptyState: Equatable {
+        case emptyCatalog(family: DeviceFamily, query: String)
+        case familyUnsupported(family: DeviceFamily)
+    }
     @State var isFetchingSuggestions: Bool = false
     @State var showSearchSuggestions = false
     @StateObject private var suggestionsDebounce = Debounce(delay: 0.1)
@@ -571,7 +578,7 @@ struct SearchView: SwiftUI.View {
         Menu {
             ForEach(DeviceFamily.allCases, id: \.self) { type in
                 Button {
-                    searchType = type
+                    selectSearchDeviceFamily(type)
                 } label: {
                     HStack {
                         Image(systemName: type.systemImage)
@@ -730,7 +737,7 @@ struct SearchView: SwiftUI.View {
             Menu {
                 ForEach(DeviceFamily.allCases, id: \.self) { type in
                     Button {
-                        searchType = type
+                        selectSearchDeviceFamily(type)
                     } label: {
                         HStack {
                             Image(systemName: type.systemImage)
@@ -829,7 +836,10 @@ struct SearchView: SwiftUI.View {
             } else if searching {
                 searchingIndicator
             } else if searchResult.isEmpty {
-                if legacyResults.isEmpty {
+                if let catalogEmptyState {
+                    catalogEmptyStateView(catalogEmptyState)
+                    if !legacyResults.isEmpty { legacyResultsSection }
+                } else if legacyResults.isEmpty {
                     emptyStateView
                 } else {
                     legacyResultsSection
@@ -1331,6 +1341,85 @@ struct SearchView: SwiftUI.View {
         .padding(.horizontal, 24)
     }
 
+    @MainActor
+    private func selectSearchDeviceFamily(_ type: DeviceFamily) {
+        guard searchType != type else { return }
+        searchType = type
+        catalogEmptyState = nil
+        searchError = nil
+        let term = searchKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else {
+            searchResult = []
+            legacyResults = []
+            return
+        }
+        Task { await performSearch() }
+    }
+
+    private func catalogEmptyStateView(_ state: CatalogEmptyState) -> some SwiftUI.View {
+        let accent = themeManager.accentColor
+        return VStack(spacing: 20) {
+            ZStack {
+                Circle()
+                    .fill(Color(.systemGray6))
+                    .frame(width: 96, height: 96)
+                Image(systemName: {
+                    switch state {
+                    case .emptyCatalog: return "magnifyingglass"
+                    case .familyUnsupported: return "slash.circle"
+                    }
+                }())
+                    .font(.system(size: 36, weight: .light))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 8) {
+                switch state {
+                case .emptyCatalog(let family, let query):
+                    Text(String(format: "search_empty_catalog_title".localized, family.displayName))
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                    Text(String(format: "search_empty_catalog_body".localized, family.displayName, query))
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                case .familyUnsupported(let family):
+                    Text(String(format: "search_family_unsupported_title".localized, family.displayName))
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                    Text(String(format: "search_family_unsupported_body".localized, family.displayName))
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                }
+            }
+            .padding(.horizontal, 12)
+
+            Button {
+                catalogEmptyState = nil
+                Task { await performSearch() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.clockwise")
+                    Text("retry".localized)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+                .background(Capsule().fill(accent))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 24)
+    }
+
     func searchErrorView(error: String) -> some SwiftUI.View {
         VStack(spacing: 24) {
 
@@ -1470,11 +1559,13 @@ struct SearchView: SwiftUI.View {
         // Always fetch against the Apple ID currently selected in the user session.
         let regionToUse = appStore.sessionStorefrontCountry
 
+        let family = searchType
         withAnimation(.easeInOut) {
             searching = true
             searchResult = []
             legacyResults = []
             searchError = nil
+            catalogEmptyState = nil
         }
         addToSearchHistory(term)
 
@@ -1484,14 +1575,15 @@ struct SearchView: SwiftUI.View {
             if let hit = try? await iTunesClient.shared.lookup(
                 trackId: trackId,
                 countryCode: regionToUse,
-                deviceFamily: searchType
+                deviceFamily: family
             ) {
                 await MainActor.run {
                     guard term == searchKey.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
                     withAnimation(.spring()) {
                         searchResult = [hit]
                         searching = false
-                        SearchResultCache.shared.set([hit], for: "\(term)_\(searchType.rawValue)_\(regionToUse)")
+                        catalogEmptyState = nil
+                        SearchResultCache.shared.set([hit], for: "\(term)_\(family.rawValue)_\(regionToUse)")
                         updateSearchSuggestions(from: [hit])
                         AppDirectory.shared.record(apps: [hit])
                     }
@@ -1502,7 +1594,7 @@ struct SearchView: SwiftUI.View {
 
         let curatedHits = await fetchCuratedApps(term: term, country: regionToUse)
 
-        let cacheKey = "\(term)_\(searchType.rawValue)_\(regionToUse)"
+        let cacheKey = "\(term)_\(family.rawValue)_\(regionToUse)"
         if let cachedResult = SearchResultCache.shared.get(cacheKey) {
             let curatedIds = Set(curatedHits.map(\.trackId))
             let merged = curatedHits + cachedResult.filter { !curatedIds.contains($0.trackId) }
@@ -1511,6 +1603,9 @@ struct SearchView: SwiftUI.View {
                 withAnimation(.spring()) {
                     searchResult = merged
                     searching = false
+                    catalogEmptyState = merged.isEmpty
+                        ? .emptyCatalog(family: family, query: term)
+                        : nil
                 }
             }
             let excludeIds = Set(cachedResult.map(\.bundleId))
@@ -1526,15 +1621,41 @@ struct SearchView: SwiftUI.View {
         }
 
         do {
-            let response = try await iTunesClient.shared.search(
+            let catalog = try await iTunesClient.shared.searchCatalog(
                 term: term,
                 limit: pageSize,
                 countryCode: regionToUse,
-                deviceFamily: searchType
+                deviceFamily: family
             )
-            var finalResults = response ?? []
+
+            switch catalog {
+            case .familyUnavailable:
+                let hits = await fetchLegacyApps(term: term, exclude: [])
+                await MainActor.run {
+                    withAnimation(.easeInOut) {
+                        searching = false
+                        searchResult = []
+                        legacyResults = hits
+                        catalogEmptyState = .familyUnsupported(family: family)
+                        searchError = nil
+                    }
+                }
+                return
+
+            case .emptyCatalog, .results:
+                break
+            }
+
+            var finalResults: [iTunesSearchResult] = {
+                if case .results(let hits) = catalog { return hits }
+                return []
+            }()
             if finalResults.isEmpty, term.contains("."), !term.contains(" "),
-               case .some(let hit) = try? await iTunesClient.shared.lookup(bundleIdentifier: term, countryCode: regionToUse) {
+               case .some(let hit) = try? await iTunesClient.shared.lookup(
+                bundleIdentifier: term,
+                countryCode: regionToUse,
+                deviceFamily: family
+               ) {
                 finalResults = [hit]
             }
             let curatedIds = Set(curatedHits.map(\.trackId))
@@ -1543,9 +1664,14 @@ struct SearchView: SwiftUI.View {
                 withAnimation(.spring()) {
                     searchResult = merged
                     searching = false
-                    SearchResultCache.shared.set(merged, for: cacheKey)
-                    updateSearchSuggestions(from: merged)
-                    AppDirectory.shared.record(apps: merged)
+                    catalogEmptyState = merged.isEmpty
+                        ? .emptyCatalog(family: family, query: term)
+                        : nil
+                    if !merged.isEmpty {
+                        SearchResultCache.shared.set(merged, for: cacheKey)
+                        updateSearchSuggestions(from: merged)
+                        AppDirectory.shared.record(apps: merged)
+                    }
                 }
             }
             let excludeIds = Set(finalResults.map(\.bundleId))
@@ -1558,10 +1684,25 @@ struct SearchView: SwiftUI.View {
                 }
             }
         } catch {
+            if let searchError = error as? SearchError,
+               case .deviceFamilyUnavailable(let unavailableFamily) = searchError {
+                let hits = await fetchLegacyApps(term: term, exclude: [])
+                await MainActor.run {
+                    withAnimation(.easeInOut) {
+                        searching = false
+                        searchResult = []
+                        legacyResults = hits
+                        catalogEmptyState = .familyUnsupported(family: unavailableFamily)
+                        self.searchError = nil
+                    }
+                }
+                return
+            }
             let hits = await fetchLegacyApps(term: term, exclude: [])
             await MainActor.run {
                 withAnimation(.easeInOut) {
                     searching = false
+                    catalogEmptyState = nil
                     if hits.isEmpty {
                         searchError = error.localizedDescription
                     } else {
@@ -1682,6 +1823,7 @@ struct SearchView: SwiftUI.View {
 
         Task {
             let accountCountry = self.appStore.sessionStorefrontCountry
+            let deviceFamily = self.searchType
 
             var targetApp = app
             if targetApp.trackId <= 0, !targetApp.bundleId.isEmpty {
@@ -1719,14 +1861,43 @@ struct SearchView: SwiftUI.View {
                 let histTask = Task { () -> [iTunesClient.AppVersionInfo] in
                     for cc in primaryCountries {
                         if let r = try? await withTimeout(seconds: 10, operation: {
-                            try await iTunesClient.shared.versionHistory(id: trackId, country: cc)
+                            try await iTunesClient.shared.versionHistory(
+                                id: trackId,
+                                country: cc,
+                                deviceFamily: deviceFamily
+                            )
                         }), !r.isEmpty { return r }
                     }
                     return []
                 }
 
+                // Seed TV/Watch/Mac/Vision with the platform-pinned current offer so Download
+                // doesn't rely on iOS-only third-party evid lists.
+                let platformSeedTask = Task { () -> Result<StoreAppVersion, Error>? in
+                    guard deviceFamily.requiresPlatformVersionPin else { return nil }
+                    do {
+                        let offer = try await StorePlatformVersionLookup.latestOffer(
+                            adamId: trackId,
+                            countryCode: accountCountry,
+                            deviceFamily: deviceFamily,
+                            bundleId: targetApp.bundleId
+                        )
+                        let label = offer.displayVersion?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return .success(StoreAppVersion(
+                            versionString: (label?.isEmpty == false) ? label! : (targetApp.version.isEmpty ? "Current" : targetApp.version),
+                            versionId: offer.externalVersionId,
+                            isCurrent: true,
+                            releaseDate: nil,
+                            releaseNotes: nil
+                        ))
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+
                 let proVersions = await proTask.value
-                if !proVersions.isEmpty {
+                // Skip iOS third-party history for TV/Watch/Mac/Vision — wrong evid / wrong empty state.
+                if !deviceFamily.requiresPlatformVersionPin, !proVersions.isEmpty {
                     var quick = proVersions.map { pv in
                         StoreAppVersion(versionString: pv.version, versionId: pv.versionId,
                                         isCurrent: false, releaseDate: pv.releaseDate, releaseNotes: nil)
@@ -1745,6 +1916,64 @@ struct SearchView: SwiftUI.View {
                 var storeVersionsResult: Result<[StoreAppVersion], StoreError>? = nil
                 if let storeTask { storeVersionsResult = await storeTask.value }
                 let hist = await histTask.value
+                let platformSeed = await platformSeedTask.value
+
+                // TV / Watch / Mac / Vision: never fall through to iOS history evid.
+                if deviceFamily.requiresPlatformVersionPin {
+                    switch platformSeed {
+                    case .success(let seed):
+                        await MainActor.run {
+                            guard self.selectedApp?.trackId == trackId else { return }
+                            self.availableVersions = [seed]
+                            self.selectedVersionId = seed.versionId
+                            self.versionHistory = hist.sorted { $0.releaseDate > $1.releaseDate }
+                            self.versionError = nil
+                            self.isLoadingVersions = false
+                        }
+                    case .failure(let error):
+                        let message: String = {
+                            if let lookup = error as? StorePlatformVersionLookup.LookupError {
+                                switch lookup {
+                                case .appNotFound, .offersNotFound, .missingExternalVersionId,
+                                        .productVersionNotFound:
+                                    return String(
+                                        format: "versions_empty_catalog".localized,
+                                        deviceFamily.displayName
+                                    )
+                                case .invalidAdamId, .productPageFailed, .network:
+                                    return String(
+                                        format: "versions_family_unsupported".localized,
+                                        deviceFamily.displayName
+                                    )
+                                }
+                            }
+                            return String(
+                                format: "versions_family_unsupported".localized,
+                                deviceFamily.displayName
+                            )
+                        }()
+                        await MainActor.run {
+                            guard self.selectedApp?.trackId == trackId else { return }
+                            self.availableVersions = []
+                            self.selectedVersionId = ""
+                            self.versionHistory = hist.sorted { $0.releaseDate > $1.releaseDate }
+                            self.versionError = message
+                            self.isLoadingVersions = false
+                        }
+                    case .none:
+                        await MainActor.run {
+                            guard self.selectedApp?.trackId == trackId else { return }
+                            self.availableVersions = []
+                            self.selectedVersionId = ""
+                            self.versionError = String(
+                                format: "versions_family_unsupported".localized,
+                                deviceFamily.displayName
+                            )
+                            self.isLoadingVersions = false
+                        }
+                    }
+                    return
+                }
 
                 if let result = storeVersionsResult, case .success(let versions) = result, !versions.isEmpty {
                     await MainActor.run {
@@ -2272,9 +2501,10 @@ struct SearchView: SwiftUI.View {
 
     /// Prefer AppStoreCTL when toggled on for free apps — never silent FairPlay/CDN fallback.
     /// Availability is checked when starting CTL (refresh + error), not used to gate routing.
+    /// CTL only installs onto this phone/pad — TV / Watch / Mac must use CDN download.
     private var prefersAppStoreCtlPath: Bool {
         let freeApp = (selectedApp?.price ?? 0) == 0
-        return freeApp && preferAppStoreCtl
+        return freeApp && preferAppStoreCtl && searchType.supportsAppStoreCtl
     }
 
     private func decryptDetailBottomBar(accent: Color) -> some View {
@@ -2476,7 +2706,8 @@ struct SearchView: SwiftUI.View {
             iconURL: resolvedApp.artworkUrl512,
             versionId: version.versionId,
             price: resolvedApp.price,
-            currency: resolvedApp.currency
+            currency: resolvedApp.currency,
+            deviceFamily: searchType
         )
 
         if let request = UnifiedDownloadManager.shared.downloadRequests.first(where: { $0.id == downloadId }) {

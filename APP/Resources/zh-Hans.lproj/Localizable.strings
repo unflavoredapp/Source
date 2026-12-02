@@ -145,6 +145,12 @@
 "search_history" = "搜索历史";
 "search_suggestions" = "搜索建议";
 "no_results" = "没有找到结果";
+"search_empty_catalog_title" = "没有%@结果";
+"search_empty_catalog_body" = "App Store 的%@目录中没有与“%@”匹配的应用。";
+"search_family_unsupported_title" = "%@不可用";
+"search_family_unsupported_body" = "当前 Apple ID / 店面未提供%@ App Store 目录。请尝试其他地区或设备。";
+"versions_empty_catalog" = "此店面目录中没有该应用的%@版本。";
+"versions_family_unsupported" = "当前账户或店面无法下载%@应用。";
 "searching" = "搜索中...";
 
 "version_history" = "版本历史";

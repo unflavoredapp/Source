@@ -12,6 +12,7 @@ struct DownloadTaskRecord: Codable, FetchableRecord, PersistableRecord {
     var packageIconURL: String?
     var packagePrice: Double?
     var packageCurrency: String?
+    var packageDeviceFamily: String?
     var versionId: String?
     var status: String
     var progress: Double
@@ -79,6 +80,11 @@ final class DownloadStore {
                 columns: ["queuePosition"]
             )
         }
+        migrator.registerMigration("v2_device_family") { db in
+            try db.alter(table: "download_task") { table in
+                table.add(column: "packageDeviceFamily", .text)
+            }
+        }
         return migrator
     }
 
@@ -124,6 +130,7 @@ final class DownloadStore {
                 packageIconURL: request.packageIconURL,
                 packagePrice: request.packagePrice,
                 packageCurrency: request.packageCurrency,
+                packageDeviceFamily: request.packageDeviceFamily,
                 versionId: request.versionId,
                 status: request.runtime.status.rawValue,
                 progress: request.runtime.progressValue,
@@ -160,7 +167,8 @@ final class DownloadStore {
                     identifier: record.packageIdentifier,
                     iconURL: record.packageIconURL,
                     price: record.packagePrice,
-                    currency: record.packageCurrency
+                    currency: record.packageCurrency,
+                    deviceFamily: DeviceFamily(rawValue: record.packageDeviceFamily ?? "") ?? .phone
                 ),
                 versionId: record.versionId,
                 runtime: DownloadRuntimeSaveData(
