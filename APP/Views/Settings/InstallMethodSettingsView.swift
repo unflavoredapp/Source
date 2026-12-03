@@ -5,6 +5,7 @@ import UIKit
 /// Connection Controller — AirShare NativeInstallScreen port for UNlicense.
 struct InstallMethodSettingsView: View {
     @EnvironmentObject private var themeManager: ThemeManager
+    @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
     @Environment(\.dismiss) private var dismiss
 
     @State private var method = InstallMethod.current
@@ -31,6 +32,14 @@ struct InstallMethodSettingsView: View {
     @State private var showPairingImporter = false
     @State private var importNotice: String?
     @State private var resetError: String?
+
+    /// Clear the floating tab pill so footer status rows aren’t clipped.
+    private var tabBottomClearance: CGFloat {
+        let config = tabBarStyleManager.activeConfig
+        let tabHeight = max(config.height, 60)
+        let homeLift = max(ScreenSafeArea.bottom, 10)
+        return tabHeight + max(0, config.bottomOffset) + homeLift + 28
+    }
 
     private var busy: Bool { manager.isBusy || installer.isActive }
     private static let onIOS27 = ProcessInfo.processInfo.isOperatingSystemAtLeast(
@@ -132,7 +141,9 @@ struct InstallMethodSettingsView: View {
                 tipCard
                 footerCard
             }
-            .padding(.horizontal, 16).padding(.bottom, 30).padding(.top, 6)
+            .padding(.horizontal, 16)
+            .padding(.bottom, tabBottomClearance)
+            .padding(.top, 6)
         }
         .background(
             ZStack {

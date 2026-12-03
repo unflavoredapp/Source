@@ -237,6 +237,7 @@ struct SettingsView: View {
         NavigationLink(
             destination: InstallMethodSettingsView()
                 .environmentObject(themeManager)
+                .environmentObject(tabBarStyleManager)
         ) {
             HStack(alignment: .center, spacing: 12) {
                 settingsGlyph("iphone.and.arrow.forward")
