@@ -1,10 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// Top bar settings — same preview + size + Look pattern as Bottom Bar.
+/// Top bar settings — same preview + size + Look + GIF pattern as Bottom Bar.
 struct SettingsTopBarView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
 
     @State private var showLook = false
     @State private var showTintPicker = false
@@ -76,6 +77,9 @@ struct SettingsTopBarView: View {
                 Text("chrome_top_bar_preview_footer".localized)
                     .font(.caption)
             }
+
+            ChromeBarGIFSettingsSection(slot: .top)
+                .environmentObject(themeManager)
         }
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -234,6 +238,7 @@ struct SettingsTopBarView: View {
     private var topBarPreview: some View {
         let config = tabBarStyleManager.topBarConfig
         let appearance = config.appearance
+        let gif = barGiphy.top
         let radius = min(22, max(12, config.cornerRadius * 0.7))
         let hPad = min(18, max(8, config.horizontalPadding))
 
@@ -277,16 +282,18 @@ struct SettingsTopBarView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
                 .background {
+                    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
                     ZStack {
                         if appearance.useMaterial {
-                            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                .fill(.ultraThinMaterial)
+                            shape.fill(.ultraThinMaterial)
                         }
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(appearance.fillColor)
+                        shape.fill(appearance.fillColor)
+                        if gif.isActive {
+                            ChromeBarGIFFill(media: gif)
+                                .clipShape(shape)
+                        }
                         if appearance.tintOpacity > 0.01 {
-                            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                .fill(appearance.tintColor)
+                            shape.fill(appearance.tintColor)
                         }
                     }
                 }
