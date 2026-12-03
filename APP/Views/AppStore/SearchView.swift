@@ -333,7 +333,10 @@ struct SearchView: SwiftUI.View {
     @State private var detailDownloadRequest: DownloadRequest?
     /// First N version rows stay in the initial viewport; extras scroll inside a capped list.
     private static let versionsPreviewCap = 5
-    private static let versionRowHeight: CGFloat = 72
+    /// Tall enough for version + date + scrollable changelog + size.
+    private static let versionRowHeight: CGFloat = 118
+    private static let versionChangelogHeight: CGFloat = 52
+    private static let descriptionScrollHeight: CGFloat = 90
 
     @State private var showPurchaseAlert: Bool = false
     @State private var purchaseAlertText: String = ""
@@ -2721,12 +2724,15 @@ struct SearchView: SwiftUI.View {
                         Text("•")
                             .font(.system(size: 13))
                             .foregroundStyle(accent)
-                        Text(app?.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                             ? (app?.description ?? "")
-                             : "No description.")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white)
-                            .lineLimit(5)
+                        ScrollView(showsIndicators: true) {
+                            Text(app?.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                                 ? (app?.description ?? "")
+                                 : "No description.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: Self.descriptionScrollHeight)
                     }
                 }
                 .padding(.vertical, 4)
@@ -2769,9 +2775,9 @@ struct SearchView: SwiftUI.View {
             || (selectedVersionId.isEmpty && version.versionId == availableVersions.first?.versionId)
         let dateLabel = getVersionDate(version: version) ?? ""
         let sizeLabel = selectedApp?.formattedFileSize ?? ""
-        let subtitle = [sizeLabel, dateLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+        let changelog = getVersionChangelog(version: version)
 
-        return HStack(spacing: 14) {
+        return HStack(alignment: .top, spacing: 12) {
             Button {
                 selectedVersionId = version.versionId
                 Task {
@@ -2786,24 +2792,49 @@ struct SearchView: SwiftUI.View {
                     .frame(width: 30, height: 30)
             }
             .buttonStyle(.plain)
+            .padding(.top, 2)
 
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("v\(version.versionString)")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.white)
-                    Text(subtitle.isEmpty ? (version.isCurrent ? "Current" : "Available") : subtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if !dateLabel.isEmpty {
+                        Text(dateLabel)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    if sel {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(accent)
+                    }
                 }
-                Spacer()
-                if sel {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(accent)
+
+                HStack(alignment: .bottom, spacing: 8) {
+                    ScrollView(showsIndicators: true) {
+                        Text(changelog.isEmpty
+                             ? (version.isCurrent ? "Current" : "No changelog.")
+                             : changelog)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: Self.versionChangelogHeight)
+
+                    if !sizeLabel.isEmpty {
+                        Text(sizeLabel)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(accent.opacity(0.9))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
                 selectedVersionId = version.versionId
@@ -2812,7 +2843,7 @@ struct SearchView: SwiftUI.View {
             }
         }
         .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: Self.versionRowHeight - 10, alignment: .topLeading)
         .background(sel ? accent.opacity(0.12) : Color.black)
         .overlay(
             RoundedRectangle(cornerRadius: 16)
@@ -3010,6 +3041,42 @@ struct SearchView: SwiftUI.View {
         }
 
         return nil
+    }
+
+    /// What's New text for a version row (Store merge, iTunes history, or current app notes).
+    private func getVersionChangelog(version: StoreAppVersion) -> String {
+        if let notes = version.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !notes.isEmpty {
+            return notes
+        }
+
+        let versionStr = version.versionString
+        if let h = versionHistory.first(where: { $0.version == versionStr }),
+           let notes = h.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !notes.isEmpty {
+            return notes
+        }
+
+        if let h = versionHistory.first(where: {
+            $0.version == versionStr
+                || versionStr.hasPrefix($0.version + ".")
+                || $0.version.hasPrefix(versionStr + ".")
+        }),
+           let notes = h.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !notes.isEmpty {
+            return notes
+        }
+
+        // Latest Store listing notes when this row is the current build.
+        if version.isCurrent
+            || versionStr == (selectedApp?.version ?? "") {
+            if let notes = selectedApp?.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !notes.isEmpty {
+                return notes
+            }
+        }
+
+        return ""
     }
 
     @MainActor
