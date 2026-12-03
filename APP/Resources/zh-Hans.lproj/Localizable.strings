@@ -1213,4 +1213,5 @@
 "device_packages_title" = "按设备查找安装包";
 "device_packages_unavailable" = "无此平台";
 "device_packages_download" = "获取";
+"version_no_release_notes" = "暂无更新说明";
 "dc_err_family_fairplay" = "%@ 的机上 FairPlay 通常需要匹配设备的票据；AppStoreCTL 无法在 iPhone 上安装此包。";
