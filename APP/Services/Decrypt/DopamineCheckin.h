@@ -15,7 +15,8 @@ extern "C" {
 /// (NewTerm already gets the same extensions via systemhook/dyldhook at launch).
 int dopamine_ensure_jb_exec(char *statusOut, size_t statusLen);
 
-/// Trust `path` into the jailbreak trust cache via jbserver Mach TRUST_FILE.
+/// Trust `path` into the jailbreak trust cache via jbserver (XPC TRUST_FILE first,
+/// matching Dopamine `jbclient_trust_file_by_path`; Mach fallback for early-boot).
 /// Required before posix_spawn of ad-hoc /var/jb binaries when systemhook's spawn hook
 /// is missing or skipped — otherwise the kernel returns EPERM (cs_validated).
 /// Returns 0 on success, non-zero on failure.
