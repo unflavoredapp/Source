@@ -159,7 +159,7 @@ struct TabbarView: View {
                     Color.black.opacity(0.35).ignoresSafeArea()
                         .onTapGesture {
                             themePalette.panelShown = false
-                            accountChrome.panelShown = false
+                            accountChrome.closeIfAllowed()
                         }
                     if themePalette.panelShown {
                         ThemePanel()
@@ -176,6 +176,7 @@ struct TabbarView: View {
                     if accountChrome.panelShown {
                         AccountDropdownPanel()
                             .environmentObject(themeManager)
+                            .environmentObject(AppStore.this)
                             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)

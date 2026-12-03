@@ -10,7 +10,6 @@ struct SettingsView: View {
 
     @ObservedObject private var updateChecker = UpdateChecker.shared
     @ObservedObject private var installFingerprint = InstallFingerprintStore.shared
-    @State private var showAccountSheet = false
     @State private var showUpdateSheet = false
     @State private var showAppearance = false
     @State private var showingIconSuccess = false
@@ -34,8 +33,6 @@ struct SettingsView: View {
 
                 ScrollView {
                     VStack(spacing: 22) {
-                        accountHeaderSection
-
                         settingsSection(
                             header: "settings_section_general".localized,
                             trailing: "UNlicense \(UpdateChecker.shared.currentVersion)"
@@ -116,6 +113,7 @@ struct SettingsView: View {
                         accountAccessory: {
                             SettingsAccountChip()
                                 .environmentObject(themeManager)
+                                .environmentObject(appStore)
                         }
                     )
                     .environmentObject(themeManager)
@@ -139,11 +137,6 @@ struct SettingsView: View {
                 AppearanceView()
                     .environmentObject(themeManager)
                     .environmentObject(tabBarStyleManager)
-            }
-            .fullScreenCover(isPresented: $showAccountSheet) {
-                AccountSheetView()
-                    .environmentObject(appStore)
-                    .environmentObject(themeManager)
             }
             .sheet(isPresented: $showUpdateSheet) {
                 UpdateSheet(checker: updateChecker)
@@ -238,101 +231,6 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainButtonStyle(), sound: .tick)
-    }
-
-    private var accountHeaderSection: some View {
-        Button(action: {
-            showAccountSheet = true
-        }) {
-            if let account = appStore.selectedAccount {
-                HStack(spacing: 16) {
-                    ZStack {
-                        AccountAvatarButton(size: 64)
-
-                        Circle()
-                            .stroke(themeManager.accentColor.opacity(0.3), lineWidth: 2)
-                            .frame(width: 72, height: 72)
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(account.fullName.isEmpty ? account.email : account.fullName)
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundColor(.primary)
-                            .lineLimit(1)
-
-                        if !account.fullName.isEmpty {
-                            Text(account.email)
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                        }
-
-                        HStack(spacing: 6) {
-                            Text(flag(country: account.countryCode))
-                                .font(.caption)
-                            Text(countryName(account.countryCode))
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(.top, 2)
-                    }
-
-                    Spacer()
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.secondary.opacity(0.6))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 16)
-                .contentShape(Rectangle())
-            } else {
-                HStack(spacing: 16) {
-                    Text("👤")
-                        .font(.system(size: 64))
-                        .frame(width: 64, height: 64)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("sign_in_apple_id".localized)
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundColor(.primary)
-
-                        Text("sign_in_apple_id_desc".localized)
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    }
-
-                    Spacer()
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.secondary.opacity(0.6))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 16)
-                .contentShape(Rectangle())
-            }
-        }
-        .buttonStyle(ScaleButtonStyle())
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(FlatChrome.row)
-        )
-    }
-
-    private func flag(country: String) -> String {
-        let base: UInt32 = 127397
-        var s = ""
-        for v in country.uppercased().unicodeScalars {
-            if let scalar = UnicodeScalar(base + v.value) {
-                s.unicodeScalars.append(scalar)
-            }
-        }
-        return s
-    }
-
-    private func countryName(_ code: String) -> String {
-        LanguageManager.shared.locale.localizedString(forRegionCode: code) ?? code.uppercased()
     }
 
     private var installMethodRow: some View {
