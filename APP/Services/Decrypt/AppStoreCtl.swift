@@ -494,6 +494,9 @@ final class AppStoreCtl: ObservableObject {
         // Without TRUST_FILE, posix_spawn of ad-hoc /var/jb binaries returns EPERM even when
         // sandbox extensions are present — NewTerm avoids this via systemhook's spawn hook.
         _ = ExternalProcess.prepareJailbreakSpawn(executable: binaryHint)
+        if let elevate = ExternalProcess.dopamineElevateNote {
+            onLine("priv   \(elevate)")
+        }
         if let note = ExternalProcess.dopamineCheckinNote {
             onLine("jb     \(note)")
         }
@@ -875,7 +878,7 @@ final class AppStoreCtl: ObservableObject {
     }
 
     nonisolated static func spawnBlockedTip() -> String {
-        "Keep Dopamine jailbreak active (userspace reboot if needed) so jbserver can grant /var/jb exec + trust cache, then retry Decrypt"
+        "Install with TrollStore/ldid so persona-mgmt entitlements elevate this app (uid 0), keep Dopamine active, then retry Decrypt"
     }
 
     /// Newest `bundleID*.ipa` under the CTL export directory (NewTerm / prior runs).

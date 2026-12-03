@@ -1448,7 +1448,7 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "appstorectl_missing" = "Not installed — needs a rootless jailbreak";
 "appstorectl_missing_jb" = "Jailbreak detected, but appstorectl is not installed";
 "appstorectl_prefer" = "Prefer for free App Store apps";
-"appstorectl_prefer_hint" = "Pull + decrypt via AppStoreCTL in a background worker (same terminal command as NewTerm), streamed into the decrypt console. On Dopamine, checks in with jbserver for /var/jb exec extensions and trusts the CLI into the jailbreak trust cache before spawn.";
+"appstorectl_prefer_hint" = "Pull + decrypt via AppStoreCTL in a background worker (same terminal command as NewTerm), streamed into the decrypt console. On Dopamine, elevates via persona-mgmt (uid 0), checks in with jbserver, and trust-caches the CLI before spawn. Requires a TrollStore/ldid install so private entitlements stick.";
 "appstorectl_err_enomem_enable_prefer" = "Enable Prefer AppStoreCTL in Install settings, then retry. FairPlay cannot decrypt on this jailbreak.";
 "appstorectl_waiting_newterm" = "AppStoreCTL worker could not spawn — check Dopamine is active, then retry.";
 "appstorectl_err_spawn" = "This app cannot spawn appstorectl (sandbox EPERM) even after Dopamine checkin.";

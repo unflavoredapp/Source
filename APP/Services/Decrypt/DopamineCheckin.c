@@ -1,5 +1,6 @@
 #include "DopamineCheckin.h"
 
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
@@ -337,4 +338,128 @@ int dopamine_trust_file_by_path(const char *path, char *statusOut, size_t status
         }
     }
     return st;
+}
+
+// MARK: - Elevated privileges (PERSONA_FIX via XPC)
+
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <xpc/xpc.h>
+
+#define JBS_DOMAIN_SYSTEMWIDE 1
+#define JBS_SYSTEMWIDE_PERSONA_FIX 8
+
+// os_alloc_once key for libxpc (Apple private).
+#ifndef OS_ALLOC_ONCE_KEY_LIBXPC
+#define OS_ALLOC_ONCE_KEY_LIBXPC 1
+#endif
+
+struct xpc_global_data {
+    uint64_t a;
+    uint64_t xpc_flags;
+    mach_port_t task_bootstrap_port;
+    xpc_object_t xpc_bootstrap_pipe;
+};
+
+typedef void *(*os_alloc_once_fn)(uint32_t key, size_t size, void (*init)(void *));
+typedef xpc_object_t (*xpc_pipe_create_from_port_fn)(mach_port_t port, uint32_t flags);
+typedef int (*xpc_pipe_routine_with_flags_fn)(xpc_object_t pipe, xpc_object_t request, xpc_object_t *reply, uint64_t flags);
+
+static xpc_object_t jbserver_xpc_send_dict(xpc_object_t xdict) {
+    static os_alloc_once_fn allocOnce = NULL;
+    static xpc_pipe_create_from_port_fn pipeFromPort = NULL;
+    static xpc_pipe_routine_with_flags_fn pipeRoutine = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        allocOnce = (os_alloc_once_fn)dlsym(RTLD_DEFAULT, "os_alloc_once");
+        pipeFromPort = (xpc_pipe_create_from_port_fn)dlsym(RTLD_DEFAULT, "xpc_pipe_create_from_port");
+        pipeRoutine = (xpc_pipe_routine_with_flags_fn)dlsym(RTLD_DEFAULT, "xpc_pipe_routine_with_flags");
+    });
+    if (!allocOnce || !pipeFromPort || !pipeRoutine) return NULL;
+
+    struct xpc_global_data *globalData = allocOnce(OS_ALLOC_ONCE_KEY_LIBXPC, 472, NULL);
+    if (!globalData) return NULL;
+    if (!globalData->xpc_bootstrap_pipe) {
+        mach_port_t launchdPort = launchd_port();
+        if (!MACH_PORT_VALID(launchdPort)) return NULL;
+        globalData->task_bootstrap_port = launchdPort;
+        globalData->xpc_bootstrap_pipe = pipeFromPort(launchdPort, 0);
+    }
+    if (!globalData->xpc_bootstrap_pipe) return NULL;
+
+    xpc_object_t xpipe = xpc_retain(globalData->xpc_bootstrap_pipe);
+    xpc_object_t xreply = NULL;
+    int err = pipeRoutine(xpipe, xdict, &xreply, 0);
+    xpc_release(xpipe);
+    if (err != 0) return NULL;
+    return xreply;
+}
+
+static xpc_object_t jbserver_xpc_send(uint64_t domain, uint64_t action, xpc_object_t xargs) {
+    bool owns = false;
+    if (!xargs) {
+        xargs = xpc_dictionary_create(NULL, NULL, 0);
+        owns = true;
+    }
+    xpc_dictionary_set_uint64(xargs, "jb-domain", domain);
+    xpc_dictionary_set_uint64(xargs, "action", action);
+    xpc_object_t xreply = jbserver_xpc_send_dict(xargs);
+    if (owns) xpc_release(xargs);
+    return xreply;
+}
+
+int dopamine_persona_fix_child(int childPid, unsigned uid, unsigned gid, char *statusOut, size_t statusLen) {
+    if (childPid <= 0) {
+        set_status(statusOut, statusLen, "persona_fix: bad pid");
+        return -1;
+    }
+    xpc_object_t xargs = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_uint64(xargs, "child-pid", (uint64_t)childPid);
+    xpc_dictionary_set_uint64(xargs, "overwrite-uid", (uint64_t)uid);
+    xpc_dictionary_set_uint64(xargs, "overwrite-gid", (uint64_t)gid);
+    xpc_object_t xreply = jbserver_xpc_send(JBS_DOMAIN_SYSTEMWIDE, JBS_SYSTEMWIDE_PERSONA_FIX, xargs);
+    xpc_release(xargs);
+    if (!xreply) {
+        set_status(statusOut, statusLen, "persona_fix: jbserver xpc unavailable");
+        return -1;
+    }
+    int64_t result = xpc_dictionary_get_int64(xreply, "result");
+    xpc_release(xreply);
+    if (statusOut && statusLen) {
+        if (result == 0) {
+            snprintf(statusOut, statusLen, "persona_fix pid=%d uid=%u gid=%u ok", childPid, uid, gid);
+        } else {
+            snprintf(statusOut, statusLen,
+                     "persona_fix pid=%d failed (%lld) — need persona-mgmt entitlement",
+                     childPid, (long long)result);
+        }
+    }
+    return (int)result;
+}
+
+int dopamine_elevate_to_root(char *statusOut, size_t statusLen) {
+    if (geteuid() == 0) {
+        set_status(statusOut, statusLen, "already root (uid=0)");
+        return 1;
+    }
+
+    // Checkin first so jbserver knows us / extensions are held.
+    (void)dopamine_ensure_jb_exec(NULL, 0);
+
+    char fixNote[192];
+    int rc = dopamine_persona_fix_child((int)getpid(), 0, 0, fixNote, sizeof(fixNote));
+    if (rc != 0) {
+        if (statusOut && statusLen) {
+            snprintf(statusOut, statusLen, "elevate failed: %s", fixNote);
+        }
+        return 0;
+    }
+
+    // PERSONA_FIX rewrites kernel ucred; userspace geteuid should reflect it.
+    uid_t euid = geteuid();
+    uid_t egid = getegid();
+    if (statusOut && statusLen) {
+        snprintf(statusOut, statusLen, "elevated via persona_fix euid=%u egid=%u", euid, egid);
+    }
+    return (euid == 0) ? 1 : 0;
 }

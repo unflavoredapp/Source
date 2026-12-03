@@ -16,9 +16,10 @@
 		<string>packet-tunnel-provider</string>
 	</array>
 	<!--
-	  Unsandboxed / jailbreak install (ldid / rootful package / legacy TrollStore):
-	  persona posix_spawn of /var/jb tools (appstorectl), same as NewTerm.
-	  Sideloaded Dopamine user apps ignore these and must use the NewTerm export bridge.
+	  Elevated privileges for Prefer AppStoreCTL on Dopamine 3.x / iOS 26:
+	  - persona-mgmt: jbserver PERSONA_FIX → uid 0 (same as NewTerm spawnRoot)
+	  - platform-application / no-sandbox: honored under TrollStore / ldid / rootful package
+	  Sideloaded App Store-style installs strip these; CTL spawn then stays EPERM.
 	-->
 	<key>platform-application</key>
 	<true/>

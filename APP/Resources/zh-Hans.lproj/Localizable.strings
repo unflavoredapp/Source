@@ -1196,7 +1196,7 @@
 "appstorectl_missing" = "未安装 — 需要 rootless 越狱";
 "appstorectl_missing_jb" = "已检测到越狱，但未安装 appstorectl";
 "appstorectl_prefer" = "免费 App Store 应用优先使用";
-"appstorectl_prefer_hint" = "后台 worker 通过 AppStoreCTL 安装并导出（与 NewTerm 相同命令），进度流式显示在解密控制台。在 Dopamine 上会向 jbserver checkin 获取 /var/jb 执行扩展，并把 CLI 写入越狱 trust cache 后再 spawn。";
+"appstorectl_prefer_hint" = "后台 worker 通过 AppStoreCTL 安装并导出（与 NewTerm 相同命令），进度流式显示在解密控制台。在 Dopamine 上会通过 persona-mgmt 提权（uid 0）、jbserver checkin，并把 CLI 写入 trust cache 后再 spawn。需要 TrollStore/ldid 安装以保留私有权限。";
 "appstorectl_err_enomem_enable_prefer" = "请在安装设置中开启 Prefer AppStoreCTL 后重试。此越狱环境无法用 FairPlay 解密。";
 "appstorectl_waiting_newterm" = "AppStoreCTL worker 无法 spawn — 请确认 Dopamine 已激活后重试。";
 "appstorectl_hint" = "通过已登录的 App Store 账号经 appstored 安装免费应用，再导出解密 IPA。请从 github.com/appknox/appstorectl 安装软件包（需要 zip）。不支持付费应用。";

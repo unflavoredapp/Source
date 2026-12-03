@@ -97,9 +97,8 @@ enum ExternalProcess {
         _ = currentDirectory
 
         var lastError: Error = Failure.spawn("unknown")
-        // Prefer plain spawn once extensions + trust are in place; persona is a fallback
-        // for hosts that still need uid0 (TrollStore / platformized installs).
-        for mode in [SpawnMode.plain, SpawnMode.personaRoot, SpawnMode.personaMobile] {
+        // Prefer elevated persona-root (NewTerm spawnRoot), then mobile persona, then plain.
+        for mode in [SpawnMode.personaRoot, SpawnMode.personaMobile, SpawnMode.plain] {
             do {
                 return try runOnce(
                     executable: executable,
@@ -112,10 +111,11 @@ enum ExternalProcess {
                 lastError = error
                 // Missing binary — no point retrying other spawn modes.
                 if case Failure.notFound = error { throw error }
-                // On EPERM, refresh checkin once and retry remaining modes.
+                // On EPERM, re-elevate + refresh checkin/trust and retry remaining modes.
                 if let fail = error as? Failure, fail.isPermissionDenied {
                     dopamine_reset_jb_exec_cache()
                     ensureDopamineJBExec()
+                    elevateIfPossible()
                     trustExecutableForSpawn(executable)
                 }
                 continue
@@ -174,17 +174,30 @@ enum ExternalProcess {
     private(set) static var dopamineCheckinNote: String?
     /// Last trust-cache note (path → status) for the decrypt console.
     private(set) static var dopamineTrustNote: String?
+    /// Last elevation / PERSONA_FIX note.
+    private(set) static var dopamineElevateNote: String?
 
-    /// Explicit preflight for Prefer AppStoreCTL: checkin + trust the CLI path (and common shells).
+    /// Explicit preflight for Prefer AppStoreCTL: elevate → checkin → trust CLI/shells.
     @discardableResult
     static func prepareJailbreakSpawn(executable: String) -> Bool {
         ensureDopamineJBExec()
+        elevateIfPossible()
         trustExecutableForSpawn(executable)
         // Also trust rootless shells — runLoginShell spawns bash first, then execs the CLI.
         for shell in ["/var/jb/bin/bash", "/var/jb/usr/bin/bash", "/var/jb/bin/sh", "/var/jb/usr/bin/sh"] {
             trustExecutableForSpawn(shell)
         }
-        return (dopamineCheckinNote ?? "").contains("ok")
+        return (dopamineCheckinNote ?? "").contains("ok") || (dopamineElevateNote ?? "").contains("elevated")
+    }
+
+    /// Ask Dopamine jbserver to rewrite this process to uid/gid 0 (persona-mgmt entitlement).
+    private static func elevateIfPossible() {
+        var buf = [CChar](repeating: 0, count: 256)
+        let rc = dopamine_elevate_to_root(&buf, buf.count)
+        let note = String(cString: buf)
+        dopamineElevateNote = note.isEmpty
+            ? (rc > 0 ? "elevated uid=0" : "elevate skipped")
+            : note
     }
 
     private static func ensureDopamineJBExec() {
@@ -284,6 +297,19 @@ enum ExternalProcess {
             }
             let detail = "\(String(cString: strerror(spawnRC))) [\(mode.rawValue) errno=\(spawnRC)]"
             throw Failure.spawn(detail)
+        }
+
+        // Dopamine 3.x: persona posix_spawn alone is not enough — jbserver must rewrite
+        // the child's ucred (PERSONA_FIX) when we asked for root/mobile override.
+        if mode == .personaRoot || mode == .personaMobile {
+            var fixBuf = [CChar](repeating: 0, count: 192)
+            let uid: UInt32 = (mode == .personaRoot) ? 0 : 501
+            let gid: UInt32 = uid
+            _ = dopamine_persona_fix_child(Int32(pid), uid, gid, &fixBuf, fixBuf.count)
+            let fixNote = String(cString: fixBuf)
+            if !fixNote.isEmpty {
+                dopamineElevateNote = fixNote
+            }
         }
 
         // Concurrent reads — sequential drain deadlocks when the unread pipe fills (~64 KB).

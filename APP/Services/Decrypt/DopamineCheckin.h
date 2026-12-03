@@ -24,6 +24,16 @@ int dopamine_trust_file_by_path(const char *path, char *statusOut, size_t status
 /// Clear the cached checkin result so the next `dopamine_ensure_jb_exec` re-talks to jbserver.
 void dopamine_reset_jb_exec_cache(void);
 
+/// Elevate this process to uid/gid 0 via Dopamine jbserver `JBS_SYSTEMWIDE_PERSONA_FIX`.
+/// Requires `com.apple.private.persona-mgmt` in the code signature (TrollStore / ldid /
+/// privileged package — the same entitlement NewTerm relies on for spawnRoot).
+/// Returns 1 when geteuid()==0 afterwards, 0 when elevation was unavailable, -1 on error.
+int dopamine_elevate_to_root(char *statusOut, size_t statusLen);
+
+/// After a persona posix_spawn, ask jbserver to rewrite the child's ucred to uid/gid.
+/// Matches Dopamine's `jbclient_persona_fix`. Returns 0 on success.
+int dopamine_persona_fix_child(int childPid, unsigned uid, unsigned gid, char *statusOut, size_t statusLen);
+
 #ifdef __cplusplus
 }
 #endif
