@@ -3,15 +3,22 @@ import UIKit
 import Foundation
 
 struct SettingsView: View {
+    @State private var currentIcon = AppIconManager.shared.currentAlternateIconName
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var appStore: AppStore
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
 
     @ObservedObject private var updateChecker = UpdateChecker.shared
     @ObservedObject private var installFingerprint = InstallFingerprintStore.shared
+    @State private var showUpdateSheet = false
+    @State private var showAppearance = false
+    @State private var showingIconSuccess = false
+    @State private var showingIconError = false
+    @State private var iconErrorMessage = ""
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
 
+    /// Scroll clearance under the custom tab dock (floating pill clips without this).
     private var scrollBottomPadding: CGFloat {
         let config = tabBarStyleManager.activeConfig
         let tabHeight = max(config.height, 60)
@@ -24,28 +31,67 @@ struct SettingsView: View {
             ZStack(alignment: .top) {
                 FlatChrome.canvas.ignoresSafeArea()
 
-                // GENERAL and below moved to top-bar palette / Apple ID dropdown.
-                VStack(spacing: 12) {
-                    Spacer(minLength: 20)
-                    Image(systemName: "person.crop.circle")
-                        .font(.system(size: 34, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
-                    Text("settings_use_topbar_title".localized)
-                        .font(.system(size: 17, weight: .semibold))
-                        .multilineTextAlignment(.center)
-                    Text("settings_use_topbar_body".localized)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                    Text("UNlicense \(UpdateChecker.shared.currentVersion)")
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 6)
-                    Spacer()
+                ScrollView {
+                    VStack(spacing: 22) {
+                        settingsSection(
+                            header: "settings_section_general".localized,
+                            trailing: "UNlicense \(UpdateChecker.shared.currentVersion)"
+                        ) {
+                            settingsLink(
+                                title: "settings_appearance_color".localized,
+                                subtitle: "settings_appearance_hint".localized,
+                                systemImage: "paintbrush.fill",
+                                destination: AppearanceView()
+                                    .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
+                            )
+                            divider
+                            settingsLink(
+                                title: "language".localized,
+                                subtitle: LanguageManager.shared.currentLanguage.nativeName,
+                                systemImage: "globe",
+                                destination: LanguageSettingsView()
+                                    .environmentObject(themeManager)
+                            )
+                            divider
+                            settingsLink(
+                                title: "settings_sound".localized,
+                                subtitle: "settings_sound_hint".localized,
+                                systemImage: "speaker.wave.2.fill",
+                                destination: SettingsSoundView()
+                                    .environmentObject(themeManager)
+                            )
+                            divider
+                            settingsLink(
+                                title: "settings_app_icon".localized,
+                                subtitle: "settings_app_icon_hint".localized,
+                                systemImage: "app.fill",
+                                destination: AppIconView(currentIcon: $currentIcon)
+                                    .environmentObject(themeManager)
+                            )
+                        }
+
+                        settingsSection(header: "settings_section_signing".localized) {
+                            settingsLink(
+                                title: "settings_signing_certificates".localized,
+                                subtitle: "settings_signing_import_hint".localized,
+                                systemImage: "checkmark.seal.fill",
+                                destination: SettingsCertificatesView()
+                                    .environmentObject(themeManager)
+                            )
+                        }
+
+                        settingsSection(header: "settings_section_install".localized) {
+                            installMethodRow
+                            divider
+                            updateRow
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, scrollBottomPadding)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.bottom, scrollBottomPadding)
+                .background(Color.clear)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if floatingTop {
                         Color.clear.frame(height: 108)
@@ -81,11 +127,219 @@ struct SettingsView: View {
             .toolbar(floatingTop ? .hidden : .automatic, for: .navigationBar)
             .toolbarBackground(floatingTop ? .hidden : .visible, for: .navigationBar)
             .onAppear {
+                currentIcon = AppIconManager.shared.currentAlternateIconName
                 Task {
                     await updateChecker.check()
                     await installFingerprint.refreshPrivilegeFromServer()
                 }
             }
+            .navigationDestinationCompat(isPresented: $showAppearance) {
+                AppearanceView()
+                    .environmentObject(themeManager)
+                    .environmentObject(tabBarStyleManager)
+            }
+            .sheet(isPresented: $showUpdateSheet) {
+                UpdateSheet(checker: updateChecker)
+                    .environmentObject(themeManager)
+            }
+            .alert("icon_set_success".localized, isPresented: $showingIconSuccess) {
+                Button("ok".localized, role: .cancel) { }
+            }
+            .alert("icon_set_failed".localized, isPresented: $showingIconError) {
+                Button("ok".localized, role: .cancel) { }
+            } message: {
+                Text(iconErrorMessage)
+            }
+        }
+    }
+
+    private var divider: some View {
+        Divider().padding(.leading, 60)
+    }
+
+    private func settingsSection<Content: View>(
+        header: String,
+        trailing: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(header.uppercased())
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .tracking(0.6)
+                Spacer()
+                if let trailing {
+                    Text(trailing)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(FlatChrome.row)
+            )
+        }
+    }
+
+    private func settingsGlyph(_ systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(width: 30, height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(FlatChrome.elevated)
+            )
+    }
+
+    private func settingsLink<Destination: View>(
+        title: String,
+        subtitle: String? = nil,
+        systemImage: String,
+        destination: Destination
+    ) -> some View {
+        NavigationLink(destination: destination) {
+            HStack(alignment: .center, spacing: 12) {
+                settingsGlyph(systemImage)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(.primary)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.secondary.opacity(0.55))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle(), sound: .tick)
+    }
+
+    private var installMethodRow: some View {
+        NavigationLink(
+            destination: InstallMethodSettingsView()
+                .environmentObject(themeManager)
+        ) {
+            HStack(alignment: .center, spacing: 12) {
+                settingsGlyph("iphone.and.arrow.forward")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("install_method_title".localized)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(.primary)
+                    Text(InstallMethod.current.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.secondary.opacity(0.55))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var updateRow: some View {
+        Button {
+            switch updateChecker.state {
+            case .available:
+                showUpdateSheet = true
+            default:
+                Task {
+                    await updateChecker.check()
+                    if case .available = updateChecker.state {
+                        showUpdateSheet = true
+                    }
+                }
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 12) {
+                settingsGlyph("arrow.triangle.2.circlepath")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("check_updates".localized)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(.primary)
+                    Text(updateSubtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                updateStatusView
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain, sound: .tap)
+        .disabled(updateChecker.state == .checking)
+    }
+
+    private var updateSubtitle: String {
+        switch updateChecker.state {
+        case .failed(let message):
+            return message
+        case .available(let version, _):
+            return "unlicense.cc/updates · v\(version)"
+        case .upToDate(let version):
+            return "unlicense.cc/updates · v\(version)"
+        default:
+            return "unlicense.cc/updates"
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch updateChecker.state {
+        case .idle:
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.tertiary)
+        case .checking:
+            ProgressView()
+                .scaleEffect(0.75)
+        case .upToDate:
+            Text("update_latest".localized)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+        case .available(let version, _):
+            HStack(spacing: 4) {
+                Text("v\(version)")
+                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(themeManager.accentColor)
+        case .failed:
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.orange)
         }
     }
 }
