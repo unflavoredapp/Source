@@ -174,24 +174,39 @@ bool fp_is_macho(const char *path) {
 
 #pragma mark - parsing
 
-static int parse_thin(int fd, uint64_t off, uint64_t size, fp_slice_t *s, char *err, size_t errlen) {
-    struct mach_header_64 mh;
-    if (!pread_full(fd, &mh, sizeof mh, off)) { snprintf(err, errlen, "short read (header)"); return -1; }
-    if (mh.magic != MH_MAGIC_64) { snprintf(err, errlen, "unsupported magic 0x%x", mh.magic); return -1; }
+/// Parse load commands after a Mach-O header of `hdr_size` bytes.
+static int parse_load_commands(
+    int fd,
+    uint64_t off,
+    uint64_t size,
+    uint64_t hdr_size,
+    uint32_t ncmds,
+    uint32_t sizeofcmds,
+    uint32_t cputype,
+    uint32_t cpusubtype,
+    uint32_t filetype,
+    fp_slice_t *s,
+    char *err,
+    size_t errlen
+) {
     memset(s, 0, sizeof *s);
     s->slice_off = off; s->slice_size = size;
-    s->cputype = mh.cputype; s->cpusubtype = mh.cpusubtype; s->filetype = mh.filetype;
-    if (mh.sizeofcmds > 16 * 1024 * 1024) { snprintf(err, errlen, "sizeofcmds too large"); return -1; }
-    uint8_t *cmds = malloc(mh.sizeofcmds);
-    if (!cmds || !pread_full(fd, cmds, mh.sizeofcmds, off + sizeof mh)) { free(cmds); snprintf(err, errlen, "short read (cmds)"); return -1; }
+    s->cputype = cputype; s->cpusubtype = cpusubtype; s->filetype = filetype;
+    if (sizeofcmds > 16 * 1024 * 1024) { snprintf(err, errlen, "sizeofcmds too large"); return -1; }
+    uint8_t *cmds = malloc(sizeofcmds);
+    if (!cmds || !pread_full(fd, cmds, sizeofcmds, (off_t)(off + hdr_size))) {
+        free(cmds);
+        snprintf(err, errlen, "short read (cmds)");
+        return -1;
+    }
     uint32_t pos = 0;
-    for (uint32_t i = 0; i < mh.ncmds && pos + 8 <= mh.sizeofcmds; i++) {
+    for (uint32_t i = 0; i < ncmds && pos + 8 <= sizeofcmds; i++) {
         struct load_command *lc = (struct load_command *)(cmds + pos);
-        if (lc->cmdsize < 8 || pos + lc->cmdsize > mh.sizeofcmds) break;
+        if (lc->cmdsize < 8 || pos + lc->cmdsize > sizeofcmds) break;
         if (lc->cmd == LC_ENCRYPTION_INFO_64 || lc->cmd == LC_ENCRYPTION_INFO) {
             struct encryption_info_command *e = (void *)lc;
             s->has_enc = true;
-            s->enc_lc_off = off + sizeof mh + pos;
+            s->enc_lc_off = off + hdr_size + pos;
             s->cryptoff = e->cryptoff; s->cryptsize = e->cryptsize; s->cryptid = e->cryptid;
         } else if (lc->cmd == LC_CODE_SIGNATURE) {
             struct linkedit_data_command *l = (void *)lc;
@@ -209,6 +224,38 @@ static int parse_thin(int fd, uint64_t off, uint64_t size, fp_slice_t *s, char *
         }
     }
     return 0;
+}
+
+/// Thin ARM64 (MH_MAGIC_64) or Watch ARM64_32 (MH_MAGIC) — ipatool/FairPlay parity.
+static int parse_thin(int fd, uint64_t off, uint64_t size, fp_slice_t *s, char *err, size_t errlen) {
+    uint32_t magic = 0;
+    if (!pread_full(fd, &magic, 4, (off_t)off)) { snprintf(err, errlen, "short read (magic)"); return -1; }
+
+    if (magic == MH_MAGIC_64) {
+        struct mach_header_64 mh;
+        if (!pread_full(fd, &mh, sizeof mh, (off_t)off)) { snprintf(err, errlen, "short read (header)"); return -1; }
+        return parse_load_commands(
+            fd, off, size, sizeof mh, mh.ncmds, mh.sizeofcmds,
+            mh.cputype, mh.cpusubtype, mh.filetype, s, err, errlen
+        );
+    }
+
+    if (magic == MH_MAGIC) {
+        // WatchOS ARM64_32 packages use a 32-bit mach_header + LC_ENCRYPTION_INFO.
+        struct mach_header mh;
+        if (!pread_full(fd, &mh, sizeof mh, (off_t)off)) { snprintf(err, errlen, "short read (header32)"); return -1; }
+        if (!fp_is_arm64_family(mh.cputype)) {
+            snprintf(err, errlen, "unsupported 32-bit cputype 0x%x", mh.cputype);
+            return -1;
+        }
+        return parse_load_commands(
+            fd, off, size, sizeof mh, mh.ncmds, mh.sizeofcmds,
+            mh.cputype, mh.cpusubtype, mh.filetype, s, err, errlen
+        );
+    }
+
+    snprintf(err, errlen, "unsupported magic 0x%x", magic);
+    return -1;
 }
 
 int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *err, size_t errlen) {
@@ -250,7 +297,7 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *er
                 break;
             }
         }
-    } else if (magic == MH_MAGIC_64) {
+    } else if (magic == MH_MAGIC_64 || magic == MH_MAGIC) {
         fp_slice_t parsed;
         rc = parse_thin(fd, 0, (uint64_t)st.st_size, &parsed, err, errlen);
         if (rc == 0) {
@@ -258,13 +305,12 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *er
                 slices[0] = parsed;
                 *count = 1;
             } else {
+                // Non-arm64 thin binary — not a FairPlay target.
                 rc = 0;
             }
         }
-    } else if (magic == MH_MAGIC) {
-        rc = 0;
     } else {
-        snprintf(err, errlen, "not a 64-bit Mach-O (magic 0x%08x)", magic);
+        snprintf(err, errlen, "not a Mach-O (magic 0x%08x)", magic);
         rc = -1;
     }
     close(fd);

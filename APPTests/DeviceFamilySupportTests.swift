@@ -41,6 +41,25 @@ final class DeviceFamilySupportTests: XCTestCase {
         XCTAssertFalse(mac.supportsMremap)
     }
 
+    /// Cross-check against majd/ipatool `Platform.metadataPlatform` + download pin rules.
+    func testIpatoolAcquisitionParityFlags() {
+        XCTAssertEqual(DeviceFamily.watch.storePlatformCatalogs.first, "enterprisestore")
+        XCTAssertTrue(DeviceFamily.watch.storePlatformCatalogs.contains("iphone"))
+        XCTAssertEqual(DeviceFamily.tv.storePlatformCatalogs, ["atv9"])
+        XCTAssertEqual(DeviceFamily.vision.storePlatformCatalogs, ["realityDevice"])
+        XCTAssertTrue(DeviceFamily.mac.storePlatformCatalogs.isEmpty)
+
+        XCTAssertTrue(DeviceFamily.tv.allowsUnpinnedCatalogMiss)
+        XCTAssertFalse(DeviceFamily.watch.allowsUnpinnedCatalogMiss)
+        XCTAssertFalse(DeviceFamily.vision.allowsUnpinnedCatalogMiss)
+        XCTAssertFalse(DeviceFamily.mac.allowsUnpinnedCatalogMiss)
+
+        XCTAssertTrue(DeviceFamily.tv.requiresPlatformVersionPin)
+        XCTAssertTrue(DeviceFamily.watch.supportsOnDeviceFairPlayDecrypt)
+        XCTAssertFalse(DeviceFamily.mac.supportsOnDeviceFairPlayDecrypt)
+        XCTAssertTrue(DeviceFamily.mac.supportsOnDeviceDecrypt)
+    }
+
     func testDecodeAcceptsTokensAndLegacyDisplayNames() {
         XCTAssertEqual(DeviceFamily.decode("tv"), .tv)
         XCTAssertEqual(DeviceFamily.decode("Apple TV"), .tv)

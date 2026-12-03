@@ -117,6 +117,15 @@ enum DeviceFamily: String, CaseIterable, Codable {
         }
     }
 
+    /// ipatool: delisted tvOS titles may have no MDM offer but still redownload —
+    /// proceed unpinned and validate the package platform afterward.
+    var allowsUnpinnedCatalogMiss: Bool {
+        switch self {
+        case .tv: return true
+        case .phone, .pad, .mac, .watch, .vision: return false
+        }
+    }
+
     /// AppStoreCTL installs onto this phone/pad — not TV / Watch / Mac / Vision packages.
     var supportsAppStoreCtl: Bool {
         switch self {

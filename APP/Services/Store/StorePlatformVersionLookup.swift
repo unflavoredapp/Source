@@ -163,7 +163,77 @@ enum StorePlatformVersionLookup {
                 lastError = error
             }
         }
+
+        // ipatool: Apple Arcade / some storefronts miss every MDM catalog; the public
+        // App Store catalog API still exposes the current iOS/iPadOS evid.
+        if deviceFamily == .phone || deviceFamily == .pad {
+            do {
+                return try await lookupIOSCatalogOffer(
+                    adamId: adamId,
+                    countryCode: countryCode,
+                    deviceFamily: deviceFamily
+                )
+            } catch {
+                lastError = error
+            }
+        }
+
         throw lastError
+    }
+
+    /// Public App Store catalog fallback (`apps.apple.com/api/apps/v1/catalog/...`) — ipatool parity.
+    private static func lookupIOSCatalogOffer(
+        adamId: Int,
+        countryCode: String,
+        deviceFamily: DeviceFamily
+    ) async throws -> Offer {
+        let platformToken = deviceFamily == .pad ? "ipad" : "iphone"
+        let cc = countryCode.lowercased()
+        let urlString =
+            "https://apps.apple.com/api/apps/v1/catalog/\(cc)/apps/\(adamId)?platform=\(platformToken)"
+        guard let url = URL(string: urlString) else { throw LookupError.appNotFound }
+
+        var request = URLRequest(url: url)
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+            forHTTPHeaderField: "User-Agent"
+        )
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw LookupError.network(error)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw LookupError.appNotFound
+        }
+        if http.statusCode == 404 { throw LookupError.appNotFound }
+        guard http.statusCode == 200 else {
+            throw LookupError.productPageFailed(platformToken, http.statusCode)
+        }
+
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = json["data"] as? [[String: Any]],
+              items.count == 1,
+              let item = items.first,
+              stringValue(item["id"]) == String(adamId),
+              stringValue(item["type"]) == "apps",
+              let attributes = item["attributes"] as? [String: Any],
+              let platformAttributes = attributes["platformAttributes"] as? [String: Any],
+              let ios = platformAttributes["ios"] as? [String: Any] else {
+            throw LookupError.offersNotFound
+        }
+
+        let families = (attributes["deviceFamilies"] as? [String]) ?? []
+        guard families.contains(platformToken) else { throw LookupError.offersNotFound }
+
+        let evid = stringValue(ios["externalVersionId"])
+        guard !evid.isEmpty, UInt64(evid) != nil else {
+            throw LookupError.missingExternalVersionId
+        }
+        return Offer(externalVersionId: evid, displayVersion: nil)
     }
 
     private static func sendMDMLookup(

@@ -1986,14 +1986,7 @@ struct SearchView: SwiftUI.View {
             await downloadVersion(app: app, version: version)
         }
 
-        // Fetch → decrypt: after a successful IPA download, start FairPlay (CTL skipped for
-        // TV/Watch/Vision inside DecryptInbox). Mac packages are already unwrapped.
-        guard let request = detailDownloadRequest else { return }
-        let outcome = await waitForDetailDownload(request)
-        guard outcome == .completed else { return }
-        if row.family.supportsOnDeviceFairPlayDecrypt {
-            openDecryptForDetailDownload(request)
-        }
+        // downloadVersion waits for completion and starts FairPlay decrypt when supported.
     }
 
     /// Poll the in-sheet download until it finishes (or fails/cancels).
@@ -3124,6 +3117,16 @@ struct SearchView: SwiftUI.View {
                 detailDownloadRequest = request
             }
             UnifiedDownloadManager.shared.startDownload(for: request)
+
+            // Fetch → decrypt for every acquisition path (ipatool download + FairPlay / Mac unwrap).
+            let outcome = await waitForDetailDownload(request)
+            guard outcome == .completed else { return }
+            if searchType.supportsOnDeviceFairPlayDecrypt {
+                openDecryptForDetailDownload(request)
+            } else if searchType == .mac || (request.localFilePath?.lowercased().hasSuffix(".pkg") == true) {
+                purchaseAlertText = "mac_pkg_already_unwrapped".localized
+                showPurchaseAlert = true
+            }
         }
     }
 
