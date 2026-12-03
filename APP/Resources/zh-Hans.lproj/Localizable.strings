@@ -1209,7 +1209,9 @@
 "chart_hud_avg" = "Avg %@";
 "chart_hud_detail" = "%@ left · %@ elapsed";
 "download_waiting_sample" = "Waiting for samples…";
-"settings_appearance_color" = "Appearance & Color";
+"settings_appearance_color" = "外观与颜色";
+"settings_appearance_hint" = "底栏、顶栏与边缘指示";
+"settings_appearance_chrome_footer" = "主题色与调色板在顶栏画板图标里。这里自定义底栏、顶栏与边缘指示。";
 "settings_tab_bar" = "Tab Bar";
 "settings_sound" = "Sound Effects";
 "settings_island" = "Dynamic Island";

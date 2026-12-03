@@ -1,19 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// Dead-simple chrome settings: compact bottom bar presets + top-bar dropdowns + session GIF.
+/// Compact bottom bar + session GIF — nested under Appearance.
 struct SettingsTabBarView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
     @ObservedObject private var giphy = SessionGiphyBackground.shared
 
-    @State private var showTopLayout = true
-    @State private var showTopLook = false
     @State private var showBottomLook = false
     @State private var showTabTintPicker = false
-    @State private var showTopTintPicker = false
     @State private var tabTintDraft = Color.blue
-    @State private var topTintDraft = Color.blue
     @State private var pasteURL = ""
 
     private var tabBottomClearance: CGFloat {
@@ -38,7 +34,6 @@ struct SettingsTabBarView: View {
                 }
             }
 
-            // MARK: Compact bottom bar
             Section {
                 floatingPreview
                     .frame(maxWidth: .infinity)
@@ -56,8 +51,7 @@ struct SettingsTabBarView: View {
                     appearanceControls(
                         appearance: tabAppearanceBinding,
                         showPicker: $showTabTintPicker,
-                        draft: $tabTintDraft,
-                        compact: true
+                        draft: $tabTintDraft
                     )
                 } label: {
                     Label("chrome_bottom_look".localized, systemImage: "paintbrush")
@@ -72,49 +66,6 @@ struct SettingsTabBarView: View {
                     .font(.caption)
             }
 
-            // MARK: Top bar (primary advanced surface)
-            Section {
-                DisclosureGroup(isExpanded: $showTopLayout) {
-                    floatingSlider(
-                        title: "floating_topbar_horizontal_padding".localized,
-                        value: topBinding(\.horizontalPadding),
-                        range: FloatingTopBarConfig.minHorizontalPadding...FloatingTopBarConfig.maxHorizontalPadding
-                    )
-                    floatingSlider(
-                        title: "floating_topbar_top_offset".localized,
-                        value: topBinding(\.topOffset),
-                        range: FloatingTopBarConfig.minTopOffset...FloatingTopBarConfig.maxTopOffset
-                    )
-                    floatingSlider(
-                        title: "floating_topbar_corner_radius".localized,
-                        value: topBinding(\.cornerRadius),
-                        range: FloatingTopBarConfig.minCornerRadius...FloatingTopBarConfig.maxCornerRadius
-                    )
-                } label: {
-                    Label("floating_topbar_customize".localized, systemImage: "rectangle.topthird.inset.filled")
-                }
-
-                DisclosureGroup(isExpanded: $showTopLook) {
-                    appearanceControls(
-                        appearance: topAppearanceBinding,
-                        showPicker: $showTopTintPicker,
-                        draft: $topTintDraft,
-                        compact: true
-                    )
-                } label: {
-                    Label("floating_topbar_background".localized, systemImage: "drop")
-                }
-            } header: {
-                sectionHeader(
-                    title: "chrome_top_bar".localized,
-                    reset: { tabBarStyleManager.resetTopBarConfig() }
-                )
-            } footer: {
-                Text("chrome_top_bar_footer".localized)
-                    .font(.caption)
-            }
-
-            // MARK: Session Giphy background
             Section {
                 if giphy.isActive {
                     HStack {
@@ -238,17 +189,23 @@ struct SettingsTabBarView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Color.clear.frame(height: tabBottomClearance)
         }
-        .navigationTitle("settings_tab_bar".localized)
+        .navigationTitle("chrome_bottom_bar".localized)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showTabTintPicker, onDismiss: {
             applyTabTint(tabTintDraft)
         }) {
-            tintSheet(draft: $tabTintDraft, dismiss: { showTabTintPicker = false })
-        }
-        .sheet(isPresented: $showTopTintPicker, onDismiss: {
-            applyTopTint(topTintDraft)
-        }) {
-            tintSheet(draft: $topTintDraft, dismiss: { showTopTintPicker = false })
+            NavigationView {
+                ColorPickerView(selectedColor: $tabTintDraft)
+                    .navigationTitle("floating_chrome_tint_color".localized)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("done".localized) { showTabTintPicker = false }
+                                .fontWeight(.semibold)
+                        }
+                    }
+            }
+            .preferredColorScheme(.dark)
         }
     }
 
@@ -264,21 +221,6 @@ struct SettingsTabBarView: View {
         )
     }
 
-    private func tintSheet(draft: Binding<Color>, dismiss: @escaping () -> Void) -> some View {
-        NavigationView {
-            ColorPickerView(selectedColor: draft)
-                .navigationTitle("floating_chrome_tint_color".localized)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("done".localized, action: dismiss)
-                            .fontWeight(.semibold)
-                    }
-                }
-        }
-        .preferredColorScheme(.dark)
-    }
-
     private func applyTabTint(_ color: Color) {
         var appearance = tabBarStyleManager.floatingConfig.appearance
         appearance.setTint(color)
@@ -286,16 +228,6 @@ struct SettingsTabBarView: View {
         config.appearance = appearance
         tabBarStyleManager.floatingConfig = config
     }
-
-    private func applyTopTint(_ color: Color) {
-        var appearance = tabBarStyleManager.topBarConfig.appearance
-        appearance.setTint(color)
-        var config = tabBarStyleManager.topBarConfig
-        config.appearance = appearance
-        tabBarStyleManager.topBarConfig = config
-    }
-
-    // MARK: - Bindings
 
     private var tabAppearanceBinding: Binding<FloatingChromeAppearance> {
         Binding(
@@ -308,30 +240,6 @@ struct SettingsTabBarView: View {
         )
     }
 
-    private var topAppearanceBinding: Binding<FloatingChromeAppearance> {
-        Binding(
-            get: { tabBarStyleManager.topBarConfig.appearance },
-            set: { newValue in
-                var config = tabBarStyleManager.topBarConfig
-                config.appearance = newValue
-                tabBarStyleManager.topBarConfig = config
-            }
-        )
-    }
-
-    private func topBinding(_ keyPath: WritableKeyPath<FloatingTopBarConfig, CGFloat>) -> Binding<CGFloat> {
-        Binding(
-            get: { tabBarStyleManager.topBarConfig[keyPath: keyPath] },
-            set: { newValue in
-                var config = tabBarStyleManager.topBarConfig
-                config[keyPath: keyPath] = newValue
-                tabBarStyleManager.topBarConfig = config
-            }
-        )
-    }
-
-    // MARK: - Rows
-
     private func sectionHeader(title: String, reset: @escaping () -> Void) -> some View {
         HStack {
             Text(title)
@@ -343,21 +251,6 @@ struct SettingsTabBarView: View {
             .font(.system(size: 14, weight: .medium))
             .foregroundColor(themeManager.accentColor)
         }
-    }
-
-    private func floatingSlider(title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 14))
-                Spacer()
-                Text(String(format: "%.0f pt", value.wrappedValue))
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(themeManager.accentColor)
-            }
-            Slider(value: value, in: range, step: 1)
-                .tint(themeManager.accentColor)
-        }
-        .padding(.vertical, 4)
     }
 
     private func percentSlider(title: String, value: Binding<Double>) -> some View {
@@ -394,8 +287,7 @@ struct SettingsTabBarView: View {
     private func appearanceControls(
         appearance: Binding<FloatingChromeAppearance>,
         showPicker: Binding<Bool>,
-        draft: Binding<Color>,
-        compact: Bool
+        draft: Binding<Color>
     ) -> some View {
         Toggle(isOn: Binding(
             get: { appearance.wrappedValue.useMaterial },
@@ -413,16 +305,6 @@ struct SettingsTabBarView: View {
                 set: { appearance.wrappedValue.fillOpacity = $0 }
             )
         )
-
-        if !compact {
-            percentSlider(
-                title: "floating_chrome_fill_brightness".localized,
-                value: Binding(
-                    get: { appearance.wrappedValue.fillBrightness },
-                    set: { appearance.wrappedValue.fillBrightness = $0 }
-                )
-            )
-        }
 
         percentSlider(
             title: "floating_chrome_tint_opacity".localized,
@@ -456,31 +338,6 @@ struct SettingsTabBarView: View {
             }
         }
         .buttonStyle(.plain)
-
-        if !compact {
-            percentSlider(
-                title: "floating_chrome_border_opacity".localized,
-                value: Binding(
-                    get: { appearance.wrappedValue.borderOpacity },
-                    set: { appearance.wrappedValue.borderOpacity = $0 }
-                )
-            )
-            percentSlider(
-                title: "floating_chrome_shadow_opacity".localized,
-                value: Binding(
-                    get: { appearance.wrappedValue.shadowOpacity },
-                    set: { appearance.wrappedValue.shadowOpacity = $0 }
-                )
-            )
-            floatingSlider(
-                title: "floating_chrome_shadow_radius".localized,
-                value: Binding(
-                    get: { appearance.wrappedValue.shadowRadius },
-                    set: { appearance.wrappedValue.shadowRadius = $0 }
-                ),
-                range: 0...28
-            )
-        }
     }
 
     private var floatingPreview: some View {

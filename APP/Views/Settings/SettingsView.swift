@@ -46,6 +46,7 @@ struct SettingsView: View {
                                 systemImage: "paintbrush.fill",
                                 destination: AppearanceView()
                                     .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
                             )
                             divider
                             settingsLink(
@@ -57,27 +58,10 @@ struct SettingsView: View {
                             )
                             divider
                             settingsLink(
-                                title: "settings_tab_bar".localized,
-                                subtitle: "settings_tab_bar_hint".localized,
-                                systemImage: "rectangle.bottomthird.inset.filled",
-                                destination: SettingsTabBarView()
-                                    .environmentObject(themeManager)
-                                    .environmentObject(tabBarStyleManager)
-                            )
-                            divider
-                            settingsLink(
                                 title: "settings_sound".localized,
                                 subtitle: "settings_sound_hint".localized,
                                 systemImage: "speaker.wave.2.fill",
                                 destination: SettingsSoundView()
-                                    .environmentObject(themeManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "settings_island".localized,
-                                subtitle: "settings_island_hint".localized,
-                                systemImage: "dot.radiowaves.left.and.right",
-                                destination: SettingsIslandView()
                                     .environmentObject(themeManager)
                             )
                             divider
@@ -154,6 +138,7 @@ struct SettingsView: View {
             .navigationDestinationCompat(isPresented: $showAppearance) {
                 AppearanceView()
                     .environmentObject(themeManager)
+                    .environmentObject(tabBarStyleManager)
             }
             .fullScreenCover(isPresented: $showAccountSheet) {
                 AccountSheetView()

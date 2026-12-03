@@ -331,7 +331,8 @@
 "activity_kind_ota" = "OTA";
 "activity_kind_account" = "Account";
 "activity_kind_general" = "General";
-"settings_appearance_hint" = "Appearance and tint color";
+"settings_appearance_hint" = "Bottom bar, top bar, and edge chrome";
+"settings_appearance_chrome_footer" = "Theme tint and palette live on the top-bar paint palette icon. Customize chrome bars and the edge indicator here.";
 "settings_tab_bar_hint" = "Style and tab order";
 "settings_sound_hint" = "Feedback sounds";
 "settings_island_hint" = "Live Activity / Dynamic Island";
