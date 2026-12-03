@@ -63,7 +63,12 @@ enum ExternalProcess {
     }
 
     private enum SpawnMode: String {
+        /// TrollStore `spawnRoot`: persona 99 + uid/gid 0. On Dopamine, systemhook
+        /// rewrites non-root→root (suspend + PERSONA_FIX + SIGCONT) when injected.
         case personaRoot = "persona-root"
+        /// Manual iOS 17.6+ dance when systemhook is missing: spawn suspended as
+        /// current uid, then PERSONA_FIX to 0 and SIGCONT ourselves.
+        case personaRootManual = "persona-root-manual"
         case personaMobile = "persona-mobile"
         case plain = "plain"
     }
@@ -100,8 +105,9 @@ enum ExternalProcess {
         _ = currentDirectory
 
         var lastError: Error = Failure.spawn("unknown")
-        // Prefer elevated persona-root (NewTerm spawnRoot), then mobile persona, then plain.
-        for mode in [SpawnMode.personaRoot, SpawnMode.personaMobile, SpawnMode.plain] {
+        // Match public sources: TrollStore spawnRoot first (systemhook handles Dopamine
+        // 17.6+/26 root rewrite). Manual PERSONA_FIX dance only if classic EPERM's.
+        for mode in [SpawnMode.personaRoot, SpawnMode.personaRootManual, SpawnMode.personaMobile, SpawnMode.plain] {
             do {
                 return try runOnce(
                     executable: executable,
@@ -252,10 +258,12 @@ enum ExternalProcess {
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
 
-        // Desired credentials after spawn. On iOS 17.6+ / Dopamine 26, Apple blocks
-        // non-root → root persona overrides at posix_spawn time, so we spawn suspended
-        // with our *current* uid/gid, then jbserver PERSONA_FIX rewrites ucred (same
-        // dance as Dopamine systemhook `spawn_exec_hook_common`).
+        // Desired credentials after spawn.
+        // personaRoot = TrollStore spawnRoot (uid 0 asked directly). Dopamine's
+        // systemhook detects that and does suspend+PERSONA_FIX+SIGCONT for us —
+        // rewriting uid to getuid() ourselves would hide the root request from
+        // systemhook (see opa334/Dopamine systemhook spawn_exec_hook_common).
+        // personaRootManual = same dance without relying on systemhook.
         let desiredUID: uid_t
         let desiredGID: gid_t
         var needsSuspendedPersonaFix = false
@@ -264,8 +272,13 @@ enum ExternalProcess {
             desiredUID = 0
             desiredGID = 0
             _ = posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE)
+            _ = posix_spawnattr_set_persona_uid_np(&attr, 0)
+            _ = posix_spawnattr_set_persona_gid_np(&attr, 0)
+        case .personaRootManual:
+            desiredUID = 0
+            desiredGID = 0
+            _ = posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE)
             if getuid() != 0 {
-                // posix_spawn would EPERM if we ask for uid 0 directly while non-root.
                 _ = posix_spawnattr_set_persona_uid_np(&attr, getuid())
                 _ = posix_spawnattr_set_persona_gid_np(&attr, getgid())
                 var flags: Int16 = 0
@@ -324,9 +337,11 @@ enum ExternalProcess {
             throw Failure.spawn(detail)
         }
 
-        // Dopamine 3.x: PERSONA_FIX rewrites the child's ucred (requires persona-mgmt).
-        // For the suspended root dance, resume only after the fix lands.
-        if mode == .personaRoot || mode == .personaMobile || needsSuspendedPersonaFix {
+        // Manual PERSONA_FIX only for the suspended fallback path. Classic spawnRoot
+        // leaves PERSONA_FIX to Dopamine systemhook (which already has the child
+        // suspended and will resume it). Calling PERSONA_FIX here on that path is
+        // fine as a no-op reinforce when we hold persona-mgmt.
+        if needsSuspendedPersonaFix {
             var fixBuf = [CChar](repeating: 0, count: 192)
             let fixRC = dopamine_persona_fix_child(
                 Int32(pid),
@@ -339,19 +354,29 @@ enum ExternalProcess {
             if !fixNote.isEmpty {
                 dopamineElevateNote = fixNote
             }
-            if needsSuspendedPersonaFix {
-                if fixRC != 0 {
-                    // Child is still suspended as non-root — kill it so we can retry
-                    // persona-mobile / plain rather than hang on waitpid.
-                    kill(pid, SIGKILL)
-                    close(outPipe[0])
-                    close(errPipe[0])
-                    _ = waitpid(pid, nil, 0)
-                    throw Failure.spawn(
-                        "persona_fix failed after suspended root spawn [\(mode.rawValue)] — \(fixNote.isEmpty ? "rc=\(fixRC)" : fixNote)"
-                    )
-                }
-                kill(pid, SIGCONT)
+            if fixRC != 0 {
+                kill(pid, SIGKILL)
+                close(outPipe[0])
+                close(errPipe[0])
+                _ = waitpid(pid, nil, 0)
+                throw Failure.spawn(
+                    "persona_fix failed after suspended root spawn [\(mode.rawValue)] — \(fixNote.isEmpty ? "rc=\(fixRC)" : fixNote)"
+                )
+            }
+            kill(pid, SIGCONT)
+        } else if mode == .personaRoot || mode == .personaMobile {
+            // Best-effort reinforce when systemhook already handled (or host is root).
+            var fixBuf = [CChar](repeating: 0, count: 192)
+            _ = dopamine_persona_fix_child(
+                Int32(pid),
+                UInt32(desiredUID),
+                UInt32(desiredGID),
+                &fixBuf,
+                fixBuf.count
+            )
+            let fixNote = String(cString: fixBuf)
+            if !fixNote.isEmpty {
+                dopamineElevateNote = fixNote
             }
         }
 

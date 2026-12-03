@@ -1,20 +1,29 @@
 #include "DopamineCheckin.h"
 
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syslimits.h>
 #include <unistd.h>
+#include <xpc/xpc.h>
 
 // Dopamine 3.x jbserver Mach protocol (BaseBin/libjailbreak) — iOS 26 / Dopamine 26.0.1.
 #define JBSERVER_MACH_MAGIC      0x444F50414D494E45ULL
 #define JBSERVER_MACH_CHECKIN    0
 #define JBSERVER_MACH_TRUST_FILE 2
+
+// XPC action ids match Dopamine jbserver_domains.h (1-based enum from GET_JBROOT).
+#define JBS_DOMAIN_SYSTEMWIDE 1
+#define JBS_SYSTEMWIDE_TRUST_FILE_XPC 3
+#define JBS_SYSTEMWIDE_PROCESS_CHECKIN_XPC 4
+#define JBS_SYSTEMWIDE_PERSONA_FIX 8
 
 #ifndef MAX_TRAILER_SIZE
 #define MAX_TRAILER_SIZE 0x44
@@ -170,186 +179,8 @@ static kern_return_t mach_send_recv(
     return kr;
 }
 
-static int mach_checkin(char *extensionsOut, size_t extensionsLen, char *rootOut, size_t rootLen) {
-    struct jbserver_mach_msg_checkin msg;
-    memset(&msg, 0, sizeof(msg));
-    msg.base.hdr.msgh_size = (mach_msg_size_t)sizeof(msg);
-    msg.base.hdr.msgh_bits = 0;
-    msg.base.magic = JBSERVER_MACH_MAGIC;
-    msg.base.action = JBSERVER_MACH_CHECKIN;
+// MARK: - XPC jbserver (matches Dopamine jbclient_xpc.c)
 
-    size_t replySize = sizeof(struct jbserver_mach_msg_checkin_reply) + MAX_TRAILER_SIZE;
-    uint8_t replyBuf[sizeof(struct jbserver_mach_msg_checkin_reply) + MAX_TRAILER_SIZE];
-    memset(replyBuf, 0, replySize);
-    struct jbserver_mach_msg_checkin_reply *reply =
-        (struct jbserver_mach_msg_checkin_reply *)replyBuf;
-
-    kern_return_t kr = mach_send_recv(
-        &msg.base, (struct jbserver_mach_msg_reply *)reply, (mach_msg_size_t)replySize
-    );
-    if (kr != KERN_SUCCESS) return (int)kr;
-
-    // Reject garbage replies (wrong magic = not jbserver).
-    if (reply->base.msg.magic != JBSERVER_MACH_MAGIC) return -2;
-
-    reply->sandboxExtensions[sizeof(reply->sandboxExtensions) - 1] = '\0';
-    reply->jbRootPath[sizeof(reply->jbRootPath) - 1] = '\0';
-    reply->bootUUID[sizeof(reply->bootUUID) - 1] = '\0';
-
-    if (extensionsOut && extensionsLen > 0) {
-        snprintf(extensionsOut, extensionsLen, "%s", reply->sandboxExtensions);
-    }
-    if (rootOut && rootLen > 0) {
-        snprintf(rootOut, rootLen, "%s", reply->jbRootPath);
-    }
-    return (int)reply->base.status;
-}
-
-static int g_didRun = 0;
-static int g_result = 0;
-static char g_cachedStatus[192] = {0};
-
-void dopamine_reset_jb_exec_cache(void) {
-    g_didRun = 0;
-    g_result = 0;
-    g_cachedStatus[0] = '\0';
-}
-
-int dopamine_ensure_jb_exec(char *statusOut, size_t statusLen) {
-    if (g_didRun) {
-        // Re-probe: cached "ok" is worthless if /var/jb is no longer reachable.
-        if (g_result > 0 && jb_exec_reachable(NULL)) {
-            set_status(statusOut, statusLen, g_cachedStatus);
-            return g_result;
-        }
-        g_didRun = 0;
-    }
-    g_didRun = 1;
-
-    char extensions[2000];
-    char root[PATH_MAX];
-    memset(extensions, 0, sizeof(extensions));
-    memset(root, 0, sizeof(root));
-
-    int st = mach_checkin(extensions, sizeof(extensions), root, sizeof(root));
-    if (st != 0) {
-        snprintf(g_cachedStatus, sizeof(g_cachedStatus), "jbserver checkin unavailable (%d)", st);
-        set_status(statusOut, statusLen, g_cachedStatus);
-        g_result = 0;
-        return g_result;
-    }
-
-    int n = consume_extensions(extensions);
-    bool reachable = jb_exec_reachable(root);
-
-    if (n <= 0 && !reachable) {
-        // Empty tokens AND no /var/jb access — checkin did not grant exec. Do not lie.
-        snprintf(g_cachedStatus, sizeof(g_cachedStatus),
-                 "jbserver checkin returned no usable /var/jb extensions (root=%s)",
-                 root[0] ? root : "?");
-        set_status(statusOut, statusLen, g_cachedStatus);
-        g_result = 0;
-        return g_result;
-    }
-
-    if (n <= 0 && reachable) {
-        // systemhook/dyldhook already consumed tokens at launch; /var/jb is open.
-        snprintf(g_cachedStatus, sizeof(g_cachedStatus),
-                 "dopamine checkin ok root=%s (extensions already held)",
-                 root[0] ? root : "?");
-        set_status(statusOut, statusLen, g_cachedStatus);
-        g_result = 1;
-        return g_result;
-    }
-
-    if (!reachable) {
-        snprintf(g_cachedStatus, sizeof(g_cachedStatus),
-                 "dopamine extensions consumed=%d but /var/jb still unreachable", n);
-        set_status(statusOut, statusLen, g_cachedStatus);
-        g_result = 0;
-        return g_result;
-    }
-
-    snprintf(g_cachedStatus, sizeof(g_cachedStatus),
-             "dopamine checkin ok root=%s extensions=%d",
-             root[0] ? root : "?", n);
-    set_status(statusOut, statusLen, g_cachedStatus);
-    g_result = 1;
-    return g_result;
-}
-
-int dopamine_trust_file_by_path(const char *path, char *statusOut, size_t statusLen) {
-    if (!path || path[0] == '\0') {
-        set_status(statusOut, statusLen, "trust: empty path");
-        return -1;
-    }
-
-    // Ensure we have /var/jb access first so open() can see the binary.
-    (void)dopamine_ensure_jb_exec(NULL, 0);
-
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) {
-        if (statusOut && statusLen) {
-            snprintf(statusOut, statusLen, "trust: open(%s) failed errno=%d", path, errno);
-        }
-        return -1;
-    }
-
-    struct jbserver_mach_msg_trust_fd msg;
-    memset(&msg, 0, sizeof(msg));
-    msg.base.hdr.msgh_size = (mach_msg_size_t)sizeof(msg);
-    msg.base.hdr.msgh_bits = 0;
-    msg.base.magic = JBSERVER_MACH_MAGIC;
-    msg.base.action = JBSERVER_MACH_TRUST_FILE;
-    msg.fd = fd;
-    msg.siginfoPopulated = false;
-    msg.attach = false;
-
-    size_t replySize = sizeof(struct jbserver_mach_msg_trust_fd_reply) + MAX_TRAILER_SIZE;
-    uint8_t replyBuf[sizeof(struct jbserver_mach_msg_trust_fd_reply) + MAX_TRAILER_SIZE];
-    memset(replyBuf, 0, replySize);
-    struct jbserver_mach_msg_trust_fd_reply *reply =
-        (struct jbserver_mach_msg_trust_fd_reply *)replyBuf;
-
-    kern_return_t kr = mach_send_recv(
-        &msg.base, (struct jbserver_mach_msg_reply *)reply, (mach_msg_size_t)replySize
-    );
-    close(fd);
-
-    if (kr != KERN_SUCCESS) {
-        if (statusOut && statusLen) {
-            snprintf(statusOut, statusLen, "trust: mach_msg failed (%d)", (int)kr);
-        }
-        return (int)kr;
-    }
-    if (reply->base.msg.magic != JBSERVER_MACH_MAGIC) {
-        if (statusOut && statusLen) {
-            snprintf(statusOut, statusLen, "trust: bad jbserver magic");
-        }
-        return -2;
-    }
-
-    int st = (int)reply->base.status;
-    if (statusOut && statusLen) {
-        if (st == 0) {
-            snprintf(statusOut, statusLen, "trust ok %s", path);
-        } else {
-            snprintf(statusOut, statusLen, "trust status=%d %s", st, path);
-        }
-    }
-    return st;
-}
-
-// MARK: - Elevated privileges (PERSONA_FIX via XPC)
-
-#include <dlfcn.h>
-#include <stdlib.h>
-#include <xpc/xpc.h>
-
-#define JBS_DOMAIN_SYSTEMWIDE 1
-#define JBS_SYSTEMWIDE_PERSONA_FIX 8
-
-// os_alloc_once key for libxpc (Apple private).
 #ifndef OS_ALLOC_ONCE_KEY_LIBXPC
 #define OS_ALLOC_ONCE_KEY_LIBXPC 1
 #endif
@@ -406,6 +237,216 @@ static xpc_object_t jbserver_xpc_send(uint64_t domain, uint64_t action, xpc_obje
     xpc_object_t xreply = jbserver_xpc_send_dict(xargs);
     if (owns) xpc_release(xargs);
     return xreply;
+}
+
+static int mach_checkin(char *extensionsOut, size_t extensionsLen, char *rootOut, size_t rootLen) {
+    struct jbserver_mach_msg_checkin msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.base.hdr.msgh_size = (mach_msg_size_t)sizeof(msg);
+    msg.base.hdr.msgh_bits = 0;
+    msg.base.magic = JBSERVER_MACH_MAGIC;
+    msg.base.action = JBSERVER_MACH_CHECKIN;
+
+    size_t replySize = sizeof(struct jbserver_mach_msg_checkin_reply) + MAX_TRAILER_SIZE;
+    uint8_t replyBuf[sizeof(struct jbserver_mach_msg_checkin_reply) + MAX_TRAILER_SIZE];
+    memset(replyBuf, 0, replySize);
+    struct jbserver_mach_msg_checkin_reply *reply =
+        (struct jbserver_mach_msg_checkin_reply *)replyBuf;
+
+    kern_return_t kr = mach_send_recv(
+        &msg.base, (struct jbserver_mach_msg_reply *)reply, (mach_msg_size_t)replySize
+    );
+    if (kr != KERN_SUCCESS) return (int)kr;
+
+    // Reject garbage replies (wrong magic = not jbserver).
+    if (reply->base.msg.magic != JBSERVER_MACH_MAGIC) return -2;
+
+    reply->sandboxExtensions[sizeof(reply->sandboxExtensions) - 1] = '\0';
+    reply->jbRootPath[sizeof(reply->jbRootPath) - 1] = '\0';
+    reply->bootUUID[sizeof(reply->bootUUID) - 1] = '\0';
+
+    if (extensionsOut && extensionsLen > 0) {
+        snprintf(extensionsOut, extensionsLen, "%s", reply->sandboxExtensions);
+    }
+    if (rootOut && rootLen > 0) {
+        snprintf(rootOut, rootLen, "%s", reply->jbRootPath);
+    }
+    return (int)reply->base.status;
+}
+
+/// XPC PROCESS_CHECKIN — same as Dopamine `jbclient_process_checkin`.
+static int xpc_checkin(char *extensionsOut, size_t extensionsLen, char *rootOut, size_t rootLen) {
+    xpc_object_t xreply = jbserver_xpc_send(JBS_DOMAIN_SYSTEMWIDE, JBS_SYSTEMWIDE_PROCESS_CHECKIN_XPC, NULL);
+    if (!xreply) return -1;
+    int64_t result = xpc_dictionary_get_int64(xreply, "result");
+    const char *rootPath = xpc_dictionary_get_string(xreply, "root-path");
+    const char *sandboxExtensions = xpc_dictionary_get_string(xreply, "sandbox-extensions");
+    if (extensionsOut && extensionsLen > 0) {
+        snprintf(extensionsOut, extensionsLen, "%s", sandboxExtensions ? sandboxExtensions : "");
+    }
+    if (rootOut && rootLen > 0) {
+        snprintf(rootOut, rootLen, "%s", rootPath ? rootPath : "");
+    }
+    xpc_release(xreply);
+    return (int)result;
+}
+
+static int g_didRun = 0;
+static int g_result = 0;
+static char g_cachedStatus[192] = {0};
+
+void dopamine_reset_jb_exec_cache(void) {
+    g_didRun = 0;
+    g_result = 0;
+    g_cachedStatus[0] = '\0';
+}
+
+int dopamine_ensure_jb_exec(char *statusOut, size_t statusLen) {
+    if (g_didRun) {
+        // Re-probe: cached "ok" is worthless if /var/jb is no longer reachable.
+        if (g_result > 0 && jb_exec_reachable(NULL)) {
+            set_status(statusOut, statusLen, g_cachedStatus);
+            return g_result;
+        }
+        g_didRun = 0;
+    }
+    g_didRun = 1;
+
+    char extensions[2000];
+    char root[PATH_MAX];
+    memset(extensions, 0, sizeof(extensions));
+    memset(root, 0, sizeof(root));
+
+    int st = mach_checkin(extensions, sizeof(extensions), root, sizeof(root));
+    if (st != 0) {
+        // Fallback: XPC PROCESS_CHECKIN (same as jbclient_process_checkin).
+        st = xpc_checkin(extensions, sizeof(extensions), root, sizeof(root));
+    }
+    if (st != 0) {
+        snprintf(g_cachedStatus, sizeof(g_cachedStatus), "jbserver checkin unavailable (%d)", st);
+        set_status(statusOut, statusLen, g_cachedStatus);
+        g_result = 0;
+        return g_result;
+    }
+
+    int n = consume_extensions(extensions);
+    bool reachable = jb_exec_reachable(root);
+
+    if (n <= 0 && !reachable) {
+        // Empty tokens AND no /var/jb access — checkin did not grant exec. Do not lie.
+        snprintf(g_cachedStatus, sizeof(g_cachedStatus),
+                 "jbserver checkin returned no usable /var/jb extensions (root=%s)",
+                 root[0] ? root : "?");
+        set_status(statusOut, statusLen, g_cachedStatus);
+        g_result = 0;
+        return g_result;
+    }
+
+    if (n <= 0 && reachable) {
+        // systemhook/dyldhook already consumed tokens at launch; /var/jb is open.
+        snprintf(g_cachedStatus, sizeof(g_cachedStatus),
+                 "dopamine checkin ok root=%s (extensions already held)",
+                 root[0] ? root : "?");
+        set_status(statusOut, statusLen, g_cachedStatus);
+        g_result = 1;
+        return g_result;
+    }
+
+    if (!reachable) {
+        snprintf(g_cachedStatus, sizeof(g_cachedStatus),
+                 "dopamine extensions consumed=%d but /var/jb still unreachable", n);
+        set_status(statusOut, statusLen, g_cachedStatus);
+        g_result = 0;
+        return g_result;
+    }
+
+    snprintf(g_cachedStatus, sizeof(g_cachedStatus),
+             "dopamine checkin ok root=%s extensions=%d",
+             root[0] ? root : "?", n);
+    set_status(statusOut, statusLen, g_cachedStatus);
+    g_result = 1;
+    return g_result;
+}
+
+static int trust_file_xpc(int fd) {
+    xpc_object_t xargs = xpc_dictionary_create(NULL, NULL, 0);
+    if (!xargs) return -1;
+    // Matches Dopamine jbclient_trust_file(fd, NULL, false).
+    xpc_dictionary_set_uint64(xargs, "fd", (uint64_t)fd);
+    xpc_object_t xreply = jbserver_xpc_send(JBS_DOMAIN_SYSTEMWIDE, JBS_SYSTEMWIDE_TRUST_FILE_XPC, xargs);
+    xpc_release(xargs);
+    if (!xreply) return -1;
+    int64_t result = xpc_dictionary_get_int64(xreply, "result");
+    xpc_release(xreply);
+    return (int)result;
+}
+
+static int trust_file_mach(int fd) {
+    struct jbserver_mach_msg_trust_fd msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.base.hdr.msgh_size = (mach_msg_size_t)sizeof(msg);
+    msg.base.hdr.msgh_bits = 0;
+    msg.base.magic = JBSERVER_MACH_MAGIC;
+    msg.base.action = JBSERVER_MACH_TRUST_FILE;
+    msg.fd = fd;
+    msg.siginfoPopulated = false;
+    msg.attach = false;
+
+    size_t replySize = sizeof(struct jbserver_mach_msg_trust_fd_reply) + MAX_TRAILER_SIZE;
+    uint8_t replyBuf[sizeof(struct jbserver_mach_msg_trust_fd_reply) + MAX_TRAILER_SIZE];
+    memset(replyBuf, 0, replySize);
+    struct jbserver_mach_msg_trust_fd_reply *reply =
+        (struct jbserver_mach_msg_trust_fd_reply *)replyBuf;
+
+    kern_return_t kr = mach_send_recv(
+        &msg.base, (struct jbserver_mach_msg_reply *)reply, (mach_msg_size_t)replySize
+    );
+    if (kr != KERN_SUCCESS) return (int)kr;
+    if (reply->base.msg.magic != JBSERVER_MACH_MAGIC) return -2;
+    return (int)reply->base.status;
+}
+
+int dopamine_trust_file_by_path(const char *path, char *statusOut, size_t statusLen) {
+    if (!path || path[0] == '\0') {
+        set_status(statusOut, statusLen, "trust: empty path");
+        return -1;
+    }
+
+    // Ensure we have /var/jb access first so open() can see the binary.
+    (void)dopamine_ensure_jb_exec(NULL, 0);
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        if (statusOut && statusLen) {
+            snprintf(statusOut, statusLen, "trust: open(%s) failed errno=%d", path, errno);
+        }
+        return -1;
+    }
+
+    // Prefer XPC trust — same path systemhook / jbclient_trust_file_by_path uses.
+    // Mach TRUST_FILE is the dyldhook early-boot path; keep as fallback.
+    int st = trust_file_xpc(fd);
+    const char *via = "xpc";
+    if (st != 0) {
+        int machSt = trust_file_mach(fd);
+        if (machSt == 0) {
+            st = 0;
+            via = "mach";
+        } else if (st < 0) {
+            st = machSt;
+            via = "mach";
+        }
+    }
+    close(fd);
+
+    if (statusOut && statusLen) {
+        if (st == 0) {
+            snprintf(statusOut, statusLen, "trust ok (%s) %s", via, path);
+        } else {
+            snprintf(statusOut, statusLen, "trust status=%d (%s) %s", st, via, path);
+        }
+    }
+    return st;
 }
 
 int dopamine_persona_fix_child(int childPid, unsigned uid, unsigned gid, char *statusOut, size_t statusLen) {
