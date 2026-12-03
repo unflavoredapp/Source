@@ -2,8 +2,10 @@ import Darwin
 import Foundation
 
 // TrollStore / Dopamine persona spawn — lets a privileged host escape the app sandbox
-// the same way `spawnRoot` does in NewTerm-adjacent tooling.
+// the same way `spawnRoot` / systemhook does on Dopamine 3.x.
 private let POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE: UInt32 = 1
+/// Darwin `POSIX_SPAWN_START_SUSPENDED` — required for the iOS 17.6+ root persona dance.
+private let POSIX_SPAWN_START_SUSPENDED: Int16 = 0x0080
 
 // Darwin imports posix_spawnattr_t as Optional — &attr is UnsafeMutablePointer<posix_spawnattr_t?>.
 @_silgen_name("posix_spawnattr_set_persona_np")
@@ -85,10 +87,11 @@ enum ExternalProcess {
             }
         }
 
-        // Dopamine 3.x / iOS 26: sandboxed hosts need jbserver /var/jb exec extensions
-        // AND a trust-cache entry before posix_spawn of jailbreak tools. NewTerm gets both
-        // via systemhook; we mirror that explicitly so Prefer AppStoreCTL works in-app.
+        // Dopamine 3.x / iOS 26: elevate (PERSONA_FIX → uid 0), then jbserver /var/jb
+        // exec extensions + trust-cache before posix_spawn. NewTerm gets this via
+        // systemhook + spawnRoot; we mirror it so Prefer AppStoreCTL works in-app.
         ensureDopamineJBExec()
+        elevateIfPossible()
         trustExecutableForSpawn(executable)
 
         // Note: posix_spawn_file_actions_addchdir_np is unavailable on iOS.
@@ -249,17 +252,39 @@ enum ExternalProcess {
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
 
+        // Desired credentials after spawn. On iOS 17.6+ / Dopamine 26, Apple blocks
+        // non-root → root persona overrides at posix_spawn time, so we spawn suspended
+        // with our *current* uid/gid, then jbserver PERSONA_FIX rewrites ucred (same
+        // dance as Dopamine systemhook `spawn_exec_hook_common`).
+        let desiredUID: uid_t
+        let desiredGID: gid_t
+        var needsSuspendedPersonaFix = false
         switch mode {
         case .personaRoot:
+            desiredUID = 0
+            desiredGID = 0
             _ = posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE)
-            _ = posix_spawnattr_set_persona_uid_np(&attr, 0)
-            _ = posix_spawnattr_set_persona_gid_np(&attr, 0)
+            if getuid() != 0 {
+                // posix_spawn would EPERM if we ask for uid 0 directly while non-root.
+                _ = posix_spawnattr_set_persona_uid_np(&attr, getuid())
+                _ = posix_spawnattr_set_persona_gid_np(&attr, getgid())
+                var flags: Int16 = 0
+                _ = posix_spawnattr_getflags(&attr, &flags)
+                _ = posix_spawnattr_setflags(&attr, flags | POSIX_SPAWN_START_SUSPENDED)
+                needsSuspendedPersonaFix = true
+            } else {
+                _ = posix_spawnattr_set_persona_uid_np(&attr, 0)
+                _ = posix_spawnattr_set_persona_gid_np(&attr, 0)
+            }
         case .personaMobile:
+            desiredUID = 501
+            desiredGID = 501
             _ = posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE)
             _ = posix_spawnattr_set_persona_uid_np(&attr, 501)
             _ = posix_spawnattr_set_persona_gid_np(&attr, 501)
         case .plain:
-            break
+            desiredUID = getuid()
+            desiredGID = getgid()
         }
 
         let argvOwned = ([executable] + arguments).map { strdup($0) } + [nil]
@@ -299,16 +324,34 @@ enum ExternalProcess {
             throw Failure.spawn(detail)
         }
 
-        // Dopamine 3.x: persona posix_spawn alone is not enough — jbserver must rewrite
-        // the child's ucred (PERSONA_FIX) when we asked for root/mobile override.
-        if mode == .personaRoot || mode == .personaMobile {
+        // Dopamine 3.x: PERSONA_FIX rewrites the child's ucred (requires persona-mgmt).
+        // For the suspended root dance, resume only after the fix lands.
+        if mode == .personaRoot || mode == .personaMobile || needsSuspendedPersonaFix {
             var fixBuf = [CChar](repeating: 0, count: 192)
-            let uid: UInt32 = (mode == .personaRoot) ? 0 : 501
-            let gid: UInt32 = uid
-            _ = dopamine_persona_fix_child(Int32(pid), uid, gid, &fixBuf, fixBuf.count)
+            let fixRC = dopamine_persona_fix_child(
+                Int32(pid),
+                UInt32(desiredUID),
+                UInt32(desiredGID),
+                &fixBuf,
+                fixBuf.count
+            )
             let fixNote = String(cString: fixBuf)
             if !fixNote.isEmpty {
                 dopamineElevateNote = fixNote
+            }
+            if needsSuspendedPersonaFix {
+                if fixRC != 0 {
+                    // Child is still suspended as non-root — kill it so we can retry
+                    // persona-mobile / plain rather than hang on waitpid.
+                    kill(pid, SIGKILL)
+                    close(outPipe[0])
+                    close(errPipe[0])
+                    _ = waitpid(pid, nil, 0)
+                    throw Failure.spawn(
+                        "persona_fix failed after suspended root spawn [\(mode.rawValue)] — \(fixNote.isEmpty ? "rc=\(fixRC)" : fixNote)"
+                    )
+                }
+                kill(pid, SIGCONT)
             }
         }
 
