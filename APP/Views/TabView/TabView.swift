@@ -149,6 +149,43 @@ struct TabbarView: View {
                 }
                 .preferredColorScheme(.dark)
             }
+            .sheet(isPresented: $accountChrome.presentAppearance) {
+                NavigationStack {
+                    AppearanceView()
+                        .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("done".localized) { accountChrome.presentAppearance = false }
+                            }
+                        }
+                }
+                .preferredColorScheme(.dark)
+            }
+            .sheet(isPresented: $accountChrome.presentCertificates) {
+                NavigationStack {
+                    SettingsCertificatesView()
+                        .environmentObject(themeManager)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("done".localized) { accountChrome.presentCertificates = false }
+                            }
+                        }
+                }
+                .preferredColorScheme(.dark)
+            }
+            .sheet(isPresented: $accountChrome.presentInstallMethod) {
+                NavigationStack {
+                    InstallMethodSettingsView()
+                        .environmentObject(themeManager)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("done".localized) { accountChrome.presentInstallMethod = false }
+                            }
+                        }
+                }
+                .preferredColorScheme(.dark)
+            }
     }
 
     @ViewBuilder
