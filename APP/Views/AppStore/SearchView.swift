@@ -1924,8 +1924,32 @@ struct SearchView: SwiftUI.View {
                 guard selectedApp?.trackId == adamId else { return }
                 devicePackageOffers = rows
                 isLoadingDevicePackages = false
+                // Keep the detail chrome on a fetchable family when the open
+                // search filter has no Store package for this title.
+                let available = rows.filter(\.isAvailable)
+                if !available.isEmpty,
+                   !available.contains(where: { $0.family == searchType }),
+                   let first = available.first {
+                    selectDevicePackageFamily(first.family, reloadOffers: false)
+                }
             }
         }
+    }
+
+    /// Switch the open detail to another device family's package + metadata.
+    @MainActor
+    private func selectDevicePackageFamily(_ family: DeviceFamily, reloadOffers: Bool = false) {
+        guard let app = selectedApp else {
+            searchType = family
+            return
+        }
+        if searchType == family, !reloadOffers {
+            // Still refresh size / requires / screenshots for the active family.
+            Task { await refreshSelectedAppMetadata(for: app, deviceFamily: family) }
+            return
+        }
+        searchType = family
+        loadVersionsForApp(app, reloadDevicePackages: reloadOffers)
     }
 
     @MainActor
@@ -1984,7 +2008,11 @@ struct SearchView: SwiftUI.View {
         return request.runtime.status
     }
 
-    func loadVersionsForApp(_ app: iTunesSearchResult, allowRetry: Bool = true) {
+    func loadVersionsForApp(
+        _ app: iTunesSearchResult,
+        allowRetry: Bool = true,
+        reloadDevicePackages: Bool = true
+    ) {
 
         let isRetry = !allowRetry
         if !isRetry {
@@ -1993,10 +2021,12 @@ struct SearchView: SwiftUI.View {
             availableVersions = []
             selectedVersionId = ""
             detailDownloadRequest = nil
-            devicePackageOffers = []
             isLoadingVersions = true
             showVersionPicker = true
-            loadDevicePackageOffers(for: app)
+            if reloadDevicePackages {
+                devicePackageOffers = []
+                loadDevicePackageOffers(for: app)
+            }
         }
 
         if !isRetry, app.trackId > 0,
@@ -2528,61 +2558,91 @@ struct SearchView: SwiftUI.View {
 
     @ViewBuilder
     private func devicePackagesSection(app: iTunesSearchResult?, accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("device_packages_title".localized)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.secondary)
+        let available = devicePackageOffers.filter(\.isAvailable)
+        let selected = available.first(where: { $0.family == searchType }) ?? available.first
 
-            if isLoadingDevicePackages && devicePackageOffers.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView().tint(accent)
-                    Text("loading_versions".localized)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(devicePackageOffers) { row in
-                        HStack(spacing: 10) {
-                            Image(systemName: row.family.systemImage)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(row.isAvailable ? accent : .secondary)
-                                .frame(width: 22)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.family.displayName)
-                                    .font(.system(size: 13, weight: .semibold))
+        // Hide entirely when every platform is unavailable (after load).
+        if !isLoadingDevicePackages, available.isEmpty, !devicePackageOffers.isEmpty {
+            EmptyView()
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("device_packages_title".localized)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.secondary)
+
+                if isLoadingDevicePackages && available.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(accent)
+                        Text("loading_versions".localized)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else if let selected {
+                    HStack(spacing: 10) {
+                        Menu {
+                            ForEach(available) { row in
+                                Button {
+                                    selectDevicePackageFamily(row.family)
+                                } label: {
+                                    HStack {
+                                        Image(systemName: row.family.systemImage)
+                                        Text(row.family.displayName)
+                                        if let offer = row.offer {
+                                            Text(offer.displayVersion.map { "v\($0)" }
+                                                   ?? offer.externalVersionId)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        if row.family == searchType {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: selected.family.systemImage)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 22)
+                                Text(selected.family.displayName)
+                                    .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(.white)
-                                if let offer = row.offer {
-                                    Text(offer.displayVersion.map { "v\($0) · \(offer.externalVersionId)" }
+                                if let offer = selected.offer {
+                                    Text(offer.displayVersion.map { "v\($0)" }
                                            ?? offer.externalVersionId)
-                                        .font(.system(size: 11, design: .monospaced))
+                                        .font(.system(size: 12, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
-                                } else {
-                                    Text(row.errorDescription ?? "device_packages_unavailable".localized)
-                                        .font(.caption2)
+                                }
+                                if available.count > 1 {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 11, weight: .bold))
                                         .foregroundStyle(.secondary)
-                                        .lineLimit(2)
                                 }
                             }
-                            Spacer(minLength: 8)
-                            if row.isAvailable, let app {
-                                Button("device_packages_download".localized) {
-                                    Task { await downloadDevicePackage(app: app, row: row) }
-                                }
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(accent)
-                                .disabled(detailDownloadRequest != nil)
-                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.white.opacity(0.04))
+                            )
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.white.opacity(0.04))
-                        )
+                        .disabled(available.count < 2)
+
+                        Spacer(minLength: 8)
+
+                        if let app {
+                            Button("device_packages_download".localized) {
+                                Task { await downloadDevicePackage(app: app, row: selected) }
+                            }
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(accent)
+                            .disabled(detailDownloadRequest != nil)
+                        }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(selected.family.displayName)")
                 }
             }
         }
