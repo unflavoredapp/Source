@@ -8,6 +8,9 @@ struct CreateFreeAppleIDView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.dismiss) private var dismiss
 
+    /// When true (chrome dropdown), finish by returning to the open Apple ID panel instead of full-screen Add Account.
+    var prefersExternalSignIn: Bool = false
+
     @State private var selectedCountry = (Locale.current.region?.identifier ?? "US").uppercased()
     @State private var showSafari = false
     @State private var showAddAccount = false
@@ -212,6 +215,11 @@ struct CreateFreeAppleIDView: View {
     }
 
     private func presentAddAccount() {
+        if prefersExternalSignIn {
+            dismiss()
+            AccountChromeController.shared.panelShown = true
+            return
+        }
         accountsBeforeSignIn = appStore.savedAccounts.count
         showAddAccount = true
     }

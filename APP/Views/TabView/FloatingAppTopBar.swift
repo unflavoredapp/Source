@@ -464,13 +464,16 @@ private struct TopBarFloatingChrome: ViewModifier {
     }
 }
 
-/// AirShare `AccountChip` — SIGN IN + UnL code (or role when elevated).
+/// AirShare `AccountChip` — Apple ID sign-in until authenticated; then UnL + Apple ID.
 struct SettingsAccountChip: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
     @ObservedObject private var accountChrome = AccountChromeController.shared
     @EnvironmentObject private var themeManager: ThemeManager
+    @EnvironmentObject private var appStore: AppStore
     /// Optional override; default opens the UnL account dropdown.
     var onTap: (() -> Void)? = nil
+
+    private var isSignedIn: Bool { appStore.selectedAccount != nil }
 
     var body: some View {
         Button(action: {
@@ -479,7 +482,11 @@ struct SettingsAccountChip: View {
                 onTap()
             } else {
                 ThemePaletteController.shared.panelShown = false
-                accountChrome.panelShown.toggle()
+                if accountChrome.panelShown {
+                    accountChrome.closeIfAllowed()
+                } else {
+                    accountChrome.panelShown = true
+                }
             }
         }) {
             HStack(spacing: 6) {
@@ -487,7 +494,7 @@ struct SettingsAccountChip: View {
                     Text(chipTitle)
                         .font(.system(size: 8, weight: .heavy, design: .monospaced))
                         .foregroundStyle(.secondary)
-                    Text(fingerprint.code)
+                    Text(chipSubtitle)
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(themeManager.accentColor)
                         .lineLimit(1)
@@ -509,9 +516,19 @@ struct SettingsAccountChip: View {
     }
 
     private var chipTitle: String {
+        if !isSignedIn { return "APPLE ID" }
         if fingerprint.privilege != .standard {
             return fingerprint.privilege.title.uppercased()
         }
-        return "SIGN IN"
+        if let email = appStore.selectedAccount?.email, !email.isEmpty {
+            let local = email.split(separator: "@").first.map(String.init) ?? email
+            return local.uppercased()
+        }
+        return "APPLE ID"
+    }
+
+    private var chipSubtitle: String {
+        if isSignedIn { return fingerprint.code }
+        return "sign_in".localized
     }
 }
