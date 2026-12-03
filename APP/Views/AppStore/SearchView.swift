@@ -2431,8 +2431,6 @@ struct SearchView: SwiftUI.View {
                 VStack(alignment: .leading, spacing: 18) {
                     appleInfoCard(app: app, accent: accent, deviceFamily: searchType)
 
-                    devicePackagesSection(app: app, accent: accent)
-
                     Text("SCREENSHOTS")
                         .font(.system(size: 13, weight: .bold))
                         .kerning(1.5)
@@ -2553,98 +2551,6 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    @ViewBuilder
-    private func devicePackagesSection(app: iTunesSearchResult?, accent: Color) -> some View {
-        let available = devicePackageOffers.filter(\.isAvailable)
-        let selected = available.first(where: { $0.family == searchType }) ?? available.first
-
-        // Hide entirely when every platform is unavailable (after load).
-        if !isLoadingDevicePackages, available.isEmpty, !devicePackageOffers.isEmpty {
-            EmptyView()
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("device_packages_title".localized)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.secondary)
-
-                if isLoadingDevicePackages && available.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView().tint(accent)
-                        Text("loading_versions".localized)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else if let selected {
-                    HStack(spacing: 10) {
-                        Menu {
-                            ForEach(available) { row in
-                                Button {
-                                    selectDevicePackageFamily(row.family)
-                                } label: {
-                                    HStack {
-                                        Image(systemName: row.family.systemImage)
-                                        Text(row.family.displayName)
-                                        if let offer = row.offer {
-                                            Text(offer.displayVersion.map { "v\($0)" }
-                                                   ?? offer.externalVersionId)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        if row.family == searchType {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: selected.family.systemImage)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(accent)
-                                    .frame(width: 22)
-                                Text(selected.family.displayName)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                if let offer = selected.offer {
-                                    Text(offer.displayVersion.map { "v\($0)" }
-                                           ?? offer.externalVersionId)
-                                        .font(.system(size: 12, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                if available.count > 1 {
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.white.opacity(0.04))
-                            )
-                        }
-                        .disabled(available.count < 2)
-
-                        Spacer(minLength: 8)
-
-                        if let app {
-                            Button("device_packages_download".localized) {
-                                Task { await downloadDevicePackage(app: app, row: selected) }
-                            }
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(accent)
-                            .disabled(detailDownloadRequest != nil)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(selected.family.displayName)")
-                }
-            }
-        }
-    }
-
     private func appleInfoCard(
         app: iTunesSearchResult?,
         accent: Color,
@@ -2742,10 +2648,83 @@ struct SearchView: SwiftUI.View {
                     "REQUIRES",
                     accent: accent
                 )
+                devicePackagesMetaSlot(accent: accent)
             }
             .frame(width: 74)
         }
         .padding(.vertical, 10)
+    }
+
+    /// Compact device picker in the meta column: icon + chevron, small title under.
+    @ViewBuilder
+    private func devicePackagesMetaSlot(accent: Color) -> some View {
+        let available = devicePackageOffers.filter(\.isAvailable)
+        let selected = available.first(where: { $0.family == searchType }) ?? available.first
+        let hideSlot = !isLoadingDevicePackages && available.isEmpty && !devicePackageOffers.isEmpty
+
+        if hideSlot {
+            EmptyView()
+        } else {
+            VStack(spacing: 4) {
+                if isLoadingDevicePackages && selected == nil {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(accent)
+                        .frame(height: 18)
+                } else if let selected {
+                    Menu {
+                        ForEach(available) { row in
+                            Button {
+                                selectDevicePackageFamily(row.family)
+                            } label: {
+                                HStack {
+                                    Image(systemName: row.family.systemImage)
+                                    Text(row.family.displayName)
+                                    if let offer = row.offer {
+                                        Text(offer.displayVersion.map { "v\($0)" }
+                                               ?? offer.externalVersionId)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if row.family == searchType {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: selected.family.systemImage)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(accent)
+                            if available.count > 1 {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(accent.opacity(0.85))
+                            }
+                        }
+                        .frame(height: 18)
+                    }
+                    .disabled(available.count < 2)
+                    .accessibilityLabel("\(selected.family.displayName)")
+                    .accessibilityHint("device_packages_title".localized)
+                } else {
+                    Image(systemName: searchType.systemImage)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(accent.opacity(0.45))
+                        .frame(height: 18)
+                }
+
+                Text("device_packages_title".localized)
+                    .font(.system(size: 8, weight: .semibold))
+                    .kerning(0.4)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        }
     }
 
     private func appleStat(_ value: String, _ label: String, accent: Color) -> some View {
