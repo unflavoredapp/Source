@@ -2762,7 +2762,7 @@ struct SearchView: SwiftUI.View {
     }
 
     /// Prefer AppStoreCTL when toggled on for free apps.
-    /// Spawn EPERM falls back to Store CDN + FairPlay inside `AppStoreCtlSession`.
+    /// On Dopamine, spawn uses jbserver checkin + trust-cache (see `ExternalProcess`).
     /// Availability is checked when starting CTL (refresh + error), not used to gate routing.
     /// CTL only installs onto this phone/pad — TV / Watch / Mac must use CDN download.
     private var prefersAppStoreCtlPath: Bool {

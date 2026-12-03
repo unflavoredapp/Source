@@ -85,9 +85,11 @@ enum ExternalProcess {
             }
         }
 
-        // Dopamine 26: sandboxed hosts need jbserver /var/jb exec extensions
-        // before posix_spawn of jailbreak tools (same capability NewTerm gets via systemhook).
+        // Dopamine 3.x / iOS 26: sandboxed hosts need jbserver /var/jb exec extensions
+        // AND a trust-cache entry before posix_spawn of jailbreak tools. NewTerm gets both
+        // via systemhook; we mirror that explicitly so Prefer AppStoreCTL works in-app.
         ensureDopamineJBExec()
+        trustExecutableForSpawn(executable)
 
         // Note: posix_spawn_file_actions_addchdir_np is unavailable on iOS.
         // Cwd is applied in runLoginShell via `cd … &&` (see below). Direct
@@ -95,7 +97,9 @@ enum ExternalProcess {
         _ = currentDirectory
 
         var lastError: Error = Failure.spawn("unknown")
-        for mode in [SpawnMode.personaRoot, SpawnMode.personaMobile, SpawnMode.plain] {
+        // Prefer plain spawn once extensions + trust are in place; persona is a fallback
+        // for hosts that still need uid0 (TrollStore / platformized installs).
+        for mode in [SpawnMode.plain, SpawnMode.personaRoot, SpawnMode.personaMobile] {
             do {
                 return try runOnce(
                     executable: executable,
@@ -108,6 +112,12 @@ enum ExternalProcess {
                 lastError = error
                 // Missing binary — no point retrying other spawn modes.
                 if case Failure.notFound = error { throw error }
+                // On EPERM, refresh checkin once and retry remaining modes.
+                if let fail = error as? Failure, fail.isPermissionDenied {
+                    dopamine_reset_jb_exec_cache()
+                    ensureDopamineJBExec()
+                    trustExecutableForSpawn(executable)
+                }
                 continue
             }
         }
@@ -162,15 +172,42 @@ enum ExternalProcess {
 
     /// Cached Dopamine jbserver checkin status (for decrypt console lines).
     private(set) static var dopamineCheckinNote: String?
+    /// Last trust-cache note (path → status) for the decrypt console.
+    private(set) static var dopamineTrustNote: String?
+
+    /// Explicit preflight for Prefer AppStoreCTL: checkin + trust the CLI path (and common shells).
+    @discardableResult
+    static func prepareJailbreakSpawn(executable: String) -> Bool {
+        ensureDopamineJBExec()
+        trustExecutableForSpawn(executable)
+        // Also trust rootless shells — runLoginShell spawns bash first, then execs the CLI.
+        for shell in ["/var/jb/bin/bash", "/var/jb/usr/bin/bash", "/var/jb/bin/sh", "/var/jb/usr/bin/sh"] {
+            trustExecutableForSpawn(shell)
+        }
+        return (dopamineCheckinNote ?? "").contains("ok")
+    }
 
     private static func ensureDopamineJBExec() {
-        if dopamineCheckinNote != nil { return }
         var buf = [CChar](repeating: 0, count: 256)
         let rc = dopamine_ensure_jb_exec(&buf, buf.count)
         let note = String(cString: buf)
         dopamineCheckinNote = note.isEmpty
             ? (rc > 0 ? "dopamine checkin ok" : "dopamine checkin skipped")
             : note
+    }
+
+    /// Ask jbserver to trust-cache `executable` so posix_spawn is not EPERM'd by AMFI.
+    private static func trustExecutableForSpawn(_ executable: String) {
+        var buf = [CChar](repeating: 0, count: 256)
+        let rc = dopamine_trust_file_by_path(executable, &buf, buf.count)
+        let note = String(cString: buf)
+        // Keep the most recent note; preflight may trust several paths.
+        let rendered = note.isEmpty
+            ? (rc == 0 ? "trust ok \(executable)" : "trust \(executable) status=\(rc)")
+            : note
+        if rc == 0 || dopamineTrustNote == nil {
+            dopamineTrustNote = rendered
+        }
     }
 
     private static func runOnce(
