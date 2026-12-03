@@ -735,7 +735,7 @@ struct SourceDetailView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 14) {
                 SourceIcon(url: app.iconURL, side: 56, fallback: app.name, accent: accent)
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Text(app.name)
                             .font(.system(size: 19, weight: .bold))
@@ -770,44 +770,56 @@ struct SourceDetailView: View {
                                 .clipShape(Capsule())
                         }
                     }
-                    Text("\(app.sizeMB) | \(app.version) | \(app.subtitle)")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                     if !app.description.isEmpty {
-                        Text(app.description)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        ScrollView(.vertical, showsIndicators: false) {
+                            Text(app.description)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 36)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { openGroup = g }
-                Spacer(minLength: 8)
-                Button {
-                    Task { await download(app) }
-                } label: {
-                    Group {
-                        if downloading == app.id {
-                            ZStack {
-                                Circle().stroke(accent.opacity(0.25), lineWidth: 3)
-                                Circle()
-                                    .trim(from: 0, to: max(0.05, progress))
-                                    .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
+
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(app.sizeMB)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Button {
+                        Task { await download(app) }
+                    } label: {
+                        Group {
+                            if downloading == app.id {
+                                ZStack {
+                                    Circle().stroke(accent.opacity(0.25), lineWidth: 3)
+                                    Circle()
+                                        .trim(from: 0, to: max(0.05, progress))
+                                        .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                        .rotationEffect(.degrees(-90))
+                                }
+                            } else if have {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 22, weight: .bold))
+                            } else {
+                                Image(systemName: "arrow.down")
+                                    .font(.system(size: 20, weight: .bold))
                             }
-                        } else if have {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 22, weight: .bold))
-                        } else {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 20, weight: .bold))
                         }
+                        .frame(width: 30, height: 30)
+                        .foregroundStyle(accent)
                     }
-                    .frame(width: 30, height: 30)
-                    .foregroundStyle(accent)
+                    .disabled(downloading != nil || app.downloadURL == nil)
+
+                    Text(app.version)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .disabled(downloading != nil || app.downloadURL == nil)
             }
             .contentShape(Rectangle())
             .onTapGesture { openGroup = g }

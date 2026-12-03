@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Decrypt / App Store search row — Browse-style layout (size | version | provider,
-/// one-line description, download affordance, screenshot carousel).
+/// Decrypt / App Store search row — Browse-style layout (title + 2-line scroll
+/// description; size above download, version below).
 struct AppSearchResultCardView: View {
     let app: iTunesSearchResult
     let onTap: () -> Void
@@ -19,12 +19,6 @@ struct AppSearchResultCardView: View {
 
     private var accent: Color { themeManager.accentColor }
 
-    private var metaLine: String {
-        [app.formattedFileSize, app.version, app.artistName ?? app.sellerName ?? ""]
-            .filter { !$0.isEmpty }
-            .joined(separator: " | ")
-    }
-
     private var descriptionLine: String {
         let raw = (app.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return "" }
@@ -38,29 +32,42 @@ struct AppSearchResultCardView: View {
         VStack(alignment: .center, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
                 appIconView
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(app.name)
                         .font(.system(size: 19, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    if !metaLine.isEmpty {
-                        Text(metaLine)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
                     if !descriptionLine.isEmpty {
-                        Text(descriptionLine)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        ScrollView(.vertical, showsIndicators: false) {
+                            Text(descriptionLine)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 36)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onTap)
 
-                trailingAction
+                VStack(alignment: .trailing, spacing: 6) {
+                    if !app.formattedFileSize.isEmpty {
+                        Text(app.formattedFileSize)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    trailingAction
+
+                    if !app.version.isEmpty {
+                        Text(app.version)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
