@@ -198,23 +198,27 @@ class StoreRequest {
     }
 
     private func downloadBody(appIdentifier: String, appVersion: String?) -> [String: Any] {
+        // Pre-#186 phone body — do not add creditDisplay; DownloadDispatch rejects
+        // some enriched bags under the classic Configurator auth headers.
         var body: [String: Any] = [
             "guid": GUIDCache.shared.get(),
             "salableAdamId": NSNumber(value: UInt64(appIdentifier) ?? 0),
-            "serialNumber": "0",
-            "creditDisplay": ""
+            "serialNumber": "0"
         ]
         if let v = appVersion, !v.isEmpty { body["externalVersionId"] = v }
         return body
     }
 
-    /// Download endpoints to try, ordered for the requested device family.
-    /// Mixes DownloadDispatch (classic + Mac short path) with volumeStore hosts
-    /// (pod → bag/p25 → buy) so TV/Watch/Mac acquisitions can land without AppStoreMacClient.
-    private func downloadDispatchURLs(guid: String, account: Account, deviceFamily: DeviceFamily) -> [URL] {
-        let classic =
+    private func classicDownloadDispatchURL(guid: String) -> URL {
+        URL(string:
             "https://downloaddispatch.itunes.apple.com/WebObjects/DownloadDispatch.woa/wa/ent/download?guid=\(guid)"
-        // apple-auth Mac client uses the short path; try it first for Mac packages.
+        )!
+    }
+
+    /// Download endpoints for non-phone families only.
+    /// Phone/pad stay on the classic DownloadDispatch path that worked before #186.
+    private func downloadDispatchURLs(guid: String, account: Account, deviceFamily: DeviceFamily) -> [URL] {
+        let classic = classicDownloadDispatchURL(guid: guid).absoluteString
         let short = "https://downloaddispatch.itunes.apple.com/ent/download?guid=\(guid)"
         let volumePath = "/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct?guid=\(guid)"
         var volumeHosts: [String] = []
@@ -222,7 +226,6 @@ class StoreRequest {
             volumeHosts.append("https://p\(account.pod)-buy.itunes.apple.com")
         }
         if let bag = bagManager.entDownloadBaseURL, !bag.isEmpty {
-            // bag may be a full volumeStore URL or a host — normalize to host.
             if let hostURL = URL(string: bag), let scheme = hostURL.scheme, let host = hostURL.host {
                 volumeHosts.append("\(scheme)://\(host)")
             } else {
@@ -244,6 +247,10 @@ class StoreRequest {
         }
 
         switch deviceFamily {
+        case .phone, .pad:
+            // Never fall through to volumeStore for phone/pad — empty bags were
+            // masking classic notOwned / auth failures after #186.
+            appendUnique(classic)
         case .mac:
             appendUnique(short)
             appendUnique(classic)
@@ -252,33 +259,39 @@ class StoreRequest {
             for host in volumeHosts { appendUnique(host + volumePath) }
             appendUnique(classic)
             appendUnique(short)
-        case .phone, .pad:
-            appendUnique(classic)
-            for host in volumeHosts { appendUnique(host + volumePath) }
-            appendUnique(short)
         }
         return ordered.compactMap { URL(string: $0) }
     }
 
     private func downloadHeaders(account: Account, deviceFamily: DeviceFamily) -> [String: String] {
-        var headers = authHeaders(account)
-        headers["Content-Type"] = "application/x-apple-plist"
-        headers["Accept"] = "*/*"
-        headers["Accept-Language"] = "en-US"
-        headers["X-Apple-Tz"] = "0"
+        // Phone/pad: pre-#186 — authHeaders only (form-urlencoded Content-Type +
+        // HTTPClient Configurator UA). Do not advertise me.majd.ipatool.
         switch deviceFamily {
+        case .phone, .pad:
+            return authHeaders(account)
         case .mac:
+            var headers = authHeaders(account)
+            headers["Content-Type"] = "application/x-apple-plist"
+            headers["Accept"] = "*/*"
+            headers["Accept-Language"] = "en-US"
+            headers["X-Apple-Tz"] = "0"
             headers["User-Agent"] = macCommerceUserAgent()
             headers["X-Apple-Client-Application"] = "com.apple.AppStore"
             headers["X-Guid"] = GUIDCache.shared.get()
             if !account.dsPersonId.isEmpty {
                 headers["iCloud-DSID"] = account.dsPersonId
             }
-        case .phone, .pad, .tv, .watch, .vision:
+            return headers
+        case .tv, .watch, .vision:
+            var headers = authHeaders(account)
+            headers["Content-Type"] = "application/x-apple-plist"
+            headers["Accept"] = "*/*"
+            headers["Accept-Language"] = "en-US"
+            headers["X-Apple-Tz"] = "0"
             headers["User-Agent"] = commerceUserAgent()
             headers["X-Apple-Client-Application"] = "me.majd.ipatool"
+            return headers
         }
-        return headers
     }
 
     func download(
@@ -354,13 +367,30 @@ class StoreRequest {
                 // Soft endpoint miss — try the next host/path before failing hard.
                 if ["5002", "2059"].contains(ft) {
                     lastError = StoreError.fromFailureType(ft)
+                    // Phone/pad only hit classic — treat soft misses as final.
+                    if deviceFamily == .phone || deviceFamily == .pad {
+                        throw lastError ?? StoreError.invalidResponse
+                    }
                     continue
                 }
                 let response = try parseDownloadResponse(plist: plist)
                 let rawSongList = plist["songList"] as? [[String: Any]] ?? []
+                // Empty bags from volumeStore must not count as success.
+                guard !rawSongList.isEmpty else {
+                    lastError = StoreError.notOwned
+                    if deviceFamily == .phone || deviceFamily == .pad {
+                        throw StoreError.notOwned
+                    }
+                    continue
+                }
                 return (response, rawSongList)
             } catch let storeError as StoreError {
                 lastError = storeError
+                // Phone/pad: classic DownloadDispatch is authoritative — don't mask
+                // notOwned / invalidResponse by falling through to other hosts.
+                if deviceFamily == .phone || deviceFamily == .pad {
+                    throw storeError
+                }
                 switch storeError {
                 case .notOwned, .invalidLicense, .licenseExpired, .invalidResponse,
                      .serverError, .serverErrorWithDetails, .unknownError, .genericError:
@@ -371,6 +401,9 @@ class StoreRequest {
                 }
             } catch {
                 lastError = error
+                if deviceFamily == .phone || deviceFamily == .pad {
+                    throw error
+                }
             }
         }
         throw lastError ?? StoreError.invalidResponse
@@ -387,20 +420,69 @@ class StoreRequest {
         return try await download(appIdentifier: appIdentifier, account: account, appVersion: nil)
     }
 
-    /// Hand-rolled free-app acquisition (apple-auth `acquire_free` parity): includes
-    /// kbsync + serialNumber. Optional `deviceFamily` tweaks client headers for Mac/TV/etc.
+    /// Free-app acquisition. Phone/pad keep the pre-#186 thin buyProduct; Mac/TV/Watch/Vision
+    /// use the hand-rolled kbsync + serial path (apple-auth `acquire_free` parity).
     func purchase(
         appIdentifier: String,
         account: Account,
         deviceFamily: DeviceFamily = .phone
     ) async throws -> StorePurchaseResponse {
-        try await performPurchase(
-            appIdentifier: appIdentifier,
-            account: account,
-            deviceFamily: deviceFamily,
-            pricingParameters: "STDQ",
-            triedArcade: false
+        switch deviceFamily {
+        case .phone, .pad:
+            return try await performLegacyPhonePurchase(appIdentifier: appIdentifier, account: account)
+        case .mac, .tv, .watch, .vision:
+            return try await performPurchase(
+                appIdentifier: appIdentifier,
+                account: account,
+                deviceFamily: deviceFamily,
+                pricingParameters: "STDQ",
+                triedArcade: false
+            )
+        }
+    }
+
+    /// Pre-#186 buyProduct — no Client-Application / kbsync / serial enrichment.
+    private func performLegacyPhonePurchase(
+        appIdentifier: String,
+        account: Account
+    ) async throws -> StorePurchaseResponse {
+        let guid = GUIDCache.shared.get()
+        let body: [String: Any] = [
+            "appExtVrsId": "0",
+            "buyWithoutAuthorization": "true",
+            "guid": guid,
+            "hasAskedToFulfillPreorder": "true",
+            "hasDoneAgeCheck": "true",
+            "price": "0",
+            "pricingParameters": "STDQ",
+            "productType": "C",
+            "salableAdamId": appIdentifier
+        ]
+        var headers = authHeaders(account)
+        headers["Content-Type"] = "application/x-apple-plist"
+        let url = URL(string: "https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/buyProduct")!
+        let (plist, _) = try await storePlist(
+            url,
+            body: try HTTPClient.encodePlist(body),
+            headers: headers,
+            guid: guid
         )
+        let ft = plistString(plist["failureType"])
+        if ft == "5002" {
+            let customerMessage = plistString(plist["customerMessage"]).lowercased()
+            if customerMessage.contains("already purchased") || customerMessage.contains("已购买") {
+                return StorePurchaseResponse(
+                    dsPersonId: account.dsPersonId,
+                    jingleDocType: "purchaseSuccess",
+                    jingleAction: "buyProduct",
+                    pings: nil
+                )
+            }
+            if !customerMessage.isEmpty {
+                throw StoreError.unknown(customerMessage)
+            }
+        }
+        return try parsePurchaseResponse(plist: plist)
     }
 
     private func performPurchase(
@@ -441,9 +523,11 @@ class StoreRequest {
         case .mac:
             headers["User-Agent"] = macCommerceUserAgent()
             headers["X-Apple-Client-Application"] = "com.apple.AppStore"
-        case .tv, .watch, .vision, .phone, .pad:
+        case .tv, .watch, .vision:
             headers["User-Agent"] = commerceUserAgent()
             headers["X-Apple-Client-Application"] = "me.majd.ipatool"
+        case .phone, .pad:
+            break
         }
         let buyHost = buyBaseURL.isEmpty ? "https://buy.itunes.apple.com" : buyBaseURL
         let url = URL(string: "\(buyHost)/WebObjects/MZFinance.woa/wa/buyProduct")!
@@ -514,8 +598,50 @@ class StoreRequest {
         deviceFamily: DeviceFamily = .phone,
         retried: Bool = false
     ) async throws -> [String: Any] {
-        // Reuse the hand-rolled multi-endpoint download so Mac/TV/Watch get the same
-        // URL + header strategy as ownership / PurchaseManager paths.
+        // Phone/pad: return the full classic DownloadDispatch plist (pre-#186) so
+        // callers still see failureType / customerMessage. Other families keep the
+        // multi-endpoint songList strategy.
+        if deviceFamily == .phone || deviceFamily == .pad {
+            let guid = GUIDCache.shared.get()
+            var body = downloadBody(appIdentifier: appIdentifier, appVersion: appVersion)
+            body["guid"] = guid
+            let kbsync = try await SAPSigner.shared.kbsync(
+                guid: guid,
+                dsid: account.dsPersonId,
+                useCache: true
+            )
+            body["kbsync"] = kbsync
+            let url = classicDownloadDispatchURL(guid: guid)
+            let (plist, _) = try await storePlist(
+                url,
+                body: try HTTPClient.encodePlist(body),
+                headers: authHeaders(account),
+                guid: guid
+            )
+            let ft = plistString(plist["failureType"])
+            if ["2034", "2042"].contains(ft), !retried,
+               let pwd = storedPassword(for: account.email), !pwd.isEmpty,
+               let fresh = try? await AuthenticationManager.shared.reauthenticate(
+                email: account.email,
+                password: pwd
+               ) {
+                await MainActor.run {
+                    AppStore.this.updateAccount(fresh)
+                    if AppStore.this.selectedAccount?.email == fresh.email {
+                        AppStore.this.selectedAccount = fresh
+                    }
+                }
+                return try await downloadRawPlist(
+                    appIdentifier: appIdentifier,
+                    account: fresh,
+                    appVersion: appVersion,
+                    deviceFamily: deviceFamily,
+                    retried: true
+                )
+            }
+            return plist
+        }
+
         let result = try await performDownload(
             appIdentifier: appIdentifier,
             account: account,
