@@ -644,7 +644,7 @@ final class DecryptInboxStore: ObservableObject {
                 NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
                 SoundEffects.play(.success)
             } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
-                // Off-jailbreak only — JB FairPlay ENOMEM is worse than a copyable NewTerm command.
+                // CTL spawn EPERM / missing deps — FairPlay mremap on the inbox IPA.
                 job.log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
                 job.log.append("note   falling back to FairPlay on inbox IPA", level: .warning)
                 DecryptActivityManager.shared.update(

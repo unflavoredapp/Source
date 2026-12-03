@@ -1961,8 +1961,8 @@ struct DownloadCardView: SwiftUI.View {
             return
         }
 
-        // Prefer AppStoreCTL: pull + decrypt via CLI — never FairPlay mremap on CDN IPAs.
-        // (5) Soft fallback: forceFairPlay after CTL spawn/deps failure.
+        // Prefer AppStoreCTL: pull + decrypt via CLI when spawn works.
+        // Soft fallback: forceFairPlay after CTL spawn/deps failure (CDN IPA already on disk).
         // CTL installs onto this phone/pad only — skip for TV / Watch / Mac packages.
         if !forceFairPlay,
            AppStoreCtl.shared.isPreferred,
@@ -2216,7 +2216,7 @@ struct DownloadCardView: SwiftUI.View {
                 NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
                 SoundEffects.play(.rise)
             } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
-                // Off-jailbreak only — on JB this path is disabled (FairPlay → ENOMEM).
+                // CTL spawn EPERM / missing deps — FairPlay mremap on the already-downloaded IPA.
                 decryptTerminalCommand = ctl.terminalCommand
                 log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
                 log.append("note   falling back to FairPlay on the library IPA", level: .warning)
