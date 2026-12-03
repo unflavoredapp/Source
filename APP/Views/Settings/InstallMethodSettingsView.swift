@@ -324,6 +324,7 @@ struct InstallMethodSettingsView: View {
     }
 
     private var appStoreCtlCard: some View {
+        let supported = AppStoreCtl.isSupportedHost
         let available = appStoreCtl.isAvailable
         let jailbroken = EnvironmentDetector.shared.isJailbroken
         return panelBox(stroke: available ? accent.opacity(0.35) : hairline, glow: available) {
@@ -338,10 +339,12 @@ struct InstallMethodSettingsView: View {
                         Text("appstorectl_title".localized)
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.primary)
-                        Text(available
-                             ? (appStoreCtl.versionText.map { "appstorectl_found".localized + " · \($0)" }
-                                ?? "appstorectl_found".localized)
-                             : (jailbroken ? "appstorectl_missing_jb".localized : "appstorectl_missing".localized))
+                        Text(supported
+                             ? (available
+                                ? (appStoreCtl.versionText.map { "appstorectl_found".localized + " · \($0)" }
+                                   ?? "appstorectl_found".localized)
+                                : (jailbroken ? "appstorectl_missing_jb".localized : "appstorectl_missing".localized))
+                             : "appstorectl_host_only".localized)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -355,6 +358,7 @@ struct InstallMethodSettingsView: View {
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
+                    .disabled(!supported)
                 }
 
                 Toggle(isOn: $preferAppStoreCtl) {
@@ -367,11 +371,26 @@ struct InstallMethodSettingsView: View {
                     }
                 }
                 .tint(accent)
+                .disabled(!supported)
                 .onChangeCompat(of: preferAppStoreCtl) { enabled in
-                    if enabled { appStoreCtl.refresh() }
+                    if enabled {
+                        if supported {
+                            appStoreCtl.refresh()
+                        } else {
+                            preferAppStoreCtl = false
+                            appStoreCtl.isPreferred = false
+                        }
+                    }
+                }
+                .onAppear {
+                    // Drop a stale Prefer flag if this install is not JB/TrollStore.
+                    if !supported, preferAppStoreCtl {
+                        preferAppStoreCtl = false
+                        appStoreCtl.isPreferred = false
+                    }
                 }
 
-                Text("appstorectl_hint".localized)
+                Text(supported ? "appstorectl_hint".localized : "appstorectl_host_only".localized)
                     .font(.footnote)
                     .foregroundStyle(.primary.opacity(0.8))
 
