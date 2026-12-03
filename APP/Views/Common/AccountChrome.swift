@@ -27,6 +27,7 @@ struct AccountDropdownPanel: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var appStore: AppStore
     @ObservedObject private var accountChrome = AccountChromeController.shared
+    @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
 
     @State private var refreshing = false
     @State private var copied = false
@@ -50,6 +51,9 @@ struct AccountDropdownPanel: View {
 
     private var isSignedIn: Bool { appStore.selectedAccount != nil }
 
+    private var dropdownConfig: AccountDropdownConfig { tabBarStyleManager.accountDropdownConfig }
+    private var dropdownAppearance: FloatingChromeAppearance { dropdownConfig.appearance }
+
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 0) {
@@ -60,20 +64,24 @@ struct AccountDropdownPanel: View {
                 if isSignedIn {
                     signedInContent
                 } else {
+                    // Signed-out: Apple ID Login + Create Free only (no UnL / admin rows).
                     signInContent
                 }
             }
         }
         .frame(width: 300)
-        .frame(maxHeight: 520)
-        .background {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color(white: 0.10).opacity(0.94))
-                )
-        }
+        .frame(maxHeight: isSignedIn ? 520 : 420)
+        .background { dropdownChromeBackground }
+        .clipShape(RoundedRectangle(cornerRadius: dropdownConfig.cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: dropdownConfig.cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(dropdownAppearance.borderOpacity), lineWidth: 1)
+        )
+        .shadow(
+            color: Color.black.opacity(dropdownAppearance.shadowOpacity),
+            radius: dropdownAppearance.shadowRadius,
+            y: 8
+        )
         .onChangeCompat(of: showTwoFactorField) { active in
             accountChrome.blocksDismiss = active
         }
@@ -89,6 +97,19 @@ struct AccountDropdownPanel: View {
             AccountSheetView()
                 .environmentObject(appStore)
                 .environmentObject(themeManager)
+        }
+    }
+
+    private var dropdownChromeBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: dropdownConfig.cornerRadius, style: .continuous)
+        return ZStack {
+            if dropdownAppearance.useMaterial {
+                shape.fill(.ultraThinMaterial)
+            }
+            shape.fill(dropdownAppearance.fillColor)
+            if dropdownAppearance.tintOpacity > 0.01 {
+                shape.fill(dropdownAppearance.tintColor)
+            }
         }
     }
 
@@ -209,60 +230,6 @@ struct AccountDropdownPanel: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(14)
-            }
-            .buttonStyle(.plain)
-
-            Divider().overlay(Color.white.opacity(0.12))
-
-            // UnL license always visible under Apple ID login.
-            localAccountBlock
-                .padding(14)
-
-            Divider().overlay(Color.white.opacity(0.12))
-
-            signedOutUtilityActions
-        }
-    }
-
-    private var signedOutUtilityActions: some View {
-        VStack(spacing: 0) {
-            Button {
-                accountChrome.panelShown = false
-                accountChrome.presentAppearance = true
-            } label: {
-                actionRow(
-                    systemImage: "paintbrush.fill",
-                    title: "settings_appearance_color".localized.uppercased(),
-                    subtitle: "settings_appearance_hint".localized
-                )
-            }
-            .buttonStyle(.plain)
-
-            Divider().overlay(Color.white.opacity(0.12))
-
-            Button {
-                accountChrome.panelShown = false
-                accountChrome.presentCertificates = true
-            } label: {
-                actionRow(
-                    systemImage: "checkmark.seal.fill",
-                    title: "settings_signing_certificates".localized.uppercased(),
-                    subtitle: "settings_signing_import_hint".localized
-                )
-            }
-            .buttonStyle(.plain)
-
-            Divider().overlay(Color.white.opacity(0.12))
-
-            Button {
-                accountChrome.panelShown = false
-                accountChrome.presentInstallMethod = true
-            } label: {
-                actionRow(
-                    systemImage: "iphone.and.arrow.forward",
-                    title: "install_method_title".localized.uppercased(),
-                    subtitle: InstallMethod.current.subtitle
-                )
             }
             .buttonStyle(.plain)
         }

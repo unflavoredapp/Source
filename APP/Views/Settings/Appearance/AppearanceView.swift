@@ -53,6 +53,24 @@ struct AppearanceView: View {
                 }
 
                 NavigationLink {
+                    SettingsAccountDropdownView()
+                        .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("chrome_account_dropdown".localized)
+                            Text("chrome_account_dropdown_hint".localized)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } icon: {
+                        Image(systemName: "person.crop.circle")
+                    }
+                }
+
+                NavigationLink {
                     SettingsIslandView()
                         .environmentObject(themeManager)
                 } label: {

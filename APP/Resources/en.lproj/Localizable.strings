@@ -118,6 +118,9 @@
 "chrome_top_bar" = "Top Bar";
 "chrome_top_bar_footer" = "Advanced layout and background live in these dropdowns.";
 "chrome_top_bar_preview_footer" = "Preview updates live — pick a size, open Look for glass, tint, and layout.";
+"chrome_account_dropdown" = "Account Dropdown";
+"chrome_account_dropdown_hint" = "Apple ID Login panel when signed out; UnL admin when signed in.";
+"chrome_account_dropdown_footer" = "Frost, tint, and corner for the account chip dropdown. Signed-out users only see Apple ID Login + Create Free.";
 "chrome_island_activities" = "Activities";
 "chrome_island_advanced" = "Edge Settings";
 "chrome_giphy_section" = "Bar GIF";
