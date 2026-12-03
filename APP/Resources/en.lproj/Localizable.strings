@@ -1447,13 +1447,14 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "appstorectl_found" = "CLI detected on this device";
 "appstorectl_missing" = "Not installed — needs a rootless jailbreak";
 "appstorectl_missing_jb" = "Jailbreak detected, but appstorectl is not installed";
+"appstorectl_host_only" = "Jailbreak, Dopamine, or TrollStore only — not available on plain App Store / sideload installs.";
 "appstorectl_prefer" = "Prefer for free App Store apps";
-"appstorectl_prefer_hint" = "Pull + decrypt via AppStoreCTL in a background worker (same terminal command as NewTerm), streamed into the decrypt console. On Dopamine, elevates via persona-mgmt (uid 0), checks in with jbserver, and trust-caches the CLI before spawn. Requires a TrollStore/ldid install so private entitlements stick.";
+"appstorectl_prefer_hint" = "Jailbreak / Dopamine / TrollStore only. Pull + decrypt via AppStoreCTL in a background worker (same terminal command as NewTerm), streamed into the decrypt console. On Dopamine, elevates via persona-mgmt (uid 0), checks in with jbserver, and trust-caches the CLI before spawn. Requires a TrollStore/ldid install so private entitlements stick.";
 "appstorectl_err_enomem_enable_prefer" = "Enable Prefer AppStoreCTL in Install settings, then retry. FairPlay cannot decrypt on this jailbreak.";
 "appstorectl_waiting_newterm" = "AppStoreCTL worker could not spawn — check Dopamine is active, then retry.";
 "appstorectl_err_spawn" = "This app cannot spawn appstorectl (sandbox EPERM) even after Dopamine checkin.";
 "appstorectl_err_spawn_run" = "Retry with Dopamine active, or run in NewTerm:";
-"appstorectl_hint" = "Installs free apps through the signed-in App Store account via appstored, then exports a decrypted IPA. Install the package from github.com/appknox/appstorectl (requires zip). Paid apps are not supported.";
+"appstorectl_hint" = "Jailbreak / Dopamine / TrollStore only. Installs free apps through the signed-in App Store account via appstored, then exports a decrypted IPA. Install the package from github.com/appknox/appstorectl (requires zip). Paid apps are not supported.";
 "appstorectl_learn" = "Open appstorectl on GitHub";
 "appstorectl_err_missing" = "appstorectl is not installed. On a jailbroken device: apt install the release .deb from github.com/appknox/appstorectl";
 "appstorectl_err_paid" = "AppStoreCTL only supports free App Store apps";

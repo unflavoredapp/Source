@@ -3,9 +3,10 @@ import Foundation
 import UIKit
 
 /// Bridge to the on-device [appstorectl](https://github.com/appknox/appstorectl) CLI.
-/// Available only on jailbroken devices where the package is installed
-/// (`apt install` the release `.deb`). Uses Apple's own purchase pipeline to
-/// install a free App Store app, then exports a decrypted IPA.
+/// Jailbreak / Dopamine / TrollStore hosts only — needs `/var/jb` tools and (on Dopamine)
+/// persona-mgmt entitlements from a TrollStore/ldid install. Not for plain App Store /
+/// sideload installs. Uses Apple's purchase pipeline to install a free App Store app,
+/// then exports a decrypted IPA.
 ///
 /// Invocation mirrors a NewTerm / SSH session: login shell + rootless PATH/HOME/TMPDIR,
 /// write IPA under `/var/jb/tmp/appstorectl-exports/`, then copy into the app container.
@@ -19,26 +20,37 @@ final class AppStoreCtl: ObservableObject {
     /// Default export dir used by the CLI itself (see appstorectl README).
     static let jbExportDirectory = "/var/jb/tmp/appstorectl-exports"
 
+    /// Prefer / spawn AppStoreCTL only on jailbreak (incl. Dopamine) or TrollStore hosts.
+    static var isSupportedHost: Bool {
+        let env = EnvironmentDetector.shared
+        return env.isJailbroken || env.isTrollStore
+    }
+
     @Published private(set) var binaryPath: String?
     @Published private(set) var versionText: String?
     @Published private(set) var isBusy = false
     @Published var lastError: String?
 
-    /// When true, free-app pull/decrypt must use AppStoreCTL — never silent FairPlay CDN fallback.
+    /// When true on a supported host, free-app pull/decrypt must use AppStoreCTL.
+    /// Always reads false off jailbreak/TrollStore so sideload/App Store builds never Prefer CTL.
     var isPreferred: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.preferredKey) }
+        get {
+            guard Self.isSupportedHost else { return false }
+            return UserDefaults.standard.bool(forKey: Self.preferredKey)
+        }
         set {
-            UserDefaults.standard.set(newValue, forKey: Self.preferredKey)
+            let enabled = newValue && Self.isSupportedHost
+            UserDefaults.standard.set(enabled, forKey: Self.preferredKey)
             objectWillChange.send()
         }
     }
 
-    var isAvailable: Bool { binaryPath != nil }
+    var isAvailable: Bool { Self.isSupportedHost && binaryPath != nil }
 
     /// Preference alone — callers refresh/resolve before running; do not gate UI routing on discovery.
     var wantsPreferredPath: Bool { isPreferred }
 
-    /// Ready to run CTL for a free app (preference + binary present).
+    /// Ready to run CTL for a free app (supported host + preference + binary present).
     var shouldUseForFreeApps: Bool { isAvailable && isPreferred }
 
     private init() {

@@ -96,7 +96,13 @@ struct InstallMethodSettingsView: View {
                     chunkMB = [1, 2, 4, 8, 16].contains(legacy) ? legacy : 4
                 }
                 AppAutoUpdater.shared.autoCheckIfDue()
-                appStoreCtl.refresh()
+                // Hide + clear Prefer for plain App Store / sideload installs.
+                if AppStoreCtl.isSupportedHost {
+                    appStoreCtl.refresh()
+                } else if preferAppStoreCtl {
+                    preferAppStoreCtl = false
+                    appStoreCtl.isPreferred = false
+                }
             }
             .onChangeCompat(of: method) { newValue in
                 InstallMethod.setCurrent(newValue)
@@ -113,7 +119,9 @@ struct InstallMethodSettingsView: View {
                 if !Self.onIOS27 { upgradeCard }
                 if !linked || manager.setupNotice != nil || installer.job != nil { setupCard }
                 methodCard
-                appStoreCtlCard
+                if AppStoreCtl.isSupportedHost {
+                    appStoreCtlCard
+                }
                 chunkCard
                 keepAliveCard
                 songCard
@@ -323,6 +331,7 @@ struct InstallMethodSettingsView: View {
         }
     }
 
+    /// Only rendered when `AppStoreCtl.isSupportedHost` (jailbreak / Dopamine / TrollStore).
     private var appStoreCtlCard: some View {
         let available = appStoreCtl.isAvailable
         let jailbroken = EnvironmentDetector.shared.isJailbroken

@@ -2766,8 +2766,12 @@ struct SearchView: SwiftUI.View {
     /// Availability is checked when starting CTL (refresh + error), not used to gate routing.
     /// CTL only installs onto this phone/pad — TV / Watch / Mac must use CDN download.
     private var prefersAppStoreCtlPath: Bool {
+        // AppStoreCTL is jailbreak / Dopamine / TrollStore only — never Prefer on plain sideload.
         let freeApp = (selectedApp?.price ?? 0) == 0
-        return freeApp && preferAppStoreCtl && searchType.supportsAppStoreCtl
+        return freeApp
+            && AppStoreCtl.isSupportedHost
+            && preferAppStoreCtl
+            && searchType.supportsAppStoreCtl
     }
 
     private func decryptDetailBottomBar(accent: Color) -> some View {
