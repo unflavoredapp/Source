@@ -119,6 +119,9 @@ struct TabbarView: View {
                     ThemeBackgroundLayer()
                         .allowsHitTesting(false)
                 }
+                // Session GIF paints over theme wallpaper when active.
+                SessionGiphyBackgroundLayer()
+                    .allowsHitTesting(false)
             }
             .background { TouchProbe().frame(width: 0, height: 0) }
             .overlay {
