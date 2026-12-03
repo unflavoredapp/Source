@@ -6,6 +6,7 @@ final class AuthCookieCache {
     private var storage: [String: [String]] = [:]
     func set(dsid: String, cookies: [String]) { lock.lock(); defer { lock.unlock() }; storage[dsid] = cookies }
     func get(dsid: String) -> [String] { lock.lock(); defer { lock.unlock() }; return storage[dsid] ?? [] }
+    func clear(dsid: String) { lock.lock(); storage.removeValue(forKey: dsid); lock.unlock() }
 
     static func persistedCookie(for dsid: String) -> String? {
         let key = "ipadn_cookie_\(dsid)"
@@ -21,6 +22,12 @@ final class AuthCookieCache {
     static func persistCookie(_ cookie: String, for dsid: String) {
         guard !cookie.isEmpty else { return }
         SecureKeyValueStore.setValue(cookie, forKey: "ipadn_cookie_\(dsid)")
+        UserDefaults.standard.removeObject(forKey: "ipadn_cookie_\(dsid)")
+    }
+
+    static func clearPersistedCookie(for dsid: String) {
+        guard !dsid.isEmpty else { return }
+        SecureKeyValueStore.setValue(nil, forKey: "ipadn_cookie_\(dsid)")
         UserDefaults.standard.removeObject(forKey: "ipadn_cookie_\(dsid)")
     }
 }
@@ -81,6 +88,10 @@ class StoreRequest {
         let legacy = UserDefaults.standard.string(forKey: defaultsKey)
         SecureKeyValueStore.setValue(password, forKey: "store_password_\(email)")
         if legacy != nil { UserDefaults.standard.removeObject(forKey: defaultsKey) }
+    }
+    func clearPassword(for email: String) {
+        SecureKeyValueStore.setValue(nil, forKey: "store_password_\(email)")
+        UserDefaults.standard.removeObject(forKey: "store_password_\(email)")
     }
     func storedPassword(for email: String) -> String? {
         let value = SecureKeyValueStore.value(forKey: "store_password_\(email)")

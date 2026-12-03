@@ -283,6 +283,17 @@ struct AddAccountView: View {
                     errorMessage = "wrong_credentials".localized
                 case .codeRequired:
                     handleTwoFactorAuthRequired()
+                case .invalidVerificationCode:
+                    // Keep the 2FA field visible and ask for a fresh code.
+                    if !showTwoFactorField {
+                        handleTwoFactorAuthRequired()
+                    }
+                    errorMessage = "store_err_invalid_code".localized
+                    infoMessage = "two_factor_code_intro".localized
+                    code = ""
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        focusTag = 2
+                    }
                 case .lockedAccount:
                     errorMessage = "account_locked".localized
                 case .networkError:
