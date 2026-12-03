@@ -101,6 +101,7 @@
 "chrome_bar_size_custom" = "自定义";
 "chrome_top_bar" = "顶栏";
 "chrome_top_bar_footer" = "高级布局与背景收在下拉组里。";
+"chrome_top_bar_preview_footer" = "预览实时更新 — 选尺寸，展开外观调节毛玻璃、着色与布局。";
 "chrome_island_activities" = "活动类型";
 "chrome_island_advanced" = "边缘设置";
 "chrome_giphy_section" = "会话背景";
