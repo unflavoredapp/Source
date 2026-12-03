@@ -185,44 +185,123 @@ static kern_return_t mach_send_recv(
 #define OS_ALLOC_ONCE_KEY_LIBXPC 1
 #endif
 
+// Layout matches Dopamine jbclient_xpc.c / xpc_private (arm64 compiler pads
+// mach_port_t → pointer so xpc_bootstrap_pipe sits at 0x18).
 struct xpc_global_data {
     uint64_t a;
     uint64_t xpc_flags;
-    mach_port_t task_bootstrap_port;
-    xpc_object_t xpc_bootstrap_pipe;
+    mach_port_t task_bootstrap_port; /* 0x10 */
+    xpc_object_t xpc_bootstrap_pipe; /* 0x18 */
 };
 
 typedef void *(*os_alloc_once_fn)(uint32_t key, size_t size, void (*init)(void *));
 typedef xpc_object_t (*xpc_pipe_create_from_port_fn)(mach_port_t port, uint32_t flags);
-typedef int (*xpc_pipe_routine_with_flags_fn)(xpc_object_t pipe, xpc_object_t request, xpc_object_t *reply, uint64_t flags);
+typedef int (*xpc_pipe_routine_with_flags_fn)(xpc_object_t pipe, xpc_object_t request, xpc_object_t *reply, uint32_t flags);
+typedef int (*xpc_pipe_routine_fn)(xpc_object_t pipe, xpc_object_t request, xpc_object_t *reply);
 
-static xpc_object_t jbserver_xpc_send_dict(xpc_object_t xdict) {
-    static os_alloc_once_fn allocOnce = NULL;
-    static xpc_pipe_create_from_port_fn pipeFromPort = NULL;
-    static xpc_pipe_routine_with_flags_fn pipeRoutine = NULL;
+static os_alloc_once_fn g_allocOnce = NULL;
+static xpc_pipe_create_from_port_fn g_pipeFromPort = NULL;
+static xpc_pipe_routine_with_flags_fn g_pipeRoutineFlags = NULL;
+static xpc_pipe_routine_fn g_pipeRoutine = NULL;
+static char g_xpcFailReason[96] = {0};
+
+static void *dlsym_first(const char *name) {
+    void *sym = dlsym(RTLD_DEFAULT, name);
+    if (sym) return sym;
+    // Private libxpc exports are often invisible via RTLD_DEFAULT in app binaries.
+    static void *xpcHandle = NULL;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        allocOnce = (os_alloc_once_fn)dlsym(RTLD_DEFAULT, "os_alloc_once");
-        pipeFromPort = (xpc_pipe_create_from_port_fn)dlsym(RTLD_DEFAULT, "xpc_pipe_create_from_port");
-        pipeRoutine = (xpc_pipe_routine_with_flags_fn)dlsym(RTLD_DEFAULT, "xpc_pipe_routine_with_flags");
+        xpcHandle = dlopen("/usr/lib/system/libxpc.dylib", RTLD_LAZY);
+        if (!xpcHandle) xpcHandle = dlopen("libxpc.dylib", RTLD_LAZY);
     });
-    if (!allocOnce || !pipeFromPort || !pipeRoutine) return NULL;
-
-    struct xpc_global_data *globalData = allocOnce(OS_ALLOC_ONCE_KEY_LIBXPC, 472, NULL);
-    if (!globalData) return NULL;
-    if (!globalData->xpc_bootstrap_pipe) {
-        mach_port_t launchdPort = launchd_port();
-        if (!MACH_PORT_VALID(launchdPort)) return NULL;
-        globalData->task_bootstrap_port = launchdPort;
-        globalData->xpc_bootstrap_pipe = pipeFromPort(launchdPort, 0);
+    if (xpcHandle) {
+        sym = dlsym(xpcHandle, name);
+        if (sym) return sym;
     }
-    if (!globalData->xpc_bootstrap_pipe) return NULL;
+    return NULL;
+}
 
-    xpc_object_t xpipe = xpc_retain(globalData->xpc_bootstrap_pipe);
+static void resolve_xpc_syms(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        g_allocOnce = (os_alloc_once_fn)dlsym_first("os_alloc_once");
+        g_pipeFromPort = (xpc_pipe_create_from_port_fn)dlsym_first("xpc_pipe_create_from_port");
+        g_pipeRoutineFlags = (xpc_pipe_routine_with_flags_fn)dlsym_first("xpc_pipe_routine_with_flags");
+        g_pipeRoutine = (xpc_pipe_routine_fn)dlsym_first("xpc_pipe_routine");
+    });
+}
+
+/// Send a jbserver XPC dictionary. Prefer a fresh pipe from the launchd port (Dopamine
+/// custom-port path) so we never depend on a stale/corrupt process-wide bootstrap pipe.
+static xpc_object_t jbserver_xpc_send_dict(xpc_object_t xdict) {
+    resolve_xpc_syms();
+    g_xpcFailReason[0] = '\0';
+
+    if (!g_pipeFromPort && !g_allocOnce) {
+        snprintf(g_xpcFailReason, sizeof(g_xpcFailReason), "dlsym miss (pipe/alloc)");
+        return NULL;
+    }
+    if (!g_pipeRoutineFlags && !g_pipeRoutine) {
+        snprintf(g_xpcFailReason, sizeof(g_xpcFailReason), "dlsym miss (pipe_routine)");
+        return NULL;
+    }
+
+    mach_port_t launchdPort = launchd_port();
+    xpc_object_t xpipe = NULL;
+    bool releasePipe = false;
+
+    // 1) Fresh pipe from launchd — same as jbclient_xpc custom-port path.
+    if (g_pipeFromPort && MACH_PORT_VALID(launchdPort)) {
+        xpipe = g_pipeFromPort(launchdPort, 0);
+        releasePipe = true;
+    }
+
+    // 2) Fall back to process bootstrap pipe via os_alloc_once.
+    if (!xpipe && g_allocOnce && g_pipeFromPort) {
+        struct xpc_global_data *globalData = g_allocOnce(OS_ALLOC_ONCE_KEY_LIBXPC, 472, NULL);
+        if (globalData) {
+            if (!globalData->xpc_bootstrap_pipe && MACH_PORT_VALID(launchdPort)) {
+                globalData->task_bootstrap_port = launchdPort;
+                globalData->xpc_bootstrap_pipe = g_pipeFromPort(launchdPort, 0);
+            }
+            if (globalData->xpc_bootstrap_pipe) {
+                xpipe = xpc_retain(globalData->xpc_bootstrap_pipe);
+                releasePipe = true;
+            }
+        }
+    }
+
+    if (MACH_PORT_VALID(launchdPort)) {
+        mach_port_deallocate(mach_task_self(), launchdPort);
+    }
+
+    if (!xpipe) {
+        snprintf(g_xpcFailReason, sizeof(g_xpcFailReason), "no bootstrap pipe");
+        return NULL;
+    }
+
     xpc_object_t xreply = NULL;
-    int err = pipeRoutine(xpipe, xdict, &xreply, 0);
-    xpc_release(xpipe);
-    if (err != 0) return NULL;
+    int err = -1;
+    if (g_pipeRoutineFlags) {
+        err = g_pipeRoutineFlags(xpipe, xdict, &xreply, 0);
+    } else if (g_pipeRoutine) {
+        err = g_pipeRoutine(xpipe, xdict, &xreply);
+    }
+    if (releasePipe) xpc_release(xpipe);
+
+    if (err != 0) {
+        if (xreply) {
+            xpc_release(xreply);
+            xreply = NULL;
+        }
+        snprintf(g_xpcFailReason, sizeof(g_xpcFailReason), "pipe_routine err=%d", err);
+        return NULL;
+    }
+    if (!xreply) {
+        snprintf(g_xpcFailReason, sizeof(g_xpcFailReason), "pipe_routine nil reply");
+        return NULL;
+    }
     return xreply;
 }
 
@@ -237,6 +316,55 @@ static xpc_object_t jbserver_xpc_send(uint64_t domain, uint64_t action, xpc_obje
     xpc_object_t xreply = jbserver_xpc_send_dict(xargs);
     if (owns) xpc_release(xargs);
     return xreply;
+}
+
+// MARK: - libjailbreak.dylib fallback (Dopamine's own linked XPC client)
+
+typedef int (*jbclient_persona_fix_fn)(int childPid, uid_t uid, gid_t gid);
+typedef int (*jbclient_trust_file_by_path_fn)(const char *path);
+
+static void *g_libjb = NULL;
+static jbclient_persona_fix_fn g_jbPersonaFix = NULL;
+static jbclient_trust_file_by_path_fn g_jbTrustPath = NULL;
+static char g_libjbNote[80] = {0};
+static int g_libjbTried = 0;
+
+/// Load Dopamine basebin libjailbreak when /var/jb is reachable. Retries after a
+/// failed probe so checkin→extensions can unlock the path on a later call.
+static void try_load_libjailbreak(void) {
+    if (g_libjb) return;
+    // Avoid hammering dlopen every spawn attempt once we've bound symbols (or
+    // confirmed the dylib is missing after /var/jb became visible).
+    if (g_libjbTried && access("/var/jb/basebin/libjailbreak.dylib", F_OK) != 0
+        && access("/var/jb/usr/lib/libjailbreak.dylib", F_OK) != 0) {
+        return;
+    }
+    g_libjbTried = 1;
+
+    const char *candidates[] = {
+        "/var/jb/basebin/libjailbreak.dylib",
+        "/var/jb/usr/lib/libjailbreak.dylib",
+        NULL
+    };
+    for (int i = 0; candidates[i]; i++) {
+        if (access(candidates[i], F_OK) != 0) continue;
+        void *h = dlopen(candidates[i], RTLD_NOW);
+        if (!h) h = dlopen(candidates[i], RTLD_LAZY);
+        if (!h) {
+            const char *err = dlerror();
+            snprintf(g_libjbNote, sizeof(g_libjbNote), "libjb dlopen fail%s%s",
+                     err && err[0] ? ": " : "", err && err[0] ? err : "");
+            continue;
+        }
+        g_libjb = h;
+        g_jbPersonaFix = (jbclient_persona_fix_fn)dlsym(h, "jbclient_persona_fix");
+        g_jbTrustPath = (jbclient_trust_file_by_path_fn)dlsym(h, "jbclient_trust_file_by_path");
+        snprintf(g_libjbNote, sizeof(g_libjbNote), "libjb %s", candidates[i]);
+        return;
+    }
+    if (g_libjbNote[0] == '\0') {
+        snprintf(g_libjbNote, sizeof(g_libjbNote), "libjb unavailable");
+    }
 }
 
 static int mach_checkin(char *extensionsOut, size_t extensionsLen, char *rootOut, size_t rootLen) {
@@ -415,6 +543,21 @@ int dopamine_trust_file_by_path(const char *path, char *statusOut, size_t status
     // Ensure we have /var/jb access first so open() can see the binary.
     (void)dopamine_ensure_jb_exec(NULL, 0);
 
+    // Prefer Dopamine's own client when loadable — linked against private xpc symbols.
+    try_load_libjailbreak();
+    if (g_jbTrustPath) {
+        int st = g_jbTrustPath(path);
+        if (statusOut && statusLen) {
+            if (st == 0) {
+                snprintf(statusOut, statusLen, "trust ok (libjb) %s", path);
+            } else {
+                snprintf(statusOut, statusLen, "trust status=%d (libjb) %s", st, path);
+            }
+        }
+        if (st == 0) return 0;
+        // Fall through to in-process XPC/Mach if libjb trust failed.
+    }
+
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
         if (statusOut && statusLen) {
@@ -454,6 +597,26 @@ int dopamine_persona_fix_child(int childPid, unsigned uid, unsigned gid, char *s
         set_status(statusOut, statusLen, "persona_fix: bad pid");
         return -1;
     }
+
+    // 1) Dopamine libjailbreak.dylib — strongest path when basebin is reachable.
+    try_load_libjailbreak();
+    if (g_jbPersonaFix) {
+        int rc = g_jbPersonaFix(childPid, (uid_t)uid, (gid_t)gid);
+        if (statusOut && statusLen) {
+            if (rc == 0) {
+                snprintf(statusOut, statusLen, "persona_fix pid=%d uid=%u gid=%u ok (libjb)",
+                         childPid, uid, gid);
+            } else {
+                snprintf(statusOut, statusLen,
+                         "persona_fix pid=%d failed (%d via libjb) — need persona-mgmt",
+                         childPid, rc);
+            }
+        }
+        if (rc == 0) return 0;
+        // Fall through to in-process XPC when libjb returned a soft failure.
+    }
+
+    // 2) In-process XPC (hardened pipe / symbol resolve).
     xpc_object_t xargs = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_uint64(xargs, "child-pid", (uint64_t)childPid);
     xpc_dictionary_set_uint64(xargs, "overwrite-uid", (uint64_t)uid);
@@ -461,7 +624,11 @@ int dopamine_persona_fix_child(int childPid, unsigned uid, unsigned gid, char *s
     xpc_object_t xreply = jbserver_xpc_send(JBS_DOMAIN_SYSTEMWIDE, JBS_SYSTEMWIDE_PERSONA_FIX, xargs);
     xpc_release(xargs);
     if (!xreply) {
-        set_status(statusOut, statusLen, "persona_fix: jbserver xpc unavailable");
+        if (statusOut && statusLen) {
+            snprintf(statusOut, statusLen, "persona_fix: jbserver xpc unavailable%s%s",
+                     g_xpcFailReason[0] ? " — " : "",
+                     g_xpcFailReason[0] ? g_xpcFailReason : "");
+        }
         return -1;
     }
     int64_t result = xpc_dictionary_get_int64(xreply, "result");
@@ -484,14 +651,20 @@ int dopamine_elevate_to_root(char *statusOut, size_t statusLen) {
         return 1;
     }
 
-    // Checkin first so jbserver knows us / extensions are held.
+    // Checkin first so jbserver knows us / /var/jb extensions are held (needed
+    // before dlopen of basebin/libjailbreak.dylib).
     (void)dopamine_ensure_jb_exec(NULL, 0);
+    try_load_libjailbreak();
 
     char fixNote[192];
     int rc = dopamine_persona_fix_child((int)getpid(), 0, 0, fixNote, sizeof(fixNote));
     if (rc != 0) {
         if (statusOut && statusLen) {
-            snprintf(statusOut, statusLen, "elevate failed: %s", fixNote);
+            if (g_libjbNote[0] && !g_jbPersonaFix) {
+                snprintf(statusOut, statusLen, "elevate failed: %s (%s)", fixNote, g_libjbNote);
+            } else {
+                snprintf(statusOut, statusLen, "elevate failed: %s", fixNote);
+            }
         }
         return 0;
     }

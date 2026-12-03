@@ -307,6 +307,18 @@ enum ExternalProcess {
         if let environment {
             for (k, v) in environment { envMap[k] = v }
         }
+        // When systemhook is not already injected into this host, ask the child to
+        // load it so trust / jb env match NewTerm. Harmless if the kernel strips
+        // DYLD_INSERT_LIBRARIES for this process type.
+        let systemhook = "/var/jb/basebin/systemhook.dylib"
+        if access(systemhook, F_OK) == 0 {
+            let existing = envMap["DYLD_INSERT_LIBRARIES"] ?? ""
+            if existing.isEmpty {
+                envMap["DYLD_INSERT_LIBRARIES"] = systemhook
+            } else if !existing.split(separator: ":").contains(where: { $0 == systemhook }) {
+                envMap["DYLD_INSERT_LIBRARIES"] = systemhook + ":" + existing
+            }
+        }
         let envOwned = envMap.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { envOwned.forEach { free($0) } }
 
