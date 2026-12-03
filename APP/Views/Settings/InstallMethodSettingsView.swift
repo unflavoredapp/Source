@@ -96,7 +96,13 @@ struct InstallMethodSettingsView: View {
                     chunkMB = [1, 2, 4, 8, 16].contains(legacy) ? legacy : 4
                 }
                 AppAutoUpdater.shared.autoCheckIfDue()
-                appStoreCtl.refresh()
+                // Hide + clear Prefer for plain App Store / sideload installs.
+                if AppStoreCtl.isSupportedHost {
+                    appStoreCtl.refresh()
+                } else if preferAppStoreCtl {
+                    preferAppStoreCtl = false
+                    appStoreCtl.isPreferred = false
+                }
             }
             .onChangeCompat(of: method) { newValue in
                 InstallMethod.setCurrent(newValue)
@@ -113,7 +119,9 @@ struct InstallMethodSettingsView: View {
                 if !Self.onIOS27 { upgradeCard }
                 if !linked || manager.setupNotice != nil || installer.job != nil { setupCard }
                 methodCard
-                appStoreCtlCard
+                if AppStoreCtl.isSupportedHost {
+                    appStoreCtlCard
+                }
                 chunkCard
                 keepAliveCard
                 songCard
@@ -323,8 +331,8 @@ struct InstallMethodSettingsView: View {
         }
     }
 
+    /// Only rendered when `AppStoreCtl.isSupportedHost` (jailbreak / Dopamine / TrollStore).
     private var appStoreCtlCard: some View {
-        let supported = AppStoreCtl.isSupportedHost
         let available = appStoreCtl.isAvailable
         let jailbroken = EnvironmentDetector.shared.isJailbroken
         return panelBox(stroke: available ? accent.opacity(0.35) : hairline, glow: available) {
@@ -339,12 +347,10 @@ struct InstallMethodSettingsView: View {
                         Text("appstorectl_title".localized)
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.primary)
-                        Text(supported
-                             ? (available
-                                ? (appStoreCtl.versionText.map { "appstorectl_found".localized + " · \($0)" }
-                                   ?? "appstorectl_found".localized)
-                                : (jailbroken ? "appstorectl_missing_jb".localized : "appstorectl_missing".localized))
-                             : "appstorectl_host_only".localized)
+                        Text(available
+                             ? (appStoreCtl.versionText.map { "appstorectl_found".localized + " · \($0)" }
+                                ?? "appstorectl_found".localized)
+                             : (jailbroken ? "appstorectl_missing_jb".localized : "appstorectl_missing".localized))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -358,7 +364,6 @@ struct InstallMethodSettingsView: View {
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!supported)
                 }
 
                 Toggle(isOn: $preferAppStoreCtl) {
@@ -371,26 +376,11 @@ struct InstallMethodSettingsView: View {
                     }
                 }
                 .tint(accent)
-                .disabled(!supported)
                 .onChangeCompat(of: preferAppStoreCtl) { enabled in
-                    if enabled {
-                        if supported {
-                            appStoreCtl.refresh()
-                        } else {
-                            preferAppStoreCtl = false
-                            appStoreCtl.isPreferred = false
-                        }
-                    }
-                }
-                .onAppear {
-                    // Drop a stale Prefer flag if this install is not JB/TrollStore.
-                    if !supported, preferAppStoreCtl {
-                        preferAppStoreCtl = false
-                        appStoreCtl.isPreferred = false
-                    }
+                    if enabled { appStoreCtl.refresh() }
                 }
 
-                Text(supported ? "appstorectl_hint".localized : "appstorectl_host_only".localized)
+                Text("appstorectl_hint".localized)
                     .font(.footnote)
                     .foregroundStyle(.primary.opacity(0.8))
 
