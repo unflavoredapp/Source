@@ -116,7 +116,9 @@ class AppStore: ObservableObject {
     }
 
     func deleteAccount(_ account: Account) {
-        if let index = savedAccounts.firstIndex(where: { $0.email == account.email }) {
+        let email = account.email
+        let dsid = account.dsPersonId
+        if let index = savedAccounts.firstIndex(where: { $0.email == email }) {
             savedAccounts.remove(at: index)
 
             if savedAccounts.isEmpty {
@@ -127,9 +129,14 @@ class AppStore: ObservableObject {
                 selectedAccount = savedAccounts[selectedAccountIndex]
             }
         }
-        for c in HTTPCookieStorage.shared.cookies ?? [] where c.domain.lowercased().contains("apple.com") {
-            HTTPCookieStorage.shared.deleteCookie(c)
-        }
+        // Drop all cached store credentials for this Apple ID so the next sign-in
+        // is a fresh Configurator auth (can surface 2FA) instead of a silent token reuse.
+        StoreRequest.shared.clearPassword(for: email)
+        AuthCookieCache.shared.clear(dsid: dsid)
+        AuthCookieCache.clearPersistedCookie(for: dsid)
+        AccountPodCache.shared.clear(dsid: dsid)
+        lastSilentReauthAt.removeValue(forKey: email)
+        AuthenticationManager.shared.resetAuthSession()
         try? AuthenticationManager.shared.saveAllAccounts(savedAccounts)
         persistSelectedIndex()
     }

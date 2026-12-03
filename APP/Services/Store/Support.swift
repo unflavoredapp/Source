@@ -136,15 +136,19 @@ enum IPadnLogin {
     }
 
     static func failure(_ response: [String: Any], submittedCode: Bool) -> StoreError? {
-        if let failure = HTTPClient.appleFailure(response) {
-            return .authenticationFailedWithDetails(failure.errorDescription ?? "auth_err_signin_failed".localized)
-        }
         let message = plistString(response["customerMessage"])
+        // Configurator 2FA must win over failureType. Apple often returns both
+        // `MZFinance.BadLogin.Configurator_message` and a numeric failureType
+        // (-5000 / 2002). Checking appleFailure first mapped that to "bad
+        // credentials" and AddAccountView never showed the 2FA field.
         if message == "MZFinance.BadLogin.Configurator_message" {
             return submittedCode ? .invalidVerificationCode : .codeRequired
         }
         if message.hasPrefix("AMD-Action") {
             return .authenticationFailedWithDetails("auth_err_device_verify_incomplete".localized)
+        }
+        if let failure = HTTPClient.appleFailure(response) {
+            return .authenticationFailedWithDetails(failure.errorDescription ?? "auth_err_signin_failed".localized)
         }
         if let info = response["accountInfo"] as? [String: Any], !plistString(info["appleId"]).isEmpty { return nil }
         if message.isEmpty, !plistString(response["passwordToken"]).isEmpty { return nil }
