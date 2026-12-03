@@ -9,6 +9,9 @@ final class AccountChromeController: ObservableObject {
     /// When true (e.g. mid-2FA), tapping the dim scrim must not dismiss the panel.
     @Published var blocksDismiss = false
     @Published var presentInstallLog = false
+    @Published var presentAppearance = false
+    @Published var presentCertificates = false
+    @Published var presentInstallMethod = false
     private init() {}
 
     func closeIfAllowed() {
@@ -214,6 +217,54 @@ struct AccountDropdownPanel: View {
             // UnL license always visible under Apple ID login.
             localAccountBlock
                 .padding(14)
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            signedOutUtilityActions
+        }
+    }
+
+    private var signedOutUtilityActions: some View {
+        VStack(spacing: 0) {
+            Button {
+                accountChrome.panelShown = false
+                accountChrome.presentAppearance = true
+            } label: {
+                actionRow(
+                    systemImage: "paintbrush.fill",
+                    title: "settings_appearance_color".localized.uppercased(),
+                    subtitle: "settings_appearance_hint".localized
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            Button {
+                accountChrome.panelShown = false
+                accountChrome.presentCertificates = true
+            } label: {
+                actionRow(
+                    systemImage: "checkmark.seal.fill",
+                    title: "settings_signing_certificates".localized.uppercased(),
+                    subtitle: "settings_signing_import_hint".localized
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            Button {
+                accountChrome.panelShown = false
+                accountChrome.presentInstallMethod = true
+            } label: {
+                actionRow(
+                    systemImage: "iphone.and.arrow.forward",
+                    title: "install_method_title".localized.uppercased(),
+                    subtitle: InstallMethod.current.subtitle
+                )
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -289,9 +340,41 @@ struct AccountDropdownPanel: View {
 
             Button {
                 accountChrome.panelShown = false
-                TabRouter.shared.select(.settings)
+                accountChrome.presentAppearance = true
             } label: {
-                actionRow(systemImage: "gearshape.fill", title: "SETTINGS", subtitle: nil)
+                actionRow(
+                    systemImage: "paintbrush.fill",
+                    title: "settings_appearance_color".localized.uppercased(),
+                    subtitle: "settings_appearance_hint".localized
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            Button {
+                accountChrome.panelShown = false
+                accountChrome.presentCertificates = true
+            } label: {
+                actionRow(
+                    systemImage: "checkmark.seal.fill",
+                    title: "settings_signing_certificates".localized.uppercased(),
+                    subtitle: "settings_signing_import_hint".localized
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            Button {
+                accountChrome.panelShown = false
+                accountChrome.presentInstallMethod = true
+            } label: {
+                actionRow(
+                    systemImage: "iphone.and.arrow.forward",
+                    title: "install_method_title".localized.uppercased(),
+                    subtitle: InstallMethod.current.subtitle
+                )
             }
             .buttonStyle(.plain)
 
