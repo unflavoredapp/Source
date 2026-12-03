@@ -182,6 +182,8 @@
 "apple_id_more_storefronts_hint" = "Want to add an account for more storefronts?";
 "sign_in" = "Sign in";
 "apple_id_login_chip" = "Apple ID Login";
+"settings_use_topbar_title" = "Use the top bar";
+"settings_use_topbar_body" = "Apple ID Login and UnL live in the account chip. Appearance opens from the paint palette.";
 "create_free_apple_id" = "Create Free Apple ID";
 "create_free_apple_id_row_hint" = "Official Apple create → then Add Apple ID";
 "create_free_apple_id_title" = "Create Free Apple ID";
