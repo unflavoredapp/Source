@@ -2815,13 +2815,18 @@ struct SearchView: SwiftUI.View {
                 }
 
                 HStack(alignment: .bottom, spacing: 8) {
-                    ScrollView(showsIndicators: true) {
-                        Text(changelog.isEmpty
-                             ? (version.isCurrent ? "Current" : "No changelog.")
-                             : changelog)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    ScrollView(showsIndicators: !changelog.isEmpty) {
+                        if changelog.isEmpty {
+                            Text("version_no_release_notes".localized)
+                                .font(.system(size: 12).italic())
+                                .foregroundStyle(.secondary.opacity(0.7))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Text(changelog)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                     .frame(height: Self.versionChangelogHeight)
 
