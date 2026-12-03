@@ -583,15 +583,21 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                             )
                             effectiveVersionId = pinned
                         } catch {
-                            await MainActor.run {
-                                request.runtime.error =
-                                    "Could not resolve a \(family.displayName) build: \(error.localizedDescription)"
-                                request.runtime.status = DownloadStatus.failed
-                                self.activeDownloads.remove(request.id)
-                                self.syncBackgroundKeepAlive()
+                            // ipatool: delisted TV can miss MDM offers but still redownload.
+                            if family.allowsUnpinnedCatalogMiss,
+                               Self.isPlatformCatalogMiss(error) {
+                                effectiveVersionId = nil
+                            } else {
+                                await MainActor.run {
+                                    request.runtime.error =
+                                        "Could not resolve a \(family.displayName) build: \(error.localizedDescription)"
+                                    request.runtime.status = DownloadStatus.failed
+                                    self.activeDownloads.remove(request.id)
+                                    self.syncBackgroundKeepAlive()
+                                }
+                                self.processNextInQueue()
+                                return
                             }
-                            self.processNextInQueue()
-                            return
                         }
                     }
                 } else if let v = request.versionId, !v.isEmpty {
@@ -624,7 +630,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 }
 
                 if family.requiresPlatformVersionPin,
-                   (effectiveVersionId ?? "").isEmpty {
+                   (effectiveVersionId ?? "").isEmpty,
+                   !family.allowsUnpinnedCatalogMiss {
                     await MainActor.run {
                         request.runtime.error = request.runtime.error
                             ?? "Could not resolve a \(family.displayName) build for download"
@@ -840,6 +847,19 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         let lower = message.lowercased()
         return lower.contains("unsupported mac transport dpinfo")
             || lower.contains("unsupported mac transport dplnfo")
+    }
+
+    /// MDM / product-page catalog miss (ipatool `errPlatformAppNotFound` / `errPlatformOffersNotFound`).
+    private static func isPlatformCatalogMiss(_ error: Error) -> Bool {
+        if let lookup = error as? StorePlatformVersionLookup.LookupError {
+            switch lookup {
+            case .appNotFound, .offersNotFound, .missingExternalVersionId, .productVersionNotFound:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
     }
 
     /// When Mac unwrap can't handle the Store transport version, fetch the iPhone IPA instead.
