@@ -517,16 +517,23 @@ struct SettingsAccountChip: View {
                             .font(.system(size: 8, weight: .heavy, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .layoutPriority(1)
+                            .minimumScaleFactor(0.7)
 
-                        // Role sits on the AIRCORE row, truncated before the chevron.
+                        // Role badge — color + stroke; shrink type, never truncate.
                         Text(fingerprint.privilege.title.uppercased())
-                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                            .font(.system(size: roleBadgeFontSize, weight: .heavy, design: .monospaced))
                             .foregroundStyle(fingerprint.privilege.titleColor)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                            .truncationMode(.tail)
-                            .layoutPriority(0)
+                            .minimumScaleFactor(0.45)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(fingerprint.privilege.titleColor.opacity(0.14))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(fingerprint.privilege.titleColor.opacity(0.55), lineWidth: 1)
+                            )
+                            .clipShape(Capsule())
                     }
                     Text(chipSubtitle)
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
@@ -534,7 +541,6 @@ struct SettingsAccountChip: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
-                .frame(maxWidth: 148, alignment: .leading)
 
                 Image(systemName: "chevron.up")
                     .font(.system(size: 9, weight: .bold))
@@ -566,5 +572,14 @@ struct SettingsAccountChip: View {
     /// UnL license code always sits under the Apple ID line.
     private var chipSubtitle: String {
         fingerprint.code
+    }
+
+    /// Longer roles (e.g. Administration) start smaller so the full word fits.
+    private var roleBadgeFontSize: CGFloat {
+        let count = fingerprint.privilege.title.count
+        if count > 12 { return 6 }
+        if count > 8 { return 6.5 }
+        if count > 5 { return 7 }
+        return 7.5
     }
 }
