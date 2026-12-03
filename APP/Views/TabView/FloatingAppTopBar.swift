@@ -512,19 +512,35 @@ struct SettingsAccountChip: View {
         }) {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(chipTitle)
-                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Text(chipTitle)
+                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+
+                        // Role sits on the AIRCORE row, truncated before the chevron.
+                        Text(fingerprint.privilege.title.uppercased())
+                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(fingerprint.privilege.titleColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                            .truncationMode(.tail)
+                            .layoutPriority(0)
+                    }
                     Text(chipSubtitle)
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(themeManager.accentColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
+                .frame(maxWidth: 148, alignment: .leading)
+
                 Image(systemName: "chevron.up")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(accountChrome.panelShown ? 180 : 0))
+                    .layoutPriority(2)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -533,7 +549,7 @@ struct SettingsAccountChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(chipTitle)
+        .accessibilityLabel("\(chipTitle), \(fingerprint.privilege.title)")
     }
 
     private var chipTitle: String {
