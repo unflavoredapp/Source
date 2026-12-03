@@ -382,14 +382,14 @@ struct SearchView: SwiftUI.View {
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if floatingTop {
-                        // Top chrome + optional floating search strip below (not inside chrome fill).
-                        Color.clear.frame(height: storeTopSearchExpanded ? 176 : 112)
+                        // Chrome + optional slim search strip (inside chrome fill, no field pill).
+                        Color.clear.frame(height: storeTopSearchExpanded ? 168 : 112)
                     }
                 }
                 .overlay(alignment: .top) {
                     if floatingTop {
                         let topConfig = tabBarStyleManager.topBarConfig
-                        VStack(spacing: 8) {
+                        VStack(spacing: 0) {
                             ChromeTopBar(
                                 title: "UNlicense",
                                 leadingSystemImage: "paintpalette.fill",
@@ -431,21 +431,23 @@ struct SearchView: SwiftUI.View {
                                 appliesFloatingChrome: false
                             )
                             .environmentObject(themeManager)
-                            .floatingGlassBar(
-                                edge: .top,
-                                cornerRadius: topConfig.cornerRadius,
-                                horizontalPadding: topConfig.horizontalPadding,
-                                outerPadding: max(4, topConfig.topOffset),
-                                appearance: topConfig.appearance,
-                                gifMedia: barGiphy.top
-                            )
 
                             if storeTopSearchExpanded {
                                 decryptSearchField
-                                    .padding(.horizontal, topConfig.horizontalPadding + 4)
+                                    .padding(.horizontal, 12)
+                                    .padding(.top, 2)
+                                    .padding(.bottom, 8)
                                     .transition(.move(edge: .top).combined(with: .opacity))
                             }
                         }
+                        .floatingGlassBar(
+                            edge: .top,
+                            cornerRadius: topConfig.cornerRadius,
+                            horizontalPadding: topConfig.horizontalPadding,
+                            outerPadding: max(4, topConfig.topOffset),
+                            appearance: topConfig.appearance,
+                            gifMedia: barGiphy.top
+                        )
                     }
                 }
             }
@@ -716,21 +718,9 @@ struct SearchView: SwiftUI.View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background {
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    Capsule(style: .continuous)
-                        .fill(Color.black.opacity(0.28))
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
-                )
-                .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
-        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+        // No pill fill — sits on the top chrome glass.
     }
 
     private var decryptPromoCard: some SwiftUI.View {
