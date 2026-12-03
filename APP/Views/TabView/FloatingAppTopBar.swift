@@ -211,6 +211,8 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     @ViewBuilder var underTitle: () -> UnderTitle
     /// Optional control(s) immediately after the leading icon (e.g. device picker on Decrypt).
     @ViewBuilder var leadingAccessory: () -> LeadingAccessory
+    /// When false, caller wraps this bar (+ optional attached footer) in floating chrome itself.
+    var appliesFloatingChrome: Bool = true
 
     @EnvironmentObject private var themeManager: ThemeManager
 
@@ -302,7 +304,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                 .background(Color.white.opacity(0.04))
             }
         }
-        .modifier(TopBarFloatingChrome())
+        .modifier(TopBarFloatingChrome(enabled: appliesFloatingChrome))
     }
 
     @ViewBuilder
@@ -358,6 +360,7 @@ extension ChromeTopBar where Account == EmptyView, TitleLeading == EmptyView, Un
         self.titleLeading = { EmptyView() }
         self.underTitle = { EmptyView() }
         self.leadingAccessory = { EmptyView() }
+        self.appliesFloatingChrome = true
     }
 }
 
@@ -385,6 +388,7 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView,
         self.titleLeading = { EmptyView() }
         self.underTitle = { EmptyView() }
         self.leadingAccessory = { EmptyView() }
+        self.appliesFloatingChrome = true
     }
 }
 
@@ -415,6 +419,7 @@ extension ChromeTopBar where LeadingAccessory == EmptyView {
         self.titleLeading = titleLeading
         self.underTitle = underTitle
         self.leadingAccessory = { EmptyView() }
+        self.appliesFloatingChrome = true
     }
 }
 
@@ -439,17 +444,23 @@ private struct FloatingChromeShell: ViewModifier {
 
 /// Applies live `TabBarStyleManager.topBarConfig` to `ChromeTopBar`.
 private struct TopBarFloatingChrome: ViewModifier {
+    var enabled: Bool = true
     @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
 
     func body(content: Content) -> some View {
-        let config = tabBarStyleManager.topBarConfig
-        return content.floatingGlassBar(
-            edge: .top,
-            cornerRadius: config.cornerRadius,
-            horizontalPadding: config.horizontalPadding,
-            outerPadding: max(4, config.topOffset),
-            appearance: config.appearance
-        )
+        Group {
+            if enabled {
+                content.floatingGlassBar(
+                    edge: .top,
+                    cornerRadius: tabBarStyleManager.topBarConfig.cornerRadius,
+                    horizontalPadding: tabBarStyleManager.topBarConfig.horizontalPadding,
+                    outerPadding: max(4, tabBarStyleManager.topBarConfig.topOffset),
+                    appearance: tabBarStyleManager.topBarConfig.appearance
+                )
+            } else {
+                content
+            }
+        }
     }
 }
 

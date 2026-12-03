@@ -381,11 +381,13 @@ struct SearchView: SwiftUI.View {
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if floatingTop {
-                        Color.clear.frame(height: storeTopSearchExpanded ? 160 : 108)
+                        // Chrome + optional slim search strip + breathing room before results.
+                        Color.clear.frame(height: storeTopSearchExpanded ? 168 : 112)
                     }
                 }
                 .overlay(alignment: .top) {
                     if floatingTop {
+                        let topConfig = tabBarStyleManager.topBarConfig
                         VStack(spacing: 0) {
                             ChromeTopBar(
                                 title: "UNlicense",
@@ -424,19 +426,26 @@ struct SearchView: SwiftUI.View {
                                 },
                                 leadingAccessory: {
                                     searchChromeLeadingCluster
-                                }
+                                },
+                                appliesFloatingChrome: false
                             )
                             .environmentObject(themeManager)
 
                             if storeTopSearchExpanded {
                                 decryptSearchField
-                                    .padding(.horizontal, 16)
-                                    .padding(.top, 8)
+                                    .padding(.horizontal, 12)
+                                    .padding(.top, 2)
+                                    .padding(.bottom, 8)
                                     .transition(.move(edge: .top).combined(with: .opacity))
                             }
                         }
-                        .padding(.top, 4)
-                        .padding(.bottom, 8)
+                        .floatingGlassBar(
+                            edge: .top,
+                            cornerRadius: topConfig.cornerRadius,
+                            horizontalPadding: topConfig.horizontalPadding,
+                            outerPadding: max(4, topConfig.topOffset),
+                            appearance: topConfig.appearance
+                        )
                     }
                 }
             }
@@ -680,15 +689,16 @@ struct SearchView: SwiftUI.View {
     }
 
     private var decryptSearchField: some SwiftUI.View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
 
             TextField("search_placeholder".localized, text: $searchKey)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($searchKeyFocused)
+                .font(.system(size: 15))
                 .foregroundStyle(.primary)
                 .submitLabel(.search)
                 .onSubmit {
@@ -700,17 +710,17 @@ struct SearchView: SwiftUI.View {
                     searchKey = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
+                        .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(FlatChrome.elevated)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.06))
         )
     }
 
@@ -837,18 +847,14 @@ struct SearchView: SwiftUI.View {
     }
 
     var searchResultsSection: some SwiftUI.View {
-        VStack(spacing: 16) {
+        VStack(spacing: 20) {
             if !searchResult.isEmpty {
-                HStack {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(String(format: "x_results_found".localized, String(searchResult.count)))
-                            .font(.title2)
-                            .foregroundColor(.primary)
-                    }
-                    Spacer()
-
-                }
-                .padding(.horizontal, 16)
+                Text(String(format: "x_results_found".localized, String(searchResult.count)))
+                    .font(.title2)
+                    .foregroundColor(.primary)
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 8)
             }
 
             if let error = searchError {
@@ -869,27 +875,32 @@ struct SearchView: SwiftUI.View {
                 if !legacyResults.isEmpty { legacyResultsSection }
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 12)
     }
 
     var legacyResultsSection: some SwiftUI.View {
-        VStack(spacing: 16) {
-            HStack {
-                Text("legacy_apps_delisted".localized)
-                    .font(.title3.bold())
-                    .foregroundColor(.primary)
-                Spacer()
-                Text("\(legacyResults.count)")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            .padding(.horizontal, 16)
+        VStack(spacing: 18) {
+            Text("legacy_apps_delisted".localized)
+                .font(.title3.bold())
+                .foregroundColor(.primary)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .overlay(alignment: .trailing) {
+                    Text("\(legacyResults.count)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .padding(.trailing, 4)
+                }
 
-            LazyVStack(spacing: 16) {
+            LazyVStack(spacing: 22) {
                 ForEach(legacyResults.indices, id: \.self) { index in
                     AnyView(resultCardView(item: legacyResults[index], index: index))
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -1583,16 +1594,15 @@ struct SearchView: SwiftUI.View {
     }
 
     var searchResultsGrid: some SwiftUI.View {
-        Group {
-
-            LazyVStack(spacing: 16) {
-                ForEach(searchResult.indices, id: \.self) { index in
-                    let item = searchResult[index]
-                    AnyView(resultCardView(item: item, index: index))
-                }
+        LazyVStack(spacing: 22) {
+            ForEach(searchResult.indices, id: \.self) { index in
+                let item = searchResult[index]
+                AnyView(resultCardView(item: item, index: index))
             }
-            .padding(.horizontal, 16)
         }
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
     }
 
     func resultCardView(item: iTunesSearchResult, index: Int) -> any SwiftUI.View {
