@@ -115,12 +115,6 @@ struct TabbarView: View {
             .tint(themeManager.accentColor)
             .background(FlatChrome.canvas.ignoresSafeArea())
             .preferredColorScheme(themeManager.liquidGlassEnabled ? nil : .dark)
-            .overlay {
-                if themePalette.background != .none {
-                    ThemeBackgroundLayer()
-                        .allowsHitTesting(false)
-                }
-            }
             .background { TouchProbe().frame(width: 0, height: 0) }
             .overlay {
                 EdgeProcessBorderOverlay()
@@ -176,6 +170,7 @@ struct TabbarView: View {
                 NavigationStack {
                     InstallMethodSettingsView()
                         .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button("done".localized) { accountChrome.presentInstallMethod = false }
@@ -289,6 +284,13 @@ struct TabbarView: View {
         return ZStack(alignment: .bottom) {
             FlatChrome.canvas.ignoresSafeArea()
 
+            // Theme wallpaper behind pages + tab pill (never over the floating bar).
+            if themePalette.background != .none {
+                ThemeBackgroundLayer()
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea()
+            }
+
             // Keep every tab page alive so style switches don't remount
             // NavigationStacks (and dismiss Settings → Tab Bar).
             ZStack {
@@ -306,6 +308,7 @@ struct TabbarView: View {
 
             floatingTabBarContent
                 .padding(.bottom, bottomLift)
+                .zIndex(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.keyboard, edges: .bottom)
