@@ -35,7 +35,7 @@ struct AppSearchResultCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .center, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
                 appIconView
                 VStack(alignment: .leading, spacing: 5) {
@@ -56,13 +56,13 @@ struct AppSearchResultCardView: View {
                             .lineLimit(1)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onTap)
 
-                Spacer(minLength: 8)
-
                 trailingAction
             }
+            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
 
@@ -70,7 +70,8 @@ struct AppSearchResultCardView: View {
                 screenshotsSection
             }
         }
-        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
         .id(app.trackId)
     }
 
@@ -158,7 +159,9 @@ struct AppSearchResultCardView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity)
         }
     }
 }
