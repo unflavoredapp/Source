@@ -1,16 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// Compact bottom bar + session GIF — nested under Appearance.
+/// Compact bottom bar + per-bar GIF — nested under Appearance.
 struct SettingsTabBarView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
-    @ObservedObject private var giphy = SessionGiphyBackground.shared
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
 
     @State private var showBottomLook = false
     @State private var showTabTintPicker = false
     @State private var tabTintDraft = Color.blue
-    @State private var pasteURL = ""
 
     private var tabBottomClearance: CGFloat {
         let config = tabBarStyleManager.activeConfig
@@ -66,124 +65,8 @@ struct SettingsTabBarView: View {
                     .font(.caption)
             }
 
-            Section {
-                if giphy.isActive {
-                    HStack {
-                        Text("chrome_giphy_active".localized)
-                            .font(.system(size: 14, weight: .semibold))
-                        Spacer()
-                        Button("chrome_giphy_clear".localized) {
-                            giphy.clear()
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(themeManager.accentColor)
-                    }
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(giphy.curated) { clip in
-                            Button {
-                                giphy.select(clip)
-                                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                            } label: {
-                                ZStack(alignment: .bottomLeading) {
-                                    AnimatedGIFView(url: clip.previewURL)
-                                        .frame(width: 96, height: 72)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    LinearGradient(
-                                        colors: [.clear, .black.opacity(0.65)],
-                                        startPoint: .center,
-                                        endPoint: .bottom
-                                    )
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    Text(clip.title)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .padding(8)
-                                }
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(
-                                            giphy.selectedURL == clip.gifURL
-                                                ? themeManager.accentColor
-                                                : Color.white.opacity(0.12),
-                                            lineWidth: giphy.selectedURL == clip.gifURL ? 2 : 1
-                                        )
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-
-                HStack(spacing: 8) {
-                    TextField("chrome_giphy_paste".localized, text: $pasteURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(size: 13))
-                    Button("chrome_giphy_apply".localized) {
-                        giphy.applyPastedURL(pasteURL)
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(themeManager.accentColor)
-                    .disabled(pasteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-
-                HStack(spacing: 8) {
-                    TextField("chrome_giphy_search".localized, text: $giphy.searchText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(size: 13))
-                        .onSubmit { Task { await giphy.search() } }
-                    Button {
-                        Task { await giphy.search() }
-                    } label: {
-                        if giphy.isSearching {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "magnifyingglass")
-                        }
-                    }
-                    .foregroundStyle(themeManager.accentColor)
-                }
-
-                if let err = giphy.searchError, !err.isEmpty {
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if !giphy.results.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(giphy.results) { clip in
-                                Button {
-                                    giphy.select(clip)
-                                } label: {
-                                    AnimatedGIFView(url: clip.previewURL)
-                                        .frame(width: 72, height: 54)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-
-                if giphy.isActive {
-                    percentSlider(title: "chrome_giphy_opacity".localized, value: $giphy.opacity)
-                    percentSlider(title: "chrome_giphy_dim".localized, value: $giphy.dim)
-                }
-            } header: {
-                Text("chrome_giphy_section".localized)
-            } footer: {
-                Text("chrome_giphy_footer".localized)
-                    .font(.caption)
-            }
+            ChromeBarGIFSettingsSection(slot: .bottom)
+                .environmentObject(themeManager)
         }
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -342,6 +225,7 @@ struct SettingsTabBarView: View {
 
     private var floatingPreview: some View {
         let appearance = tabBarStyleManager.floatingConfig.appearance
+        let gif = barGiphy.bottom
         let height = min(54, max(40, tabBarStyleManager.floatingConfig.height * 0.55))
         return ZStack {
             Color.black.opacity(0.35)
@@ -370,6 +254,10 @@ struct SettingsTabBarView: View {
                             Capsule(style: .continuous).fill(.ultraThinMaterial)
                         }
                         Capsule(style: .continuous).fill(appearance.fillColor)
+                        if gif.isActive {
+                            ChromeBarGIFFill(media: gif)
+                                .clipShape(Capsule(style: .continuous))
+                        }
                         if appearance.tintOpacity > 0.01 {
                             Capsule(style: .continuous).fill(appearance.tintColor)
                         }

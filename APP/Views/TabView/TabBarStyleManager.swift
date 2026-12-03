@@ -149,6 +149,43 @@ struct FloatingTabBarConfig: Equatable {
     }
 }
 
+/// Compact size presets for the floating top bar (parity with bottom bar).
+enum FloatingTopBarSizePreset: String, CaseIterable, Identifiable {
+    case compact
+    case standard
+    case roomy
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .compact: return "chrome_bar_size_compact"
+        case .standard: return "chrome_bar_size_standard"
+        case .roomy: return "chrome_bar_size_roomy"
+        }
+    }
+
+    var metrics: (padding: CGFloat, top: CGFloat, radius: CGFloat) {
+        switch self {
+        case .compact: return (8, 4, 22)
+        case .standard: return (12, 6, 28)
+        case .roomy: return (18, 10, 34)
+        }
+    }
+
+    static func matching(_ config: FloatingTopBarConfig) -> FloatingTopBarSizePreset? {
+        for preset in allCases {
+            let m = preset.metrics
+            if abs(config.horizontalPadding - m.padding) < 0.5,
+               abs(config.topOffset - m.top) < 0.5,
+               abs(config.cornerRadius - m.radius) < 0.5 {
+                return preset
+            }
+        }
+        return nil
+    }
+}
+
 struct FloatingTopBarConfig: Equatable {
     var horizontalPadding: CGFloat
     var topOffset: CGFloat
@@ -168,6 +205,13 @@ struct FloatingTopBarConfig: Equatable {
     static let maxTopOffset: CGFloat = 28
     static let minCornerRadius: CGFloat = 12
     static let maxCornerRadius: CGFloat = 40
+
+    mutating func applySizePreset(_ preset: FloatingTopBarSizePreset) {
+        let m = preset.metrics
+        horizontalPadding = m.padding
+        topOffset = m.top
+        cornerRadius = m.radius
+    }
 }
 
 enum ScreenSafeArea {

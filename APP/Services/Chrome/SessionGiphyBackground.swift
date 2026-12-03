@@ -3,10 +3,16 @@ import SwiftUI
 import UIKit
 import ImageIO
 
-/// Session-scoped GIF wallpaper behind app chrome (clears when the process exits unless persisted).
+/// Per-bar GIF media for floating top / bottom chrome (not the main session wallpaper).
 @MainActor
-final class SessionGiphyBackground: ObservableObject {
-    static let shared = SessionGiphyBackground()
+final class ChromeBarGiphyStore: ObservableObject {
+    static let shared = ChromeBarGiphyStore()
+
+    enum Slot: String, CaseIterable, Identifiable {
+        case top
+        case bottom
+        var id: String { rawValue }
+    }
 
     struct Clip: Identifiable, Equatable {
         let id: String
@@ -15,27 +21,31 @@ final class SessionGiphyBackground: ObservableObject {
         let gifURL: URL
     }
 
-    @Published var selectedURL: URL? {
-        didSet {
-            if let selectedURL {
-                UserDefaults.standard.set(selectedURL.absoluteString, forKey: Keys.url)
-            } else {
-                UserDefaults.standard.removeObject(forKey: Keys.url)
-            }
-        }
+    struct Media: Equatable {
+        var url: URL?
+        /// 1…3 — how zoomed the GIF is inside the bar.
+        var zoom: Double = 1.35
+        /// -0.5…0.5 normalized pan inside the bar.
+        var offsetX: Double = 0
+        var offsetY: Double = 0
+        /// GIF layer opacity over glass/fill.
+        var opacity: Double = 0.92
+
+        var isActive: Bool { url != nil }
     }
-    @Published var opacity: Double = 0.28 {
-        didSet { UserDefaults.standard.set(opacity, forKey: Keys.opacity) }
+
+    @Published var top = Media() {
+        didSet { persist(.top, top) }
     }
-    @Published var dim: Double = 0.55 {
-        didSet { UserDefaults.standard.set(dim, forKey: Keys.dim) }
+    @Published var bottom = Media() {
+        didSet { persist(.bottom, bottom) }
     }
+
     @Published var searchText = ""
     @Published private(set) var results: [Clip] = []
     @Published private(set) var isSearching = false
     @Published private(set) var searchError: String?
 
-    /// Curated CDN clips — no API key required.
     let curated: [Clip] = [
         Clip(
             id: "aurora",
@@ -69,46 +79,62 @@ final class SessionGiphyBackground: ObservableObject {
         )
     ]
 
-    private enum Keys {
-        static let url = "SessionGiphy.url"
-        static let opacity = "SessionGiphy.opacity"
-        static let dim = "SessionGiphy.dim"
-    }
-
     private init() {
-        if let raw = UserDefaults.standard.string(forKey: Keys.url), let url = URL(string: raw) {
-            selectedURL = url
-        }
-        if UserDefaults.standard.object(forKey: Keys.opacity) != nil {
-            opacity = UserDefaults.standard.double(forKey: Keys.opacity)
-        }
-        if UserDefaults.standard.object(forKey: Keys.dim) != nil {
-            dim = UserDefaults.standard.double(forKey: Keys.dim)
+        top = load(.top)
+        bottom = load(.bottom)
+        // Migrate legacy full-screen session GIF onto the bottom bar once.
+        if bottom.url == nil,
+           let legacy = UserDefaults.standard.string(forKey: "SessionGiphy.url"),
+           let url = URL(string: legacy) {
+            var media = bottom
+            media.url = url
+            if UserDefaults.standard.object(forKey: "SessionGiphy.opacity") != nil {
+                media.opacity = max(0.35, UserDefaults.standard.double(forKey: "SessionGiphy.opacity"))
+            }
+            bottom = media
+            UserDefaults.standard.removeObject(forKey: "SessionGiphy.url")
         }
     }
 
-    var isActive: Bool { selectedURL != nil }
+    func media(for slot: Slot) -> Media {
+        switch slot {
+        case .top: return top
+        case .bottom: return bottom
+        }
+    }
 
-    func clear() {
-        selectedURL = nil
+    func setMedia(_ media: Media, for slot: Slot) {
+        switch slot {
+        case .top: top = media
+        case .bottom: bottom = media
+        }
+    }
+
+    func clear(_ slot: Slot) {
+        var media = media(for: slot)
+        media.url = nil
+        setMedia(media, for: slot)
         searchError = nil
     }
 
-    func select(_ clip: Clip) {
-        selectedURL = clip.gifURL
+    func select(_ clip: Clip, for slot: Slot) {
+        var media = media(for: slot)
+        media.url = clip.gifURL
+        setMedia(media, for: slot)
     }
 
-    func applyPastedURL(_ raw: String) {
+    func applyPastedURL(_ raw: String, for slot: Slot) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), url.scheme == "https" || url.scheme == "http" else {
             searchError = "chrome_giphy_bad_url".localized
             return
         }
         searchError = nil
-        selectedURL = url
+        var media = media(for: slot)
+        media.url = url
+        setMedia(media, for: slot)
     }
 
-    /// Giphy search when `GiphyAPIKey` is present in Info.plist; otherwise curated-only.
     func search() async {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
@@ -168,7 +194,46 @@ final class SessionGiphyBackground: ObservableObject {
             searchError = error.localizedDescription
         }
     }
+
+    private func keyPrefix(_ slot: Slot) -> String { "ChromeBarGiphy.\(slot.rawValue)" }
+
+    private func persist(_ slot: Slot, _ media: Media) {
+        let prefix = keyPrefix(slot)
+        if let url = media.url {
+            UserDefaults.standard.set(url.absoluteString, forKey: "\(prefix).url")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "\(prefix).url")
+        }
+        UserDefaults.standard.set(media.zoom, forKey: "\(prefix).zoom")
+        UserDefaults.standard.set(media.offsetX, forKey: "\(prefix).offsetX")
+        UserDefaults.standard.set(media.offsetY, forKey: "\(prefix).offsetY")
+        UserDefaults.standard.set(media.opacity, forKey: "\(prefix).opacity")
+    }
+
+    private func load(_ slot: Slot) -> Media {
+        let prefix = keyPrefix(slot)
+        var media = Media()
+        if let raw = UserDefaults.standard.string(forKey: "\(prefix).url"), let url = URL(string: raw) {
+            media.url = url
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix).zoom") != nil {
+            media.zoom = UserDefaults.standard.double(forKey: "\(prefix).zoom")
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix).offsetX") != nil {
+            media.offsetX = UserDefaults.standard.double(forKey: "\(prefix).offsetX")
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix).offsetY") != nil {
+            media.offsetY = UserDefaults.standard.double(forKey: "\(prefix).offsetY")
+        }
+        if UserDefaults.standard.object(forKey: "\(prefix).opacity") != nil {
+            media.opacity = UserDefaults.standard.double(forKey: "\(prefix).opacity")
+        }
+        return media
+    }
 }
+
+/// Back-compat alias used by older call sites.
+typealias SessionGiphyBackground = ChromeBarGiphyStore
 
 // MARK: - Animated GIF view
 
@@ -249,18 +314,250 @@ struct AnimatedGIFView: UIViewRepresentable {
     }
 }
 
-struct SessionGiphyBackgroundLayer: View {
-    @ObservedObject private var store = SessionGiphyBackground.shared
+/// GIF clipped inside a chrome bar with zoom + pan.
+struct ChromeBarGIFFill: View {
+    let media: ChromeBarGiphyStore.Media
 
     var body: some View {
-        if let url = store.selectedURL {
-            ZStack {
+        if let url = media.url {
+            GeometryReader { geo in
                 AnimatedGIFView(url: url)
-                    .opacity(store.opacity)
-                Color.black.opacity(store.dim)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .scaleEffect(max(1, media.zoom))
+                    .offset(
+                        x: media.offsetX * geo.size.width,
+                        y: media.offsetY * geo.size.height
+                    )
+                    .opacity(media.opacity)
+                    .clipped()
             }
-            .ignoresSafeArea()
             .allowsHitTesting(false)
         }
+    }
+}
+
+/// Deprecated full-screen session wallpaper — kept empty so old call sites compile.
+struct SessionGiphyBackgroundLayer: View {
+    var body: some View { EmptyView() }
+}
+
+// MARK: - Settings section (top / bottom)
+
+/// Curated pickers + zoom / pan / opacity for one chrome bar GIF.
+struct ChromeBarGIFSettingsSection: View {
+    let slot: ChromeBarGiphyStore.Slot
+    @ObservedObject private var store = ChromeBarGiphyStore.shared
+    @EnvironmentObject private var themeManager: ThemeManager
+    @State private var pasteURL = ""
+
+    private var media: ChromeBarGiphyStore.Media { store.media(for: slot) }
+
+    private var mediaBinding: Binding<ChromeBarGiphyStore.Media> {
+        Binding(
+            get: { store.media(for: slot) },
+            set: { store.setMedia($0, for: slot) }
+        )
+    }
+
+    var body: some View {
+        Section {
+            if media.isActive {
+                HStack {
+                    Text("chrome_giphy_active".localized)
+                        .font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    Button("chrome_giphy_clear".localized) {
+                        store.clear(slot)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(themeManager.accentColor)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(store.curated) { clip in
+                        Button {
+                            store.select(clip, for: slot)
+                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        } label: {
+                            ZStack(alignment: .bottomLeading) {
+                                AnimatedGIFView(url: clip.previewURL)
+                                    .frame(width: 96, height: 72)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                LinearGradient(
+                                    colors: [.clear, .black.opacity(0.65)],
+                                    startPoint: .center,
+                                    endPoint: .bottom
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                Text(clip.title)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(8)
+                            }
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(
+                                        media.url == clip.gifURL
+                                            ? themeManager.accentColor
+                                            : Color.white.opacity(0.12),
+                                        lineWidth: media.url == clip.gifURL ? 2 : 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+
+            HStack(spacing: 8) {
+                TextField("chrome_giphy_paste".localized, text: $pasteURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(size: 13))
+                Button("chrome_giphy_apply".localized) {
+                    store.applyPastedURL(pasteURL, for: slot)
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(themeManager.accentColor)
+                .disabled(pasteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            HStack(spacing: 8) {
+                TextField("chrome_giphy_search".localized, text: $store.searchText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(size: 13))
+                    .onSubmit { Task { await store.search() } }
+                Button {
+                    Task { await store.search() }
+                } label: {
+                    if store.isSearching {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "magnifyingglass")
+                    }
+                }
+                .foregroundStyle(themeManager.accentColor)
+            }
+
+            if let err = store.searchError, !err.isEmpty {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if !store.results.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(store.results) { clip in
+                            Button {
+                                store.select(clip, for: slot)
+                            } label: {
+                                AnimatedGIFView(url: clip.previewURL)
+                                    .frame(width: 72, height: 54)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(
+                                                media.url == clip.gifURL
+                                                    ? themeManager.accentColor
+                                                    : Color.clear,
+                                                lineWidth: 2
+                                            )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            if media.isActive {
+                zoomSlider
+                panSlider(
+                    title: "chrome_giphy_pan_x".localized,
+                    value: Binding(
+                        get: { mediaBinding.wrappedValue.offsetX },
+                        set: { mediaBinding.wrappedValue.offsetX = $0 }
+                    )
+                )
+                panSlider(
+                    title: "chrome_giphy_pan_y".localized,
+                    value: Binding(
+                        get: { mediaBinding.wrappedValue.offsetY },
+                        set: { mediaBinding.wrappedValue.offsetY = $0 }
+                    )
+                )
+                percentSlider(
+                    title: "chrome_giphy_opacity".localized,
+                    value: Binding(
+                        get: { mediaBinding.wrappedValue.opacity },
+                        set: { mediaBinding.wrappedValue.opacity = $0 }
+                    )
+                )
+            }
+        } header: {
+            Text("chrome_giphy_section".localized)
+        } footer: {
+            Text("chrome_giphy_footer".localized)
+                .font(.caption)
+        }
+    }
+
+    private var zoomSlider: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("chrome_giphy_zoom".localized).font(.system(size: 14))
+                Spacer()
+                Text(String(format: "%.0f%%", media.zoom * 100))
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundColor(themeManager.accentColor)
+            }
+            Slider(
+                value: Binding(
+                    get: { mediaBinding.wrappedValue.zoom },
+                    set: { mediaBinding.wrappedValue.zoom = $0 }
+                ),
+                in: 1...3,
+                step: 0.05
+            )
+            .tint(themeManager.accentColor)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func panSlider(title: String, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.system(size: 14))
+                Spacer()
+                Text(String(format: "%+.0f%%", value.wrappedValue * 100))
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundColor(themeManager.accentColor)
+            }
+            Slider(value: value, in: -0.5...0.5, step: 0.01)
+                .tint(themeManager.accentColor)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func percentSlider(title: String, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.system(size: 14))
+                Spacer()
+                Text(String(format: "%.0f%%", value.wrappedValue * 100))
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundColor(themeManager.accentColor)
+            }
+            Slider(value: value, in: 0.15...1, step: 0.01)
+                .tint(themeManager.accentColor)
+        }
+        .padding(.vertical, 4)
     }
 }

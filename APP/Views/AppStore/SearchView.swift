@@ -293,6 +293,7 @@ struct SearchView: SwiftUI.View {
     /// App waiting to start CTL after the version sheet dismisses (fullScreenCover can't stack on sheet).
     @State private var pendingAppStoreCtlApp: iTunesSearchResult?
     @ObservedObject private var appStoreCtl = AppStoreCtl.shared
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
     @AppStorage(AppStoreCtl.preferredKey) private var preferAppStoreCtl = false
 
     @State var isDownloading = false
@@ -444,7 +445,8 @@ struct SearchView: SwiftUI.View {
                             cornerRadius: topConfig.cornerRadius,
                             horizontalPadding: topConfig.horizontalPadding,
                             outerPadding: max(4, topConfig.topOffset),
-                            appearance: topConfig.appearance
+                            appearance: topConfig.appearance,
+                            gifMedia: barGiphy.top
                         )
                     }
                 }

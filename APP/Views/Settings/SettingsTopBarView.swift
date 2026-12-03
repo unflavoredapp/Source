@@ -1,12 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// Floating top-bar layout + look — advanced chrome under Appearance.
+/// Top bar settings — same preview + size + Look + GIF pattern as Bottom Bar.
 struct SettingsTopBarView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
 
-    @State private var showLayout = true
     @State private var showLook = false
     @State private var showTintPicker = false
     @State private var tintDraft = Color.blue
@@ -18,10 +18,32 @@ struct SettingsTopBarView: View {
         return tabHeight + max(0, config.bottomOffset) + homeLift + 24
     }
 
+    private var sizePreset: FloatingTopBarSizePreset? {
+        FloatingTopBarSizePreset.matching(tabBarStyleManager.topBarConfig)
+    }
+
     var body: some View {
         List {
             Section {
-                DisclosureGroup(isExpanded: $showLayout) {
+                topBarPreview
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 96)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+
+                Picker("chrome_bar_size".localized, selection: sizePresetBinding) {
+                    ForEach(FloatingTopBarSizePreset.allCases) { preset in
+                        Text(preset.titleKey.localized).tag(preset)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                DisclosureGroup(isExpanded: $showLook) {
+                    appearanceControls(
+                        appearance: topAppearanceBinding,
+                        showPicker: $showTintPicker,
+                        draft: $tintDraft
+                    )
+
                     floatingSlider(
                         title: "floating_topbar_horizontal_padding".localized,
                         value: topBinding(\.horizontalPadding),
@@ -38,17 +60,7 @@ struct SettingsTopBarView: View {
                         range: FloatingTopBarConfig.minCornerRadius...FloatingTopBarConfig.maxCornerRadius
                     )
                 } label: {
-                    Label("floating_topbar_customize".localized, systemImage: "rectangle.topthird.inset.filled")
-                }
-
-                DisclosureGroup(isExpanded: $showLook) {
-                    appearanceControls(
-                        appearance: topAppearanceBinding,
-                        showPicker: $showTintPicker,
-                        draft: $tintDraft
-                    )
-                } label: {
-                    Label("floating_topbar_background".localized, systemImage: "drop")
+                    Label("chrome_bottom_look".localized, systemImage: "paintbrush")
                 }
             } header: {
                 HStack {
@@ -62,9 +74,12 @@ struct SettingsTopBarView: View {
                     .foregroundColor(themeManager.accentColor)
                 }
             } footer: {
-                Text("chrome_top_bar_footer".localized)
+                Text("chrome_top_bar_preview_footer".localized)
                     .font(.caption)
             }
+
+            ChromeBarGIFSettingsSection(slot: .top)
+                .environmentObject(themeManager)
         }
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -88,6 +103,18 @@ struct SettingsTopBarView: View {
             }
             .preferredColorScheme(.dark)
         }
+    }
+
+    private var sizePresetBinding: Binding<FloatingTopBarSizePreset> {
+        Binding(
+            get: { sizePreset ?? .standard },
+            set: { preset in
+                var config = tabBarStyleManager.topBarConfig
+                config.applySizePreset(preset)
+                tabBarStyleManager.topBarConfig = config
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        )
     }
 
     private func applyTopTint(_ color: Color) {
@@ -205,5 +232,81 @@ struct SettingsTopBarView: View {
             }
         }
         .buttonStyle(.plain)
+    }
+
+    /// Mini floating top chrome — mirrors Bottom Bar’s live preview card.
+    private var topBarPreview: some View {
+        let config = tabBarStyleManager.topBarConfig
+        let appearance = config.appearance
+        let gif = barGiphy.top
+        let radius = min(22, max(12, config.cornerRadius * 0.7))
+        let hPad = min(18, max(8, config.horizontalPadding))
+
+        return ZStack {
+            Color.black.opacity(0.35)
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "paintpalette.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+                    Image(systemName: "iphone")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 5) {
+                        Image("AppLogo")
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 16, height: 16)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        Text("UNlicense")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "bag.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    ZStack {
+                        if appearance.useMaterial {
+                            shape.fill(.ultraThinMaterial)
+                        }
+                        shape.fill(appearance.fillColor)
+                        if gif.isActive {
+                            ChromeBarGIFFill(media: gif)
+                                .clipShape(shape)
+                        }
+                        if appearance.tintOpacity > 0.01 {
+                            shape.fill(appearance.tintColor)
+                        }
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(appearance.borderOpacity), lineWidth: 1)
+                )
+                .padding(.horizontal, hPad)
+                .padding(.top, 10 + min(10, config.topOffset * 0.5))
+
+                Spacer(minLength: 0)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

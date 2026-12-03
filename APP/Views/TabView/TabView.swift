@@ -98,6 +98,7 @@ struct TabbarView: View {
     @ObservedObject private var signingHandoff = SigningHandoff.shared
     @ObservedObject private var themePalette = ThemePaletteController.shared
     @ObservedObject private var accountChrome = AccountChromeController.shared
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var tabBarStyleManager: TabBarStyleManager
 
@@ -119,9 +120,6 @@ struct TabbarView: View {
                     ThemeBackgroundLayer()
                         .allowsHitTesting(false)
                 }
-                // Session GIF paints over theme wallpaper when active.
-                SessionGiphyBackgroundLayer()
-                    .allowsHitTesting(false)
             }
             .background { TouchProbe().frame(width: 0, height: 0) }
             .overlay {
@@ -384,13 +382,14 @@ struct TabbarView: View {
         .frame(height: tabHeight)
         .frame(maxWidth: .infinity)
 
-        // Floating pill only — customizable glass / tint / corner.
+        // Floating pill only — customizable glass / tint / GIF / corner.
         return tabs
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .floatingGlassChrome(
                 cornerRadius: corner,
                 appearance: appearance,
-                capsule: false
+                capsule: false,
+                gifMedia: barGiphy.bottom
             )
             .padding(.horizontal, max(config.horizontalPadding, FloatingTabBarConfig.minHorizontalPadding))
     }

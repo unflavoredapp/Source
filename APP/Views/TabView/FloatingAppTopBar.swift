@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// AirShare floating chrome glass — material + soft fill + gradient stroke + shadow.
+/// AirShare floating chrome glass — material + soft fill + optional GIF + tint + stroke + shadow.
 /// Named apart from `GlassSurface` (Views/Common) to avoid a type clash.
 struct FloatingGlassChrome: ViewModifier {
     var cornerRadius: CGFloat = 26
     var appearance: FloatingChromeAppearance = .default
     /// When true, use a capsule (tab pill). Otherwise a continuous rounded rect (top bar).
     var capsule: Bool = false
+    /// Optional per-bar GIF fill (independent top / bottom).
+    var gifMedia: ChromeBarGiphyStore.Media? = nil
 
     func body(content: Content) -> some View {
         Group {
@@ -35,6 +37,10 @@ struct FloatingGlassChrome: ViewModifier {
                 shape.fill(.ultraThinMaterial)
             }
             shape.fill(appearance.fillColor)
+            if let media = gifMedia, media.isActive {
+                ChromeBarGIFFill(media: media)
+                    .clipShape(shape)
+            }
             if appearance.tintOpacity > 0.01 {
                 shape.fill(appearance.tintColor)
             }
@@ -62,9 +68,15 @@ extension View {
     func floatingGlassChrome(
         cornerRadius: CGFloat = 26,
         appearance: FloatingChromeAppearance = .default,
-        capsule: Bool = false
+        capsule: Bool = false,
+        gifMedia: ChromeBarGiphyStore.Media? = nil
     ) -> some View {
-        modifier(FloatingGlassChrome(cornerRadius: cornerRadius, appearance: appearance, capsule: capsule))
+        modifier(FloatingGlassChrome(
+            cornerRadius: cornerRadius,
+            appearance: appearance,
+            capsule: capsule,
+            gifMedia: gifMedia
+        ))
     }
 
     /// Floating glass bar inset from the screen edges — same inset language as the tab pill.
@@ -73,9 +85,14 @@ extension View {
         cornerRadius: CGFloat = 26,
         horizontalPadding: CGFloat = 12,
         outerPadding: CGFloat = 6,
-        appearance: FloatingChromeAppearance = .default
+        appearance: FloatingChromeAppearance = .default,
+        gifMedia: ChromeBarGiphyStore.Media? = nil
     ) -> some View {
-        self.floatingGlassChrome(cornerRadius: cornerRadius, appearance: appearance)
+        self.floatingGlassChrome(
+            cornerRadius: cornerRadius,
+            appearance: appearance,
+            gifMedia: gifMedia
+        )
             .padding(.horizontal, horizontalPadding)
             .padding(edge == .top ? .bottom : .top, outerPadding)
             .padding(edge == .top ? .top : .bottom, outerPadding)
@@ -428,6 +445,7 @@ private struct FloatingChromeShell: ViewModifier {
     let floating: Bool
     let cornerRadius: CGFloat
     var config: FloatingTopBarConfig = .default
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
 
     func body(content: Content) -> some View {
         // `floating` kept for call-site compatibility; chrome always insets like the tab pill.
@@ -437,7 +455,8 @@ private struct FloatingChromeShell: ViewModifier {
             cornerRadius: cornerRadius,
             horizontalPadding: config.horizontalPadding,
             outerPadding: max(4, config.topOffset),
-            appearance: config.appearance
+            appearance: config.appearance,
+            gifMedia: barGiphy.top
         )
     }
 }
@@ -446,6 +465,7 @@ private struct FloatingChromeShell: ViewModifier {
 private struct TopBarFloatingChrome: ViewModifier {
     var enabled: Bool = true
     @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
 
     func body(content: Content) -> some View {
         Group {
@@ -455,7 +475,8 @@ private struct TopBarFloatingChrome: ViewModifier {
                     cornerRadius: tabBarStyleManager.topBarConfig.cornerRadius,
                     horizontalPadding: tabBarStyleManager.topBarConfig.horizontalPadding,
                     outerPadding: max(4, tabBarStyleManager.topBarConfig.topOffset),
-                    appearance: tabBarStyleManager.topBarConfig.appearance
+                    appearance: tabBarStyleManager.topBarConfig.appearance,
+                    gifMedia: barGiphy.top
                 )
             } else {
                 content
