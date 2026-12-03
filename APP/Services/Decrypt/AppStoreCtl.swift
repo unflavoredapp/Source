@@ -490,6 +490,20 @@ final class AppStoreCtl: ObservableObject {
         onLine("▸ PREFLIGHT")
         let env = jailbreakProcessEnvironment()
 
+        // Dopamine 3.x / iOS 26: checkin + trust-cache the CLI (and its shell) before smoke.
+        // Without TRUST_FILE, posix_spawn of ad-hoc /var/jb binaries returns EPERM even when
+        // sandbox extensions are present — NewTerm avoids this via systemhook's spawn hook.
+        _ = ExternalProcess.prepareJailbreakSpawn(executable: binaryHint)
+        if let elevate = ExternalProcess.dopamineElevateNote {
+            onLine("priv   \(elevate)")
+        }
+        if let note = ExternalProcess.dopamineCheckinNote {
+            onLine("jb     \(note)")
+        }
+        if let trust = ExternalProcess.dopamineTrustNote {
+            onLine("trust  \(trust)")
+        }
+
         // Spawn smoke — same failure mode as install EPERM, caught early.
         do {
             let smoke = try ExternalProcess.runLoginShell(
@@ -509,7 +523,10 @@ final class AppStoreCtl: ObservableObject {
             if let note = ExternalProcess.dopamineCheckinNote {
                 onLine("jb     \(note)")
             }
-            onLine("hint   spawn smoke failed (EPERM) — host still cannot launch jailbreak tools")
+            if let trust = ExternalProcess.dopamineTrustNote {
+                onLine("trust  \(trust)")
+            }
+            onLine("hint   spawn smoke failed (EPERM) — Dopamine jbserver did not grant exec/trust for /var/jb tools")
             onLine("tip    \(Self.spawnBlockedTip())")
             let cmd = (spawnFailCommand?.isEmpty == false)
                 ? spawnFailCommand!
@@ -518,6 +535,9 @@ final class AppStoreCtl: ObservableObject {
         }
         if let note = ExternalProcess.dopamineCheckinNote {
             onLine("jb     \(note)")
+        }
+        if let trust = ExternalProcess.dopamineTrustNote {
+            onLine("trust  \(trust)")
         }
 
         // zip
@@ -858,7 +878,7 @@ final class AppStoreCtl: ObservableObject {
     }
 
     nonisolated static func spawnBlockedTip() -> String {
-        "Keep Dopamine jailbreak active so jbserver can grant /var/jb exec — or let Get fall back to Store CDN + FairPlay"
+        "Install with TrollStore/ldid so persona-mgmt entitlements elevate this app (uid 0), keep Dopamine active, then retry Decrypt"
     }
 
     /// Newest `bundleID*.ipa` under the CTL export directory (NewTerm / prior runs).
@@ -1017,14 +1037,12 @@ enum AppStoreCtlError: LocalizedError {
     /// Host app cannot posix_spawn jailbreak tools — same command works in NewTerm.
     case spawnBlocked(command: String, detail: String)
 
-    /// Soft FairPlay fallback when the CTL worker cannot run from this host.
-    /// Spawn EPERM is unrelated to FairPlay mremap (different syscall / entitlement) —
-    /// falling back keeps Get/Decrypt usable when Dopamine jbserver won't grant /var/jb exec.
-    /// NewTerm command remains copyable for users who prefer the CLI path.
+    /// Soft FairPlay fallback only off-jailbreak. On Dopamine, Prefer AppStoreCTL must
+    /// spawn via jbserver checkin + trust — FairPlay ENOMEM is worse than a NewTerm tip.
     var allowsFairPlayFallback: Bool {
         switch self {
         case .spawnBlocked, .notInstalled, .missingDependency:
-            return true
+            return !EnvironmentDetector.shared.isJailbroken
         default:
             return false
         }
