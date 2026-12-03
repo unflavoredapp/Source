@@ -556,6 +556,7 @@ struct SearchView: SwiftUI.View {
             .navigationDestinationCompat(isPresented: $showAppearance) {
                 AppearanceView()
                     .environmentObject(themeManager)
+                    .environmentObject(tabBarStyleManager)
             }
         }
         .navigationViewStyle(.stack)

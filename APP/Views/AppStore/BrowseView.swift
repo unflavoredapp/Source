@@ -122,6 +122,7 @@ struct BrowseView: View {
             .navigationDestinationCompat(isPresented: $showAppearance) {
                 AppearanceView()
                     .environmentObject(themeManager)
+                    .environmentObject(tabBarStyleManager)
             }
             .task { await store.prefetchSources() }
         }
