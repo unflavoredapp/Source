@@ -94,7 +94,7 @@ struct AccountDropdownPanel: View {
     private var signInContent: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("apple_id".localized.uppercased())
+                Text("apple_id_login_chip".localized)
                     .font(.system(size: 11, weight: .heavy, design: .monospaced))
                     .kerning(1)
                     .foregroundStyle(.secondary)
@@ -208,6 +208,12 @@ struct AccountDropdownPanel: View {
                 .padding(14)
             }
             .buttonStyle(.plain)
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            // UnL license always visible under Apple ID login.
+            localAccountBlock
+                .padding(14)
         }
     }
 
@@ -237,73 +243,12 @@ struct AccountDropdownPanel: View {
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 8)
-                    if fingerprint.privilege != .standard {
-                        Text(fingerprint.privilege.title.uppercased())
-                            .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                            .foregroundStyle(fingerprint.privilege.titleColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(fingerprint.privilege.titleColor.opacity(0.14))
-                            .overlay(Capsule().stroke(fingerprint.privilege.titleColor.opacity(0.55), lineWidth: 1))
-                            .clipShape(Capsule())
-                    }
+                    Spacer(minLength: 0)
                 }
 
                 Divider().overlay(Color.white.opacity(0.12))
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("LOCAL ACCOUNT")
-                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                        .kerning(1)
-                        .foregroundStyle(.secondary)
-                    Text(fingerprint.code)
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundStyle(themeManager.accentColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-
-                    HStack(spacing: 8) {
-                        Button {
-                            fingerprint.copyCode()
-                            flashCopied()
-                        } label: {
-                            Label(copied ? "unl_copied".localized : "unl_copy_code".localized, systemImage: "doc.on.doc")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(themeManager.accentColor)
-
-                        Button {
-                            Task {
-                                refreshing = true
-                                await fingerprint.refreshPrivilegeFromServer()
-                                refreshing = false
-                            }
-                        } label: {
-                            if refreshing {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 12, weight: .semibold))
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(refreshing)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    row("DEVICE", fingerprint.log.deviceModel)
-                    row("iOS", fingerprint.log.systemVersion)
-                    row("BUNDLE", fingerprint.log.bundleID)
-                }
-
-                HStack {
-                    stat("\(signsToday)", "today")
-                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 30)
-                    stat("\(history.records.count)", "total")
-                }
+                localAccountBlock
             }
             .padding(14)
 
@@ -457,6 +402,76 @@ struct AccountDropdownPanel: View {
     }
 
     // MARK: - Bits
+
+    private var localAccountBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("LOCAL ACCOUNT")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .kerning(1)
+                        .foregroundStyle(.secondary)
+                    Text(fingerprint.code)
+                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                        .foregroundStyle(themeManager.accentColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 8)
+                if fingerprint.privilege != .standard {
+                    Text(fingerprint.privilege.title.uppercased())
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(fingerprint.privilege.titleColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(fingerprint.privilege.titleColor.opacity(0.14))
+                        .overlay(Capsule().stroke(fingerprint.privilege.titleColor.opacity(0.55), lineWidth: 1))
+                        .clipShape(Capsule())
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    fingerprint.copyCode()
+                    flashCopied()
+                } label: {
+                    Label(copied ? "unl_copied".localized : "unl_copy_code".localized, systemImage: "doc.on.doc")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(themeManager.accentColor)
+
+                Button {
+                    Task {
+                        refreshing = true
+                        await fingerprint.refreshPrivilegeFromServer()
+                        refreshing = false
+                    }
+                } label: {
+                    if refreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(refreshing)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                row("DEVICE", fingerprint.log.deviceModel)
+                row("iOS", fingerprint.log.systemVersion)
+                row("BUNDLE", fingerprint.log.bundleID)
+            }
+
+            HStack {
+                stat("\(signsToday)", "today")
+                Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 30)
+                stat("\(history.records.count)", "total")
+            }
+        }
+    }
 
     private func field(
         title: String,

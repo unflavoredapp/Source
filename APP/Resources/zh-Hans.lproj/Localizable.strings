@@ -165,6 +165,7 @@
 "add_account" = "添加 Apple ID";
 "apple_id_more_storefronts_hint" = "想添加账号以覆盖更多店面？";
 "sign_in" = "登录";
+"apple_id_login_chip" = "Apple ID 登录";
 "switch_account" = "切换账户";
 "current_account" = "当前账户";
 "all_accounts" = "所有账户";

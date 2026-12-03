@@ -516,19 +516,18 @@ struct SettingsAccountChip: View {
     }
 
     private var chipTitle: String {
-        if !isSignedIn { return "APPLE ID" }
-        if fingerprint.privilege != .standard {
-            return fingerprint.privilege.title.uppercased()
+        if !isSignedIn {
+            return "apple_id_login_chip".localized
         }
         if let email = appStore.selectedAccount?.email, !email.isEmpty {
             let local = email.split(separator: "@").first.map(String.init) ?? email
             return local.uppercased()
         }
-        return "APPLE ID"
+        return "apple_id".localized.uppercased()
     }
 
+    /// UnL license code always sits under the Apple ID line.
     private var chipSubtitle: String {
-        if isSignedIn { return fingerprint.code }
-        return "sign_in".localized
+        fingerprint.code
     }
 }

@@ -181,6 +181,7 @@
 "add_account" = "Add Apple ID";
 "apple_id_more_storefronts_hint" = "Want to add an account for more storefronts?";
 "sign_in" = "Sign in";
+"apple_id_login_chip" = "Apple ID Login";
 "create_free_apple_id" = "Create Free Apple ID";
 "create_free_apple_id_row_hint" = "Official Apple create → then Add Apple ID";
 "create_free_apple_id_title" = "Create Free Apple ID";
