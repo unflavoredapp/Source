@@ -322,11 +322,181 @@ function applyPremiumGrant(row, grant, now = new Date()) {
   return next;
 }
 
-/** Active premium for a code (timed flag, lifetime, or privileged role). */
+// Feature catalog — per-install overrides only; no device/seat limits (each UnL = one sideload).
+const FEATURE_KEYS = Object.freeze([
+  'decrypt',
+  'sign',
+  'inject',
+  'certificates',
+  'updates',
+  'admin'
+]);
+
+const DEFAULT_FEATURES_BY_ROLE = Object.freeze({
+  standard: Object.freeze({
+    decrypt: true,
+    sign: true,
+    inject: true,
+    certificates: false,
+    updates: true,
+    admin: false
+  }),
+  vip: Object.freeze({
+    decrypt: true,
+    sign: true,
+    inject: true,
+    certificates: true,
+    updates: true,
+    admin: false
+  }),
+  licensed: Object.freeze({
+    decrypt: true,
+    sign: true,
+    inject: true,
+    certificates: true,
+    updates: true,
+    admin: false
+  }),
+  operator: Object.freeze({
+    decrypt: true,
+    sign: true,
+    inject: true,
+    certificates: true,
+    updates: true,
+    admin: true
+  })
+});
+
+function isBanned(db, code) {
+  const row = db.licenses[code];
+  return Boolean(row && row.banned === true);
+}
+
+function featureOverridesOf(db, code) {
+  const row = db.licenses[code];
+  const raw = (row && row.features && typeof row.features === 'object' && !Array.isArray(row.features))
+    ? row.features
+    : {};
+  const out = {};
+  for (const key of FEATURE_KEYS) {
+    if (raw[key] === true || raw[key] === false) out[key] = raw[key];
+  }
+  return out;
+}
+
+function resolveFeatures(db, code, premiumActive = false) {
+  const role = roleOf(db, code);
+  const base = { ...(DEFAULT_FEATURES_BY_ROLE[role] || DEFAULT_FEATURES_BY_ROLE.standard) };
+  if (isBanned(db, code)) {
+    for (const key of FEATURE_KEYS) base[key] = false;
+    return base;
+  }
+  // Timed / lifetime premium unlocks certificate pull unless explicitly overridden.
+  if (premiumActive) base.certificates = true;
+  const overrides = featureOverridesOf(db, code);
+  for (const key of FEATURE_KEYS) {
+    if (overrides[key] === true || overrides[key] === false) base[key] = overrides[key];
+  }
+  return base;
+}
+
+function entitlementsPayload(db, code) {
+  const row = db.licenses[code] || {};
+  const banned = isBanned(db, code);
+  // premiumOf is safe here: it only inspects ban + premium fields, not features.
+  const premiumActive = premiumOf(db, code);
+  return {
+    banned,
+    banReason: banned ? (row.banReason || null) : null,
+    bannedAt: banned ? (row.bannedAt || null) : null,
+    features: resolveFeatures(db, code, premiumActive),
+    featureOverrides: featureOverridesOf(db, code)
+  };
+}
+
+function sanitizeFeaturePatch(body = {}) {
+  const src = (body.features && typeof body.features === 'object' && !Array.isArray(body.features))
+    ? body.features
+    : body;
+  const patch = {};
+  for (const key of FEATURE_KEYS) {
+    if (src[key] === true || src[key] === false) patch[key] = src[key];
+  }
+  return patch;
+}
+
+function retentionMetrics(db, now = new Date()) {
+  const installs = Object.values(db.installs || {});
+  const windows = [
+    { label: 'D1', days: 1 },
+    { label: 'D7', days: 7 },
+    { label: 'D30', days: 30 }
+  ];
+  const cohorts = windows.map(({ label, days }) => {
+    const windowMs = days * 86_400_000;
+    let eligible = 0;
+    let returned = 0;
+    for (const install of installs) {
+      const first = install && install.firstSeenAt ? new Date(install.firstSeenAt) : null;
+      if (!first || Number.isNaN(first.getTime())) continue;
+      if (now.getTime() - first.getTime() < windowMs) continue;
+      eligible += 1;
+      const last = install.lastSeenAt ? new Date(install.lastSeenAt) : null;
+      if (last && !Number.isNaN(last.getTime()) && (last.getTime() - first.getTime()) >= windowMs) {
+        returned += 1;
+      }
+    }
+    return {
+      label,
+      windowDays: days,
+      eligible,
+      returned,
+      rate: eligible > 0 ? Number((returned / eligible).toFixed(4)) : null
+    };
+  });
+
+  let active24h = 0;
+  let idle72h = 0;
+  let stale = 0;
+  let banned = 0;
+  let premiumActive = 0;
+  let appleBound = 0;
+  const codes = new Set([
+    ...Object.keys(db.installs || {}),
+    ...Object.keys(db.licenses || {})
+  ]);
+  for (const code of codes) {
+    if (isBanned(db, code)) banned += 1;
+    if (premiumOf(db, code)) premiumActive += 1;
+  }
+  for (const install of installs) {
+    const activity = installActivity(install);
+    if (activity.status === 'active') active24h += 1;
+    else if (activity.status === 'idle') idle72h += 1;
+    else if (activity.status === 'stale') stale += 1;
+  }
+  appleBound = Object.keys(db.appleIds || {}).length;
+
+  return {
+    generatedAt: now.toISOString(),
+    totals: {
+      installs: installs.length,
+      codes: codes.size,
+      banned,
+      premiumActive,
+      appleBound
+    },
+    activity: { active24h, idle72h, stale },
+    cohorts
+  };
+}
+
+/** Active premium for a code (timed flag, lifetime, or privileged role). Banned codes never count as premium. */
 function premiumInfo(db, code, now = new Date()) {
   const row = db.licenses[code] || {};
   const role = roleOf(db, code);
   const rolePremium = role === 'vip' || role === 'licensed' || role === 'operator';
+  const banned = isBanned(db, code);
 
   let timedActive = false;
   let expiresAt = row.premiumExpiresAt || null;
@@ -345,18 +515,19 @@ function premiumInfo(db, code, now = new Date()) {
     timedActive = true;
   }
 
-  const premium = timedActive || rolePremium;
+  // Ban kills premium entitlements without deleting the grant history.
+  const premium = !banned && (timedActive || rolePremium);
   let remainingSeconds = null;
-  if (timedActive && expiresAt) {
+  if (!banned && timedActive && expiresAt) {
     remainingSeconds = Math.max(0, Math.floor((new Date(expiresAt).getTime() - now.getTime()) / 1000));
   }
 
   return {
     premium,
-    premiumLifetime: Boolean(lifetime && row.premium !== false),
+    premiumLifetime: Boolean(!banned && lifetime && row.premium !== false),
     premiumExpiresAtRaw: expiresAt,
-    premiumActiveTimed: timedActive,
-    premiumFromRole: rolePremium,
+    premiumActiveTimed: !banned && timedActive,
+    premiumFromRole: !banned && rolePremium,
     premiumDuration: row.premiumDuration || null,
     premiumGrantedAt: row.premiumGrantedAt || null,
     remainingSeconds: (lifetime && row.premium !== false) ? null : remainingSeconds
@@ -379,6 +550,13 @@ function premiumPayload(db, code) {
     premiumGrantedAt: info.premiumGrantedAt,
     remainingSeconds: info.remainingSeconds,
     premiumFromRole: info.premiumFromRole
+  };
+}
+
+function entitlementBundle(db, code) {
+  return {
+    ...premiumPayload(db, code),
+    ...entitlementsPayload(db, code)
   };
 }
 
@@ -600,7 +778,7 @@ function installSummary(db, code) {
     code,
     role: roleOf(db, code),
     note: (license && license.note) || null,
-    ...premiumPayload(db, code),
+    ...entitlementBundle(db, code),
     install,
     activity,
     sighting,
@@ -705,7 +883,7 @@ function installResponse(db, code, { registered = false, firstRegistration = fal
     privilege: roleOf(db, code),
     note: (db.licenses[code] && db.licenses[code].note) || null,
     uniqueInstalls: Object.keys(db.installs || {}).length,
-    ...premiumPayload(db, code)
+    ...entitlementBundle(db, code)
   };
 }
 
@@ -847,7 +1025,7 @@ app.post(['/v1/appleid', '/appleid'], (req, res) => {
     code,
     linked: true,
     role: roleOf(db, code),
-    ...premiumPayload(db, code)
+    ...entitlementBundle(db, code)
   });
 });
 
@@ -857,12 +1035,21 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
   const code = normalizeCode(req.get('x-unl-code') || req.query.code || '');
   if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
-  if (!premiumOf(db, code)) {
+  const entitlements = entitlementsPayload(db, code);
+  if (entitlements.banned) {
+    return res.status(403).json({
+      error: 'banned',
+      message: entitlements.banReason || 'This UnL code is banned',
+      role: roleOf(db, code),
+      ...entitlementBundle(db, code)
+    });
+  }
+  if (!entitlements.features.certificates || !premiumOf(db, code)) {
     return res.status(403).json({
       error: 'premium_required',
-      message: 'Certificates sync requires vip, licensed, operator, or an active premium grant',
+      message: 'Certificates sync requires vip, licensed, operator, an active premium grant, or certificates feature flag',
       role: roleOf(db, code),
-      ...premiumPayload(db, code)
+      ...entitlementBundle(db, code)
     });
   }
   const list = (db.certificates[code] || []).map((c) => ({
@@ -880,7 +1067,7 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
     role: roleOf(db, code),
     count: list.length,
     certificates: list,
-    ...premiumPayload(db, code)
+    ...entitlementBundle(db, code)
   });
 });
 
@@ -915,7 +1102,7 @@ function sendLicenseLookup(res, rawCode) {
       privilege: 'standard',
       note: null,
       assigned: false,
-      ...premiumPayload(db, code)
+      ...entitlementBundle(db, code)
     });
   }
   return res.status(200).json({
@@ -925,7 +1112,7 @@ function sendLicenseLookup(res, rawCode) {
     note: row.note || null,
     assigned: true,
     updatedAt: row.updatedAt || null,
-    ...premiumPayload(db, code)
+    ...entitlementBundle(db, code)
   });
 }
 
@@ -1078,7 +1265,7 @@ app.put('/admin/licenses/:code', (req, res) => {
     role,
     note,
     privilege: role,
-    ...premiumPayload(db, code)
+    ...entitlementBundle(db, code)
   });
 });
 
@@ -1120,7 +1307,7 @@ app.put('/admin/licenses/:code/premium', (req, res) => {
     ok: true,
     code,
     role: roleOf(db, code),
-    ...premium
+    ...entitlementBundle(db, code)
   });
 });
 
@@ -1161,7 +1348,7 @@ app.put('/admin/premium', (req, res) => {
     ok: true,
     code,
     role: roleOf(db, code),
-    ...premium
+    ...entitlementBundle(db, code)
   });
 });
 
@@ -1275,6 +1462,182 @@ app.post('/sightings', (req, res) => {
   });
   saveDb(db);
   res.json({ ok: true });
+});
+
+// Feature catalog + role defaults (no device/seat limits — one UnL per sideload).
+// GET /admin/features
+app.get('/admin/features', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  res.json({
+    ok: true,
+    keys: FEATURE_KEYS.slice(),
+    defaultsByRole: DEFAULT_FEATURES_BY_ROLE
+  });
+});
+
+// Retention + activity metrics for the operator console.
+// GET /admin/metrics/retention
+app.get('/admin/metrics/retention', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  res.json({ ok: true, ...retentionMetrics(db) });
+});
+
+// Ban / unban a UnL code (kills premium + feature entitlements; install row stays for audit).
+// PUT /admin/licenses/:code/ban  { "banned": true, "reason": "abuse" }
+// PUT /admin/licenses/:code/ban  { "banned": false }
+app.put('/admin/licenses/:code/ban', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const body = req.body || {};
+  const banned = body.banned === true || body.ban === true
+    || String(body.action || '').toLowerCase() === 'ban';
+  const unban = body.banned === false || body.ban === false
+    || String(body.action || '').toLowerCase() === 'unban';
+  if (!banned && !unban) {
+    return res.status(400).json({
+      error: 'invalid_ban',
+      message: 'Provide { "banned": true|false } or { "action": "ban"|"unban" }'
+    });
+  }
+  const db = loadDb();
+  const prev = db.licenses[code] || { role: 'standard', note: null };
+  const next = { ...prev, updatedAt: new Date().toISOString() };
+  if (banned) {
+    next.banned = true;
+    next.bannedAt = new Date().toISOString();
+    next.banReason = body.reason != null
+      ? String(body.reason)
+      : (body.banReason != null ? String(body.banReason) : (prev.banReason || null));
+  } else {
+    next.banned = false;
+    next.bannedAt = null;
+    next.banReason = null;
+    next.unbannedAt = new Date().toISOString();
+  }
+  db.licenses[code] = next;
+  appendEvent(db, code, {
+    kind: 'ban',
+    message: banned
+      ? `Banned${next.banReason ? ` · ${next.banReason}` : ''}`
+      : 'Unbanned',
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: {
+      banned: Boolean(next.banned),
+      banReason: next.banReason || null
+    }
+  });
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    role: roleOf(db, code),
+    ...entitlementBundle(db, code)
+  });
+});
+
+// Per-code feature overrides (merge). Pass { "reset": true } to clear overrides.
+// PUT /admin/licenses/:code/features  { "features": { "decrypt": false, "sign": true } }
+app.put('/admin/licenses/:code/features', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const body = req.body || {};
+  const db = loadDb();
+  const prev = db.licenses[code] || { role: 'standard', note: null };
+  const next = { ...prev, updatedAt: new Date().toISOString() };
+  if (body.reset === true || body.clear === true) {
+    delete next.features;
+  } else {
+    const patch = sanitizeFeaturePatch(body);
+    if (Object.keys(patch).length === 0) {
+      return res.status(400).json({
+        error: 'invalid_features',
+        message: 'Provide boolean feature overrides or { "reset": true }',
+        keys: FEATURE_KEYS.slice()
+      });
+    }
+    next.features = { ...(featureOverridesOf(db, code)), ...patch };
+  }
+  db.licenses[code] = next;
+  const entitlements = entitlementsPayload(db, code);
+  appendEvent(db, code, {
+    kind: 'features',
+    message: body.reset === true || body.clear === true
+      ? 'Feature overrides cleared'
+      : `Features updated · ${Object.entries(entitlements.featureOverrides)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(', ') || 'defaults'}`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: {
+      overrides: entitlements.featureOverrides,
+      features: entitlements.features
+    }
+  });
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    role: roleOf(db, code),
+    ...entitlementBundle(db, code)
+  });
+});
+
+// Hard revoke: clear timed premium and optionally ban / reset role to standard.
+// PUT /admin/licenses/:code/revoke  { "premium": true, "ban": true, "reason": "...", "clearRole": true }
+app.put('/admin/licenses/:code/revoke', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const body = req.body || {};
+  const db = loadDb();
+  const prev = db.licenses[code] || { role: 'standard', note: null };
+  let next = { ...prev, updatedAt: new Date().toISOString() };
+
+  const touchPremium = body.premium !== false; // default: revoke premium
+  if (touchPremium) {
+    next = applyPremiumGrant(next, { kind: 'revoke' });
+    next.updatedAt = new Date().toISOString();
+  }
+  if (body.clearRole === true || body.role === 'standard') {
+    next.role = 'standard';
+  }
+  if (body.ban === true || body.banned === true) {
+    next.banned = true;
+    next.bannedAt = new Date().toISOString();
+    next.banReason = body.reason != null
+      ? String(body.reason)
+      : (body.banReason != null ? String(body.banReason) : (prev.banReason || 'revoked'));
+  }
+  if (body.clearFeatures === true) {
+    delete next.features;
+  }
+  db.licenses[code] = next;
+  appendEvent(db, code, {
+    kind: 'revoke',
+    message: [
+      touchPremium ? 'Premium cleared' : null,
+      next.banned ? `Banned${next.banReason ? ` · ${next.banReason}` : ''}` : null,
+      (body.clearRole === true || body.role === 'standard') ? 'Role → standard' : null
+    ].filter(Boolean).join(' · ') || 'Revoked',
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: {
+      premiumCleared: touchPremium,
+      banned: Boolean(next.banned),
+      role: next.role || 'standard'
+    }
+  });
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    role: roleOf(db, code),
+    ...entitlementBundle(db, code)
+  });
 });
 
 fs.mkdirSync(DATA_DIR, { recursive: true });

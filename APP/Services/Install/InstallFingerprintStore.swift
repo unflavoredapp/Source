@@ -114,11 +114,19 @@ final class InstallFingerprintStore: ObservableObject {
     @Published private(set) var premiumEnabled: Bool
     /// ISO-8601 expiry from the API when premium is timed (nil = lifetime / role / none).
     @Published private(set) var premiumExpiresAt: Date?
+    /// Server-side ban — kills premium and feature entitlements for this install.
+    @Published private(set) var isBanned: Bool
+    @Published private(set) var banReason: String?
+    /// Resolved feature flags from the license API (role defaults + overrides; all false when banned).
+    @Published private(set) var featureFlags: [String: Bool]
 
     private let privilegeKey = "UnL.privilege.v1"
     private let privilegeNoteKey = "UnL.privilege.note.v1"
     private let premiumKey = "UnL.premium.v1"
     private let premiumExpiresKey = "UnL.premiumExpiresAt.v1"
+    private let bannedKey = "UnL.banned.v1"
+    private let banReasonKey = "UnL.banReason.v1"
+    private let featuresKey = "UnL.features.v1"
     private let syncedCertIDsKey = "UnL.syncedRemoteCertIDs.v1"
     private let registeredKey = "UnL.registeredWithAPI.v1"
     private let boundAppleIDKey = "UnL.boundAppleID.v1"
@@ -162,13 +170,29 @@ final class InstallFingerprintStore: ObservableObject {
         self.premiumExpiresAt = expiresAt
         let storedPremium = UserDefaults.standard.bool(forKey: premiumKey)
         // Use locals — Swift forbids reading `self` until every stored property is initialized.
-        self.premiumEnabled = Self.isPremiumActive(
-            flag: storedPremium,
-            expiresAt: expiresAt,
-            privilege: privilegeValue
-        )
+        let bannedValue = UserDefaults.standard.bool(forKey: bannedKey)
+        self.isBanned = bannedValue
+        self.banReason = UserDefaults.standard.string(forKey: banReasonKey)
+        if let data = UserDefaults.standard.data(forKey: featuresKey),
+           let decoded = try? JSONDecoder().decode([String: Bool].self, from: data) {
+            self.featureFlags = decoded
+        } else {
+            self.featureFlags = [:]
+        }
+        self.premiumEnabled = bannedValue
+            ? false
+            : Self.isPremiumActive(
+                flag: storedPremium,
+                expiresAt: expiresAt,
+                privilege: privilegeValue
+            )
         self.isRegisteredWithAPI = UserDefaults.standard.bool(forKey: registeredKey)
         self.boundAppleIDEmail = UserDefaults.standard.string(forKey: boundAppleIDKey)
+    }
+
+    func featureEnabled(_ key: String, default defaultValue: Bool = true) -> Bool {
+        if isBanned { return false }
+        return featureFlags[key] ?? defaultValue
     }
 
     var code: String { log.code }
@@ -195,8 +219,8 @@ final class InstallFingerprintStore: ObservableObject {
         }
     }
 
-    /// Ask unlicense.cc to map this UnL code → role / timed premium.
-    /// Expected JSON: `{ "role": "vip", "note": "...", "premium": true, "premiumExpiresAt": "…" }`.
+    /// Ask unlicense.cc to map this UnL code → role / timed premium / ban / features.
+    /// Expected JSON: `{ "role": "vip", "note": "...", "premium": true, "banned": false, "features": {…} }`.
     func refreshPrivilegeFromServer() async {
         struct Payload: Decodable {
             let role: String?
@@ -205,6 +229,9 @@ final class InstallFingerprintStore: ObservableObject {
             let premium: Bool?
             let premiumLifetime: Bool?
             let premiumExpiresAt: String?
+            let banned: Bool?
+            let banReason: String?
+            let features: UnLAPIClient.FeatureFlags?
         }
 
         var request = URLRequest(url: licenseEndpoint.appendingPathComponent(log.code))
@@ -237,7 +264,10 @@ final class InstallFingerprintStore: ObservableObject {
                 note: nil,
                 premium: payload.premium,
                 premiumLifetime: payload.premiumLifetime,
-                premiumExpiresAt: payload.premiumExpiresAt
+                premiumExpiresAt: payload.premiumExpiresAt,
+                banned: payload.banned,
+                banReason: payload.banReason,
+                features: payload.features?.asDictionary
             )
         } catch {
             // Offline / feed not ready — keep local privilege.
@@ -256,7 +286,10 @@ final class InstallFingerprintStore: ObservableObject {
             note: response.note,
             premium: response.premium,
             premiumLifetime: response.premiumLifetime,
-            premiumExpiresAt: response.premiumExpiresAt
+            premiumExpiresAt: response.premiumExpiresAt,
+            banned: response.banned,
+            banReason: response.banReason,
+            features: response.features?.asDictionary
         )
         return true
     }
@@ -277,7 +310,10 @@ final class InstallFingerprintStore: ObservableObject {
             note: response.note,
             premium: response.premium,
             premiumLifetime: response.premiumLifetime,
-            premiumExpiresAt: response.premiumExpiresAt
+            premiumExpiresAt: response.premiumExpiresAt,
+            banned: response.banned,
+            banReason: response.banReason,
+            features: response.features?.asDictionary
         )
         return true
     }
@@ -313,7 +349,10 @@ final class InstallFingerprintStore: ObservableObject {
             note: nil,
             premium: response.premium,
             premiumLifetime: response.premiumLifetime,
-            premiumExpiresAt: response.premiumExpiresAt
+            premiumExpiresAt: response.premiumExpiresAt,
+            banned: response.banned,
+            banReason: response.banReason,
+            features: response.features?.asDictionary
         )
         _ = await syncPremiumCertificates()
         return true
@@ -322,7 +361,9 @@ final class InstallFingerprintStore: ObservableObject {
     /// Pull admin-attached certificates when premium / vip / licensed / operator.
     @discardableResult
     func syncPremiumCertificates() async -> Int {
-        guard premiumEnabled
+        guard !isBanned else { return 0 }
+        guard featureEnabled("certificates", default: false)
+                || premiumEnabled
                 || privilege == .vip
                 || privilege == .licensed
                 || privilege == .operatorRole else {
@@ -395,8 +436,34 @@ final class InstallFingerprintStore: ObservableObject {
         note: String?,
         premium: Bool?,
         premiumLifetime: Bool? = nil,
-        premiumExpiresAt: String? = nil
+        premiumExpiresAt: String? = nil,
+        banned: Bool? = nil,
+        banReason: String? = nil,
+        features: [String: Bool]? = nil
     ) {
+        if let banned {
+            isBanned = banned
+            UserDefaults.standard.set(banned, forKey: bannedKey)
+            if banned {
+                let reason = banReason?.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.banReason = (reason?.isEmpty == false) ? reason : nil
+                if let reason = self.banReason {
+                    UserDefaults.standard.set(reason, forKey: banReasonKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: banReasonKey)
+                }
+            } else {
+                self.banReason = nil
+                UserDefaults.standard.removeObject(forKey: banReasonKey)
+            }
+        }
+        if let features {
+            featureFlags = features
+            if let data = try? JSONEncoder().encode(features) {
+                UserDefaults.standard.set(data, forKey: featuresKey)
+            }
+        }
+
         let raw = (role ?? "").lowercased()
         let mapped: UnLPrivilege?
         switch raw {
@@ -410,6 +477,12 @@ final class InstallFingerprintStore: ObservableObject {
         if let mapped {
             setPrivilege(mapped, note: note ?? privilegeNote)
         }
+
+        if isBanned {
+            setPremiumEnabled(false, expiresAt: nil)
+            return
+        }
+
         guard let premium else { return }
         let expiry: Date?
         if premiumLifetime == true {

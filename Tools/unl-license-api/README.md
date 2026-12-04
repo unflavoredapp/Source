@@ -21,9 +21,14 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 | `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs, per-code event logs |
 | `GET` | `/admin/users/:code` | bearer | One install summary (+ `events` / `logs`) |
 | `GET` | `/admin/users/:code/logs` | bearer | Activity terminal for one code (`?kind=` filter) |
+| `GET` | `/admin/features` | bearer | Feature catalog + per-role defaults |
+| `GET` | `/admin/metrics/retention` | bearer | D1/D7/D30 retention + activity buckets |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
 | `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |
 | `PUT` | `/admin/licenses/:code/premium` | bearer | Grant / extend / revoke timed premium |
+| `PUT` | `/admin/licenses/:code/ban` | bearer | Ban / unban (`{ "banned": true, "reason" }` — no device limits) |
+| `PUT` | `/admin/licenses/:code/features` | bearer | Merge per-code feature overrides (`{ "features": { "decrypt": false } }` or `{ "reset": true }`) |
+| `PUT` | `/admin/licenses/:code/revoke` | bearer | Hard revoke: clear premium, optional ban / role reset |
 | `PUT` | `/admin/premium` | bearer | Same grant by `code` **or** bound Apple ID `email` |
 | `PUT` | `/admin/licenses/:code/certificates` | bearer | Attach signing material for that UnL code |
 | `GET` | `/admin/licenses/:code/certificates` | bearer | List attached cert metadata |
@@ -33,7 +38,9 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 
 Roles: `standard` | `vip` | `operator` (aliases: `administration` / `admin`) | `licensed`
 
-Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `operator`.
+Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `operator`, and the code is **not banned**.
+
+Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → per-code overrides. A ban forces every flag off. There are **no device/seat limits** — each UnL code is one sideloaded install on the user’s own device.
 
 In the app, `operator` displays as **Administration** in red.
 
@@ -119,6 +126,22 @@ curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"premium":false}'
+
+# Ban / unban (no device limits — each UnL is one sideload)
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/ban" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"banned":true,"reason":"abuse"}'
+
+# Per-code feature overrides
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/features" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"features":{"decrypt":false,"sign":true}}'
+
+# Retention metrics (D1 / D7 / D30)
+curl -sS "https://unlicense.cc/admin/metrics/retention" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" | jq .
 
 # Attach a signing certificate (auto-enables premium on that code)
 P12_B64=$(base64 -w0 /path/to/cert.p12)
