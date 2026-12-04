@@ -1606,6 +1606,11 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "dc_err_family_fairplay" = "On-device FairPlay for %@ often needs a matching device ticket. AppStoreCTL can’t install this package on iPhone.";
 "settings_section_administration" = "Administration";
 "settings_unl_admin" = "UnL Admin";
+"settings_changelog" = "Changelog";
+"settings_changelog_hint" = "What changed from 0.0.1 to now";
+"settings_changelog_heading" = "Release notes";
+"settings_changelog_range" = "Versions {from} → {to}";
+"settings_changelog_current" = "Current";
 "settings_unl_admin_row_hint" = "Users, premium grants, roles";
 "settings_unl_admin_heading" = "Operator console";
 "settings_unl_admin_hint" = "Manage registered UnL installs and Apple ID bindings on unlicense.cc. Requires your VPS admin token.";
