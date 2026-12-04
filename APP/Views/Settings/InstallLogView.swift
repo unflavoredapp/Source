@@ -308,6 +308,7 @@ struct UnLPrivilegesDetailView: View {
                         .foregroundStyle(store.privilege.titleColor)
                         .fontWeight(.semibold)
                 }
+                UnLPremiumCountdown(compact: false)
                 if let note = store.privilegeNote, !note.isEmpty {
                     Text(note)
                         .font(.footnote)
