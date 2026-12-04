@@ -1632,6 +1632,8 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin_terminal_title" = "Activity terminal";
 "settings_unl_admin_log_count_fmt" = "%d logs";
 "settings_unl_admin_log_empty" = "No events for this filter yet.";
+"settings_unl_admin_unnamed_install" = "No Apple ID linked yet";
+"settings_unl_admin_unknown_device" = "Unknown device";
 "settings_unl_admin_log_filter_all" = "All";
 "settings_unl_admin_log_filter_mint" = "Mint";
 "settings_unl_admin_log_filter_register" = "Register";

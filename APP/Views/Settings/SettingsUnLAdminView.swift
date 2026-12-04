@@ -43,6 +43,7 @@ struct SettingsUnLAdminView: View {
                 emails,
                 appleNames,
                 user.install?.deviceModel,
+                user.install?.systemVersion,
                 user.install?.lastAppleID,
                 user.install?.displayAppleName,
                 user.install?.displayIP,
@@ -367,8 +368,19 @@ private struct UnLAdminUserCard: View {
         (user.appleIds ?? []).compactMap(\.email).joined(separator: ", ")
     }
 
-    private var appleNames: String {
-        (user.appleIds ?? []).compactMap(\.displayName).joined(separator: ", ")
+    private var displayPersonName: String? {
+        let fromApple = (user.appleIds ?? [])
+            .compactMap(\.displayName)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        if let fromApple { return fromApple }
+        return user.install?.displayAppleName
+    }
+
+    private var deviceModel: String? {
+        let model = user.install?.deviceModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let model, !model.isEmpty else { return nil }
+        return model
     }
 
     private var filteredEvents: [UnLAPIClient.AdminEvent] {
@@ -392,8 +404,8 @@ private struct UnLAdminUserCard: View {
                 withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
             } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .firstTextBaseline) {
                             Text(user.code)
                                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.primary)
@@ -402,38 +414,49 @@ private struct UnLAdminUserCard: View {
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(accent)
                         }
-                        if !emails.isEmpty {
+
+                        // Primary identity: Apple name + device next to the license.
+                        if let name = displayPersonName {
+                            Label(name, systemImage: "person.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .labelStyle(.titleAndIcon)
+                        } else if !emails.isEmpty {
+                            Label(emails, systemImage: "envelope.fill")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .labelStyle(.titleAndIcon)
+                        } else {
+                            Text("settings_unl_admin_unnamed_install".localized)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                        }
+
+                        if let name = displayPersonName, !emails.isEmpty {
                             Text(emails)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        if !appleNames.isEmpty {
-                            Text(appleNames)
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
+
+                        HStack(spacing: 8) {
+                            if let deviceModel {
+                                infoChip("iphone", deviceModel)
+                            } else {
+                                infoChip("iphone", "settings_unl_admin_unknown_device".localized)
+                            }
+                            if let ip = user.install?.displayIP {
+                                infoChip("network", ip)
+                            }
+                            if let install = user.install, install.knownIPs.count > 1 {
+                                infoChip("list.bullet", "\(install.knownIPs.count) IPs")
+                            }
                         }
+
                         HStack(spacing: 8) {
                             premiumLabel
-                            if let device = user.install?.deviceModel {
-                                Text(device).font(.caption2).foregroundStyle(.tertiary)
-                            }
                             Text(String(format: "settings_unl_admin_log_count_fmt".localized, user.timeline.count))
                                 .font(.caption2.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(.secondary)
-                        }
-                        if let install = user.install,
-                           install.displayAppleName != nil || install.displayIP != nil || !install.knownIPs.isEmpty {
-                            HStack(spacing: 8) {
-                                if let name = install.displayAppleName {
-                                    infoChip("person.text.rectangle", name)
-                                }
-                                if let ip = install.displayIP {
-                                    infoChip("network", ip)
-                                }
-                                if install.knownIPs.count > 1 {
-                                    infoChip("list.bullet", "\(install.knownIPs.count) IPs")
-                                }
-                            }
                         }
                     }
                     Image(systemName: "chevron.down")
