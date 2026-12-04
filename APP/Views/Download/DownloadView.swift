@@ -1947,13 +1947,12 @@ struct DownloadCardView: SwiftUI.View {
         }
 
         let family = request.package.deviceFamily
-        // Mac `.pkg` is unwrapped during download (StoreAgent / AppleAuth). FairPlay mremap is IPA-only.
-        if family == .mac || path.lowercased().hasSuffix(".pkg") {
-            decryptMessage =
-                "Mac packages are unwrapped during download. There’s no separate FairPlay step for .pkg."
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
-                decryptOutcome = .failed
-            }
+        let fileURL = URL(fileURLWithPath: path)
+        // Mac Store packages use hand-rolled StoreAgent unwrap (dpInfo) — not FairPlay mremap.
+        if family == .mac
+            || path.lowercased().hasSuffix(".pkg")
+            || MacPackageDecryptor.shouldUseStoreAgentUnwrap(url: fileURL, deviceFamily: family) {
+            startMacUnwrapDecrypt()
             return
         }
         if !family.supportsOnDeviceFairPlayDecrypt {
@@ -2110,6 +2109,113 @@ struct DownloadCardView: SwiftUI.View {
                             + "\n\n"
                             + "appstorectl_err_enomem_enable_prefer".localized
                     }
+                }
+            }
+        }
+        decryptTask = task
+    }
+
+    /// Hand-rolled Mac StoreAgent unwrap (dpInfo + hardware GUID) — not FairPlay mremap.
+    private func startMacUnwrapDecrypt() {
+        guard let path = request.localFilePath else { return }
+        let fileURL = URL(fileURLWithPath: path)
+
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+            isDecrypting = true
+            decryptOutcome = .running
+        }
+        showDecryptTerminal = true
+        decryptMessage = nil
+        decryptLog.reset(title: "MAC UNWRAP")
+        decryptLog.append("target  \(fileURL.lastPathComponent)", level: .info)
+        if request.identifier > 0 {
+            decryptLog.append("adamId  \(request.identifier)", level: .info)
+        }
+
+        let log = decryptLog
+        let token = DecryptCoordinator.shared.begin(requestID: request.id)
+        let adamId = request.identifier
+        let versionId = request.versionId
+
+        var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "mac-unwrap") {
+            if backgroundTask != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTask)
+                backgroundTask = .invalid
+            }
+        }
+
+        let task = Task {
+            do {
+                if token.isCancelled { throw FairPlayDecryptor.DecryptError.cancelled }
+                let unwrapped = try await MacPackageDecryptJobs.unwrapLocalPackage(
+                    at: fileURL,
+                    adamId: adamId,
+                    versionId: versionId
+                ) { event in
+                    log.consume(event)
+                }
+                await MainActor.run {
+                    if backgroundTask != .invalid {
+                        UIApplication.shared.endBackgroundTask(backgroundTask)
+                        backgroundTask = .invalid
+                    }
+                    request.localFilePath = unwrapped.path
+                    UnifiedDownloadManager.shared.saveDownloadTasks()
+                    decryptedURL = unwrapped
+                    decryptMessage = "mac_unwrap_ok".localized
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                        isDecrypting = false
+                        decryptOutcome = .completed
+                    }
+                    log.finish()
+                    DecryptCoordinator.shared.finish(requestID: request.id)
+                    ActivityLogStore.shared.decryptFinished(
+                        name: request.name,
+                        bundleID: request.bundleIdentifier,
+                        success: true,
+                        output: unwrapped.path,
+                        message: decryptMessage,
+                        via: "Mac · StoreAgent unwrap",
+                        transcript: log.transcriptText,
+                        extra: [
+                            "input": path,
+                            "version": request.version,
+                            "adamId": adamId > 0 ? "\(adamId)" : ""
+                        ]
+                    )
+                    NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
+                }
+            } catch {
+                await MainActor.run {
+                    if backgroundTask != .invalid {
+                        UIApplication.shared.endBackgroundTask(backgroundTask)
+                        backgroundTask = .invalid
+                    }
+                    let message = (error as? LocalizedError)?.errorDescription
+                        ?? error.localizedDescription
+                    decryptMessage = message
+                    log.append(message, level: .failure)
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                        isDecrypting = false
+                        decryptOutcome = token.isCancelled ? .cancelled : .failed
+                    }
+                    log.finish()
+                    DecryptCoordinator.shared.finish(requestID: request.id)
+                    ActivityLogStore.shared.decryptFinished(
+                        name: request.name,
+                        bundleID: request.bundleIdentifier,
+                        success: false,
+                        output: nil,
+                        message: message,
+                        via: "Mac · StoreAgent unwrap",
+                        transcript: log.transcriptText,
+                        extra: [
+                            "input": path,
+                            "version": request.version,
+                            "adamId": adamId > 0 ? "\(adamId)" : ""
+                        ]
+                    )
                 }
             }
         }

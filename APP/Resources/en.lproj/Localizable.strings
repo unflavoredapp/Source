@@ -766,7 +766,9 @@
 "dc_err_missing" = "File not found";
 "dc_err_unzip" = "Unzip failed; the package may be incomplete";
 "dc_err_unzip_empty" = "Unzip failed; the IPA is empty or truncated";
-"dc_err_mac_ipa" = "This looks like a macOS IPA. Sign/decrypt needs a complete iOS IPA with Payload/*.app.";
+"dc_err_mac_ipa" = "This looks like a Mac package. Use hand-rolled StoreAgent unwrap (dpInfo) — not FairPlay IPA extract.";
+"dc_err_mac_unwrap" = "Mac packages decrypt with hand-rolled StoreAgent unwrap (dpInfo + hardware GUID), not FairPlay mremap.";
+"mac_unwrap_ok" = "Mac package unwrapped with StoreAgent.";
 "dc_err_no_binary" = "No executable found in the package";
 "dc_err_copy" = "Write failed: %@";
 
@@ -1586,7 +1588,7 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "dc_reason_ctl_preferred" = "AppStoreCTL is preferred. Use Search › AppStoreCTL to install and export a decrypted IPA instead of FairPlay on a CDN download.";
 
 "mac_dpinfo_fallback_phone" = "Mac package uses an unsupported Store transport. Queued the iPhone IPA instead.";
-"mac_pkg_already_unwrapped" = "Mac packages are unwrapped during download. There’s no separate FairPlay step for .pkg.";
+"mac_pkg_already_unwrapped" = "Mac packages are unwrapped during download with hand-rolled StoreAgent (dpInfo). Open Library › Decrypt to re-run unwrap if needed.";
 "device_packages_title" = "Packages by Device";
 "device_packages_unavailable" = "Not listed";
 "device_packages_download" = "Get";

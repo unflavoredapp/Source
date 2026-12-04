@@ -97,6 +97,13 @@ enum FairPlayDecryptor {
         onEvent: (@Sendable (DecryptEvent) -> Void)? = nil
     ) throws -> Outcome {
         let profile = DeviceFamilyFairPlay.profile(for: deviceFamily)
+        // Mac Store packages use hand-rolled StoreAgent unwrap (dpInfo) — never FairPlay zip/mremap.
+        if deviceFamily == .mac
+            || MacPackageDecryptor.shouldUseStoreAgentUnwrap(url: ipaURL, deviceFamily: deviceFamily) {
+            throw DecryptError.notDecryptable(
+                "dc_err_mac_unwrap".localized
+            )
+        }
         guard profile.supportsMremap else {
             throw DecryptError.notDecryptable(profile.consoleNote)
         }
@@ -162,7 +169,7 @@ enum FairPlayDecryptor {
         emit(.line("root    \(groupRoot.path)", .info))
         emit(.line("source  \(ipaURL.lastPathComponent)  \(formatBytes(sourceSize))", .info))
         if IPAUnpack.looksLikeMacPackage(ipaURL) {
-            emit(.line("note: filename looks like a macOS package — iOS Payload/*.app required", .warning))
+            emit(.line("note: filename looks Mac-related — if unwrap is needed, use Mac StoreAgent path", .warning))
         }
 
         do {
@@ -184,7 +191,7 @@ enum FairPlayDecryptor {
         let entries = (try? manager.contentsOfDirectory(atPath: payloadRoot.path)) ?? []
         guard let bundleName = entries.first(where: { $0.hasSuffix(".app") }) else {
             if IPAUnpack.looksLikeMacPackage(ipaURL) {
-                emit(.line("no Payload/*.app — this looks like a macOS package, not an iOS IPA", .failure))
+                emit(.line("no Payload/*.app — Mac packages decrypt via StoreAgent unwrap, not FairPlay extract", .failure))
             } else {
                 emit(.line("no Payload/*.app", .failure))
             }

@@ -39,6 +39,20 @@ final class DeviceFamilySupportTests: XCTestCase {
 
         let mac = DeviceFamilyFairPlay.profile(for: .mac)
         XCTAssertFalse(mac.supportsMremap)
+        XCTAssertTrue(mac.consoleNote.localizedCaseInsensitiveContains("StoreAgent"))
+    }
+
+    func testMacPackageDecryptorRouting() {
+        let pkg = URL(fileURLWithPath: "/tmp/Game.pkg")
+        XCTAssertTrue(MacPackageDecryptor.looksLikeMacPackage(pkg))
+        XCTAssertTrue(MacPackageDecryptor.shouldUseStoreAgentUnwrap(url: pkg, deviceFamily: .phone))
+        XCTAssertTrue(MacPackageDecryptor.shouldUseStoreAgentUnwrap(
+            url: URL(fileURLWithPath: "/tmp/Anything.ipa"),
+            deviceFamily: .mac
+        ))
+
+        let macTitle = URL(fileURLWithPath: "/tmp/Make-A-Zombie-MAC_1.3.ipa")
+        XCTAssertTrue(MacPackageDecryptor.looksLikeMacPackage(macTitle))
     }
 
     /// Cross-check against majd/ipatool `Platform.metadataPlatform` + download pin rules.

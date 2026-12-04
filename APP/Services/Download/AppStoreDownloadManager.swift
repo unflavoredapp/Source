@@ -832,103 +832,24 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
     }
 
     private static func decodeDPInfo(_ raw: Any?) -> Data? {
-        if let data = raw as? Data, data.count == 88 { return data }
-        if let text = raw as? String {
-            if let data = Data(base64Encoded: text), data.count == 88 { return data }
-            // Some bags emit hex.
-            let hex = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if hex.count == 176 {
-                var bytes = [UInt8]()
-                bytes.reserveCapacity(88)
-                var idx = hex.startIndex
-                while idx < hex.endIndex {
-                    let next = hex.index(idx, offsetBy: 2, limitedBy: hex.endIndex) ?? hex.endIndex
-                    guard next > idx, let b = UInt8(hex[idx..<next], radix: 16) else { break }
-                    bytes.append(b)
-                    idx = next
-                }
-                if bytes.count == 88 { return Data(bytes) }
-            }
-        }
-        return nil
+        MacPackageDecryptor.decodeDPInfo(raw)
     }
 
-    /// Decrypt Mac App Store CDN payload with the StoreAgent unwrap already in AppleAuth.
+    /// Decrypt Mac App Store CDN payload with the hand-rolled StoreAgent unwrap.
     /// Nonisolated so large `.pkg` unwrap can run off the main actor.
     nonisolated private static func unwrapMacPackageIfNeeded(
         at encryptedURL: URL,
         storeItem: DownloadStoreItem
     ) throws -> URL {
-        guard let dpInfo = storeItem.dpInfo else {
-            throw NSError(
-                domain: "DownloadManager",
-                code: -40,
-                userInfo: [NSLocalizedDescriptionKey: "Mac download is missing dpInfo (cannot unwrap .pkg)"]
-            )
-        }
-        // apple_auth AppStoreMacTransport only accepts dpInfo[0…3] == 00 00 00 03.
-        if dpInfo.count >= 4 {
-            let versionWord = UInt32(dpInfo[0]) << 24
-                | UInt32(dpInfo[1]) << 16
-                | UInt32(dpInfo[2]) << 8
-                | UInt32(dpInfo[3])
-            if versionWord != 3 {
-                let prefix = dpInfo.prefix(4).map { String(format: "%02X", $0) }.joined(separator: " ")
-                throw NSError(
-                    domain: "DownloadManager",
-                    code: -42,
-                    userInfo: [NSLocalizedDescriptionKey:
-                        "Unsupported Mac transport dpInfo version \(versionWord) (need 3); prefix \(prefix)"]
-                )
-            }
-        }
-        // Never fall back to an all-zero GUID — StoreAgent rejects it / produces garbage.
-        let identity: MachineIdentity
         do {
-            identity = try MachineIdentityProvider.resolve()
+            return try MacPackageDecryptor.unwrap(source: encryptedURL, storeItem: storeItem)
         } catch {
             throw NSError(
                 domain: "DownloadManager",
-                code: -41,
-                userInfo: [NSLocalizedDescriptionKey: "Mac unwrap needs a hardware GUID: \(error.localizedDescription)"]
+                code: -40,
+                userInfo: [NSLocalizedDescriptionKey: error.localizedDescription]
             )
         }
-        let hardware = identity.machineID
-        guard hardware.count == 6, MachineIdentityProvider.isValidGUID(identity.guid) else {
-            throw NSError(
-                domain: "DownloadManager",
-                code: -41,
-                userInfo: [NSLocalizedDescriptionKey: "Mac unwrap needs a valid 6-byte hardware GUID"]
-            )
-        }
-
-        let decryptedURL = encryptedURL
-            .deletingPathExtension()
-            .appendingPathExtension("decrypted")
-            .appendingPathExtension("pkg")
-        try? FileManager.default.removeItem(at: decryptedURL)
-        _ = try StoreSupport.unwrapMacPackage(
-            source: encryptedURL,
-            destination: decryptedURL,
-            hardware6: hardware,
-            dpInfo88: dpInfo
-        )
-
-        // Replace the encrypted stage with the decrypted package at the intended path.
-        let finalURL = encryptedURL.pathExtension.lowercased() == "pkg"
-            ? encryptedURL
-            : encryptedURL.appendingPathExtension("pkg")
-        if finalURL.path != decryptedURL.path {
-            if FileManager.default.fileExists(atPath: finalURL.path) {
-                try FileManager.default.removeItem(at: finalURL)
-            }
-            try FileManager.default.moveItem(at: decryptedURL, to: finalURL)
-        }
-        if encryptedURL.path != finalURL.path,
-           FileManager.default.fileExists(atPath: encryptedURL.path) {
-            try? FileManager.default.removeItem(at: encryptedURL)
-        }
-        return finalURL
     }
 
     private func completeMacUnwrap(

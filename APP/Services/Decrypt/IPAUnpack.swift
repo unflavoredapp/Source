@@ -29,10 +29,9 @@ nonisolated enum IPAUnpack {
         }
     }
 
-    /// Best-effort hint that this archive looks like a macOS package, not iOS.
+    /// Best-effort hint that this archive looks like a macOS package.
     static func looksLikeMacPackage(_ url: URL) -> Bool {
-        let name = url.lastPathComponent.lowercased()
-        return name.contains("-mac") || name.contains("_mac") || name.contains(".mac.") || name.hasSuffix("-mac.ipa")
+        MacPackageDecryptor.looksLikeMacPackage(url)
     }
 
     /// Validate zip magic / EOCD before attempting a full extract.
@@ -47,6 +46,11 @@ nonisolated enum IPAUnpack {
         let head = try handle.read(upToCount: 4) ?? Data()
         guard head.count == 4 else { throw Failure.empty }
 
+        // Mac Store packages are XAR (`xar!`) — hand-rolled StoreAgent unwrap, not zip extract.
+        if head[0] == 0x78 && head[1] == 0x61 && head[2] == 0x72 && head[3] == 0x21 {
+            throw Failure.notZip("xar/pkg — use Mac StoreAgent unwrap (not FairPlay zip extract)")
+        }
+
         // PK\x03\x04 local header, PK\x05\x06 empty zip EOCD, or PK\x07\x08 spanning.
         let isPK = head[0] == 0x50 && head[1] == 0x4b
         if !isPK {
@@ -57,7 +61,11 @@ nonisolated enum IPAUnpack {
             if head.starts(with: Data([0x7b])) { // {
                 throw Failure.notZip("not a zip (JSON body)")
             }
-            throw Failure.notZip(String(format: "bad magic %02x%02x%02x%02x", head[0], head[1], head[2], head[3]))
+            var detail = String(format: "bad magic %02x%02x%02x%02x", head[0], head[1], head[2], head[3])
+            if looksLikeMacPackage(url) {
+                detail += "; Mac package — hand-rolled StoreAgent unwrap required"
+            }
+            throw Failure.notZip(detail)
         }
 
         let tailLen = Int(min(size, 65_557))
@@ -76,9 +84,9 @@ nonisolated enum IPAUnpack {
             i -= 1
         }
         guard eocd >= 0 else {
-            var detail = "no EOCD (not a zip?)"
+            var detail = "no EOCD (truncated zip?)"
             if looksLikeMacPackage(url) {
-                detail += "; looks like a macOS IPA — need a complete iOS zip"
+                detail += "; Mac title — re-fetch via Mac unwrap, not FairPlay extract"
             }
             throw Failure.incomplete(detail)
         }
