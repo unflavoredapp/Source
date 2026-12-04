@@ -37,17 +37,28 @@ final class GUIDCache {
     private let lock = NSLock()
     private var cached: String?
 
+    /// Same stable GUID as Mac StoreAgent unwrap (`MachineIdentityProvider`).
+    /// Never invent a second identity — AppleAuth requires download guid == unwrap hardware.
     func get() -> String {
         lock.lock()
         let hit = cached
         lock.unlock()
-        if let hit, !hit.isEmpty { return hit }
-        let guid = (try? MachineIdentityProvider.resolve().guid) ?? ""
-        guard !guid.isEmpty else { return "" }
+        if let hit, MachineIdentityProvider.isValidGUID(hit) { return hit }
+        guard let guid = try? MachineIdentityProvider.resolve().guid,
+              MachineIdentityProvider.isValidGUID(guid) else {
+            return ""
+        }
         lock.lock()
         cached = guid
         lock.unlock()
         return guid
+    }
+
+    /// Drop a stale in-memory hit so the next `get()` re-reads the persisted binding.
+    func invalidate() {
+        lock.lock()
+        cached = nil
+        lock.unlock()
     }
 }
 
