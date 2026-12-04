@@ -194,13 +194,17 @@ struct TabbarView: View {
                     }
                     if accountChrome.panelShown {
                         // AccountDropdownPanel owns Look chrome — avoid a second clip/stroke.
-                        AccountDropdownPanel()
-                            .environmentObject(themeManager)
-                            .environmentObject(AppStore.this)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .padding(.trailing, 12)
-                            .padding(.top, g.safeAreaInsets.top + 100)
-                            .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                        // fixedSize keeps the panel hugging content (no empty purple gap).
+                        HStack {
+                            Spacer(minLength: 0)
+                            AccountDropdownPanel()
+                                .environmentObject(themeManager)
+                                .environmentObject(AppStore.this)
+                                .fixedSize(horizontal: true, vertical: true)
+                        }
+                        .padding(.trailing, 12)
+                        .padding(.top, g.safeAreaInsets.top + 100)
+                        .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
