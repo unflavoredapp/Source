@@ -2,7 +2,7 @@ import AVFAudio
 import AudioToolbox
 import SwiftUI
 
-enum UISound: CaseIterable {
+enum UISound: String, CaseIterable, Identifiable {
     case press
     case tap
     case tick
@@ -13,6 +13,26 @@ enum UISound: CaseIterable {
     case success
     case error
     case attention
+
+    var id: String { rawValue }
+
+    var titleKey: String { "sound_\(rawValue)" }
+    var hintKey: String { "sound_\(rawValue)_hint" }
+
+    var systemImage: String {
+        switch self {
+        case .press: return "hand.tap.fill"
+        case .tap: return "touchid"
+        case .tick: return "checkmark"
+        case .copy: return "doc.on.doc.fill"
+        case .rise: return "arrow.up.circle.fill"
+        case .fall: return "arrow.down.circle.fill"
+        case .dismiss: return "xmark.circle.fill"
+        case .success: return "checkmark.seal.fill"
+        case .error: return "exclamationmark.triangle.fill"
+        case .attention: return "bell.fill"
+        }
+    }
 }
 
 enum SoundEffects {
@@ -22,17 +42,39 @@ enum SoundEffects {
         UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
     }
 
+    static func enabledKey(for sound: UISound) -> String {
+        "soundEffects.\(sound.rawValue)"
+    }
+
+    static func isEnabled(_ sound: UISound) -> Bool {
+        UserDefaults.standard.object(forKey: enabledKey(for: sound)) as? Bool ?? true
+    }
+
+    static func setEnabled(_ sound: UISound, _ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: enabledKey(for: sound))
+    }
+
     static func play(_ sound: UISound) {
+        guard isEnabled, isEnabled(sound) else { return }
+        playLoaded(sound)
+    }
+
+    /// Preview from Settings — respects master mute, ignores per-sound mute.
+    static func preview(_ sound: UISound) {
         guard isEnabled else { return }
+        playLoaded(sound)
+    }
+
+    static func prepare() {
+        queue.async { _ = loadedIDs() }
+    }
+
+    private static func playLoaded(_ sound: UISound) {
         queue.async {
             if let id = loadedIDs()[sound] {
                 AudioServicesPlaySystemSound(id)
             }
         }
-    }
-
-    static func prepare() {
-        queue.async { _ = loadedIDs() }
     }
 
     private static let queue = DispatchQueue(label: "SoundEffects", qos: .userInteractive)
