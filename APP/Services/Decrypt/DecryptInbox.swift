@@ -416,6 +416,16 @@ final class DecryptInboxStore: ObservableObject {
 
         beginBackgroundAssertion()
 
+        // Mac Store packages: hand-rolled StoreAgent unwrap (dpInfo), never FairPlay zip extract.
+        if job.metadata.inferredDeviceFamily == .mac
+            || MacPackageDecryptor.shouldUseStoreAgentUnwrap(
+                url: job.url,
+                deviceFamily: job.metadata.inferredDeviceFamily
+            ) {
+            runViaMacUnwrap(job, token: token)
+            return
+        }
+
         // Prefer AppStoreCTL only for phone/pad packages it can install on this device.
         // TV / Watch / Vision acquisitions must FairPlay-mremap the CDN IPA (CTL can't install them).
         if AppStoreCtl.shared.isPreferred,
@@ -434,6 +444,105 @@ final class DecryptInboxStore: ObservableObject {
             )
         }
         runViaFairPlay(job, token: token, bypassCtlPreferGate: bypassCtl)
+    }
+
+    private func runViaMacUnwrap(_ job: DecryptJob, token: DecryptCancelToken) {
+        Task { @MainActor in
+            do {
+                job.log.append("note   Mac package — hand-rolled StoreAgent unwrap", level: .info)
+                // Resolve Store track id from bundle id when the inbox job has no adam id.
+                var adamId = 0
+                if !job.metadata.bundleIdentifier.isEmpty {
+                    if let hit = try? await iTunesClient.shared.lookup(
+                        bundleIdentifier: job.metadata.bundleIdentifier,
+                        countryCode: AppStore.this.sessionStorefrontCountry,
+                        deviceFamily: .mac
+                    ) {
+                        adamId = hit.trackId
+                    }
+                }
+                guard adamId > 0 else {
+                    throw MacPackageDecryptor.Failure.resolve(
+                        "Mac unwrap needs a Store track id (sign in and ensure the Mac title is owned)"
+                    )
+                }
+                let unwrapped = try await MacPackageDecryptJobs.unwrapLocalPackage(
+                    at: job.url,
+                    adamId: adamId,
+                    versionId: nil
+                ) { event in
+                    job.log.consume(event)
+                }
+                job.log.finish()
+                DecryptCoordinator.shared.finish(requestID: job.id)
+                endBackgroundAssertion()
+                if token.isCancelled {
+                    job.state = .cancelled
+                    job.message = "dc_err_cancelled".localized
+                    SoundEffects.play(.fall)
+                    DecryptActivityManager.shared.fail(
+                        key: IslandTaskKey.decrypt(job.id),
+                        reason: job.message ?? "",
+                        cancelled: true
+                    )
+                } else {
+                    SoundEffects.play(.success)
+                    job.state = .completed
+                    job.outputURL = unwrapped
+                    job.outputSize = (try? FileManager.default.attributesOfItem(atPath: unwrapped.path)[.size] as? Int64) ?? 0
+                    job.message = "mac_unwrap_ok".localized
+                    DecryptActivityManager.shared.finish(
+                        key: IslandTaskKey.decrypt(job.id),
+                        detail: job.outputSizeText ?? ""
+                    )
+                }
+                ActivityLogStore.shared.decryptFinished(
+                    name: job.displayName,
+                    bundleID: job.metadata.bundleIdentifier,
+                    success: job.state == .completed,
+                    output: job.outputURL?.path,
+                    message: job.message,
+                    via: "Mac · StoreAgent unwrap",
+                    transcript: job.log.transcriptText,
+                    extra: [
+                        "input": job.url.path,
+                        "input_name": job.fileName,
+                        "size": "\(job.size)",
+                        "adamId": "\(adamId)",
+                        "state": "\(job.state)"
+                    ]
+                )
+            } catch {
+                job.log.append(error.localizedDescription, level: .failure)
+                job.log.finish()
+                DecryptCoordinator.shared.finish(requestID: job.id)
+                endBackgroundAssertion()
+                job.state = token.isCancelled ? .cancelled : .failed
+                job.message = error.localizedDescription
+                failureAlert = "\(job.displayName)\n\n\(error.localizedDescription)"
+                SoundEffects.play(token.isCancelled ? .fall : .error)
+                DecryptActivityManager.shared.fail(
+                    key: IslandTaskKey.decrypt(job.id),
+                    reason: job.message ?? "",
+                    cancelled: job.state == .cancelled
+                )
+                ActivityLogStore.shared.decryptFinished(
+                    name: job.displayName,
+                    bundleID: job.metadata.bundleIdentifier,
+                    success: false,
+                    output: nil,
+                    message: job.message,
+                    via: "Mac · StoreAgent unwrap",
+                    transcript: job.log.transcriptText,
+                    extra: [
+                        "input": job.url.path,
+                        "input_name": job.fileName,
+                        "size": "\(job.size)",
+                        "state": "\(job.state)"
+                    ]
+                )
+            }
+        }
     }
 
     private func runViaFairPlay(

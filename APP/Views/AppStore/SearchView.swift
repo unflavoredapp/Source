@@ -2985,8 +2985,11 @@ struct SearchView: SwiftUI.View {
         let url = URL(fileURLWithPath: path)
         let family = request.package.deviceFamily
 
-        // Mac `.pkg` is already unwrapped during download (AppleAuth StoreAgent).
-        if family == .mac || url.pathExtension.lowercased() == "pkg" {
+        // Mac packages use hand-rolled StoreAgent unwrap during download.
+        // Re-run unwrap from Library decrypt if the local file still needs it.
+        if family == .mac
+            || url.pathExtension.lowercased() == "pkg"
+            || MacPackageDecryptor.shouldUseStoreAgentUnwrap(url: url, deviceFamily: family) {
             purchaseAlertText = "mac_pkg_already_unwrapped".localized
             showPurchaseAlert = true
             return

@@ -55,7 +55,7 @@ enum DeviceFamilyFairPlay {
                 family: family,
                 treeFlags: Int32(FP_TREE_SKIP_WATCH),
                 skipNestedWatch: true,
-                consoleNote: "Mac packages unwrap during download (no FairPlay mremap)",
+                consoleNote: "Mac packages use hand-rolled StoreAgent unwrap (dpInfo) — not FairPlay mremap",
                 supportsMremap: false
             )
         }

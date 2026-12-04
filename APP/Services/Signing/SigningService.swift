@@ -1027,14 +1027,10 @@ enum SigningEngine {
     }
 
     private static func unpack(_ source: URL, to destination: URL) throws {
-        var errorBuffer = [CChar](repeating: 0, count: 1024)
-        let status = source.path.withCString { sourcePath in
-            destination.path.withCString { destinationPath in
-                fp_zip_unpack(sourcePath, destinationPath, &errorBuffer, Int32(errorBuffer.count))
-            }
-        }
-        guard status == 0 else {
-            throw SigningEngineError.unpackFailed(String(cString: errorBuffer))
+        do {
+            try IPAUnpack.unpack(source: source, to: destination)
+        } catch {
+            throw SigningEngineError.unpackFailed(error.localizedDescription)
         }
     }
 

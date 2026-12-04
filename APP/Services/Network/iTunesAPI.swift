@@ -135,7 +135,7 @@ enum DeviceFamily: String, CaseIterable, Codable {
     }
 
     /// FairPlay mremap path for IPA-shaped packages (iOS/tvOS/watchOS/visionOS).
-    /// Mac uses `StoreSupport.unwrapMacPackage` (dpInfo + 6-byte hardware) instead.
+    /// Mac uses hand-rolled `StoreSupport.unwrapMacPackage` (dpInfo + 6-byte hardware) instead.
     var supportsOnDeviceFairPlayDecrypt: Bool {
         switch self {
         case .mac: return false
@@ -143,7 +143,7 @@ enum DeviceFamily: String, CaseIterable, Codable {
         }
     }
 
-    /// Mac packages decrypt during download via AppleAuth StoreAgent unwrap.
+    /// Mac packages decrypt via AppleAuth StoreAgent unwrap (download + Library re-unwrap).
     var supportsOnDeviceDecrypt: Bool {
         switch self {
         case .mac: return true

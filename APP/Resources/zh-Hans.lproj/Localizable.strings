@@ -552,6 +552,10 @@
 "dc_status_failed" = "失败";
 "dc_err_missing" = "文件不存在";
 "dc_err_unzip" = "解压失败，包可能不完整";
+"dc_err_unzip_empty" = "解压失败；IPA 为空或已截断";
+"dc_err_mac_ipa" = "这看起来像 Mac 包。请使用手写 StoreAgent unwrap（dpInfo），不要走 FairPlay IPA 解压。";
+"dc_err_mac_unwrap" = "Mac 包用手写 StoreAgent unwrap（dpInfo + 硬件 GUID）解密，而不是 FairPlay mremap。";
+"mac_unwrap_ok" = "已用 StoreAgent 完成 Mac 包 unwrap。";
 "dc_err_no_binary" = "包里没有可执行文件";
 "dc_err_copy" = "写入失败：%@";
 
@@ -1328,7 +1332,7 @@
 "dc_reason_ctl_preferred" = "已优先使用 AppStoreCTL。请在搜索页用 AppStoreCTL 安装并导出解密 IPA，不要对 CDN 下载做 FairPlay。";
 
 "mac_dpinfo_fallback_phone" = "Mac 包使用了不支持的 Store 传输版本，已改为排队下载 iPhone IPA。";
-"mac_pkg_already_unwrapped" = "Mac 包在下载时已解包，.pkg 没有单独的 FairPlay 脱壳步骤。";
+"mac_pkg_already_unwrapped" = "Mac 包在下载时已用手写 StoreAgent（dpInfo）unwrap。如需重跑，请到资料库 › 解密。";
 "device_packages_title" = "按设备查找安装包";
 "device_packages_unavailable" = "无此平台";
 "device_packages_download" = "获取";
