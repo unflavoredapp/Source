@@ -1,6 +1,6 @@
 # UnL license API
 
-Maps minted install IDs (`UnL-XXXXX-XXX-XX`) to roles for the iOS app, and publishes the app update feed Settings checks.
+Maps minted install IDs (`UnL-XXXXX-XXX-XX`) to roles for the iOS app, tracks every sideloaded install + bound Apple IDs, publishes the app update feed, and lets you attach signing certificates to premium accounts.
 
 Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 
@@ -8,49 +8,64 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
-| `GET` | `/health` | no | `{ ok: true }` |
-| `GET` | `/updates` | no | App update feed JSON (version, name, bundle_id, icon, changelog, ipa, …) |
+| `GET` | `/health` | no | `{ ok, installs, licenses, appleIds }` |
+| `GET` | `/updates` | no | App update feed JSON (also warms install row when `X-UnL-Code` is sent) |
 | `GET` | `/admin/updates` | bearer | Read published update manifest |
 | `PUT` | `/admin/updates` | bearer | Publish a new update for the app |
+| `POST` | `/v1/register` | no | First launch after mint — register UnL code as a new install |
+| `POST` | `/v1/heartbeat` | no | Ongoing census ping (also registers if `/v1/register` never landed) |
+| `POST` | `/v1/appleid` | no | After Apple ID login — bind **email** (no password) to that UnL code |
+| `GET` | `/v1/certificates` | UnL code header | Premium installs pull admin-attached `.p12` + profile |
 | `GET` | `/license/:code` | no | Role lookup (unknown → `standard`) |
-| `GET` | `/admin/licenses` | bearer | List assignments |
-| `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note" }` |
-| `DELETE` | `/admin/licenses/:code` | bearer | Clear assignment |
-| `POST` | `/sightings` | no | Optional install telemetry |
+| `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs |
+| `GET` | `/admin/users/:code` | bearer | One install summary |
+| `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
+| `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", "premium" }` |
+| `PUT` | `/admin/licenses/:code/premium` | bearer | Toggle premium without changing role |
+| `PUT` | `/admin/licenses/:code/certificates` | bearer | Attach signing material for that UnL code |
+| `GET` | `/admin/licenses/:code/certificates` | bearer | List attached cert metadata |
+| `DELETE` | `/admin/licenses/:code/certificates/:id` | bearer | Remove an attached cert |
+| `DELETE` | `/admin/licenses/:code` | bearer | Clear role assignment |
+| `POST` | `/sightings` | no | Lightweight sighting ping |
 
 Roles: `standard` | `vip` | `operator` (aliases: `administration` / `admin`) | `licensed`
 
+Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `operator`.
+
 In the app, `operator` displays as **Administration** in red.
+
+## What the iOS app sends
+
+1. **Launch (immediately after mint):** `POST /v1/register` with the new `UnL-…` code → counted as a registered install. No Apple ID yet.
+2. **Later, when the user signs in with Apple ID:** `POST /v1/appleid` with that email → linked to the same UnL license.
+3. Ongoing: `POST /v1/heartbeat` + `GET /license/:code` for role / premium.
+4. If premium: `GET /v1/certificates` → import any admin-attached `.p12` + `.mobileprovision`.
 
 ## Publish an app update
 
 ```bash
 export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
 
-# Host the IPA somewhere HTTPS (e.g. https://unlicense.cc/releases/UNlicense-0.0.3.ipa)
 curl -sS -X PUT "https://unlicense.cc/admin/updates" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "version": "0.0.3",
-    "build": "12",
+    "version": "0.1.0",
+    "build": "10",
     "name": "UNlicense",
     "bundle_id": "cc.unlicense.app",
     "icon": "https://unlicense.cc/icon.png",
-    "changelog": "- Floating UnL footer\n- Update & install with certificate",
-    "ipa": "https://unlicense.cc/releases/UNlicense-0.0.3.ipa",
+    "changelog": "- Install census\n- Premium cert attach",
+    "ipa": "https://unlicense.cc/releases/UNlicense-0.1.0.ipa",
     "size": 48234496
   }'
 
 curl -sS "https://unlicense.cc/updates"
 ```
 
-The app shows icon, name, bundle ID, version, changelog, then **Update & Install** (download → sign with selected certificate → install).
-
 ## Deploy (VPS)
 
 ```bash
-# From this directory, after rsync/scp to the host:
 sudo mkdir -p /opt/unl-license-api
 sudo rsync -a --exclude node_modules --exclude data --exclude .env ./ /opt/unl-license-api/
 cd /opt/unl-license-api
@@ -61,21 +76,33 @@ pm2 start start.sh --name unl-license-api
 pm2 save
 ```
 
-Apache proxies `/license`, `/admin`, `/updates`, and `/health` for `unlicense.cc` to `127.0.0.1:3010`.
+Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `unlicense.cc` to `127.0.0.1:3010`.
 
-## Admin curl (roles)
+## Admin: census + premium certificates
 
 ```bash
 export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
 
+# Who is running the app (installs + Apple IDs + roles)
+curl -sS "https://unlicense.cc/admin/users" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" | jq .
+
+# Grant VIP / premium on a code
 curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"role":"administration","note":"developer founder"}'
+  -d '{"role":"vip","note":"friend","premium":true}'
 
-curl -sS "https://unlicense.cc/admin/licenses" \
-  -H "Authorization: Bearer $UNL_ADMIN_TOKEN"
+# Attach a signing certificate (auto-enables premium on that code)
+P12_B64=$(base64 -w0 /path/to/cert.p12)
+PROF_B64=$(base64 -w0 /path/to/profile.mobileprovision)
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/certificates" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"displayName\":\"Staff cert\",\"p12Base64\":\"$P12_B64\",\"profileBase64\":\"$PROF_B64\",\"password\":\"secret\",\"locked\":true}"
 ```
+
+On next app sync, that install imports the certificate into Signing.
 
 ## Certbot (unlicense.cc TLS)
 

@@ -133,7 +133,9 @@ struct SettingsView: View {
                 currentIcon = AppIconManager.shared.currentAlternateIconName
                 Task {
                     await updateChecker.check()
-                    await installFingerprint.refreshPrivilegeFromServer()
+                    await installFingerprint.syncWithServer(
+                        appleIDEmail: appStore.selectedAccount?.email
+                    )
                 }
             }
             .navigationDestinationCompat(isPresented: $showAppearance) {
