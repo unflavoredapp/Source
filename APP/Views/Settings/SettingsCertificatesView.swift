@@ -193,7 +193,7 @@ struct SettingsCertificatesView: View {
         panelView {
             VStack(spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
-                    PhoneIcon(height: 78)
+                    PhoneIcon(height: 78, accent: accent)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(UIDevice.current.name)
                             .font(.system(size: 18, weight: .bold))

@@ -186,8 +186,7 @@ struct InstallMethodSettingsView: View {
     private var heroCard: some View {
         VStack(spacing: 18) {
             HStack(spacing: 14) {
-                PhoneIcon(height: 92)
-                    .environmentObject(themeManager)
+                PhoneIcon(height: 92, accent: accent)
                     .shadow(color: accent.opacity(0.4), radius: 14, y: 6)
                     .frame(width: 60)
                 VStack(alignment: .leading, spacing: 4) {
