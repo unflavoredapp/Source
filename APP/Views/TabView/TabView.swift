@@ -284,13 +284,6 @@ struct TabbarView: View {
         return ZStack(alignment: .bottom) {
             FlatChrome.canvas.ignoresSafeArea()
 
-            // Theme wallpaper behind pages + tab pill (never over the floating bar).
-            if themePalette.background != .none {
-                ThemeBackgroundLayer()
-                    .allowsHitTesting(false)
-                    .ignoresSafeArea()
-            }
-
             // Keep every tab page alive so style switches don't remount
             // NavigationStacks (and dismiss Settings → Tab Bar).
             ZStack {
@@ -304,6 +297,16 @@ struct TabbarView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Color.clear.frame(height: reserved)
+            }
+
+            // Particles/Grid are sparse overlays — they must sit above opaque page
+            // canvases (FlatChrome.canvas) or they disappear. Keep under the floating
+            // pill (zIndex 20) so #209's "not over the dock" intent still holds.
+            if themePalette.background != .none {
+                ThemeBackgroundLayer()
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea()
+                    .zIndex(10)
             }
 
             floatingTabBarContent
