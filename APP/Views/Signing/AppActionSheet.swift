@@ -70,7 +70,10 @@ struct AppActionSheet: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
-        .background(FlatChrome.canvas.ignoresSafeArea())
+        .background {
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
+        }
     }
 
     private func iconThumb(_ side: CGFloat) -> some View {

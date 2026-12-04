@@ -145,13 +145,10 @@ struct InstallMethodSettingsView: View {
             .padding(.bottom, tabBottomClearance)
             .padding(.top, 6)
         }
-        .background(
-            ZStack {
-                LiquidGlassBackdrop().environmentObject(themeManager)
-                RadialGradient(colors: [accent.opacity(0.22), .clear], center: .topTrailing, startRadius: 0, endRadius: 330)
-                RadialGradient(colors: [accent.opacity(0.10), .clear], center: .bottomLeading, startRadius: 0, endRadius: 330)
-            }.ignoresSafeArea()
-        )
+        .background {
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
     }

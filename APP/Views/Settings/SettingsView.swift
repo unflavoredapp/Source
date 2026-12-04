@@ -68,7 +68,7 @@ struct SettingsView: View {
                             settingsLink(
                                 title: "settings_app_icon".localized,
                                 subtitle: "settings_app_icon_hint".localized,
-                                systemImage: "app.fill",
+                                assetImage: "AppLogo",
                                 destination: AppIconView(currentIcon: $currentIcon)
                                     .environmentObject(themeManager)
                             )
@@ -78,7 +78,7 @@ struct SettingsView: View {
                             settingsLink(
                                 title: "settings_signing_certificates".localized,
                                 subtitle: "settings_signing_import_hint".localized,
-                                systemImage: "checkmark.seal.fill",
+                                assetImage: "CertSeal",
                                 destination: SettingsCertificatesView()
                                     .environmentObject(themeManager)
                             )
@@ -203,18 +203,56 @@ struct SettingsView: View {
             )
     }
 
+    private func settingsAssetGlyph(_ name: String) -> some View {
+        Image(name)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 30, height: 30)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
     private func settingsLink<Destination: View>(
         title: String,
         subtitle: String? = nil,
         systemImage: String,
         destination: Destination
     ) -> some View {
+        settingsLinkBody(
+            title: title,
+            subtitle: subtitle,
+            destination: destination
+        ) {
+            settingsGlyph(systemImage)
+        }
+    }
+
+    private func settingsLink<Destination: View>(
+        title: String,
+        subtitle: String? = nil,
+        assetImage: String,
+        destination: Destination
+    ) -> some View {
+        settingsLinkBody(
+            title: title,
+            subtitle: subtitle,
+            destination: destination
+        ) {
+            settingsAssetGlyph(assetImage)
+        }
+    }
+
+    private func settingsLinkBody<Destination: View, Glyph: View>(
+        title: String,
+        subtitle: String?,
+        destination: Destination,
+        @ViewBuilder glyph: () -> Glyph
+    ) -> some View {
         let look = contentLook.look
         let accent = themeManager.accentColor
         let showSubtitle = !look.layout.hideSecondaryCaptions
         return NavigationLink(destination: destination) {
             HStack(alignment: .center, spacing: 12) {
-                settingsGlyph(systemImage)
+                glyph()
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -242,7 +280,9 @@ struct SettingsView: View {
     }
 
     private var installMethodRow: some View {
-        NavigationLink(
+        let look = contentLook.look
+        let accent = themeManager.accentColor
+        return NavigationLink(
             destination: InstallMethodSettingsView()
                 .environmentObject(themeManager)
                 .environmentObject(tabBarStyleManager)
@@ -252,11 +292,11 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("install_method_title".localized)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.primary)
+                        .font(look.bodyFont(size: 16, weight: .medium))
+                        .foregroundStyle(look.titleColor(accent: accent, fallback: .primary))
                     Text(InstallMethod.current.subtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
+                        .font(look.bodyFont(size: 12))
+                        .foregroundStyle(look.metadataColor(accent: accent))
                         .lineLimit(2)
                 }
 
@@ -267,13 +307,15 @@ struct SettingsView: View {
                     .foregroundColor(.secondary.opacity(0.55))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.vertical, 12 * look.effectiveRowPaddingScale)
         }
         .buttonStyle(.plain)
     }
 
     private var updateRow: some View {
-        Button {
+        let look = contentLook.look
+        let accent = themeManager.accentColor
+        return Button {
             switch updateChecker.state {
             case .available:
                 showUpdateSheet = true
@@ -291,11 +333,11 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("check_updates".localized)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.primary)
+                        .font(look.bodyFont(size: 16, weight: .medium))
+                        .foregroundStyle(look.titleColor(accent: accent, fallback: .primary))
                     Text(updateSubtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
+                        .font(look.bodyFont(size: 12))
+                        .foregroundStyle(look.metadataColor(accent: accent))
                 }
 
                 Spacer(minLength: 8)
@@ -303,7 +345,7 @@ struct SettingsView: View {
                 updateStatusView
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.vertical, 12 * look.effectiveRowPaddingScale)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain, sound: .tap)

@@ -350,7 +350,7 @@
 "chrome_theme_panel_preview_hint" = "Accent · background · cycle";
 "appearance_content_look" = "Content Look";
 "appearance_content_look_hint" = "Surfaces, type, icons, and layout cleanup.";
-"appearance_content_look_footer" = "Solid page surfaces for Browse, Library, Decrypt, Signed, and Settings. Visual only — copy and branding stay fixed.";
+"appearance_content_look_footer" = "Page canvas + accent wash on Browse, Library, Decrypt, Signed, Settings, and pushed sheets. Flat wash slider adds a stronger veil. Visual only — copy and branding stay fixed.";
 "content_look_canvas" = "Canvas";
 "content_look_row" = "Row Fill";
 "content_look_elevated" = "Elevated";

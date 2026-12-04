@@ -85,7 +85,10 @@ struct SettingsCertificatesView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
-        .background(themeManager.backgroundColor.ignoresSafeArea())
+        .background {
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
+        }
         .navigationTitle("settings_section_signing".localized)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

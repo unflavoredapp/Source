@@ -1258,7 +1258,7 @@
 "chrome_theme_panel_preview_hint" = "强调色 · 背景 · 循环";
 "appearance_content_look" = "内容外观";
 "appearance_content_look_hint" = "表面、字体、图标与布局清理。";
-"appearance_content_look_footer" = "浏览、资料库、解密、已签名与设置的实心页面表面。仅视觉可调 — 文案与品牌不可改。";
+"appearance_content_look_footer" = "浏览、资料库、解密、已签名、设置及推入页的画布与 accent wash。平面 wash 滑块可再加深。仅视觉可调 — 文案与品牌不可改。";
 "content_look_canvas" = "画布";
 "content_look_row" = "行填充";
 "content_look_elevated" = "抬升面";

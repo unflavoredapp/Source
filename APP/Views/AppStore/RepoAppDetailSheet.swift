@@ -168,7 +168,10 @@ struct RepoAppDetailSheet: View {
                     .background(Color.black)
             }
         }
-        .background(FlatChrome.canvas.ignoresSafeArea())
+        .background {
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
+        }
         .onAppear {
             selectedID = group.latest.id
             refreshDevice()

@@ -76,7 +76,10 @@ struct UpdateSheet: View {
                 }
                 actionBar
             }
-            .background(FlatChrome.canvas.ignoresSafeArea())
+            .background {
+                ContentCanvasBackground()
+                    .environmentObject(themeManager)
+            }
             .navigationTitle("update_title".localized)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
