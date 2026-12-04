@@ -20,8 +20,9 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 | `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs |
 | `GET` | `/admin/users/:code` | bearer | One install summary |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
-| `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", "premium" }` |
-| `PUT` | `/admin/licenses/:code/premium` | bearer | Toggle premium without changing role |
+| `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |
+| `PUT` | `/admin/licenses/:code/premium` | bearer | Grant / extend / revoke timed premium |
+| `PUT` | `/admin/premium` | bearer | Same grant by `code` **or** bound Apple ID `email` |
 | `PUT` | `/admin/licenses/:code/certificates` | bearer | Attach signing material for that UnL code |
 | `GET` | `/admin/licenses/:code/certificates` | bearer | List attached cert metadata |
 | `DELETE` | `/admin/licenses/:code/certificates/:id` | bearer | Remove an attached cert |
@@ -92,6 +93,28 @@ curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"role":"vip","note":"friend","premium":true}'
+
+# Timed premium — minutes / hours / days / weeks / months / years (stacks by default)
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/premium" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"amount":3,"unit":"days"}'
+
+curl -sS -X PUT "https://unlicense.cc/admin/premium" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"friend@icloud.com","weeks":2}'
+
+curl -sS -X PUT "https://unlicense.cc/admin/premium" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"UnL-EE007-EE7-5F","lifetime":true}'
+
+# Revoke timed premium (roles like vip/operator still count as premium)
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/premium" \
+  -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"premium":false}'
 
 # Attach a signing certificate (auto-enables premium on that code)
 P12_B64=$(base64 -w0 /path/to/cert.p12)

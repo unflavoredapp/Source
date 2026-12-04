@@ -11,6 +11,9 @@ enum UnLAPIClient {
         let role: String?
         let privilege: String?
         let premium: Bool?
+        let premiumLifetime: Bool?
+        let premiumExpiresAt: String?
+        let remainingSeconds: Int?
         let note: String?
         let uniqueInstalls: Int?
         let registered: Bool?
@@ -23,6 +26,9 @@ enum UnLAPIClient {
         let code: String?
         let role: String?
         let premium: Bool?
+        let premiumLifetime: Bool?
+        let premiumExpiresAt: String?
+        let remainingSeconds: Int?
     }
 
     struct RemoteCertificate: Decodable, Identifiable {

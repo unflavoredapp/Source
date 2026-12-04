@@ -138,11 +138,266 @@ function roleOf(db, code) {
   return row && row.role ? row.role : 'standard';
 }
 
-function premiumOf(db, code) {
+const DURATION_ALIASES = {
+  m: 'minutes',
+  min: 'minutes',
+  mins: 'minutes',
+  minute: 'minutes',
+  minutes: 'minutes',
+  h: 'hours',
+  hr: 'hours',
+  hrs: 'hours',
+  hour: 'hours',
+  hours: 'hours',
+  d: 'days',
+  day: 'days',
+  days: 'days',
+  w: 'weeks',
+  wk: 'weeks',
+  wks: 'weeks',
+  week: 'weeks',
+  weeks: 'weeks',
+  mo: 'months',
+  mon: 'months',
+  month: 'months',
+  months: 'months',
+  y: 'years',
+  yr: 'years',
+  yrs: 'years',
+  year: 'years',
+  years: 'years'
+};
+
+function normalizeUnit(unit) {
+  const key = String(unit || '').trim().toLowerCase();
+  return DURATION_ALIASES[key] || null;
+}
+
+/** Add amount of unit onto a Date (calendar months/years). */
+function addDuration(from, amount, unit) {
+  const d = new Date(from.getTime());
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error('invalid_amount');
+  }
+  switch (unit) {
+    case 'minutes':
+      d.setMinutes(d.getMinutes() + n);
+      break;
+    case 'hours':
+      d.setHours(d.getHours() + n);
+      break;
+    case 'days':
+      d.setDate(d.getDate() + n);
+      break;
+    case 'weeks':
+      d.setDate(d.getDate() + n * 7);
+      break;
+    case 'months':
+      d.setMonth(d.getMonth() + n);
+      break;
+    case 'years':
+      d.setFullYear(d.getFullYear() + n);
+      break;
+    default:
+      throw new Error('invalid_unit');
+  }
+  return d;
+}
+
+/**
+ * Parse admin premium body into a grant plan.
+ * Accepts:
+ *   { lifetime: true } | { premium: false }
+ *   { amount: 3, unit: "days"|"hours"|"minutes"|"weeks"|"months"|"years" }
+ *   { duration: "3 days" } | { expiresAt: ISO }
+ *   { stack: true } — extend from current expiry if still active (default true)
+ */
+function parsePremiumGrant(body = {}) {
+  if (body.premium === false || body.revoke === true) {
+    return { kind: 'revoke' };
+  }
+  if (body.lifetime === true || body.forever === true
+      || String(body.unit || '').toLowerCase() === 'lifetime'
+      || String(body.duration || '').toLowerCase() === 'lifetime') {
+    return { kind: 'lifetime', stack: body.stack !== false };
+  }
+  if (body.expiresAt || body.expires_at) {
+    const expires = new Date(body.expiresAt || body.expires_at);
+    if (Number.isNaN(expires.getTime())) {
+      throw new Error('invalid_expires_at');
+    }
+    return { kind: 'absolute', expiresAt: expires, stack: false };
+  }
+
+  let amount = body.amount != null ? Number(body.amount)
+    : body.value != null ? Number(body.value)
+    : body.count != null ? Number(body.count)
+    : null;
+  let unit = normalizeUnit(body.unit || body.units || body.period);
+
+  if ((amount == null || !unit) && body.duration) {
+    const match = String(body.duration).trim().match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z]+)$/);
+    if (match) {
+      amount = Number(match[1]);
+      unit = normalizeUnit(match[2]);
+    }
+  }
+
+  // Convenience: { days: 7 } / { hours: 12 } / …
+  if ((amount == null || !unit)) {
+    for (const key of Object.keys(DURATION_ALIASES)) {
+      if (body[key] != null && Number.isFinite(Number(body[key]))) {
+        amount = Number(body[key]);
+        unit = DURATION_ALIASES[key];
+        break;
+      }
+    }
+  }
+
+  if (amount == null || !unit) {
+    // Bare { premium: true } → lifetime
+    if (body.premium === true) {
+      return { kind: 'lifetime', stack: body.stack !== false };
+    }
+    throw new Error('missing_duration');
+  }
+
+  return {
+    kind: 'duration',
+    amount,
+    unit,
+    stack: body.stack !== false
+  };
+}
+
+function applyPremiumGrant(row, grant, now = new Date()) {
+  const next = { ...row };
+  if (grant.kind === 'revoke') {
+    next.premium = false;
+    next.premiumLifetime = false;
+    next.premiumExpiresAt = null;
+    next.premiumDuration = null;
+    next.premiumGrantedAt = now.toISOString();
+    return next;
+  }
+  if (grant.kind === 'lifetime') {
+    next.premium = true;
+    next.premiumLifetime = true;
+    next.premiumExpiresAt = null;
+    next.premiumDuration = { lifetime: true };
+    next.premiumGrantedAt = now.toISOString();
+    return next;
+  }
+  if (grant.kind === 'absolute') {
+    next.premium = true;
+    next.premiumLifetime = false;
+    next.premiumExpiresAt = grant.expiresAt.toISOString();
+    next.premiumDuration = { expiresAt: next.premiumExpiresAt };
+    next.premiumGrantedAt = now.toISOString();
+    return next;
+  }
+
+  // duration — stack onto remaining time when still active
+  let base = now;
+  if (grant.stack && next.premiumLifetime) {
+    // Already lifetime; keep lifetime
+    return next;
+  }
+  if (grant.stack && next.premiumExpiresAt) {
+    const current = new Date(next.premiumExpiresAt);
+    if (!Number.isNaN(current.getTime()) && current.getTime() > now.getTime()) {
+      base = current;
+    }
+  }
+  const expires = addDuration(base, grant.amount, grant.unit);
+  next.premium = true;
+  next.premiumLifetime = false;
+  next.premiumExpiresAt = expires.toISOString();
+  next.premiumDuration = { amount: grant.amount, unit: grant.unit, stacked: grant.stack === true };
+  next.premiumGrantedAt = now.toISOString();
+  return next;
+}
+
+/** Active premium for a code (timed flag, lifetime, or privileged role). */
+function premiumInfo(db, code, now = new Date()) {
   const row = db.licenses[code] || {};
-  if (row.premium === true) return true;
   const role = roleOf(db, code);
-  return role === 'vip' || role === 'licensed' || role === 'operator';
+  const rolePremium = role === 'vip' || role === 'licensed' || role === 'operator';
+
+  let timedActive = false;
+  let expiresAt = row.premiumExpiresAt || null;
+  const lifetime = row.premiumLifetime === true
+    || (row.premium === true && !row.premiumExpiresAt && row.premiumLifetime !== false);
+
+  if (lifetime && row.premium !== false) {
+    timedActive = true;
+    expiresAt = null;
+  } else if (row.premium === true && expiresAt) {
+    const exp = new Date(expiresAt);
+    timedActive = !Number.isNaN(exp.getTime()) && exp.getTime() > now.getTime();
+    if (!timedActive) expiresAt = expiresAt; // keep for display of last expiry
+  } else if (row.premium === true && !expiresAt) {
+    // Legacy boolean premium with no expiry → treat as lifetime
+    timedActive = true;
+  }
+
+  const premium = timedActive || rolePremium;
+  let remainingSeconds = null;
+  if (timedActive && expiresAt) {
+    remainingSeconds = Math.max(0, Math.floor((new Date(expiresAt).getTime() - now.getTime()) / 1000));
+  }
+
+  return {
+    premium,
+    premiumLifetime: Boolean(lifetime && row.premium !== false),
+    premiumExpiresAtRaw: expiresAt,
+    premiumActiveTimed: timedActive,
+    premiumFromRole: rolePremium,
+    premiumDuration: row.premiumDuration || null,
+    premiumGrantedAt: row.premiumGrantedAt || null,
+    remainingSeconds: (lifetime && row.premium !== false) ? null : remainingSeconds
+  };
+}
+
+function premiumOf(db, code) {
+  return premiumInfo(db, code).premium;
+}
+
+function premiumPayload(db, code) {
+  const info = premiumInfo(db, code);
+  return {
+    premium: info.premium,
+    premiumLifetime: info.premiumLifetime,
+    premiumExpiresAt: (info.premiumActiveTimed && !info.premiumLifetime)
+      ? info.premiumExpiresAtRaw
+      : null,
+    premiumDuration: info.premiumDuration,
+    premiumGrantedAt: info.premiumGrantedAt,
+    remainingSeconds: info.remainingSeconds,
+    premiumFromRole: info.premiumFromRole
+  };
+}
+
+function resolveCodeFromBody(db, body = {}) {
+  const direct = normalizeCode(body.code || body.unl || body.license || '');
+  if (isUnL(direct)) return direct;
+  const email = normalizeEmail(body.email || body.appleId || body.appleID || '');
+  if (email && db.appleIds && db.appleIds[email] && db.appleIds[email].code) {
+    return normalizeCode(db.appleIds[email].code);
+  }
+  return null;
+}
+
+function grantPremiumToCode(db, code, body) {
+  const grant = parsePremiumGrant(body);
+  const prev = db.licenses[code] || { role: 'standard', note: null };
+  const next = applyPremiumGrant(prev, grant);
+  next.role = prev.role || 'standard';
+  if (body.note != null) next.note = String(body.note);
+  next.updatedAt = new Date().toISOString();
+  db.licenses[code] = next;
+  return next;
 }
 
 function recordSighting(db, code, meta) {
@@ -201,8 +456,8 @@ function installSummary(db, code) {
   return {
     code,
     role: roleOf(db, code),
-    premium: premiumOf(db, code),
     note: (license && license.note) || null,
+    ...premiumPayload(db, code),
     install,
     sighting,
     appleIds: apple,
@@ -300,9 +555,9 @@ function installResponse(db, code, { registered = false, firstRegistration = fal
     firstRegistration,
     role: roleOf(db, code),
     privilege: roleOf(db, code),
-    premium: premiumOf(db, code),
     note: (db.licenses[code] && db.licenses[code].note) || null,
-    uniqueInstalls: Object.keys(db.installs || {}).length
+    uniqueInstalls: Object.keys(db.installs || {}).length,
+    ...premiumPayload(db, code)
   };
 }
 
@@ -388,7 +643,7 @@ app.post(['/v1/appleid', '/appleid'], (req, res) => {
     code,
     linked: true,
     role: roleOf(db, code),
-    premium: premiumOf(db, code)
+    ...premiumPayload(db, code)
   });
 });
 
@@ -401,9 +656,9 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
   if (!premiumOf(db, code)) {
     return res.status(403).json({
       error: 'premium_required',
-      message: 'Certificates sync requires vip, licensed, operator, or premium flag',
+      message: 'Certificates sync requires vip, licensed, operator, or an active premium grant',
       role: roleOf(db, code),
-      premium: false
+      ...premiumPayload(db, code)
     });
   }
   const list = (db.certificates[code] || []).map((c) => ({
@@ -419,9 +674,9 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
     ok: true,
     code,
     role: roleOf(db, code),
-    premium: true,
     count: list.length,
-    certificates: list
+    certificates: list,
+    ...premiumPayload(db, code)
   });
 });
 
@@ -440,7 +695,7 @@ app.get(['/license/:code', '/:code'], (req, res) => {
       privilege: 'standard',
       note: null,
       assigned: false,
-      premium: false
+      ...premiumPayload(db, code)
     });
   }
   return res.status(200).json({
@@ -449,8 +704,8 @@ app.get(['/license/:code', '/:code'], (req, res) => {
     privilege: row.role,
     note: row.note || null,
     assigned: true,
-    premium: premiumOf(db, code),
-    updatedAt: row.updatedAt || null
+    updatedAt: row.updatedAt || null,
+    ...premiumPayload(db, code)
   });
 });
 
@@ -492,7 +747,7 @@ app.get('/admin/licenses', (req, res) => {
   const items = Object.entries(db.licenses).map(([code, row]) => ({
     code,
     ...row,
-    premium: premiumOf(db, code),
+    ...premiumPayload(db, code),
     appleIds: Object.entries(db.appleIds || {})
       .filter(([, r]) => r && r.code === code)
       .map(([email]) => email),
@@ -522,32 +777,109 @@ app.put('/admin/licenses/:code', (req, res) => {
     : (rawRole === 'administration' || rawRole === 'administrator' ? 'Administration' : null);
   const db = loadDb();
   const prev = db.licenses[code] || {};
-  const premium = req.body?.premium != null ? Boolean(req.body.premium) : (prev.premium === true);
-  db.licenses[code] = {
+  let next = {
+    ...prev,
     role,
     note,
-    premium,
     updatedAt: new Date().toISOString()
   };
+  // Optional timed / lifetime premium in the same call.
+  const wantsPremiumGrant = req.body?.premium != null
+    || req.body?.lifetime != null
+    || req.body?.amount != null
+    || req.body?.unit != null
+    || req.body?.duration != null
+    || req.body?.expiresAt != null
+    || req.body?.days != null
+    || req.body?.hours != null
+    || req.body?.minutes != null
+    || req.body?.weeks != null
+    || req.body?.months != null
+    || req.body?.years != null;
+  if (wantsPremiumGrant) {
+    try {
+      next = applyPremiumGrant(next, parsePremiumGrant(req.body));
+      next.role = role;
+      next.note = note;
+      next.updatedAt = new Date().toISOString();
+    } catch (err) {
+      return res.status(400).json({
+        error: err.message || 'invalid_premium',
+        units: ['minutes', 'hours', 'days', 'weeks', 'months', 'years', 'lifetime']
+      });
+    }
+  } else if (prev.premium != null) {
+    next.premium = prev.premium;
+  }
+  db.licenses[code] = next;
   saveDb(db);
-  res.json({ ok: true, code, role, note, privilege: role, premium });
+  res.json({
+    ok: true,
+    code,
+    role,
+    note,
+    privilege: role,
+    ...premiumPayload(db, code)
+  });
 });
 
-// Toggle premium without changing role.
+// Grant / extend / revoke timed premium for a UnL code (admin → others or self).
+// PUT /admin/licenses/:code/premium
+// Body examples:
+//   { "amount": 3, "unit": "days" }
+//   { "weeks": 2 }
+//   { "duration": "6 hours" }
+//   { "lifetime": true }
+//   { "premium": false }  // revoke timed premium
 app.put('/admin/licenses/:code/premium', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
   if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
-  const premium = Boolean(req.body?.premium);
   const db = loadDb();
-  const prev = db.licenses[code] || { role: 'standard', note: null };
-  db.licenses[code] = {
-    ...prev,
-    premium,
-    updatedAt: new Date().toISOString()
-  };
+  try {
+    grantPremiumToCode(db, code, req.body || {});
+  } catch (err) {
+    return res.status(400).json({
+      error: err.message || 'invalid_premium',
+      units: ['minutes', 'hours', 'days', 'weeks', 'months', 'years', 'lifetime']
+    });
+  }
   saveDb(db);
-  res.json({ ok: true, code, premium, role: db.licenses[code].role });
+  res.json({
+    ok: true,
+    code,
+    role: roleOf(db, code),
+    ...premiumPayload(db, code)
+  });
+});
+
+// Same grant by UnL code **or** bound Apple ID email (admin → anyone including self).
+// PUT /admin/premium  { code|email, amount, unit } | { lifetime: true } | { premium: false }
+app.put('/admin/premium', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const code = resolveCodeFromBody(db, req.body || {});
+  if (!code || !isUnL(code)) {
+    return res.status(400).json({
+      error: 'invalid_target',
+      message: 'Provide a UnL code or a previously bound Apple ID email'
+    });
+  }
+  try {
+    grantPremiumToCode(db, code, req.body || {});
+  } catch (err) {
+    return res.status(400).json({
+      error: err.message || 'invalid_premium',
+      units: ['minutes', 'hours', 'days', 'weeks', 'months', 'years', 'lifetime']
+    });
+  }
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    role: roleOf(db, code),
+    ...premiumPayload(db, code)
+  });
 });
 
 app.delete('/admin/licenses/:code', (req, res) => {
@@ -594,20 +926,32 @@ app.put('/admin/licenses/:code/certificates', (req, res) => {
   if (idx >= 0) db.certificates[code][idx] = next;
   else db.certificates[code].push(next);
 
-  // Ensure premium so the client can download.
+  // Ensure premium so the client can download (lifetime unless a duration is provided).
   const prev = db.licenses[code] || { role: 'licensed', note: 'premium certificate attach' };
-  db.licenses[code] = {
-    ...prev,
-    premium: true,
-    updatedAt: new Date().toISOString()
-  };
+  try {
+    const grantBody = (body.amount != null || body.unit != null || body.duration != null
+      || body.days != null || body.hours != null || body.weeks != null
+      || body.months != null || body.years != null || body.minutes != null)
+      ? body
+      : { lifetime: true };
+    db.licenses[code] = {
+      ...applyPremiumGrant(prev, parsePremiumGrant(grantBody)),
+      role: prev.role || 'licensed',
+      note: prev.note || 'premium certificate attach',
+      updatedAt: new Date().toISOString()
+    };
+  } catch (_) {
+    db.licenses[code] = applyPremiumGrant(prev, { kind: 'lifetime' });
+    db.licenses[code].role = prev.role || 'licensed';
+    db.licenses[code].updatedAt = new Date().toISOString();
+  }
   saveDb(db);
   res.json({
     ok: true,
     code,
     certificate: { id, displayName, locked, attachedAt: next.attachedAt },
-    premium: true,
-    count: db.certificates[code].length
+    count: db.certificates[code].length,
+    ...premiumPayload(db, code)
   });
 });
 
