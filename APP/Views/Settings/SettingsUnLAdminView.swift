@@ -35,13 +35,18 @@ struct SettingsUnLAdminView: View {
         guard !q.isEmpty else { return users }
         return users.filter { user in
             let emails = (user.appleIds ?? []).compactMap(\.email).joined(separator: " ")
+            let appleNames = (user.appleIds ?? []).compactMap(\.displayName).joined(separator: " ")
             let hay = [
                 user.code,
                 user.role,
                 user.note,
                 emails,
+                appleNames,
                 user.install?.deviceModel,
-                user.install?.lastAppleID
+                user.install?.lastAppleID,
+                user.install?.displayAppleName,
+                user.install?.displayIP,
+                user.install?.knownIPs.joined(separator: " ")
             ].compactMap { $0?.lowercased() }.joined(separator: " ")
             return hay.contains(q)
         }
@@ -230,6 +235,7 @@ struct SettingsUnLAdminView: View {
 
     private func userCard(_ user: UnLAPIClient.AdminUser) -> some View {
         let emails = (user.appleIds ?? []).compactMap(\.email).joined(separator: ", ")
+        let appleNames = (user.appleIds ?? []).compactMap(\.displayName).joined(separator: ", ")
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(user.code)
@@ -244,10 +250,29 @@ struct SettingsUnLAdminView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if !appleNames.isEmpty {
+                Text(appleNames)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
             HStack(spacing: 8) {
                 premiumLabel(user)
                 if let device = user.install?.deviceModel {
                     Text(device).font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+            if let install = user.install,
+               install.displayAppleName != nil || install.displayIP != nil || !install.knownIPs.isEmpty {
+                HStack(spacing: 8) {
+                    if let name = install.displayAppleName {
+                        infoChip("person.text.rectangle", name)
+                    }
+                    if let ip = install.displayIP {
+                        infoChip("network", ip)
+                    }
+                    if install.knownIPs.count > 1 {
+                        infoChip("list.bullet", "\(install.knownIPs.count) IPs")
+                    }
                 }
             }
             HStack {
@@ -289,6 +314,20 @@ struct SettingsUnLAdminView: View {
         }
         .font(.caption2.weight(.semibold))
         .foregroundStyle(user.premium == true ? Color.green : Color.secondary)
+    }
+
+    private func infoChip(_ systemImage: String, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+            Text(text)
+                .lineLimit(1)
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.04))
+        .clipShape(Capsule())
     }
 
     private var panelBackground: some View {

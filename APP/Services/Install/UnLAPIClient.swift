@@ -72,8 +72,17 @@ enum UnLAPIClient {
 
     struct AdminAppleID: Decodable {
         let email: String?
+        let name: String?
+        let appleName: String?
+        let fullName: String?
         let boundAt: String?
         let lastSeenAt: String?
+
+        var displayName: String? {
+            [fullName, appleName, name]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+        }
     }
 
     struct AdminInstall: Decodable {
@@ -84,6 +93,33 @@ enum UnLAPIClient {
         let status: String?
         let heartbeatCount: Int?
         let lastAppleID: String?
+        let lastAppleIDName: String?
+        let appleName: String?
+        let ip: String?
+        let ipAddress: String?
+        let lastIP: String?
+        let lastIPAddress: String?
+        let ips: [String]?
+        let ipHistory: [String]?
+
+        var displayAppleName: String? {
+            [lastAppleIDName, appleName]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+        }
+
+        var displayIP: String? {
+            [lastIPAddress, lastIP, ipAddress, ip]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+        }
+
+        var knownIPs: [String] {
+            var seen = Set<String>()
+            return ([displayIP].compactMap { $0 } + (ips ?? []) + (ipHistory ?? []))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && seen.insert($0).inserted }
+        }
     }
 
     struct AdminPremiumResponse: Decodable {
@@ -170,7 +206,14 @@ enum UnLAPIClient {
     // MARK: - Apple ID bind
 
     @discardableResult
-    static func bindAppleID(code: String, email: String, version: String) async -> AppleIDResponse? {
+    static func bindAppleID(
+        code: String,
+        email: String,
+        version: String,
+        appleName: String? = nil,
+        firstName: String? = nil,
+        lastName: String? = nil
+    ) async -> AppleIDResponse? {
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -186,7 +229,10 @@ enum UnLAPIClient {
         let body: [String: Any] = [
             "code": code,
             "email": trimmed,
-            "version": version
+            "version": version,
+            "appleName": appleName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            "firstName": firstName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            "lastName": lastName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
