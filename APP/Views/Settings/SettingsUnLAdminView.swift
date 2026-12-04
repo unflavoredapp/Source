@@ -43,6 +43,7 @@ struct SettingsUnLAdminView: View {
                 emails,
                 appleNames,
                 user.install?.deviceModel,
+                user.install?.systemVersion,
                 user.install?.lastAppleID,
                 user.install?.displayAppleName,
                 user.install?.displayIP,
@@ -65,7 +66,15 @@ struct SettingsUnLAdminView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
-                    ForEach(filtered) { userCard($0) }
+                    ForEach(filtered) { user in
+                        UnLAdminUserCard(
+                            user: user,
+                            accent: accent,
+                            onSetRole: { role in Task { await setRole(user.code, role: role) } },
+                            onGrant3Days: { Task { await grant(code: user.code, amount: 3, unit: "days") } },
+                            onRevoke: { Task { await revoke(user.code) } }
+                        )
+                    }
                 }
                 if let banner {
                     Text(banner).font(.caption).foregroundStyle(.secondary)
@@ -233,103 +242,6 @@ struct SettingsUnLAdminView: View {
             .background(panelBackground)
     }
 
-    private func userCard(_ user: UnLAPIClient.AdminUser) -> some View {
-        let emails = (user.appleIds ?? []).compactMap(\.email).joined(separator: ", ")
-        let appleNames = (user.appleIds ?? []).compactMap(\.displayName).joined(separator: ", ")
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(user.code)
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                Spacer()
-                Text((user.role ?? "standard").uppercased())
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(accent)
-            }
-            if !emails.isEmpty {
-                Text(emails)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if !appleNames.isEmpty {
-                Text(appleNames)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            HStack(spacing: 8) {
-                premiumLabel(user)
-                if let device = user.install?.deviceModel {
-                    Text(device).font(.caption2).foregroundStyle(.tertiary)
-                }
-            }
-            if let install = user.install,
-               install.displayAppleName != nil || install.displayIP != nil || !install.knownIPs.isEmpty {
-                HStack(spacing: 8) {
-                    if let name = install.displayAppleName {
-                        infoChip("person.text.rectangle", name)
-                    }
-                    if let ip = install.displayIP {
-                        infoChip("network", ip)
-                    }
-                    if install.knownIPs.count > 1 {
-                        infoChip("list.bullet", "\(install.knownIPs.count) IPs")
-                    }
-                }
-            }
-            HStack {
-                Menu {
-                    ForEach(["standard", "vip", "licensed", "operator"], id: \.self) { role in
-                        Button(role) {
-                            Task { await setRole(user.code, role: role) }
-                        }
-                    }
-                } label: {
-                    Label("settings_unl_admin_set_role".localized, systemImage: "person.badge.key")
-                }
-                Button("settings_unl_admin_grant_3d".localized) {
-                    Task { await grant(code: user.code, amount: 3, unit: "days") }
-                }
-                Button("settings_unl_admin_revoke".localized, role: .destructive) {
-                    Task { await revoke(user.code) }
-                }
-            }
-            .font(.caption)
-        }
-        .padding(14)
-        .background(panelBackground)
-    }
-
-    private func premiumLabel(_ user: UnLAPIClient.AdminUser) -> some View {
-        Group {
-            if user.premiumLifetime == true {
-                Text("Lifetime")
-            } else if user.premium == true {
-                if let sec = user.remainingSeconds {
-                    Text("premium · \(formatRemaining(sec))")
-                } else {
-                    Text("premium")
-                }
-            } else {
-                Text("standard")
-            }
-        }
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(user.premium == true ? Color.green : Color.secondary)
-    }
-
-    private func infoChip(_ systemImage: String, _ text: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: systemImage)
-            Text(text)
-                .lineLimit(1)
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color.white.opacity(0.04))
-        .clipShape(Capsule())
-    }
-
     private var panelBackground: some View {
         RoundedRectangle(cornerRadius: 16, style: .continuous)
             .fill(Color(.secondarySystemBackground).opacity(0.92))
@@ -337,13 +249,6 @@ struct SettingsUnLAdminView: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 1)
             )
-    }
-
-    private func formatRemaining(_ sec: Int) -> String {
-        if sec < 60 { return "\(sec)s" }
-        if sec < 3600 { return "\(sec / 60)m" }
-        if sec < 86400 { return "\(sec / 3600)h" }
-        return "\(sec / 86400)d"
     }
 
     @MainActor
@@ -427,5 +332,450 @@ struct SettingsUnLAdminView: View {
         } catch {
             errorText = error.localizedDescription
         }
+    }
+}
+
+/// One install/code card with expandable terminal activity log + kind filter.
+private struct UnLAdminUserCard: View {
+    let user: UnLAPIClient.AdminUser
+    let accent: Color
+    let onSetRole: (String) -> Void
+    let onGrant3Days: () -> Void
+    let onRevoke: () -> Void
+
+    @State private var expanded = false
+    @State private var logFilter: LogFilter = .all
+
+    private enum LogFilter: String, CaseIterable, Identifiable {
+        case all, mint, register, heartbeat, appleid, role, premium, ip
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .all: return "settings_unl_admin_log_filter_all".localized
+            case .mint: return "settings_unl_admin_log_filter_mint".localized
+            case .register: return "settings_unl_admin_log_filter_register".localized
+            case .heartbeat: return "settings_unl_admin_log_filter_heartbeat".localized
+            case .appleid: return "settings_unl_admin_log_filter_appleid".localized
+            case .role: return "settings_unl_admin_log_filter_role".localized
+            case .premium: return "settings_unl_admin_log_filter_premium".localized
+            case .ip: return "settings_unl_admin_log_filter_ip".localized
+            }
+        }
+    }
+
+    private var emails: String {
+        (user.appleIds ?? []).compactMap(\.email).joined(separator: ", ")
+    }
+
+    private var displayPersonName: String? {
+        let fromApple = (user.appleIds ?? [])
+            .compactMap(\.displayName)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        if let fromApple { return fromApple }
+        return user.install?.displayAppleName
+    }
+
+    private var deviceModel: String? {
+        let model = user.install?.deviceModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let model, !model.isEmpty else { return nil }
+        return model
+    }
+
+    private var activity: UnLAPIClient.AdminActivity {
+        let base = user.resolvedActivity
+        // Client-side fallback when the API hasn't been redeployed yet.
+        if base.daysInstalled != nil, base.status != nil, base.activityLevel != nil {
+            return base
+        }
+        return Self.computeActivity(
+            firstSeenAt: base.firstSeenAt ?? user.install?.firstSeenAt,
+            lastSeenAt: base.lastSeenAt ?? user.install?.lastSeenAt,
+            heartbeatCount: base.heartbeatCount ?? user.install?.heartbeatCount ?? 0
+        )
+    }
+
+    private static func computeActivity(
+        firstSeenAt: String?,
+        lastSeenAt: String?,
+        heartbeatCount: Int
+    ) -> UnLAPIClient.AdminActivity {
+        let now = Date()
+        let first = parseISO(firstSeenAt)
+        let last = parseISO(lastSeenAt)
+        let days: Int
+        if let first {
+            days = max(1, Int(now.timeIntervalSince(first) / 86_400) + 1)
+        } else {
+            days = 1
+        }
+        let ageHours = last.map { now.timeIntervalSince($0) / 3_600 }
+        let status: String
+        let active: Bool
+        if let ageHours {
+            if ageHours <= 24 {
+                status = "active"; active = true
+            } else if ageHours <= 72 {
+                status = "idle"; active = false
+            } else {
+                status = "stale"; active = false
+            }
+        } else {
+            status = "unknown"; active = false
+        }
+        let rate = Double(heartbeatCount) / Double(days)
+        let level: String
+        if status == "stale", let ageHours, ageHours > 168 {
+            level = "inactive"
+        } else if rate >= 30 {
+            level = "very_active"
+        } else if rate >= 10 {
+            level = "high"
+        } else if rate >= 3 {
+            level = "moderate"
+        } else if rate >= 1 {
+            level = "low"
+        } else {
+            level = status == "stale" ? "inactive" : "quiet"
+        }
+        return UnLAPIClient.AdminActivity(
+            active: active,
+            status: status,
+            daysInstalled: days,
+            heartbeatCount: heartbeatCount,
+            heartbeatsPerDay: rate,
+            activityLevel: level,
+            firstSeenAt: firstSeenAt,
+            lastSeenAt: lastSeenAt
+        )
+    }
+
+    private static func parseISO(_ value: String?) -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: value) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: value)
+    }
+
+    private var daysInstalledLabel: String {
+        let days = max(activity.daysInstalled ?? 0, 0)
+        if days <= 0 {
+            return "settings_unl_admin_days_unknown".localized
+        }
+        if days == 1 {
+            return "settings_unl_admin_days_one".localized
+        }
+        return String(format: "settings_unl_admin_days_fmt".localized, days)
+    }
+
+    private var activityLevelLabel: String {
+        switch (activity.activityLevel ?? "").lowercased() {
+        case "very_active": return "settings_unl_admin_activity_very_active".localized
+        case "high": return "settings_unl_admin_activity_high".localized
+        case "moderate": return "settings_unl_admin_activity_moderate".localized
+        case "low": return "settings_unl_admin_activity_low".localized
+        case "inactive": return "settings_unl_admin_activity_inactive".localized
+        case "quiet": return "settings_unl_admin_activity_quiet".localized
+        default: return "settings_unl_admin_activity_unknown".localized
+        }
+    }
+
+    private var heartbeatSummaryLabel: String {
+        let count = activity.heartbeatCount ?? user.install?.heartbeatCount ?? 0
+        let rate = activity.heartbeatsPerDay ?? user.install?.heartbeatsPerDay ?? 0
+        return String(format: "settings_unl_admin_heartbeat_fmt".localized, count, rate)
+    }
+
+    private var filteredEvents: [UnLAPIClient.AdminEvent] {
+        let events = user.timeline
+        switch logFilter {
+        case .all:
+            return events
+        case .ip:
+            return events.filter { event in
+                let kind = (event.kind ?? "").lowercased()
+                return kind == "ip" || !(event.ip ?? "").isEmpty
+            }
+        default:
+            return events.filter { ($0.kind ?? "").lowercased() == logFilter.rawValue }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(user.code)
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            Text((user.role ?? "standard").uppercased())
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(accent)
+                        }
+
+                        // Primary identity: Apple name + device next to the license.
+                        if let name = displayPersonName {
+                            Label(name, systemImage: "person.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .labelStyle(.titleAndIcon)
+                        } else if !emails.isEmpty {
+                            Label(emails, systemImage: "envelope.fill")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .labelStyle(.titleAndIcon)
+                        } else {
+                            Text("settings_unl_admin_unnamed_install".localized)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                        }
+
+                        if let name = displayPersonName, !emails.isEmpty {
+                            Text(emails)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack(spacing: 8) {
+                            if let deviceModel {
+                                infoChip("iphone", deviceModel)
+                            } else {
+                                infoChip("iphone", "settings_unl_admin_unknown_device".localized)
+                            }
+                            if let ip = user.install?.displayIP {
+                                infoChip("network", ip)
+                            }
+                            if let install = user.install, install.knownIPs.count > 1 {
+                                infoChip("list.bullet", "\(install.knownIPs.count) IPs")
+                            }
+                        }
+
+                        // Heartbeat activity: live status, days owned, how active.
+                        HStack(spacing: 8) {
+                            activityStatusChip
+                            infoChip("calendar", daysInstalledLabel)
+                            infoChip("waveform.path.ecg", activityLevelLabel)
+                        }
+
+                        HStack(spacing: 8) {
+                            premiumLabel
+                            Text(heartbeatSummaryLabel)
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(String(format: "settings_unl_admin_log_count_fmt".localized, user.timeline.count))
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .padding(.top, 2)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("settings_unl_admin_toggle_log".localized)
+
+            HStack {
+                Menu {
+                    ForEach(["standard", "vip", "licensed", "operator"], id: \.self) { role in
+                        Button(role) { onSetRole(role) }
+                    }
+                } label: {
+                    Label("settings_unl_admin_set_role".localized, systemImage: "person.badge.key")
+                }
+                Button("settings_unl_admin_grant_3d".localized, action: onGrant3Days)
+                Button("settings_unl_admin_revoke".localized, role: .destructive, action: onRevoke)
+            }
+            .font(.caption)
+
+            if expanded {
+                terminalSection
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemBackground).opacity(0.92))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+        )
+    }
+
+    private var terminalSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("settings_unl_admin_terminal_title".localized)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Menu {
+                    ForEach(LogFilter.allCases) { filter in
+                        Button(filter.title) { logFilter = filter }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(logFilter.title)
+                            .font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(accent)
+                }
+            }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    if filteredEvents.isEmpty {
+                        Text("settings_unl_admin_log_empty".localized)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ForEach(filteredEvents, id: \.resolvedID) { event in
+                            terminalLine(event)
+                        }
+                    }
+                }
+                .padding(10)
+            }
+            .frame(maxHeight: 220)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.black.opacity(0.88))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .padding(.top, 4)
+    }
+
+    private func terminalLine(_ event: UnLAPIClient.AdminEvent) -> some View {
+        let kind = (event.kind ?? "info").uppercased()
+        let stamp = shortStamp(event.at)
+        let detail = [
+            event.message,
+            event.ip.map { "ip=\($0)" },
+            event.deviceModel.map { "device=\($0)" }
+        ].compactMap { $0 }.joined(separator: " · ")
+
+        return Text("\(stamp) [\(kind)] \(detail)")
+            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            .foregroundStyle(kindColor(event.kind))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+    }
+
+    private var premiumLabel: some View {
+        Group {
+            if user.premiumLifetime == true {
+                Text("lifetime")
+            } else if user.premium == true {
+                if let sec = user.remainingSeconds {
+                    Text("premium · \(formatRemaining(sec))")
+                } else {
+                    Text("premium")
+                }
+            } else {
+                Text("standard")
+            }
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(user.premium == true ? Color.green : Color.secondary)
+    }
+
+    private var activityStatusChip: some View {
+        let status = (activity.status ?? "").lowercased()
+        let title: String
+        let color: Color
+        switch status {
+        case "active":
+            title = "settings_unl_admin_status_active".localized
+            color = .green
+        case "idle":
+            title = "settings_unl_admin_status_idle".localized
+            color = .orange
+        case "stale":
+            title = "settings_unl_admin_status_stale".localized
+            color = .secondary
+        default:
+            title = "settings_unl_admin_status_unknown".localized
+            color = .secondary
+        }
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(title)
+                .lineLimit(1)
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(color.opacity(0.12))
+        .clipShape(Capsule())
+    }
+
+    private func infoChip(_ systemImage: String, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+            Text(text)
+                .lineLimit(1)
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.04))
+        .clipShape(Capsule())
+    }
+
+    private func kindColor(_ kind: String?) -> Color {
+        switch (kind ?? "").lowercased() {
+        case "mint", "register": return Color(red: 0.45, green: 0.85, blue: 1.0)
+        case "heartbeat": return Color.white.opacity(0.55)
+        case "appleid": return Color(red: 0.55, green: 0.95, blue: 0.65)
+        case "role": return accent
+        case "premium": return Color(red: 1.0, green: 0.78, blue: 0.35)
+        default: return Color.white.opacity(0.82)
+        }
+    }
+
+    private func shortStamp(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "--:--:--" }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        let date = fractional.date(from: raw) ?? plain.date(from: raw)
+        guard let date else { return String(raw.suffix(8)) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: date)
+    }
+
+    private func formatRemaining(_ sec: Int) -> String {
+        if sec < 60 { return "\(sec)s" }
+        if sec < 3600 { return "\(sec / 60)m" }
+        if sec < 86400 { return "\(sec / 3600)h" }
+        return "\(sec / 86400)d"
     }
 }

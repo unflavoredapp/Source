@@ -77,7 +77,9 @@ function emptyDb() {
     sightings: {},
     installs: {},
     appleIds: {},
-    certificates: {}
+    certificates: {},
+    // Per-UnL-code activity timeline for the in-app admin terminal.
+    events: {}
   };
 }
 
@@ -93,7 +95,8 @@ function loadDb() {
         sightings: parsed.sightings || {},
         installs: parsed.installs || {},
         appleIds: parsed.appleIds || {},
-        certificates: parsed.certificates || {}
+        certificates: parsed.certificates || {},
+        events: parsed.events || {}
       };
     }
   } catch (_) {}
@@ -411,10 +414,52 @@ function recordSighting(db, code, meta) {
   };
 }
 
+const MAX_EVENTS_PER_CODE = 250;
+
+function clientIP(req) {
+  const forwarded = String(req.get('x-forwarded-for') || '').split(',')[0].trim();
+  if (forwarded) return forwarded;
+  const real = String(req.get('x-real-ip') || '').trim();
+  if (real) return real;
+  const cf = String(req.get('cf-connecting-ip') || '').trim();
+  if (cf) return cf;
+  return req.ip || (req.socket && req.socket.remoteAddress) || null;
+}
+
+function rememberIP(install, ip) {
+  if (!install || !ip) return install;
+  install.lastIP = ip;
+  install.ip = ip;
+  install.ipAddress = ip;
+  install.lastIPAddress = ip;
+  const prev = Array.isArray(install.ips) ? install.ips : [];
+  install.ips = [ip, ...prev.filter((x) => x && x !== ip)].slice(0, 50);
+  install.ipHistory = install.ips;
+  return install;
+}
+
+function appendEvent(db, code, event) {
+  if (!db.events) db.events = {};
+  const list = Array.isArray(db.events[code]) ? db.events[code] : [];
+  const row = {
+    id: crypto.randomBytes(6).toString('hex'),
+    at: new Date().toISOString(),
+    kind: String(event.kind || 'info'),
+    message: String(event.message || ''),
+    ip: event.ip || null,
+    deviceModel: event.deviceModel || null,
+    meta: event.meta && typeof event.meta === 'object' ? event.meta : null
+  };
+  list.unshift(row);
+  db.events[code] = list.slice(0, MAX_EVENTS_PER_CODE);
+  return row;
+}
+
 function upsertInstall(db, code, body, req) {
   if (!db.installs) db.installs = {};
   const prev = db.installs[code] || {};
   const now = new Date().toISOString();
+  const ip = clientIP(req);
   db.installs[code] = {
     code,
     firstSeenAt: prev.firstSeenAt || now,
@@ -428,22 +473,119 @@ function upsertInstall(db, code, body, req) {
     bundleID: body.bundleID || prev.bundleID || null,
     version: body.version || prev.version || null,
     build: body.build || prev.build || null,
-    userAgent: req.get('user-agent') || prev.userAgent || null
+    userAgent: req.get('user-agent') || prev.userAgent || null,
+    lastAppleID: prev.lastAppleID || null,
+    lastAppleIDName: prev.lastAppleIDName || prev.appleName || null,
+    appleName: prev.appleName || null,
+    registeredAt: prev.registeredAt || null,
+    mintedAt: prev.mintedAt || null,
+    status: prev.status || null,
+    ips: Array.isArray(prev.ips) ? prev.ips : [],
+    ipHistory: Array.isArray(prev.ipHistory) ? prev.ipHistory : (Array.isArray(prev.ips) ? prev.ips : []),
+    lastIP: prev.lastIP || prev.ip || null,
+    ip: prev.ip || prev.lastIP || null,
+    ipAddress: prev.ipAddress || prev.lastIPAddress || prev.ip || null,
+    lastIPAddress: prev.lastIPAddress || prev.lastIP || prev.ip || null
   };
+  rememberIP(db.installs[code], ip);
   recordSighting(db, code, {
     userAgent: req.get('user-agent'),
     version: body.version || null
   });
+  return { ip, deviceModel: db.installs[code].deviceModel || null };
+}
+
+function parseISODate(value) {
+  if (!value) return null;
+  const ms = Date.parse(String(value));
+  return Number.isFinite(ms) ? new Date(ms) : null;
+}
+
+function installActivity(install) {
+  if (!install) {
+    return {
+      active: false,
+      status: 'unknown',
+      daysInstalled: 0,
+      heartbeatCount: 0,
+      heartbeatsPerDay: 0,
+      activityLevel: 'unknown',
+      firstSeenAt: null,
+      lastSeenAt: null
+    };
+  }
+  const now = Date.now();
+  const first = parseISODate(install.firstSeenAt || install.registeredAt || install.mintedAt);
+  const last = parseISODate(install.lastSeenAt);
+  const heartbeatCount = Number(install.heartbeatCount || 0);
+  const daysInstalled = first
+    ? Math.max(1, Math.floor((now - first.getTime()) / 86400000) + 1)
+    : 1;
+  const ageHours = last ? (now - last.getTime()) / 3600000 : null;
+  let status = 'unknown';
+  let active = false;
+  if (ageHours == null) {
+    status = 'unknown';
+  } else if (ageHours <= 24) {
+    status = 'active';
+    active = true;
+  } else if (ageHours <= 72) {
+    status = 'idle';
+  } else {
+    status = 'stale';
+  }
+  const heartbeatsPerDay = Number((heartbeatCount / daysInstalled).toFixed(2));
+  let activityLevel = 'quiet';
+  if (status === 'stale' && ageHours != null && ageHours > 168) {
+    activityLevel = 'inactive';
+  } else if (heartbeatsPerDay >= 30) {
+    activityLevel = 'very_active';
+  } else if (heartbeatsPerDay >= 10) {
+    activityLevel = 'high';
+  } else if (heartbeatsPerDay >= 3) {
+    activityLevel = 'moderate';
+  } else if (heartbeatsPerDay >= 1) {
+    activityLevel = 'low';
+  } else {
+    activityLevel = status === 'stale' ? 'inactive' : 'quiet';
+  }
+  return {
+    active,
+    status,
+    daysInstalled,
+    heartbeatCount,
+    heartbeatsPerDay,
+    activityLevel,
+    firstSeenAt: install.firstSeenAt || install.registeredAt || install.mintedAt || null,
+    lastSeenAt: install.lastSeenAt || null
+  };
 }
 
 function installSummary(db, code) {
-  const install = db.installs[code] || null;
+  const rawInstall = db.installs[code] || null;
+  const activity = installActivity(rawInstall);
+  const install = rawInstall
+    ? {
+        ...rawInstall,
+        firstSeenAt: activity.firstSeenAt,
+        daysInstalled: activity.daysInstalled,
+        active: activity.active,
+        activityStatus: activity.status,
+        activityLevel: activity.activityLevel,
+        heartbeatsPerDay: activity.heartbeatsPerDay
+      }
+    : null;
   const sighting = db.sightings[code] || null;
   const license = db.licenses[code] || null;
   const apple = Object.entries(db.appleIds || {})
     .filter(([, row]) => row && row.code === code)
     .map(([email, row]) => ({
       email,
+      name: row.name || row.appleName || row.fullName || null,
+      appleName: row.appleName || row.name || row.fullName || null,
+      fullName: row.fullName || row.appleName || row.name || null,
+      firstName: row.firstName || null,
+      lastName: row.lastName || null,
       boundAt: row.boundAt || null,
       lastSeenAt: row.lastSeenAt || null
     }));
@@ -453,20 +595,26 @@ function installSummary(db, code) {
     attachedAt: c.attachedAt,
     locked: c.locked !== false
   }));
+  const events = Array.isArray(db.events && db.events[code]) ? db.events[code] : [];
   return {
     code,
     role: roleOf(db, code),
     note: (license && license.note) || null,
     ...premiumPayload(db, code),
     install,
+    activity,
     sighting,
     appleIds: apple,
-    certificates: certs
+    certificates: certs,
+    events,
+    logs: events
   };
 }
 
 const app = express();
 app.disable('x-powered-by');
+// Nginx / Cloudflare terminate TLS in front of this process.
+app.set('trust proxy', true);
 // Admin cert attach can include base64 p12 + mobileprovision.
 app.use(express.json({ limit: '12mb' }));
 
@@ -569,12 +717,26 @@ app.post(['/v1/register', '/register'], (req, res) => {
   if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   const existed = Boolean(db.installs[code] && db.installs[code].registeredAt);
-  upsertInstall(db, code, body, req);
+  const sight = upsertInstall(db, code, body, req);
   if (!db.installs[code].registeredAt) {
     db.installs[code].registeredAt = db.installs[code].firstSeenAt || new Date().toISOString();
   }
   if (body.mintedAt) db.installs[code].mintedAt = String(body.mintedAt);
   db.installs[code].status = 'registered';
+  appendEvent(db, code, {
+    kind: existed ? 'register' : 'mint',
+    message: existed
+      ? `Re-registered install${sight.deviceModel ? ` · ${sight.deviceModel}` : ''}`
+      : `Minted / first registration${sight.deviceModel ? ` · ${sight.deviceModel}` : ''}`,
+    ip: sight.ip,
+    deviceModel: sight.deviceModel,
+    meta: {
+      phase: 'register',
+      firstRegistration: !existed,
+      version: body.version || null,
+      build: body.build || null
+    }
+  });
   saveDb(db);
   res.json(installResponse(db, code, {
     registered: true,
@@ -590,13 +752,24 @@ app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
   if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   const existed = Boolean(db.installs[code] && db.installs[code].registeredAt);
-  upsertInstall(db, code, body, req);
+  const sight = upsertInstall(db, code, body, req);
   // Heartbeat also registers if the first /v1/register never landed (offline launch).
   if (!db.installs[code].registeredAt) {
     db.installs[code].registeredAt = db.installs[code].firstSeenAt || new Date().toISOString();
     db.installs[code].status = 'registered';
   }
   if (body.mintedAt) db.installs[code].mintedAt = String(body.mintedAt);
+  appendEvent(db, code, {
+    kind: 'heartbeat',
+    message: `Heartbeat${sight.deviceModel ? ` · ${sight.deviceModel}` : ''}${body.version ? ` · v${body.version}` : ''}`,
+    ip: sight.ip,
+    deviceModel: sight.deviceModel,
+    meta: {
+      phase: 'heartbeat',
+      version: body.version || null,
+      systemVersion: body.systemVersion || null
+    }
+  });
   saveDb(db);
   res.json(installResponse(db, code, {
     registered: true,
@@ -605,13 +778,18 @@ app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
 });
 
 // Bind Apple ID email to this UnL install (no password — admin tracking only).
-// POST /v1/appleid  { code, email }
+// POST /v1/appleid  { code, email, appleName?, firstName?, lastName? }
 app.post(['/v1/appleid', '/appleid'], (req, res) => {
   const body = req.body || {};
   const code = normalizeCode(body.code || req.get('x-unl-code') || '');
   const email = normalizeEmail(body.email);
   if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
   if (!isEmail(email)) return res.status(400).json({ error: 'invalid_email' });
+
+  const firstName = String(body.firstName || '').trim();
+  const lastName = String(body.lastName || '').trim();
+  const appleName = String(body.appleName || body.fullName || body.name || '')
+    .trim() || [firstName, lastName].filter(Boolean).join(' ');
 
   const db = loadDb();
   if (!db.appleIds) db.appleIds = {};
@@ -620,14 +798,23 @@ app.post(['/v1/appleid', '/appleid'], (req, res) => {
   db.appleIds[email] = {
     email,
     code,
+    name: appleName || prev.name || null,
+    appleName: appleName || prev.appleName || null,
+    fullName: appleName || prev.fullName || null,
+    firstName: firstName || prev.firstName || null,
+    lastName: lastName || prev.lastName || null,
     boundAt: prev.boundAt && prev.code === code ? prev.boundAt : now,
     lastSeenAt: now,
     previousCodes: Array.from(new Set([...(prev.previousCodes || []), prev.code].filter(Boolean)))
       .filter((c) => c !== code)
   };
   // Keep install row warm when Apple ID attaches; ensure registered if login beat register.
+  let sight = { ip: clientIP(req), deviceModel: null };
   if (!db.installs[code]) {
-    upsertInstall(db, code, { version: body.version || null }, req);
+    sight = upsertInstall(db, code, { version: body.version || null }, req);
+  } else {
+    rememberIP(db.installs[code], sight.ip);
+    sight.deviceModel = db.installs[code].deviceModel || null;
   }
   if (!db.installs[code].registeredAt) {
     db.installs[code].registeredAt = db.installs[code].firstSeenAt || now;
@@ -635,11 +822,28 @@ app.post(['/v1/appleid', '/appleid'], (req, res) => {
   }
   db.installs[code].lastSeenAt = now;
   db.installs[code].lastAppleID = email;
+  db.installs[code].lastAppleIDName = appleName || db.installs[code].lastAppleIDName || null;
+  db.installs[code].appleName = appleName || db.installs[code].appleName || null;
   db.installs[code].status = 'linked';
+  appendEvent(db, code, {
+    kind: 'appleid',
+    message: appleName
+      ? `Apple ID linked · ${appleName} <${email}>`
+      : `Apple ID linked · ${email}`,
+    ip: sight.ip,
+    deviceModel: sight.deviceModel,
+    meta: {
+      email,
+      appleName: appleName || null,
+      firstName: firstName || null,
+      lastName: lastName || null
+    }
+  });
   saveDb(db);
   res.json({
     ok: true,
     email,
+    appleName: appleName || null,
     code,
     linked: true,
     role: roleOf(db, code),
@@ -757,6 +961,24 @@ app.get('/admin/users/:code', (req, res) => {
   res.json(installSummary(loadDb(), code));
 });
 
+app.get('/admin/users/:code/logs', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const db = loadDb();
+  const kind = String(req.query.kind || '').trim().toLowerCase();
+  let events = Array.isArray(db.events && db.events[code]) ? db.events[code] : [];
+  if (kind && kind !== 'all') {
+    events = events.filter((e) => String(e.kind || '').toLowerCase() === kind);
+  }
+  res.json({
+    code,
+    count: events.length,
+    events,
+    logs: events
+  });
+});
+
 app.get('/admin/licenses', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const db = loadDb();
@@ -828,6 +1050,27 @@ app.put('/admin/licenses/:code', (req, res) => {
     next.premium = prev.premium;
   }
   db.licenses[code] = next;
+  appendEvent(db, code, {
+    kind: 'role',
+    message: `Role set to ${role}${note ? ` · ${note}` : ''}`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { role, note, premiumTouched: wantsPremiumGrant }
+  });
+  if (wantsPremiumGrant) {
+    const premium = premiumPayload(db, code);
+    appendEvent(db, code, {
+      kind: 'premium',
+      message: premium.premiumLifetime
+        ? 'Premium · lifetime'
+        : premium.premium
+          ? `Premium granted · ${premium.remainingSeconds || 0}s remaining`
+          : 'Premium revoked',
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: premium
+    });
+  }
   saveDb(db);
   res.json({
     ok: true,
@@ -860,12 +1103,24 @@ app.put('/admin/licenses/:code/premium', (req, res) => {
       units: ['minutes', 'hours', 'days', 'weeks', 'months', 'years', 'lifetime']
     });
   }
+  const premium = premiumPayload(db, code);
+  appendEvent(db, code, {
+    kind: 'premium',
+    message: premium.premiumLifetime
+      ? 'Premium · lifetime'
+      : premium.premium
+        ? `Premium granted · ${premium.remainingSeconds || 0}s remaining`
+        : 'Premium revoked',
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { ...(req.body || {}), ...premium }
+  });
   saveDb(db);
   res.json({
     ok: true,
     code,
     role: roleOf(db, code),
-    ...premiumPayload(db, code)
+    ...premium
   });
 });
 
@@ -889,12 +1144,24 @@ app.put('/admin/premium', (req, res) => {
       units: ['minutes', 'hours', 'days', 'weeks', 'months', 'years', 'lifetime']
     });
   }
+  const premium = premiumPayload(db, code);
+  appendEvent(db, code, {
+    kind: 'premium',
+    message: premium.premiumLifetime
+      ? 'Premium · lifetime'
+      : premium.premium
+        ? `Premium granted · ${premium.remainingSeconds || 0}s remaining`
+        : 'Premium revoked',
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { ...(req.body || {}), ...premium }
+  });
   saveDb(db);
   res.json({
     ok: true,
     code,
     role: roleOf(db, code),
-    ...premiumPayload(db, code)
+    ...premium
   });
 });
 

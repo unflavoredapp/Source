@@ -68,6 +68,55 @@ enum UnLAPIClient {
         let remainingSeconds: Int?
         let appleIds: [AdminAppleID]?
         let install: AdminInstall?
+        let activity: AdminActivity?
+        let events: [AdminEvent]?
+        let logs: [AdminEvent]?
+
+        /// Prefer `events`, fall back to `logs`.
+        var timeline: [AdminEvent] {
+            if let events, !events.isEmpty { return events }
+            return logs ?? []
+        }
+
+        /// Prefer dedicated activity payload, then fields flattened onto install.
+        var resolvedActivity: AdminActivity {
+            if let activity { return activity }
+            return AdminActivity(
+                active: install?.active,
+                status: install?.activityStatus,
+                daysInstalled: install?.daysInstalled,
+                heartbeatCount: install?.heartbeatCount,
+                heartbeatsPerDay: install?.heartbeatsPerDay,
+                activityLevel: install?.activityLevel,
+                firstSeenAt: install?.firstSeenAt,
+                lastSeenAt: install?.lastSeenAt
+            )
+        }
+    }
+
+    struct AdminActivity: Decodable {
+        let active: Bool?
+        let status: String?
+        let daysInstalled: Int?
+        let heartbeatCount: Int?
+        let heartbeatsPerDay: Double?
+        let activityLevel: String?
+        let firstSeenAt: String?
+        let lastSeenAt: String?
+    }
+
+    struct AdminEvent: Decodable, Hashable {
+        let id: String?
+        let at: String?
+        let kind: String?
+        let message: String?
+        let ip: String?
+        let deviceModel: String?
+
+        var resolvedID: String {
+            if let id, !id.isEmpty { return id }
+            return "\(at ?? "")|\(kind ?? "")|\(message ?? "")|\(ip ?? "")"
+        }
     }
 
     struct AdminAppleID: Decodable {
@@ -89,9 +138,15 @@ enum UnLAPIClient {
         let deviceModel: String?
         let systemVersion: String?
         let version: String?
+        let firstSeenAt: String?
         let lastSeenAt: String?
         let status: String?
         let heartbeatCount: Int?
+        let daysInstalled: Int?
+        let active: Bool?
+        let activityStatus: String?
+        let activityLevel: String?
+        let heartbeatsPerDay: Double?
         let lastAppleID: String?
         let lastAppleIDName: String?
         let appleName: String?

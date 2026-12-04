@@ -15,11 +15,12 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 | `PUT` | `/admin/updates` | bearer | Publish a new update for the app |
 | `POST` | `/v1/register` | no | First launch after mint — register UnL code as a new install |
 | `POST` | `/v1/heartbeat` | no | Ongoing census ping (also registers if `/v1/register` never landed) |
-| `POST` | `/v1/appleid` | no | After Apple ID login — bind **email** (no password) to that UnL code |
+| `POST` | `/v1/appleid` | no | After Apple ID login — bind **email** + optional Apple name fields to that UnL code; records IP history |
 | `GET` | `/v1/certificates` | UnL code header | Premium installs pull admin-attached `.p12` + profile |
 | `GET` | `/license/:code` | no | Role lookup (unknown → `standard`) |
-| `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs |
-| `GET` | `/admin/users/:code` | bearer | One install summary |
+| `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs, per-code event logs |
+| `GET` | `/admin/users/:code` | bearer | One install summary (+ `events` / `logs`) |
+| `GET` | `/admin/users/:code/logs` | bearer | Activity terminal for one code (`?kind=` filter) |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
 | `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |
 | `PUT` | `/admin/licenses/:code/premium` | bearer | Grant / extend / revoke timed premium |
