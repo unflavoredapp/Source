@@ -101,7 +101,7 @@ struct SourceDetailView: View {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.orange)
-                        .listRowBackground(FlatChrome.canvas)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
                 if loading {
@@ -110,24 +110,24 @@ struct SourceDetailView: View {
                         ProgressView().tint(accent)
                         Spacer()
                     }
-                    .listRowBackground(FlatChrome.canvas)
+                    .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
                 if !news.isEmpty {
                     newsSection
-                        .listRowBackground(FlatChrome.canvas)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 0))
                 }
                 if parsed != nil {
                     categoryRow
-                        .listRowBackground(FlatChrome.canvas)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 14, trailing: 0))
                 }
                 if !staffShown.isEmpty {
                     staffSection
-                        .listRowBackground(FlatChrome.canvas)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
                 }
@@ -137,7 +137,7 @@ struct SourceDetailView: View {
                             gridCard(l)
                             if let r { gridCard(r) } else { Color.clear.frame(maxWidth: .infinity) }
                         }
-                        .listRowBackground(FlatChrome.canvas)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         .onAppear { loadMoreIfNeeded(current: r ?? l) }
@@ -145,7 +145,7 @@ struct SourceDetailView: View {
                 } else {
                     ForEach(visibleGroups) { g in
                         appRow(g)
-                            .listRowBackground(FlatChrome.canvas)
+                            .listRowBackground(Color.clear)
                             .listRowSeparatorTint(FlatChrome.hairline)
                             .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
                             .onAppear { loadMoreIfNeeded(current: g) }
