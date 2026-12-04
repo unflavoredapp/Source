@@ -62,6 +62,7 @@ struct SettingsView: View {
                                 systemImage: "speaker.wave.2.fill",
                                 destination: SettingsSoundView()
                                     .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
                             )
                             divider
                             settingsLink(
