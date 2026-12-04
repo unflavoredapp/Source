@@ -56,6 +56,8 @@ enum UnLAPIClient {
         let features: FeatureFlags?
         /// Server-authoritative kill-switch locks (`true` = forced off by an active pack).
         let policyLocks: FeatureFlags?
+        /// ISO timestamp of this entitlement snapshot (unlocks require a fresh one).
+        let entitlementsAt: String?
     }
 
     struct AppleIDResponse: Decodable {
@@ -71,6 +73,7 @@ enum UnLAPIClient {
         let banReason: String?
         let features: FeatureFlags?
         let policyLocks: FeatureFlags?
+        let entitlementsAt: String?
     }
 
     struct RemoteCertificate: Decodable, Identifiable {
@@ -600,13 +603,19 @@ enum UnLAPIClient {
         let policyID: String?
         let name: String?
         let active: Bool?
+        let live: Bool?
+        let expired: Bool?
+        let startsAt: String?
+        let expiresAt: String?
         let features: FeatureFlags?
         let note: String?
 
         enum CodingKeys: String, CodingKey {
             case policyID = "id"
-            case name, active, features, note
+            case name, active, live, expired, startsAt, expiresAt, features, note
         }
+
+        var isLive: Bool { live == true || (active == true && expired != true) }
     }
 
     struct PoliciesResponse: Decodable {
@@ -741,7 +750,10 @@ enum UnLAPIClient {
         active: Bool,
         features: [String: Bool],
         applyAll: Bool = false,
-        roles: [String] = []
+        roles: [String] = [],
+        durationHours: Double? = nil,
+        expiresAt: String? = nil,
+        clearExpiry: Bool = false
     ) async throws -> AdminPremiumResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/policies/\(id)"))
         request.httpMethod = "PUT"
@@ -749,7 +761,7 @@ enum UnLAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "id": id,
             "name": name,
             "active": active,
@@ -759,6 +771,13 @@ enum UnLAPIClient {
                 "roles": roles
             ]
         ]
+        if let durationHours {
+            body["durationHours"] = durationHours
+        } else if clearExpiry {
+            body["expiresAt"] = NSNull()
+        } else if let expiresAt {
+            body["expiresAt"] = expiresAt
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
