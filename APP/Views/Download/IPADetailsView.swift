@@ -4,6 +4,7 @@ import UIKit
 struct IPADetailsView: View {
     let ipaURL: URL
     let appName: String
+    var deviceFamily: DeviceFamily = .phone
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var themeManager: ThemeManager
@@ -11,12 +12,21 @@ struct IPADetailsView: View {
     @State private var details: IPADetails?
     @State private var failure: String?
     @State private var iconImage: UIImage?
+    @State private var macPackageSummary: MacPackageSummary?
+
+    private struct MacPackageSummary {
+        let fileName: String
+        let sizeText: String
+        let familyName: String
+    }
 
     var body: some View {
         NavigationView {
             Group {
                 if let details {
                     content(details)
+                } else if let macPackageSummary {
+                    macPackageContent(macPackageSummary)
                 } else if let failure {
                     errorState(failure)
                 } else {
@@ -277,7 +287,46 @@ struct IPADetailsView: View {
         ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
     }
 
+    private func macPackageContent(_ summary: MacPackageSummary) -> some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(appName)
+                        .font(.system(size: 18, weight: .semibold))
+                    Text(summary.familyName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(themeManager.accentColor)
+                    Text(summary.fileName)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Text(summary.sizeText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            } footer: {
+                Text("mac_pkg_details_footer".localized)
+                    .font(.system(size: 12))
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
     private func load() async {
+        let isMacPackage = deviceFamily == .mac || ipaURL.pathExtension.lowercased() == "pkg"
+        if isMacPackage {
+            let values = try? ipaURL.resourceValues(forKeys: [.fileSizeKey])
+            let size = Int64(values?.fileSize ?? 0)
+            let summary = MacPackageSummary(
+                fileName: ipaURL.lastPathComponent,
+                sizeText: ByteCountFormatter.string(fromByteCount: size, countStyle: .file),
+                familyName: deviceFamily.displayName
+            )
+            await MainActor.run { macPackageSummary = summary }
+            return
+        }
+
         do {
             let result = try await Task.detached(priority: .userInitiated) {
                 try IPAAnalyzer.analyze(ipaURL: ipaURL)

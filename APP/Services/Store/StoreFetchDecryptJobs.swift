@@ -88,17 +88,41 @@ enum StoreFetchDecryptJobs {
         }
 
         // Pin platform evid for Mac/TV/Watch/Vision so we don't fetch the iOS IPA.
+        // Fail closed on pin miss (except TV catalog miss, matching UnifiedDownloadManager).
         var pinnedVersionId = versionId
         if pinnedVersionId == nil, deviceFamily.requiresPlatformVersionPin, app.trackId > 0 {
             let country = AppStore.this.sessionStorefrontCountry
-            if let evid = try? await StorePlatformVersionLookup.latestExternalVersionID(
-                adamId: app.trackId,
-                countryCode: country,
-                deviceFamily: deviceFamily,
-                bundleId: app.bundleId
-            ) {
-                pinnedVersionId = evid
+            do {
+                pinnedVersionId = try await StorePlatformVersionLookup.latestExternalVersionID(
+                    adamId: app.trackId,
+                    countryCode: country,
+                    deviceFamily: deviceFamily,
+                    bundleId: app.bundleId
+                )
+            } catch {
+                if deviceFamily.allowsUnpinnedCatalogMiss,
+                   let lookup = error as? StorePlatformVersionLookup.LookupError {
+                    switch lookup {
+                    case .appNotFound, .offersNotFound, .missingExternalVersionId, .productVersionNotFound:
+                        pinnedVersionId = nil
+                    default:
+                        throw JobError.downloadFailed(
+                            "Could not resolve a \(deviceFamily.displayName) build: \(error.localizedDescription)"
+                        )
+                    }
+                } else {
+                    throw JobError.downloadFailed(
+                        "Could not resolve a \(deviceFamily.displayName) build: \(error.localizedDescription)"
+                    )
+                }
             }
+        }
+        if deviceFamily.requiresPlatformVersionPin,
+           (pinnedVersionId ?? "").isEmpty,
+           !deviceFamily.allowsUnpinnedCatalogMiss {
+            throw JobError.downloadFailed(
+                "Could not resolve a \(deviceFamily.displayName) build for download"
+            )
         }
 
         let downloadId = UnifiedDownloadManager.shared.addDownload(

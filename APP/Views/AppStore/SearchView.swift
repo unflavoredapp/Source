@@ -2087,25 +2087,36 @@ struct SearchView: SwiftUI.View {
                     return []
                 }
 
-                // Seed TV/Watch/Mac/Vision with the platform-pinned current offer so Download
-                // doesn't rely on iOS-only third-party evid lists.
-                let platformSeedTask = Task { () -> Result<StoreAppVersion, Error>? in
+                // Seed TV/Watch/Mac/Vision with platform-matching offers (all evids when available).
+                let platformSeedTask = Task { () -> Result<[StoreAppVersion], Error>? in
                     guard deviceFamily.requiresPlatformVersionPin else { return nil }
                     do {
-                        let offer = try await StorePlatformVersionLookup.latestOffer(
+                        let offers = try await StorePlatformVersionLookup.platformOffers(
                             adamId: trackId,
                             countryCode: accountCountry,
                             deviceFamily: deviceFamily,
                             bundleId: targetApp.bundleId
                         )
-                        let label = offer.displayVersion?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return .success(StoreAppVersion(
-                            versionString: (label?.isEmpty == false) ? label! : (targetApp.version.isEmpty ? "Current" : targetApp.version),
-                            versionId: offer.externalVersionId,
-                            isCurrent: true,
-                            releaseDate: nil,
-                            releaseNotes: nil
-                        ))
+                        guard !offers.isEmpty else {
+                            throw StorePlatformVersionLookup.LookupError.offersNotFound
+                        }
+                        let versions = offers.enumerated().map { index, offer in
+                            let label = offer.displayVersion?.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let fallback = targetApp.version.isEmpty ? "Current" : targetApp.version
+                            let versionString: String = {
+                                if let label, !label.isEmpty { return label }
+                                if offers.count == 1 { return fallback }
+                                return "\(fallback) · \(offer.externalVersionId)"
+                            }()
+                            return StoreAppVersion(
+                                versionString: versionString,
+                                versionId: offer.externalVersionId,
+                                isCurrent: index == 0,
+                                releaseDate: nil,
+                                releaseNotes: nil
+                            )
+                        }
+                        return .success(versions)
                     } catch {
                         return .failure(error)
                     }
@@ -2137,12 +2148,29 @@ struct SearchView: SwiftUI.View {
                 // TV / Watch / Mac / Vision: never fall through to iOS history evid.
                 if deviceFamily.requiresPlatformVersionPin {
                     switch platformSeed {
-                    case .success(let seed):
+                    case .success(let seeds):
                         await MainActor.run {
                             guard self.selectedApp?.trackId == trackId else { return }
-                            self.availableVersions = [seed]
-                            self.selectedVersionId = seed.versionId
-                            self.versionHistory = hist.sorted { $0.releaseDate > $1.releaseDate }
+                            var merged = seeds
+                            // Attach AMP changelog notes when version strings match.
+                            let history = hist.sorted { $0.releaseDate > $1.releaseDate }
+                            for i in merged.indices {
+                                if let match = history.first(where: {
+                                    $0.version == merged[i].versionString
+                                        || merged[i].versionString.hasPrefix($0.version + ".")
+                                }) {
+                                    merged[i] = StoreAppVersion(
+                                        versionString: merged[i].versionString,
+                                        versionId: merged[i].versionId,
+                                        isCurrent: merged[i].isCurrent,
+                                        releaseDate: match.releaseDate ?? merged[i].releaseDate,
+                                        releaseNotes: match.releaseNotes ?? merged[i].releaseNotes
+                                    )
+                                }
+                            }
+                            self.availableVersions = merged
+                            self.selectedVersionId = merged.first?.versionId ?? ""
+                            self.versionHistory = history
                             self.versionError = nil
                             self.isLoadingVersions = false
                         }
@@ -2985,13 +3013,13 @@ struct SearchView: SwiftUI.View {
         let url = URL(fileURLWithPath: path)
         let family = request.package.deviceFamily
 
-        // Mac packages use hand-rolled StoreAgent unwrap during download.
-        // Re-run unwrap from Library decrypt if the local file still needs it.
+        // Mac packages use hand-rolled StoreAgent unwrap — same Library handoff as DownloadCardView.
         if family == .mac
             || url.pathExtension.lowercased() == "pkg"
             || MacPackageDecryptor.shouldUseStoreAgentUnwrap(url: url, deviceFamily: family) {
-            purchaseAlertText = "mac_pkg_already_unwrapped".localized
-            showPurchaseAlert = true
+            showVersionPicker = false
+            detailDownloadRequest = nil
+            LibraryDecryptHandoff.shared.trigger(request.id)
             return
         }
 
@@ -3109,11 +3137,8 @@ struct SearchView: SwiftUI.View {
             // Fetch → decrypt for every acquisition path (ipatool download + FairPlay / Mac unwrap).
             let outcome = await waitForDetailDownload(request)
             guard outcome == .completed else { return }
-            if searchType.supportsOnDeviceFairPlayDecrypt {
+            if searchType.supportsOnDeviceDecrypt {
                 openDecryptForDetailDownload(request)
-            } else if searchType == .mac || (request.localFilePath?.lowercased().hasSuffix(".pkg") == true) {
-                purchaseAlertText = "mac_pkg_already_unwrapped".localized
-                showPurchaseAlert = true
             }
         }
     }

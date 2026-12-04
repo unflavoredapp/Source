@@ -10,6 +10,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
     @Published var completedRequests: Set<UUID> = []
     @Published var activeDownloads: Set<UUID> = []
     @Published var waitingDownloads: Set<UUID> = []
+    /// Mac dpInfo transport unsupported — UI confirms before queuing an iPhone IPA.
+    @Published var pendingPhoneFallbackFromMac: DownloadRequest?
 
     var sortedDownloadRequests: [DownloadRequest] {
         downloadRequests.sorted { req1, req2 in
@@ -827,10 +829,10 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                     } else if request.runtime.status == .failed {
                         SoundEffects.play(.error)
                         // Mac StoreAgent only unwraps dpInfo version 3. Newer packages fail —
-                        // automatically queue the iPhone IPA when that happens.
+                        // offer an explicit iPhone IPA fallback (no silent family swap).
                         if request.package.deviceFamily == .mac,
                            Self.isUnsupportedMacDPInfoError(request.runtime.error) {
-                            self.queuePhoneIPAFallback(from: request)
+                            self.pendingPhoneFallbackFromMac = request
                         }
                     }
 
@@ -863,15 +865,17 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
     }
 
     /// When Mac unwrap can't handle the Store transport version, fetch the iPhone IPA instead.
+    /// Call only after the user confirms the family swap in Library UI.
     @MainActor
-    private func queuePhoneIPAFallback(from failed: DownloadRequest) {
+    func confirmPhoneIPAFallback(from failed: DownloadRequest) {
+        pendingPhoneFallbackFromMac = nil
         guard !failed.package.isTestFlight else { return }
         let adamId = failed.package.identifier
         guard adamId > 0 else { return }
 
         failed.runtime.error = [
             failed.runtime.error,
-            "mac_dpinfo_fallback_phone".localized
+            "mac_dpinfo_fallback_phone_queued".localized
         ]
         .compactMap { $0 }
         .filter { !$0.isEmpty }
@@ -894,6 +898,11 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
             || phoneRequest.runtime.status == .cancelled {
             startDownload(for: phoneRequest)
         }
+    }
+
+    @MainActor
+    func dismissPhoneIPAFallback() {
+        pendingPhoneFallbackFromMac = nil
     }
 
     private func processNextInQueue() {
@@ -1487,9 +1496,11 @@ extension UnifiedDownloadManager {
 
         let documentsPath = documentsDirectory.path
         let downloadsPath = downloadsDirectory.path
-        let descriptors: [(id: UUID, bundleId: String, version: String, relativePath: String?)] = saveData.downloadRequests.map {
-            ($0.id, $0.bundleIdentifier, $0.version, $0.runtime.localFilePath)
-        }
+        let descriptors: [(id: UUID, bundleId: String, version: String, relativePath: String?, packageExtension: String)] =
+            saveData.downloadRequests.map {
+                let ext = DeviceFamily.decodePersisted($0.packageDeviceFamily)?.packageExtension ?? "ipa"
+                return ($0.id, $0.bundleIdentifier, $0.version, $0.runtime.localFilePath, ext)
+            }
 
         DispatchQueue.global(qos: .utility).async {
             let resolved = Self.resolveLocalFiles(for: descriptors, documentsPath: documentsPath, downloadsPath: downloadsPath)
@@ -1500,7 +1511,7 @@ extension UnifiedDownloadManager {
     }
 
     private nonisolated static func resolveLocalFiles(
-        for descriptors: [(id: UUID, bundleId: String, version: String, relativePath: String?)],
+        for descriptors: [(id: UUID, bundleId: String, version: String, relativePath: String?, packageExtension: String)],
         documentsPath: String,
         downloadsPath: String
     ) -> [UUID: String?] {
@@ -1525,6 +1536,9 @@ extension UnifiedDownloadManager {
                 continue
             }
 
+            let packageExt = desc.packageExtension.lowercased().isEmpty ? "ipa" : desc.packageExtension.lowercased()
+            let acceptedExtensions: Set<String> = packageExt == "pkg" ? ["pkg"] : ["ipa", "pkg"]
+
             let fullPath = (documentsPath as NSString).appendingPathComponent(relativePath)
             var resolvedPath: String? = nil
 
@@ -1532,8 +1546,11 @@ extension UnifiedDownloadManager {
                 resolvedPath = fullPath
             } else {
                 let fileName = (relativePath as NSString).lastPathComponent
-                let standardFileName = "\(desc.bundleId)_\(desc.version).ipa"
-                let searchFileNames = [fileName, standardFileName]
+                let standardFileName = "\(desc.bundleId)_\(desc.version).\(packageExt)"
+                // Also try the opposite extension when a family was remapped or persistence was legacy.
+                let alternateExt = packageExt == "pkg" ? "ipa" : "pkg"
+                let alternateFileName = "\(desc.bundleId)_\(desc.version).\(alternateExt)"
+                let searchFileNames = Array(Set([fileName, standardFileName, alternateFileName]))
 
                 for dir in searchDirectories {
                     for fname in searchFileNames {
@@ -1555,9 +1572,10 @@ extension UnifiedDownloadManager {
                         ) else { continue }
 
                         for case let url as URL in enumerator {
-                            guard url.pathExtension.lowercased() == "ipa" else { continue }
+                            guard acceptedExtensions.contains(url.pathExtension.lowercased()) else { continue }
                             let matchByName = searchFileNames.contains(url.lastPathComponent)
-                            let matchById = url.lastPathComponent.contains(desc.bundleId) && url.lastPathComponent.contains(desc.version)
+                            let matchById = url.lastPathComponent.contains(desc.bundleId)
+                                && url.lastPathComponent.contains(desc.version)
                             if matchByName || matchById {
                                 resolvedPath = url.path
                                 break

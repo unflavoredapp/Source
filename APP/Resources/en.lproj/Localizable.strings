@@ -1587,8 +1587,15 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "appstorectl_copy_command" = "Copy NewTerm command";
 "dc_reason_ctl_preferred" = "AppStoreCTL is preferred. Use Search › AppStoreCTL to install and export a decrypted IPA instead of FairPlay on a CDN download.";
 
-"mac_dpinfo_fallback_phone" = "Mac package uses an unsupported Store transport. Queued the iPhone IPA instead.";
+"mac_dpinfo_fallback_phone" = "This Mac package uses an unsupported Store transport. Download the iPhone IPA instead?";
+"mac_dpinfo_fallback_phone_queued" = "Queued the iPhone IPA instead of the unsupported Mac package.";
+"mac_dpinfo_fallback_title" = "Mac Package Unavailable";
+"mac_dpinfo_fallback_confirm" = "Download iPhone IPA";
 "mac_pkg_already_unwrapped" = "Mac packages are unwrapped during download with hand-rolled StoreAgent (dpInfo). Open Library › Decrypt to re-run unwrap if needed.";
+"mac_pkg_details_footer" = "Mac Store packages are XAR/.pkg containers. Use Library Unwrap (StoreAgent) instead of IPA analysis or signing.";
+"dc_action_unwrap" = "Unwrap";
+"share_pkg" = "Share PKG";
+"sign_import_mac_pkg" = "Mac .pkg packages can’t be signed here. Share the unwrapped package or decrypt an iPhone IPA instead.";
 "device_packages_title" = "Packages by Device";
 "device_packages_unavailable" = "Not listed";
 "device_packages_download" = "Get";

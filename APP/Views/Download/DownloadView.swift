@@ -1082,6 +1082,24 @@ struct DownloadView: SwiftUI.View {
             } message: { _ in
                 Text("delete_decrypted_hint".localized)
             }
+            .alert(
+                "mac_dpinfo_fallback_title".localized,
+                isPresented: Binding(
+                    get: { UnifiedDownloadManager.shared.pendingPhoneFallbackFromMac != nil },
+                    set: { if !$0 { UnifiedDownloadManager.shared.dismissPhoneIPAFallback() } }
+                )
+            ) {
+                Button("mac_dpinfo_fallback_confirm".localized) {
+                    if let failed = UnifiedDownloadManager.shared.pendingPhoneFallbackFromMac {
+                        UnifiedDownloadManager.shared.confirmPhoneIPAFallback(from: failed)
+                    }
+                }
+                Button("cancel".localized, role: .cancel) {
+                    UnifiedDownloadManager.shared.dismissPhoneIPAFallback()
+                }
+            } message: {
+                Text("mac_dpinfo_fallback_phone".localized)
+            }
     }
 
     @ViewBuilder
@@ -1091,7 +1109,8 @@ struct DownloadView: SwiftUI.View {
             if let path = request.localFilePath {
                 IPADetailsView(
                     ipaURL: URL(fileURLWithPath: path),
-                    appName: request.package.name
+                    appName: request.package.name,
+                    deviceFamily: request.package.deviceFamily
                 )
                 .environmentObject(themeManager)
             }
@@ -1176,7 +1195,10 @@ struct DownloadView: SwiftUI.View {
             activityItems: [url],
             applicationActivities: nil
         )
-        controller.setValue("share_ipa".localized, forKey: "subject")
+        let subject = url.pathExtension.lowercased() == "pkg"
+            ? "share_pkg".localized
+            : "share_ipa".localized
+        controller.setValue(subject, forKey: "subject")
 
         if let popover = controller.popoverPresentationController {
             popover.sourceView = presenter.view
@@ -1213,8 +1235,13 @@ struct DownloadView: SwiftUI.View {
     }
 
     private func libraryAppActionsMenu(for request: DownloadRequest) -> some SwiftUI.View {
-        LibraryAppActionsOverlay(
+        let family = request.package.deviceFamily
+        let isMacPackage = family == .mac
+            || (request.localFilePath?.lowercased().hasSuffix(".pkg") == true)
+        return LibraryAppActionsOverlay(
             title: request.package.name,
+            decryptTitle: isMacPackage ? "dc_action_unwrap".localized : "dc_action".localized,
+            showsSign: !isMacPackage,
             onDecrypt: {
                 actionsTarget = nil
                 decryptTriggerID = request.id
@@ -1223,6 +1250,7 @@ struct DownloadView: SwiftUI.View {
                 actionsTarget = nil
                 guard let path = request.localFilePath else { return }
                 let url = URL(fileURLWithPath: path)
+                guard url.pathExtension.lowercased() != "pkg" else { return }
                 // Only the global Tabbar fullScreenCover — stacking a
                 // second SignView sheet left an empty "No IPA" sheet under X.
                 SigningHandoff.shared.send(url, presentSheet: true)
@@ -1238,7 +1266,10 @@ struct DownloadView: SwiftUI.View {
             at: DecryptedFilesView.folderURL,
             includingPropertiesForKeys: nil
         )) ?? []
-        let count = urls.filter { $0.pathExtension.lowercased() == "ipa" }.count
+        let count = urls.filter {
+            let ext = $0.pathExtension.lowercased()
+            return ext == "ipa" || ext == "pkg"
+        }.count
         withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
             decryptedCount = count
         }
@@ -1467,7 +1498,7 @@ struct DownloadView: SwiftUI.View {
         let stem = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let folder = documents.appendingPathComponent("Decrypted", isDirectory: true)
-        return ["-decrypted.ipa", "-PARTIAL.ipa"].compactMap { suffix in
+        return ["-decrypted.ipa", "-PARTIAL.ipa", "-decrypted.pkg"].compactMap { suffix in
             let url = folder.appendingPathComponent(stem + suffix)
             return FileManager.default.fileExists(atPath: url.path) ? url : nil
         }
@@ -1650,11 +1681,15 @@ struct DownloadCardView: SwiftUI.View {
                 onCollapse: {
                     showDecryptTerminal = false
                 },
-                onSign: {
-                    guard let url = decryptedURL else { return }
-                    showDecryptTerminal = false
-                    SigningHandoff.shared.send(url)
-                },
+                onSign: (request.package.deviceFamily == .mac
+                         || decryptedURL?.pathExtension.lowercased() == "pkg"
+                         || request.localFilePath?.lowercased().hasSuffix(".pkg") == true)
+                    ? nil
+                    : {
+                        guard let url = decryptedURL else { return }
+                        showDecryptTerminal = false
+                        SigningHandoff.shared.send(url)
+                    },
                 iconPNG: localIconPNG,
                 fillsScreen: true,
                 terminalCommand: decryptTerminalCommand
@@ -1892,10 +1927,25 @@ struct DownloadCardView: SwiftUI.View {
 
     private var appInfoView: some SwiftUI.View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(request.package.name)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(.primary)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(request.package.name)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+
+                if showsFamilyBadge {
+                    Text(request.package.deviceFamily.displayName)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(themeManager.accentColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(themeManager.accentColor.opacity(0.14))
+                        )
+                        .accessibilityLabel(request.package.deviceFamily.displayName)
+                }
+            }
 
             Text(libraryMetaLine)
                 .font(.system(size: 13))
@@ -1918,14 +1968,25 @@ struct DownloadCardView: SwiftUI.View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var showsFamilyBadge: Bool {
+        switch request.package.deviceFamily {
+        case .phone: return false
+        case .pad, .mac, .tv, .watch, .vision: return true
+        }
+    }
+
     private var libraryMetaLine: String {
         let version = request.version
         let bundle = request.package.bundleIdentifier
-        if !version.isEmpty, !bundle.isEmpty {
-            return "\(version) · \(bundle)"
+        let ext = request.localFilePath.map {
+            URL(fileURLWithPath: $0).pathExtension.lowercased()
         }
-        if !bundle.isEmpty { return bundle }
-        return version.isEmpty ? "—" : version
+        var parts: [String] = []
+        if !version.isEmpty { parts.append(version) }
+        if ext == "pkg" { parts.append("PKG") }
+        if !bundle.isEmpty { parts.append(bundle) }
+        if parts.isEmpty { return "—" }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -2162,7 +2223,7 @@ struct DownloadCardView: SwiftUI.View {
                     }
                     request.localFilePath = unwrapped.path
                     UnifiedDownloadManager.shared.saveDownloadTasks()
-                    decryptedURL = unwrapped
+                    decryptedURL = MacPackageDecryptor.archiveUnwrappedPackage(unwrapped) ?? unwrapped
                     decryptMessage = "mac_unwrap_ok".localized
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
                         isDecrypting = false
@@ -2385,7 +2446,7 @@ struct DownloadCardView: SwiftUI.View {
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let folder = documents.appendingPathComponent("Decrypted", isDirectory: true)
             var found: URL?
-            for suffix in ["-decrypted.ipa", "-PARTIAL.ipa"] {
+            for suffix in ["-decrypted.ipa", "-PARTIAL.ipa", "-decrypted.pkg"] {
                 let candidate = folder.appendingPathComponent(stem + suffix)
                 if FileManager.default.fileExists(atPath: candidate.path) {
                     found = candidate
