@@ -383,6 +383,113 @@ private struct UnLAdminUserCard: View {
         return model
     }
 
+    private var activity: UnLAPIClient.AdminActivity {
+        let base = user.resolvedActivity
+        // Client-side fallback when the API hasn't been redeployed yet.
+        if base.daysInstalled != nil, base.status != nil, base.activityLevel != nil {
+            return base
+        }
+        return Self.computeActivity(
+            firstSeenAt: base.firstSeenAt ?? user.install?.firstSeenAt,
+            lastSeenAt: base.lastSeenAt ?? user.install?.lastSeenAt,
+            heartbeatCount: base.heartbeatCount ?? user.install?.heartbeatCount ?? 0
+        )
+    }
+
+    private static func computeActivity(
+        firstSeenAt: String?,
+        lastSeenAt: String?,
+        heartbeatCount: Int
+    ) -> UnLAPIClient.AdminActivity {
+        let now = Date()
+        let first = parseISO(firstSeenAt)
+        let last = parseISO(lastSeenAt)
+        let days: Int
+        if let first {
+            days = max(1, Int(now.timeIntervalSince(first) / 86_400) + 1)
+        } else {
+            days = 1
+        }
+        let ageHours = last.map { now.timeIntervalSince($0) / 3_600 }
+        let status: String
+        let active: Bool
+        if let ageHours {
+            if ageHours <= 24 {
+                status = "active"; active = true
+            } else if ageHours <= 72 {
+                status = "idle"; active = false
+            } else {
+                status = "stale"; active = false
+            }
+        } else {
+            status = "unknown"; active = false
+        }
+        let rate = Double(heartbeatCount) / Double(days)
+        let level: String
+        if status == "stale", let ageHours, ageHours > 168 {
+            level = "inactive"
+        } else if rate >= 30 {
+            level = "very_active"
+        } else if rate >= 10 {
+            level = "high"
+        } else if rate >= 3 {
+            level = "moderate"
+        } else if rate >= 1 {
+            level = "low"
+        } else {
+            level = status == "stale" ? "inactive" : "quiet"
+        }
+        return UnLAPIClient.AdminActivity(
+            active: active,
+            status: status,
+            daysInstalled: days,
+            heartbeatCount: heartbeatCount,
+            heartbeatsPerDay: rate,
+            activityLevel: level,
+            firstSeenAt: firstSeenAt,
+            lastSeenAt: lastSeenAt
+        )
+    }
+
+    private static func parseISO(_ value: String?) -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: value) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: value)
+    }
+
+    private var daysInstalledLabel: String {
+        let days = max(activity.daysInstalled ?? 0, 0)
+        if days <= 0 {
+            return "settings_unl_admin_days_unknown".localized
+        }
+        if days == 1 {
+            return "settings_unl_admin_days_one".localized
+        }
+        return String(format: "settings_unl_admin_days_fmt".localized, days)
+    }
+
+    private var activityLevelLabel: String {
+        switch (activity.activityLevel ?? "").lowercased() {
+        case "very_active": return "settings_unl_admin_activity_very_active".localized
+        case "high": return "settings_unl_admin_activity_high".localized
+        case "moderate": return "settings_unl_admin_activity_moderate".localized
+        case "low": return "settings_unl_admin_activity_low".localized
+        case "inactive": return "settings_unl_admin_activity_inactive".localized
+        case "quiet": return "settings_unl_admin_activity_quiet".localized
+        default: return "settings_unl_admin_activity_unknown".localized
+        }
+    }
+
+    private var heartbeatSummaryLabel: String {
+        let count = activity.heartbeatCount ?? user.install?.heartbeatCount ?? 0
+        let rate = activity.heartbeatsPerDay ?? user.install?.heartbeatsPerDay ?? 0
+        return String(format: "settings_unl_admin_heartbeat_fmt".localized, count, rate)
+    }
+
     private var filteredEvents: [UnLAPIClient.AdminEvent] {
         let events = user.timeline
         switch logFilter {
@@ -452,8 +559,18 @@ private struct UnLAdminUserCard: View {
                             }
                         }
 
+                        // Heartbeat activity: live status, days owned, how active.
+                        HStack(spacing: 8) {
+                            activityStatusChip
+                            infoChip("calendar", daysInstalledLabel)
+                            infoChip("waveform.path.ecg", activityLevelLabel)
+                        }
+
                         HStack(spacing: 8) {
                             premiumLabel
+                            Text(heartbeatSummaryLabel)
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.secondary)
                             Text(String(format: "settings_unl_admin_log_count_fmt".localized, user.timeline.count))
                                 .font(.caption2.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(.secondary)
@@ -581,6 +698,39 @@ private struct UnLAdminUserCard: View {
         }
         .font(.caption2.weight(.semibold))
         .foregroundStyle(user.premium == true ? Color.green : Color.secondary)
+    }
+
+    private var activityStatusChip: some View {
+        let status = (activity.status ?? "").lowercased()
+        let title: String
+        let color: Color
+        switch status {
+        case "active":
+            title = "settings_unl_admin_status_active".localized
+            color = .green
+        case "idle":
+            title = "settings_unl_admin_status_idle".localized
+            color = .orange
+        case "stale":
+            title = "settings_unl_admin_status_stale".localized
+            color = .secondary
+        default:
+            title = "settings_unl_admin_status_unknown".localized
+            color = .secondary
+        }
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(title)
+                .lineLimit(1)
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(color.opacity(0.12))
+        .clipShape(Capsule())
     }
 
     private func infoChip(_ systemImage: String, _ text: String) -> some View {

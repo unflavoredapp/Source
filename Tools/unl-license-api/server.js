@@ -495,8 +495,86 @@ function upsertInstall(db, code, body, req) {
   return { ip, deviceModel: db.installs[code].deviceModel || null };
 }
 
+function parseISODate(value) {
+  if (!value) return null;
+  const ms = Date.parse(String(value));
+  return Number.isFinite(ms) ? new Date(ms) : null;
+}
+
+function installActivity(install) {
+  if (!install) {
+    return {
+      active: false,
+      status: 'unknown',
+      daysInstalled: 0,
+      heartbeatCount: 0,
+      heartbeatsPerDay: 0,
+      activityLevel: 'unknown',
+      firstSeenAt: null,
+      lastSeenAt: null
+    };
+  }
+  const now = Date.now();
+  const first = parseISODate(install.firstSeenAt || install.registeredAt || install.mintedAt);
+  const last = parseISODate(install.lastSeenAt);
+  const heartbeatCount = Number(install.heartbeatCount || 0);
+  const daysInstalled = first
+    ? Math.max(1, Math.floor((now - first.getTime()) / 86400000) + 1)
+    : 1;
+  const ageHours = last ? (now - last.getTime()) / 3600000 : null;
+  let status = 'unknown';
+  let active = false;
+  if (ageHours == null) {
+    status = 'unknown';
+  } else if (ageHours <= 24) {
+    status = 'active';
+    active = true;
+  } else if (ageHours <= 72) {
+    status = 'idle';
+  } else {
+    status = 'stale';
+  }
+  const heartbeatsPerDay = Number((heartbeatCount / daysInstalled).toFixed(2));
+  let activityLevel = 'quiet';
+  if (status === 'stale' && ageHours != null && ageHours > 168) {
+    activityLevel = 'inactive';
+  } else if (heartbeatsPerDay >= 30) {
+    activityLevel = 'very_active';
+  } else if (heartbeatsPerDay >= 10) {
+    activityLevel = 'high';
+  } else if (heartbeatsPerDay >= 3) {
+    activityLevel = 'moderate';
+  } else if (heartbeatsPerDay >= 1) {
+    activityLevel = 'low';
+  } else {
+    activityLevel = status === 'stale' ? 'inactive' : 'quiet';
+  }
+  return {
+    active,
+    status,
+    daysInstalled,
+    heartbeatCount,
+    heartbeatsPerDay,
+    activityLevel,
+    firstSeenAt: install.firstSeenAt || install.registeredAt || install.mintedAt || null,
+    lastSeenAt: install.lastSeenAt || null
+  };
+}
+
 function installSummary(db, code) {
-  const install = db.installs[code] || null;
+  const rawInstall = db.installs[code] || null;
+  const activity = installActivity(rawInstall);
+  const install = rawInstall
+    ? {
+        ...rawInstall,
+        firstSeenAt: activity.firstSeenAt,
+        daysInstalled: activity.daysInstalled,
+        active: activity.active,
+        activityStatus: activity.status,
+        activityLevel: activity.activityLevel,
+        heartbeatsPerDay: activity.heartbeatsPerDay
+      }
+    : null;
   const sighting = db.sightings[code] || null;
   const license = db.licenses[code] || null;
   const apple = Object.entries(db.appleIds || {})
@@ -524,6 +602,7 @@ function installSummary(db, code) {
     note: (license && license.note) || null,
     ...premiumPayload(db, code),
     install,
+    activity,
     sighting,
     appleIds: apple,
     certificates: certs,
