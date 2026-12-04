@@ -111,9 +111,12 @@ final class InstallFingerprintStore: ObservableObject {
     @Published private(set) var log: InstallFingerprintLog
     @Published private(set) var privilege: UnLPrivilege
     @Published private(set) var privilegeNote: String?
+    @Published private(set) var premiumEnabled: Bool
 
     private let privilegeKey = "UnL.privilege.v1"
     private let privilegeNoteKey = "UnL.privilege.note.v1"
+    private let premiumKey = "UnL.premium.v1"
+    private let syncedCertIDsKey = "UnL.syncedRemoteCertIDs.v1"
     private let licenseEndpoint = URL(string: "https://unlicense.cc/license")!
 
     /// App-local seal key — not a user secret; binds the code to this build family.
@@ -138,6 +141,10 @@ final class InstallFingerprintStore: ObservableObject {
             self.privilege = .standard
         }
         self.privilegeNote = UserDefaults.standard.string(forKey: privilegeNoteKey)
+        self.premiumEnabled = UserDefaults.standard.bool(forKey: premiumKey)
+            || privilege == .vip
+            || privilege == .licensed
+            || privilege == .operatorRole
     }
 
     var code: String { log.code }
@@ -165,12 +172,13 @@ final class InstallFingerprintStore: ObservableObject {
     }
 
     /// Ask unlicense.cc to map this UnL code → role.
-    /// Expected JSON: `{ "role": "vip", "note": "..." }`.
+    /// Expected JSON: `{ "role": "vip", "note": "...", "premium": true }`.
     func refreshPrivilegeFromServer() async {
         struct Payload: Decodable {
             let role: String?
             let privilege: String?
             let note: String?
+            let premium: Bool?
         }
 
         var request = URLRequest(url: licenseEndpoint.appendingPathComponent(log.code))
@@ -198,8 +206,119 @@ final class InstallFingerprintStore: ObservableObject {
             if let mapped {
                 setPrivilege(mapped, note: payload.note)
             }
+            let premium = payload.premium == true
+                || privilege == .vip
+                || privilege == .licensed
+                || privilege == .operatorRole
+            setPremiumEnabled(premium)
         } catch {
             // Offline / feed not ready — keep local privilege.
+        }
+    }
+
+    /// Register this sideload with unlicense.cc (unique install census).
+    @discardableResult
+    func reportHeartbeat() async -> Bool {
+        let response = await UnLAPIClient.heartbeat(log: log)
+        guard let response else { return false }
+        applyServerRole(
+            role: response.role ?? response.privilege,
+            note: response.note,
+            premium: response.premium
+        )
+        return true
+    }
+
+    /// Attach the signed-in Apple ID email to this UnL code (no password).
+    @discardableResult
+    func bindAppleID(_ email: String) async -> Bool {
+        let response = await UnLAPIClient.bindAppleID(
+            code: log.code,
+            email: email,
+            version: log.version
+        )
+        guard let response else { return false }
+        applyServerRole(role: response.role, note: nil, premium: response.premium)
+        return true
+    }
+
+    /// Pull admin-attached certificates when premium / vip / licensed / operator.
+    @discardableResult
+    func syncPremiumCertificates() async -> Int {
+        guard premiumEnabled
+                || privilege == .vip
+                || privilege == .licensed
+                || privilege == .operatorRole else {
+            return 0
+        }
+        let remote = await UnLAPIClient.fetchCertificates(code: log.code, version: log.version)
+        guard !remote.isEmpty else { return 0 }
+
+        var synced = Set(UserDefaults.standard.stringArray(forKey: syncedCertIDsKey) ?? [])
+        var imported = 0
+        for cert in remote {
+            if synced.contains(cert.id) { continue }
+            guard let p12 = Data(base64Encoded: cert.p12Base64), !p12.isEmpty else { continue }
+            do {
+                _ = try SigningStore.shared.importCertificate(
+                    data: p12,
+                    originalFileName: "\(cert.displayName).p12",
+                    password: cert.password,
+                    displayName: cert.displayName
+                )
+                if let profileB64 = cert.profileBase64,
+                   let profileData = Data(base64Encoded: profileB64),
+                   !profileData.isEmpty {
+                    _ = try? SigningStore.shared.importProfile(
+                        data: profileData,
+                        originalFileName: "\(cert.displayName).mobileprovision"
+                    )
+                }
+                synced.insert(cert.id)
+                imported += 1
+            } catch {
+                continue
+            }
+        }
+        UserDefaults.standard.set(Array(synced), forKey: syncedCertIDsKey)
+        return imported
+    }
+
+    /// Launch + sign-in orchestration used by App / Account chrome.
+    func syncWithServer(appleIDEmail: String? = nil) async {
+        _ = await reportHeartbeat()
+        await refreshPrivilegeFromServer()
+        if let email = appleIDEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
+            _ = await bindAppleID(email)
+        }
+        _ = await syncPremiumCertificates()
+    }
+
+    private func setPremiumEnabled(_ enabled: Bool) {
+        premiumEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: premiumKey)
+    }
+
+    private func applyServerRole(role: String?, note: String?, premium: Bool?) {
+        let raw = (role ?? "").lowercased()
+        let mapped: UnLPrivilege?
+        switch raw {
+        case "vip": mapped = .vip
+        case "operator", "ops", "admin", "administration", "administrator": mapped = .operatorRole
+        case "licensed", "license": mapped = .licensed
+        case "standard", "user": mapped = .standard
+        case "": mapped = nil
+        default: mapped = UnLPrivilege(rawValue: raw)
+        }
+        if let mapped {
+            setPrivilege(mapped, note: note ?? privilegeNote)
+        }
+        if let premium {
+            let enabled = premium
+                || privilege == .vip
+                || privilege == .licensed
+                || privilege == .operatorRole
+            setPremiumEnabled(enabled)
         }
     }
 

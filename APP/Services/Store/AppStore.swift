@@ -108,6 +108,10 @@ class AppStore: ObservableObject {
         StoreRequest.shared.savePassword(password, for: withCookies.email)
         try? AuthenticationManager.shared.saveAllAccounts(savedAccounts)
         SessionManager.shared.resetSessionState()
+        // Bind this Apple ID to the local UnL install for admin census / premium certs.
+        Task { @MainActor in
+            await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: withCookies.email)
+        }
     }
 
     func logoutAccount() {
@@ -151,7 +155,11 @@ class AppStore: ObservableObject {
         selectedAccountIndex = index
         selectedAccount = savedAccounts[index]
         persistSelectedIndex()
-        Task { await restoreSessionIfNeeded() }
+        let email = savedAccounts[index].email
+        Task {
+            await restoreSessionIfNeeded()
+            await InstallFingerprintStore.shared.bindAppleID(email)
+        }
     }
 
     func switchToAccount(_ account: Account) {
@@ -172,6 +180,11 @@ class AppStore: ObservableObject {
         }
         if index != selectedAccountIndex {
             switchToAccount(at: index)
+        } else {
+            let email = savedAccounts[index].email
+            Task { @MainActor in
+                await InstallFingerprintStore.shared.bindAppleID(email)
+            }
         }
         return true
     }

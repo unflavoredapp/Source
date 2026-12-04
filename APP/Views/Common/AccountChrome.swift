@@ -432,7 +432,9 @@ struct AccountDropdownPanel: View {
             Button {
                 Task {
                     refreshing = true
-                    await fingerprint.refreshPrivilegeFromServer()
+                    await fingerprint.syncWithServer(
+                        appleIDEmail: appStore.selectedAccount?.email
+                    )
                     refreshing = false
                 }
             } label: {

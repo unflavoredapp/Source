@@ -116,7 +116,8 @@ struct App: SwiftUI.App {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             Task { @MainActor in
                 await UpdateChecker.shared.autoCheckIfNeeded()
-                await InstallFingerprintStore.shared.refreshPrivilegeFromServer()
+                let email = AppStore.this.selectedAccount?.email
+                await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: email)
             }
         }
 

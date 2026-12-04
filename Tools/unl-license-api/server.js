@@ -1,8 +1,16 @@
 'use strict';
 
+/**
+ * UnL license + install census API for unlicense.cc
+ *
+ * Tracks every sideloaded UnL code, optional Apple ID bindings, privilege/premium,
+ * and admin-attached signing certificates for premium installs.
+ */
+
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
@@ -11,7 +19,7 @@ const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
 
 function defaultUpdates() {
-  const version = process.env.UNL_APP_VERSION || '0.0.2';
+  const version = process.env.UNL_APP_VERSION || '0.1.0';
   return {
     version,
     build: process.env.UNL_APP_BUILD || null,
@@ -56,7 +64,6 @@ const ALLOWED = new Set([
   'licensed'
 ]);
 
-/** Canonical role stored in the DB (aliases collapse here). */
 function canonicalizeRole(role) {
   if (role === 'administration' || role === 'administrator' || role === 'admin') {
     return 'operator';
@@ -64,13 +71,33 @@ function canonicalizeRole(role) {
   return role;
 }
 
+function emptyDb() {
+  return {
+    licenses: {},
+    sightings: {},
+    installs: {},
+    appleIds: {},
+    certificates: {}
+  };
+}
+
 function loadDb() {
   try {
     const raw = fs.readFileSync(DB_PATH, 'utf8');
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return {
+        ...emptyDb(),
+        ...parsed,
+        licenses: parsed.licenses || {},
+        sightings: parsed.sightings || {},
+        installs: parsed.installs || {},
+        appleIds: parsed.appleIds || {},
+        certificates: parsed.certificates || {}
+      };
+    }
   } catch (_) {}
-  return { licenses: {} };
+  return emptyDb();
 }
 
 function saveDb(db) {
@@ -85,8 +112,15 @@ function normalizeCode(code) {
 }
 
 function isUnL(code) {
-  // UnL-XXXXX-XXX-XX
   return /^UNL-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code);
+}
+
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+function isEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 function authAdmin(req) {
@@ -99,37 +133,126 @@ function authAdmin(req) {
   return bearer === ADMIN_TOKEN || x === ADMIN_TOKEN;
 }
 
+function roleOf(db, code) {
+  const row = db.licenses[code];
+  return row && row.role ? row.role : 'standard';
+}
+
+function premiumOf(db, code) {
+  const row = db.licenses[code] || {};
+  if (row.premium === true) return true;
+  const role = roleOf(db, code);
+  return role === 'vip' || role === 'licensed' || role === 'operator';
+}
+
+function recordSighting(db, code, meta) {
+  if (!db.sightings) db.sightings = {};
+  const prev = db.sightings[code] || { count: 0 };
+  db.sightings[code] = {
+    count: (prev.count || 0) + 1,
+    lastSeenAt: new Date().toISOString(),
+    userAgent: meta.userAgent || prev.userAgent || null,
+    version: meta.version || prev.version || null
+  };
+}
+
+function upsertInstall(db, code, body, req) {
+  if (!db.installs) db.installs = {};
+  const prev = db.installs[code] || {};
+  const now = new Date().toISOString();
+  db.installs[code] = {
+    code,
+    firstSeenAt: prev.firstSeenAt || now,
+    lastSeenAt: now,
+    heartbeatCount: (prev.heartbeatCount || 0) + 1,
+    vendorID: body.vendorID || prev.vendorID || null,
+    deviceModel: body.deviceModel || prev.deviceModel || null,
+    systemVersion: body.systemVersion || prev.systemVersion || null,
+    locale: body.locale || prev.locale || null,
+    timezone: body.timezone || prev.timezone || null,
+    bundleID: body.bundleID || prev.bundleID || null,
+    version: body.version || prev.version || null,
+    build: body.build || prev.build || null,
+    userAgent: req.get('user-agent') || prev.userAgent || null
+  };
+  recordSighting(db, code, {
+    userAgent: req.get('user-agent'),
+    version: body.version || null
+  });
+}
+
+function installSummary(db, code) {
+  const install = db.installs[code] || null;
+  const sighting = db.sightings[code] || null;
+  const license = db.licenses[code] || null;
+  const apple = Object.entries(db.appleIds || {})
+    .filter(([, row]) => row && row.code === code)
+    .map(([email, row]) => ({
+      email,
+      boundAt: row.boundAt || null,
+      lastSeenAt: row.lastSeenAt || null
+    }));
+  const certs = (db.certificates[code] || []).map((c) => ({
+    id: c.id,
+    displayName: c.displayName,
+    attachedAt: c.attachedAt,
+    locked: c.locked !== false
+  }));
+  return {
+    code,
+    role: roleOf(db, code),
+    premium: premiumOf(db, code),
+    note: (license && license.note) || null,
+    install,
+    sighting,
+    appleIds: apple,
+    certificates: certs
+  };
+}
+
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '64kb' }));
+// Admin cert attach can include base64 p12 + mobileprovision.
+app.use(express.json({ limit: '12mb' }));
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'unl-license-api' });
+  const db = loadDb();
+  res.json({
+    ok: true,
+    service: 'unl-license-api',
+    installs: Object.keys(db.installs || {}).length,
+    licenses: Object.keys(db.licenses || {}).length,
+    appleIds: Object.keys(db.appleIds || {}).length
+  });
 });
 
-// App update feed — Settings → Check for Updates hits this via https://unlicense.cc/updates
+// App update feed — Settings → Check for Updates
 app.get('/updates', (req, res) => {
   const payload = loadUpdates();
-  // Soft-record sighting when the app checks with X-UnL-Code.
   const code = normalizeCode(req.get('x-unl-code') || '');
   if (isUnL(code)) {
     const db = loadDb();
-    if (!db.sightings) db.sightings = {};
-    const prev = db.sightings[code] || { count: 0 };
-    db.sightings[code] = {
-      count: (prev.count || 0) + 1,
-      lastSeenAt: new Date().toISOString(),
-      userAgent: req.get('user-agent') || null,
+    recordSighting(db, code, {
+      userAgent: req.get('user-agent'),
       version: payload.version || null
-    };
+    });
+    if (!db.installs[code]) {
+      db.installs[code] = {
+        code,
+        firstSeenAt: new Date().toISOString(),
+        lastSeenAt: new Date().toISOString(),
+        heartbeatCount: 0,
+        version: payload.version || null,
+        userAgent: req.get('user-agent') || null
+      };
+    } else {
+      db.installs[code].lastSeenAt = new Date().toISOString();
+    }
     saveDb(db);
   }
   res.type('application/json').json(payload);
 });
 
-// Admin: publish / replace the update manifest the app consumes.
-// PUT https://unlicense.cc/admin/updates
-// Body: { version, build?, name?, bundle_id?, icon?, notes|changelog?, ipa?, size? }
 app.put('/admin/updates', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const body = req.body || {};
@@ -169,7 +292,98 @@ app.get('/admin/updates', (req, res) => {
   res.json(loadUpdates());
 });
 
-// App lookup: GET /license/UnL-xxxxx-xxx-xx  (also /UnL-... when mounted at /license)
+// Heartbeat from every sideloaded install (census + device meta).
+// POST /v1/heartbeat  { code, vendorID, deviceModel, systemVersion, locale, timezone, bundleID, version, build }
+app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
+  const body = req.body || {};
+  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const db = loadDb();
+  upsertInstall(db, code, body, req);
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    role: roleOf(db, code),
+    privilege: roleOf(db, code),
+    premium: premiumOf(db, code),
+    note: (db.licenses[code] && db.licenses[code].note) || null,
+    uniqueInstalls: Object.keys(db.installs).length
+  });
+});
+
+// Bind Apple ID email to this UnL install (no password — admin tracking only).
+// POST /v1/appleid  { code, email }
+app.post(['/v1/appleid', '/appleid'], (req, res) => {
+  const body = req.body || {};
+  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
+  const email = normalizeEmail(body.email);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isEmail(email)) return res.status(400).json({ error: 'invalid_email' });
+
+  const db = loadDb();
+  if (!db.appleIds) db.appleIds = {};
+  const prev = db.appleIds[email] || {};
+  const now = new Date().toISOString();
+  db.appleIds[email] = {
+    email,
+    code,
+    boundAt: prev.boundAt && prev.code === code ? prev.boundAt : now,
+    lastSeenAt: now,
+    previousCodes: Array.from(new Set([...(prev.previousCodes || []), prev.code].filter(Boolean)))
+      .filter((c) => c !== code)
+  };
+  // Keep install row warm when Apple ID attaches.
+  if (!db.installs[code]) {
+    upsertInstall(db, code, { version: body.version || null }, req);
+  } else {
+    db.installs[code].lastSeenAt = now;
+    db.installs[code].lastAppleID = email;
+  }
+  saveDb(db);
+  res.json({
+    ok: true,
+    email,
+    code,
+    role: roleOf(db, code),
+    premium: premiumOf(db, code)
+  });
+});
+
+// Premium / privileged installs pull admin-attached certificates.
+// GET /v1/certificates  header X-UnL-Code
+app.get(['/v1/certificates', '/certificates'], (req, res) => {
+  const code = normalizeCode(req.get('x-unl-code') || req.query.code || '');
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const db = loadDb();
+  if (!premiumOf(db, code)) {
+    return res.status(403).json({
+      error: 'premium_required',
+      message: 'Certificates sync requires vip, licensed, operator, or premium flag',
+      role: roleOf(db, code),
+      premium: false
+    });
+  }
+  const list = (db.certificates[code] || []).map((c) => ({
+    id: c.id,
+    displayName: c.displayName,
+    p12Base64: c.p12Base64,
+    profileBase64: c.profileBase64 || null,
+    password: c.password || '',
+    locked: c.locked !== false,
+    attachedAt: c.attachedAt || null
+  }));
+  res.json({
+    ok: true,
+    code,
+    role: roleOf(db, code),
+    premium: true,
+    count: list.length,
+    certificates: list
+  });
+});
+
+// App lookup: GET /license/UnL-xxxxx-xxx-xx
 app.get(['/license/:code', '/:code'], (req, res) => {
   const code = normalizeCode(req.params.code);
   if (!isUnL(code)) {
@@ -183,7 +397,8 @@ app.get(['/license/:code', '/:code'], (req, res) => {
       role: 'standard',
       privilege: 'standard',
       note: null,
-      assigned: false
+      assigned: false,
+      premium: false
     });
   }
   return res.status(200).json({
@@ -192,20 +407,60 @@ app.get(['/license/:code', '/:code'], (req, res) => {
     privilege: row.role,
     note: row.note || null,
     assigned: true,
+    premium: premiumOf(db, code),
     updatedAt: row.updatedAt || null
   });
 });
 
-// Admin: list
+// Admin census — unique installs + Apple IDs + roles.
+app.get('/admin/users', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const codes = new Set([
+    ...Object.keys(db.installs || {}),
+    ...Object.keys(db.licenses || {}),
+    ...Object.keys(db.sightings || {}),
+    ...Object.values(db.appleIds || {}).map((r) => r && r.code).filter(Boolean)
+  ]);
+  const items = Array.from(codes).map((code) => installSummary(db, code));
+  items.sort((a, b) =>
+    String((b.install && b.install.lastSeenAt) || '').localeCompare(
+      String((a.install && a.install.lastSeenAt) || '')
+    )
+  );
+  res.json({
+    uniqueInstalls: Object.keys(db.installs || {}).length,
+    licensedCodes: Object.keys(db.licenses || {}).length,
+    appleIdBindings: Object.keys(db.appleIds || {}).length,
+    count: items.length,
+    items
+  });
+});
+
+app.get('/admin/users/:code', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  res.json(installSummary(loadDb(), code));
+});
+
 app.get('/admin/licenses', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const db = loadDb();
-  const items = Object.entries(db.licenses).map(([code, row]) => ({ code, ...row }));
+  const items = Object.entries(db.licenses).map(([code, row]) => ({
+    code,
+    ...row,
+    premium: premiumOf(db, code),
+    appleIds: Object.entries(db.appleIds || {})
+      .filter(([, r]) => r && r.code === code)
+      .map(([email]) => email),
+    install: db.installs[code] || null,
+    sighting: db.sightings[code] || null
+  }));
   items.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   res.json({ count: items.length, items });
 });
 
-// Admin: set / update role
 app.put('/admin/licenses/:code', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
@@ -224,16 +479,35 @@ app.put('/admin/licenses/:code', (req, res) => {
     ? String(req.body.note)
     : (rawRole === 'administration' || rawRole === 'administrator' ? 'Administration' : null);
   const db = loadDb();
+  const prev = db.licenses[code] || {};
+  const premium = req.body?.premium != null ? Boolean(req.body.premium) : (prev.premium === true);
   db.licenses[code] = {
     role,
     note,
+    premium,
     updatedAt: new Date().toISOString()
   };
   saveDb(db);
-  res.json({ ok: true, code, role, note, privilege: role });
+  res.json({ ok: true, code, role, note, privilege: role, premium });
 });
 
-// Admin: delete (back to standard)
+// Toggle premium without changing role.
+app.put('/admin/licenses/:code/premium', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const premium = Boolean(req.body?.premium);
+  const db = loadDb();
+  const prev = db.licenses[code] || { role: 'standard', note: null };
+  db.licenses[code] = {
+    ...prev,
+    premium,
+    updatedAt: new Date().toISOString()
+  };
+  saveDb(db);
+  res.json({ ok: true, code, premium, role: db.licenses[code].role });
+});
+
 app.delete('/admin/licenses/:code', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
@@ -244,28 +518,98 @@ app.delete('/admin/licenses/:code', (req, res) => {
   res.json({ ok: true, code, deleted: existed });
 });
 
-// Capture install sightings from update checks (optional telemetry)
+// Attach a signing certificate to a UnL install (premium users pull via /v1/certificates).
+// PUT /admin/licenses/:code/certificates
+// Body: { displayName, p12Base64, profileBase64?, password, locked? }
+app.put('/admin/licenses/:code/certificates', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const body = req.body || {};
+  const p12Base64 = String(body.p12Base64 || body.p12 || '').trim();
+  if (!p12Base64) return res.status(400).json({ error: 'missing_p12' });
+  const password = body.password != null ? String(body.password) : '';
+  const displayName = String(body.displayName || body.name || 'Attached Certificate').trim();
+  const profileBase64 = body.profileBase64 != null
+    ? String(body.profileBase64)
+    : body.profile != null ? String(body.profile) : null;
+  const locked = body.locked !== false;
+  const id = String(body.id || crypto.randomUUID());
+
+  const db = loadDb();
+  if (!db.certificates[code]) db.certificates[code] = [];
+  // Replace same id if re-uploaded; otherwise append.
+  const next = {
+    id,
+    displayName,
+    p12Base64,
+    profileBase64,
+    password,
+    locked,
+    attachedAt: new Date().toISOString()
+  };
+  const idx = db.certificates[code].findIndex((c) => c.id === id);
+  if (idx >= 0) db.certificates[code][idx] = next;
+  else db.certificates[code].push(next);
+
+  // Ensure premium so the client can download.
+  const prev = db.licenses[code] || { role: 'licensed', note: 'premium certificate attach' };
+  db.licenses[code] = {
+    ...prev,
+    premium: true,
+    updatedAt: new Date().toISOString()
+  };
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    certificate: { id, displayName, locked, attachedAt: next.attachedAt },
+    premium: true,
+    count: db.certificates[code].length
+  });
+});
+
+app.get('/admin/licenses/:code/certificates', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const db = loadDb();
+  const list = (db.certificates[code] || []).map((c) => ({
+    id: c.id,
+    displayName: c.displayName,
+    locked: c.locked !== false,
+    attachedAt: c.attachedAt,
+    hasProfile: Boolean(c.profileBase64),
+    p12Bytes: Buffer.from(c.p12Base64 || '', 'base64').length
+  }));
+  res.json({ code, count: list.length, certificates: list });
+});
+
+app.delete('/admin/licenses/:code/certificates/:id', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  const id = String(req.params.id || '');
+  const db = loadDb();
+  const before = (db.certificates[code] || []).length;
+  db.certificates[code] = (db.certificates[code] || []).filter((c) => c.id !== id);
+  saveDb(db);
+  res.json({ ok: true, code, id, deleted: before !== db.certificates[code].length });
+});
+
 app.post('/sightings', (req, res) => {
   const code = normalizeCode(req.body?.code || req.get('x-unl-code') || '');
   if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
-  if (!db.sightings) db.sightings = {};
-  const prev = db.sightings[code] || { count: 0 };
-  db.sightings[code] = {
-    count: (prev.count || 0) + 1,
-    lastSeenAt: new Date().toISOString(),
-    userAgent: req.get('user-agent') || null,
+  recordSighting(db, code, {
+    userAgent: req.get('user-agent'),
     version: req.body?.version || null
-  };
-  if (!db.licenses[code]) {
-    // keep unknown installs visible via sightings only
-  }
+  });
   saveDb(db);
   res.json({ ok: true });
 });
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
-if (!fs.existsSync(DB_PATH)) saveDb({ licenses: {}, sightings: {} });
+if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`unl-license-api listening on 127.0.0.1:${PORT}`);
