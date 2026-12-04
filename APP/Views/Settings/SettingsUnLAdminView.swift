@@ -56,6 +56,10 @@ struct SettingsUnLAdminView: View {
                     statsRow
                     quickGrantCard
                     searchField
+                    Text("settings_unl_admin_list_hint".localized)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
                     ForEach(filtered) { userCard($0) }
                 }
                 if let banner {

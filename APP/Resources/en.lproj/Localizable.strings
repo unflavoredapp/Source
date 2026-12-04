@@ -1608,14 +1608,15 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin" = "UnL Admin";
 "settings_unl_admin_row_hint" = "Users, premium grants, roles";
 "settings_unl_admin_heading" = "Operator console";
-"settings_unl_admin_hint" = "Manage sideloaded installs on unlicense.cc. Requires your VPS admin token.";
+"settings_unl_admin_hint" = "Manage registered UnL installs and Apple ID bindings on unlicense.cc. Requires your VPS admin token.";
 "settings_unl_admin_open_web" = "Open web panel";
 "settings_unl_admin_token" = "Admin API token";
 "settings_unl_admin_save_token" = "Save token";
 "settings_unl_admin_clear_token" = "Clear";
 "settings_unl_admin_stat_installs" = "Installs";
-"settings_unl_admin_stat_users" = "Listed";
+"settings_unl_admin_stat_users" = "Codes";
 "settings_unl_admin_stat_apple" = "Apple IDs";
+"settings_unl_admin_list_hint" = "Each row is one registered UnL code / install, not necessarily one person. Apple IDs appear only after the user signs in.";
 "settings_unl_admin_quick_grant" = "Quick premium grant";
 "settings_unl_admin_target_placeholder" = "UnL code or Apple ID email";
 "settings_unl_admin_grant" = "Grant premium";
