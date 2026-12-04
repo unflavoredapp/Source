@@ -10,7 +10,6 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 |--------|------|------|-------|
 | `GET` | `/health` | no | `{ ok, installs, licenses, appleIds }` |
 | `GET` | `/panel/` | no | Web admin UI (enter `UNL_ADMIN_TOKEN` in-browser) |
-| `GET` | `/panel/` | no | Web admin UI (token entered in browser) |
 | `GET` | `/updates` | no | App update feed JSON (also warms install row when `X-UnL-Code` is sent) |
 | `GET` | `/admin/updates` | bearer | Read published update manifest |
 | `PUT` | `/admin/updates` | bearer | Publish a new update for the app |
