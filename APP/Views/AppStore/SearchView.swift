@@ -388,7 +388,7 @@ struct SearchView: SwiftUI.View {
                         VStack(spacing: 0) {
                             ChromeTopBar(
                                 title: "UNlicense",
-                                leadingSystemImage: "paintpalette.fill",
+                                leadingSystemImage: FlatChrome.symbol(.theme),
                                 leadingAction: {
                                     UISelectionFeedbackGenerator().selectionChanged()
                                     AccountChromeController.shared.panelShown = false

@@ -18,7 +18,10 @@ enum FlatChrome {
     @MainActor
     static var cardCornerRadius: CGFloat { look.cardCornerRadius }
     @MainActor
-    static var rowPaddingScale: CGFloat { look.rowPaddingScale }
+    static var rowPaddingScale: CGFloat { look.effectiveRowPaddingScale }
+
+    @MainActor
+    static func symbol(_ role: ContentIconRole) -> String { look.icons[role] }
 }
 
 struct LiquidGlassBackground: View {
