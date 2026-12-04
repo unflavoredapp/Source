@@ -9,6 +9,7 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
 | `GET` | `/health` | no | `{ ok, installs, licenses, appleIds }` |
+| `GET` | `/panel/` | no | Web admin UI (enter `UNL_ADMIN_TOKEN` in-browser) |
 | `GET` | `/updates` | no | App update feed JSON (also warms install row when `X-UnL-Code` is sent) |
 | `GET` | `/admin/updates` | bearer | Read published update manifest |
 | `PUT` | `/admin/updates` | bearer | Publish a new update for the app |
@@ -77,7 +78,9 @@ pm2 start start.sh --name unl-license-api
 pm2 save
 ```
 
-Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `unlicense.cc` to `127.0.0.1:3010`.
+Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `unlicense.cc` to `127.0.0.1:3010`.
+
+Web panel: [https://unlicense.cc/panel/](https://unlicense.cc/panel/) — paste `UNL_ADMIN_TOKEN`, then manage installs / roles / timed premium.
 
 ## Admin: census + premium certificates
 

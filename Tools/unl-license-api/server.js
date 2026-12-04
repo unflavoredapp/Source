@@ -680,9 +680,25 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
   });
 });
 
-// App lookup: GET /license/UnL-xxxxx-xxx-xx
-app.get(['/license/:code', '/:code'], (req, res) => {
+// Web admin panel — must be registered before the bare `/:code` license catch-all.
+const PANEL_DIR = path.join(__dirname, 'public', 'panel');
+app.use('/panel', express.static(PANEL_DIR, { index: 'index.html' }));
+app.get(['/panel', '/panel/'], (_req, res) => {
+  res.sendFile(path.join(PANEL_DIR, 'index.html'));
+});
+
+// App lookup: GET /license/UnL-xxxxx-xxx-xx (and short /UnL-… URLs).
+app.get('/license/:code', (req, res) => {
+  return sendLicenseLookup(res, req.params.code);
+});
+app.get('/:code', (req, res, next) => {
   const code = normalizeCode(req.params.code);
+  if (!isUnL(code)) return next();
+  return sendLicenseLookup(res, code);
+});
+
+function sendLicenseLookup(res, rawCode) {
+  const code = normalizeCode(rawCode);
   if (!isUnL(code)) {
     return res.status(400).json({ error: 'invalid_code', message: 'Expected UnL-xxxxx-xxx-xx' });
   }
@@ -707,7 +723,7 @@ app.get(['/license/:code', '/:code'], (req, res) => {
     updatedAt: row.updatedAt || null,
     ...premiumPayload(db, code)
   });
-});
+}
 
 // Admin census — unique installs + Apple IDs + roles.
 app.get('/admin/users', (req, res) => {

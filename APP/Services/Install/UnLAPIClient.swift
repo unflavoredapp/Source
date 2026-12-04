@@ -49,6 +49,68 @@ enum UnLAPIClient {
         let error: String?
     }
 
+    struct AdminUsersResponse: Decodable {
+        let uniqueInstalls: Int?
+        let licensedCodes: Int?
+        let appleIdBindings: Int?
+        let count: Int?
+        let items: [AdminUser]?
+    }
+
+    struct AdminUser: Decodable, Identifiable {
+        var id: String { code }
+        let code: String
+        let role: String?
+        let note: String?
+        let premium: Bool?
+        let premiumLifetime: Bool?
+        let premiumExpiresAt: String?
+        let remainingSeconds: Int?
+        let appleIds: [AdminAppleID]?
+        let install: AdminInstall?
+    }
+
+    struct AdminAppleID: Decodable {
+        let email: String?
+        let boundAt: String?
+        let lastSeenAt: String?
+    }
+
+    struct AdminInstall: Decodable {
+        let deviceModel: String?
+        let systemVersion: String?
+        let version: String?
+        let lastSeenAt: String?
+        let status: String?
+        let heartbeatCount: Int?
+        let lastAppleID: String?
+    }
+
+    struct AdminPremiumResponse: Decodable {
+        let ok: Bool?
+        let code: String?
+        let role: String?
+        let premium: Bool?
+        let premiumLifetime: Bool?
+        let premiumExpiresAt: String?
+        let remainingSeconds: Int?
+        let error: String?
+    }
+
+    enum AdminAPIError: LocalizedError {
+        case unauthorized
+        case server(String)
+        case badResponse
+
+        var errorDescription: String? {
+            switch self {
+            case .unauthorized: return "Admin token rejected"
+            case .server(let message): return message
+            case .badResponse: return "Unexpected admin API response"
+            }
+        }
+    }
+
     // MARK: - Register / heartbeat
 
     /// First-launch registration of a newly minted UnL code (idempotent thereafter).
@@ -160,5 +222,88 @@ enum UnLAPIClient {
         } catch {
             return []
         }
+    }
+
+    // MARK: - Admin (bearer token)
+
+    static func adminUsers(token: String) async throws -> AdminUsersResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/users"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 30
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            let message = (try? JSONDecoder().decode(AdminPremiumResponse.self, from: data))?.error
+            throw AdminAPIError.server(message ?? "HTTP \(http.statusCode)")
+        }
+        return try JSONDecoder().decode(AdminUsersResponse.self, from: data)
+    }
+
+    @discardableResult
+    static func adminSetRole(token: String, code: String, role: String, note: String? = nil) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = ["role": role]
+        if let note { body["note"] = note }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
+    /// Grant timed / lifetime premium by UnL code or bound Apple ID email.
+    @discardableResult
+    static func adminGrantPremium(
+        token: String,
+        code: String? = nil,
+        email: String? = nil,
+        amount: Int? = nil,
+        unit: String? = nil,
+        lifetime: Bool = false,
+        revoke: Bool = false
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/premium"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        var body: [String: Any] = [:]
+        if let code, !code.isEmpty { body["code"] = code }
+        if let email, !email.isEmpty { body["email"] = email }
+        if revoke {
+            body["premium"] = false
+        } else if lifetime {
+            body["lifetime"] = true
+        } else if let amount, let unit {
+            body["amount"] = amount
+            body["unit"] = unit
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
     }
 }

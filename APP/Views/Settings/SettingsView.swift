@@ -89,6 +89,19 @@ struct SettingsView: View {
                             divider
                             updateRow
                         }
+
+                        if installFingerprint.privilege == .operatorRole {
+                            settingsSection(header: "settings_section_administration".localized) {
+                                settingsLink(
+                                    title: "settings_unl_admin".localized,
+                                    subtitle: "settings_unl_admin_row_hint".localized,
+                                    systemImage: "shield.lefthalf.filled",
+                                    destination: SettingsUnLAdminView()
+                                        .environmentObject(themeManager)
+                                        .environmentObject(tabBarStyleManager)
+                                )
+                            }
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
