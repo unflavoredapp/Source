@@ -56,7 +56,7 @@ struct AccountDropdownPanel: View {
     private var dropdownAppearance: FloatingChromeAppearance { dropdownConfig.appearance }
 
     var body: some View {
-        // Fixed-height panel — never scroll; content sizes to fit.
+        // Hug content — never scroll, never stretch into an empty gap.
         VStack(spacing: 0) {
             Rectangle()
                 .fill(themeManager.accentColor)
@@ -69,8 +69,7 @@ struct AccountDropdownPanel: View {
                 signInContent
             }
         }
-        .frame(width: 300)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 300, alignment: .top)
         .background { dropdownChromeBackground }
         .clipShape(RoundedRectangle(cornerRadius: dropdownConfig.cornerRadius, style: .continuous))
         .overlay(
@@ -82,6 +81,7 @@ struct AccountDropdownPanel: View {
             radius: dropdownAppearance.shadowRadius,
             y: 8
         )
+        .fixedSize(horizontal: true, vertical: true)
         .onChangeCompat(of: showTwoFactorField) { active in
             accountChrome.blocksDismiss = active
         }
@@ -237,6 +237,14 @@ struct AccountDropdownPanel: View {
                 .padding(14)
             }
             .buttonStyle(.plain)
+
+            Text(fingerprint.log.bundleID)
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.38))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
         }
     }
 
