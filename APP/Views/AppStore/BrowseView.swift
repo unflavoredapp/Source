@@ -35,7 +35,8 @@ struct BrowseView: View {
                                     RepoSourceRowView(source: source, accent: accent)
                                 }
                                 .buttonStyle(.plain)
-                                .listRowBackground(FlatChrome.canvas)
+                                // Match SourceDetail / Browse app lists — let ContentCanvasBackground show through.
+                                .listRowBackground(Color.clear)
                                 .listRowSeparatorTint(FlatChrome.hairline)
                                 .swipeActions {
                                     if !source.isLocked {
