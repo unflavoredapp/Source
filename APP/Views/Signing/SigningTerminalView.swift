@@ -342,7 +342,10 @@ nonisolated enum SigningAgentStepParser {
             if s.kind == .done { /* keep */ } else { s.kind = .running }
             if let last = out.indices.last, out[last].endedAt == nil, out[last].kind != .warn {
                 out[last].endedAt = time
-                if out[last].kind == .running { out[last].kind = .done }
+                if out[last].kind == .running {
+                    // Failures should paint the prior phase red, not leave a green check.
+                    out[last].kind = (s.kind == .error || s.kind == .warn) ? s.kind : .done
+                }
             }
             out.append(s)
         }

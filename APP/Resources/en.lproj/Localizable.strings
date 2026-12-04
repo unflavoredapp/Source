@@ -765,6 +765,8 @@
 "dc_status_failed" = "Failed";
 "dc_err_missing" = "File not found";
 "dc_err_unzip" = "Unzip failed; the package may be incomplete";
+"dc_err_unzip_empty" = "Unzip failed; the IPA is empty or truncated";
+"dc_err_mac_ipa" = "This looks like a macOS IPA. Sign/decrypt needs a complete iOS IPA with Payload/*.app.";
 "dc_err_no_binary" = "No executable found in the package";
 "dc_err_copy" = "Write failed: %@";
 

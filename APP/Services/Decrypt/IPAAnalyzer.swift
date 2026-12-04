@@ -86,14 +86,10 @@ enum IPAAnalyzer {
         try manager.createDirectory(at: work, withIntermediateDirectories: true)
 
         progress?("UNPACK")
-        var errBuf = [CChar](repeating: 0, count: 512)
-        let status = ipaURL.path.withCString { src in
-            work.path.withCString { dst in
-                fp_zip_unpack(src, dst, &errBuf, Int32(errBuf.count))
-            }
-        }
-        guard status == 0 else {
-            throw AnalysisError.badArchive(String(cString: errBuf))
+        do {
+            try IPAUnpack.unpack(source: ipaURL, to: work)
+        } catch {
+            throw AnalysisError.badArchive(error.localizedDescription)
         }
 
         let payload = work.appendingPathComponent("Payload", isDirectory: true)

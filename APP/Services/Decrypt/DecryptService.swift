@@ -219,13 +219,11 @@ enum DecryptService {
         defer { try? manager.removeItem(at: workDirectory) }
         try? manager.createDirectory(at: workDirectory, withIntermediateDirectories: true)
 
-        var errBuf = [CChar](repeating: 0, count: 512)
-        let status = ipaURL.path.withCString { source in
-            workDirectory.path.withCString { destination in
-                fp_zip_unpack(source, destination, &errBuf, Int32(errBuf.count))
-            }
+        do {
+            try IPAUnpack.unpack(source: ipaURL, to: workDirectory)
+        } catch {
+            return nil
         }
-        guard status == 0 else { return nil }
 
         var binaries = 0
         var encrypted = 0

@@ -77,7 +77,10 @@ nonisolated enum DecryptAgentStepParser {
             if s.kind == .done { s.kind = .running }
             if let last = out.indices.last, out[last].endedAt == nil, out[last].kind != .warn {
                 out[last].endedAt = time
-                if out[last].kind == .running { out[last].kind = .done }
+                if out[last].kind == .running {
+                    // A failure/warn step means the prior phase did not succeed.
+                    out[last].kind = (s.kind == .error || s.kind == .warn) ? s.kind : .done
+                }
             }
             out.append(s)
         }

@@ -161,18 +161,19 @@ enum FairPlayDecryptor {
         emit(.phase("EXTRACT"))
         emit(.line("root    \(groupRoot.path)", .info))
         emit(.line("source  \(ipaURL.lastPathComponent)  \(formatBytes(sourceSize))", .info))
-
-        var errBuf = [CChar](repeating: 0, count: 1024)
-        let unpackStatus = ipaURL.path.withCString { src in
-            workRoot.path.withCString { dst in
-                fp_zip_unpack(src, dst, &errBuf, Int32(errBuf.count))
-            }
+        if IPAUnpack.looksLikeMacPackage(ipaURL) {
+            emit(.line("note: filename looks like a macOS package — iOS Payload/*.app required", .warning))
         }
-        guard unpackStatus == 0 else {
-            let detail = String(cString: errBuf)
+
+        do {
+            try IPAUnpack.unpack(source: ipaURL, to: workRoot)
+        } catch {
+            let detail = error.localizedDescription
             emit(.line("unpack failed: \(detail)", .failure))
             throw DecryptError.badArchive(detail)
         }
+
+        var errBuf = [CChar](repeating: 0, count: 1024)
 
         if cancelToken?.isCancelled == true {
             emit(.line("cancelled", .warning))
@@ -182,7 +183,11 @@ enum FairPlayDecryptor {
         let payloadRoot = workRoot.appendingPathComponent("Payload", isDirectory: true)
         let entries = (try? manager.contentsOfDirectory(atPath: payloadRoot.path)) ?? []
         guard let bundleName = entries.first(where: { $0.hasSuffix(".app") }) else {
-            emit(.line("no Payload/*.app", .failure))
+            if IPAUnpack.looksLikeMacPackage(ipaURL) {
+                emit(.line("no Payload/*.app — this looks like a macOS package, not an iOS IPA", .failure))
+            } else {
+                emit(.line("no Payload/*.app", .failure))
+            }
             throw DecryptError.noPayload
         }
         let appDir = payloadRoot.appendingPathComponent(bundleName, isDirectory: true)

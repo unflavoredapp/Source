@@ -552,6 +552,8 @@
 "dc_status_failed" = "失败";
 "dc_err_missing" = "文件不存在";
 "dc_err_unzip" = "解压失败，包可能不完整";
+"dc_err_unzip_empty" = "解压失败；IPA 为空或已截断";
+"dc_err_mac_ipa" = "这看起来像 macOS IPA。签名/解密需要完整的带 Payload/*.app 的 iOS IPA。";
 "dc_err_no_binary" = "包里没有可执行文件";
 "dc_err_copy" = "写入失败：%@";
 
