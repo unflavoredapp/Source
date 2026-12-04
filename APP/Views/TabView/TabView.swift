@@ -114,19 +114,13 @@ struct TabbarView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .tint(themeManager.accentColor)
             .background { ContentCanvasBackground().environmentObject(themeManager) }
-            .preferredColorScheme(themeManager.liquidGlassEnabled ? nil : .dark)
+            .preferredColorScheme(.dark)
             .background { TouchProbe().frame(width: 0, height: 0) }
-            .overlay {
-                EdgeProcessBorderOverlay()
-                    .environmentObject(themeManager)
-                    .zIndex(40)
-            }
             .overlay { chromeDropdownLayer }
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: themePalette.panelShown)
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: accountChrome.panelShown)
             .onAppear {
                 themePalette.startCycleIfNeeded()
-                EdgeProcessController.shared.refresh()
             }
             .sheet(isPresented: $accountChrome.presentInstallLog) {
                 NavigationStack {
@@ -297,10 +291,9 @@ struct TabbarView: View {
                 Color.clear.frame(height: reserved)
             }
 
-            // Sparse Particles/Grid also sit above pages when the canvas is fully
-            // opaque, so dynamic backgrounds stay visible without requiring a
-            // lower content fill. Keep under the floating pill (zIndex 20).
-            if themePalette.background != .none, themeManager.contentCanvasOpacity > 0.97 {
+            // Sparse Particles/Grid also sit above pages so dynamic backgrounds
+            // stay visible over solid content canvases. Keep under the floating pill.
+            if themePalette.background != .none {
                 ThemeBackgroundLayer()
                     .allowsHitTesting(false)
                     .ignoresSafeArea()

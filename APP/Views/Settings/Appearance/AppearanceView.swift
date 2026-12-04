@@ -89,75 +89,24 @@ struct AppearanceView: View {
                 }
 
                 NavigationLink {
-                    SettingsIslandView()
+                    SettingsContentLookView()
                         .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
                 } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("settings_island".localized)
-                            Text("settings_island_hint".localized)
+                            Text("appearance_content_look".localized)
+                            Text("appearance_content_look_hint".localized)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     } icon: {
-                        Image(systemName: "dot.radiowaves.left.and.right")
+                        Image(systemName: "rectangle.split.3x1.fill")
                     }
                 }
             } footer: {
                 Text("settings_appearance_chrome_footer".localized)
-                    .font(.caption)
-            }
-
-            Section {
-                Toggle(isOn: $themeManager.liquidGlassEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("appearance_liquid_glass".localized)
-                        Text("appearance_liquid_glass_hint".localized)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .tint(themeManager.accentColor)
-
-                Toggle(isOn: $themeManager.waterEffectEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("appearance_water_effect".localized)
-                        Text("appearance_water_effect_hint".localized)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .tint(themeManager.accentColor)
-                .disabled(!themeManager.liquidGlassEnabled)
-                .opacity(themeManager.liquidGlassEnabled ? 1 : 0.45)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("appearance_content_canvas_opacity".localized)
-                            .font(.system(size: 14))
-                        Spacer()
-                        Text(String(format: "%.0f%%", themeManager.contentCanvasOpacity * 100))
-                            .font(.system(size: 14, weight: .medium, design: .monospaced))
-                            .foregroundColor(themeManager.accentColor)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { themeManager.contentCanvasOpacity },
-                            set: { themeManager.contentCanvasOpacity = $0 }
-                        ),
-                        in: 0.35...1,
-                        step: 0.01
-                    )
-                    .tint(themeManager.accentColor)
-                }
-                .padding(.vertical, 4)
-            } header: {
-                Text("appearance_content_look".localized)
-            } footer: {
-                Text("appearance_content_look_footer".localized)
                     .font(.caption)
             }
         }

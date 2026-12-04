@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// Page canvas that respects content Look — opacity + optional liquid glass atmosphere
-/// so Particles/Grid and custom chrome can show through Browse / Library / Decrypt.
+/// Page canvas driven by Content Look (solid fill + optional accent wash).
 struct ContentCanvasBackground: View {
     @EnvironmentObject private var themeManager: ThemeManager
+    @ObservedObject private var contentLook = ContentLookStore.shared
 
     var body: some View {
+        let look = contentLook.look
         ZStack {
-            if themeManager.liquidGlassEnabled {
-                LiquidGlassBackdrop()
-                    .environmentObject(themeManager)
+            look.canvasColor
+            if look.washOpacity > 0.01 {
+                themeManager.accentColor.opacity(Double(look.washOpacity))
             }
-            Color.black.opacity(themeManager.effectiveContentCanvasOpacity)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)

@@ -314,11 +314,8 @@ final class IslandSettings: ObservableObject {
     }
 
     var shouldPresentEdgeIndicator: Bool {
-        guard isEnabled, showsEdgeIndicator else { return false }
-        if showsEdgeIndicatorOnAllDevices { return true }
-        // Default audience: notch screens (iPhone 13 family). Also show on non-cutout
-        // phones — the rim still works. Skip auto-enable only on hardware DI unless opted in.
-        return DeviceDisplayCutout.current != .dynamicIsland
+        // Edge process lines removed from Appearance — keep presentation off.
+        false
     }
 
     func isVisible(_ kind: String) -> Bool {
