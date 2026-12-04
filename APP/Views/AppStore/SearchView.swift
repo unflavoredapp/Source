@@ -378,8 +378,10 @@ struct SearchView: SwiftUI.View {
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if floatingTop {
-                        // Chrome + optional slim search strip (inside chrome fill, no field pill).
-                        Color.clear.frame(height: storeTopSearchExpanded ? 168 : 112)
+                        // The account chip now has a third line for live Premium time,
+                        // so reserve a little more room to keep the floating chrome
+                        // from crowding or overlapping the first content row.
+                        Color.clear.frame(height: storeTopSearchExpanded ? 180 : 124)
                     }
                 }
                 .overlay(alignment: .top) {
@@ -3289,7 +3291,7 @@ struct SearchView: SwiftUI.View {
         NavigationView {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Image(systemName: "link")
+                    Image(systemName: "magnifyingglass")
                         .foregroundColor(.secondary)
                     TextField("delisted_lookup_placeholder".localized, text: $directInput)
                         .font(.body)

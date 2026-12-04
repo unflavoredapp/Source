@@ -144,23 +144,28 @@ final class InstallFingerprintStore: ObservableObject {
             Self.saveLog(minted)
             self.log = minted
         }
+        let privilegeValue: UnLPrivilege
         if let raw = UserDefaults.standard.string(forKey: privilegeKey),
            let parsed = UnLPrivilege(rawValue: raw) {
-            self.privilege = parsed
+            privilegeValue = parsed
         } else {
-            self.privilege = .standard
+            privilegeValue = .standard
         }
+        self.privilege = privilegeValue
         self.privilegeNote = UserDefaults.standard.string(forKey: privilegeNoteKey)
+        let expiresAt: Date?
         if let expiryString = UserDefaults.standard.string(forKey: premiumExpiresKey) {
-            self.premiumExpiresAt = Self.parseISO8601(expiryString)
+            expiresAt = Self.parseISO8601(expiryString)
         } else {
-            self.premiumExpiresAt = nil
+            expiresAt = nil
         }
+        self.premiumExpiresAt = expiresAt
         let storedPremium = UserDefaults.standard.bool(forKey: premiumKey)
+        // Use locals — Swift forbids reading `self` until every stored property is initialized.
         self.premiumEnabled = Self.isPremiumActive(
             flag: storedPremium,
-            expiresAt: self.premiumExpiresAt,
-            privilege: privilege
+            expiresAt: expiresAt,
+            privilege: privilegeValue
         )
         self.isRegisteredWithAPI = UserDefaults.standard.bool(forKey: registeredKey)
         self.boundAppleIDEmail = UserDefaults.standard.string(forKey: boundAppleIDKey)
