@@ -540,6 +540,8 @@ struct SettingsAccountChip: View {
                             )
                             .clipShape(Capsule())
                     }
+                    // Live premium remaining (seconds) sits under Role.
+                    UnLPremiumCountdown(compact: true)
                     Text(chipSubtitle)
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(themeManager.accentColor)

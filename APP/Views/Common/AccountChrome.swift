@@ -371,6 +371,7 @@ struct AccountDropdownPanel: View {
                         .strokeBorder(fingerprint.privilege.titleColor.opacity(0.45), lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            UnLPremiumCountdown(compact: true)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)

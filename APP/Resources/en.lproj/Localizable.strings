@@ -331,6 +331,9 @@
 "unl_role_vip" = "VIP";
 "unl_role_operator" = "Administration";
 "unl_role_licensed" = "Licensed";
+"unl_premium_prefix" = "Premium";
+"unl_premium_lifetime" = "Lifetime";
+"unl_premium_expired" = "Premium · Expired";
 "activity_section" = "Activity";
 "activity_footer" = "Full transparency: every download, decrypt, install, OTA, and sign — source URLs, methods, paths, and raw transcripts. uN hides nothing.";
 "activity_empty" = "No activity recorded yet. Downloads, decrypts, installs, and OTA transfers will show up here with full detail.";
