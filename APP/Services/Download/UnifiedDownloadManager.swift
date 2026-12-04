@@ -814,6 +814,9 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                         self.requestDestinationPaths.removeValue(forKey: request.id)
                         request.runtime.error = error.localizedDescription
                         request.runtime.status = DownloadStatus.failed
+                        if case .authenticationError = error {
+                            request.runtime.isAuthFailure = true
+                        }
                     }
 
                     if request.runtime.status == .completed {
@@ -992,6 +995,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
               request.runtime.status == DownloadStatus.failed ||
               request.runtime.status == DownloadStatus.cancelled else { return }
 
+        let forceSessionRefresh = request.runtime.isAuthFailure
+            || (request.runtime.error?.localizedCaseInsensitiveContains("authentication") == true)
         request.runtime.error = nil
         request.runtime.isAuthFailure = false
         if request.package.isTestFlight {
@@ -1003,6 +1008,15 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 taskID: request.id,
                 bundle: request.package.bundleIdentifier
             )
+            return
+        }
+        if forceSessionRefresh {
+            Task {
+                _ = try? await AppStore.this.ensureFreshStoreSession(force: true)
+                await MainActor.run {
+                    self.startDownload(for: request)
+                }
+            }
             return
         }
         startDownload(for: request)

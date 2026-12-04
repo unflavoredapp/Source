@@ -709,6 +709,20 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                 DispatchQueue.main.async {
                     completion(.failure(.authenticationError("dl_err_itunes_session_2fa".localized)))
                 }
+            } catch let storeError as StoreError {
+                let mapped: DownloadError
+                switch storeError {
+                case .authenticationFailed, .authenticationFailedWithDetails,
+                     .invalidCredentials, .invalidCredentialsWithDetails:
+                    mapped = .authenticationError(
+                        storeError.errorDescription ?? "store_err_auth_failed".localized
+                    )
+                default:
+                    mapped = .networkError(storeError)
+                }
+                DispatchQueue.main.async {
+                    completion(.failure(mapped))
+                }
             } catch {
                 DispatchQueue.main.async {
                     completion(.failure(.networkError(error)))
