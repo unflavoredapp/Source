@@ -13,14 +13,22 @@ struct SettingsUnLAdminView: View {
     @State private var uniqueInstalls = 0
     @State private var appleBindings = 0
     @State private var retention: UnLAPIClient.RetentionMetrics?
+    @State private var funnel: UnLAPIClient.FunnelMetrics?
+    @State private var people: [UnLAPIClient.PersonCluster] = []
+    @State private var policies: [UnLAPIClient.PolicyPack] = []
+    @State private var lastGrantToken: String?
     @State private var search = ""
     @State private var busy = false
     @State private var banner: String?
     @State private var errorText: String?
+    @State private var matrixExpanded = false
+    @State private var overnightPackOn = false
 
     @State private var quickTarget = ""
     @State private var quickAmount = 3
     @State private var quickUnit = "days"
+
+    private static let featureKeys = ["decrypt", "sign", "inject", "certificates", "updates", "admin"]
 
     private var accent: Color { themeManager.accentColor }
 
@@ -61,8 +69,13 @@ struct SettingsUnLAdminView: View {
                 tokenCard
                 if !adminToken.isEmpty {
                     statsRow
-                    retentionRow
+                    retentionDashboard
+                    funnelCard
+                    policyPackCard
+                    featureMatrixCard
+                    peopleCard
                     quickGrantCard
+                    giftGrantCard
                     searchField
                     Text("settings_unl_admin_list_hint".localized)
                         .font(.caption)
@@ -178,6 +191,10 @@ struct SettingsUnLAdminView: View {
                         tokenDraft = ""
                         users = []
                         retention = nil
+                        funnel = nil
+                        people = []
+                        policies = []
+                        lastGrantToken = nil
                     }
                     .buttonStyle(.bordered)
                 }
@@ -195,31 +212,264 @@ struct SettingsUnLAdminView: View {
         }
     }
 
-    private var retentionRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var retentionDashboard: some View {
+        VStack(alignment: .leading, spacing: 12) {
             Text("settings_unl_admin_retention_title".localized)
                 .font(.system(size: 13, weight: .semibold))
-            HStack(spacing: 10) {
+
+            HStack(alignment: .bottom, spacing: 12) {
                 ForEach(retention?.cohorts ?? defaultCohorts, id: \.id) { cohort in
-                    let rate = cohort.rate.map { String(format: "%.0f%%", $0 * 100) } ?? "—"
-                    statTile(cohort.label ?? "D?", rate)
+                    retentionSpark(cohort)
                 }
             }
-            HStack(spacing: 10) {
-                statTile(
+
+            HStack(spacing: 8) {
+                activityChip(
                     "settings_unl_admin_stat_active".localized,
-                    "\(retention?.activity?.active24h ?? users.filter { ($0.resolvedActivity.status ?? "") == "active" }.count)"
+                    retention?.activity?.active24h ?? users.filter { ($0.resolvedActivity.status ?? "") == "active" }.count,
+                    .green
                 )
-                statTile(
+                activityChip(
+                    "settings_unl_admin_stat_idle".localized,
+                    retention?.activity?.idle72h ?? 0,
+                    .orange
+                )
+                activityChip(
                     "settings_unl_admin_stat_banned".localized,
-                    "\(retention?.totals?.banned ?? users.filter(\.isBanned).count)"
-                )
-                statTile(
-                    "settings_unl_admin_stat_premium".localized,
-                    "\(retention?.totals?.premiumActive ?? users.filter { $0.premium == true }.count)"
+                    retention?.totals?.banned ?? users.filter(\.isBanned).count,
+                    .red
                 )
             }
         }
+        .padding(14)
+        .background(panelBackground)
+    }
+
+    private func retentionSpark(_ cohort: UnLAPIClient.RetentionCohort) -> some View {
+        let rate = cohort.rate ?? 0
+        let pct = max(0, min(1, rate))
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(cohort.label ?? "D?")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            ZStack(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(height: 56)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(accent.opacity(0.85))
+                    .frame(height: max(4, 56 * pct))
+            }
+            Text(cohort.rate.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
+                .font(.system(size: 15, weight: .bold).monospacedDigit())
+            if let eligible = cohort.eligible, let returned = cohort.returned {
+                Text("\(returned)/\(eligible)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func activityChip(_ title: String, _ value: Int, _ color: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text("\(value)")
+                .font(.system(size: 13, weight: .bold).monospacedDigit())
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(color.opacity(0.12))
+        .clipShape(Capsule())
+    }
+
+    private var funnelCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("settings_unl_admin_funnel_title".localized)
+                .font(.system(size: 13, weight: .semibold))
+            if let stages = funnel?.stages, !stages.isEmpty {
+                ForEach(stages) { stage in
+                    HStack {
+                        Text(stage.label ?? stage.id)
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Text("\(stage.count ?? 0)")
+                            .font(.system(size: 13, weight: .bold).monospacedDigit())
+                        if let rate = stage.rate {
+                            Text(String(format: "%.0f%%", rate * 100))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                        }
+                    }
+                }
+            } else {
+                Text("settings_unl_admin_funnel_empty".localized)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(panelBackground)
+    }
+
+    private var policyPackCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("settings_unl_admin_policy_title".localized)
+                .font(.system(size: 13, weight: .semibold))
+            Text("settings_unl_admin_policy_hint".localized)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Toggle(isOn: Binding(
+                get: { overnightPackOn },
+                set: { enabled in Task { await setOvernightPack(enabled) } }
+            )) {
+                Text("settings_unl_admin_policy_overnight".localized)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .tint(accent)
+            if !policies.isEmpty {
+                ForEach(policies) { policy in
+                    HStack {
+                        Text(policy.name ?? policy.id)
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Text((policy.active == true) ? "ON" : "OFF")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle((policy.active == true) ? accent : .secondary)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(panelBackground)
+    }
+
+    private var featureMatrixCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { matrixExpanded.toggle() }
+            } label: {
+                HStack {
+                    Text("settings_unl_admin_matrix_title".localized)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(matrixExpanded ? 180 : 0))
+                }
+            }
+            .buttonStyle(.plain)
+
+            if matrixExpanded {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text("Code")
+                                .frame(width: 128, alignment: .leading)
+                            ForEach(Self.featureKeys, id: \.self) { key in
+                                Text(String(key.prefix(4)))
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .frame(width: 44)
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+
+                        ForEach(filtered.prefix(40)) { user in
+                            HStack(spacing: 8) {
+                                Text(user.code)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .lineLimit(1)
+                                    .frame(width: 128, alignment: .leading)
+                                ForEach(Self.featureKeys, id: \.self) { key in
+                                    let on = user.features?.value(for: key) ?? false
+                                    Button {
+                                        Task { await setFeature(user.code, key: key, enabled: !on) }
+                                    } label: {
+                                        Image(systemName: on ? "checkmark.square.fill" : "square")
+                                            .foregroundStyle(on ? accent : .secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .frame(width: 44)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HStack {
+                    Button("settings_unl_admin_matrix_disable_inject".localized) {
+                        Task { await bulkFeatures(["inject": false]) }
+                    }
+                    Button("settings_unl_admin_matrix_disable_sign".localized) {
+                        Task { await bulkFeatures(["sign": false]) }
+                    }
+                }
+                .font(.caption.weight(.semibold))
+            }
+        }
+        .padding(14)
+        .background(panelBackground)
+    }
+
+    private var peopleCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("settings_unl_admin_people_title".localized)
+                .font(.system(size: 13, weight: .semibold))
+            if people.isEmpty {
+                Text("settings_unl_admin_people_empty".localized)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(people.prefix(8)) { cluster in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(cluster.key ?? cluster.id)
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(String(format: "settings_unl_admin_people_codes_fmt".localized, cluster.codeCount ?? (cluster.codes?.count ?? 0)))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let codes = cluster.codes, !codes.isEmpty {
+                            Text(codes.joined(separator: " · "))
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .padding(14)
+        .background(panelBackground)
+    }
+
+    private var giftGrantCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("settings_unl_admin_gift_title".localized)
+                .font(.system(size: 13, weight: .semibold))
+            Button {
+                Task { await createGiftGrant() }
+            } label: {
+                Text("settings_unl_admin_gift_create".localized)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(accent)
+            .disabled(busy)
+            if let lastGrantToken {
+                Text(lastGrantToken)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .foregroundStyle(accent)
+            }
+        }
+        .padding(14)
+        .background(panelBackground)
     }
 
     private var defaultCohorts: [UnLAPIClient.RetentionCohort] {
@@ -308,6 +558,18 @@ struct SettingsUnLAdminView: View {
             appleBindings = payload.appleIdBindings ?? 0
             if let metrics = try? await UnLAPIClient.adminRetentionMetrics(token: token) {
                 retention = metrics
+            }
+            if let funnelMetrics = try? await UnLAPIClient.adminFunnelMetrics(token: token) {
+                funnel = funnelMetrics
+            }
+            if let peoplePayload = try? await UnLAPIClient.adminPeople(token: token) {
+                people = peoplePayload.people ?? []
+            }
+            if let policyPayload = try? await UnLAPIClient.adminPolicies(token: token) {
+                policies = policyPayload.items ?? []
+                overnightPackOn = policies.contains {
+                    ($0.policyID == "overnight_lock" || $0.id == "overnight_lock") && $0.active == true
+                }
             }
             banner = "settings_unl_admin_refreshed".localized
         } catch {
@@ -426,6 +688,70 @@ struct SettingsUnLAdminView: View {
             _ = try await UnLAPIClient.adminSetFeatures(token: token, code: code, reset: true)
             banner = "settings_unl_admin_features_reset".localized
             await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func bulkFeatures(_ features: [String: Bool]) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminBulkFeatures(token: token, all: true, features: features)
+            banner = "settings_unl_admin_features_saved".localized
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func setOvernightPack(_ enabled: Bool) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminUpsertPolicy(
+                token: token,
+                id: "overnight_lock",
+                name: "Overnight lock",
+                active: enabled,
+                features: ["inject": false, "sign": false],
+                applyAll: true
+            )
+            overnightPackOn = enabled
+            banner = enabled
+                ? "settings_unl_admin_policy_on".localized
+                : "settings_unl_admin_policy_off".localized
+            await refresh()
+        } catch {
+            overnightPackOn = !enabled
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func createGiftGrant() async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let lifetime = quickUnit == "lifetime"
+            let response = try await UnLAPIClient.adminCreateGrant(
+                token: token,
+                amount: lifetime ? nil : quickAmount,
+                unit: lifetime ? nil : quickUnit,
+                lifetime: lifetime,
+                maxUses: 1,
+                note: "admin gift"
+            )
+            lastGrantToken = response.grant?.token
+            banner = "settings_unl_admin_gift_created".localized
         } catch {
             errorText = error.localizedDescription
         }

@@ -11,6 +11,8 @@ struct App: SwiftUI.App {
     @State private var languageToggle = false
     @State private var isAppInitialized = false
     @State private var showOnboarding = !OnboardingView.isCompleted
+    @State private var showWhatsNew = false
+    @State private var whatsNewReleases: [AppChangelog.Release] = []
 
     init() {
         CrashLogger.install()
@@ -61,6 +63,13 @@ struct App: SwiftUI.App {
                             languageToggle.toggle()
                         }
                         .appPresentationHost()
+                        .sheet(isPresented: $showWhatsNew) {
+                            WhatsNewSheet(releases: whatsNewReleases)
+                                .environmentObject(themeManager)
+                        }
+                        .onAppear {
+                            presentWhatsNewIfNeeded()
+                        }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -72,6 +81,17 @@ struct App: SwiftUI.App {
             .onAppear {
                 performDelayedInitialization()
             }
+        }
+    }
+
+    private func presentWhatsNewIfNeeded() {
+        guard !showOnboarding else { return }
+        let unseen = WhatsNewStore.unseenReleases()
+        guard WhatsNewStore.shouldPresent, !unseen.isEmpty else { return }
+        whatsNewReleases = unseen
+        // Slight delay so the tab chrome settles before the sheet.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            showWhatsNew = true
         }
     }
 

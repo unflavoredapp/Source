@@ -23,6 +23,13 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 | `GET` | `/admin/users/:code/logs` | bearer | Activity terminal for one code (`?kind=` filter) |
 | `GET` | `/admin/features` | bearer | Feature catalog + per-role defaults |
 | `GET` | `/admin/metrics/retention` | bearer | D1/D7/D30 retention + activity buckets |
+| `GET` | `/admin/metrics/funnel` | bearer | Mint → register → Apple → premium → cert → signed funnel |
+| `GET` | `/admin/people` | bearer | Cluster installs by Apple ID / shared IP |
+| `GET`/`PUT`/`DELETE` | `/admin/policies` | bearer | Named kill-switch / feature packs |
+| `PUT` | `/admin/features/bulk` | bearer | Bulk feature toggles for the matrix |
+| `GET`/`POST` | `/admin/grants` | bearer | Create redeemable premium gift tokens |
+| `POST` | `/v1/grants/redeem` | UnL code | Redeem a gift token onto a code |
+| `POST`/`GET`/`PATCH` | `/v1/jobs` | UnL code | Durable decrypt/sign/install jobs + resume |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
 | `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |
 | `PUT` | `/admin/licenses/:code/premium` | bearer | Grant / extend / revoke timed premium |

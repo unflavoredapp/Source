@@ -1592,6 +1592,10 @@ struct DownloadCardView: SwiftUI.View {
                 )
 
                 connectionRow
+
+                if status == .failed {
+                    downloadFailureDoctor
+                }
             }
 
             if status == DownloadStatus.completed {
@@ -2613,6 +2617,100 @@ struct DownloadCardView: SwiftUI.View {
         } catch {
         }
         return nil
+    }
+
+    private var downloadFailureDoctor: some View {
+        let isAuth = request.runtime.isAuthFailure
+            || (request.runtime.error?.localizedCaseInsensitiveContains("authentication") == true)
+        let family = request.package.deviceFamily
+        let account = AppStore.this.selectedAccount
+        let sessionAge = sessionAgeLabel()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "stethoscope")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(isAuth ? Color.orange : Color.secondary)
+                Text("download_doctor_title".localized)
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                doctorLine("download_doctor_family".localized, family.displayName)
+                doctorLine("download_doctor_session".localized, sessionAge)
+                if let email = account?.email, !email.isEmpty {
+                    doctorLine("download_doctor_appleid".localized, email)
+                }
+                doctorLine(
+                    "download_doctor_endpoint".localized,
+                    family == .mac
+                        ? "download_doctor_endpoint_mac".localized
+                        : "download_doctor_endpoint_phone".localized
+                )
+                if let error = request.runtime.error, !error.isEmpty {
+                    doctorLine("download_doctor_error".localized, error)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    forceReauthAndRetry()
+                } label: {
+                    Text(isAuth
+                        ? "download_doctor_force_reauth".localized
+                        : "download_doctor_retry".localized)
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isAuth ? .orange : themeManager.accentColor)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func doctorLine(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 88, alignment: .leading)
+            Text(value)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func sessionAgeLabel() -> String {
+        let url = SessionFileStore.fileURL
+        guard
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+            let date = attrs[.modificationDate] as? Date
+        else {
+            return "download_doctor_session_unknown".localized
+        }
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
+        if seconds < 60 { return String(format: "download_doctor_session_seconds_fmt".localized, seconds) }
+        if seconds < 3600 { return String(format: "download_doctor_session_minutes_fmt".localized, seconds / 60) }
+        return String(format: "download_doctor_session_hours_fmt".localized, seconds / 3600)
+    }
+
+    private func forceReauthAndRetry() {
+        request.runtime.isAuthFailure = true
+        request.runtime.error = nil
+        UnifiedDownloadManager.shared.resumeDownload(request: request)
     }
 
     private func retryDownload() {
