@@ -52,7 +52,8 @@ struct OnboardingView: View {
             ZStack {
                 // Icon-navy splash (no white fill) → original FlatChrome.
                 Color(red: 0.012, green: 0.08, blue: 0.28).ignoresSafeArea()
-                FlatChrome.canvas
+                ContentCanvasBackground()
+                    .environmentObject(themeManager)
                     .ignoresSafeArea()
                     .opacity(chromeBlend)
 

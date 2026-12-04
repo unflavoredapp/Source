@@ -92,7 +92,8 @@ struct SourceDetailView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            FlatChrome.canvas.ignoresSafeArea()
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
 
             List {
                 if let error {

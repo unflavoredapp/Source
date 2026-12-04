@@ -40,7 +40,10 @@ struct InstallLogView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .background(FlatChrome.canvas.ignoresSafeArea())
+        .background {
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
+        }
         .navigationTitle("unl_install_log_title".localized)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)

@@ -2398,7 +2398,8 @@ struct SearchView: SwiftUI.View {
     var versionPickerSheet: some SwiftUI.View {
         NavigationStack {
             ZStack {
-                FlatChrome.canvas.ignoresSafeArea()
+                ContentCanvasBackground()
+                    .environmentObject(themeManager)
 
                 VStack(spacing: 0) {
                     versionPickerAccountIndicator

@@ -108,16 +108,9 @@ struct LiquidGlassBackdrop: View {
     @EnvironmentObject private var themeManager: ThemeManager
 
     var body: some View {
-        Group {
-            if themeManager.liquidGlassEnabled {
-                Color(red: 0.086, green: 0.094, blue: 0.118)
-            } else {
-                FlatChrome.canvas
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        // Same canvas + accent wash as tab roots so sheets/pushes stay consistent.
+        ContentCanvasBackground()
+            .environmentObject(themeManager)
     }
 }
 

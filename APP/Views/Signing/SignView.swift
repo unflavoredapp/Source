@@ -362,7 +362,8 @@ struct SignView: SwiftUI.View {
 
     var body: some SwiftUI.View {
         ZStack {
-            FlatChrome.canvas.ignoresSafeArea()
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16.5) {

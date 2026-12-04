@@ -366,6 +366,18 @@ struct SettingsContentLookView: View {
         let accent = themeManager.accentColor
         return ZStack {
             look.canvasColor
+            RadialGradient(
+                colors: [accent.opacity(0.22), .clear],
+                center: .topTrailing,
+                startRadius: 0,
+                endRadius: 180
+            )
+            RadialGradient(
+                colors: [accent.opacity(0.10), .clear],
+                center: .bottomLeading,
+                startRadius: 0,
+                endRadius: 180
+            )
             if look.washOpacity > 0.01 {
                 accent.opacity(Double(look.washOpacity))
             }

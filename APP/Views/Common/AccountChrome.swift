@@ -478,7 +478,7 @@ struct AccountDropdownPanel: View {
                 accountChrome.panelShown = false
                 accountChrome.presentAppearance = true
             }
-            gridTile(systemImage: "checkmark.seal.fill", title: "settings_signing_certificates".localized.uppercased(), tint: .green) {
+            gridTile(assetImage: "CertSeal", title: "settings_signing_certificates".localized.uppercased(), tint: .green) {
                 accountChrome.panelShown = false
                 accountChrome.presentCertificates = true
             }
@@ -494,14 +494,38 @@ struct AccountDropdownPanel: View {
     }
 
     private func gridTile(systemImage: String, title: String, tint: Color, action: @escaping () -> Void) -> some View {
+        gridTileBody(title: title, action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(tint.opacity(0.85))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private func gridTile(assetImage: String, title: String, tint: Color, action: @escaping () -> Void) -> some View {
+        gridTileBody(title: title, action: action) {
+            Image(assetImage)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 34, height: 34)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(tint.opacity(0.35), lineWidth: 1)
+                )
+        }
+    }
+
+    private func gridTileBody<Glyph: View>(
+        title: String,
+        action: @escaping () -> Void,
+        @ViewBuilder glyph: () -> Glyph
+    ) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(tint.opacity(0.85))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                glyph()
                 Text(title)
                     .font(.system(size: 9, weight: .heavy, design: .monospaced))
                     .foregroundStyle(.white)
