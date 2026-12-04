@@ -240,6 +240,31 @@ struct AccountDropdownConfig: Equatable {
     static let maxCornerRadius: CGFloat = 32
 }
 
+/// Look + corner radius for the top-bar Theme (paint palette) dropdown panel.
+struct ThemePanelConfig: Equatable {
+    var cornerRadius: CGFloat
+    var appearance: FloatingChromeAppearance
+
+    static let `default` = ThemePanelConfig(
+        cornerRadius: 20,
+        appearance: FloatingChromeAppearance(
+            useMaterial: true,
+            fillBrightness: 0.10,
+            fillOpacity: 0.92,
+            tintRed: 0,
+            tintGreen: 0,
+            tintBlue: 0,
+            tintOpacity: 0,
+            borderOpacity: 0.30,
+            shadowOpacity: 0.50,
+            shadowRadius: 18
+        )
+    )
+
+    static let minCornerRadius: CGFloat = 12
+    static let maxCornerRadius: CGFloat = 32
+}
+
 enum ScreenSafeArea {
     static var bottom: CGFloat {
         for scene in UIApplication.shared.connectedScenes {
@@ -282,6 +307,10 @@ final class TabBarStyleManager: ObservableObject {
         didSet { saveAccountDropdownConfig(accountDropdownConfig, prefix: "AccountDropdown") }
     }
 
+    @Published var themePanelConfig: ThemePanelConfig {
+        didSet { saveThemePanelConfig(themePanelConfig, prefix: "ThemePanel") }
+    }
+
     var activeConfig: FloatingTabBarConfig {
         get { floatingConfig }
         set { floatingConfig = newValue }
@@ -296,6 +325,7 @@ final class TabBarStyleManager: ObservableObject {
         self.floatingConfig = Self.loadTabConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
         self.topBarConfig = Self.loadTopConfig(prefix: "FloatingTopBar", fallback: .default)
         self.accountDropdownConfig = Self.loadAccountDropdownConfig(prefix: "AccountDropdown", fallback: .default)
+        self.themePanelConfig = Self.loadThemePanelConfig(prefix: "ThemePanel", fallback: .default)
     }
 
     func resetActiveConfig() {
@@ -312,6 +342,10 @@ final class TabBarStyleManager: ObservableObject {
 
     func resetAccountDropdownConfig() {
         accountDropdownConfig = .default
+    }
+
+    func resetThemePanelConfig() {
+        themePanelConfig = .default
     }
 
     // MARK: - Persistence
@@ -407,6 +441,20 @@ final class TabBarStyleManager: ObservableObject {
     }
 
     private func saveAccountDropdownConfig(_ config: AccountDropdownConfig, prefix: String) {
+        UserDefaults.standard.set(Float(config.cornerRadius), forKey: "\(prefix)_cornerRadius")
+        saveAppearance(config.appearance, prefix: prefix)
+    }
+
+    private static func loadThemePanelConfig(prefix: String, fallback: ThemePanelConfig) -> ThemePanelConfig {
+        var config = fallback
+        if UserDefaults.standard.object(forKey: "\(prefix)_cornerRadius") != nil {
+            config.cornerRadius = CGFloat(UserDefaults.standard.float(forKey: "\(prefix)_cornerRadius"))
+        }
+        config.appearance = loadAppearance(prefix: prefix, fallback: fallback.appearance)
+        return config
+    }
+
+    private func saveThemePanelConfig(_ config: ThemePanelConfig, prefix: String) {
         UserDefaults.standard.set(Float(config.cornerRadius), forKey: "\(prefix)_cornerRadius")
         saveAppearance(config.appearance, prefix: prefix)
     }

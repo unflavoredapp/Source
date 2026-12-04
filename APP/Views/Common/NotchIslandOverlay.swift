@@ -100,17 +100,13 @@ struct EdgeProcessBorderOverlay: View {
         Group {
             if islandSettings.shouldPresentEdgeIndicator, let item = controller.activeItem {
                 GeometryReader { geo in
-                    let config: EdgeIndicatorConfig = {
-                        var value = islandSettings.edgeConfig
-                        value.kind = .edge
-                        return value
-                    }()
+                    let config = islandSettings.edgeConfig
                     let tint = borderTint(for: item, config: config)
                     let progress = min(max(item.progress, 0.02), 1)
 
                     ZStack {
                         indicatorContent(
-                            kind: .edge,
+                            kind: config.kind,
                             item: item,
                             config: config,
                             tint: tint,

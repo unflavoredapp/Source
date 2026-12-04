@@ -66,6 +66,25 @@ class ThemeManager: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// 0…1 opacity of the solid page canvas over theme wallpaper / liquid glass.
+    /// Lower values let Particles/Grid and atmosphere show through content surfaces.
+    @Published var contentCanvasOpacity: Double = {
+        if UserDefaults.standard.object(forKey: "APP.contentCanvasOpacity") == nil { return 1.0 }
+        return min(1, max(0, UserDefaults.standard.double(forKey: "APP.contentCanvasOpacity")))
+    }() {
+        didSet {
+            UserDefaults.standard.set(contentCanvasOpacity, forKey: "APP.contentCanvasOpacity")
+            objectWillChange.send()
+        }
+    }
+
+    /// Soften the solid fill a touch when liquid glass atmosphere is on.
+    var effectiveContentCanvasOpacity: Double {
+        let base = min(1, max(0, contentCanvasOpacity))
+        if liquidGlassEnabled { return min(base, max(0.35, base * 0.92)) }
+        return base
+    }
+
     @Published var accentColor: Color = Color(hex: "#007AFF") {
         didSet {
             updateWindowTintColor()

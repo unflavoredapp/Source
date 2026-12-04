@@ -113,7 +113,7 @@ struct TabbarView: View {
         rootContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .tint(themeManager.accentColor)
-            .background(FlatChrome.canvas.ignoresSafeArea())
+            .background { ContentCanvasBackground().environmentObject(themeManager) }
             .preferredColorScheme(themeManager.liquidGlassEnabled ? nil : .dark)
             .background { TouchProbe().frame(width: 0, height: 0) }
             .overlay {
@@ -192,27 +192,17 @@ struct TabbarView: View {
                             accountChrome.closeIfAllowed()
                         }
                     if themePalette.panelShown {
+                        // ThemePanel owns Look chrome (radius / border / shadow / GIF).
                         ThemePanel()
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .stroke(PaletteChrome.accent.opacity(0.3), lineWidth: 1)
-                            )
-                            .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
                             .padding(.leading, 12)
                             .padding(.top, g.safeAreaInsets.top + 54)
                             .transition(.scale(scale: 0.94, anchor: .topLeading).combined(with: .opacity))
                     }
                     if accountChrome.panelShown {
+                        // AccountDropdownPanel owns Look chrome — avoid a second clip/stroke.
                         AccountDropdownPanel()
                             .environmentObject(themeManager)
                             .environmentObject(AppStore.this)
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                            )
-                            .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .padding(.trailing, 12)
                             .padding(.top, g.safeAreaInsets.top + 100)
@@ -282,7 +272,15 @@ struct TabbarView: View {
         let bottomLift = max(0, config.bottomOffset) + homeLift
         let reserved = tabHeight + bottomLift + 8
         return ZStack(alignment: .bottom) {
-            FlatChrome.canvas.ignoresSafeArea()
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
+
+            // Theme wallpaper under translucent page canvases.
+            if themePalette.background != .none {
+                ThemeBackgroundLayer()
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea()
+            }
 
             // Keep every tab page alive so style switches don't remount
             // NavigationStacks (and dismiss Settings → Tab Bar).
@@ -299,10 +297,10 @@ struct TabbarView: View {
                 Color.clear.frame(height: reserved)
             }
 
-            // Particles/Grid are sparse overlays — they must sit above opaque page
-            // canvases (FlatChrome.canvas) or they disappear. Keep under the floating
-            // pill (zIndex 20) so #209's "not over the dock" intent still holds.
-            if themePalette.background != .none {
+            // Sparse Particles/Grid also sit above pages when the canvas is fully
+            // opaque, so dynamic backgrounds stay visible without requiring a
+            // lower content fill. Keep under the floating pill (zIndex 20).
+            if themePalette.background != .none, themeManager.contentCanvasOpacity > 0.97 {
                 ThemeBackgroundLayer()
                     .allowsHitTesting(false)
                     .ignoresSafeArea()

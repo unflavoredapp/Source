@@ -186,6 +186,8 @@ struct ThemePaletteButton: View {
 
 struct ThemePanel: View {
     @ObservedObject private var theme = ThemePaletteController.shared
+    @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
     @State private var wheelShown = false
     @State private var hexText = ""
     @State private var hue: Double = 0
@@ -195,6 +197,8 @@ struct ThemePanel: View {
     @State private var lastLive = Date.distantPast
 
     private var draft: Color { Color(hue: hue, saturation: sat, brightness: bri) }
+    private var panelConfig: ThemePanelConfig { tabBarStyleManager.themePanelConfig }
+    private var panelAppearance: FloatingChromeAppearance { panelConfig.appearance }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -329,15 +333,36 @@ struct ThemePanel: View {
         }
         .padding(12)
         .frame(width: 230)
-        .background {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color(white: 0.10).opacity(0.92))
-                )
-        }
+        .background { themePanelChromeBackground }
+        .clipShape(RoundedRectangle(cornerRadius: panelConfig.cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: panelConfig.cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(panelAppearance.borderOpacity), lineWidth: 1)
+        )
+        .shadow(
+            color: .black.opacity(panelAppearance.shadowOpacity),
+            radius: panelAppearance.shadowRadius,
+            y: 8
+        )
         .onAppear { sync() }
+    }
+
+    private var themePanelChromeBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: panelConfig.cornerRadius, style: .continuous)
+        let gif = barGiphy.theme
+        return ZStack {
+            if panelAppearance.useMaterial {
+                shape.fill(.ultraThinMaterial)
+            }
+            shape.fill(panelAppearance.fillColor)
+            if gif.isActive {
+                ChromeBarGIFFill(media: gif)
+                    .clipShape(shape)
+            }
+            if panelAppearance.tintOpacity > 0.01 {
+                shape.fill(panelAppearance.tintColor)
+            }
+        }
     }
 
     private func sync() {

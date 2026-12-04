@@ -103,6 +103,17 @@ struct SettingsIslandView: View {
                 edgePreview
                     .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
 
+                Picker("live_island_kind".localized, selection: kindBinding) {
+                    ForEach(EdgeIndicatorKind.selectableCases) { kind in
+                        Text(kind.titleKey.localized).tag(kind)
+                    }
+                }
+
+                Text(islandSettings.edgeConfig.kind.hintKey.localized)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 DisclosureGroup(isExpanded: $showAdvanced) {
                     Picker("live_island_edge_anim".localized, selection: animationStyleBinding) {
                         ForEach(EdgeBorderAnimationStyle.allCases) { style in
@@ -199,13 +210,6 @@ struct SettingsIslandView: View {
             }
             .disabled(!islandSettings.isEnabled)
             .opacity(islandSettings.isEnabled ? 1 : 0.45)
-            .onAppear {
-                if islandSettings.edgeConfig.kind != .edge {
-                    var config = islandSettings.edgeConfig
-                    config.kind = .edge
-                    islandSettings.edgeConfig = config
-                }
-            }
         }
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -259,6 +263,18 @@ struct SettingsIslandView: View {
         if islandSettings.showsDecrypt { count += 1 }
         if islandSettings.showsInstall { count += 1 }
         return count == 0 ? "—" : "\(count)/4"
+    }
+
+    private var kindBinding: Binding<EdgeIndicatorKind> {
+        Binding(
+            get: { islandSettings.edgeConfig.kind },
+            set: { kind in
+                var config = islandSettings.edgeConfig
+                config.kind = kind
+                islandSettings.edgeConfig = config
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        )
     }
 
     private var colorModeBinding: Binding<EdgeBorderColorMode> {
@@ -323,8 +339,7 @@ struct SettingsIslandView: View {
     }
 
     private var edgePreview: some View {
-        var config = islandSettings.edgeConfig
-        config.kind = .edge
+        let config = islandSettings.edgeConfig
         let tint = previewTint.opacity(config.opacity)
         return ZStack {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -336,16 +351,50 @@ struct SettingsIslandView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 6)
 
-            previewStroke(
-                shape: DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset),
-                config: config,
-                line: max(1.5, config.borderWidth),
-                trimTo: config.animationStyle == .progress ? 0.42 : 1
-            )
+            switch config.kind {
+            case .edge:
+                previewStroke(
+                    shape: DisplayEdgeBorderShape(cutout: .notch, inset: 8 + config.cornerInset),
+                    config: config,
+                    line: max(1.5, config.borderWidth),
+                    trimTo: config.animationStyle == .progress ? 0.42 : 1
+                )
+            case .capsule:
+                Capsule(style: .continuous)
+                    .fill(tint.opacity(0.85))
+                    .frame(width: 120, height: 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 36)
+            case .ambient:
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(tint.opacity(0.55), lineWidth: 10)
+                    .blur(radius: 8)
+            case .corners:
+                ForEach(0..<4, id: \.self) { i in
+                    let tl = i == 0 || i == 2
+                    let top = i < 2
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(tint)
+                        .frame(width: 18, height: 3)
+                        .frame(
+                            maxWidth: .infinity,
+                            maxHeight: .infinity,
+                            alignment: Alignment(horizontal: tl ? .leading : .trailing, vertical: top ? .top : .bottom)
+                        )
+                        .padding(14)
+                }
+            case .orb:
+                Circle()
+                    .fill(tint)
+                    .frame(width: 18, height: 18)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.top, 28)
+                    .padding(.trailing, 28)
+            }
 
             VStack(spacing: 6) {
                 Spacer(minLength: 36)
-                Text("live_island_kind_edge".localized)
+                Text(config.kind.titleKey.localized)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
                 Spacer(minLength: 12)

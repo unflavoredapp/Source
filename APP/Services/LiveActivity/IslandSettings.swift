@@ -25,8 +25,7 @@ enum EdgeBorderColorMode: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// In-app process indicator style. Product surface is edge-line only;
-/// other raw values are kept for persistence migration and forced to `.edge`.
+/// In-app process indicator style — edge rim, capsule, ambient wash, corners, or orb.
 enum EdgeIndicatorKind: String, CaseIterable, Identifiable, Equatable {
     case edge
     case capsule
@@ -36,8 +35,8 @@ enum EdgeIndicatorKind: String, CaseIterable, Identifiable, Equatable {
 
     var id: String { rawValue }
 
-    /// Only the edge rim is offered in Settings.
-    static var selectableCases: [EdgeIndicatorKind] { [.edge] }
+    /// All indicator kinds are offered in Settings.
+    static var selectableCases: [EdgeIndicatorKind] { Array(allCases) }
 
     var titleKey: String {
         switch self {
@@ -52,15 +51,29 @@ enum EdgeIndicatorKind: String, CaseIterable, Identifiable, Equatable {
     var hintKey: String {
         switch self {
         case .edge: return "live_island_kind_edge_hint"
-        case .capsule, .ambient, .corners, .orb: return "live_island_kind_edge_hint"
+        case .capsule: return "live_island_kind_capsule_hint"
+        case .ambient: return "live_island_kind_ambient_hint"
+        case .corners: return "live_island_kind_corners_hint"
+        case .orb: return "live_island_kind_orb_hint"
         }
     }
 
-    var usesEdgeLayout: Bool { true }
-    var usesEdgeAnimation: Bool { true }
+    var usesEdgeLayout: Bool {
+        switch self {
+        case .edge, .ambient, .corners: return true
+        case .capsule, .orb: return false
+        }
+    }
 
-    /// Map legacy non-line kinds onto the edge rim.
-    var resolved: EdgeIndicatorKind { .edge }
+    var usesEdgeAnimation: Bool {
+        switch self {
+        case .edge: return true
+        case .capsule, .ambient, .corners, .orb: return false
+        }
+    }
+
+    /// Identity — persisted kinds stay as selected.
+    var resolved: EdgeIndicatorKind { self }
 }
 
 /// Motion style for the screen-edge process indicator (not just a static line).
@@ -349,7 +362,6 @@ final class IslandSettings: ObservableObject {
         let defaults = UserDefaults.standard
         if let kindRaw = defaults.string(forKey: "\(prefix)_kind"),
            let kind = EdgeIndicatorKind(rawValue: kindRaw) {
-            // Force edge-line only — migrate any prior capsule/ambient/corners/orb choice.
             config.kind = kind.resolved
         } else {
             config.kind = .edge

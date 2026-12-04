@@ -1223,6 +1223,17 @@
 "download_waiting_sample" = "Waiting for samples…";
 "settings_appearance_color" = "外观与颜色";
 "settings_appearance_hint" = "底栏、顶栏与边缘指示";
+"chrome_theme_panel" = "主题面板";
+"chrome_theme_panel_hint" = "调色板下拉的外观与 GIF 填充。";
+"chrome_theme_panel_footer" = "控制顶栏调色板图标打开的紧凑主题下拉。";
+"chrome_theme_panel_preview_hint" = "强调色 · 背景 · 循环";
+"appearance_content_look" = "内容外观";
+"appearance_content_look_footer" = "液态玻璃与画布不透明度作用于浏览、资料库、解密、已签名与设置。降低画布可让粒子/网格透出。";
+"appearance_liquid_glass" = "液态玻璃";
+"appearance_liquid_glass_hint" = "页面内容背后的氛围渐变背景。";
+"appearance_water_effect" = "水波效果";
+"appearance_water_effect_hint" = "开启液态玻璃时的轻微涟漪层。";
+"appearance_content_canvas_opacity" = "页面画布不透明度";
 "settings_appearance_chrome_footer" = "主题色与调色板在顶栏画板图标里。这里自定义底栏、顶栏与边缘指示。";
 "settings_tab_bar" = "Tab Bar";
 "settings_sound" = "Sound Effects";
