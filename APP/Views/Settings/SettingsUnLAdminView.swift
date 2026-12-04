@@ -12,6 +12,7 @@ struct SettingsUnLAdminView: View {
     @State private var users: [UnLAPIClient.AdminUser] = []
     @State private var uniqueInstalls = 0
     @State private var appleBindings = 0
+    @State private var retention: UnLAPIClient.RetentionMetrics?
     @State private var search = ""
     @State private var busy = false
     @State private var banner: String?
@@ -60,6 +61,7 @@ struct SettingsUnLAdminView: View {
                 tokenCard
                 if !adminToken.isEmpty {
                     statsRow
+                    retentionRow
                     quickGrantCard
                     searchField
                     Text("settings_unl_admin_list_hint".localized)
@@ -72,7 +74,12 @@ struct SettingsUnLAdminView: View {
                             accent: accent,
                             onSetRole: { role in Task { await setRole(user.code, role: role) } },
                             onGrant3Days: { Task { await grant(code: user.code, amount: 3, unit: "days") } },
-                            onRevoke: { Task { await revoke(user.code) } }
+                            onRevoke: { Task { await revoke(user.code) } },
+                            onToggleBan: { Task { await setBan(user.code, banned: !(user.banned == true)) } },
+                            onToggleFeature: { key, enabled in
+                                Task { await setFeature(user.code, key: key, enabled: enabled) }
+                            },
+                            onResetFeatures: { Task { await resetFeatures(user.code) } }
                         )
                     }
                 }
@@ -170,6 +177,7 @@ struct SettingsUnLAdminView: View {
                         adminToken = ""
                         tokenDraft = ""
                         users = []
+                        retention = nil
                     }
                     .buttonStyle(.bordered)
                 }
@@ -185,6 +193,41 @@ struct SettingsUnLAdminView: View {
             statTile("settings_unl_admin_stat_users".localized, "\(users.count)")
             statTile("settings_unl_admin_stat_apple".localized, "\(appleBindings)")
         }
+    }
+
+    private var retentionRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("settings_unl_admin_retention_title".localized)
+                .font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 10) {
+                ForEach(retention?.cohorts ?? defaultCohorts, id: \.id) { cohort in
+                    let rate = cohort.rate.map { String(format: "%.0f%%", $0 * 100) } ?? "—"
+                    statTile(cohort.label ?? "D?", rate)
+                }
+            }
+            HStack(spacing: 10) {
+                statTile(
+                    "settings_unl_admin_stat_active".localized,
+                    "\(retention?.activity?.active24h ?? users.filter { ($0.resolvedActivity.status ?? "") == "active" }.count)"
+                )
+                statTile(
+                    "settings_unl_admin_stat_banned".localized,
+                    "\(retention?.totals?.banned ?? users.filter(\.isBanned).count)"
+                )
+                statTile(
+                    "settings_unl_admin_stat_premium".localized,
+                    "\(retention?.totals?.premiumActive ?? users.filter { $0.premium == true }.count)"
+                )
+            }
+        }
+    }
+
+    private var defaultCohorts: [UnLAPIClient.RetentionCohort] {
+        [
+            UnLAPIClient.RetentionCohort(label: "D1", windowDays: 1, eligible: nil, returned: nil, rate: nil),
+            UnLAPIClient.RetentionCohort(label: "D7", windowDays: 7, eligible: nil, returned: nil, rate: nil),
+            UnLAPIClient.RetentionCohort(label: "D30", windowDays: 30, eligible: nil, returned: nil, rate: nil)
+        ]
     }
 
     private func statTile(_ title: String, _ value: String) -> some View {
@@ -263,6 +306,9 @@ struct SettingsUnLAdminView: View {
             users = payload.items ?? []
             uniqueInstalls = payload.uniqueInstalls ?? users.count
             appleBindings = payload.appleIdBindings ?? 0
+            if let metrics = try? await UnLAPIClient.adminRetentionMetrics(token: token) {
+                retention = metrics
+            }
             banner = "settings_unl_admin_refreshed".localized
         } catch {
             errorText = error.localizedDescription
@@ -333,6 +379,57 @@ struct SettingsUnLAdminView: View {
             errorText = error.localizedDescription
         }
     }
+
+    @MainActor
+    private func setBan(_ code: String, banned: Bool) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminSetBan(token: token, code: code, banned: banned)
+            banner = banned
+                ? "settings_unl_admin_banned".localized
+                : "settings_unl_admin_unbanned".localized
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func setFeature(_ code: String, key: String, enabled: Bool) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminSetFeatures(
+                token: token,
+                code: code,
+                features: [key: enabled]
+            )
+            banner = "settings_unl_admin_features_saved".localized
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func resetFeatures(_ code: String) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminSetFeatures(token: token, code: code, reset: true)
+            banner = "settings_unl_admin_features_reset".localized
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
 }
 
 /// One install/code card with expandable terminal activity log + kind filter.
@@ -342,12 +439,17 @@ private struct UnLAdminUserCard: View {
     let onSetRole: (String) -> Void
     let onGrant3Days: () -> Void
     let onRevoke: () -> Void
+    let onToggleBan: () -> Void
+    let onToggleFeature: (String, Bool) -> Void
+    let onResetFeatures: () -> Void
 
     @State private var expanded = false
     @State private var logFilter: LogFilter = .all
 
+    private static let featureKeys = ["decrypt", "sign", "inject", "certificates", "updates", "admin"]
+
     private enum LogFilter: String, CaseIterable, Identifiable {
-        case all, mint, register, heartbeat, appleid, role, premium, ip
+        case all, mint, register, heartbeat, appleid, role, premium, ban, features, ip
         var id: String { rawValue }
 
         var title: String {
@@ -359,6 +461,8 @@ private struct UnLAdminUserCard: View {
             case .appleid: return "settings_unl_admin_log_filter_appleid".localized
             case .role: return "settings_unl_admin_log_filter_role".localized
             case .premium: return "settings_unl_admin_log_filter_premium".localized
+            case .ban: return "settings_unl_admin_log_filter_ban".localized
+            case .features: return "settings_unl_admin_log_filter_features".localized
             case .ip: return "settings_unl_admin_log_filter_ip".localized
             }
         }
@@ -567,6 +671,14 @@ private struct UnLAdminUserCard: View {
                         }
 
                         HStack(spacing: 8) {
+                            if user.isBanned {
+                                Text("settings_unl_admin_banned_badge".localized)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.red.opacity(0.9)))
+                            }
                             premiumLabel
                             Text(heartbeatSummaryLabel)
                                 .font(.caption2.monospacedDigit().weight(.semibold))
@@ -574,6 +686,12 @@ private struct UnLAdminUserCard: View {
                             Text(String(format: "settings_unl_admin_log_count_fmt".localized, user.timeline.count))
                                 .font(.caption2.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(.secondary)
+                        }
+
+                        if user.isBanned, let reason = user.banReason, !reason.isEmpty {
+                            Text(reason)
+                                .font(.caption2)
+                                .foregroundStyle(.red.opacity(0.85))
                         }
                     }
                     Image(systemName: "chevron.down")
@@ -597,10 +715,18 @@ private struct UnLAdminUserCard: View {
                 }
                 Button("settings_unl_admin_grant_3d".localized, action: onGrant3Days)
                 Button("settings_unl_admin_revoke".localized, role: .destructive, action: onRevoke)
+                Button(
+                    user.isBanned
+                        ? "settings_unl_admin_unban".localized
+                        : "settings_unl_admin_ban".localized,
+                    role: user.isBanned ? nil : .destructive,
+                    action: onToggleBan
+                )
             }
             .font(.caption)
 
             if expanded {
+                featuresSection
                 terminalSection
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -614,6 +740,46 @@ private struct UnLAdminUserCard: View {
                         .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                 )
         )
+    }
+
+    private var featuresSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("settings_unl_admin_features_title".localized)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("settings_unl_admin_features_reset_btn".localized, action: onResetFeatures)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .disabled(user.isBanned)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
+                ForEach(Self.featureKeys, id: \.self) { key in
+                    let enabled = user.features?.value(for: key) ?? false
+                    Button {
+                        onToggleFeature(key, !enabled)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(enabled ? accent : Color.secondary)
+                            Text(key)
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.primary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.primary.opacity(enabled ? 0.08 : 0.04))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(user.isBanned)
+                }
+            }
+        }
+        .padding(.top, 2)
     }
 
     private var terminalSection: some View {
@@ -754,6 +920,8 @@ private struct UnLAdminUserCard: View {
         case "appleid": return Color(red: 0.55, green: 0.95, blue: 0.65)
         case "role": return accent
         case "premium": return Color(red: 1.0, green: 0.78, blue: 0.35)
+        case "ban", "revoke": return Color(red: 1.0, green: 0.45, blue: 0.45)
+        case "features": return Color(red: 0.75, green: 0.65, blue: 1.0)
         default: return Color.white.opacity(0.82)
         }
     }

@@ -5,6 +5,38 @@ import UIKit
 enum UnLAPIClient {
     static let baseURL = URL(string: "https://unlicense.cc")!
 
+    struct FeatureFlags: Decodable, Equatable {
+        let decrypt: Bool?
+        let sign: Bool?
+        let inject: Bool?
+        let certificates: Bool?
+        let updates: Bool?
+        let admin: Bool?
+
+        var asDictionary: [String: Bool] {
+            var out: [String: Bool] = [:]
+            if let decrypt { out["decrypt"] = decrypt }
+            if let sign { out["sign"] = sign }
+            if let inject { out["inject"] = inject }
+            if let certificates { out["certificates"] = certificates }
+            if let updates { out["updates"] = updates }
+            if let admin { out["admin"] = admin }
+            return out
+        }
+
+        func value(for key: String) -> Bool? {
+            switch key {
+            case "decrypt": return decrypt
+            case "sign": return sign
+            case "inject": return inject
+            case "certificates": return certificates
+            case "updates": return updates
+            case "admin": return admin
+            default: return nil
+            }
+        }
+    }
+
     struct HeartbeatResponse: Decodable {
         let ok: Bool?
         let code: String?
@@ -18,6 +50,10 @@ enum UnLAPIClient {
         let uniqueInstalls: Int?
         let registered: Bool?
         let firstRegistration: Bool?
+        let banned: Bool?
+        let banReason: String?
+        let bannedAt: String?
+        let features: FeatureFlags?
     }
 
     struct AppleIDResponse: Decodable {
@@ -29,6 +65,9 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        let banned: Bool?
+        let banReason: String?
+        let features: FeatureFlags?
     }
 
     struct RemoteCertificate: Decodable, Identifiable {
@@ -66,6 +105,11 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        let banned: Bool?
+        let banReason: String?
+        let bannedAt: String?
+        let features: FeatureFlags?
+        let featureOverrides: FeatureFlags?
         let appleIds: [AdminAppleID]?
         let install: AdminInstall?
         let activity: AdminActivity?
@@ -92,6 +136,39 @@ enum UnLAPIClient {
                 lastSeenAt: install?.lastSeenAt
             )
         }
+
+        var isBanned: Bool { banned == true }
+    }
+
+    struct RetentionCohort: Decodable, Identifiable {
+        var id: String { label ?? "\(windowDays ?? 0)" }
+        let label: String?
+        let windowDays: Int?
+        let eligible: Int?
+        let returned: Int?
+        let rate: Double?
+    }
+
+    struct RetentionMetrics: Decodable {
+        let ok: Bool?
+        let generatedAt: String?
+        let totals: RetentionTotals?
+        let activity: RetentionActivity?
+        let cohorts: [RetentionCohort]?
+    }
+
+    struct RetentionTotals: Decodable {
+        let installs: Int?
+        let codes: Int?
+        let banned: Int?
+        let premiumActive: Int?
+        let appleBound: Int?
+    }
+
+    struct RetentionActivity: Decodable {
+        let active24h: Int?
+        let idle72h: Int?
+        let stale: Int?
     }
 
     struct AdminActivity: Decodable {
@@ -185,6 +262,10 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        let banned: Bool?
+        let banReason: String?
+        let features: FeatureFlags?
+        let featureOverrides: FeatureFlags?
         let error: String?
     }
 
@@ -406,5 +487,81 @@ enum UnLAPIClient {
             throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
         }
         return payload
+    }
+
+    @discardableResult
+    static func adminSetBan(
+        token: String,
+        code: String,
+        banned: Bool,
+        reason: String? = nil
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)/ban"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = ["banned": banned]
+        if let reason, !reason.isEmpty { body["reason"] = reason }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
+    @discardableResult
+    static func adminSetFeatures(
+        token: String,
+        code: String,
+        features: [String: Bool]? = nil,
+        reset: Bool = false
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)/features"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = [:]
+        if reset {
+            body["reset"] = true
+        } else if let features {
+            body["features"] = features
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
+    static func adminRetentionMetrics(token: String) async throws -> RetentionMetrics {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/metrics/retention"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            let message = (try? JSONDecoder().decode(AdminPremiumResponse.self, from: data))?.error
+            throw AdminAPIError.server(message ?? "HTTP \(http.statusCode)")
+        }
+        return try JSONDecoder().decode(RetentionMetrics.self, from: data)
     }
 }
