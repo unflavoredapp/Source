@@ -989,7 +989,7 @@ struct DownloadView: SwiftUI.View {
             if floatingTop {
                 ChromeTopBar(
                     title: "tab_library".localized,
-                    leadingSystemImage: "paintpalette.fill",
+                    leadingSystemImage: FlatChrome.symbol(.theme),
                     leadingAction: {
                         UISelectionFeedbackGenerator().selectionChanged()
                         AccountChromeController.shared.panelShown = false

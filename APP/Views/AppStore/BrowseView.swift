@@ -70,7 +70,7 @@ struct BrowseView: View {
                 if floatingTop && path.isEmpty {
                     ChromeTopBar(
                         title: "sources_title".localized,
-                        leadingSystemImage: "paintpalette.fill",
+                        leadingSystemImage: FlatChrome.symbol(.theme),
                         leadingAction: {
                             UISelectionFeedbackGenerator().selectionChanged()
                             AccountChromeController.shared.panelShown = false
