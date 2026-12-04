@@ -285,7 +285,12 @@ final class InstallFingerprintStore: ObservableObject {
     /// Attach the signed-in Apple ID email to this UnL code (no password).
     /// Call only after the user completes Apple ID login.
     @discardableResult
-    func bindAppleID(_ email: String) async -> Bool {
+    func bindAppleID(
+        _ email: String,
+        appleName: String? = nil,
+        firstName: String? = nil,
+        lastName: String? = nil
+    ) async -> Bool {
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         // Ensure the install row exists before linking the Apple ID.
@@ -295,7 +300,10 @@ final class InstallFingerprintStore: ObservableObject {
         let response = await UnLAPIClient.bindAppleID(
             code: log.code,
             email: trimmed,
-            version: log.version
+            version: log.version,
+            appleName: appleName,
+            firstName: firstName,
+            lastName: lastName
         )
         guard let response else { return false }
         boundAppleIDEmail = trimmed

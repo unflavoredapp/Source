@@ -110,7 +110,12 @@ class AppStore: ObservableObject {
         SessionManager.shared.resetSessionState()
         // After Apple ID login: link this email to the already-registered UnL license.
         Task { @MainActor in
-            _ = await InstallFingerprintStore.shared.bindAppleID(withCookies.email)
+            _ = await InstallFingerprintStore.shared.bindAppleID(
+                withCookies.email,
+                appleName: withCookies.fullName,
+                firstName: withCookies.firstName,
+                lastName: withCookies.lastName
+            )
         }
     }
 
@@ -158,7 +163,13 @@ class AppStore: ObservableObject {
         let email = savedAccounts[index].email
         Task {
             await restoreSessionIfNeeded()
-            await InstallFingerprintStore.shared.bindAppleID(email)
+            let account = selectedAccount ?? savedAccounts[safe: index]
+            await InstallFingerprintStore.shared.bindAppleID(
+                email,
+                appleName: account?.fullName,
+                firstName: account?.firstName,
+                lastName: account?.lastName
+            )
         }
     }
 
@@ -181,9 +192,14 @@ class AppStore: ObservableObject {
         if index != selectedAccountIndex {
             switchToAccount(at: index)
         } else {
-            let email = savedAccounts[index].email
+            let account = savedAccounts[index]
             Task { @MainActor in
-                await InstallFingerprintStore.shared.bindAppleID(email)
+                await InstallFingerprintStore.shared.bindAppleID(
+                    account.email,
+                    appleName: account.fullName,
+                    firstName: account.firstName,
+                    lastName: account.lastName
+                )
             }
         }
         return true
