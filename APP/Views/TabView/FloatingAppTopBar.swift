@@ -13,13 +13,17 @@ struct FloatingGlassChrome: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if capsule {
+                let shape = Capsule(style: .continuous)
+                // Clip content + material fill to the pill so grey overlays can't square off the corners.
                 content
-                    .background { fillStack(Capsule(style: .continuous)) }
-                    .overlay { borderStack(Capsule(style: .continuous)) }
+                    .background { fillStack(shape) }
+                    .clipShape(shape)
+                    .overlay { borderStack(shape) }
             } else {
                 let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 content
                     .background { fillStack(shape) }
+                    .clipShape(shape)
                     .overlay { borderStack(shape) }
             }
         }
@@ -305,6 +309,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
             }
 
             // Two-tone strip under chrome (count / Apple ID / UnL chip).
+            // Square fill is fine — `FloatingGlassChrome` clips the whole bar to the rounded shape.
             if showsAccountRow {
                 HStack(spacing: 8) {
                     if let accountRowCaption, !accountRowCaption.isEmpty {
