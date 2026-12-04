@@ -145,7 +145,7 @@ struct SignedHomeView: View {
     private var signedChrome: some View {
         ChromeTopBar(
             title: "tab_signed".localized,
-            leadingSystemImage: "paintpalette.fill",
+            leadingSystemImage: FlatChrome.symbol(.theme),
             leadingAction: {
                 UISelectionFeedbackGenerator().selectionChanged()
                 AccountChromeController.shared.panelShown = false

@@ -153,7 +153,7 @@ struct FloatingAppTopBar: View {
                             fieldFocused = true
                         }
                     } label: {
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: FlatChrome.symbol(.search))
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(floating ? themeManager.accentColor : .white)
                             .frame(width: 36, height: 36)
@@ -167,7 +167,7 @@ struct FloatingAppTopBar: View {
 
             if isSearchExpanded {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
+                    Image(systemName: FlatChrome.symbol(.search))
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
 

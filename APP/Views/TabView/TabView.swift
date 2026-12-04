@@ -22,7 +22,8 @@ enum TabEnum: String, CaseIterable, Hashable {
         }
     }
 
-    var icon: String {
+    /// Built-in SF Symbol before Content Look overrides.
+    var defaultIcon: String {
         switch self {
         case .browse:    return "circle.grid.3x3.fill"
         case .downloads: return "square.grid.2x2.fill"
@@ -31,6 +32,12 @@ enum TabEnum: String, CaseIterable, Hashable {
         case .settings:  return "gearshape.fill"
         case .decrypt:   return "lock.fill"
         }
+    }
+
+    /// Content Look icon map (curated SF Symbols only — never custom text).
+    @MainActor
+    var icon: String {
+        ContentLookStore.shared.look.icons.symbol(for: self)
     }
 
     /// Browse · Library · Decrypt · Signed · Settings (AirShare tab order)
@@ -395,23 +402,27 @@ struct TabbarView: View {
         let active = selectedTab == tab
         let activeColor = themeManager.accentColor
         let inactiveColor = Color.white.opacity(0.55)
+        let look = ContentLookStore.shared.look
+        let iconOnly = look.layout.iconOnlyTabBar
         return Button(action: {
             withAnimation(.snappy(duration: 0.25)) {
                 selectedTab = tab
             }
             UISelectionFeedbackGenerator().selectionChanged()
         }) {
-            VStack(spacing: 3) {
+            VStack(spacing: iconOnly ? 0 : 3) {
                 Image(systemName: tab.icon)
-                    .font(.system(size: 18, weight: active ? .semibold : .regular))
+                    .font(look.bodyFont(size: iconOnly ? 20 : 18, weight: active ? .semibold : .regular))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(active ? activeColor : inactiveColor)
 
-                Text(tab.title)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(active ? activeColor : inactiveColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                if !iconOnly {
+                    Text(tab.title)
+                        .font(look.bodyFont(size: 10, weight: .semibold))
+                        .foregroundStyle(active ? activeColor : inactiveColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
             }
             .padding(.horizontal, 4)
             .padding(.vertical, 10)

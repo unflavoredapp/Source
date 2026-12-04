@@ -7,6 +7,7 @@ struct SettingsView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var appStore: AppStore
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
+    @ObservedObject private var contentLook = ContentLookStore.shared
 
     @ObservedObject private var updateChecker = UpdateChecker.shared
     @ObservedObject private var installFingerprint = InstallFingerprintStore.shared
@@ -102,7 +103,7 @@ struct SettingsView: View {
                 if floatingTop {
                     ChromeTopBar(
                         title: "tab_settings".localized,
-                        leadingSystemImage: "paintpalette.fill",
+                        leadingSystemImage: FlatChrome.symbol(.theme),
                         leadingAction: {
                             UISelectionFeedbackGenerator().selectionChanged()
                             AccountChromeController.shared.panelShown = false
@@ -163,17 +164,19 @@ struct SettingsView: View {
         trailing: String? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let look = contentLook.look
+        let accent = themeManager.accentColor
+        return VStack(alignment: .leading, spacing: 8 * look.effectiveRowPaddingScale) {
             HStack {
                 Text(header.uppercased())
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(look.bodyFont(size: 12, weight: .semibold))
+                    .foregroundStyle(look.metadataColor(accent: accent))
                     .tracking(0.6)
                 Spacer()
                 if let trailing {
                     Text(trailing)
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .font(look.bodyFont(size: 12, weight: .medium))
+                        .foregroundStyle(look.metadataColor(accent: accent))
                 }
             }
             .padding(.horizontal, 4)
@@ -182,7 +185,7 @@ struct SettingsView: View {
                 content()
             }
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: FlatChrome.cardCornerRadius, style: .continuous)
                     .fill(FlatChrome.row)
             )
         }
@@ -190,7 +193,7 @@ struct SettingsView: View {
 
     private func settingsGlyph(_ systemImage: String) -> some View {
         Image(systemName: systemImage)
-            .font(.system(size: 14, weight: .semibold))
+            .font(contentLook.look.bodyFont(size: 14, weight: .semibold))
             .foregroundColor(.white)
             .frame(width: 30, height: 30)
             .background(
@@ -205,18 +208,21 @@ struct SettingsView: View {
         systemImage: String,
         destination: Destination
     ) -> some View {
-        NavigationLink(destination: destination) {
+        let look = contentLook.look
+        let accent = themeManager.accentColor
+        let showSubtitle = !look.layout.hideSecondaryCaptions
+        return NavigationLink(destination: destination) {
             HStack(alignment: .center, spacing: 12) {
                 settingsGlyph(systemImage)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.primary)
-                    if let subtitle, !subtitle.isEmpty {
+                        .font(look.bodyFont(size: 16, weight: .medium))
+                        .foregroundStyle(look.titleColor(accent: accent, fallback: .primary))
+                    if showSubtitle, let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
+                            .font(look.bodyFont(size: 12))
+                            .foregroundStyle(look.metadataColor(accent: accent))
                             .lineLimit(2)
                     }
                 }
@@ -228,7 +234,7 @@ struct SettingsView: View {
                     .foregroundColor(.secondary.opacity(0.55))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.vertical, 12 * look.effectiveRowPaddingScale)
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainButtonStyle(), sound: .tick)
