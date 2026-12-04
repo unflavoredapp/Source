@@ -28,6 +28,7 @@ struct AccountDropdownPanel: View {
     @EnvironmentObject private var appStore: AppStore
     @ObservedObject private var accountChrome = AccountChromeController.shared
     @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
 
     @State private var refreshing = false
     @State private var copied = false
@@ -102,11 +103,16 @@ struct AccountDropdownPanel: View {
 
     private var dropdownChromeBackground: some View {
         let shape = RoundedRectangle(cornerRadius: dropdownConfig.cornerRadius, style: .continuous)
+        let gif = barGiphy.account
         return ZStack {
             if dropdownAppearance.useMaterial {
                 shape.fill(.ultraThinMaterial)
             }
             shape.fill(dropdownAppearance.fillColor)
+            if gif.isActive {
+                ChromeBarGIFFill(media: gif)
+                    .clipShape(shape)
+            }
             if dropdownAppearance.tintOpacity > 0.01 {
                 shape.fill(dropdownAppearance.tintColor)
             }

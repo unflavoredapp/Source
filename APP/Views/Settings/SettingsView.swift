@@ -29,7 +29,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
-                FlatChrome.canvas.ignoresSafeArea()
+                ContentCanvasBackground()
+                    .environmentObject(themeManager)
 
                 ScrollView {
                     VStack(spacing: 22) {

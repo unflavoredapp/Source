@@ -39,29 +39,27 @@ class ThemeManager: ObservableObject, @unchecked Sendable {
         }
     }
 
-    @Published var waterEffectEnabled: Bool = {
-        if UserDefaults.standard.object(forKey: "APP.waterEffect") == nil { return true }
-        return UserDefaults.standard.bool(forKey: "APP.waterEffect")
-    }() {
+    /// Legacy water / liquid-glass atmospherics — forced off; Content Look owns surfaces now.
+    @Published var waterEffectEnabled: Bool = false {
         didSet {
-            UserDefaults.standard.set(waterEffectEnabled, forKey: "APP.waterEffect")
+            if waterEffectEnabled {
+                waterEffectEnabled = false
+                return
+            }
+            UserDefaults.standard.set(false, forKey: "APP.waterEffect")
             objectWillChange.send()
         }
     }
 
-    /// Flat uN chrome by default — no iOS 26 Liquid Glass.
-    @Published var liquidGlassEnabled: Bool = {
-        // One-shot migration: previous builds defaulted glass ON.
-        if UserDefaults.standard.object(forKey: "APP.flatChrome.v1") == nil {
+    /// Legacy Liquid Glass — forced off; not exposed in Settings.
+    @Published var liquidGlassEnabled: Bool = false {
+        didSet {
+            if liquidGlassEnabled {
+                liquidGlassEnabled = false
+                return
+            }
             UserDefaults.standard.set(false, forKey: "APP.liquidGlass")
             UserDefaults.standard.set(true, forKey: "APP.flatChrome.v1")
-            return false
-        }
-        if UserDefaults.standard.object(forKey: "APP.liquidGlass") == nil { return false }
-        return UserDefaults.standard.bool(forKey: "APP.liquidGlass")
-    }() {
-        didSet {
-            UserDefaults.standard.set(liquidGlassEnabled, forKey: "APP.liquidGlass")
             objectWillChange.send()
         }
     }
@@ -77,6 +75,10 @@ class ThemeManager: ObservableObject, @unchecked Sendable {
     private var lastAppliedAccentHex: String?
 
     private init() {
+        // Content Look replaces glass/water/opacity — keep legacy flags pinned off.
+        UserDefaults.standard.set(false, forKey: "APP.liquidGlass")
+        UserDefaults.standard.set(false, forKey: "APP.waterEffect")
+        UserDefaults.standard.set(true, forKey: "APP.flatChrome.v1")
 
         let initialTheme: AppTheme
         if let theme = Self.storedTheme() {

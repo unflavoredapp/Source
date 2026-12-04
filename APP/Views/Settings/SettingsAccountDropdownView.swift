@@ -1,10 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// Appearance → Account Dropdown — Look / corner for Apple ID + UnL panel.
+/// Appearance → Account Dropdown — Look / corner / GIF for Apple ID + UnL panel.
 struct SettingsAccountDropdownView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
+    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
 
     @State private var showLook = false
     @State private var showTintPicker = false
@@ -26,13 +27,13 @@ struct SettingsAccountDropdownView: View {
                     .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
 
                 DisclosureGroup(isExpanded: $showLook) {
-                    appearanceControls(
+                    FloatingChromeAppearanceControls(
                         appearance: appearanceBinding,
-                        showPicker: $showTintPicker,
-                        draft: $tintDraft
+                        showTintPicker: $showTintPicker,
+                        tintDraft: $tintDraft
                     )
 
-                    floatingSlider(
+                    FloatingChromePointSlider(
                         title: "floating_topbar_corner_radius".localized,
                         value: cornerBinding,
                         range: AccountDropdownConfig.minCornerRadius...AccountDropdownConfig.maxCornerRadius
@@ -55,6 +56,9 @@ struct SettingsAccountDropdownView: View {
                 Text("chrome_account_dropdown_footer".localized)
                     .font(.caption)
             }
+
+            ChromeBarGIFSettingsSection(slot: .account)
+                .environmentObject(themeManager)
         }
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -110,97 +114,11 @@ struct SettingsAccountDropdownView: View {
         tabBarStyleManager.accountDropdownConfig = config
     }
 
-    private func floatingSlider(title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 14))
-                Spacer()
-                Text(String(format: "%.0f pt", value.wrappedValue))
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(themeManager.accentColor)
-            }
-            Slider(value: value, in: range, step: 1)
-                .tint(themeManager.accentColor)
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func percentSlider(title: String, value: Binding<CGFloat>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 14))
-                Spacer()
-                Text(String(format: "%.0f%%", value.wrappedValue * 100))
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(themeManager.accentColor)
-            }
-            Slider(value: value, in: 0...1, step: 0.01)
-                .tint(themeManager.accentColor)
-        }
-        .padding(.vertical, 4)
-    }
-
-    @ViewBuilder
-    private func appearanceControls(
-        appearance: Binding<FloatingChromeAppearance>,
-        showPicker: Binding<Bool>,
-        draft: Binding<Color>
-    ) -> some View {
-        Toggle(isOn: Binding(
-            get: { appearance.wrappedValue.useMaterial },
-            set: { appearance.wrappedValue.useMaterial = $0 }
-        )) {
-            Text("floating_chrome_frosted".localized)
-                .font(.system(size: 14))
-        }
-        .tint(themeManager.accentColor)
-
-        percentSlider(
-            title: "floating_chrome_fill_opacity".localized,
-            value: Binding(
-                get: { appearance.wrappedValue.fillOpacity },
-                set: { appearance.wrappedValue.fillOpacity = $0 }
-            )
-        )
-
-        percentSlider(
-            title: "floating_chrome_tint_opacity".localized,
-            value: Binding(
-                get: { appearance.wrappedValue.tintOpacity },
-                set: { appearance.wrappedValue.tintOpacity = $0 }
-            )
-        )
-
-        Button {
-            let a = appearance.wrappedValue
-            draft.wrappedValue = Color(
-                red: Double(a.tintRed),
-                green: Double(a.tintGreen),
-                blue: Double(a.tintBlue)
-            )
-            showPicker.wrappedValue = true
-        } label: {
-            HStack {
-                Text("floating_chrome_tint_color".localized)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.primary)
-                Spacer()
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(appearance.wrappedValue.tintColor.opacity(max(0.25, appearance.wrappedValue.tintOpacity)))
-                    .frame(width: 28, height: 28)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
-                    )
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
     /// Mini signed-out Apple ID Login panel preview.
     private var previewCard: some View {
         let config = tabBarStyleManager.accountDropdownConfig
         let appearance = config.appearance
+        let gif = barGiphy.account
         let radius = min(22, max(12, config.cornerRadius))
 
         return ZStack {
@@ -262,6 +180,10 @@ struct SettingsAccountDropdownView: View {
                         shape.fill(.ultraThinMaterial)
                     }
                     shape.fill(appearance.fillColor)
+                    if gif.isActive {
+                        ChromeBarGIFFill(media: gif)
+                            .clipShape(shape)
+                    }
                     if appearance.tintOpacity > 0.01 {
                         shape.fill(appearance.tintColor)
                     }
@@ -270,6 +192,11 @@ struct SettingsAccountDropdownView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(Color.white.opacity(appearance.borderOpacity), lineWidth: 1)
+            )
+            .shadow(
+                color: .black.opacity(appearance.shadowOpacity),
+                radius: appearance.shadowRadius * 0.35,
+                y: 4
             )
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

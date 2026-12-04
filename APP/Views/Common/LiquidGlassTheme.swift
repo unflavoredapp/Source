@@ -1,12 +1,24 @@
 import SwiftUI
 
-/// Flat uN-style chrome (no iOS 26 Liquid Glass / materials).
+/// Page surface tokens — driven by Content Look so Browse/Library/Decrypt match user taste.
 enum FlatChrome {
-    static let canvas = Color.black
-    static let row = Color(white: 0.11)
-    static let elevated = Color(white: 0.14)
-    static let tabBar = Color(white: 0.07)
-    static let hairline = Color.white.opacity(0.12)
+    @MainActor
+    private static var look: ContentLook { ContentLookStore.shared.look }
+
+    @MainActor
+    static var canvas: Color { look.canvasColor }
+    @MainActor
+    static var row: Color { look.rowColor(accent: ThemeManager.shared.accentColor) }
+    @MainActor
+    static var elevated: Color { look.elevatedColor(accent: ThemeManager.shared.accentColor) }
+    @MainActor
+    static var tabBar: Color { look.tabBarColor }
+    @MainActor
+    static var hairline: Color { look.hairlineColor }
+    @MainActor
+    static var cardCornerRadius: CGFloat { look.cardCornerRadius }
+    @MainActor
+    static var rowPaddingScale: CGFloat { look.rowPaddingScale }
 }
 
 struct LiquidGlassBackground: View {

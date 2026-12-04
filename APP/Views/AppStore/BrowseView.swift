@@ -20,7 +20,8 @@ struct BrowseView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ZStack(alignment: .top) {
-                FlatChrome.canvas.ignoresSafeArea()
+                ContentCanvasBackground()
+                    .environmentObject(themeManager)
 
                 Group {
                     if store.sources.isEmpty {

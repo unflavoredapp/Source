@@ -47,10 +47,31 @@ struct SettingsTabBarView: View {
                 .pickerStyle(.segmented)
 
                 DisclosureGroup(isExpanded: $showBottomLook) {
-                    appearanceControls(
+                    FloatingChromeAppearanceControls(
                         appearance: tabAppearanceBinding,
-                        showPicker: $showTabTintPicker,
-                        draft: $tabTintDraft
+                        showTintPicker: $showTabTintPicker,
+                        tintDraft: $tabTintDraft
+                    )
+
+                    FloatingChromePointSlider(
+                        title: "floating_tabbar_horizontal_padding".localized,
+                        value: tabBinding(\.horizontalPadding),
+                        range: FloatingTabBarConfig.minHorizontalPadding...FloatingTabBarConfig.maxHorizontalPadding
+                    )
+                    FloatingChromePointSlider(
+                        title: "floating_tabbar_bottom_offset".localized,
+                        value: tabBinding(\.bottomOffset),
+                        range: FloatingTabBarConfig.minBottomOffset...FloatingTabBarConfig.maxBottomOffset
+                    )
+                    FloatingChromePointSlider(
+                        title: "floating_tabbar_height".localized,
+                        value: tabBinding(\.height),
+                        range: FloatingTabBarConfig.minHeight...FloatingTabBarConfig.maxHeight
+                    )
+                    FloatingChromePointSlider(
+                        title: "floating_tabbar_corner_radius".localized,
+                        value: tabBinding(\.cornerRadius),
+                        range: FloatingTabBarConfig.minCornerRadius...FloatingTabBarConfig.maxCornerRadius
                     )
                 } label: {
                     Label("chrome_bottom_look".localized, systemImage: "paintbrush")
@@ -123,6 +144,17 @@ struct SettingsTabBarView: View {
         )
     }
 
+    private func tabBinding(_ keyPath: WritableKeyPath<FloatingTabBarConfig, CGFloat>) -> Binding<CGFloat> {
+        Binding(
+            get: { tabBarStyleManager.floatingConfig[keyPath: keyPath] },
+            set: { newValue in
+                var config = tabBarStyleManager.floatingConfig
+                config[keyPath: keyPath] = newValue
+                tabBarStyleManager.floatingConfig = config
+            }
+        )
+    }
+
     private func sectionHeader(title: String, reset: @escaping () -> Void) -> some View {
         HStack {
             Text(title)
@@ -134,93 +166,6 @@ struct SettingsTabBarView: View {
             .font(.system(size: 14, weight: .medium))
             .foregroundColor(themeManager.accentColor)
         }
-    }
-
-    private func percentSlider(title: String, value: Binding<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 14))
-                Spacer()
-                Text(String(format: "%.0f%%", value.wrappedValue * 100))
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(themeManager.accentColor)
-            }
-            Slider(value: value, in: 0...1, step: 0.01)
-                .tint(themeManager.accentColor)
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func percentSlider(title: String, value: Binding<CGFloat>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 14))
-                Spacer()
-                Text(String(format: "%.0f%%", value.wrappedValue * 100))
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(themeManager.accentColor)
-            }
-            Slider(value: value, in: 0...1, step: 0.01)
-                .tint(themeManager.accentColor)
-        }
-        .padding(.vertical, 4)
-    }
-
-    @ViewBuilder
-    private func appearanceControls(
-        appearance: Binding<FloatingChromeAppearance>,
-        showPicker: Binding<Bool>,
-        draft: Binding<Color>
-    ) -> some View {
-        Toggle(isOn: Binding(
-            get: { appearance.wrappedValue.useMaterial },
-            set: { appearance.wrappedValue.useMaterial = $0 }
-        )) {
-            Text("floating_chrome_frosted".localized)
-                .font(.system(size: 14))
-        }
-        .tint(themeManager.accentColor)
-
-        percentSlider(
-            title: "floating_chrome_fill_opacity".localized,
-            value: Binding(
-                get: { appearance.wrappedValue.fillOpacity },
-                set: { appearance.wrappedValue.fillOpacity = $0 }
-            )
-        )
-
-        percentSlider(
-            title: "floating_chrome_tint_opacity".localized,
-            value: Binding(
-                get: { appearance.wrappedValue.tintOpacity },
-                set: { appearance.wrappedValue.tintOpacity = $0 }
-            )
-        )
-
-        Button {
-            let a = appearance.wrappedValue
-            draft.wrappedValue = Color(
-                red: Double(a.tintRed),
-                green: Double(a.tintGreen),
-                blue: Double(a.tintBlue)
-            )
-            showPicker.wrappedValue = true
-        } label: {
-            HStack {
-                Text("floating_chrome_tint_color".localized)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.primary)
-                Spacer()
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(appearance.wrappedValue.tintColor.opacity(max(0.25, appearance.wrappedValue.tintOpacity)))
-                    .frame(width: 28, height: 28)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
-                    )
-            }
-        }
-        .buttonStyle(.plain)
     }
 
     private var floatingPreview: some View {

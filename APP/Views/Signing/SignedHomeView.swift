@@ -46,7 +46,8 @@ struct SignedHomeView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            FlatChrome.canvas.ignoresSafeArea()
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
 
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 0) {

@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import ImageIO
 
-/// Per-bar GIF media for floating top / bottom chrome (not the main session wallpaper).
+/// Per-chrome GIF media for floating top / bottom bars, account dropdown, and theme panel.
 @MainActor
 final class ChromeBarGiphyStore: ObservableObject {
     static let shared = ChromeBarGiphyStore()
@@ -11,6 +11,8 @@ final class ChromeBarGiphyStore: ObservableObject {
     enum Slot: String, CaseIterable, Identifiable {
         case top
         case bottom
+        case account
+        case theme
         var id: String { rawValue }
     }
 
@@ -39,6 +41,12 @@ final class ChromeBarGiphyStore: ObservableObject {
     }
     @Published var bottom = Media() {
         didSet { persist(.bottom, bottom) }
+    }
+    @Published var account = Media() {
+        didSet { persist(.account, account) }
+    }
+    @Published var theme = Media() {
+        didSet { persist(.theme, theme) }
     }
 
     @Published var searchText = ""
@@ -82,6 +90,8 @@ final class ChromeBarGiphyStore: ObservableObject {
     private init() {
         top = load(.top)
         bottom = load(.bottom)
+        account = load(.account)
+        theme = load(.theme)
         // Migrate legacy full-screen session GIF onto the bottom bar once.
         if bottom.url == nil,
            let legacy = UserDefaults.standard.string(forKey: "SessionGiphy.url"),
@@ -100,6 +110,8 @@ final class ChromeBarGiphyStore: ObservableObject {
         switch slot {
         case .top: return top
         case .bottom: return bottom
+        case .account: return account
+        case .theme: return theme
         }
     }
 
@@ -107,6 +119,8 @@ final class ChromeBarGiphyStore: ObservableObject {
         switch slot {
         case .top: top = media
         case .bottom: bottom = media
+        case .account: account = media
+        case .theme: theme = media
         }
     }
 

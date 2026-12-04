@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Chrome appearance hub — theme tint lives on the top-bar palette icon.
+/// Chrome + content Look hub — tint still lives on the top-bar palette icon.
 struct AppearanceView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
@@ -71,19 +71,38 @@ struct AppearanceView: View {
                 }
 
                 NavigationLink {
-                    SettingsIslandView()
+                    SettingsThemePanelView()
                         .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
                 } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("settings_island".localized)
-                            Text("settings_island_hint".localized)
+                            Text("chrome_theme_panel".localized)
+                            Text("chrome_theme_panel_hint".localized)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     } icon: {
-                        Image(systemName: "dot.radiowaves.left.and.right")
+                        Image(systemName: "paintpalette.fill")
+                    }
+                }
+
+                NavigationLink {
+                    SettingsContentLookView()
+                        .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("appearance_content_look".localized)
+                            Text("appearance_content_look_hint".localized)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } icon: {
+                        Image(systemName: "rectangle.split.3x1.fill")
                     }
                 }
             } footer: {

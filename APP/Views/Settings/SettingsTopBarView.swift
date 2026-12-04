@@ -38,23 +38,23 @@ struct SettingsTopBarView: View {
                 .pickerStyle(.segmented)
 
                 DisclosureGroup(isExpanded: $showLook) {
-                    appearanceControls(
+                    FloatingChromeAppearanceControls(
                         appearance: topAppearanceBinding,
-                        showPicker: $showTintPicker,
-                        draft: $tintDraft
+                        showTintPicker: $showTintPicker,
+                        tintDraft: $tintDraft
                     )
 
-                    floatingSlider(
+                    FloatingChromePointSlider(
                         title: "floating_topbar_horizontal_padding".localized,
                         value: topBinding(\.horizontalPadding),
                         range: FloatingTopBarConfig.minHorizontalPadding...FloatingTopBarConfig.maxHorizontalPadding
                     )
-                    floatingSlider(
+                    FloatingChromePointSlider(
                         title: "floating_topbar_top_offset".localized,
                         value: topBinding(\.topOffset),
                         range: FloatingTopBarConfig.minTopOffset...FloatingTopBarConfig.maxTopOffset
                     )
-                    floatingSlider(
+                    FloatingChromePointSlider(
                         title: "floating_topbar_corner_radius".localized,
                         value: topBinding(\.cornerRadius),
                         range: FloatingTopBarConfig.minCornerRadius...FloatingTopBarConfig.maxCornerRadius
@@ -145,93 +145,6 @@ struct SettingsTopBarView: View {
                 tabBarStyleManager.topBarConfig = config
             }
         )
-    }
-
-    private func floatingSlider(title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 14))
-                Spacer()
-                Text(String(format: "%.0f pt", value.wrappedValue))
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(themeManager.accentColor)
-            }
-            Slider(value: value, in: range, step: 1)
-                .tint(themeManager.accentColor)
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func percentSlider(title: String, value: Binding<CGFloat>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 14))
-                Spacer()
-                Text(String(format: "%.0f%%", value.wrappedValue * 100))
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(themeManager.accentColor)
-            }
-            Slider(value: value, in: 0...1, step: 0.01)
-                .tint(themeManager.accentColor)
-        }
-        .padding(.vertical, 4)
-    }
-
-    @ViewBuilder
-    private func appearanceControls(
-        appearance: Binding<FloatingChromeAppearance>,
-        showPicker: Binding<Bool>,
-        draft: Binding<Color>
-    ) -> some View {
-        Toggle(isOn: Binding(
-            get: { appearance.wrappedValue.useMaterial },
-            set: { appearance.wrappedValue.useMaterial = $0 }
-        )) {
-            Text("floating_chrome_frosted".localized)
-                .font(.system(size: 14))
-        }
-        .tint(themeManager.accentColor)
-
-        percentSlider(
-            title: "floating_chrome_fill_opacity".localized,
-            value: Binding(
-                get: { appearance.wrappedValue.fillOpacity },
-                set: { appearance.wrappedValue.fillOpacity = $0 }
-            )
-        )
-
-        percentSlider(
-            title: "floating_chrome_tint_opacity".localized,
-            value: Binding(
-                get: { appearance.wrappedValue.tintOpacity },
-                set: { appearance.wrappedValue.tintOpacity = $0 }
-            )
-        )
-
-        Button {
-            let a = appearance.wrappedValue
-            draft.wrappedValue = Color(
-                red: Double(a.tintRed),
-                green: Double(a.tintGreen),
-                blue: Double(a.tintBlue)
-            )
-            showPicker.wrappedValue = true
-        } label: {
-            HStack {
-                Text("floating_chrome_tint_color".localized)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.primary)
-                Spacer()
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(appearance.wrappedValue.tintColor.opacity(max(0.25, appearance.wrappedValue.tintOpacity)))
-                    .frame(width: 28, height: 28)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
-                    )
-            }
-        }
-        .buttonStyle(.plain)
     }
 
     /// Mini floating top chrome — mirrors Bottom Bar’s live preview card.

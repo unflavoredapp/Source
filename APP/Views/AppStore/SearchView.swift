@@ -351,12 +351,8 @@ struct SearchView: SwiftUI.View {
     var body: some SwiftUI.View {
         NavigationStack {
             ZStack {
-                FlatChrome.canvas.ignoresSafeArea()
-                LiquidGlassBackdrop()
+                ContentCanvasBackground()
                     .environmentObject(themeManager)
-                    .ignoresSafeArea()
-                    .opacity(themeManager.liquidGlassEnabled ? 1 : 0)
-                    .allowsHitTesting(false)
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
