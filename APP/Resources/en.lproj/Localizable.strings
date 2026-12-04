@@ -1601,3 +1601,8 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "device_packages_download" = "Get";
 "version_no_release_notes" = "No release notes available";
 "dc_err_family_fairplay" = "On-device FairPlay for %@ often needs a matching device ticket. AppStoreCTL can’t install this package on iPhone.";
+"settings_changelog" = "Changelog";
+"settings_changelog_hint" = "What changed from 0.0.1 to now";
+"settings_changelog_heading" = "Release notes";
+"settings_changelog_range" = "Versions {from} → {to}";
+"settings_changelog_current" = "Current";
