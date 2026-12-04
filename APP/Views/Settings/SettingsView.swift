@@ -72,15 +72,6 @@ struct SettingsView: View {
                                 destination: AppIconView(currentIcon: $currentIcon)
                                     .environmentObject(themeManager)
                             )
-                            divider
-                            settingsLink(
-                                title: "settings_changelog".localized,
-                                subtitle: "settings_changelog_hint".localized,
-                                systemImage: "list.bullet.rectangle.portrait",
-                                destination: SettingsChangelogView()
-                                    .environmentObject(themeManager)
-                                    .environmentObject(tabBarStyleManager)
-                            )
                         }
 
                         settingsSection(header: "settings_section_signing".localized) {

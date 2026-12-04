@@ -1,7 +1,8 @@
 //
 // Brand: UNlicense
 //  PhoneIcon.swift
-//  Drawn iPhone stand-in for the Connection Controller hero (SF Symbol / vector fallback).
+//  AirShare iPhone render next to the Certificates UDID / “this device” card.
+//  Falls back to a drawn glyph only if the asset is missing.
 //
 
 import SwiftUI
