@@ -65,7 +65,8 @@ struct SettingsContentLookView: View {
             FloatingChromePointSlider(
                 title: "content_look_card_radius".localized,
                 value: binding(\.cardCornerRadius),
-                range: ContentLook.minCornerRadius...ContentLook.maxCornerRadius
+                range: ContentLook.minCornerRadius...ContentLook.maxCornerRadius,
+                step: 1
             )
             percentSlider(
                 title: "content_look_wash".localized,
@@ -77,7 +78,8 @@ struct SettingsContentLookView: View {
                 value: binding(\.surfaceTint),
                 range: ContentLook.minSurfaceTint...ContentLook.maxSurfaceTint
             )
-            FloatingChromePointSlider(
+            // Fractional range — step must be << 1 or UISlider asserts / jetsams on layout.
+            scaleSlider(
                 title: "content_look_row_padding".localized,
                 value: binding(\.rowPaddingScale),
                 range: ContentLook.minRowPadding...ContentLook.maxRowPadding
@@ -110,12 +112,12 @@ struct SettingsContentLookView: View {
             }
             .tint(themeManager.accentColor)
 
-            FloatingChromePointSlider(
+            scaleSlider(
                 title: "content_look_title_scale".localized,
                 value: binding(\.titleScale),
                 range: ContentLook.minTypeScale...ContentLook.maxTypeScale
             )
-            FloatingChromePointSlider(
+            scaleSlider(
                 title: "content_look_body_scale".localized,
                 value: binding(\.bodyScale),
                 range: ContentLook.minTypeScale...ContentLook.maxTypeScale
@@ -164,33 +166,35 @@ struct SettingsContentLookView: View {
             Text(role.titleKey.localized)
                 .font(.system(size: 14, weight: .medium))
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(role.candidates, id: \.self) { symbol in
-                        let selected = store.look.icons[role] == symbol
-                        Button {
-                            store.setIcon(role, symbol: symbol)
-                            UISelectionFeedbackGenerator().selectionChanged()
-                        } label: {
-                            Image(systemName: symbol)
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(selected ? themeManager.accentColor : Color.white.opacity(0.7))
-                                .frame(width: 40, height: 40)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(selected ? themeManager.accentColor.opacity(0.18) : FlatChrome.elevated)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(
-                                            selected ? themeManager.accentColor.opacity(0.7) : FlatChrome.hairline,
-                                            lineWidth: 1
-                                        )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(symbol)
+            // Grid — never nest a horizontal ScrollView inside List (layout crash on scroll).
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 40), spacing: 8)],
+                spacing: 8
+            ) {
+                ForEach(role.candidates, id: \.self) { symbol in
+                    let selected = store.look.icons[role] == symbol
+                    Button {
+                        store.setIcon(role, symbol: symbol)
+                        UISelectionFeedbackGenerator().selectionChanged()
+                    } label: {
+                        Image(systemName: symbol)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(selected ? themeManager.accentColor : Color.white.opacity(0.7))
+                            .frame(width: 40, height: 40)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(selected ? themeManager.accentColor.opacity(0.18) : FlatChrome.elevated)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(
+                                        selected ? themeManager.accentColor.opacity(0.7) : FlatChrome.hairline,
+                                        lineWidth: 1
+                                    )
+                            )
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(symbol)
                 }
             }
         }
@@ -332,6 +336,22 @@ struct SettingsContentLookView: View {
                 Text(title).font(.system(size: 14))
                 Spacer()
                 Text(String(format: "%.0f%%", value.wrappedValue * 100))
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundColor(themeManager.accentColor)
+            }
+            Slider(value: value, in: range, step: 0.01)
+                .tint(themeManager.accentColor)
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Fractional multipliers (type scale / row padding) — never use integer `pt` step.
+    private func scaleSlider(title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.system(size: 14))
+                Spacer()
+                Text(String(format: "%.2f×", value.wrappedValue))
                     .font(.system(size: 14, weight: .medium, design: .monospaced))
                     .foregroundColor(themeManager.accentColor)
             }

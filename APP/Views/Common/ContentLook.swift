@@ -133,14 +133,15 @@ enum ContentIconRole: String, CaseIterable, Identifiable, Equatable {
                 "doc.text.magnifyingglass"
             ]
         case .theme:
+            // Keep candidates on iOS 16 (deployment) — `swatchpalette.fill` is iOS 17+.
             return [
                 "paintpalette.fill", "paintbrush.fill", "drop.fill",
-                "circle.lefthalf.filled", "swatchpalette.fill"
+                "circle.lefthalf.filled", "circle.hexagongrid.fill"
             ]
         case .account:
             return [
                 "person.crop.circle", "person.crop.circle.fill", "person.fill",
-                "person.circle.fill", "apple.logo"
+                "person.circle.fill", "person.crop.square.fill"
             ]
         }
     }
@@ -391,7 +392,11 @@ final class ContentLookStore: ObservableObject {
         didSet {
             persist(look)
             guard isReady else { return }
-            ThemeManager.shared.objectWillChange.send()
+            // Defer chrome refresh — publishing ThemeManager during a List/Slider
+            // layout pass can jetsam the process when scrolling Content Look.
+            DispatchQueue.main.async {
+                ThemeManager.shared.objectWillChange.send()
+            }
         }
     }
 
@@ -411,6 +416,15 @@ final class ContentLookStore: ObservableObject {
         var next = look
         next.icons[role] = symbol
         look = next
+    }
+
+    /// Map a persisted / stale symbol onto the curated iOS 16-safe set.
+    static func sanitizeIcons(_ icons: ContentIconMap) -> ContentIconMap {
+        var next = icons
+        for role in ContentIconRole.allCases {
+            next[role] = next[role] // subscript clamps to candidates / default
+        }
+        return next
     }
 
     private func persist(_ look: ContentLook) {
@@ -464,7 +478,8 @@ final class ContentLookStore: ObservableObject {
             look.surfaceTint = CGFloat(d.float(forKey: "\(prefix)_surfaceTint"))
         }
         if d.object(forKey: "\(prefix)_rowPaddingScale") != nil {
-            look.rowPaddingScale = CGFloat(d.float(forKey: "\(prefix)_rowPaddingScale"))
+            let raw = CGFloat(d.float(forKey: "\(prefix)_rowPaddingScale"))
+            look.rowPaddingScale = min(ContentLook.maxRowPadding, max(ContentLook.minRowPadding, raw))
         }
         if let raw = d.string(forKey: "\(prefix)_fontDesign"),
            let design = ContentFontDesign(rawValue: raw) {
@@ -475,16 +490,19 @@ final class ContentLookStore: ObservableObject {
             look.titleWeight = weight
         }
         if d.object(forKey: "\(prefix)_titleScale") != nil {
-            look.titleScale = CGFloat(d.float(forKey: "\(prefix)_titleScale"))
+            let raw = CGFloat(d.float(forKey: "\(prefix)_titleScale"))
+            look.titleScale = min(ContentLook.maxTypeScale, max(ContentLook.minTypeScale, raw))
         }
         if d.object(forKey: "\(prefix)_bodyScale") != nil {
-            look.bodyScale = CGFloat(d.float(forKey: "\(prefix)_bodyScale"))
+            let raw = CGFloat(d.float(forKey: "\(prefix)_bodyScale"))
+            look.bodyScale = min(ContentLook.maxTypeScale, max(ContentLook.minTypeScale, raw))
         }
         for role in ContentIconRole.allCases {
             if let symbol = d.string(forKey: "\(prefix)_icon_\(role.rawValue)") {
                 look.icons[role] = symbol
             }
         }
+        look.icons = sanitizeIcons(look.icons)
         if d.object(forKey: "\(prefix)_hideSecondaryCaptions") != nil {
             look.layout.hideSecondaryCaptions = d.bool(forKey: "\(prefix)_hideSecondaryCaptions")
         }
