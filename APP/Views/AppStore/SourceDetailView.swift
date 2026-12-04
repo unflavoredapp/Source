@@ -84,8 +84,9 @@ struct SourceDetailView: View {
     }
 
     /// Reserved height so list content can peek beside/under the floating glass pill.
+    /// Leave extra headroom for the taller 3-line account chip (role + premium + code).
     private var topChromeReserve: CGFloat {
-        var h: CGFloat = 108
+        var h: CGFloat = 120
         if showSearch { h += 52 }
         return h
     }
