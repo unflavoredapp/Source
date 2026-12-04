@@ -68,6 +68,28 @@ enum UnLAPIClient {
         let remainingSeconds: Int?
         let appleIds: [AdminAppleID]?
         let install: AdminInstall?
+        let events: [AdminEvent]?
+        let logs: [AdminEvent]?
+
+        /// Prefer `events`, fall back to `logs`.
+        var timeline: [AdminEvent] {
+            if let events, !events.isEmpty { return events }
+            return logs ?? []
+        }
+    }
+
+    struct AdminEvent: Decodable, Hashable {
+        let id: String?
+        let at: String?
+        let kind: String?
+        let message: String?
+        let ip: String?
+        let deviceModel: String?
+
+        var resolvedID: String {
+            if let id, !id.isEmpty { return id }
+            return "\(at ?? "")|\(kind ?? "")|\(message ?? "")|\(ip ?? "")"
+        }
     }
 
     struct AdminAppleID: Decodable {

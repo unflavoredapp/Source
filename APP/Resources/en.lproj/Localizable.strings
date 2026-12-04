@@ -1628,3 +1628,15 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin_granted" = "Premium granted";
 "settings_unl_admin_revoked" = "Premium revoked";
 "settings_unl_admin_role_saved" = "Role saved";
+"settings_unl_admin_toggle_log" = "Show or hide activity log";
+"settings_unl_admin_terminal_title" = "Activity terminal";
+"settings_unl_admin_log_count_fmt" = "%d logs";
+"settings_unl_admin_log_empty" = "No events for this filter yet.";
+"settings_unl_admin_log_filter_all" = "All";
+"settings_unl_admin_log_filter_mint" = "Mint";
+"settings_unl_admin_log_filter_register" = "Register";
+"settings_unl_admin_log_filter_heartbeat" = "Heartbeat";
+"settings_unl_admin_log_filter_appleid" = "Apple ID";
+"settings_unl_admin_log_filter_role" = "Role";
+"settings_unl_admin_log_filter_premium" = "Premium";
+"settings_unl_admin_log_filter_ip" = "IP";
