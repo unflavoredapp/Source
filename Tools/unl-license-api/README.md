@@ -12,8 +12,9 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 | `GET` | `/updates` | no | App update feed JSON (also warms install row when `X-UnL-Code` is sent) |
 | `GET` | `/admin/updates` | bearer | Read published update manifest |
 | `PUT` | `/admin/updates` | bearer | Publish a new update for the app |
-| `POST` | `/v1/heartbeat` | no | Sideload census — device meta + UnL code |
-| `POST` | `/v1/appleid` | no | Bind Apple ID **email** (no password) to an UnL code |
+| `POST` | `/v1/register` | no | First launch after mint — register UnL code as a new install |
+| `POST` | `/v1/heartbeat` | no | Ongoing census ping (also registers if `/v1/register` never landed) |
+| `POST` | `/v1/appleid` | no | After Apple ID login — bind **email** (no password) to that UnL code |
 | `GET` | `/v1/certificates` | UnL code header | Premium installs pull admin-attached `.p12` + profile |
 | `GET` | `/license/:code` | no | Role lookup (unknown → `standard`) |
 | `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs |
@@ -35,11 +36,9 @@ In the app, `operator` displays as **Administration** in red.
 
 ## What the iOS app sends
 
-On launch, Apple ID login / account switch, and UnL refresh:
-
-1. `POST /v1/heartbeat` with the minted `UnL-…` code + device/app meta → unique install count.
-2. `POST /v1/appleid` with the signed-in Store account **email** (never password) → bind to that UnL code.
-3. `GET /license/:code` → role / premium.
+1. **Launch (immediately after mint):** `POST /v1/register` with the new `UnL-…` code → counted as a registered install. No Apple ID yet.
+2. **Later, when the user signs in with Apple ID:** `POST /v1/appleid` with that email → linked to the same UnL license.
+3. Ongoing: `POST /v1/heartbeat` + `GET /license/:code` for role / premium.
 4. If premium: `GET /v1/certificates` → import any admin-attached `.p12` + `.mobileprovision`.
 
 ## Publish an app update

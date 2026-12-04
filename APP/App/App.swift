@@ -108,16 +108,18 @@ struct App: SwiftUI.App {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             Task { @MainActor in
-                // Mint UnL install fingerprint once per sideload (Keychain-backed).
+                // Mint UnL once per sideload, then register the code with the API immediately
+                // (before Apple ID login). Login later binds the email to this same license.
                 _ = InstallFingerprintStore.shared
+                _ = await InstallFingerprintStore.shared.registerWithServerIfNeeded()
             }
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             Task { @MainActor in
                 await UpdateChecker.shared.autoCheckIfNeeded()
-                let email = AppStore.this.selectedAccount?.email
-                await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: email)
+                // Privilege / premium certs only — Apple ID sync waits for explicit login.
+                await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: nil)
             }
         }
 

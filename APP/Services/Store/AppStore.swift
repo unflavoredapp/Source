@@ -108,9 +108,9 @@ class AppStore: ObservableObject {
         StoreRequest.shared.savePassword(password, for: withCookies.email)
         try? AuthenticationManager.shared.saveAllAccounts(savedAccounts)
         SessionManager.shared.resetSessionState()
-        // Bind this Apple ID to the local UnL install for admin census / premium certs.
+        // After Apple ID login: link this email to the already-registered UnL license.
         Task { @MainActor in
-            await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: withCookies.email)
+            _ = await InstallFingerprintStore.shared.bindAppleID(withCookies.email)
         }
     }
 

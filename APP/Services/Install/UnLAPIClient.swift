@@ -7,11 +7,14 @@ enum UnLAPIClient {
 
     struct HeartbeatResponse: Decodable {
         let ok: Bool?
+        let code: String?
         let role: String?
         let privilege: String?
         let premium: Bool?
         let note: String?
         let uniqueInstalls: Int?
+        let registered: Bool?
+        let firstRegistration: Bool?
     }
 
     struct AppleIDResponse: Decodable {
@@ -40,11 +43,26 @@ enum UnLAPIClient {
         let error: String?
     }
 
-    // MARK: - Heartbeat
+    // MARK: - Register / heartbeat
 
+    /// First-launch registration of a newly minted UnL code (idempotent thereafter).
+    @discardableResult
+    static func register(log: InstallFingerprintLog) async -> HeartbeatResponse? {
+        await postInstall(path: "v1/register", log: log, extra: ["phase": "register"])
+    }
+
+    /// Ongoing census ping after the install is already registered.
     @discardableResult
     static func heartbeat(log: InstallFingerprintLog) async -> HeartbeatResponse? {
-        var request = URLRequest(url: baseURL.appendingPathComponent("v1/heartbeat"))
+        await postInstall(path: "v1/heartbeat", log: log, extra: ["phase": "heartbeat"])
+    }
+
+    private static func postInstall(
+        path: String,
+        log: InstallFingerprintLog,
+        extra: [String: Any] = [:]
+    ) async -> HeartbeatResponse? {
+        var request = URLRequest(url: baseURL.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -53,7 +71,7 @@ enum UnLAPIClient {
         request.setValue("UNlicense/\(log.version)", forHTTPHeaderField: "User-Agent")
         request.setValue(log.code, forHTTPHeaderField: "X-UnL-Code")
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "code": log.code,
             "vendorID": log.vendorID,
             "deviceModel": log.deviceModel,
@@ -62,8 +80,12 @@ enum UnLAPIClient {
             "timezone": log.timezone,
             "bundleID": log.bundleID,
             "version": log.version,
-            "build": log.build
+            "build": log.build,
+            "mintedAt": ISO8601DateFormatter().string(from: log.mintedAt)
         ]
+        for (key, value) in extra {
+            body[key] = value
+        }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         do {

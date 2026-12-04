@@ -292,6 +292,41 @@ app.get('/admin/updates', (req, res) => {
   res.json(loadUpdates());
 });
 
+function installResponse(db, code, { registered = false, firstRegistration = false } = {}) {
+  return {
+    ok: true,
+    code,
+    registered: registered || Boolean(db.installs[code] && db.installs[code].registeredAt),
+    firstRegistration,
+    role: roleOf(db, code),
+    privilege: roleOf(db, code),
+    premium: premiumOf(db, code),
+    note: (db.licenses[code] && db.licenses[code].note) || null,
+    uniqueInstalls: Object.keys(db.installs || {}).length
+  };
+}
+
+// First launch after mint — register UnL code as a new install (idempotent).
+// POST /v1/register  { code, vendorID, deviceModel, … }
+app.post(['/v1/register', '/register'], (req, res) => {
+  const body = req.body || {};
+  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const db = loadDb();
+  const existed = Boolean(db.installs[code] && db.installs[code].registeredAt);
+  upsertInstall(db, code, body, req);
+  if (!db.installs[code].registeredAt) {
+    db.installs[code].registeredAt = db.installs[code].firstSeenAt || new Date().toISOString();
+  }
+  if (body.mintedAt) db.installs[code].mintedAt = String(body.mintedAt);
+  db.installs[code].status = 'registered';
+  saveDb(db);
+  res.json(installResponse(db, code, {
+    registered: true,
+    firstRegistration: !existed
+  }));
+});
+
 // Heartbeat from every sideloaded install (census + device meta).
 // POST /v1/heartbeat  { code, vendorID, deviceModel, systemVersion, locale, timezone, bundleID, version, build }
 app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
@@ -299,17 +334,19 @@ app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
   const code = normalizeCode(body.code || req.get('x-unl-code') || '');
   if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
+  const existed = Boolean(db.installs[code] && db.installs[code].registeredAt);
   upsertInstall(db, code, body, req);
+  // Heartbeat also registers if the first /v1/register never landed (offline launch).
+  if (!db.installs[code].registeredAt) {
+    db.installs[code].registeredAt = db.installs[code].firstSeenAt || new Date().toISOString();
+    db.installs[code].status = 'registered';
+  }
+  if (body.mintedAt) db.installs[code].mintedAt = String(body.mintedAt);
   saveDb(db);
-  res.json({
-    ok: true,
-    code,
-    role: roleOf(db, code),
-    privilege: roleOf(db, code),
-    premium: premiumOf(db, code),
-    note: (db.licenses[code] && db.licenses[code].note) || null,
-    uniqueInstalls: Object.keys(db.installs).length
-  });
+  res.json(installResponse(db, code, {
+    registered: true,
+    firstRegistration: !existed
+  }));
 });
 
 // Bind Apple ID email to this UnL install (no password — admin tracking only).
@@ -333,18 +370,23 @@ app.post(['/v1/appleid', '/appleid'], (req, res) => {
     previousCodes: Array.from(new Set([...(prev.previousCodes || []), prev.code].filter(Boolean)))
       .filter((c) => c !== code)
   };
-  // Keep install row warm when Apple ID attaches.
+  // Keep install row warm when Apple ID attaches; ensure registered if login beat register.
   if (!db.installs[code]) {
     upsertInstall(db, code, { version: body.version || null }, req);
-  } else {
-    db.installs[code].lastSeenAt = now;
-    db.installs[code].lastAppleID = email;
   }
+  if (!db.installs[code].registeredAt) {
+    db.installs[code].registeredAt = db.installs[code].firstSeenAt || now;
+    db.installs[code].status = 'registered';
+  }
+  db.installs[code].lastSeenAt = now;
+  db.installs[code].lastAppleID = email;
+  db.installs[code].status = 'linked';
   saveDb(db);
   res.json({
     ok: true,
     email,
     code,
+    linked: true,
     role: roleOf(db, code),
     premium: premiumOf(db, code)
   });

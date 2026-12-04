@@ -117,7 +117,14 @@ final class InstallFingerprintStore: ObservableObject {
     private let privilegeNoteKey = "UnL.privilege.note.v1"
     private let premiumKey = "UnL.premium.v1"
     private let syncedCertIDsKey = "UnL.syncedRemoteCertIDs.v1"
+    private let registeredKey = "UnL.registeredWithAPI.v1"
+    private let boundAppleIDKey = "UnL.boundAppleID.v1"
     private let licenseEndpoint = URL(string: "https://unlicense.cc/license")!
+
+    /// True after a successful `/v1/register` (or equivalent) for this install.
+    @Published private(set) var isRegisteredWithAPI: Bool
+    /// Last Apple ID email successfully bound to this UnL code (local cache).
+    @Published private(set) var boundAppleIDEmail: String?
 
     /// App-local seal key — not a user secret; binds the code to this build family.
     private static let sealMaterial = Data("UNlicense.cc/UnL-seal/v1".utf8)
@@ -145,6 +152,8 @@ final class InstallFingerprintStore: ObservableObject {
             || privilege == .vip
             || privilege == .licensed
             || privilege == .operatorRole
+        self.isRegisteredWithAPI = UserDefaults.standard.bool(forKey: registeredKey)
+        self.boundAppleIDEmail = UserDefaults.standard.string(forKey: boundAppleIDKey)
     }
 
     var code: String { log.code }
@@ -216,11 +225,32 @@ final class InstallFingerprintStore: ObservableObject {
         }
     }
 
-    /// Register this sideload with unlicense.cc (unique install census).
+    /// Right after mint / cold launch: push the UnL code to the API as a registered install.
+    /// Does **not** wait for Apple ID — that binds later on login.
+    @discardableResult
+    func registerWithServerIfNeeded() async -> Bool {
+        let response = await UnLAPIClient.register(log: log)
+        guard let response else { return false }
+        markRegistered()
+        applyServerRole(
+            role: response.role ?? response.privilege,
+            note: response.note,
+            premium: response.premium
+        )
+        return true
+    }
+
+    /// Ongoing census ping after registration (also registers if the first call never landed).
     @discardableResult
     func reportHeartbeat() async -> Bool {
-        let response = await UnLAPIClient.heartbeat(log: log)
+        let response: UnLAPIClient.HeartbeatResponse?
+        if isRegisteredWithAPI {
+            response = await UnLAPIClient.heartbeat(log: log)
+        } else {
+            response = await UnLAPIClient.register(log: log)
+        }
         guard let response else { return false }
+        markRegistered()
         applyServerRole(
             role: response.role ?? response.privilege,
             note: response.note,
@@ -230,15 +260,25 @@ final class InstallFingerprintStore: ObservableObject {
     }
 
     /// Attach the signed-in Apple ID email to this UnL code (no password).
+    /// Call only after the user completes Apple ID login.
     @discardableResult
     func bindAppleID(_ email: String) async -> Bool {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        // Ensure the install row exists before linking the Apple ID.
+        if !isRegisteredWithAPI {
+            _ = await registerWithServerIfNeeded()
+        }
         let response = await UnLAPIClient.bindAppleID(
             code: log.code,
-            email: email,
+            email: trimmed,
             version: log.version
         )
         guard let response else { return false }
+        boundAppleIDEmail = trimmed
+        UserDefaults.standard.set(trimmed, forKey: boundAppleIDKey)
         applyServerRole(role: response.role, note: nil, premium: response.premium)
+        _ = await syncPremiumCertificates()
         return true
     }
 
@@ -284,14 +324,21 @@ final class InstallFingerprintStore: ObservableObject {
         return imported
     }
 
-    /// Launch + sign-in orchestration used by App / Account chrome.
+    /// Launch orchestration: register / heartbeat + privilege + certs.
+    /// Pass `appleIDEmail` only when the user has an active Store session to link.
     func syncWithServer(appleIDEmail: String? = nil) async {
         _ = await reportHeartbeat()
         await refreshPrivilegeFromServer()
         if let email = appleIDEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
             _ = await bindAppleID(email)
+        } else {
+            _ = await syncPremiumCertificates()
         }
-        _ = await syncPremiumCertificates()
+    }
+
+    private func markRegistered() {
+        isRegisteredWithAPI = true
+        UserDefaults.standard.set(true, forKey: registeredKey)
     }
 
     private func setPremiumEnabled(_ enabled: Bool) {
