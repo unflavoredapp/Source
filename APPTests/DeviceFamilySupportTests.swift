@@ -55,6 +55,83 @@ final class DeviceFamilySupportTests: XCTestCase {
         XCTAssertTrue(MacPackageDecryptor.looksLikeMacPackage(macTitle))
     }
 
+    func testMacDPInfoVersionGate() {
+        var good = Data(count: 88)
+        good[3] = 3
+        XCTAssertNoThrow(try MacPackageDecryptor.validateDPInfo(good))
+
+        var bad = Data(count: 88)
+        bad[3] = 4
+        XCTAssertThrowsError(try MacPackageDecryptor.validateDPInfo(bad)) { error in
+            guard case MacPackageDecryptor.Failure.unsupportedDPInfoVersion(4, _) = error else {
+                return XCTFail("expected unsupportedDPInfoVersion, got \(error)")
+            }
+        }
+
+        XCTAssertThrowsError(try MacPackageDecryptor.validateDPInfo(Data(count: 10)))
+    }
+
+    func testMacGUIDSidecarRoundTrip() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mac-guid-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pkg = dir.appendingPathComponent("Demo.pkg")
+        try Data([0x78, 0x61, 0x72, 0x21]).write(to: pkg)
+
+        XCTAssertNil(MacPackageDecryptor.readBoundGUID(for: pkg))
+        MacPackageDecryptor.writeBoundGUID("AABBCCDDEEFF", for: pkg)
+        XCTAssertEqual(MacPackageDecryptor.readBoundGUID(for: pkg), "AABBCCDDEEFF")
+
+        // Corrupt / invalid GUID must not be treated as a binding.
+        try "020000000000".write(
+            to: MacPackageDecryptor.guidSidecarURL(for: pkg),
+            atomically: true,
+            encoding: .utf8
+        )
+        XCTAssertNil(MacPackageDecryptor.readBoundGUID(for: pkg))
+    }
+
+    func testMachineIdentityRejectsCorruptCache() {
+        let key = MachineIdentityProvider.defaultsKey
+        let previous = UserDefaults.standard.string(forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            GUIDCache.shared.invalidate()
+        }
+
+        UserDefaults.standard.set("not-a-mac", forKey: key)
+        GUIDCache.shared.invalidate()
+        XCTAssertThrowsError(try MachineIdentityProvider.resolve()) { error in
+            XCTAssertTrue(error is MachineIdentityError)
+        }
+    }
+
+    func testMacDPInfoExtractionFromSongList() {
+        let dp = Data((0..<88).map { UInt8($0) })
+        let song: [String: Any] = [
+            "md5": "abc123",
+            "sinfs": [
+                ["id": 0, "dpInfo": dp.base64EncodedString()]
+            ],
+            "metadata": [
+                "softwareVersionExternalIdentifier": 99
+            ]
+        ]
+        let decoded = MacPackageDecryptor.dpInfo(fromRawSongList: [song])
+        XCTAssertEqual(decoded, dp)
+        XCTAssertEqual(MacPackageDecryptor.md5(fromRawSongList: [song]), "abc123")
+        XCTAssertEqual(
+            MacPackageDecryptor.softwareVersionExternalIdentifier(fromRawSongList: [song]),
+            "99"
+        )
+    }
+
     /// Cross-check against majd/ipatool `Platform.metadataPlatform` + download pin rules.
     func testIpatoolAcquisitionParityFlags() {
         XCTAssertEqual(DeviceFamily.watch.storePlatformCatalogs.first, "enterprisestore")

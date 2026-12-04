@@ -860,12 +860,26 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
     ) {
         Task.detached(priority: .userInitiated) {
             do {
+                // Bind unwrap hardware to the same GUID DownloadDispatch just used.
+                let downloadGUID = GUIDCache.shared.get()
+                guard MachineIdentityProvider.isValidGUID(downloadGUID) else {
+                    throw MacPackageDecryptor.Failure.invalidHardware("DownloadDispatch GUID unavailable")
+                }
+                MacPackageDecryptor.writeBoundGUID(downloadGUID, for: destinationURL)
+
                 let finalURL = try Self.unwrapMacPackageIfNeeded(
                     at: destinationURL,
                     storeItem: storeItem
                 )
+                // Re-affirm binding on the committed path (may differ if source was misnamed .ipa).
+                MacPackageDecryptor.writeBoundGUID(downloadGUID, for: finalURL)
+
                 let size = (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64)
                     ?? result.fileSize
+                // Never report success for a missing/tiny output — treat as unwrap failure.
+                guard size > 64 else {
+                    throw MacPackageDecryptor.Failure.incompleteOutput("committed package is \(size) bytes")
+                }
                 let unwrapped = DownloadResult(
                     downloadId: result.downloadId,
                     fileURL: finalURL,
@@ -879,6 +893,16 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
                     self.safeComplete(downloadId: downloadId, result: .success(unwrapped))
                 }
             } catch {
+                // Best-effort: scrub staging leftovers next to the encrypted source.
+                let parent = destinationURL.deletingLastPathComponent()
+                if let files = try? FileManager.default.contentsOfDirectory(
+                    at: parent,
+                    includingPropertiesForKeys: nil
+                ) {
+                    for file in files where file.lastPathComponent.contains(".unwrapping-") {
+                        try? FileManager.default.removeItem(at: file)
+                    }
+                }
                 await MainActor.run {
                     self.downloadDeviceFamilies.removeValue(forKey: downloadId)
                     self.safeComplete(
