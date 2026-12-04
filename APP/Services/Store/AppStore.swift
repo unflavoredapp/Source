@@ -158,17 +158,17 @@ class AppStore: ObservableObject {
     func switchToAccount(at index: Int) {
         guard index >= 0 && index < savedAccounts.count else { return }
         selectedAccountIndex = index
-        selectedAccount = savedAccounts[index]
+        let account = savedAccounts[index]
+        selectedAccount = account
         persistSelectedIndex()
-        let email = savedAccounts[index].email
+        let email = account.email
         Task {
             await restoreSessionIfNeeded()
-            let account = selectedAccount ?? savedAccounts[safe: index]
             await InstallFingerprintStore.shared.bindAppleID(
                 email,
-                appleName: account?.fullName,
-                firstName: account?.firstName,
-                lastName: account?.lastName
+                appleName: account.fullName,
+                firstName: account.firstName,
+                lastName: account.lastName
             )
         }
     }
