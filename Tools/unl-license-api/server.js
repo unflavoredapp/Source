@@ -997,6 +997,13 @@ app.post('/sightings', (req, res) => {
 fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
 
+// Web admin panel (token entered in-browser; API calls use Authorization bearer).
+const PANEL_DIR = path.join(__dirname, 'public', 'panel');
+app.use('/panel', express.static(PANEL_DIR, { index: 'index.html', fallthrough: true }));
+app.get(['/panel', '/panel/'], (_req, res) => {
+  res.sendFile(path.join(PANEL_DIR, 'index.html'));
+});
+
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`unl-license-api listening on 127.0.0.1:${PORT}`);
 });
