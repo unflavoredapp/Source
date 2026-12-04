@@ -274,13 +274,23 @@ class StoreRequest {
         return ordered.compactMap { URL(string: $0) }
     }
 
-    private func downloadHeaders(account: Account, deviceFamily: DeviceFamily) -> [String: String] {
+    private func downloadHeaders(
+        account: Account,
+        deviceFamily: DeviceFamily,
+        url: URL? = nil
+    ) -> [String: String] {
         // Phone/pad: pre-#186 — authHeaders only (form-urlencoded Content-Type +
         // HTTPClient Configurator UA). Do not advertise me.majd.ipatool.
         switch deviceFamily {
         case .phone, .pad:
             return authHeaders(account)
         case .mac:
+            // Classic DownloadDispatch (WebObjects path) matches the known-good
+            // Configurator auth used by phone. Short /ent/download + volume keep
+            // Mac App Store commerce headers.
+            if let url, url.path.contains("/WebObjects/DownloadDispatch") {
+                return authHeaders(account)
+            }
             var headers = authHeaders(account)
             headers["Content-Type"] = "application/x-apple-plist"
             headers["Accept"] = "*/*"
@@ -347,39 +357,47 @@ class StoreRequest {
         body["guid"] = guid
         let kbsync = try await SAPSigner.shared.kbsync(guid: guid, dsid: account.dsPersonId, useCache: true)
         body["kbsync"] = kbsync
-        let headers = downloadHeaders(account: account, deviceFamily: deviceFamily)
         let encoded = try HTTPClient.encodePlist(body)
+        let multiHost = deviceFamily != .phone && deviceFamily != .pad
 
         var lastError: Error?
         for url in downloadDispatchURLs(guid: guid, account: account, deviceFamily: deviceFamily) {
+            let headers = downloadHeaders(account: account, deviceFamily: deviceFamily, url: url)
             do {
                 let (plist, _) = try await storePlist(url, body: encoded, headers: headers, guid: guid)
                 let ft = plistString(plist["failureType"])
-                if ["2034", "2042"].contains(ft), !retried,
-                   let pwd = storedPassword(for: account.email), !pwd.isEmpty,
-                   let fresh = try? await AuthenticationManager.shared.reauthenticate(
-                    email: account.email,
-                    password: pwd
-                   ) {
-                    await MainActor.run {
-                        AppStore.this.updateAccount(fresh)
-                        if AppStore.this.selectedAccount?.email == fresh.email {
-                            AppStore.this.selectedAccount = fresh
+                if ["2034", "2042"].contains(ft) {
+                    if !retried,
+                       let pwd = storedPassword(for: account.email), !pwd.isEmpty,
+                       let fresh = try? await AuthenticationManager.shared.reauthenticate(
+                        email: account.email,
+                        password: pwd
+                       ) {
+                        await MainActor.run {
+                            AppStore.this.updateAccount(fresh)
+                            if AppStore.this.selectedAccount?.email == fresh.email {
+                                AppStore.this.selectedAccount = fresh
+                            }
                         }
+                        return try await performDownload(
+                            appIdentifier: appIdentifier,
+                            account: fresh,
+                            appVersion: appVersion,
+                            deviceFamily: deviceFamily,
+                            retried: true
+                        )
                     }
-                    return try await performDownload(
-                        appIdentifier: appIdentifier,
-                        account: fresh,
-                        appVersion: appVersion,
-                        deviceFamily: deviceFamily,
-                        retried: true
-                    )
+                    // Mac short /ent/download often returns 2034/2042 while classic
+                    // DownloadDispatch still works with Configurator headers — fall through.
+                    lastError = StoreError.fromFailureType(ft)
+                    if multiHost { continue }
+                    throw lastError ?? StoreError.authenticationFailed
                 }
                 // Soft endpoint miss — try the next host/path before failing hard.
                 if ["5002", "2059"].contains(ft) {
                     lastError = StoreError.fromFailureType(ft)
                     // Phone/pad only hit classic — treat soft misses as final.
-                    if deviceFamily == .phone || deviceFamily == .pad {
+                    if !multiHost {
                         throw lastError ?? StoreError.invalidResponse
                     }
                     continue
@@ -389,7 +407,7 @@ class StoreRequest {
                 // Empty bags from volumeStore must not count as success.
                 guard !rawSongList.isEmpty else {
                     lastError = StoreError.notOwned
-                    if deviceFamily == .phone || deviceFamily == .pad {
+                    if !multiHost {
                         throw StoreError.notOwned
                     }
                     continue
@@ -399,20 +417,24 @@ class StoreRequest {
                 lastError = storeError
                 // Phone/pad: classic DownloadDispatch is authoritative — don't mask
                 // notOwned / invalidResponse by falling through to other hosts.
-                if deviceFamily == .phone || deviceFamily == .pad {
+                if !multiHost {
                     throw storeError
                 }
                 switch storeError {
                 case .notOwned, .invalidLicense, .licenseExpired, .invalidResponse,
                      .serverError, .serverErrorWithDetails, .unknownError, .genericError:
                     continue
+                case .authenticationFailed, .authenticationFailedWithDetails,
+                     .invalidCredentials, .invalidCredentialsWithDetails:
+                    // Keep walking Mac/TV hosts — classic Configurator path may still succeed.
+                    continue
                 default:
-                    // Auth / payment / region — don't burn through endpoints.
+                    // Payment / region — don't burn through endpoints.
                     throw storeError
                 }
             } catch {
                 lastError = error
-                if deviceFamily == .phone || deviceFamily == .pad {
+                if !multiHost {
                     throw error
                 }
             }
