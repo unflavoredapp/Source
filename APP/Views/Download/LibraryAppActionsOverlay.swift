@@ -3,6 +3,8 @@ import SwiftUI
 /// Shared Decrypt / Sign long-press menu used by Library cards and Telegram TestFlight rows.
 struct LibraryAppActionsOverlay: View {
     let title: String
+    var decryptTitle: String = "dc_action".localized
+    var showsSign: Bool = true
     let onDecrypt: () -> Void
     let onSign: () -> Void
     let onDismiss: () -> Void
@@ -31,20 +33,22 @@ struct LibraryAppActionsOverlay: View {
 
                     HStack(spacing: Spacing.lg) {
                         optionCard(
-                            title: "dc_action".localized,
+                            title: decryptTitle,
                             preview: { decryptToolPreview },
                             action: onDecrypt
                         )
 
-                        optionCard(
-                            title: "library_action_sign".localized,
-                            preview: {
-                                Image(systemName: "signature")
-                                    .font(.system(size: 28, weight: .semibold))
-                                    .foregroundStyle(themeManager.accentColor)
-                            },
-                            action: onSign
-                        )
+                        if showsSign {
+                            optionCard(
+                                title: "library_action_sign".localized,
+                                preview: {
+                                    Image(systemName: "signature")
+                                        .font(.system(size: 28, weight: .semibold))
+                                        .foregroundStyle(themeManager.accentColor)
+                                },
+                                action: onSign
+                            )
+                        }
                     }
                 }
                 .padding(.horizontal, Spacing.lg)

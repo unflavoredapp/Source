@@ -2217,6 +2217,10 @@ struct SignView: SwiftUI.View {
 
     private func handlePickedIPA(_ url: URL) {
         let ext = url.pathExtension.lowercased()
+        if ext == "pkg" {
+            presentError(message: "sign_import_mac_pkg".localized)
+            return
+        }
         guard ext == "ipa" || ext == "zip" else {
             presentError(message: "sign_import_wrong_type".localized)
             return

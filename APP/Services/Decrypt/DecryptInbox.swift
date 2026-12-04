@@ -66,8 +66,16 @@ struct IPAMetadata {
     }
 
     static func read(at url: URL) -> IPAMetadata? {
-        // Mac Store packages are `.pkg`, not IPA zip — callers must unwrap those separately.
-        if url.pathExtension.lowercased() == "pkg" { return nil }
+        // Mac Store packages are `.pkg` / XAR — stub metadata so inbox + Library can re-unwrap.
+        if url.pathExtension.lowercased() == "pkg" {
+            return IPAMetadata(
+                appName: url.deletingPathExtension().lastPathComponent,
+                bundleIdentifier: "",
+                version: "",
+                iconPNG: nil,
+                supportedPlatforms: ["MacOS"]
+            )
+        }
 
         guard let data = try? Data(contentsOf: url, options: .alwaysMapped),
               let eocd = FastZipArchive.findEndOfCentralDirectory(in: data),
@@ -238,7 +246,10 @@ final class DecryptInboxStore: ObservableObject {
             options: [.skipsHiddenFiles]
         )) ?? []
 
-        let urls = contents.filter { $0.pathExtension.lowercased() == "ipa" }
+        let urls = contents.filter {
+            let ext = $0.pathExtension.lowercased()
+            return ext == "ipa" || ext == "pkg"
+        }
         let paths = Set(urls.map { $0.standardizedFileURL.path })
 
         jobs.removeAll { !paths.contains($0.url.standardizedFileURL.path) }
@@ -247,13 +258,14 @@ final class DecryptInboxStore: ObservableObject {
         for url in urls where !jobs.contains(where: { $0.url.standardizedFileURL.path == url.standardizedFileURL.path }) {
             let values = try? url.resourceValues(forKeys: [.fileSizeKey, .creationDateKey])
             let size = Int64(values?.fileSize ?? 0)
+            let isPkg = url.pathExtension.lowercased() == "pkg"
             let metadata = IPAMetadata.read(at: url)
                 ?? IPAMetadata(
                     appName: url.deletingPathExtension().lastPathComponent,
                     bundleIdentifier: "",
                     version: "",
                     iconPNG: nil,
-                    supportedPlatforms: []
+                    supportedPlatforms: isPkg ? ["MacOS"] : []
                 )
             let job = DecryptJob(
                 url: url,
@@ -294,8 +306,16 @@ final class DecryptInboxStore: ObservableObject {
     }
 
     private func importIPA(from source: URL) async throws -> DecryptJob {
+        let ext = source.pathExtension.lowercased()
+        guard ext == "ipa" || ext == "pkg" || ext == "zip" else {
+            throw DecryptInboxError.notIPA
+        }
         var name = source.lastPathComponent
-        if !name.lowercased().hasSuffix(".ipa") { name += ".ipa" }
+        if ext.isEmpty {
+            name += ".ipa"
+        } else if !name.lowercased().hasSuffix(".\(ext)") {
+            name += ".\(ext)"
+        }
         let destination = uniqueDestination(for: name)
 
         let scoped = source.startAccessingSecurityScopedResource()
@@ -813,7 +833,7 @@ final class DecryptInboxStore: ObservableObject {
 
     private func existingOutput(for source: URL) -> URL? {
         let stem = source.deletingPathExtension().lastPathComponent
-        for suffix in ["-decrypted.ipa", "-PARTIAL.ipa"] {
+        for suffix in ["-decrypted.ipa", "-PARTIAL.ipa", "-decrypted.pkg"] {
             let candidate = outputURL.appendingPathComponent(stem + suffix)
             if fileManager.fileExists(atPath: candidate.path) { return candidate }
         }

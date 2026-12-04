@@ -146,6 +146,7 @@ struct DecryptView: SwiftUI.View {
                 onClose: { terminalJob = nil },
                 onSign: { url in
                     terminalJob = nil
+                    guard url.pathExtension.lowercased() != "pkg" else { return }
                     // Open signing sheet with the decrypted IPA (OTA / native after sign).
                     SigningHandoff.shared.send(url, presentSheet: true)
                 }
@@ -279,6 +280,7 @@ struct DecryptView: SwiftUI.View {
                     onRemove: { store.remove(job) },
                     onShare: { url in shareItem = ShareFile(url: url) },
                     onSign: { url in
+                        guard url.pathExtension.lowercased() != "pkg" else { return }
                         SigningHandoff.shared.send(url, presentSheet: true)
                     },
                     onLog: { logJob = job },
@@ -315,9 +317,10 @@ private struct DecryptTerminalCover: SwiftUI.View {
                 if let url = job.outputURL { onShare(url) }
             },
             onCollapse: onClose,
-            onSign: {
-                if let url = job.outputURL { onSign(url) }
-            },
+            onSign: (job.metadata.inferredDeviceFamily == .mac
+                     || job.outputURL?.pathExtension.lowercased() == "pkg")
+                ? nil
+                : { if let url = job.outputURL { onSign(url) } },
             iconPNG: job.metadata.iconPNG,
             fillsScreen: true
         )
@@ -546,8 +549,11 @@ private struct DecryptJobCard: SwiftUI.View {
                     primaryButton("decrypt_action_share".localized, icon: "square.and.arrow.up") {
                         onShare(url)
                     }
-                    secondaryButton("decrypt_action_sign".localized, icon: "signature") {
-                        onSign(url)
+                    if url.pathExtension.lowercased() != "pkg"
+                        && job.metadata.inferredDeviceFamily != .mac {
+                        secondaryButton("decrypt_action_sign".localized, icon: "signature") {
+                            onSign(url)
+                        }
                     }
                 }
             case .failed, .cancelled:

@@ -18,6 +18,7 @@ struct DecryptedFileItem: Identifiable {
         return name
             .replacingOccurrences(of: "-PARTIAL.ipa", with: "")
             .replacingOccurrences(of: "-decrypted.ipa", with: "")
+            .replacingOccurrences(of: "-decrypted.pkg", with: "")
     }
 
     var sizeText: String {
@@ -184,13 +185,15 @@ struct DecryptedFilesView: View {
                     shareItem = ShareFile(url: item.url)
                 }
 
-                cardButton(
-                    "decrypt_action_sign".localized,
-                    icon: "signature",
-                    tint: nil
-                ) {
-                    SoundEffects.play(.tap)
-                    SigningHandoff.shared.send(item.url, presentSheet: true)
+                if item.url.pathExtension.lowercased() != "pkg" {
+                    cardButton(
+                        "decrypt_action_sign".localized,
+                        icon: "signature",
+                        tint: nil
+                    ) {
+                        SoundEffects.play(.tap)
+                        SigningHandoff.shared.send(item.url, presentSheet: true)
+                    }
                 }
 
                 Spacer(minLength: 4)
@@ -299,7 +302,10 @@ struct DecryptedFilesView: View {
         )) ?? []
 
         let baseItems: [DecryptedFileItem] = urls
-            .filter { $0.pathExtension.lowercased() == "ipa" }
+            .filter {
+                let ext = $0.pathExtension.lowercased()
+                return ext == "ipa" || ext == "pkg"
+            }
             .map { url in
                 let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                 return DecryptedFileItem(

@@ -325,19 +325,21 @@ struct DecryptConsoleView: SwiftUI.View {
                     }
                     .buttonStyle(.plain)
                 } else {
+                    let isMacPkg = decryptedURL?.pathExtension.lowercased() == "pkg"
+                    let canSign = onSign != nil && !isMacPkg
                     Button {
                         guard decryptedURL != nil else { return }
-                        if let onSign {
+                        if canSign, let onSign {
                             onSign()
                         } else {
                             onShare()
                         }
                     } label: {
                         VStack(spacing: 4) {
-                            Image(systemName: "signature")
+                            Image(systemName: canSign ? "signature" : "square.and.arrow.up")
                                 .font(.system(size: 26))
                                 .frame(width: 28, height: 28)
-                            Text("Sign")
+                            Text(canSign ? "Sign" : "Share")
                                 .font(.system(size: 13, weight: .semibold))
                                 .monospacedDigit()
                         }
@@ -346,7 +348,7 @@ struct DecryptConsoleView: SwiftUI.View {
                     }
                     .buttonStyle(.plain)
                     .disabled(decryptedURL == nil)
-                    .accessibilityLabel("Sign decrypted IPA")
+                    .accessibilityLabel(canSign ? "Sign decrypted IPA" : "Share package")
                 }
             }
             .padding(.horizontal, 12)

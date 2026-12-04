@@ -145,6 +145,52 @@ enum StorePlatformVersionLookup {
         ).externalVersionId
     }
 
+    /// All platform-matching offers for the version picker (not just the latest seed).
+    static func platformOffers(
+        adamId: Int,
+        countryCode: String,
+        deviceFamily: DeviceFamily,
+        bundleId: String = ""
+    ) async throws -> [Offer] {
+        guard adamId > 0 else { throw LookupError.invalidAdamId }
+        let cc = normalizedCountry(countryCode)
+
+        switch deviceFamily {
+        case .mac:
+            return try await lookupProductPageOffers(
+                adamId: adamId,
+                countryCode: cc,
+                bundleId: bundleId,
+                platformQuery: "mac",
+                appPlatformToken: "mac"
+            )
+        case .vision:
+            do {
+                let product = try await lookupProductPageOffers(
+                    adamId: adamId,
+                    countryCode: cc,
+                    bundleId: bundleId,
+                    platformQuery: "vision",
+                    appPlatformToken: "vision"
+                )
+                if !product.isEmpty { return product }
+            } catch {
+                // Fall through to MDM below.
+            }
+            return try await lookupMDMOffers(
+                adamId: adamId,
+                countryCode: cc,
+                deviceFamily: .vision
+            )
+        case .tv, .watch, .phone, .pad:
+            return try await lookupMDMOffers(
+                adamId: adamId,
+                countryCode: cc,
+                deviceFamily: deviceFamily
+            )
+        }
+    }
+
     // MARK: - MDM / uclient-api (iPhone, iPad, TV, Watch)
 
     private static func lookupMDMOffer(
@@ -152,13 +198,32 @@ enum StorePlatformVersionLookup {
         countryCode: String,
         deviceFamily: DeviceFamily
     ) async throws -> Offer {
+        let offers = try await lookupMDMOffers(
+            adamId: adamId,
+            countryCode: countryCode,
+            deviceFamily: deviceFamily
+        )
+        guard let first = offers.first else { throw LookupError.offersNotFound }
+        return first
+    }
+
+    private static func lookupMDMOffers(
+        adamId: Int,
+        countryCode: String,
+        deviceFamily: DeviceFamily
+    ) async throws -> [Offer] {
         let catalogs = deviceFamily.storePlatformCatalogs
         guard !catalogs.isEmpty else { throw LookupError.appNotFound }
 
         var lastError: Error = LookupError.appNotFound
         for catalog in catalogs {
             do {
-                return try await sendMDMLookup(adamId: adamId, countryCode: countryCode, catalog: catalog)
+                let offers = try await sendMDMLookupOffers(
+                    adamId: adamId,
+                    countryCode: countryCode,
+                    catalog: catalog
+                )
+                if !offers.isEmpty { return offers }
             } catch {
                 lastError = error
             }
@@ -168,11 +233,13 @@ enum StorePlatformVersionLookup {
         // App Store catalog API still exposes the current iOS/iPadOS evid.
         if deviceFamily == .phone || deviceFamily == .pad {
             do {
-                return try await lookupIOSCatalogOffer(
-                    adamId: adamId,
-                    countryCode: countryCode,
-                    deviceFamily: deviceFamily
-                )
+                return [
+                    try await lookupIOSCatalogOffer(
+                        adamId: adamId,
+                        countryCode: countryCode,
+                        deviceFamily: deviceFamily
+                    )
+                ]
             } catch {
                 lastError = error
             }
@@ -241,6 +308,20 @@ enum StorePlatformVersionLookup {
         countryCode: String,
         catalog: String
     ) async throws -> Offer {
+        let offers = try await sendMDMLookupOffers(
+            adamId: adamId,
+            countryCode: countryCode,
+            catalog: catalog
+        )
+        guard let first = offers.first else { throw LookupError.offersNotFound }
+        return first
+    }
+
+    private static func sendMDMLookupOffers(
+        adamId: Int,
+        countryCode: String,
+        catalog: String
+    ) async throws -> [Offer] {
         var components = URLComponents(string: "https://uclient-api.itunes.apple.com/WebObjects/MZStorePlatform.woa/wa/lookup")!
         components.queryItems = [
             URLQueryItem(name: "version", value: "2"),
@@ -276,25 +357,32 @@ enum StorePlatformVersionLookup {
             throw LookupError.appNotFound
         }
 
-        guard let offers = item["offers"] as? [[String: Any]], let offer = offers.first else {
+        guard let rawOffers = item["offers"] as? [[String: Any]], !rawOffers.isEmpty else {
             throw LookupError.offersNotFound
         }
 
-        var evid = ""
-        if let version = offer["version"] as? [String: Any] {
-            evid = stringValue(version["externalId"])
-        }
-        if evid.isEmpty, let buyParams = offer["buyParams"] as? String {
-            evid = evidFromBuyParams(buyParams)
-        }
-        guard !evid.isEmpty else { throw LookupError.missingExternalVersionId }
+        var parsed: [Offer] = []
+        var seen = Set<String>()
+        for offer in rawOffers {
+            var evid = ""
+            if let version = offer["version"] as? [String: Any] {
+                evid = stringValue(version["externalId"])
+            }
+            if evid.isEmpty, let buyParams = offer["buyParams"] as? String {
+                evid = evidFromBuyParams(buyParams)
+            }
+            guard !evid.isEmpty, !seen.contains(evid) else { continue }
+            seen.insert(evid)
 
-        var display: String?
-        if let version = offer["version"] as? [String: Any] {
-            let raw = stringValue(version["display"])
-            display = raw.isEmpty ? nil : raw
+            var display: String?
+            if let version = offer["version"] as? [String: Any] {
+                let raw = stringValue(version["display"])
+                display = raw.isEmpty ? nil : raw
+            }
+            parsed.append(Offer(externalVersionId: evid, displayVersion: display))
         }
-        return Offer(externalVersionId: evid, displayVersion: display)
+        guard !parsed.isEmpty else { throw LookupError.missingExternalVersionId }
+        return parsed
     }
 
     // MARK: - Product page (Mac / visionOS)
@@ -306,6 +394,30 @@ enum StorePlatformVersionLookup {
         platformQuery: String,
         appPlatformToken: String
     ) async throws -> Offer {
+        let offers = try await lookupProductPageOffers(
+            adamId: adamId,
+            countryCode: countryCode,
+            bundleId: bundleId,
+            platformQuery: platformQuery,
+            appPlatformToken: appPlatformToken
+        )
+        // Download pin still requires a single unambiguous evid.
+        if offers.count == 1, let only = offers.first {
+            return only
+        }
+        if offers.isEmpty {
+            throw LookupError.productVersionNotFound(platformQuery)
+        }
+        throw LookupError.ambiguousExternalVersionId(platformQuery, offers.count)
+    }
+
+    private static func lookupProductPageOffers(
+        adamId: Int,
+        countryCode: String,
+        bundleId: String,
+        platformQuery: String,
+        appPlatformToken: String
+    ) async throws -> [Offer] {
         let label = platformQuery
         let urlString =
             "https://apps.apple.com/\(countryCode.lowercased())/app/id\(adamId)?platform=\(platformQuery)"
@@ -343,16 +455,10 @@ enum StorePlatformVersionLookup {
             bundleId: bundleId,
             appPlatformToken: appPlatformToken
         )
-        do {
-            let evid = try ProductPageEvidSelection.select(evids, platform: label)
-            return Offer(externalVersionId: evid, displayVersion: nil)
-        } catch ProductPageEvidSelection.SelectionError.notFound {
-            throw LookupError.productVersionNotFound(label)
-        } catch ProductPageEvidSelection.SelectionError.ambiguous(_, let count) {
-            throw LookupError.ambiguousExternalVersionId(label, count)
-        } catch {
+        guard !evids.isEmpty else {
             throw LookupError.productVersionNotFound(label)
         }
+        return evids.sorted().map { Offer(externalVersionId: $0, displayVersion: nil) }
     }
 
     private static func serializedServerData(from html: String) -> Any? {

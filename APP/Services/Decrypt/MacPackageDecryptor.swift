@@ -327,6 +327,31 @@ nonisolated enum MacPackageDecryptor {
         guard let dpInfo = storeItem.dpInfo else { throw Failure.missingDPInfo }
         return try unwrap(source: source, dpInfo: dpInfo)
     }
+
+    /// Copy an unwrapped `.pkg` into Documents/Decrypted as `-decrypted.pkg` for Library export.
+    static func archiveUnwrappedPackage(_ source: URL) -> URL? {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let folder = documents.appendingPathComponent("Decrypted", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+        let stem = source.deletingPathExtension().lastPathComponent
+        let destination = folder.appendingPathComponent("\(stem)-decrypted.pkg")
+        do {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.copyItem(at: source, to: destination)
+            if let guid = readBoundGUID(for: source) {
+                writeBoundGUID(guid, for: destination)
+            }
+            return destination
+        } catch {
+            return nil
+        }
+    }
 }
 
 @MainActor
@@ -426,6 +451,10 @@ enum MacPackageDecryptJobs {
                     "unwrapped  \(result.lastPathComponent)  \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))",
                     .success
                 ))
+                // Mirror FairPlay's Decrypted/ folder so Library › Decrypted lists Mac pkgs.
+                if let archived = MacPackageDecryptor.archiveUnwrappedPackage(result) {
+                    emit(.line("archived \(archived.lastPathComponent)", .info))
+                }
                 return result
             } catch let failure as MacPackageDecryptor.Failure {
                 lastError = failure

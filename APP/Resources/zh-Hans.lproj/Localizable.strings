@@ -1331,8 +1331,15 @@
 "appstorectl_err_no_output" = "AppStoreCTL 已结束但未写出 IPA";
 "dc_reason_ctl_preferred" = "已优先使用 AppStoreCTL。请在搜索页用 AppStoreCTL 安装并导出解密 IPA，不要对 CDN 下载做 FairPlay。";
 
-"mac_dpinfo_fallback_phone" = "Mac 包使用了不支持的 Store 传输版本，已改为排队下载 iPhone IPA。";
+"mac_dpinfo_fallback_phone" = "此 Mac 包使用了不支持的 Store 传输版本。要改为下载 iPhone IPA 吗？";
+"mac_dpinfo_fallback_phone_queued" = "已改为排队下载 iPhone IPA。";
+"mac_dpinfo_fallback_title" = "Mac 包不可用";
+"mac_dpinfo_fallback_confirm" = "下载 iPhone IPA";
 "mac_pkg_already_unwrapped" = "Mac 包在下载时已用手写 StoreAgent（dpInfo）unwrap。如需重跑，请到资料库 › 解密。";
+"mac_pkg_details_footer" = "Mac Store 包是 XAR/.pkg。请用资料库 Unwrap（StoreAgent），不要做 IPA 分析或签名。";
+"dc_action_unwrap" = "Unwrap";
+"share_pkg" = "分享 PKG";
+"sign_import_mac_pkg" = "此处无法签名 Mac .pkg。请分享已 unwrap 的包，或改用 iPhone IPA。";
 "device_packages_title" = "按设备查找安装包";
 "device_packages_unavailable" = "无此平台";
 "device_packages_download" = "获取";
