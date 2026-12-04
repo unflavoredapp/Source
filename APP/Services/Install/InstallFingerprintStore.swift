@@ -112,10 +112,13 @@ final class InstallFingerprintStore: ObservableObject {
     @Published private(set) var privilege: UnLPrivilege
     @Published private(set) var privilegeNote: String?
     @Published private(set) var premiumEnabled: Bool
+    /// ISO-8601 expiry from the API when premium is timed (nil = lifetime / role / none).
+    @Published private(set) var premiumExpiresAt: Date?
 
     private let privilegeKey = "UnL.privilege.v1"
     private let privilegeNoteKey = "UnL.privilege.note.v1"
     private let premiumKey = "UnL.premium.v1"
+    private let premiumExpiresKey = "UnL.premiumExpiresAt.v1"
     private let syncedCertIDsKey = "UnL.syncedRemoteCertIDs.v1"
     private let registeredKey = "UnL.registeredWithAPI.v1"
     private let boundAppleIDKey = "UnL.boundAppleID.v1"
@@ -148,10 +151,17 @@ final class InstallFingerprintStore: ObservableObject {
             self.privilege = .standard
         }
         self.privilegeNote = UserDefaults.standard.string(forKey: privilegeNoteKey)
-        self.premiumEnabled = UserDefaults.standard.bool(forKey: premiumKey)
-            || privilege == .vip
-            || privilege == .licensed
-            || privilege == .operatorRole
+        if let expiryString = UserDefaults.standard.string(forKey: premiumExpiresKey) {
+            self.premiumExpiresAt = Self.parseISO8601(expiryString)
+        } else {
+            self.premiumExpiresAt = nil
+        }
+        let storedPremium = UserDefaults.standard.bool(forKey: premiumKey)
+        self.premiumEnabled = Self.isPremiumActive(
+            flag: storedPremium,
+            expiresAt: self.premiumExpiresAt,
+            privilege: privilege
+        )
         self.isRegisteredWithAPI = UserDefaults.standard.bool(forKey: registeredKey)
         self.boundAppleIDEmail = UserDefaults.standard.string(forKey: boundAppleIDKey)
     }
@@ -180,14 +190,16 @@ final class InstallFingerprintStore: ObservableObject {
         }
     }
 
-    /// Ask unlicense.cc to map this UnL code → role.
-    /// Expected JSON: `{ "role": "vip", "note": "...", "premium": true }`.
+    /// Ask unlicense.cc to map this UnL code → role / timed premium.
+    /// Expected JSON: `{ "role": "vip", "note": "...", "premium": true, "premiumExpiresAt": "…" }`.
     func refreshPrivilegeFromServer() async {
         struct Payload: Decodable {
             let role: String?
             let privilege: String?
             let note: String?
             let premium: Bool?
+            let premiumLifetime: Bool?
+            let premiumExpiresAt: String?
         }
 
         var request = URLRequest(url: licenseEndpoint.appendingPathComponent(log.code))
@@ -215,11 +227,13 @@ final class InstallFingerprintStore: ObservableObject {
             if let mapped {
                 setPrivilege(mapped, note: payload.note)
             }
-            let premium = payload.premium == true
-                || privilege == .vip
-                || privilege == .licensed
-                || privilege == .operatorRole
-            setPremiumEnabled(premium)
+            applyServerRole(
+                role: nil,
+                note: nil,
+                premium: payload.premium,
+                premiumLifetime: payload.premiumLifetime,
+                premiumExpiresAt: payload.premiumExpiresAt
+            )
         } catch {
             // Offline / feed not ready — keep local privilege.
         }
@@ -235,7 +249,9 @@ final class InstallFingerprintStore: ObservableObject {
         applyServerRole(
             role: response.role ?? response.privilege,
             note: response.note,
-            premium: response.premium
+            premium: response.premium,
+            premiumLifetime: response.premiumLifetime,
+            premiumExpiresAt: response.premiumExpiresAt
         )
         return true
     }
@@ -254,7 +270,9 @@ final class InstallFingerprintStore: ObservableObject {
         applyServerRole(
             role: response.role ?? response.privilege,
             note: response.note,
-            premium: response.premium
+            premium: response.premium,
+            premiumLifetime: response.premiumLifetime,
+            premiumExpiresAt: response.premiumExpiresAt
         )
         return true
     }
@@ -277,7 +295,13 @@ final class InstallFingerprintStore: ObservableObject {
         guard let response else { return false }
         boundAppleIDEmail = trimmed
         UserDefaults.standard.set(trimmed, forKey: boundAppleIDKey)
-        applyServerRole(role: response.role, note: nil, premium: response.premium)
+        applyServerRole(
+            role: response.role,
+            note: nil,
+            premium: response.premium,
+            premiumLifetime: response.premiumLifetime,
+            premiumExpiresAt: response.premiumExpiresAt
+        )
         _ = await syncPremiumCertificates()
         return true
     }
@@ -341,12 +365,25 @@ final class InstallFingerprintStore: ObservableObject {
         UserDefaults.standard.set(true, forKey: registeredKey)
     }
 
-    private func setPremiumEnabled(_ enabled: Bool) {
-        premiumEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: premiumKey)
+    private func setPremiumEnabled(_ enabled: Bool, expiresAt: Date?) {
+        premiumExpiresAt = expiresAt
+        if let expiresAt {
+            UserDefaults.standard.set(Self.formatISO8601(expiresAt), forKey: premiumExpiresKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: premiumExpiresKey)
+        }
+        let active = Self.isPremiumActive(flag: enabled, expiresAt: expiresAt, privilege: privilege)
+        premiumEnabled = active
+        UserDefaults.standard.set(active, forKey: premiumKey)
     }
 
-    private func applyServerRole(role: String?, note: String?, premium: Bool?) {
+    private func applyServerRole(
+        role: String?,
+        note: String?,
+        premium: Bool?,
+        premiumLifetime: Bool? = nil,
+        premiumExpiresAt: String? = nil
+    ) {
         let raw = (role ?? "").lowercased()
         let mapped: UnLPrivilege?
         switch raw {
@@ -360,13 +397,46 @@ final class InstallFingerprintStore: ObservableObject {
         if let mapped {
             setPrivilege(mapped, note: note ?? privilegeNote)
         }
-        if let premium {
-            let enabled = premium
-                || privilege == .vip
-                || privilege == .licensed
-                || privilege == .operatorRole
-            setPremiumEnabled(enabled)
+        guard let premium else { return }
+        let expiry: Date?
+        if premiumLifetime == true {
+            expiry = nil
+        } else if let premiumExpiresAt, let parsed = Self.parseISO8601(premiumExpiresAt) {
+            expiry = parsed
+        } else {
+            expiry = nil
         }
+        let enabled = premium
+            || privilege == .vip
+            || privilege == .licensed
+            || privilege == .operatorRole
+        setPremiumEnabled(enabled, expiresAt: premium ? expiry : nil)
+    }
+
+    private static func isPremiumActive(flag: Bool, expiresAt: Date?, privilege: UnLPrivilege) -> Bool {
+        if privilege == .vip || privilege == .licensed || privilege == .operatorRole {
+            return true
+        }
+        guard flag else { return false }
+        if let expiresAt {
+            return expiresAt > Date()
+        }
+        return true // lifetime / legacy boolean
+    }
+
+    private static func parseISO8601(_ value: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: value) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: value)
+    }
+
+    private static func formatISO8601(_ date: Date) -> String {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.string(from: date)
     }
 
     // MARK: - Mint
