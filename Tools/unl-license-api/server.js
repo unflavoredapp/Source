@@ -79,7 +79,13 @@ function emptyDb() {
     appleIds: {},
     certificates: {},
     // Per-UnL-code activity timeline for the in-app admin terminal.
-    events: {}
+    events: {},
+    // Named kill-switch / feature packs (remote, no app rebuild).
+    policies: {},
+    // Redeemable premium gift tokens.
+    grants: {},
+    // Durable decrypt/sign/install jobs (client-driven checkpoints).
+    jobs: {}
   };
 }
 
@@ -96,7 +102,10 @@ function loadDb() {
         installs: parsed.installs || {},
         appleIds: parsed.appleIds || {},
         certificates: parsed.certificates || {},
-        events: parsed.events || {}
+        events: parsed.events || {},
+        policies: parsed.policies || {},
+        grants: parsed.grants || {},
+        jobs: parsed.jobs || {}
       };
     }
   } catch (_) {}
@@ -384,6 +393,38 @@ function featureOverridesOf(db, code) {
   return out;
 }
 
+function tagsOf(db, code) {
+  const row = db.licenses[code];
+  const tags = row && Array.isArray(row.tags) ? row.tags : [];
+  return tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean);
+}
+
+function policyMatches(policy, code, role, tags) {
+  const apply = policy && policy.applyTo && typeof policy.applyTo === 'object'
+    ? policy.applyTo
+    : {};
+  if (apply.all === true) return true;
+  const roles = Array.isArray(apply.roles) ? apply.roles.map((r) => String(r).toLowerCase()) : [];
+  if (roles.includes(role)) return true;
+  const codes = Array.isArray(apply.codes)
+    ? apply.codes.map((c) => normalizeCode(c))
+    : [];
+  if (codes.includes(code)) return true;
+  const wantTags = Array.isArray(apply.tags)
+    ? apply.tags.map((t) => String(t).toLowerCase())
+    : [];
+  if (wantTags.length && wantTags.some((t) => tags.includes(t))) return true;
+  return false;
+}
+
+function activePoliciesFor(db, code) {
+  const role = roleOf(db, code);
+  const tags = tagsOf(db, code);
+  return Object.values(db.policies || {}).filter((p) =>
+    p && p.active === true && policyMatches(p, code, role, tags)
+  );
+}
+
 function resolveFeatures(db, code, premiumActive = false) {
   const role = roleOf(db, code);
   const base = { ...(DEFAULT_FEATURES_BY_ROLE[role] || DEFAULT_FEATURES_BY_ROLE.standard) };
@@ -397,6 +438,14 @@ function resolveFeatures(db, code, premiumActive = false) {
   for (const key of FEATURE_KEYS) {
     if (overrides[key] === true || overrides[key] === false) base[key] = overrides[key];
   }
+  // Kill-switch packs win last: an active policy can force a feature off remotely.
+  for (const policy of activePoliciesFor(db, code)) {
+    const feats = policy.features && typeof policy.features === 'object' ? policy.features : {};
+    for (const key of FEATURE_KEYS) {
+      if (feats[key] === false) base[key] = false;
+      else if (feats[key] === true) base[key] = true;
+    }
+  }
   return base;
 }
 
@@ -405,12 +454,19 @@ function entitlementsPayload(db, code) {
   const banned = isBanned(db, code);
   // premiumOf is safe here: it only inspects ban + premium fields, not features.
   const premiumActive = premiumOf(db, code);
+  const policies = activePoliciesFor(db, code).map((p) => ({
+    id: p.id,
+    name: p.name || p.id,
+    active: true
+  }));
   return {
     banned,
     banReason: banned ? (row.banReason || null) : null,
     bannedAt: banned ? (row.bannedAt || null) : null,
     features: resolveFeatures(db, code, premiumActive),
-    featureOverrides: featureOverridesOf(db, code)
+    featureOverrides: featureOverridesOf(db, code),
+    policies,
+    tags: tagsOf(db, code)
   };
 }
 
@@ -488,6 +544,168 @@ function retentionMetrics(db, now = new Date()) {
     },
     activity: { active24h, idle72h, stale },
     cohorts
+  };
+}
+
+function funnelMetrics(db) {
+  const installCodes = Object.keys(db.installs || {});
+  const allCodes = new Set([
+    ...installCodes,
+    ...Object.keys(db.licenses || {}),
+    ...Object.values(db.appleIds || {}).map((r) => r && r.code).filter(Boolean)
+  ]);
+  const minted = installCodes.length || allCodes.size;
+  const registered = installCodes.filter((code) =>
+    Boolean(db.installs[code] && db.installs[code].registeredAt)
+  ).length;
+  const appleBoundCodes = new Set(
+    Object.values(db.appleIds || {}).map((r) => r && r.code).filter(Boolean)
+  );
+  const appleBound = appleBoundCodes.size;
+  let premium = 0;
+  let certSynced = 0;
+  let signedIpa = 0;
+  for (const code of allCodes) {
+    if (premiumOf(db, code)) premium += 1;
+    if ((db.certificates[code] || []).length > 0) certSynced += 1;
+    const events = (db.events && db.events[code]) || [];
+    if (events.some((e) => {
+      const kind = String((e && e.kind) || '').toLowerCase();
+      return kind === 'sign' || kind === 'signed' || kind === 'install';
+    })) signedIpa += 1;
+  }
+  // Jobs that completed a sign also count.
+  for (const job of Object.values(db.jobs || {})) {
+    if (job && job.type === 'sign' && job.status === 'completed' && job.code) {
+      signedIpa += 1;
+    }
+  }
+  signedIpa = Math.min(signedIpa, allCodes.size);
+  const stages = [
+    { id: 'mint', label: 'Mint / install', count: minted },
+    { id: 'register', label: 'Registered', count: registered },
+    { id: 'apple', label: 'Apple ID bound', count: appleBound },
+    { id: 'premium', label: 'Premium active', count: premium },
+    { id: 'certs', label: 'Cert synced', count: certSynced },
+    { id: 'signed', label: 'Signed / installed', count: signedIpa }
+  ];
+  for (let i = 0; i < stages.length; i += 1) {
+    const prev = i === 0 ? stages[0].count : stages[i - 1].count;
+    stages[i].dropOff = Math.max(0, prev - stages[i].count);
+    stages[i].rate = prev > 0 ? Number((stages[i].count / prev).toFixed(4)) : null;
+  }
+  return { generatedAt: new Date().toISOString(), stages, totals: { codes: allCodes.size } };
+}
+
+function clusterPeople(db) {
+  const byEmail = new Map();
+  for (const [email, row] of Object.entries(db.appleIds || {})) {
+    if (!row || !row.code) continue;
+    const key = normalizeEmail(email);
+    if (!byEmail.has(key)) byEmail.set(key, new Set());
+    byEmail.get(key).add(normalizeCode(row.code));
+  }
+  const byIP = new Map();
+  for (const [code, install] of Object.entries(db.installs || {})) {
+    const ips = []
+      .concat(install && install.ips ? install.ips : [])
+      .concat(install && install.ipHistory ? install.ipHistory : [])
+      .concat([install && (install.lastIPAddress || install.lastIP || install.ipAddress || install.ip)])
+      .map((ip) => String(ip || '').trim())
+      .filter(Boolean);
+    for (const ip of ips) {
+      if (!byIP.has(ip)) byIP.set(ip, new Set());
+      byIP.get(ip).add(normalizeCode(code));
+    }
+  }
+
+  const clusters = [];
+  const seen = new Set();
+
+  function pushCluster({ kind, key, codes }) {
+    const list = Array.from(codes).filter(isUnL);
+    if (list.length < 1) return;
+    const sig = `${kind}:${key}:${list.slice().sort().join(',')}`;
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    const people = list.map((code) => {
+      const summary = installSummary(db, code);
+      return {
+        code,
+        role: summary.role,
+        banned: summary.banned === true,
+        premium: summary.premium === true,
+        deviceModel: summary.install && summary.install.deviceModel,
+        lastSeenAt: summary.install && summary.install.lastSeenAt,
+        activityStatus: summary.activity && summary.activity.status,
+        appleIds: summary.appleIds,
+        features: summary.features
+      };
+    });
+    clusters.push({
+      id: `${kind}:${key}`,
+      kind,
+      key,
+      codeCount: list.length,
+      codes: list,
+      installs: people
+    });
+  }
+
+  for (const [email, codes] of byEmail.entries()) {
+    pushCluster({ kind: 'apple', key: email, codes });
+  }
+  for (const [ip, codes] of byIP.entries()) {
+    if (codes.size < 2) continue;
+    pushCluster({ kind: 'ip', key: ip, codes });
+  }
+
+  clusters.sort((a, b) => b.codeCount - a.codeCount || String(a.key).localeCompare(String(b.key)));
+  return {
+    count: clusters.length,
+    people: clusters.filter((c) => c.kind === 'apple'),
+    ipClusters: clusters.filter((c) => c.kind === 'ip'),
+    items: clusters
+  };
+}
+
+function newGrantToken() {
+  return `UnL-G-${crypto.randomBytes(4).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+}
+
+function newJobId() {
+  return `job_${crypto.randomBytes(8).toString('hex')}`;
+}
+
+function sanitizePolicyBody(body = {}, existing = null) {
+  const id = String(body.id || (existing && existing.id) || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!id) throw new Error('missing_policy_id');
+  const features = sanitizeFeaturePatch(body.features || body);
+  const applyTo = (body.applyTo && typeof body.applyTo === 'object') ? body.applyTo : {};
+  return {
+    id,
+    name: String(body.name || (existing && existing.name) || id),
+    active: body.active === undefined
+      ? (existing ? existing.active !== false : true)
+      : body.active === true,
+    features: Object.keys(features).length
+      ? features
+      : ((existing && existing.features) || {}),
+    applyTo: {
+      all: applyTo.all === true,
+      roles: Array.isArray(applyTo.roles) ? applyTo.roles.map((r) => String(r).toLowerCase()) : (existing && existing.applyTo && existing.applyTo.roles) || [],
+      tags: Array.isArray(applyTo.tags) ? applyTo.tags.map((t) => String(t).toLowerCase()) : (existing && existing.applyTo && existing.applyTo.tags) || [],
+      codes: Array.isArray(applyTo.codes)
+        ? applyTo.codes.map((c) => normalizeCode(c)).filter(isUnL)
+        : (existing && existing.applyTo && existing.applyTo.codes) || []
+    },
+    note: body.note != null ? String(body.note) : ((existing && existing.note) || null),
+    updatedAt: new Date().toISOString(),
+    createdAt: (existing && existing.createdAt) || new Date().toISOString()
   };
 }
 
@@ -1638,6 +1856,337 @@ app.put('/admin/licenses/:code/revoke', (req, res) => {
     role: roleOf(db, code),
     ...entitlementBundle(db, code)
   });
+});
+
+// ─── Platform: people / grants / policies / jobs / funnel / bulk features ───
+
+app.get('/admin/people', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  res.json({ ok: true, ...clusterPeople(db) });
+});
+
+app.get('/admin/metrics/funnel', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  res.json({ ok: true, ...funnelMetrics(db) });
+});
+
+app.get('/admin/policies', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const items = Object.values(db.policies || {}).sort((a, b) =>
+    String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+  );
+  res.json({ ok: true, count: items.length, items, keys: FEATURE_KEYS.slice() });
+});
+
+// PUT /admin/policies  { id, name, active, features, applyTo: { all|roles|tags|codes } }
+// PUT /admin/policies/:id — same, id from path
+app.put(['/admin/policies', '/admin/policies/:id'], (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const body = { ...(req.body || {}) };
+  if (req.params.id) body.id = req.params.id;
+  let policy;
+  try {
+    policy = sanitizePolicyBody(body, db.policies[body.id] || null);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'invalid_policy', keys: FEATURE_KEYS.slice() });
+  }
+  if (!policy.features || Object.keys(policy.features).length === 0) {
+    return res.status(400).json({
+      error: 'missing_features',
+      message: 'Provide at least one feature flag in the pack',
+      keys: FEATURE_KEYS.slice()
+    });
+  }
+  db.policies[policy.id] = policy;
+  saveDb(db);
+  res.json({ ok: true, policy, count: Object.keys(db.policies).length });
+});
+
+app.delete('/admin/policies/:id', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const id = String(req.params.id || '').trim().toLowerCase();
+  const db = loadDb();
+  const existed = Boolean(db.policies[id]);
+  delete db.policies[id];
+  saveDb(db);
+  res.json({ ok: true, id, deleted: existed });
+});
+
+// Bulk feature toggles for the admin matrix.
+// PUT /admin/features/bulk  { codes: ["UnL-…"], features: { decrypt: false } }
+// PUT /admin/features/bulk  { all: true, features: { inject: false } }
+app.put('/admin/features/bulk', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const patch = sanitizeFeaturePatch(body);
+  if (Object.keys(patch).length === 0) {
+    return res.status(400).json({
+      error: 'invalid_features',
+      keys: FEATURE_KEYS.slice()
+    });
+  }
+  const db = loadDb();
+  let codes = [];
+  if (body.all === true) {
+    codes = Array.from(new Set([
+      ...Object.keys(db.installs || {}),
+      ...Object.keys(db.licenses || {})
+    ])).filter(isUnL);
+  } else if (Array.isArray(body.codes)) {
+    codes = body.codes.map(normalizeCode).filter(isUnL);
+  }
+  if (!codes.length) {
+    return res.status(400).json({ error: 'missing_codes' });
+  }
+  const updated = [];
+  for (const code of codes) {
+    const prev = db.licenses[code] || { role: 'standard', note: null };
+    const next = {
+      ...prev,
+      features: { ...(featureOverridesOf(db, code)), ...patch },
+      updatedAt: new Date().toISOString()
+    };
+    db.licenses[code] = next;
+    appendEvent(db, code, {
+      kind: 'features',
+      message: `Bulk features · ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')}`,
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: { bulk: true, patch }
+    });
+    updated.push(code);
+  }
+  saveDb(db);
+  res.json({ ok: true, updated: updated.length, codes: updated, features: patch });
+});
+
+app.get('/admin/grants', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const items = Object.values(db.grants || {}).sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+  res.json({ ok: true, count: items.length, items });
+});
+
+// POST /admin/grants  { amount, unit, lifetime?, maxUses?, expiresAt?, note? }
+app.post('/admin/grants', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  let grantPlan;
+  try {
+    if (body.lifetime === true || body.unit === 'lifetime') {
+      grantPlan = { kind: 'lifetime' };
+    } else {
+      grantPlan = parsePremiumGrant(body);
+    }
+  } catch (err) {
+    return res.status(400).json({
+      error: err.message || 'invalid_grant',
+      units: ['minutes', 'hours', 'days', 'weeks', 'months', 'years', 'lifetime']
+    });
+  }
+  if (grantPlan.kind === 'revoke') {
+    return res.status(400).json({ error: 'invalid_grant', message: 'Cannot create a revoke grant token' });
+  }
+  const db = loadDb();
+  const id = `grant_${crypto.randomBytes(6).toString('hex')}`;
+  const token = newGrantToken();
+  const maxUses = Math.max(1, Number(body.maxUses || body.uses || 1) || 1);
+  let expiresAt = null;
+  if (body.expiresAt) {
+    const exp = new Date(body.expiresAt);
+    if (!Number.isNaN(exp.getTime())) expiresAt = exp.toISOString();
+  }
+  const grant = {
+    id,
+    token,
+    kind: grantPlan.kind,
+    amount: grantPlan.amount || null,
+    unit: grantPlan.unit || null,
+    lifetime: grantPlan.kind === 'lifetime',
+    maxUses,
+    used: 0,
+    redemptions: [],
+    expiresAt,
+    note: body.note != null ? String(body.note) : null,
+    createdAt: new Date().toISOString()
+  };
+  db.grants[id] = grant;
+  saveDb(db);
+  res.json({ ok: true, grant });
+});
+
+// Redeem a gift token onto a UnL code (no admin token — code proves possession).
+// POST /v1/grants/redeem  { code, token }
+app.post(['/v1/grants/redeem', '/grants/redeem'], (req, res) => {
+  const body = req.body || {};
+  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
+  const token = String(body.token || body.grant || '').trim();
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!token) return res.status(400).json({ error: 'missing_token' });
+  const db = loadDb();
+  const grant = Object.values(db.grants || {}).find((g) => g && g.token === token);
+  if (!grant) return res.status(404).json({ error: 'grant_not_found' });
+  if (grant.expiresAt && new Date(grant.expiresAt).getTime() < Date.now()) {
+    return res.status(410).json({ error: 'grant_expired' });
+  }
+  if ((grant.used || 0) >= (grant.maxUses || 1)) {
+    return res.status(409).json({ error: 'grant_exhausted' });
+  }
+  try {
+    const plan = grant.lifetime
+      ? { kind: 'lifetime', stack: true }
+      : { kind: 'duration', amount: grant.amount, unit: grant.unit, stack: true };
+    const prev = db.licenses[code] || { role: 'standard', note: null };
+    db.licenses[code] = {
+      ...applyPremiumGrant(prev, plan),
+      role: prev.role || 'standard',
+      updatedAt: new Date().toISOString()
+    };
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'invalid_grant' });
+  }
+  grant.used = (grant.used || 0) + 1;
+  grant.redemptions = Array.isArray(grant.redemptions) ? grant.redemptions : [];
+  grant.redemptions.push({ code, at: new Date().toISOString(), ip: clientIP(req) });
+  db.grants[grant.id] = grant;
+  appendEvent(db, code, {
+    kind: 'premium',
+    message: `Redeemed grant ${grant.token}`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { grantId: grant.id, token: grant.token }
+  });
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    grantId: grant.id,
+    ...entitlementBundle(db, code)
+  });
+});
+
+// Durable jobs — client reports decrypt/sign/install checkpoints for resume.
+// POST /v1/jobs  { code, type, phase?, checkpoint?, meta? }
+app.post(['/v1/jobs', '/jobs'], (req, res) => {
+  const body = req.body || {};
+  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
+  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const type = String(body.type || body.kind || 'decrypt').toLowerCase();
+  if (!['decrypt', 'sign', 'install', 'download'].includes(type)) {
+    return res.status(400).json({ error: 'invalid_type', allowed: ['decrypt', 'sign', 'install', 'download'] });
+  }
+  const db = loadDb();
+  const id = newJobId();
+  const now = new Date().toISOString();
+  const job = {
+    id,
+    code,
+    type,
+    status: 'running',
+    phase: String(body.phase || 'started'),
+    checkpoint: body.checkpoint && typeof body.checkpoint === 'object' ? body.checkpoint : {},
+    meta: body.meta && typeof body.meta === 'object' ? body.meta : {},
+    history: [{ at: now, phase: String(body.phase || 'started'), status: 'running' }],
+    createdAt: now,
+    updatedAt: now
+  };
+  db.jobs[id] = job;
+  appendEvent(db, code, {
+    kind: type,
+    message: `Job ${type} started · ${id}`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { jobId: id, phase: job.phase }
+  });
+  saveDb(db);
+  res.json({ ok: true, job });
+});
+
+app.get(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  res.json({ ok: true, job });
+});
+
+// PATCH /v1/jobs/:id  { phase, status, checkpoint, meta, error }
+app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  const body = req.body || {};
+  const now = new Date().toISOString();
+  if (body.phase != null) job.phase = String(body.phase);
+  if (body.status != null) job.status = String(body.status);
+  if (body.checkpoint && typeof body.checkpoint === 'object') {
+    job.checkpoint = { ...(job.checkpoint || {}), ...body.checkpoint };
+  }
+  if (body.meta && typeof body.meta === 'object') {
+    job.meta = { ...(job.meta || {}), ...body.meta };
+  }
+  if (body.error != null) job.error = String(body.error);
+  job.updatedAt = now;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  job.history.push({
+    at: now,
+    phase: job.phase,
+    status: job.status,
+    error: job.error || null
+  });
+  if (job.history.length > 100) job.history = job.history.slice(-100);
+  db.jobs[id] = job;
+  if (['failed', 'completed', 'cancelled'].includes(job.status)) {
+    appendEvent(db, job.code, {
+      kind: job.type,
+      message: `Job ${job.type} ${job.status} · ${job.phase}`,
+      ip: clientIP(req),
+      deviceModel: (db.installs[job.code] && db.installs[job.code].deviceModel) || null,
+      meta: { jobId: id, phase: job.phase, status: job.status, error: job.error || null }
+    });
+  }
+  saveDb(db);
+  res.json({ ok: true, job });
+});
+
+// Resume = mark running again and return last checkpoint for the client to continue.
+app.post(['/v1/jobs/:id/resume', '/jobs/:id/resume'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  const now = new Date().toISOString();
+  job.status = 'running';
+  job.error = null;
+  job.updatedAt = now;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  job.history.push({ at: now, phase: job.phase, status: 'running', resumed: true });
+  db.jobs[id] = job;
+  appendEvent(db, job.code, {
+    kind: job.type,
+    message: `Job ${job.type} resumed · ${job.phase}`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[job.code] && db.installs[job.code].deviceModel) || null,
+    meta: { jobId: id, phase: job.phase, checkpoint: job.checkpoint || {} }
+  });
+  saveDb(db);
+  res.json({ ok: true, job, checkpoint: job.checkpoint || {} });
+});
+
+app.get('/admin/jobs', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const items = Object.values(db.jobs || {}).sort((a, b) =>
+    String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+  );
+  res.json({ ok: true, count: items.length, items });
 });
 
 fs.mkdirSync(DATA_DIR, { recursive: true });

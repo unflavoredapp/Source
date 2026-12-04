@@ -564,4 +564,361 @@ enum UnLAPIClient {
         }
         return try JSONDecoder().decode(RetentionMetrics.self, from: data)
     }
+
+    // MARK: - Platform (people / policies / grants / jobs / funnel)
+
+    struct FunnelStage: Decodable, Identifiable {
+        var id: String { stageID ?? label ?? "\(count ?? 0)" }
+        let stageID: String?
+        let label: String?
+        let count: Int?
+        let dropOff: Int?
+        let rate: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case stageID = "id"
+            case label, count, dropOff, rate
+        }
+    }
+
+    struct FunnelMetrics: Decodable {
+        let ok: Bool?
+        let generatedAt: String?
+        let stages: [FunnelStage]?
+    }
+
+    struct PolicyPack: Decodable, Identifiable {
+        var id: String { policyID ?? name ?? UUID().uuidString }
+        let policyID: String?
+        let name: String?
+        let active: Bool?
+        let features: FeatureFlags?
+        let note: String?
+
+        enum CodingKeys: String, CodingKey {
+            case policyID = "id"
+            case name, active, features, note
+        }
+    }
+
+    struct PoliciesResponse: Decodable {
+        let ok: Bool?
+        let count: Int?
+        let items: [PolicyPack]?
+        let keys: [String]?
+    }
+
+    struct PersonCluster: Decodable, Identifiable {
+        var id: String { clusterID ?? key ?? UUID().uuidString }
+        let clusterID: String?
+        let kind: String?
+        let key: String?
+        let codeCount: Int?
+        let codes: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case clusterID = "id"
+            case kind, key, codeCount, codes
+        }
+    }
+
+    struct PeopleResponse: Decodable {
+        let ok: Bool?
+        let count: Int?
+        let people: [PersonCluster]?
+        let ipClusters: [PersonCluster]?
+    }
+
+    struct GrantToken: Decodable, Identifiable {
+        var id: String { grantID ?? token ?? UUID().uuidString }
+        let grantID: String?
+        let token: String?
+        let amount: Int?
+        let unit: String?
+        let lifetime: Bool?
+        let maxUses: Int?
+        let used: Int?
+        let expiresAt: String?
+        let note: String?
+
+        enum CodingKeys: String, CodingKey {
+            case grantID = "id"
+            case token, amount, unit, lifetime, maxUses, used, expiresAt, note
+        }
+    }
+
+    struct GrantCreateResponse: Decodable {
+        let ok: Bool?
+        let grant: GrantToken?
+        let error: String?
+    }
+
+    struct JobRecord: Decodable, Identifiable {
+        var id: String { jobID ?? UUID().uuidString }
+        let jobID: String?
+        let code: String?
+        let type: String?
+        let status: String?
+        let phase: String?
+        let error: String?
+        let createdAt: String?
+        let updatedAt: String?
+
+        enum CodingKeys: String, CodingKey {
+            case jobID = "id"
+            case code, type, status, phase, error, createdAt, updatedAt
+        }
+    }
+
+    struct JobResponse: Decodable {
+        let ok: Bool?
+        let job: JobRecord?
+        let checkpoint: [String: AnyCodableValue]?
+        let error: String?
+    }
+
+    /// Minimal Any-compatible JSON leaf for job checkpoints.
+    enum AnyCodableValue: Decodable {
+        case string(String)
+        case int(Int)
+        case double(Double)
+        case bool(Bool)
+        case null
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            if c.decodeNil() { self = .null; return }
+            if let v = try? c.decode(Bool.self) { self = .bool(v); return }
+            if let v = try? c.decode(Int.self) { self = .int(v); return }
+            if let v = try? c.decode(Double.self) { self = .double(v); return }
+            if let v = try? c.decode(String.self) { self = .string(v); return }
+            self = .null
+        }
+    }
+
+    private static func adminGET<T: Decodable>(_ path: String, token: String, as type: T.Type) async throws -> T {
+        var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            let message = (try? JSONDecoder().decode(AdminPremiumResponse.self, from: data))?.error
+            throw AdminAPIError.server(message ?? "HTTP \(http.statusCode)")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    static func adminFunnelMetrics(token: String) async throws -> FunnelMetrics {
+        try await adminGET("admin/metrics/funnel", token: token, as: FunnelMetrics.self)
+    }
+
+    static func adminPeople(token: String) async throws -> PeopleResponse {
+        try await adminGET("admin/people", token: token, as: PeopleResponse.self)
+    }
+
+    static func adminPolicies(token: String) async throws -> PoliciesResponse {
+        try await adminGET("admin/policies", token: token, as: PoliciesResponse.self)
+    }
+
+    @discardableResult
+    static func adminUpsertPolicy(
+        token: String,
+        id: String,
+        name: String,
+        active: Bool,
+        features: [String: Bool],
+        applyAll: Bool = false,
+        roles: [String] = []
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/policies/\(id)"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = [
+            "id": id,
+            "name": name,
+            "active": active,
+            "features": features,
+            "applyTo": [
+                "all": applyAll,
+                "roles": roles
+            ]
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        // Server returns { ok, policy, count } — treat HTTP success as enough.
+        if !(200...299).contains(http.statusCode) {
+            let message = (try? JSONDecoder().decode(AdminPremiumResponse.self, from: data))?.error
+            throw AdminAPIError.server(message ?? "HTTP \(http.statusCode)")
+        }
+        return AdminPremiumResponse(
+            ok: true,
+            code: nil,
+            role: nil,
+            premium: nil,
+            premiumLifetime: nil,
+            premiumExpiresAt: nil,
+            remainingSeconds: nil,
+            banned: nil,
+            banReason: nil,
+            features: nil,
+            featureOverrides: nil,
+            error: nil
+        )
+    }
+
+    @discardableResult
+    static func adminBulkFeatures(
+        token: String,
+        codes: [String]? = nil,
+        all: Bool = false,
+        features: [String: Bool]
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/features/bulk"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = ["features": features]
+        if all { body["all"] = true }
+        if let codes { body["codes"] = codes }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
+    static func adminCreateGrant(
+        token: String,
+        amount: Int?,
+        unit: String?,
+        lifetime: Bool,
+        maxUses: Int = 1,
+        note: String? = nil
+    ) async throws -> GrantCreateResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/grants"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = ["maxUses": maxUses]
+        if lifetime {
+            body["lifetime"] = true
+        } else if let amount, let unit {
+            body["amount"] = amount
+            body["unit"] = unit
+        }
+        if let note { body["note"] = note }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(GrantCreateResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
+    static func createJob(
+        code: String,
+        type: String,
+        phase: String = "started",
+        checkpoint: [String: Any] = [:],
+        meta: [String: Any] = [:]
+    ) async -> JobRecord? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(code, forHTTPHeaderField: "X-UnL-Code")
+        let body: [String: Any] = [
+            "code": code,
+            "type": type,
+            "phase": phase,
+            "checkpoint": checkpoint,
+            "meta": meta
+        ]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(JobResponse.self, from: data).job
+        } catch {
+            return nil
+        }
+    }
+
+    static func fetchJob(id: String) async -> JobRecord? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(JobResponse.self, from: data).job
+        } catch {
+            return nil
+        }
+    }
+
+    @discardableResult
+    static func patchJob(
+        id: String,
+        phase: String? = nil,
+        status: String? = nil,
+        checkpoint: [String: Any]? = nil,
+        error: String? = nil
+    ) async -> JobRecord? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)"))
+        request.httpMethod = "PATCH"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        var body: [String: Any] = [:]
+        if let phase { body["phase"] = phase }
+        if let status { body["status"] = status }
+        if let checkpoint { body["checkpoint"] = checkpoint }
+        if let error { body["error"] = error }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(JobResponse.self, from: data).job
+        } catch {
+            return nil
+        }
+    }
+
+    static func resumeJob(id: String) async -> JobResponse? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/resume"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(JobResponse.self, from: data)
+        } catch {
+            return nil
+        }
+    }
 }

@@ -13,6 +13,17 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.13",
+            title: "Platform slice: packs, jobs, admin dashboards",
+            dateLabel: "2026-12-04",
+            notes: [
+                "Remote kill-switch policy packs (overnight inject/sign lock)",
+                "Durable /v1/jobs with resume checkpoints",
+                "Admin retention sparks, feature matrix, people clusters, funnel, gift grants",
+                "Cold-start What's New sheet + Library download failure doctor",
+            ]
+        ),
+        Release(
             version: "4.3.12",
             title: "Mac download auth & Sources canvas",
             dateLabel: "2026-12-04",
