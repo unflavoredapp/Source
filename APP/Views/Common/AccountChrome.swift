@@ -56,22 +56,21 @@ struct AccountDropdownPanel: View {
     private var dropdownAppearance: FloatingChromeAppearance { dropdownConfig.appearance }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(themeManager.accentColor)
-                    .frame(height: 2)
+        // Fixed-height panel — never scroll; content sizes to fit.
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(themeManager.accentColor)
+                .frame(height: 2)
 
-                if isSignedIn {
-                    signedInContent
-                } else {
-                    // Signed-out: Apple ID Login + Create Free only (no UnL / admin rows).
-                    signInContent
-                }
+            if isSignedIn {
+                signedInContent
+            } else {
+                // Signed-out: Apple ID Login + Create Free only (no UnL / admin rows).
+                signInContent
             }
         }
         .frame(width: 300)
-        .frame(maxHeight: isSignedIn ? 560 : 420)
+        .fixedSize(horizontal: false, vertical: true)
         .background { dropdownChromeBackground }
         .clipShape(RoundedRectangle(cornerRadius: dropdownConfig.cornerRadius, style: .continuous))
         .overlay(
@@ -269,37 +268,19 @@ struct AccountDropdownPanel: View {
 
                 signedInActionGrid
 
-                Button {
-                    SoundEffects.play(.dismiss)
-                    appStore.logoutAccount()
-                    resetLoginFields()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "rectangle.portrait.and.arrow.right")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("sign_out".localized)
-                            .font(.system(size: 14, weight: .bold))
-                    }
-                    .foregroundStyle(.white)
+                Text(fingerprint.log.bundleID)
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.38))
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.orange, Color.red.opacity(0.92)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
+                    .padding(.top, 2)
             }
             .padding(12)
         }
     }
 
     private func signedInHeader(_ account: Account) -> some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             ZStack {
                 Circle()
                     .fill(Color.white.opacity(0.08))
@@ -329,7 +310,36 @@ struct AccountDropdownPanel: View {
                 }
                 .buttonStyle(.plain)
             }
-            Spacer(minLength: 0)
+
+            Spacer(minLength: 6)
+
+            Button {
+                SoundEffects.play(.dismiss)
+                appStore.logoutAccount()
+                resetLoginFields()
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("sign_out".localized)
+                        .font(.system(size: 8, weight: .heavy))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    LinearGradient(
+                        colors: [Color.orange, Color.red.opacity(0.92)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("sign_out".localized)
         }
     }
 
@@ -339,8 +349,11 @@ struct AccountDropdownPanel: View {
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.secondary)
             Text(fingerprint.privilege.title)
-                .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                .font(.system(size: roleCardFontSize, weight: .heavy, design: .monospaced))
                 .foregroundStyle(fingerprint.privilege.titleColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -350,16 +363,19 @@ struct AccountDropdownPanel: View {
                         .strokeBorder(fingerprint.privilege.titleColor.opacity(0.45), lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-            Text(fingerprint.log.bundleID)
-                .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(panelTile)
+    }
+
+    /// Longer roles (e.g. Administration) start smaller so the full word fits on one line.
+    private var roleCardFontSize: CGFloat {
+        let count = fingerprint.privilege.title.count
+        if count > 12 { return 9 }
+        if count > 8 { return 10 }
+        if count > 5 { return 11 }
+        return 12
     }
 
     private func deviceCard(_ account: Account) -> some View {
