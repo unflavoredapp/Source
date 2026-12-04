@@ -387,14 +387,19 @@ struct SettingsUnLAdminView: View {
                                     .lineLimit(1)
                                     .frame(width: 128, alignment: .leading)
                                 ForEach(Self.featureKeys, id: \.self) { key in
+                                    let locked = user.isPolicyLocked(key)
                                     let on = user.features?.value(for: key) ?? false
                                     Button {
+                                        guard !locked else { return }
                                         Task { await setFeature(user.code, key: key, enabled: !on) }
                                     } label: {
-                                        Image(systemName: on ? "checkmark.square.fill" : "square")
-                                            .foregroundStyle(on ? accent : .secondary)
+                                        Image(systemName: locked
+                                              ? "lock.fill"
+                                              : (on ? "checkmark.square.fill" : "square"))
+                                            .foregroundStyle(locked ? Color.red.opacity(0.85) : (on ? accent : .secondary))
                                     }
                                     .buttonStyle(.plain)
+                                    .disabled(locked)
                                     .frame(width: 44)
                                 }
                             }
@@ -1082,13 +1087,17 @@ private struct UnLAdminUserCard: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
                 ForEach(Self.featureKeys, id: \.self) { key in
+                    let locked = user.isPolicyLocked(key)
                     let enabled = user.features?.value(for: key) ?? false
                     Button {
+                        guard !locked else { return }
                         onToggleFeature(key, !enabled)
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(enabled ? accent : Color.secondary)
+                            Image(systemName: locked
+                                  ? "lock.fill"
+                                  : (enabled ? "checkmark.circle.fill" : "circle"))
+                                .foregroundStyle(locked ? Color.red.opacity(0.85) : (enabled ? accent : Color.secondary))
                             Text(key)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.primary)
@@ -1097,11 +1106,11 @@ private struct UnLAdminUserCard: View {
                         .padding(.vertical, 7)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.primary.opacity(enabled ? 0.08 : 0.04))
+                                .fill(Color.primary.opacity(enabled || locked ? 0.08 : 0.04))
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(user.isBanned)
+                    .disabled(user.isBanned || locked)
                 }
             }
         }
