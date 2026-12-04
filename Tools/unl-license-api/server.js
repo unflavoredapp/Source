@@ -425,6 +425,31 @@ function activePoliciesFor(db, code) {
   );
 }
 
+/**
+ * Features forced OFF by active kill-switch packs.
+ * Server-authoritative: no per-code override or client flag may re-enable these.
+ */
+function policyLocksOf(db, code) {
+  const locks = {};
+  for (const policy of activePoliciesFor(db, code)) {
+    const feats = (policy.features && typeof policy.features === 'object' && !Array.isArray(policy.features))
+      ? policy.features
+      : {};
+    for (const key of FEATURE_KEYS) {
+      if (feats[key] === false) locks[key] = true;
+    }
+  }
+  return locks;
+}
+
+function applyPolicyLocks(features, locks) {
+  const next = { ...features };
+  for (const key of FEATURE_KEYS) {
+    if (locks[key]) next[key] = false;
+  }
+  return next;
+}
+
 function resolveFeatures(db, code, premiumActive = false) {
   const role = roleOf(db, code);
   const base = { ...(DEFAULT_FEATURES_BY_ROLE[role] || DEFAULT_FEATURES_BY_ROLE.standard) };
@@ -438,15 +463,9 @@ function resolveFeatures(db, code, premiumActive = false) {
   for (const key of FEATURE_KEYS) {
     if (overrides[key] === true || overrides[key] === false) base[key] = overrides[key];
   }
-  // Kill-switch packs win last: an active policy can force a feature off remotely.
-  for (const policy of activePoliciesFor(db, code)) {
-    const feats = policy.features && typeof policy.features === 'object' ? policy.features : {};
-    for (const key of FEATURE_KEYS) {
-      if (feats[key] === false) base[key] = false;
-      else if (feats[key] === true) base[key] = true;
-    }
-  }
-  return base;
+  // Kill-switch packs are server-authoritative locks — false always wins last.
+  // Packs never re-enable a feature that a per-code override turned off.
+  return applyPolicyLocks(base, policyLocksOf(db, code));
 }
 
 function entitlementsPayload(db, code) {
@@ -454,6 +473,7 @@ function entitlementsPayload(db, code) {
   const banned = isBanned(db, code);
   // premiumOf is safe here: it only inspects ban + premium fields, not features.
   const premiumActive = premiumOf(db, code);
+  const policyLocks = policyLocksOf(db, code);
   const policies = activePoliciesFor(db, code).map((p) => ({
     id: p.id,
     name: p.name || p.id,
@@ -465,9 +485,16 @@ function entitlementsPayload(db, code) {
     bannedAt: banned ? (row.bannedAt || null) : null,
     features: resolveFeatures(db, code, premiumActive),
     featureOverrides: featureOverridesOf(db, code),
+    policyLocks,
     policies,
     tags: tagsOf(db, code)
   };
+}
+
+/** Keys a patch tries to turn ON that an active pack has locked OFF. */
+function lockedEnableAttempts(db, code, patch) {
+  const locks = policyLocksOf(db, code);
+  return Object.keys(patch).filter((key) => patch[key] === true && locks[key] === true);
 }
 
 function sanitizeFeaturePatch(body = {}) {
@@ -1777,6 +1804,16 @@ app.put('/admin/licenses/:code/features', (req, res) => {
         keys: FEATURE_KEYS.slice()
       });
     }
+    const blocked = lockedEnableAttempts(db, code, patch);
+    if (blocked.length) {
+      return res.status(409).json({
+        error: 'feature_locked_by_policy',
+        message: 'Active kill-switch packs are server-authoritative; locked features cannot be re-enabled by overrides',
+        locked: blocked,
+        policyLocks: policyLocksOf(db, code),
+        ...entitlementBundle(db, code)
+      });
+    }
     next.features = { ...(featureOverridesOf(db, code)), ...patch };
   }
   db.licenses[code] = next;
@@ -1792,7 +1829,8 @@ app.put('/admin/licenses/:code/features', (req, res) => {
     deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
     meta: {
       overrides: entitlements.featureOverrides,
-      features: entitlements.features
+      features: entitlements.features,
+      policyLocks: entitlements.policyLocks
     }
   });
   saveDb(db);
@@ -1942,6 +1980,25 @@ app.put('/admin/features/bulk', (req, res) => {
   if (!codes.length) {
     return res.status(400).json({ error: 'missing_codes' });
   }
+  // Enabling a pack-locked feature is never allowed — not even via bulk matrix.
+  const enabling = Object.keys(patch).filter((k) => patch[k] === true);
+  if (enabling.length) {
+    const sampleBlocked = [];
+    for (const code of codes) {
+      const blocked = lockedEnableAttempts(db, code, patch);
+      if (blocked.length) {
+        sampleBlocked.push({ code, locked: blocked });
+        if (sampleBlocked.length >= 5) break;
+      }
+    }
+    if (sampleBlocked.length) {
+      return res.status(409).json({
+        error: 'feature_locked_by_policy',
+        message: 'Active kill-switch packs are server-authoritative; locked features cannot be re-enabled by overrides',
+        blocked: sampleBlocked
+      });
+    }
+  }
   const updated = [];
   for (const code of codes) {
     const prev = db.licenses[code] || { role: 'standard', note: null };
@@ -1956,7 +2013,7 @@ app.put('/admin/features/bulk', (req, res) => {
       message: `Bulk features · ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')}`,
       ip: clientIP(req),
       deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-      meta: { bulk: true, patch }
+      meta: { bulk: true, patch, policyLocks: policyLocksOf(db, code) }
     });
     updated.push(code);
   }

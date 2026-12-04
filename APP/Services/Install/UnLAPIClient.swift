@@ -54,6 +54,8 @@ enum UnLAPIClient {
         let banReason: String?
         let bannedAt: String?
         let features: FeatureFlags?
+        /// Server-authoritative kill-switch locks (`true` = forced off by an active pack).
+        let policyLocks: FeatureFlags?
     }
 
     struct AppleIDResponse: Decodable {
@@ -68,6 +70,7 @@ enum UnLAPIClient {
         let banned: Bool?
         let banReason: String?
         let features: FeatureFlags?
+        let policyLocks: FeatureFlags?
     }
 
     struct RemoteCertificate: Decodable, Identifiable {
@@ -110,6 +113,7 @@ enum UnLAPIClient {
         let bannedAt: String?
         let features: FeatureFlags?
         let featureOverrides: FeatureFlags?
+        let policyLocks: FeatureFlags?
         let appleIds: [AdminAppleID]?
         let install: AdminInstall?
         let activity: AdminActivity?
@@ -138,6 +142,10 @@ enum UnLAPIClient {
         }
 
         var isBanned: Bool { banned == true }
+
+        func isPolicyLocked(_ key: String) -> Bool {
+            policyLocks?.value(for: key) == true
+        }
     }
 
     struct RetentionCohort: Decodable, Identifiable {

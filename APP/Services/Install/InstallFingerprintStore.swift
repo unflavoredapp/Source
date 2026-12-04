@@ -119,6 +119,8 @@ final class InstallFingerprintStore: ObservableObject {
     @Published private(set) var banReason: String?
     /// Resolved feature flags from the license API (role defaults + overrides; all false when banned).
     @Published private(set) var featureFlags: [String: Bool]
+    /// Server-authoritative kill-switch locks (`true` = forced off). Client flags cannot clear these.
+    @Published private(set) var policyLocks: [String: Bool]
 
     private let privilegeKey = "UnL.privilege.v1"
     private let privilegeNoteKey = "UnL.privilege.note.v1"
@@ -127,6 +129,10 @@ final class InstallFingerprintStore: ObservableObject {
     private let bannedKey = "UnL.banned.v1"
     private let banReasonKey = "UnL.banReason.v1"
     private let featuresKey = "UnL.features.v1"
+    private let policyLocksKey = "UnL.policyLocks.v1"
+
+    /// Capabilities that kill-switch packs may lock; stay off until the server affirms them.
+    private static let killSwitchKeys: Set<String> = ["inject", "sign"]
     private let syncedCertIDsKey = "UnL.syncedRemoteCertIDs.v1"
     private let registeredKey = "UnL.registeredWithAPI.v1"
     private let boundAppleIDKey = "UnL.boundAppleID.v1"
@@ -179,6 +185,12 @@ final class InstallFingerprintStore: ObservableObject {
         } else {
             self.featureFlags = [:]
         }
+        if let lockData = UserDefaults.standard.data(forKey: policyLocksKey),
+           let locks = try? JSONDecoder().decode([String: Bool].self, from: lockData) {
+            self.policyLocks = locks
+        } else {
+            self.policyLocks = [:]
+        }
         self.premiumEnabled = bannedValue
             ? false
             : Self.isPremiumActive(
@@ -190,9 +202,22 @@ final class InstallFingerprintStore: ObservableObject {
         self.boundAppleIDEmail = UserDefaults.standard.string(forKey: boundAppleIDKey)
     }
 
+    /// Server-resolved entitlement check. Policy locks and bans always win over local cache/defaults.
     func featureEnabled(_ key: String, default defaultValue: Bool = true) -> Bool {
         if isBanned { return false }
-        return featureFlags[key] ?? defaultValue
+        if policyLocks[key] == true { return false }
+        if let explicit = featureFlags[key] {
+            // Even a stale cached `true` cannot beat a persisted administrative lock.
+            if policyLocks[key] == true { return false }
+            return explicit
+        }
+        // inject/sign stay off until the server explicitly enables them.
+        if Self.killSwitchKeys.contains(key) { return false }
+        return defaultValue
+    }
+
+    func isPolicyLocked(_ key: String) -> Bool {
+        isBanned || policyLocks[key] == true
     }
 
     var code: String { log.code }
@@ -232,6 +257,7 @@ final class InstallFingerprintStore: ObservableObject {
             let banned: Bool?
             let banReason: String?
             let features: UnLAPIClient.FeatureFlags?
+            let policyLocks: UnLAPIClient.FeatureFlags?
         }
 
         var request = URLRequest(url: licenseEndpoint.appendingPathComponent(log.code))
@@ -267,10 +293,11 @@ final class InstallFingerprintStore: ObservableObject {
                 premiumExpiresAt: payload.premiumExpiresAt,
                 banned: payload.banned,
                 banReason: payload.banReason,
-                features: payload.features?.asDictionary
+                features: payload.features?.asDictionary,
+                policyLocks: payload.policyLocks?.asDictionary
             )
         } catch {
-            // Offline / feed not ready — keep local privilege.
+            // Offline / feed not ready — keep local privilege + last known locks.
         }
     }
 
@@ -289,7 +316,8 @@ final class InstallFingerprintStore: ObservableObject {
             premiumExpiresAt: response.premiumExpiresAt,
             banned: response.banned,
             banReason: response.banReason,
-            features: response.features?.asDictionary
+            features: response.features?.asDictionary,
+            policyLocks: response.policyLocks?.asDictionary
         )
         return true
     }
@@ -313,7 +341,8 @@ final class InstallFingerprintStore: ObservableObject {
             premiumExpiresAt: response.premiumExpiresAt,
             banned: response.banned,
             banReason: response.banReason,
-            features: response.features?.asDictionary
+            features: response.features?.asDictionary,
+            policyLocks: response.policyLocks?.asDictionary
         )
         return true
     }
@@ -352,7 +381,8 @@ final class InstallFingerprintStore: ObservableObject {
             premiumExpiresAt: response.premiumExpiresAt,
             banned: response.banned,
             banReason: response.banReason,
-            features: response.features?.asDictionary
+            features: response.features?.asDictionary,
+            policyLocks: response.policyLocks?.asDictionary
         )
         _ = await syncPremiumCertificates()
         return true
@@ -439,7 +469,8 @@ final class InstallFingerprintStore: ObservableObject {
         premiumExpiresAt: String? = nil,
         banned: Bool? = nil,
         banReason: String? = nil,
-        features: [String: Bool]? = nil
+        features: [String: Bool]? = nil,
+        policyLocks locksFromServer: [String: Bool]? = nil
     ) {
         if let banned {
             isBanned = banned
@@ -457,9 +488,31 @@ final class InstallFingerprintStore: ObservableObject {
                 UserDefaults.standard.removeObject(forKey: banReasonKey)
             }
         }
+        if let locksFromServer {
+            // Replace locks from the server snapshot — empty means no active pack locks.
+            policyLocks = locksFromServer.filter { $0.value }
+            if let data = try? JSONEncoder().encode(policyLocks) {
+                UserDefaults.standard.set(data, forKey: policyLocksKey)
+            }
+        }
         if let features {
-            featureFlags = features
-            if let data = try? JSONEncoder().encode(features) {
+            // Strip any locally cached enables that contradict administrative locks.
+            var resolved = features
+            for (key, locked) in policyLocks where locked {
+                resolved[key] = false
+            }
+            featureFlags = resolved
+            if let data = try? JSONEncoder().encode(resolved) {
+                UserDefaults.standard.set(data, forKey: featuresKey)
+            }
+        } else if !policyLocks.isEmpty {
+            // Locks alone may arrive — force locked keys off in the cached feature map.
+            var resolved = featureFlags
+            for (key, locked) in policyLocks where locked {
+                resolved[key] = false
+            }
+            featureFlags = resolved
+            if let data = try? JSONEncoder().encode(resolved) {
                 UserDefaults.standard.set(data, forKey: featuresKey)
             }
         }

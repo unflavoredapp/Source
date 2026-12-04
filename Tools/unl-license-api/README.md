@@ -47,7 +47,7 @@ Roles: `standard` | `vip` | `operator` (aliases: `administration` / `admin`) | `
 
 Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `operator`, and the code is **not banned**.
 
-Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → per-code overrides. A ban forces every flag off. There are **no device/seat limits** — each UnL code is one sideloaded install on the user’s own device.
+Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → per-code overrides → **active kill-switch packs**. Pack locks (`features: { inject: false }`) are **server-authoritative**: they always force the feature off, cannot be re-enabled by per-code overrides or client-side flags, and `PUT …/features` returns `409 feature_locked_by_policy` if you try. A ban forces every flag off. There are **no device/seat limits** — each UnL code is one sideloaded install on the user’s own device.
 
 In the app, `operator` displays as **Administration** in red.
 
