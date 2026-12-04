@@ -417,11 +417,25 @@ function policyMatches(policy, code, role, tags) {
   return false;
 }
 
-function activePoliciesFor(db, code) {
+/** Live = flagged active and within optional startsAt/expiresAt window. */
+function policyIsLive(policy, now = Date.now()) {
+  if (!policy || policy.active !== true) return false;
+  if (policy.startsAt) {
+    const start = new Date(policy.startsAt).getTime();
+    if (!Number.isNaN(start) && start > now) return false;
+  }
+  if (policy.expiresAt) {
+    const end = new Date(policy.expiresAt).getTime();
+    if (!Number.isNaN(end) && end <= now) return false;
+  }
+  return true;
+}
+
+function activePoliciesFor(db, code, now = Date.now()) {
   const role = roleOf(db, code);
   const tags = tagsOf(db, code);
   return Object.values(db.policies || {}).filter((p) =>
-    p && p.active === true && policyMatches(p, code, role, tags)
+    policyIsLive(p, now) && policyMatches(p, code, role, tags)
   );
 }
 
@@ -477,7 +491,9 @@ function entitlementsPayload(db, code) {
   const policies = activePoliciesFor(db, code).map((p) => ({
     id: p.id,
     name: p.name || p.id,
-    active: true
+    active: true,
+    startsAt: p.startsAt || null,
+    expiresAt: p.expiresAt || null
   }));
   return {
     banned,
@@ -487,6 +503,8 @@ function entitlementsPayload(db, code) {
     featureOverrides: featureOverridesOf(db, code),
     policyLocks,
     policies,
+    // Wall-clock of this entitlement snapshot — clients must treat unlocks as stale until refreshed.
+    entitlementsAt: new Date().toISOString(),
     tags: tagsOf(db, code)
   };
 }
@@ -704,6 +722,14 @@ function newJobId() {
   return `job_${crypto.randomBytes(8).toString('hex')}`;
 }
 
+function parseOptionalISO(value) {
+  if (value === null) return null;
+  if (value === undefined || value === '') return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw new Error('invalid_policy_time');
+  return date.toISOString();
+}
+
 function sanitizePolicyBody(body = {}, existing = null) {
   const id = String(body.id || (existing && existing.id) || '')
     .trim()
@@ -713,6 +739,24 @@ function sanitizePolicyBody(body = {}, existing = null) {
   if (!id) throw new Error('missing_policy_id');
   const features = sanitizeFeaturePatch(body.features || body);
   const applyTo = (body.applyTo && typeof body.applyTo === 'object') ? body.applyTo : {};
+  let startsAt = existing && existing.startsAt ? existing.startsAt : null;
+  let expiresAt = existing && existing.expiresAt ? existing.expiresAt : null;
+  if (Object.prototype.hasOwnProperty.call(body, 'startsAt') || Object.prototype.hasOwnProperty.call(body, 'starts_at')) {
+    const parsed = parseOptionalISO(body.startsAt ?? body.starts_at);
+    if (parsed === null) startsAt = null;
+    else if (parsed !== undefined) startsAt = parsed;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'expiresAt') || Object.prototype.hasOwnProperty.call(body, 'expires_at')) {
+    const parsed = parseOptionalISO(body.expiresAt ?? body.expires_at);
+    if (parsed === null) expiresAt = null;
+    else if (parsed !== undefined) expiresAt = parsed;
+  }
+  // Convenience: { durationHours: 8 } sets expiresAt relative to now when enabling.
+  if (body.durationHours != null || body.duration_hours != null) {
+    const hours = Number(body.durationHours ?? body.duration_hours);
+    if (!Number.isFinite(hours) || hours <= 0) throw new Error('invalid_policy_duration');
+    expiresAt = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+  }
   return {
     id,
     name: String(body.name || (existing && existing.name) || id),
@@ -730,6 +774,8 @@ function sanitizePolicyBody(body = {}, existing = null) {
         ? applyTo.codes.map((c) => normalizeCode(c)).filter(isUnL)
         : (existing && existing.applyTo && existing.applyTo.codes) || []
     },
+    startsAt,
+    expiresAt,
     note: body.note != null ? String(body.note) : ((existing && existing.note) || null),
     updatedAt: new Date().toISOString(),
     createdAt: (existing && existing.createdAt) || new Date().toISOString()
@@ -1913,9 +1959,16 @@ app.get('/admin/metrics/funnel', (req, res) => {
 app.get('/admin/policies', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const db = loadDb();
-  const items = Object.values(db.policies || {}).sort((a, b) =>
-    String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
-  );
+  const now = Date.now();
+  const items = Object.values(db.policies || {})
+    .map((p) => ({
+      ...p,
+      live: policyIsLive(p, now),
+      expired: Boolean(p.expiresAt && new Date(p.expiresAt).getTime() <= now)
+    }))
+    .sort((a, b) =>
+      String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+    );
   res.json({ ok: true, count: items.length, items, keys: FEATURE_KEYS.slice() });
 });
 

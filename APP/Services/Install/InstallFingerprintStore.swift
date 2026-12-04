@@ -203,12 +203,12 @@ final class InstallFingerprintStore: ObservableObject {
     }
 
     /// Server-resolved entitlement check. Policy locks and bans always win over local cache/defaults.
+    /// A previously locked feature stays off until a fresh server snapshot clears the lock
+    /// and authorizes the feature in the same response (stale heartbeats cannot unlock).
     func featureEnabled(_ key: String, default defaultValue: Bool = true) -> Bool {
         if isBanned { return false }
         if policyLocks[key] == true { return false }
         if let explicit = featureFlags[key] {
-            // Even a stale cached `true` cannot beat a persisted administrative lock.
-            if policyLocks[key] == true { return false }
             return explicit
         }
         // inject/sign stay off until the server explicitly enables them.
@@ -461,6 +461,18 @@ final class InstallFingerprintStore: ObservableObject {
         UserDefaults.standard.set(active, forKey: premiumKey)
     }
 
+    private func persistPolicyLocks() {
+        if let data = try? JSONEncoder().encode(policyLocks) {
+            UserDefaults.standard.set(data, forKey: policyLocksKey)
+        }
+    }
+
+    private func persistFeatureFlags() {
+        if let data = try? JSONEncoder().encode(featureFlags) {
+            UserDefaults.standard.set(data, forKey: featuresKey)
+        }
+    }
+
     private func applyServerRole(
         role: String?,
         note: String?,
@@ -488,33 +500,58 @@ final class InstallFingerprintStore: ObservableObject {
                 UserDefaults.standard.removeObject(forKey: banReasonKey)
             }
         }
+        // Kill-switch locks are sticky: adopt new locks immediately, but only clear a
+        // previous lock when the same fresh entitlement payload also carries `features`.
+        // Policy removal / expiry alone must not re-enable inject/sign from stale cache.
         if let locksFromServer {
-            // Replace locks from the server snapshot — empty means no active pack locks.
-            policyLocks = locksFromServer.filter { $0.value }
-            if let data = try? JSONEncoder().encode(policyLocks) {
-                UserDefaults.standard.set(data, forKey: policyLocksKey)
+            let activeLocks = locksFromServer.filter { $0.value }
+            var nextLocks = policyLocks
+            for (key, locked) in activeLocks where locked {
+                nextLocks[key] = true
             }
-        }
-        if let features {
-            // Strip any locally cached enables that contradict administrative locks.
+
+            if let features {
+                // Fresh authorization snapshot — drop locks the server no longer asserts.
+                for key in Array(nextLocks.keys) where activeLocks[key] != true {
+                    nextLocks.removeValue(forKey: key)
+                }
+                policyLocks = nextLocks
+                persistPolicyLocks()
+
+                var resolved = features
+                for (key, locked) in policyLocks where locked {
+                    resolved[key] = false
+                }
+                // Never resurrect a stale local `true` for kill-switch keys unless the
+                // fresh server features map explicitly includes that key.
+                for key in Self.killSwitchKeys {
+                    if policyLocks[key] == true {
+                        resolved[key] = false
+                    } else if features[key] == nil, featureFlags[key] == true {
+                        resolved[key] = false
+                    }
+                }
+                featureFlags = resolved
+                persistFeatureFlags()
+            } else {
+                // Partial update: can tighten locks, never loosen them.
+                policyLocks = nextLocks
+                persistPolicyLocks()
+                var resolved = featureFlags
+                for (key, locked) in policyLocks where locked {
+                    resolved[key] = false
+                }
+                featureFlags = resolved
+                persistFeatureFlags()
+            }
+        } else if let features {
+            // Features without an explicit locks field — still force current locks off.
             var resolved = features
             for (key, locked) in policyLocks where locked {
                 resolved[key] = false
             }
             featureFlags = resolved
-            if let data = try? JSONEncoder().encode(resolved) {
-                UserDefaults.standard.set(data, forKey: featuresKey)
-            }
-        } else if !policyLocks.isEmpty {
-            // Locks alone may arrive — force locked keys off in the cached feature map.
-            var resolved = featureFlags
-            for (key, locked) in policyLocks where locked {
-                resolved[key] = false
-            }
-            featureFlags = resolved
-            if let data = try? JSONEncoder().encode(resolved) {
-                UserDefaults.standard.set(data, forKey: featuresKey)
-            }
+            persistFeatureFlags()
         }
 
         let raw = (role ?? "").lowercased()

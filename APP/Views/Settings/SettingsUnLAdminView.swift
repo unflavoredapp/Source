@@ -333,13 +333,21 @@ struct SettingsUnLAdminView: View {
             .tint(accent)
             if !policies.isEmpty {
                 ForEach(policies) { policy in
-                    HStack {
-                        Text(policy.name ?? policy.id)
-                            .font(.system(size: 12, weight: .medium))
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(policy.name ?? policy.id)
+                                .font(.system(size: 12, weight: .medium))
+                            if let expiresAt = policy.expiresAt, !expiresAt.isEmpty {
+                                Text(String(format: "settings_unl_admin_policy_expires_fmt".localized, expiresAt))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
                         Spacer()
-                        Text((policy.active == true) ? "ON" : "OFF")
+                        Text(policy.isLive ? "LIVE" : ((policy.expired == true) ? "EXPIRED" : "OFF"))
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle((policy.active == true) ? accent : .secondary)
+                            .foregroundStyle(policy.isLive ? accent : .secondary)
                     }
                 }
             }
@@ -573,7 +581,7 @@ struct SettingsUnLAdminView: View {
             if let policyPayload = try? await UnLAPIClient.adminPolicies(token: token) {
                 policies = policyPayload.items ?? []
                 overnightPackOn = policies.contains {
-                    ($0.policyID == "overnight_lock" || $0.id == "overnight_lock") && $0.active == true
+                    ($0.policyID == "overnight_lock" || $0.id == "overnight_lock") && $0.isLive
                 }
             }
             banner = "settings_unl_admin_refreshed".localized
@@ -726,7 +734,9 @@ struct SettingsUnLAdminView: View {
                 name: "Overnight lock",
                 active: enabled,
                 features: ["inject": false, "sign": false],
-                applyAll: true
+                applyAll: true,
+                durationHours: enabled ? 8 : nil,
+                clearExpiry: !enabled
             )
             overnightPackOn = enabled
             banner = enabled
