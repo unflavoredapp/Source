@@ -44,8 +44,11 @@
     ProxyPassReverse /sightings    http://127.0.0.1:3010/sightings
 
     # Node homepage (site.js + css.js via Express GET /)
-    ProxyPassMatch   ^/(?:index\.html)?$  http://127.0.0.1:3010/
-    ProxyPassReverse /                    http://127.0.0.1:3010/
+    # Use RewriteRule [P] — ProxyPassMatch ^/$ …/ can forward as "//" and Express 404s.
+    RewriteEngine On
+    RewriteRule ^/?$ http://127.0.0.1:3010/ [P,L]
+    RewriteRule ^/?index\.html$ http://127.0.0.1:3010/ [P,L]
+    ProxyPassReverse / http://127.0.0.1:3010/
 
     ErrorLog ${APACHE_LOG_DIR}/airshare.lol-error.log
     CustomLog ${APACHE_LOG_DIR}/airshare.lol-access.log combined
