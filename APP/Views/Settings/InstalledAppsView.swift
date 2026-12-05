@@ -193,7 +193,11 @@ struct InstalledAppsScreen: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(selecting ? "\(selected.count) Selected" : "Installed apps")
+        .navigationTitle(
+            selecting
+                ? "\(selected.count) Selected"
+                : "settings_storage_apps_delete".localized
+        )
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .toolbar {
@@ -209,6 +213,17 @@ struct InstalledAppsScreen: View {
                             Button { model.reload() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                                 .disabled(model.isBusy)
                         } label: { Image(systemName: "arrow.up.arrow.down.circle") }
+                    }
+                    if selecting, !selected.isEmpty {
+                        Button("library_delete_selected".localized, role: .destructive) {
+                            let targets = model.apps.filter { selected.contains($0.bundleID) }
+                            for app in targets { model.uninstall(app) }
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                selecting = false
+                                selected = []
+                            }
+                        }
+                        .disabled(model.isBusy)
                     }
                     if !model.apps.isEmpty {
                         Button(selecting ? "Cancel" : "Select") {

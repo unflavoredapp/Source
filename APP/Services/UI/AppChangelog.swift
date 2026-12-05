@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.20",
+            title: "Storage: device space + apps to delete",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Settings → Storage shows this iPhone’s used/free capacity",
+                "Apps to delete uninstalls device apps; Library packages deletes IPAs",
+                "Returning to Storage refreshes free space after deletes",
+            ]
+        ),
+        Release(
             version: "4.3.19",
             title: "Settings controllers & clear rows",
             dateLabel: "2026-12-05",
