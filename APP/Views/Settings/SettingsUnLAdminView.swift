@@ -7,6 +7,8 @@ struct SettingsUnLAdminView: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
 
     @AppStorage("UnL.adminAPIToken.v1") private var adminToken = ""
+    @AppStorage("AirShare.admin.notifyMail.v1") private var notifyMailOnGrant = true
+    @AppStorage("AirShare.admin.notifyPopup.v1") private var notifyPopupOnGrant = true
     @State private var tokenDraft = ""
     @State private var showToken = false
     @State private var users: [UnLAPIClient.AdminUser] = []
@@ -550,6 +552,21 @@ struct SettingsUnLAdminView: View {
                 }
                 .pickerStyle(.menu)
             }
+            Toggle(isOn: $notifyMailOnGrant) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("mail_notify_on_grant".localized)
+                        .font(.system(size: 13, weight: .medium))
+                    Text("mail_notify_on_grant_hint".localized)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(accent)
+            Toggle(isOn: $notifyPopupOnGrant) {
+                Text("mail_popup_on_grant".localized)
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .tint(accent)
             Button {
                 Task { await quickGrant() }
             } label: {
@@ -640,9 +657,13 @@ struct SettingsUnLAdminView: View {
                 email: email,
                 amount: lifetime ? nil : amount,
                 unit: lifetime ? nil : unit,
-                lifetime: lifetime
+                lifetime: lifetime,
+                notifyMail: notifyMailOnGrant,
+                notifyPopup: notifyPopupOnGrant
             )
-            banner = "settings_unl_admin_granted".localized
+            banner = notifyMailOnGrant || notifyPopupOnGrant
+                ? "settings_unl_admin_granted_notified".localized
+                : "settings_unl_admin_granted".localized
             await refresh()
         } catch {
             errorText = error.localizedDescription
@@ -656,7 +677,13 @@ struct SettingsUnLAdminView: View {
         busy = true
         defer { busy = false }
         do {
-            _ = try await UnLAPIClient.adminGrantPremium(token: token, code: code, revoke: true)
+            _ = try await UnLAPIClient.adminGrantPremium(
+                token: token,
+                code: code,
+                revoke: true,
+                notifyMail: notifyMailOnGrant,
+                notifyPopup: notifyPopupOnGrant
+            )
             banner = "settings_unl_admin_revoked".localized
             await refresh()
         } catch {
@@ -671,8 +698,16 @@ struct SettingsUnLAdminView: View {
         busy = true
         defer { busy = false }
         do {
-            _ = try await UnLAPIClient.adminSetRole(token: token, code: code, role: role)
-            banner = "settings_unl_admin_role_saved".localized
+            _ = try await UnLAPIClient.adminSetRole(
+                token: token,
+                code: code,
+                role: role,
+                notifyMail: notifyMailOnGrant,
+                notifyPopup: notifyPopupOnGrant
+            )
+            banner = notifyMailOnGrant || notifyPopupOnGrant
+                ? "settings_unl_admin_role_notified".localized
+                : "settings_unl_admin_role_saved".localized
             await refresh()
         } catch {
             errorText = error.localizedDescription

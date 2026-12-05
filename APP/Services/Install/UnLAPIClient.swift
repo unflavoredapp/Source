@@ -442,14 +442,26 @@ enum UnLAPIClient {
     }
 
     @discardableResult
-    static func adminSetRole(token: String, code: String, role: String, note: String? = nil) async throws -> AdminPremiumResponse {
+    static func adminSetRole(
+        token: String,
+        code: String,
+        role: String,
+        note: String? = nil,
+        notifyMail: Bool = true,
+        notifyPopup: Bool = true
+    ) async throws -> AdminPremiumResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)"))
         request.httpMethod = "PUT"
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        var body: [String: Any] = ["role": role]
+        var body: [String: Any] = [
+            "role": role,
+            "notifyMail": notifyMail,
+            "notifyPopup": notifyPopup,
+            "notify": notifyMail || notifyPopup
+        ]
         if let note { body["note"] = note }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -472,7 +484,9 @@ enum UnLAPIClient {
         amount: Int? = nil,
         unit: String? = nil,
         lifetime: Bool = false,
-        revoke: Bool = false
+        revoke: Bool = false,
+        notifyMail: Bool = true,
+        notifyPopup: Bool = true
     ) async throws -> AdminPremiumResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/premium"))
         request.httpMethod = "PUT"
@@ -481,7 +495,11 @@ enum UnLAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
-        var body: [String: Any] = [:]
+        var body: [String: Any] = [
+            "notifyMail": notifyMail,
+            "notifyPopup": notifyPopup,
+            "notify": notifyMail || notifyPopup
+        ]
         if let code, !code.isEmpty { body["code"] = code }
         if let email, !email.isEmpty { body["email"] = email }
         if revoke {
@@ -885,6 +903,8 @@ enum UnLAPIClient {
         roles: [String] = [],
         vendorIDs: [String] = [],
         allowReply: Bool = true,
+        withPopup: Bool = false,
+        templateId: String? = nil,
         from: String = "AirShare"
     ) async throws -> AdminMailSendResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/mail"))
@@ -897,8 +917,10 @@ enum UnLAPIClient {
             "subject": subject,
             "body": body,
             "from": from,
-            "allowReply": allowReply
+            "allowReply": allowReply,
+            "popup": withPopup
         ]
+        if let templateId, !templateId.isEmpty { payload["templateId"] = templateId }
         if !codes.isEmpty { payload["codes"] = codes }
         if !roles.isEmpty { payload["roles"] = roles }
         if !vendorIDs.isEmpty { payload["vendorIDs"] = vendorIDs }

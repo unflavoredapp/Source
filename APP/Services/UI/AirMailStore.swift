@@ -24,12 +24,24 @@ final class AirMailStore: ObservableObject {
         var priority: Int?
         var url: URL?
         var allowReply: Bool?
+        var kind: String?
+        var templateId: String?
+        var trigger: String?
         var read: Bool
         var readAt: String?
         var notified: Bool?
         var replies: [Reply]?
 
         var canReply: Bool { allowReply != false }
+
+        var kindLabel: String {
+            switch (kind || "").lowercased() {
+            case "premium": return "Premium"
+            case "role": return "Role"
+            case "system": return "System"
+            default: return "Mail"
+            }
+        }
     }
 
     struct Inbox: Codable {
