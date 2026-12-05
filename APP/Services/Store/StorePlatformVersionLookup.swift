@@ -50,14 +50,15 @@ enum StorePlatformVersionLookup {
         var isAvailable: Bool { offer != nil }
     }
 
-    /// Lookup latest Store offers for every supported device family in parallel.
+    /// Lookup latest Store offers for selectable device families in parallel.
+    /// Mac / Watch / Vision are retired from package pickers and skipped here.
     static func lookupAllDeviceOffers(
         adamId: Int,
         countryCode: String,
         bundleId: String = ""
     ) async -> [DeviceOffer] {
         await withTaskGroup(of: DeviceOffer.self) { group in
-            for family in DeviceFamily.allCases {
+            for family in DeviceFamily.selectableCases {
                 group.addTask {
                     do {
                         let offer = try await latestOffer(
@@ -80,7 +81,7 @@ enum StorePlatformVersionLookup {
             for await row in group {
                 rows.append(row)
             }
-            let order = DeviceFamily.allCases
+            let order = DeviceFamily.selectableCases
             return rows.sorted {
                 (order.firstIndex(of: $0.family) ?? 0) < (order.firstIndex(of: $1.family) ?? 0)
             }
