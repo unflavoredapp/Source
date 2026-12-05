@@ -1424,6 +1424,13 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
 
 // AirShare.lol homepage — Node-rendered from public/www/{site,css}.js (no static .html).
 const airshareSite = require('./public/www/site');
+// Collapse Apache ProxyPassMatch oddities like "//" before routing.
+app.use((req, _res, next) => {
+  if (typeof req.url === 'string' && req.url.startsWith('//')) {
+    req.url = '/' + req.url.replace(/^\/+/, '');
+  }
+  next();
+});
 app.get(['/', '/index', '/index.html'], (_req, res) => {
   res.type('html').send(airshareSite.render());
 });
