@@ -709,7 +709,7 @@
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = "";
 				PRODUCT_BUNDLE_IDENTIFIER = cc.unlicense.app;
-				INFOPLIST_KEY_CFBundleDisplayName = UNlicense;
+				INFOPLIST_KEY_CFBundleDisplayName = Airshare;
 				PRODUCT_NAME = UNlicense;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
@@ -777,7 +777,7 @@
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = "";
 				PRODUCT_BUNDLE_IDENTIFIER = cc.unlicense.app;
-				INFOPLIST_KEY_CFBundleDisplayName = UNlicense;
+				INFOPLIST_KEY_CFBundleDisplayName = Airshare;
 				PRODUCT_NAME = UNlicense;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;

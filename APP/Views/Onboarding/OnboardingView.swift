@@ -1,477 +1,662 @@
 import SwiftUI
+import UIKit
 
-/// Kick glitch assemble → logo rises → original UnL onboarding (pitch, 3 lists, license mint).
+/// Airshare first-launch onboarding — local DEVICE PASS (UnL), no account required.
 struct OnboardingView: View {
     var onContinue: () -> Void
 
-    @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
 
-    @State private var stage: Stage = .assemble
-    @State private var assembleFrame = 0
-    @State private var logoAtTop = false
-    @State private var chromeBlend: Double = 0
-    @State private var copyAppeared = false
-    @State private var revealStarted = false
-    @State private var displayedCode = ""
-    @State private var revealProgress: Double = 0
-    @State private var continueEnabled = false
-    @State private var scrambleTick = 0
+    @State private var phase: Phase = .detecting
+    @State private var deviceDescription = ""
+    @State private var dotPhase = 0
+    @State private var logoScale: CGFloat = 0.80
+    @State private var logoOpacity = 0.0
+    @State private var featuresOffset: CGFloat = 50
+    @State private var featuresOpacity = 0.0
+    @State private var buttonScale: CGFloat = 0.90
+    @State private var buttonOpacity = 0.0
+    @State private var confettiPieces: [AirshareConfettiPiece] = []
 
-    private let scrambleAlphabet = Array("0123456789ABCDEF")
+    private let accent = Color(red: 1.0, green: 0.60, blue: 0.12)
+    private let passBG = Color(red: 0.027, green: 0.035, blue: 0.039)
 
-    /// Discrete GIF-like frames for the glitch assemble (~3.2s at 40ms).
-    private let assembleFrameCount = 80
-    private let assembleTickMs: Double = 0.04
-    private let settleHoldMs: Double = 0.55
-
-    private enum Stage {
-        case assemble
-        case settled
-        case content
+    private enum Phase: Equatable {
+        case detecting
+        case welcome
+        case registering
+        case success
     }
 
-    private var steps: [(icon: String, title: String, detail: String)] {
-        [
-            ("person.crop.circle.badge.checkmark", "onboarding_step_login_title".localized, "onboarding_step_login_detail".localized),
-            ("lock.fill", "onboarding_step_store_title".localized, "onboarding_step_store_detail".localized),
-            ("cube", "onboarding_step_repo_title".localized, "onboarding_step_repo_detail".localized)
-        ]
+    /// Bumped so existing installs see the Airshare rebrand once.
+    static let completedKey = "Airshare.onboarding.completed.v1"
+
+    static var isCompleted: Bool {
+        // New key only — prior UnL onboarding completions still see the Airshare intro once.
+        UserDefaults.standard.bool(forKey: completedKey)
     }
 
-    private var accent: Color { themeManager.accentColor }
-
-    /// Ease-out so early frames stay chaotic longer (Kick-style).
-    private var assembleProgress: CGFloat {
-        let t = CGFloat(assembleFrame) / CGFloat(max(assembleFrameCount - 1, 1))
-        return 1 - pow(1 - min(max(t, 0), 1), 2.4)
-    }
+    private var devicePassCode: String { fingerprint.code }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                // Icon-navy splash (no white fill) → original FlatChrome.
-                Color(red: 0.012, green: 0.08, blue: 0.28).ignoresSafeArea()
-                ContentCanvasBackground()
-                    .environmentObject(themeManager)
-                    .ignoresSafeArea()
-                    .opacity(chromeBlend)
+        ZStack {
+            Color(red: 0.027, green: 0.035, blue: 0.039).ignoresSafeArea()
 
-                RadialGradient(
-                    colors: [
-                        accent.opacity(0.22 * chromeBlend),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.5, y: 0.18),
-                    startRadius: 20,
-                    endRadius: 280
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-                if stage == .content {
-                    originalContent
-                        .transition(.opacity)
-                } else {
-                    splashLayer(in: geo.size)
+            Group {
+                switch phase {
+                case .detecting:
+                    detectingScreen
+                case .welcome:
+                    welcomeScreen
+                case .registering:
+                    loadingScreen
+                case .success:
+                    successScreen
                 }
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            .animation(.spring(response: 0.5, dampingFraction: 0.82), value: phase)
         }
         .preferredColorScheme(.dark)
         .onAppear {
             _ = InstallFingerprintStore.shared
-            runKickIntro()
-        }
-        .onReceive(Timer.publish(every: assembleTickMs, on: .main, in: .common).autoconnect()) { _ in
-            if stage == .assemble, assembleFrame < assembleFrameCount - 1 {
-                assembleFrame += 1
-                if assembleFrame >= assembleFrameCount - 1 {
-                    finishAssemble()
-                }
-            }
-            guard revealStarted, !continueEnabled else { return }
-            scrambleTick += 1
-            displayedCode = scrambledFrame(target: fingerprint.code, progress: revealProgress, tick: scrambleTick)
+            startDetection()
         }
     }
 
-    static let completedKey = "UnL.onboarding.completed.v2"
+    // MARK: Detecting
 
-    static var isCompleted: Bool {
-        UserDefaults.standard.bool(forKey: completedKey)
-    }
-
-    // MARK: - Splash (centered glitch → rise)
-
-    private func splashLayer(in size: CGSize) -> some View {
-        let logoSize: CGFloat = logoAtTop ? 108 : 132
-        let topY: CGFloat = 28 + logoSize / 2
-        let centerY = size.height * 0.5
-        let y = logoAtTop ? topY : centerY
-
-        return ZStack {
-            KickGlitchAssemble(
-                size: logoSize,
-                cornerRadius: logoAtTop ? 26 : 30,
-                progress: stage == .assemble ? assembleProgress : 1,
-                tick: assembleFrame
-            )
-            .position(x: size.width / 2, y: y)
-        }
-        .frame(width: size.width, height: size.height)
-    }
-
-    // MARK: - Original onboarding content
-
-    private var originalContent: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 28)
-
+    private var detectingScreen: some View {
+        VStack(spacing: 30) {
+            Spacer()
             ZStack {
                 Circle()
-                    .fill(accent.opacity(0.35))
-                    .frame(width: 150, height: 150)
-                    .blur(radius: 36)
-
-                Image("AppLogo")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 108, height: 108)
-                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
-                    )
-                    .shadow(color: accent.opacity(0.45), radius: 22, y: 10)
-                    .shadow(color: .black.opacity(0.5), radius: 16, y: 10)
+                    .fill(accent.opacity(0.10))
+                    .frame(width: 116, height: 116)
+                Circle()
+                    .strokeBorder(accent.opacity(0.28), lineWidth: 1.5)
+                    .frame(width: 116, height: 116)
+                Image(systemName: "touchid")
+                    .font(.system(size: 54, weight: .ultraLight))
+                    .foregroundStyle(accent)
             }
-
-            Text("UNlicense")
-                .font(.system(size: 34, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.top, 22)
-                .opacity(copyAppeared ? 1 : 0)
-                .offset(y: copyAppeared ? 0 : 10)
-
-            Text("onboarding_pitch_lead".localized)
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(.white.opacity(0.58))
-                .multilineTextAlignment(.center)
-                .lineSpacing(2)
-                .padding(.horizontal, 36)
-                .padding(.top, 8)
-                .opacity(copyAppeared ? 1 : 0)
-
-            VStack(alignment: .leading, spacing: 18) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                    pitchStep(
-                        number: index + 1,
-                        icon: step.icon,
-                        title: step.title,
-                        detail: step.detail
-                    )
-                }
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 28)
-            .opacity(copyAppeared ? 1 : 0)
-            .offset(y: copyAppeared ? 0 : 12)
-
-            Spacer(minLength: 20)
-
-            VStack(spacing: 10) {
-                Text("onboarding_minting".localized)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .textCase(.uppercase)
-                    .tracking(1.0)
-                    .opacity(revealStarted ? 1 : 0)
-
-                Text(displayedCode.isEmpty ? placeholderCode : displayedCode)
-                    .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(
-                        continueEnabled
-                            ? accent
-                            : Color.white.opacity(0.35 + 0.65 * revealProgress)
-                    )
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.white.opacity(0.06))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
-                            )
-                    )
-                    .padding(.horizontal, 28)
-                    .opacity(revealStarted ? 1 : 0)
-                    .blur(radius: continueEnabled ? 0 : max(0, 4.5 * (1 - revealProgress)))
-            }
-
-            Spacer(minLength: 18)
-
-            Button {
-                SoundEffects.play(.tap)
-                UserDefaults.standard.set(true, forKey: OnboardingView.completedKey)
-                UserDefaults.standard.set(TabEnum.browse.rawValue, forKey: "initialTab")
-                TabRouter.shared.select(.browse)
-                onContinue()
-            } label: {
-                Text("onboarding_continue".localized)
-                    .font(.system(size: 17, weight: .semibold))
+            VStack(spacing: 9) {
+                Text("onboarding_scanning_title".localized)
+                    .font(.system(size: 23, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(accent.opacity(continueEnabled ? 1 : 0.35))
-                    )
+                Text(deviceDescription.isEmpty
+                     ? "onboarding_scanning_detail".localized
+                     : deviceDescription)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.gray)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 40)
             }
-            .buttonStyle(.plain)
-            .disabled(!continueEnabled)
-            .padding(.horizontal, 28)
-            .padding(.bottom, 34)
-            .opacity(continueEnabled ? 1 : 0.55)
-        }
-    }
-
-    private var placeholderCode: String {
-        String(repeating: "•", count: max(fingerprint.code.count, 14))
-    }
-
-    private func pitchStep(number: Int, icon: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(accent)
-                .frame(width: 28, height: 28)
-                .padding(.top, 2)
-
-            Rectangle()
-                .fill(Color.white.opacity(0.14))
-                .frame(width: 1, height: 42)
-                .padding(.top, 2)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(number)) \(title)")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text(detail)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: - Sequence
-
-    private func runKickIntro() {
-        // Frame timer advances assembleFrame; finishAssemble fires at the last frame.
-        assembleFrame = 0
-        stage = .assemble
-    }
-
-    private func finishAssemble() {
-        guard stage == .assemble else { return }
-        stage = .settled
-        DispatchQueue.main.asyncAfter(deadline: .now() + settleHoldMs) {
-            // Push logo up, then hand off to original onboarding chrome.
-            withAnimation(.spring(response: 0.78, dampingFraction: 0.88)) {
-                logoAtTop = true
-                chromeBlend = 1
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.72) {
-                withAnimation(.easeOut(duration: 0.28)) {
-                    stage = .content
-                }
-                withAnimation(.easeOut(duration: 0.45).delay(0.12)) {
-                    copyAppeared = true
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    startLicenseScramble()
+            HStack(spacing: 7) {
+                ForEach(0..<3, id: \.self) { i in
+                    Circle()
+                        .fill(i == dotPhase ? accent : Color.gray.opacity(0.3))
+                        .frame(width: 8, height: 8)
+                        .scaleEffect(i == dotPhase ? 1.35 : 1)
+                        .animation(.easeInOut(duration: 0.3), value: dotPhase)
                 }
             }
+            Spacer()
+            Text("onboarding_detecting_footer".localized)
+                .font(.system(size: 12))
+                .foregroundStyle(.gray.opacity(0.55))
+                .padding(.bottom, 38)
         }
     }
 
-    private func startLicenseScramble() {
-        revealStarted = true
-        displayedCode = scrambledFrame(target: fingerprint.code, progress: 0, tick: 0)
-        withAnimation(.easeInOut(duration: 1.65)) {
-            revealProgress = 1
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) {
-            displayedCode = fingerprint.code
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                continueEnabled = true
+    // MARK: Welcome
+
+    private var welcomeScreen: some View {
+        GeometryReader { geo in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        HStack(spacing: 12) {
+                            brandMark(side: 40, radius: 12)
+                                .scaleEffect(logoScale)
+                            Text("Airshare")
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        Spacer()
+                        Text("STEP 1 / 2")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .kerning(1.4)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    .opacity(logoOpacity)
+                    .padding(.top, 8)
+
+                    (Text("onboarding_headline_sign".localized).foregroundColor(.white)
+                     + Text("onboarding_headline_local".localized).foregroundColor(accent))
+                        .font(.system(size: 34, weight: .bold))
+                        .lineSpacing(-2)
+                        .padding(.top, 18)
+                        .opacity(logoOpacity)
+
+                    Text("onboarding_subhead".localized)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 310, alignment: .leading)
+                        .padding(.top, 8)
+                        .opacity(logoOpacity)
+
+                    devicePassCard(phoneHeight: 44)
+                        .padding(.top, 18)
+                        .offset(y: featuresOffset)
+                        .opacity(featuresOpacity)
+
+                    VStack(spacing: 0) {
+                        infoRow(
+                            icon: "clock.arrow.circlepath",
+                            title: "onboarding_feature_history_title".localized,
+                            text: "onboarding_feature_history_detail".localized,
+                            tint: Color(red: 1, green: 0.84, blue: 0.62)
+                        )
+                        Divider().overlay(Color.white.opacity(0.14))
+                        infoRow(
+                            icon: "bolt.fill",
+                            title: "onboarding_feature_engine_title".localized,
+                            text: "onboarding_feature_engine_detail".localized,
+                            tint: Color(red: 1, green: 0.84, blue: 0.62)
+                        )
+                        Divider().overlay(Color.white.opacity(0.14))
+                        infoRow(
+                            icon: "checkmark.circle",
+                            title: "onboarding_feature_certs_title".localized,
+                            text: "onboarding_feature_certs_detail".localized,
+                            tint: Color(red: 0.6, green: 0.93, blue: 0.68),
+                            highlight: true
+                        )
+                        Divider().overlay(Color.white.opacity(0.14))
+
+                        HStack(alignment: .top, spacing: 0) {
+                            linkTile(title: "AirShare.lol", url: "https://airshare.lol") {
+                                brandMark(side: 32, radius: 9)
+                            }
+                            linkTile(title: "@DELvEKBot", url: "https://t.me/DELvEKBot", small: true) {
+                                symbolTile("paperplane.fill", Color(red: 0.90, green: 0.22, blue: 0.21))
+                            }
+                            linkTile(title: "Donate", url: "https://delvek.net") {
+                                symbolTile("bitcoinsign", Color(red: 0.2, green: 0.2, blue: 0.24))
+                            }
+                            linkTile(title: "DELvEK.NET", url: "https://delvek.net") {
+                                assetTile("DelvekIcon", fallback: "pawprint.fill")
+                            }
+                        }
+                        .padding(.vertical, 8)
+                        Divider().overlay(Color.white.opacity(0.14))
+
+                        HStack(spacing: 6) {
+                            Text("onboarding_even_more".localized)
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                            Text("onboarding_no_account".localized)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 12)
+
+                        Button(action: handleContinue) {
+                            Text("onboarding_continue".localized)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 52)
+                                .background(Color(white: 0.95), in: Capsule())
+                        }
+                        .scaleEffect(buttonScale)
+                        .opacity(buttonOpacity)
+                        .padding(.top, 10)
+                    }
+                    .padding(.top, 8)
+                    .offset(y: featuresOffset)
+                    .opacity(featuresOpacity)
+
+                    Spacer(minLength: 8)
+                    Color.clear.frame(height: 8)
+                }
+                .padding(.horizontal, 22)
+                .frame(minHeight: geo.size.height)
             }
         }
+        .background(
+            ZStack {
+                RadialGradient(
+                    colors: [accent.opacity(0.22), .clear],
+                    center: .topLeading, startRadius: 0, endRadius: 320
+                )
+                RadialGradient(
+                    colors: [Color.orange.opacity(0.14), .clear],
+                    center: UnitPoint(x: 1.0, y: 0.25), startRadius: 0, endRadius: 200
+                )
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+        )
     }
 
-    private func scrambledFrame(target: String, progress: Double, tick: Int) -> String {
-        let chars = Array(target)
-        guard !chars.isEmpty else { return "" }
-        let locked = Int((Double(chars.count) * min(max(progress, 0), 1)).rounded(.down))
-        return String(chars.enumerated().map { index, ch in
-            if index < locked { return ch }
-            if ch == "-" { return "-" }
-            let pick = (tick * 17 + index * 31) % scrambleAlphabet.count
-            return scrambleAlphabet[pick]
-        })
+    // MARK: Loading / Success
+
+    private var loadingScreen: some View {
+        VStack(spacing: 24) {
+            ProgressView()
+                .scaleEffect(1.5)
+                .tint(accent)
+            Text("onboarding_preparing".localized)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+            Text(devicePassCode)
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundStyle(accent.opacity(0.9))
+                .tracking(2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
     }
-}
 
-// MARK: - Detailed Kick-style glitch assemble (frame-by-frame)
-
-private struct KickGlitchAssemble: View {
-    let size: CGFloat
-    let cornerRadius: CGFloat
-    let progress: CGFloat
-    let tick: Int
-
-    private let sliceCount = 18
-    // App icon palette: electric blue / navy / ice / amber.
-    private let electric = Color(red: 0.016, green: 0.486, blue: 0.953) // #047CF3
-    private let deepNavy = Color(red: 0.016, green: 0.141, blue: 0.494) // #04247E
-    private let midBlue = Color(red: 0.012, green: 0.337, blue: 0.886) // #0356E2
-    private let ice = Color(red: 0.529, green: 0.882, blue: 0.969) // #87E1F7
-    private let amber = Color(red: 0.992, green: 0.557, blue: 0.020) // #FD8E05
-
-    var body: some View {
-        let p = max(0, min(1, progress))
-        // Abstract blocks dominate early; logo slices take over mid→late.
-        let noiseOpacity = Double(max(0, 1 - p / 0.42))
-        let logoReveal = Double(max(0, min(1, (p - 0.12) / 0.78)))
-        let sliceChaos = max(0, 1 - p)
-        let chroma = max(0, 1 - p) * 1.15
-
+    private var successScreen: some View {
         ZStack {
-            // Full-bleed noise field around the logo (Kick first frames).
-            Canvas { context, canvasSize in
-                drawNoiseField(context: context, size: canvasSize, progress: p, tick: tick)
+            RadialGradient(
+                colors: [accent.opacity(0.20), .clear],
+                center: UnitPoint(x: 0.5, y: 0.28), startRadius: 0, endRadius: 300
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
+            ForEach(confettiPieces) { piece in
+                Circle()
+                    .fill(piece.color)
+                    .frame(width: 9, height: 9)
+                    .scaleEffect(piece.scale)
+                    .position(x: piece.x, y: piece.y)
             }
-            .frame(width: size * 2.6, height: size * 1.9)
-            .opacity(noiseOpacity)
 
-            // Chromatic ghosts of sliced logo (ice + amber from icon).
-            slicedLogo(chaos: sliceChaos, tick: tick, multiply: ice)
-                .opacity(0.55 * logoReveal * Double(max(chroma, 0.15)))
-                .offset(x: -6 * chroma, y: chroma)
-                .blendMode(.screen)
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Text("STEP 2 / 2")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .kerning(1.4)
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                .padding(.top, 26)
 
-            slicedLogo(chaos: sliceChaos, tick: tick &+ 3, multiply: amber)
-                .opacity(0.55 * logoReveal * Double(max(chroma, 0.15)))
-                .offset(x: 6 * chroma, y: -chroma)
-                .blendMode(.screen)
+                ZStack {
+                    Circle().strokeBorder(accent.opacity(0.18), lineWidth: 1).frame(width: 200, height: 200)
+                    Circle().strokeBorder(accent.opacity(0.34), lineWidth: 1).frame(width: 156, height: 156)
+                    Image("airshare_mark")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 124, height: 124)
+                        .shadow(color: accent.opacity(0.55), radius: 26)
+                }
+                .padding(.top, 36)
 
-            // Primary assembling logo slices.
-            slicedLogo(chaos: sliceChaos, tick: tick, multiply: nil)
-                .opacity(logoReveal)
+                Text("onboarding_success_title".localized)
+                    .font(.system(size: 40, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.top, 26)
 
-            // Clean settle on top as progress completes.
-            logoImage
-                .opacity(Double(max(0, (p - 0.82) / 0.18)))
+                Text("onboarding_success_detail".localized)
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 12)
+
+                devicePassCard(phoneHeight: 58, compact: true)
+                    .padding(.top, 30)
+
+                VStack(spacing: 4) {
+                    HStack(spacing: 4) {
+                        Text("onboarding_made_by".localized).foregroundStyle(.white.opacity(0.5))
+                        Text("MRZEFv").foregroundStyle(.white)
+                    }
+                    .font(.system(size: 13))
+
+                    HStack(spacing: 6) {
+                        Text("onboarding_powered_by".localized).foregroundStyle(.white.opacity(0.5))
+                        Text("DELvEK.net")
+                            .fontWeight(.bold)
+                            .foregroundStyle(accent)
+                    }
+                    .font(.system(size: 13))
+                }
+                .padding(.top, 26)
+
+                Spacer(minLength: 20)
+
+                Button(action: finish) {
+                    Text("onboarding_continue_app".localized)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Color(red: 0.10, green: 0.04, blue: 0.0))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 58)
+                        .background(accent, in: Capsule())
+                        .shadow(color: accent.opacity(0.35), radius: 17, y: 10)
+                }
+            }
+            .padding(.horizontal, 22)
         }
-        .frame(width: size, height: size)
-        .allowsHitTesting(false)
     }
 
-    private var logoImage: some View {
+    // MARK: Pieces
+
+    private func brandMark(side: CGFloat, radius: CGFloat) -> some View {
         Image("AppLogo")
             .resizable()
             .scaledToFit()
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .padding(side * 0.12)
+            .frame(width: side, height: side)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color(white: 0.06))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.55), lineWidth: 1)
+            )
+            .shadow(color: Color.orange.opacity(0.35), radius: 12)
     }
 
-    @ViewBuilder
-    private func slicedLogo(chaos: CGFloat, tick: Int, multiply: Color?) -> some View {
-        let band = size / CGFloat(sliceCount)
-        VStack(spacing: 0) {
-            ForEach(0..<sliceCount, id: \.self) { i in
-                let seed = hash(tick, i)
-                // Alternate row direction + varying magnitude for GIF-like detail.
-                let dir: CGFloat = (i % 2 == 0) ? -1 : 1
-                let mag = CGFloat((seed % 28) + 6) * chaos
-                let yJitter = CGFloat((seed >> 8) % 5) * chaos * 0.6
-                sliceStrip(index: i, band: band, multiply: multiply)
-                    .offset(x: dir * mag, y: (i % 3 == 0 ? yJitter : -yJitter * 0.5))
-                    .opacity(Double(0.55 + 0.45 * (1 - chaos)) + Double((seed % 40)) * 0.002 * Double(chaos))
+    private func devicePassCard(phoneHeight: CGFloat, compact: Bool = false) -> some View {
+        Group {
+            if compact {
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("DEVICE PASS")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .kerning(1.6)
+                            .foregroundStyle(.white.opacity(0.45))
+                        Text(devicePassCode)
+                            .font(.system(size: 20, weight: .bold, design: .monospaced))
+                            .kerning(1.2)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.55)
+                    }
+                    Spacer(minLength: 8)
+                    phoneGlyph(height: phoneHeight)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+                .background(
+                    Color(red: 0.05, green: 0.067, blue: 0.063),
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                )
+            } else {
+                VStack(spacing: 0) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("DEVICE PASS")
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .kerning(1.6)
+                                .foregroundStyle(.white.opacity(0.45))
+                            Text(devicePassCode)
+                                .font(.system(size: 20, weight: .bold, design: .monospaced))
+                                .kerning(1.5)
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.55)
+                        }
+                        Spacer(minLength: 8)
+                        phoneGlyph(height: phoneHeight)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+
+                    HStack(spacing: 0) {
+                        Circle().fill(passBG).frame(width: 18, height: 18).offset(x: -9)
+                        PassDash()
+                            .stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                            .frame(height: 1)
+                        Circle().fill(passBG).frame(width: 18, height: 18).offset(x: 9)
+                    }
+
+                    HStack {
+                        HStack(spacing: 8) {
+                            Circle().fill(Color.green).frame(width: 8, height: 8)
+                                .shadow(color: .green, radius: 5)
+                            Text("onboarding_identity_detected".localized)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color.green)
+                        }
+                        Spacer(minLength: 8)
+                        Text(deviceDescription.replacingOccurrences(of: "iPhone · ", with: ""))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.063, green: 0.09, blue: 0.082),
+                                    Color(red: 0.039, green: 0.055, blue: 0.05)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             }
         }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius * (1 - chaos * 0.4), style: .continuous))
+    }
+
+    private func phoneGlyph(height: CGFloat) -> some View {
+        Group {
+            if UIImage(named: "iphone_render") != nil {
+                Image("iphone_render")
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "iphone.gen3")
+                    .font(.system(size: height * 0.5, weight: .regular))
+                    .foregroundStyle(accent)
+            }
+        }
+        .frame(width: height * 0.59, height: height)
+    }
+
+    private func infoRow(
+        icon: String,
+        title: String,
+        text: String,
+        tint: Color,
+        highlight: Bool = false
+    ) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: icon)
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(highlight ? tint : .white)
+                Text(text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 9)
+    }
+
+    private func assetTile(_ name: String, fallback: String) -> some View {
+        Group {
+            if UIImage(named: name) != nil {
+                Image(name).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Color(white: 0.12)
+                    Image(systemName: fallback)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: 32, height: 32)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        )
+    }
+
+    private func symbolTile(_ name: String, _ bg: Color) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(bg)
+            Image(systemName: name)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: 32, height: 32)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        )
     }
 
     @ViewBuilder
-    private func sliceStrip(index: Int, band: CGFloat, multiply: Color?) -> some View {
-        let strip = logoImage
-            .frame(width: size, height: size, alignment: .top)
-            .offset(y: -CGFloat(index) * band)
-            .frame(height: band, alignment: .top)
-            .clipped()
-        if let multiply {
-            strip.colorMultiply(multiply)
+    private func linkTile<Icon: View>(
+        title: String,
+        url: String?,
+        small: Bool = false,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        let content = VStack(spacing: 5) {
+            icon()
+            Text(title)
+                .font(.system(size: small ? 10 : 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+
+        if let url, let destination = URL(string: url) {
+            Link(destination: destination) { content }
         } else {
-            strip
+            content
         }
     }
 
-    private func drawNoiseField(context: GraphicsContext, size: CGSize, progress: CGFloat, tick: Int) {
-        let colors: [Color] = [
-            deepNavy,
-            midBlue,
-            electric.opacity(0.85),
-            ice.opacity(0.55),
-            amber.opacity(0.65)
-        ]
-        let count = 42
-        for i in 0..<count {
-            let h = hash(tick, i &+ 101)
-            let h2 = hash(tick &+ 17, i &+ 303)
-            // Scatter toward center as progress rises.
-            let scatter = 1 - progress
-            let homeX = size.width * 0.5 + CGFloat((h % 60) - 30) * 0.4
-            let homeY = size.height * 0.5 + CGFloat((h2 % 40) - 20) * 0.35
-            let startX = CGFloat(h % Int(max(size.width, 1)))
-            let startY = CGFloat(h2 % Int(max(size.height, 1)))
-            let x = startX * scatter + homeX * (1 - scatter)
-            let y = startY * scatter + homeY * (1 - scatter)
-            let w = CGFloat(8 + (h % 90)) * (0.55 + scatter)
-            let hh = CGFloat(2 + (h2 % 18)) * (0.5 + scatter * 0.9)
-            let color = colors[h % colors.count]
-            var rect = context
-            rect.opacity = 0.28 + Double(h % 55) / 100.0
-            rect.fill(
-                Path(CGRect(x: x - w / 2, y: y - hh / 2, width: w, height: hh)),
-                with: .color(color)
-            )
+    // MARK: Actions
+
+    private func startDetection() {
+        let device = UIDevice.current
+        let bounds = UIScreen.main.nativeBounds
+        deviceDescription = "iOS \(device.systemVersion) · \(Int(bounds.width))×\(Int(bounds.height))"
+
+        Timer.scheduledTimer(withTimeInterval: 0.42, repeats: true) { timer in
+            if phase != .detecting {
+                timer.invalidate()
+                return
+            }
+            dotPhase = (dotPhase + 1) % 3
         }
-        // Extra thin scanlines for density.
-        for i in 0..<14 {
-            let h = hash(tick &+ 9, i &+ 777)
-            let y = CGFloat(h % Int(max(size.height, 1)))
-            let w = CGFloat(40 + (h % 140))
-            let x = CGFloat((h >> 3) % Int(max(size.width, 1)))
-            var line = context
-            line.opacity = 0.15 + Double(h % 30) / 100.0 * Double(1 - progress)
-            line.fill(
-                Path(CGRect(x: x, y: y, width: w, height: 1.5)),
-                with: .color(electric.opacity(0.75))
-            )
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
+            withAnimation { phase = .welcome }
+            animateWelcome()
         }
     }
 
-    private func hash(_ a: Int, _ b: Int) -> Int {
-        var x = UInt64(bitPattern: Int64(a &* 374_761_393 &+ b &* 668_265_263))
-        x = (x ^ (x >> 13)) &* 0xC2B2AE3D
-        x = x ^ (x >> 16)
-        return Int(x & 0x7FFF_FFFF)
+    private func animateWelcome() {
+        withAnimation(.spring(response: 0.8, dampingFraction: 0.7).delay(0.05)) {
+            logoScale = 1
+            logoOpacity = 1
+        }
+        withAnimation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.25)) {
+            featuresOffset = 0
+            featuresOpacity = 1
+        }
+        withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.5)) {
+            buttonScale = 1
+            buttonOpacity = 1
+        }
     }
+
+    private func handleContinue() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        withAnimation { phase = .registering }
+        Task {
+            _ = await InstallFingerprintStore.shared.registerWithServerIfNeeded()
+            await MainActor.run {
+                withAnimation { phase = .success }
+                generateConfetti()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+        }
+    }
+
+    private func finish() {
+        UserDefaults.standard.set(true, forKey: Self.completedKey)
+        UserDefaults.standard.set(true, forKey: "UnL.onboarding.completed.v2")
+        onContinue()
+    }
+
+    private func generateConfetti() {
+        let colors: [Color] = [.red, .orange, .yellow, .green, .blue, .purple, .pink]
+        let w = UIScreen.main.bounds.width
+        let h = UIScreen.main.bounds.height
+        confettiPieces = (0..<52).map { _ in
+            AirshareConfettiPiece(
+                x: .random(in: 0...w),
+                y: -50,
+                color: colors.randomElement() ?? accent,
+                scale: .random(in: 0.5...1.3)
+            )
+        }
+        for i in confettiPieces.indices {
+            withAnimation(.easeIn(duration: .random(in: 1.8...3.5))) {
+                confettiPieces[i].y = h + 100
+            }
+        }
+    }
+}
+
+private struct PassDash: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        return path
+    }
+}
+
+private struct AirshareConfettiPiece: Identifiable {
+    let id = UUID()
+    var x: CGFloat
+    var y: CGFloat
+    let color: Color
+    let scale: CGFloat
 }
