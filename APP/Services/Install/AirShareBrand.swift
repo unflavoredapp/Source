@@ -6,6 +6,11 @@ enum AirShareBrand {
     static let displayName = "AirShare"
     static let domain = "airshare.lol"
     static let siteURL = URL(string: "https://airshare.lol")!
+    /// AS License / update / admin API origin (DNS + TLS on airshare.lol).
+    static let apiBaseURL = URL(string: "https://airshare.lol")!
+    static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
+    static var updatesURL: URL { apiBaseURL.appendingPathComponent("updates") }
+    static var adminPanelURL: URL { apiBaseURL.appendingPathComponent("panel/") }
     /// Stylized maker credit used in watermarks / footers.
     static let maker = "ᴍƦᴢᴇꜰΛ"
     static let creditLine = "AirShare.lol Made by ᴍƦᴢᴇꜰΛ"
@@ -27,7 +32,7 @@ enum AirShareBrand {
     /// Attach AS (+ legacy UnL) license code headers on API requests.
     static func applyLicenseHeaders(to request: inout URLRequest, code: String) {
         request.setValue(code, forHTTPHeaderField: "X-AS-Code")
-        request.setValue(code, forHTTPHeaderField: "X-UnL-Code") // legacy alias until hosts cut over
+        request.setValue(code, forHTTPHeaderField: "X-UnL-Code") // legacy alias for older installs
     }
 }
 

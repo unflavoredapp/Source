@@ -39,7 +39,7 @@ struct AppRelease: Decodable, Identifiable, Sendable {
     }
 }
 
-/// Latest app update published on unlicense.cc (`GET /updates`).
+/// Latest app update published on airshare.lol (`GET /updates`).
 struct UpdateManifest: Equatable, Sendable {
     var version: String
     var build: String?
@@ -54,7 +54,7 @@ struct UpdateManifest: Equatable, Sendable {
     var hasIPA: Bool { ipaURL != nil }
 }
 
-/// Lightweight feed published at https://unlicense.cc/updates (JSON).
+/// Lightweight feed published at https://airshare.lol/updates (JSON).
 private struct UnlicenseUpdateFeed: Decodable {
     let version: String
     let build: String?
@@ -72,7 +72,7 @@ private struct UnlicenseUpdateFeed: Decodable {
     let size: Int64?
 
     var pageURL: URL {
-        html_url ?? url ?? URL(string: "https://unlicense.cc/updates")!
+        html_url ?? url ?? AirShareBrand.updatesURL
     }
 
     var resolvedBundleID: String {
@@ -141,8 +141,8 @@ final class UpdateChecker: ObservableObject {
     @Published private(set) var manifest: UpdateManifest?
     @Published private(set) var lastCheckedAt: Date?
 
-    /// Primary update feed — AS License API (host pending airshare.lol cutover).
-    private let updatesFeed = URL(string: "https://unlicense.cc/updates")!
+    /// Primary update feed — AS License API on airshare.lol.
+    private let updatesFeed = AirShareBrand.updatesURL
     private let lastCheckKey = "APP.update.lastCheckAt"
 
     var currentVersion: String {

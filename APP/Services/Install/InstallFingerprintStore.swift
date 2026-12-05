@@ -147,7 +147,7 @@ final class InstallFingerprintStore: ObservableObject {
     private let syncedCertIDsKey = "UnL.syncedRemoteCertIDs.v1"
     private let registeredKey = "UnL.registeredWithAPI.v1"
     private let boundAppleIDKey = "UnL.boundAppleID.v1"
-    private let licenseEndpoint = URL(string: "https://unlicense.cc/license")!
+    private let licenseEndpoint = AirShareBrand.licenseURL
 
     /// True after a successful `/v1/register` (or equivalent) for this install.
     @Published private(set) var isRegisteredWithAPI: Bool

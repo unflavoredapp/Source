@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Administration — operator-only convenience console for unlicense.cc.
+/// Settings › Administration — operator-only convenience console for airshare.lol AS Admin.
 struct SettingsUnLAdminView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
@@ -142,7 +142,7 @@ struct SettingsUnLAdminView: View {
             Text("settings_unl_admin_hint".localized)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
-            Link(destination: URL(string: "https://unlicense.cc/panel/")!) {
+            Link(destination: AirShareBrand.adminPanelURL) {
                 Label("settings_unl_admin_open_web".localized, systemImage: "safari")
                     .font(.system(size: 14, weight: .semibold))
             }

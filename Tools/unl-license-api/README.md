@@ -2,7 +2,7 @@
 
 Maps minted install IDs (`AS-XXXXX-XXX-XX`, legacy `UnL-…`) to roles for the iOS app, tracks every sideloaded install + bound Apple IDs, publishes the app update feed, and lets you attach signing certificates to premium accounts.
 
-Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
+Live on the VPS at `127.0.0.1:3010`, proxied as `https://airshare.lol/...`.
 
 ## Endpoints
 
@@ -63,7 +63,7 @@ In the app, `operator` displays as **Administration** in red.
 ```bash
 export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
 
-curl -sS -X PUT "https://unlicense.cc/admin/updates" \
+curl -sS -X PUT "https://airshare.lol/admin/updates" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -71,13 +71,13 @@ curl -sS -X PUT "https://unlicense.cc/admin/updates" \
     "build": "10",
     "name": "AirShare",
     "bundle_id": "cc.unlicense.app",
-    "icon": "https://unlicense.cc/icon.png",
+    "icon": "https://airshare.lol/icon.png",
     "changelog": "- Install census\n- Premium cert attach",
-    "ipa": "https://unlicense.cc/releases/AirShare-0.1.0.ipa",
+    "ipa": "https://airshare.lol/releases/AirShare-0.1.0.ipa",
     "size": 48234496
   }'
 
-curl -sS "https://unlicense.cc/updates"
+curl -sS "https://airshare.lol/updates"
 ```
 
 ## Deploy (VPS)
@@ -93,9 +93,27 @@ pm2 start start.sh --name unl-license-api
 pm2 save
 ```
 
-Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `unlicense.cc` to `127.0.0.1:3010`.
+Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `airshare.lol` to `127.0.0.1:3010`.
 
-Web panel: [https://unlicense.cc/panel/](https://unlicense.cc/panel/) — paste `UNL_ADMIN_TOKEN`, then manage installs / roles / timed premium.
+Use `apache-airshare.lol.conf.example` as the vhost template, then issue TLS:
+
+```bash
+sudo cp apache-airshare.lol.conf.example /etc/apache2/sites-available/airshare.lol.conf
+sudo a2ensite airshare.lol
+sudo a2enmod proxy proxy_http headers ssl
+sudo systemctl reload apache2
+sudo certbot --apache -d airshare.lol -d www.airshare.lol \
+  --non-interactive --agree-tos --email admin@airshare.lol --redirect
+```
+
+Until that vhost + cert exist, `airshare.lol` may hit another site on the same IP (e.g. DELvEK panel). Confirm with:
+
+```bash
+curl -sS https://airshare.lol/health
+# expect: {"ok":true,"service":"as-license-api",...}  (or unl-license-api during transition)
+```
+
+Web panel: [https://airshare.lol/panel/](https://airshare.lol/panel/) — paste `UNL_ADMIN_TOKEN`, then manage installs / roles / timed premium.
 
 ## Admin: census + premium certificates
 
@@ -103,57 +121,57 @@ Web panel: [https://unlicense.cc/panel/](https://unlicense.cc/panel/) — paste 
 export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
 
 # Who is running the app (installs + Apple IDs + roles)
-curl -sS "https://unlicense.cc/admin/users" \
+curl -sS "https://airshare.lol/admin/users" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" | jq .
 
 # Grant VIP / premium on a code
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F" \
+curl -sS -X PUT "https://airshare.lol/admin/licenses/AS-EE007-EE7-5F" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"role":"vip","note":"friend","premium":true}'
 
 # Timed premium — minutes / hours / days / weeks / months / years (stacks by default)
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/premium" \
+curl -sS -X PUT "https://airshare.lol/admin/licenses/AS-EE007-EE7-5F/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"amount":3,"unit":"days"}'
 
-curl -sS -X PUT "https://unlicense.cc/admin/premium" \
+curl -sS -X PUT "https://airshare.lol/admin/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"email":"friend@icloud.com","weeks":2}'
 
-curl -sS -X PUT "https://unlicense.cc/admin/premium" \
+curl -sS -X PUT "https://airshare.lol/admin/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"code":"AS-EE007-EE7-5F","lifetime":true}'
 
 # Revoke timed premium (roles like vip/operator still count as premium)
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/premium" \
+curl -sS -X PUT "https://airshare.lol/admin/licenses/AS-EE007-EE7-5F/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"premium":false}'
 
 # Ban / unban (no device limits — each AS License is one sideload)
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/ban" \
+curl -sS -X PUT "https://airshare.lol/admin/licenses/AS-EE007-EE7-5F/ban" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"banned":true,"reason":"abuse"}'
 
 # Per-code feature overrides
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/features" \
+curl -sS -X PUT "https://airshare.lol/admin/licenses/AS-EE007-EE7-5F/features" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"features":{"decrypt":false,"sign":true}}'
 
 # Retention metrics (D1 / D7 / D30)
-curl -sS "https://unlicense.cc/admin/metrics/retention" \
+curl -sS "https://airshare.lol/admin/metrics/retention" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" | jq .
 
 # Attach a signing certificate (auto-enables premium on that code)
 P12_B64=$(base64 -w0 /path/to/cert.p12)
 PROF_B64=$(base64 -w0 /path/to/profile.mobileprovision)
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/certificates" \
+curl -sS -X PUT "https://airshare.lol/admin/licenses/AS-EE007-EE7-5F/certificates" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"displayName\":\"Staff cert\",\"p12Base64\":\"$P12_B64\",\"profileBase64\":\"$PROF_B64\",\"password\":\"secret\",\"locked\":true}"
@@ -161,11 +179,11 @@ curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/certificate
 
 On next app sync, that install imports the certificate into Signing.
 
-## Certbot (unlicense.cc TLS)
+## Certbot (airshare.lol TLS)
 
 ```bash
-certbot --apache -d unlicense.cc -d www.unlicense.cc \
-  --non-interactive --agree-tos --email admin@unlicense.cc --redirect
+certbot --apache -d airshare.lol -d www.airshare.lol \
+  --non-interactive --agree-tos --email admin@airshare.lol --redirect
 
 certbot certificates
 certbot renew --dry-run

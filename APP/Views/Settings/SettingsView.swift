@@ -381,11 +381,11 @@ struct SettingsView: View {
         case .failed(let message):
             return message
         case .available(let version, _):
-            return "unlicense.cc/updates · v\(version)"
+            return "airshare.lol/updates · v\(version)"
         case .upToDate(let version):
-            return "unlicense.cc/updates · v\(version)"
+            return "airshare.lol/updates · v\(version)"
         default:
-            return "unlicense.cc/updates"
+            return "airshare.lol/updates"
         }
     }
 

@@ -26,11 +26,11 @@ function defaultUpdates() {
     build: process.env.UNL_APP_BUILD || null,
     name: process.env.UNL_APP_NAME || 'AirShare',
     bundle_id: process.env.UNL_APP_BUNDLE_ID || 'lol.airshare.app',
-    icon: process.env.UNL_APP_ICON_URL || 'https://unlicense.cc/icon.png',
+    icon: process.env.UNL_APP_ICON_URL || 'https://airshare.lol/icon.png',
     notes: process.env.UNL_APP_NOTES || 'Latest AirShare build.',
     changelog: process.env.UNL_APP_CHANGELOG || process.env.UNL_APP_NOTES || 'Latest AirShare build.',
-    html_url: 'https://unlicense.cc/updates',
-    url: 'https://unlicense.cc/updates',
+    html_url: 'https://airshare.lol/updates',
+    url: 'https://airshare.lol/updates',
     ipa: process.env.UNL_IPA_URL || null,
     size: process.env.UNL_IPA_SIZE ? Number(process.env.UNL_IPA_SIZE) : 0,
     updatedAt: null
@@ -1203,8 +1203,8 @@ app.put('/admin/updates', (req, res) => {
     changelog: notes,
     ipa: body.ipa != null ? body.ipa : current.ipa,
     size: body.size != null ? Number(body.size) || 0 : current.size,
-    html_url: 'https://unlicense.cc/updates',
-    url: 'https://unlicense.cc/updates',
+    html_url: 'https://airshare.lol/updates',
+    url: 'https://airshare.lol/updates',
     updatedAt: new Date().toISOString()
   };
   saveUpdates(next);
