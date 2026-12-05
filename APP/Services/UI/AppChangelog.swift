@@ -13,6 +13,15 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.24",
+            title: "Mail UI restyle",
+            dateLabel: "2026-12-05",
+            notes: [
+                "AirShare canvas Mail inbox — hero, open rows, no grey cards",
+                "Dark branded message sheet matching popup chrome",
+            ]
+        ),
+        Release(
             version: "4.3.23",
             title: "In-app Mail + notifications",
             dateLabel: "2026-12-05",
