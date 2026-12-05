@@ -4,6 +4,8 @@ Maps minted install IDs (`AS-XXXXX-XXX-XX`, legacy `UnL-…`) to roles for the i
 
 Live on the VPS at `127.0.0.1:3010`, proxied as `https://airshare.lol/...`.
 
+Static homepage lives in `public/www/` — copy to `/var/www/airshare.lol/` on the VPS so `/` is not an empty Apache index.
+
 ## Endpoints
 
 | Method | Path | Auth | Notes |

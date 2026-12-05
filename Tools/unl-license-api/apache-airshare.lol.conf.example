@@ -11,6 +11,13 @@
     ServerName airshare.lol
     ServerAlias www.airshare.lol
     DocumentRoot /var/www/airshare.lol
+    DirectoryIndex index.html
+
+    <Directory /var/www/airshare.lol>
+        Options -Indexes +FollowSymLinks
+        AllowOverride None
+        Require all granted
+    </Directory>
 
     ProxyPreserveHost On
     ProxyRequests Off
