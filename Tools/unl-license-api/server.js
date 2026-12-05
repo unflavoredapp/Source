@@ -1422,6 +1422,12 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
   });
 });
 
+// AirShare.lol homepage — Node-rendered from public/www/{site,css}.js (no static .html).
+const airshareSite = require('./public/www/site');
+app.get(['/', '/index', '/index.html'], (_req, res) => {
+  res.type('html').send(airshareSite.render());
+});
+
 // Web admin panel — must be registered before the bare `/:code` license catch-all.
 const PANEL_DIR = path.join(__dirname, 'public', 'panel');
 app.use('/panel', express.static(PANEL_DIR, { index: 'index.html' }));
