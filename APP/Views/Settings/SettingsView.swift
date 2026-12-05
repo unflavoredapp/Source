@@ -27,6 +27,17 @@ struct SettingsView: View {
         return tabHeight + max(0, config.bottomOffset) + homeLift + 28
     }
 
+    private var currentIconImage: UIImage {
+        AppIconView.loadIcon(currentIcon)
+    }
+
+    private var currentIconLabel: String {
+        if let key = currentIcon, !key.isEmpty {
+            return AppIconView.displayName(for: key)
+        }
+        return "icon_default".localized
+    }
+
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
@@ -64,31 +75,17 @@ struct SettingsView: View {
                                     .environmentObject(themeManager)
                                     .environmentObject(tabBarStyleManager)
                             )
-                            divider
+                        }
+
+                        appIconSection
+
+                        settingsSection(header: "settings_section_display".localized) {
                             settingsLink(
-                                title: "settings_app_icon".localized,
-                                subtitle: "settings_app_icon_hint".localized,
-                                assetImage: "AppLogo",
-                                destination: AppIconView(currentIcon: $currentIcon)
+                                title: "live_island".localized,
+                                subtitle: "live_island_desc".localized,
+                                systemImage: "iphone.gen3",
+                                destination: SettingsIslandView()
                                     .environmentObject(themeManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "settings_changelog".localized,
-                                subtitle: "settings_changelog_hint".localized,
-                                systemImage: "list.bullet.rectangle.portrait",
-                                destination: SettingsChangelogView()
-                                    .environmentObject(themeManager)
-                                    .environmentObject(tabBarStyleManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "airguide_title".localized,
-                                subtitle: "airguide_settings_hint".localized,
-                                systemImage: "lightbulb.max.fill",
-                                destination: SettingsAirGuideView()
-                                    .environmentObject(themeManager)
-                                    .environmentObject(tabBarStyleManager)
                             )
                         }
 
@@ -106,6 +103,26 @@ struct SettingsView: View {
                             installMethodRow
                             divider
                             updateRow
+                            divider
+                            settingsLink(
+                                title: "storage".localized,
+                                subtitle: "settings_storage_hint".localized,
+                                systemImage: "internaldrive",
+                                destination: SettingsStorageView()
+                                    .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
+                            )
+                        }
+
+                        settingsSection(header: "settings_section_support".localized) {
+                            settingsLink(
+                                title: "settings_help".localized,
+                                subtitle: "settings_help_hint".localized,
+                                systemImage: "questionmark.circle",
+                                destination: SettingsHelpHubView()
+                                    .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
+                            )
                         }
 
                         if installFingerprint.privilege == .operatorRole {
@@ -189,8 +206,59 @@ struct SettingsView: View {
         }
     }
 
+    /// Current Home Screen icon — separate from the General list, shows the live selection.
+    private var appIconSection: some View {
+        let look = contentLook.look
+        let accent = themeManager.accentColor
+        return VStack(alignment: .leading, spacing: 8 * look.effectiveRowPaddingScale) {
+            Text("settings_section_app_icon".localized.uppercased())
+                .font(look.bodyFont(size: 12, weight: .semibold))
+                .foregroundStyle(look.metadataColor(accent: accent))
+                .tracking(0.6)
+                .padding(.horizontal, 4)
+
+            NavigationLink {
+                AppIconView(currentIcon: $currentIcon)
+                    .environmentObject(themeManager)
+            } label: {
+                HStack(alignment: .center, spacing: 16) {
+                    Image(uiImage: currentIconImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 72, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("settings_app_icon_present".localized)
+                            .font(look.bodyFont(size: 12, weight: .semibold))
+                            .foregroundStyle(look.metadataColor(accent: accent))
+                        Text(currentIconLabel)
+                            .font(look.bodyFont(size: 17, weight: .semibold))
+                            .foregroundStyle(look.titleColor(accent: accent, fallback: .primary))
+                        Text("settings_app_icon_change".localized)
+                            .font(look.bodyFont(size: 13))
+                            .foregroundStyle(accent)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.secondary.opacity(0.55))
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainButtonStyle(), sound: .tick)
+        }
+    }
+
     private var divider: some View {
-        Divider().padding(.leading, 60)
+        Divider().padding(.leading, 56)
     }
 
     private func settingsSection<Content: View>(
@@ -215,13 +283,10 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 4)
 
+            // No grey card fill — rows sit on the canvas like Sources.
             VStack(spacing: 0) {
                 content()
             }
-            .background(
-                RoundedRectangle(cornerRadius: FlatChrome.cardCornerRadius, style: .continuous)
-                    .fill(FlatChrome.row)
-            )
         }
     }
 
@@ -232,7 +297,7 @@ struct SettingsView: View {
             .frame(width: 30, height: 30)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(FlatChrome.elevated)
+                    .fill(themeManager.accentColor.opacity(0.85))
             )
     }
 
@@ -305,7 +370,7 @@ struct SettingsView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.55))
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 4)
             .padding(.vertical, 12 * look.effectiveRowPaddingScale)
             .contentShape(Rectangle())
         }
@@ -339,7 +404,7 @@ struct SettingsView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.55))
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 4)
             .padding(.vertical, 12 * look.effectiveRowPaddingScale)
         }
         .buttonStyle(.plain)
@@ -377,7 +442,7 @@ struct SettingsView: View {
 
                 updateStatusView
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 4)
             .padding(.vertical, 12 * look.effectiveRowPaddingScale)
             .contentShape(Rectangle())
         }

@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.19",
+            title: "Settings controllers & clear rows",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Settings rows sit on the canvas — no grey section cards",
+                "App Icon section shows the live Home Screen icon separately from General",
+                "Help hub (AirGuide / Changelog / About), Storage cleanup, Display → Process indicator",
+            ]
+        ),
+        Release(
             version: "4.3.18",
             title: "AirGuide — on-device help",
             dateLabel: "2026-12-05",
