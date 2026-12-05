@@ -7,6 +7,14 @@ import UIKit
 final class AirMailStore: ObservableObject {
     static let shared = AirMailStore()
 
+    struct Reply: Codable, Identifiable, Equatable {
+        var id: String
+        var body: String
+        var createdAt: String?
+        var from: String?
+        var mine: Bool?
+    }
+
     struct Message: Codable, Identifiable, Equatable {
         var id: String
         var subject: String
@@ -15,9 +23,13 @@ final class AirMailStore: ObservableObject {
         var createdAt: String?
         var priority: Int?
         var url: URL?
+        var allowReply: Bool?
         var read: Bool
         var readAt: String?
         var notified: Bool?
+        var replies: [Reply]?
+
+        var canReply: Bool { allowReply != false }
     }
 
     struct Inbox: Codable {
@@ -29,6 +41,7 @@ final class AirMailStore: ObservableObject {
     @Published private(set) var unreadCount = 0
     @Published private(set) var isLoading = false
     @Published private(set) var lastError: String?
+    @Published private(set) var isReplying = false
     @Published var notificationsEnabled = true
 
     private static let notificationsKey = "AirShare.mail.notificationsEnabled.v1"
@@ -146,6 +159,61 @@ final class AirMailStore: ObservableObject {
         let unread = messages.filter { !$0.read }
         for message in unread {
             await markRead(message)
+        }
+    }
+
+    @discardableResult
+    func reply(to message: Message, body: String) async -> Reply? {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, message.canReply else { return nil }
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else {
+            lastError = "AS License not ready"
+            return nil
+        }
+        isReplying = true
+        defer { isReplying = false }
+
+        do {
+            let url = AirShareBrand.mailURL
+                .appendingPathComponent(message.id)
+                .appendingPathComponent("reply")
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 20
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+            let vendor = InstallFingerprintStore.shared.log.vendorID
+            if !vendor.isEmpty, vendor != "unknown" {
+                request.setValue(vendor, forHTTPHeaderField: "X-AirShare-Vendor")
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "code": code,
+                "body": text
+            ])
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            struct ReplyEnvelope: Codable {
+                var ok: Bool?
+                var reply: Reply
+            }
+            let envelope = try JSONDecoder().decode(ReplyEnvelope.self, from: data)
+            if let idx = messages.firstIndex(where: { $0.id == message.id }) {
+                var replies = messages[idx].replies ?? []
+                replies.append(envelope.reply)
+                messages[idx].replies = replies
+                if let encoded = try? JSONEncoder().encode(Inbox(messages: messages, unread: unreadCount)) {
+                    UserDefaults.standard.set(encoded, forKey: Self.cachedKey)
+                }
+            }
+            lastError = nil
+            return envelope.reply
+        } catch {
+            lastError = error.localizedDescription
+            return nil
         }
     }
 

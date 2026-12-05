@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.25",
+            title: "Mail replies + admin-only send",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Reply to AirShare mail from the message sheet",
+                "Only admins can send mail to devices (POST /admin/mail)",
+                "Operator Send Mail console lists replies per AS code",
+            ]
+        ),
+        Release(
             version: "4.3.24",
             title: "Mail UI restyle",
             dateLabel: "2026-12-05",

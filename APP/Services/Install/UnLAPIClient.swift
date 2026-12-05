@@ -834,6 +834,90 @@ enum UnLAPIClient {
         return payload
     }
 
+    struct AdminMailReply: Codable, Identifiable {
+        var id: String
+        var code: String?
+        var body: String?
+        var createdAt: String?
+        var vendorID: String?
+        var from: String?
+    }
+
+    struct AdminMailMessage: Codable, Identifiable {
+        var id: String
+        var subject: String?
+        var body: String?
+        var from: String?
+        var createdAt: String?
+        var audience: String?
+        var codes: [String]?
+        var vendorIDs: [String]?
+        var roles: [String]?
+        var allowReply: Bool?
+        var replyCount: Int?
+        var replies: [AdminMailReply]?
+    }
+
+    struct AdminMailListResponse: Codable {
+        var ok: Bool?
+        var count: Int?
+        var messages: [AdminMailMessage]?
+        var error: String?
+    }
+
+    struct AdminMailSendResponse: Codable {
+        var ok: Bool?
+        var message: AdminMailMessage?
+        var total: Int?
+        var error: String?
+    }
+
+    static func adminListMail(token: String) async throws -> AdminMailListResponse {
+        try await adminGET("admin/mail", token: token, as: AdminMailListResponse.self)
+    }
+
+    @discardableResult
+    static func adminSendMail(
+        token: String,
+        subject: String,
+        body: String,
+        codes: [String] = [],
+        roles: [String] = [],
+        vendorIDs: [String] = [],
+        allowReply: Bool = true,
+        from: String = "AirShare"
+    ) async throws -> AdminMailSendResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/mail"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var payload: [String: Any] = [
+            "subject": subject,
+            "body": body,
+            "from": from,
+            "allowReply": allowReply
+        ]
+        if !codes.isEmpty { payload["codes"] = codes }
+        if !roles.isEmpty { payload["roles"] = roles }
+        if !vendorIDs.isEmpty { payload["vendorIDs"] = vendorIDs }
+        if codes.isEmpty && roles.isEmpty && vendorIDs.isEmpty {
+            payload["audience"] = "all"
+        } else {
+            payload["audience"] = "targeted"
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let decoded = try JSONDecoder().decode(AdminMailSendResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(decoded.error ?? "HTTP \(http.statusCode)")
+        }
+        return decoded
+    }
+
     static func adminCreateGrant(
         token: String,
         amount: Int?,
