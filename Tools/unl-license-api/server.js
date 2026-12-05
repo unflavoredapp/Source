@@ -90,7 +90,9 @@ function emptyDb() {
     // Redeemable premium gift tokens.
     grants: {},
     // Durable decrypt/sign/install jobs (client-driven checkpoints).
-    jobs: {}
+    jobs: {},
+    // In-app mail: messages[] + receipts[code][messageId]
+    mail: { messages: [], receipts: {} }
   };
 }
 
@@ -99,6 +101,14 @@ function loadDb() {
     const raw = fs.readFileSync(DB_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const mail = parsed.mail && typeof parsed.mail === 'object'
+        ? {
+            messages: Array.isArray(parsed.mail.messages) ? parsed.mail.messages : [],
+            receipts: parsed.mail.receipts && typeof parsed.mail.receipts === 'object'
+              ? parsed.mail.receipts
+              : {}
+          }
+        : { messages: [], receipts: {} };
       return {
         ...emptyDb(),
         ...parsed,
@@ -110,7 +120,8 @@ function loadDb() {
         events: parsed.events || {},
         policies: parsed.policies || {},
         grants: parsed.grants || {},
-        jobs: parsed.jobs || {}
+        jobs: parsed.jobs || {},
+        mail
       };
     }
   } catch (_) {}
@@ -1358,6 +1369,184 @@ app.post('/admin/popups', (req, res) => {
 app.get('/admin/popups', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   res.type('application/json').json(loadPopups());
+});
+
+function ensureMail(db) {
+  if (!db.mail || typeof db.mail !== 'object') db.mail = { messages: [], receipts: {} };
+  if (!Array.isArray(db.mail.messages)) db.mail.messages = [];
+  if (!db.mail.receipts || typeof db.mail.receipts !== 'object') db.mail.receipts = {};
+  return db.mail;
+}
+
+function mailAudience(message) {
+  const codes = asStringList(message.codes || message.targetCodes || message.asCodes)
+    .map((c) => normalizeCode(c))
+    .filter((c) => isLicenseCode(c));
+  const vendorIDs = asStringList(message.vendorIDs || message.vendors || message.devices)
+    .map((v) => v.toLowerCase());
+  const roles = asStringList(message.roles || message.privileges)
+    .map((r) => r.toLowerCase());
+  const explicit = String(message.audience || message.target || '').toLowerCase();
+  const targeted = explicit === 'targeted'
+    || explicit === 'codes'
+    || codes.length > 0
+    || vendorIDs.length > 0
+    || roles.length > 0;
+  return { codes, vendorIDs, roles, targeted };
+}
+
+function mailMatchesDevice(message, { code, vendorID, role }) {
+  const audience = mailAudience(message);
+  if (!audience.targeted) return true;
+  const normalizedCode = isLicenseCode(code) ? normalizeCode(code) : '';
+  const vendor = String(vendorID || '').trim().toLowerCase();
+  const roleName = String(role || 'standard').trim().toLowerCase();
+  if (audience.codes.length && normalizedCode && audience.codes.includes(normalizedCode)) return true;
+  if (audience.vendorIDs.length && vendor && audience.vendorIDs.includes(vendor)) return true;
+  if (audience.roles.length && audience.roles.includes(roleName)) return true;
+  return false;
+}
+
+function mailNotExpired(message, now = Date.now()) {
+  if (!message || !message.expiresAt) return true;
+  const t = Date.parse(message.expiresAt);
+  if (Number.isNaN(t)) return true;
+  return t >= now;
+}
+
+function serializeMailForDevice(db, code, vendorID) {
+  const mail = ensureMail(db);
+  const role = isLicenseCode(code) ? roleOf(db, code) : 'standard';
+  const receipts = (mail.receipts && mail.receipts[code]) || {};
+  const now = Date.now();
+  const messages = (mail.messages || [])
+    .filter((m) => m && m.id && mailNotExpired(m, now))
+    .filter((m) => mailMatchesDevice(m, { code, vendorID, role }))
+    .map((m) => {
+      const receipt = receipts[m.id] || {};
+      return {
+        id: m.id,
+        subject: m.subject || m.title || '(no subject)',
+        body: m.body || '',
+        from: m.from || 'AirShare',
+        createdAt: m.createdAt || null,
+        priority: m.priority || 0,
+        url: m.url || null,
+        read: Boolean(receipt.readAt),
+        readAt: receipt.readAt || null,
+        notified: Boolean(receipt.notifiedAt)
+      };
+    })
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const unread = messages.filter((m) => !m.read).length;
+  return { messages, unread };
+}
+
+// In-app mail inbox for an AS License install
+app.get(['/v1/mail', '/mail'], (req, res) => {
+  const code = licenseCodeFrom(req);
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const vendorID = String(
+    req.get('x-airshare-vendor') || req.get('x-as-vendor') || req.query.vendorID || ''
+  ).trim();
+  const db = loadDb();
+  res.type('application/json').json(serializeMailForDevice(db, code, vendorID));
+});
+
+app.post(['/v1/mail/:id/read', '/mail/:id/read'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const db = loadDb();
+  const mail = ensureMail(db);
+  if (!mail.messages.some((m) => m && m.id === id)) {
+    return res.status(404).json({ error: 'not_found' });
+  }
+  if (!mail.receipts[code]) mail.receipts[code] = {};
+  const prev = mail.receipts[code][id] || {};
+  mail.receipts[code][id] = {
+    ...prev,
+    readAt: prev.readAt || new Date().toISOString()
+  };
+  saveDb(db);
+  res.json({ ok: true, id, readAt: mail.receipts[code][id].readAt });
+});
+
+app.post(['/v1/mail/:id/notified', '/mail/:id/notified'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const db = loadDb();
+  const mail = ensureMail(db);
+  if (!mail.receipts[code]) mail.receipts[code] = {};
+  const prev = mail.receipts[code][id] || {};
+  mail.receipts[code][id] = {
+    ...prev,
+    notifiedAt: prev.notifiedAt || new Date().toISOString()
+  };
+  saveDb(db);
+  res.json({ ok: true, id, notifiedAt: mail.receipts[code][id].notifiedAt });
+});
+
+app.get('/admin/mail', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const mail = ensureMail(db);
+  res.json({
+    ok: true,
+    count: mail.messages.length,
+    messages: mail.messages
+  });
+});
+
+/** Send mail to all / codes / vendors / roles */
+app.post('/admin/mail', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const subject = String(body.subject || body.title || '').trim();
+  const text = String(body.body || '').trim();
+  if (!subject || !text) {
+    return res.status(400).json({ error: 'invalid_mail', message: 'subject and body required' });
+  }
+  const id = String(body.id || `mail-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`).trim();
+  const db = loadDb();
+  const mail = ensureMail(db);
+  if (mail.messages.some((m) => m && m.id === id)) {
+    return res.status(409).json({ error: 'duplicate_id', message: 'message id already exists' });
+  }
+  const codes = asStringList(body.codes || body.targetCodes || body.asCodes)
+    .map(normalizeCode)
+    .filter(isLicenseCode);
+  const vendorIDs = asStringList(body.vendorIDs || body.vendors || body.devices);
+  const roles = asStringList(body.roles || body.privileges).map((r) => r.toLowerCase());
+  const message = {
+    id,
+    subject,
+    body: text,
+    from: String(body.from || 'AirShare').trim() || 'AirShare',
+    createdAt: new Date().toISOString(),
+    priority: body.priority != null ? Number(body.priority) : 0,
+    url: body.url || null,
+    expiresAt: body.expiresAt || null,
+    audience: body.audience || (codes.length || vendorIDs.length || roles.length ? 'targeted' : 'all'),
+    codes,
+    vendorIDs,
+    roles
+  };
+  if (!message.codes.length) delete message.codes;
+  if (!message.vendorIDs.length) delete message.vendorIDs;
+  if (!message.roles.length) delete message.roles;
+  mail.messages.unshift(message);
+  saveDb(db);
+  res.json({ ok: true, message, total: mail.messages.length });
 });
 
 // App update feed — Settings → Check for Updates

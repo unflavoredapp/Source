@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 import uNSwift
 
 @main
@@ -145,6 +146,8 @@ struct App: SwiftUI.App {
                 await UpdateChecker.shared.autoCheckIfNeeded()
                 // Privilege / premium certs only — Apple ID sync waits for explicit login.
                 await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: nil)
+                await AirMailStore.shared.requestNotificationPermission()
+                await AirMailStore.shared.sync(force: true)
             }
         }
 
@@ -168,12 +171,13 @@ struct LaunchScreenView: View {
     }
 }
 
-class AppDelegate: NSObject, UIApplicationDelegate {
+class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
     var backgroundSessionCompletionHandler: (() -> Void)?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         AppCache.configure()
+        UNUserNotificationCenter.current().delegate = self
         DispatchQueue.global(qos: .utility).async {
             Task { @MainActor in
                 AnalyticsManager.shared.addProvider(ConsoleAnalyticsProvider())
@@ -187,6 +191,26 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         self.backgroundSessionCompletionHandler = completionHandler
 
         let _ = AppStoreDownloadManager.shared
+    }
+
+    // Show AirMail alerts while the app is foregrounded.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .badge]
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let id = response.notification.request.content.userInfo["airMailId"] as? String
+        await AirMailStore.shared.sync(force: true)
+        if let id,
+           let message = AirMailStore.shared.messages.first(where: { $0.id == id }) {
+            await AirMailStore.shared.markRead(message)
+        }
     }
 }
 
