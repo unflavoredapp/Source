@@ -35,7 +35,7 @@ final class AirMailStore: ObservableObject {
         var canReply: Bool { allowReply != false }
 
         var kindLabel: String {
-            switch (kind || "").lowercased() {
+            switch (kind ?? "").lowercased() {
             case "premium": return "Premium"
             case "role": return "Role"
             case "system": return "System"
