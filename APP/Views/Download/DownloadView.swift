@@ -2619,7 +2619,7 @@ struct DownloadCardView: SwiftUI.View {
         return nil
     }
 
-    private var downloadFailureDoctor: some View {
+    private var downloadFailureDoctor: some SwiftUI.View {
         let isAuth = request.runtime.isAuthFailure
             || (request.runtime.error?.localizedCaseInsensitiveContains("authentication") == true)
         let family = request.package.deviceFamily
@@ -2679,7 +2679,7 @@ struct DownloadCardView: SwiftUI.View {
         )
     }
 
-    private func doctorLine(_ title: String, _ value: String) -> some View {
+    private func doctorLine(_ title: String, _ value: String) -> some SwiftUI.View {
         HStack(alignment: .top, spacing: 8) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
