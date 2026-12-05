@@ -17,6 +17,8 @@ const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
+const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
+const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
 
 function defaultUpdates() {
@@ -1148,6 +1150,39 @@ app.get('/health', (_req, res) => {
     licenses: Object.keys(db.licenses || {}).length,
     appleIds: Object.keys(db.appleIds || {}).length
   });
+});
+
+function loadAirGuide() {
+  for (const candidate of [AIRGUIDE_DATA_PATH, AIRGUIDE_PATH]) {
+    try {
+      const raw = fs.readFileSync(candidate, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.entries) && parsed.entries.length) {
+        return parsed;
+      }
+    } catch (_) {}
+  }
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    name: 'AirGuide',
+    summary: 'Fallback AirGuide pack',
+    entries: [
+      {
+        id: 'airguide',
+        title: 'AirGuide',
+        summary: 'On-device AirShare help.',
+        body: 'Open Settings → AirGuide on your phone. Packs sync from /guide when online.',
+        tags: ['airguide'],
+        keywords: ['help']
+      }
+    ]
+  };
+}
+
+// AirGuide pack — Settings → AirGuide (on-device help; Wi‑Fi-preferred sync)
+app.get(['/guide', '/airguide'], (_req, res) => {
+  res.type('application/json').json(loadAirGuide());
 });
 
 // App update feed — Settings → Check for Updates

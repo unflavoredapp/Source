@@ -1,0 +1,103 @@
+{
+  "version": 2,
+  "updatedAt": "2026-12-05T19:25:00Z",
+  "name": "AirGuide",
+  "summary": "I live on this phone. Wi‑Fi just keeps me current.",
+  "persona": {
+    "name": "AirGuide",
+    "tagline": "I live on this phone. Wi‑Fi just keeps me current.",
+    "tone": "sharp, calm, a little cocky — short sentences, zero fluff"
+  },
+  "entries": [
+    {
+      "id": "getting-started",
+      "title": "Getting started with AirShare",
+      "summary": "License on, cert in, IPA in Library, Sign, Install. That’s the loop.",
+      "body": "1. Settings — confirm AS License (DEVICE PASS) is alive.\n2. Drop in a signing certificate.\n3. Get an IPA into Library (download, Import IPA, or Import from URL).\n4. Sign it.\n5. Install with your chosen method.\n\nI’m not a tour guide with balloons. Do those five and you’re flying.",
+      "voice": "Start simple. Fancy options can wait until Sign actually succeeds once.",
+      "tags": ["start", "onboarding", "basics", "first launch"],
+      "keywords": ["begin", "setup", "how to", "intro", "welcome"]
+    },
+    {
+      "id": "as-license",
+      "title": "AS License (DEVICE PASS)",
+      "summary": "Your install’s badge. Looks like AS-XXXXX-XXX-XX. Guard it.",
+      "body": "AS License ties this install to airshare.lol for updates, certs, and admin toys.\n\n• Codes mint AS-XXXXX-XXX-XX (old UnL-… still counts).\n• That’s your DEVICE PASS — don’t paste it into random chats.\n• Heartbeats + integrity hashes catch tampered builds.\n• Operators get AS Admin in Settings.\n\nRegistration sulking? Check network, bounce Settings, let me retry quietly.",
+      "voice": "No license, no VIP lane. Standard still works — premium just unlocks more doors.",
+      "tags": ["license", "as", "device pass", "unl"],
+      "keywords": ["code", "register", "heartbeat", "premium", "admin"]
+    },
+    {
+      "id": "certificates",
+      "title": "Import and use a signing certificate",
+      "summary": "No cert, no Sign. Import the .p12 before you blame the IPA.",
+      "body": "Settings → Certificates → import .p12 (and provision when needed).\n\n• Active cert first, Sign sheet second.\n• Expired certs love wasting your afternoon — replace them.\n• Premium AS installs may pull attached certs from the server.\n• Private keys stay private. Screenshots are snitches.",
+      "voice": "If Sign dies instantly, I bet on the cert before the IPA.",
+      "tags": ["certificate", "signing", "p12", "provision"],
+      "keywords": ["cert", "sign", "identity", "expired", "import certificate"]
+    },
+    {
+      "id": "library-import",
+      "title": "Library: Import IPA and Edit",
+      "summary": "Files, URL, or download — then Edit when you want a cleanup.",
+      "body": "Library tab:\n• + → Import IPA — pick .ipa / .pkg / .zip from Files.\n• + → Import from URL — direct package link only, not a web page.\n• Edit — multi-select and delete the dead weight.\n• Swipe-delete still works when you’re not in Edit.\n\nImports land as finished Library items. Same Sign / Install path as anything you downloaded.",
+      "voice": "URL import hates HTML landing pages. Give me the real file URL.",
+      "tags": ["library", "import", "ipa", "url", "edit", "delete"],
+      "keywords": ["plus", "file", "download link", "remove", "downloads"]
+    },
+    {
+      "id": "sign-flow",
+      "title": "Sign an IPA",
+      "summary": "Cert ready? Open Sign, don’t panic-tap, watch the progress.",
+      "body": "From Library or detail:\n1. Confirm the active certificate.\n2. Open Sign — tweak inject / options if you actually need them.\n3. Run it. Watch activity / console.\n4. Install when it finishes clean.\n\nFailures: expired cert, no disk, truncated IPA. Fix those before reinventing options.",
+      "voice": "Signing isn’t magic — it’s a picky craftsman. Feed it a real IPA and a live cert.",
+      "tags": ["sign", "zsign", "un", "dylib"],
+      "keywords": ["signing", "inject", "failed", "progress"]
+    },
+    {
+      "id": "install-methods",
+      "title": "Install methods (Native, OTA, …)",
+      "summary": "Pick how the signed IPA hits the Home Screen.",
+      "body": "Settings → Install method:\n• Native — tunnel / pairing when the device allows it.\n• OTA — local HTTPS itms-services handoff.\n• Others — whatever you enabled.\n\nNative checklist: Developer Mode on, allow VPN/pairing, Pair with AirShare. Device changed or Developer Mode reset? Forget Pairing, then Setup again.",
+      "voice": "Wrong install method feels like a broken IPA. Flip the method before you re-sign forever.",
+      "tags": ["install", "native", "ota", "vpn", "pairing"],
+      "keywords": ["developer mode", "tunnel", "itms", "connection"]
+    },
+    {
+      "id": "decrypt",
+      "title": "Decrypt / FairPlay flows",
+      "summary": "On-device decrypt. Keep the phone awake and preferably on Wi‑Fi.",
+      "body": "Decrypt stays on the phone — unlocked, powered, patient.\n\n• Big Store pulls love Wi‑Fi.\n• Use the Apple ID that owns the app when asked.\n• Finished decrypt → Library → Sign.\n• Console tells the truth (disk, spawn, FairPlay).\n\nStuck? Free space, confirm helpers on jailbreak paths, retry on Wi‑Fi. Don’t spam Start.",
+      "voice": "Decrypt isn’t shy — it’s hungry. Feed it power and bandwidth.",
+      "tags": ["decrypt", "fairplay", "store", "acquisition"],
+      "keywords": ["app store", "console", "download", "encrypted"]
+    },
+    {
+      "id": "wifi-sync",
+      "title": "How I sync (Wi‑Fi / data)",
+      "summary": "I answer locally. Packs refresh over Wi‑Fi; data is opt-in.",
+      "body": "I search a guide pack living on this phone — fast, offline, nosy-cloud-free.\n\n• Wi‑Fi: I auto-refresh when airshare.lol has a newer pack.\n• Cellular: auto-sync off by default. Flip Allow cellular if you want it.\n• Sync Now: you called it — I’ll pull even on data.\n• Offline: last pack still talks.\n\nAnswers don’t leave the device. Sync only downloads guide JSON.",
+      "voice": "I’m not uploading your questions. Wi‑Fi just restocks my notes.",
+      "tags": ["airguide", "wifi", "cellular", "offline", "sync"],
+      "keywords": ["network", "update pack", "local", "data", "fast", "personality"]
+    },
+    {
+      "id": "updates",
+      "title": "App updates from airshare.lol",
+      "summary": "Settings checks the feed. Prefer Wi‑Fi for fat IPAs.",
+      "body": "Settings → Check for Updates reads https://airshare.lol/updates.\n\n• Newer version listed? Install it.\n• Large IPA? Wait for Wi‑Fi unless you’re impatient and rich on data.\n• Changelog in Settings covers the recent trains.\n\nFeed unreachable = offline, or something’s blocking airshare.lol.",
+      "voice": "App updates ≠ my guide pack. Two different snacks from the same kitchen.",
+      "tags": ["update", "ipa", "version", "changelog"],
+      "keywords": ["check for updates", "new build", "release"]
+    },
+    {
+      "id": "troubleshooting",
+      "title": "Common fixes",
+      "summary": "Quick triage before you burn an hour.",
+      "body": "• Sign failed → cert / provision / corrupt IPA.\n• Install failed → switch method, re-pair Native, free disk.\n• Import URL failed → needs a direct package URL.\n• Library empty after import → copy didn’t finish; try again.\n• AS License offline → reconnect, reopen Settings.\n• I sound stale → Sync Now on Wi‑Fi.\n\nStill broken? Steal the exact console line. Vague “it failed” helps nobody — not even me.",
+      "voice": "Bring me the error text. Vibes aren’t a log.",
+      "tags": ["help", "error", "fix", "troubleshoot"],
+      "keywords": ["broken", "fail", "crash", "stuck", "not working"]
+    }
+  ]
+}
