@@ -407,6 +407,101 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         return request.id
     }
 
+    /// Copy a local/remote-fetched IPA/PKG into Documents/Downloads and list it as completed.
+    @discardableResult
+    func importCompletedPackage(from source: URL) throws -> UUID {
+        let needsScope = source.startAccessingSecurityScopedResource()
+        defer { if needsScope { source.stopAccessingSecurityScopedResource() } }
+
+        let ext = source.pathExtension.lowercased()
+        guard ext == "ipa" || ext == "pkg" || ext == "zip" else {
+            throw NSError(
+                domain: "UnifiedDownloadManager",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "sign_import_wrong_type".localized]
+            )
+        }
+
+        let meta = IPAMetadata.read(at: source)
+        let name = meta?.appName
+            ?? source.deletingPathExtension().lastPathComponent
+        let bundle = meta?.bundleIdentifier ?? ""
+        let version: String = {
+            if let v = meta?.version, !v.isEmpty { return v }
+            return "1.0"
+        }()
+        let family = meta?.inferredDeviceFamily ?? .phone
+        let fileExt = (ext == "zip") ? "ipa" : ext
+
+        if let existing = downloadRequests.first(where: {
+            $0.bundleIdentifier == bundle
+                && $0.version == version
+                && $0.package.deviceFamily == family
+                && (bundle.isEmpty ? $0.name == name : true)
+                && $0.localFilePath != nil
+        }) {
+            return existing.id
+        }
+
+        var destination = uniqueDestinationURL(
+            bundleId: bundle.isEmpty ? name : bundle,
+            version: version,
+            fallbackName: name,
+            fileExtension: fileExt
+        )
+        if FileManager.default.fileExists(atPath: destination.path) {
+            destination = destination
+                .deletingLastPathComponent()
+                .appendingPathComponent("\(UUID().uuidString)-\(destination.lastPathComponent)")
+        }
+        try FileManager.default.copyItem(at: source, to: destination)
+
+        let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?
+            .int64Value ?? 0
+
+        let id = addDownload(
+            bundleIdentifier: bundle,
+            name: name,
+            version: version,
+            identifier: 0,
+            iconURL: nil,
+            versionId: nil,
+            deviceFamily: family
+        )
+        guard let request = downloadRequests.first(where: { $0.id == id }) else { return id }
+        request.localFilePath = destination.path
+        request.runtime.status = .completed
+        request.runtime.progressValue = 1
+        request.runtime.totalBytes = size
+        request.runtime.completedBytes = size
+        request.runtime.error = nil
+        completedRequests.insert(id)
+        activeDownloads.remove(id)
+        waitingDownloads.remove(id)
+        saveDownloadTasks()
+        return id
+    }
+
+    /// Download an IPA/PKG from a direct URL, then import it into Library.
+    @discardableResult
+    func importPackage(fromRemoteURL url: URL) async throws -> UUID {
+        let (temp, response) = try await URLSession.shared.download(from: url)
+        let suggested = (response as? HTTPURLResponse)?
+            .suggestedFilename
+        let name = suggested
+            ?? url.lastPathComponent
+        let ext = (name as NSString).pathExtension.lowercased()
+        let safeExt = (ext == "ipa" || ext == "pkg" || ext == "zip") ? ext : "ipa"
+        let staged = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).\(safeExt)")
+        if FileManager.default.fileExists(atPath: staged.path) {
+            try FileManager.default.removeItem(at: staged)
+        }
+        try FileManager.default.moveItem(at: temp, to: staged)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        return try importCompletedPackage(from: staged)
+    }
+
     func deleteDownload(request: DownloadRequest) {
         downloadManager.purgeDownloadArtifacts(downloadId: request.id.uuidString)
         IslandActivityManager.shared.end(key: islandKey(for: request), removeSnapshot: true)

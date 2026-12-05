@@ -13,6 +13,15 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.17",
+            title: "Library Import IPA & Edit",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Library + menu: Import IPA / Import from URL (Browse-style Edit for delete)",
+                "Removed the old No Downloads placeholder with missing localization keys",
+            ]
+        ),
+        Release(
             version: "4.3.16",
             title: "AS License host → airshare.lol",
             dateLabel: "2026-12-05",
