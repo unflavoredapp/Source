@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-05T19:20:00Z",
+  "name": "AirGuide",
+  "summary": "On-device AirShare help. Answers locally; refreshes over Wi‑Fi when a newer pack is available.",
+  "entries": [
+    {
+      "id": "getting-started",
+      "title": "Getting started with AirShare",
+      "summary": "Sign in with AS License, import or download an IPA, sign, then install.",
+      "body": "1. Open Settings and confirm your AS License (DEVICE PASS) is active.\n2. Add a signing certificate under Settings → Certificates.\n3. Put an IPA in Library (download, Import IPA, or Import from URL).\n4. Open the app → Sign with your certificate.\n5. Choose an install method (Native, OTA, or your preferred path) and install.\n\nAirGuide stays on device. Pack updates only download when you have network — Wi‑Fi by default.",
+      "tags": ["start", "onboarding", "basics", "first launch"],
+      "keywords": ["begin", "setup", "how to", "intro", "welcome"]
+    },
+    {
+      "id": "as-license",
+      "title": "AS License (DEVICE PASS)",
+      "summary": "Your install identity. Codes look like AS-XXXXX-XXX-XX.",
+      "body": "AS License ties this install to airshare.lol for updates, certificates, and admin features.\n\n• Codes mint as AS-XXXXX-XXX-XX (legacy UnL-… still works).\n• Keep the code private — it is your DEVICE PASS.\n• Heartbeats and integrity hashes help detect tampered builds.\n• Operators can open AS Admin from Settings when privileged.\n\nIf registration fails, check network, then reopen Settings so AirShare can retry.",
+      "tags": ["license", "as", "device pass", "unl"],
+      "keywords": ["code", "register", "heartbeat", "premium", "admin"]
+    },
+    {
+      "id": "certificates",
+      "title": "Import and use a signing certificate",
+      "summary": "AirShare needs a .p12 / certificate pair before Sign will succeed.",
+      "body": "Settings → Certificates → import your .p12 (and mobileprovision when required).\n\nTips:\n• Pick the active certificate before opening the Sign sheet.\n• Expired certs fail install — refresh or replace them.\n• Premium AS License installs may pull attached certs from the server.\n• Never share private keys in screenshots or chat.",
+      "tags": ["certificate", "signing", "p12", "provision"],
+      "keywords": ["cert", "sign", "identity", "expired", "import certificate"]
+    },
+    {
+      "id": "library-import",
+      "title": "Library: Import IPA and Edit",
+      "summary": "Add packages from Files or a direct URL; Edit selects apps to delete.",
+      "body": "On the Library tab:\n• Tap + → Import IPA to pick .ipa / .pkg / .zip from Files.\n• Tap + → Import from URL to download a direct package link into Library.\n• Tap Edit to select apps, then delete what you do not need.\n• Swipe-to-delete still works outside Edit mode.\n\nImported packages use the same Sign / Install flow as downloads.",
+      "tags": ["library", "import", "ipa", "url", "edit", "delete"],
+      "keywords": ["plus", "file", "download link", "remove", "downloads"]
+    },
+    {
+      "id": "sign-flow",
+      "title": "Sign an IPA",
+      "summary": "Open a Library item, choose options, sign with the active certificate.",
+      "body": "From Library or an app detail:\n1. Confirm the active certificate.\n2. Open Sign and review inject / options if needed.\n3. Start signing — watch progress in the activity / console views.\n4. On success, install with your selected method.\n\nIf Sign fails: check cert expiry, free disk space, and that the IPA is not truncated.",
+      "tags": ["sign", "zsign", "un", "dylib"],
+      "keywords": ["signing", "inject", "failed", "progress"]
+    },
+    {
+      "id": "install-methods",
+      "title": "Install methods (Native, OTA, …)",
+      "summary": "Pick how signed IPAs land on the device.",
+      "body": "Settings → Install method:\n• Native uses the on-device tunnel / pairing path when available.\n• OTA serves a local HTTPS itms-services install.\n• Other methods depend on what you enabled.\n\nFor Native: Developer Mode on, allow VPN/pairing, then Pair with AirShare when prompted. Re-pair after device changes or Developer Mode resets.",
+      "tags": ["install", "native", "ota", "vpn", "pairing"],
+      "keywords": ["developer mode", "tunnel", "itms", "connection"]
+    },
+    {
+      "id": "decrypt",
+      "title": "Decrypt / FairPlay flows",
+      "summary": "On-device decrypt pulls a usable IPA from App Store / acquisitions when supported.",
+      "body": "Decrypt runs on device — keep the phone unlocked and powered.\n\n• Prefer Wi‑Fi for large Store downloads.\n• Sign in with the Apple ID that owns the app when required.\n• After decrypt, the package appears in Library for Sign.\n• Watch the decrypt console for errors (disk, spawn, FairPlay).\n\nIf decrypt stalls: free space, confirm jailbreak / ctl helpers when using those paths, and retry on Wi‑Fi.",
+      "tags": ["decrypt", "fairplay", "store", "acquisition"],
+      "keywords": ["app store", "console", "download", "encrypted"]
+    },
+    {
+      "id": "wifi-sync",
+      "title": "AirGuide sync over Wi‑Fi / data",
+      "summary": "Answers are local. Pack updates prefer Wi‑Fi; cellular is optional.",
+      "body": "AirGuide searches a guide pack stored on this phone — fast and offline.\n\nSync behavior:\n• Wi‑Fi: automatic pack refresh when a newer version is on airshare.lol.\n• Cellular: off by default (Wi‑Fi only). Turn on “Allow cellular sync” if you want updates on data.\n• Offline: last synced (or bundled) pack still answers.\n\nNo chat leaves the device for AirGuide answers. Sync only downloads the guide JSON.",
+      "tags": ["airguide", "wifi", "cellular", "offline", "sync"],
+      "keywords": ["network", "update pack", "local", "data", "fast"]
+    },
+    {
+      "id": "updates",
+      "title": "App updates from airshare.lol",
+      "summary": "Settings can check https://airshare.lol/updates for a newer IPA.",
+      "body": "Settings → Check for Updates reads the AirShare update feed.\n\n• Install when a newer version is listed.\n• Prefer Wi‑Fi for large IPAs.\n• Changelog in Settings lists what shipped in recent trains.\n\nIf the feed is unreachable, you are likely offline or DNS/TLS to airshare.lol is blocked.",
+      "tags": ["update", "ipa", "version", "changelog"],
+      "keywords": ["check for updates", "new build", "release"]
+    },
+    {
+      "id": "troubleshooting",
+      "title": "Common fixes",
+      "summary": "Quick checks when Sign, Install, or Decrypt misbehaves.",
+      "body": "• Signing failed → certificate expired / wrong provision / corrupt IPA.\n• Install failed → switch install method, re-pair Native, or free disk.\n• Import URL failed → link must be a direct package URL (not an HTML page).\n• Library empty after import → confirm the file finished copying; re-import.\n• AS License offline → reconnect, then reopen Settings.\n• AirGuide stale → Sync Now on Wi‑Fi.\n\nStill stuck: note the exact error line from the activity / decrypt console.",
+      "tags": ["help", "error", "fix", "troubleshoot"],
+      "keywords": ["broken", "fail", "crash", "stuck", "not working"]
+    }
+  ]
+}

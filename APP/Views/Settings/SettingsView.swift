@@ -81,6 +81,15 @@ struct SettingsView: View {
                                     .environmentObject(themeManager)
                                     .environmentObject(tabBarStyleManager)
                             )
+                            divider
+                            settingsLink(
+                                title: "airguide_title".localized,
+                                subtitle: "airguide_settings_hint".localized,
+                                systemImage: "lightbulb.max.fill",
+                                destination: SettingsAirGuideView()
+                                    .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
+                            )
                         }
 
                         settingsSection(header: "settings_section_signing".localized) {

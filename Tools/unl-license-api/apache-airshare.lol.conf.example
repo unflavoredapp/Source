@@ -28,6 +28,10 @@
     ProxyPassReverse /admin        http://127.0.0.1:3010/admin
     ProxyPass        /updates      http://127.0.0.1:3010/updates
     ProxyPassReverse /updates      http://127.0.0.1:3010/updates
+    ProxyPass        /guide        http://127.0.0.1:3010/guide
+    ProxyPassReverse /guide        http://127.0.0.1:3010/guide
+    ProxyPass        /airguide     http://127.0.0.1:3010/airguide
+    ProxyPassReverse /airguide     http://127.0.0.1:3010/airguide
     ProxyPass        /health       http://127.0.0.1:3010/health
     ProxyPassReverse /health       http://127.0.0.1:3010/health
     ProxyPass        /v1           http://127.0.0.1:3010/v1
