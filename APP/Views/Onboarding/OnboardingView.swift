@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// AirShare first-launch onboarding — local DEVICE PASS (UnL), no account required.
+/// AirShare first-launch onboarding — local DEVICE PASS (AS License), no account required.
 struct OnboardingView: View {
     var onContinue: () -> Void
 

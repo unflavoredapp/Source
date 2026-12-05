@@ -76,7 +76,7 @@ private struct UnlicenseUpdateFeed: Decodable {
     }
 
     var resolvedBundleID: String {
-        bundle_id ?? bundleId ?? Bundle.main.bundleIdentifier ?? "cc.unlicense.app"
+        bundle_id ?? bundleId ?? Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID
     }
 
     var resolvedIcon: URL? { icon ?? icon_url }
@@ -114,7 +114,7 @@ private struct UnlicenseUpdateFeed: Decodable {
         return AppRelease(
             id: tag.hashValue,
             tagName: tag,
-            name: name ?? "UNlicense \(tag)",
+            name: name ?? "\(AirShareBrand.displayName) \(tag)",
             body: resolvedChangelog,
             prerelease: false,
             draft: false,
@@ -141,7 +141,7 @@ final class UpdateChecker: ObservableObject {
     @Published private(set) var manifest: UpdateManifest?
     @Published private(set) var lastCheckedAt: Date?
 
-    /// Primary update feed — unlicense.cc license API.
+    /// Primary update feed — AS License API (host pending airshare.lol cutover).
     private let updatesFeed = URL(string: "https://unlicense.cc/updates")!
     private let lastCheckKey = "APP.update.lastCheckAt"
 
@@ -154,7 +154,7 @@ final class UpdateChecker: ObservableObject {
     }
 
     var currentBundleID: String {
-        Bundle.main.bundleIdentifier ?? "cc.unlicense.app"
+        Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID
     }
 
     var latestRelease: AppRelease? {
@@ -186,8 +186,8 @@ final class UpdateChecker: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         let unl = InstallFingerprintStore.shared.code
-        request.setValue(unl, forHTTPHeaderField: "X-UnL-Code")
-        request.setValue("UNlicense/\(currentVersion) (\(unl))", forHTTPHeaderField: "User-Agent")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: unl)
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(currentVersion) (\(unl))", forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>UNlicense Admin</title>
+  <title>AS Admin · AirShare</title>
   <style>
     :root {
       --bg: #0a0a0b;
@@ -96,7 +96,7 @@
 </head>
 <body>
   <header>
-    <h1>UN<span>license</span> Admin</h1>
+    <h1>AS <span>License</span> Admin</h1>
     <div class="row" id="headerActions" hidden>
       <button class="ghost" type="button" id="refreshBtn">Refresh</button>
       <button class="ghost" type="button" id="logoutBtn">Log out</button>
@@ -109,7 +109,7 @@
         <div class="label muted">Admin bearer token</div>
         <h2 style="margin:4px 0 0">Sign in to manage installs</h2>
       </div>
-      <label>UNL_ADMIN_TOKEN
+      <label>Admin token
         <input id="tokenInput" type="password" autocomplete="off" placeholder="Paste admin token" />
       </label>
       <button type="button" id="loginBtn">Open panel</button>
@@ -122,13 +122,13 @@
 
       <div class="toolbar">
         <label style="flex:1; min-width:220px">Search
-          <input id="search" placeholder="UnL code, email, device…" />
+          <input id="search" placeholder="AS License code, email, device…" />
         </label>
         <div class="card" style="padding:12px; flex:1.2">
           <div class="muted" style="margin-bottom:8px; font-size:12px; text-transform:uppercase; letter-spacing:0.06em">Quick grant</div>
           <div class="row">
             <label>Code or email
-              <input id="quickTarget" placeholder="UnL-… or email" />
+              <input id="quickTarget" placeholder="AS-… or email" />
             </label>
             <label>Amount
               <input id="quickAmount" type="number" min="1" value="3" style="width:88px" />

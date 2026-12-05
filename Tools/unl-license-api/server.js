@@ -1,10 +1,11 @@
 'use strict';
 
 /**
- * UnL license + install census API for unlicense.cc
+ * AS License + install census API (AirShare / airshare.lol)
  *
- * Tracks every sideloaded UnL code, optional Apple ID bindings, privilege/premium,
- * and admin-attached signing certificates for premium installs.
+ * Tracks every sideloaded AS License code (legacy UnL-… still accepted),
+ * optional Apple ID bindings, privilege/premium, and admin-attached signing
+ * certificates for premium installs.
  */
 
 const express = require('express');
@@ -23,11 +24,11 @@ function defaultUpdates() {
   return {
     version,
     build: process.env.UNL_APP_BUILD || null,
-    name: process.env.UNL_APP_NAME || 'UNlicense',
-    bundle_id: process.env.UNL_APP_BUNDLE_ID || 'cc.unlicense.app',
+    name: process.env.UNL_APP_NAME || 'AirShare',
+    bundle_id: process.env.UNL_APP_BUNDLE_ID || 'lol.airshare.app',
     icon: process.env.UNL_APP_ICON_URL || 'https://unlicense.cc/icon.png',
-    notes: process.env.UNL_APP_NOTES || 'Latest build from unlicense.cc.',
-    changelog: process.env.UNL_APP_CHANGELOG || process.env.UNL_APP_NOTES || 'Latest build from unlicense.cc.',
+    notes: process.env.UNL_APP_NOTES || 'Latest AirShare build.',
+    changelog: process.env.UNL_APP_CHANGELOG || process.env.UNL_APP_NOTES || 'Latest AirShare build.',
     html_url: 'https://unlicense.cc/updates',
     url: 'https://unlicense.cc/updates',
     ipa: process.env.UNL_IPA_URL || null,
@@ -78,7 +79,7 @@ function emptyDb() {
     installs: {},
     appleIds: {},
     certificates: {},
-    // Per-UnL-code activity timeline for the in-app admin terminal.
+    // Per-AS-License-code activity timeline for the in-app admin terminal.
     events: {},
     // Named kill-switch / feature packs (remote, no app rebuild).
     policies: {},
@@ -123,8 +124,21 @@ function normalizeCode(code) {
   return String(code || '').trim().toUpperCase();
 }
 
-function isUnL(code) {
-  return /^UNL-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code);
+function isLicenseCode(code) {
+  // AS-XXXXX-XXX-XX (current) and UnL-XXXXX-XXX-XX (legacy) — normalizeCode uppercases.
+  return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code);
+}
+/** @deprecated use isLicenseCode — kept for call sites / older scripts */
+const isUnL = isLicenseCode;
+
+function licenseCodeFrom(req, body = {}) {
+  return normalizeCode(
+    body.code ||
+      req.get('x-as-code') ||
+      req.get('x-unl-code') ||
+      req.query.code ||
+      ''
+  );
 }
 
 function normalizeEmail(email) {
@@ -141,7 +155,7 @@ function authAdmin(req) {
   const bearer = hdr.toLowerCase().startsWith('bearer ')
     ? hdr.slice(7).trim()
     : '';
-  const x = req.get('x-unl-admin-token') || '';
+  const x = req.get('x-as-admin-token') || req.get('x-unl-admin-token') || '';
   return bearer === ADMIN_TOKEN || x === ADMIN_TOKEN;
 }
 
@@ -331,7 +345,7 @@ function applyPremiumGrant(row, grant, now = new Date()) {
   return next;
 }
 
-// Feature catalog — per-install overrides only; no device/seat limits (each UnL = one sideload).
+// Feature catalog — per-install overrides only; no device/seat limits (each AS License = one sideload).
 const FEATURE_KEYS = Object.freeze([
   'decrypt',
   'sign',
@@ -668,7 +682,7 @@ function clusterPeople(db) {
   const seen = new Set();
 
   function pushCluster({ kind, key, codes }) {
-    const list = Array.from(codes).filter(isUnL);
+    const list = Array.from(codes).filter(isLicenseCode);
     if (list.length < 1) return;
     const sig = `${kind}:${key}:${list.slice().sort().join(',')}`;
     if (seen.has(sig)) return;
@@ -715,7 +729,7 @@ function clusterPeople(db) {
 }
 
 function newGrantToken() {
-  return `UnL-G-${crypto.randomBytes(4).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  return `AS-G-${crypto.randomBytes(4).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
 function newJobId() {
@@ -771,7 +785,7 @@ function sanitizePolicyBody(body = {}, existing = null) {
       roles: Array.isArray(applyTo.roles) ? applyTo.roles.map((r) => String(r).toLowerCase()) : (existing && existing.applyTo && existing.applyTo.roles) || [],
       tags: Array.isArray(applyTo.tags) ? applyTo.tags.map((t) => String(t).toLowerCase()) : (existing && existing.applyTo && existing.applyTo.tags) || [],
       codes: Array.isArray(applyTo.codes)
-        ? applyTo.codes.map((c) => normalizeCode(c)).filter(isUnL)
+        ? applyTo.codes.map((c) => normalizeCode(c)).filter(isLicenseCode)
         : (existing && existing.applyTo && existing.applyTo.codes) || []
     },
     startsAt,
@@ -853,7 +867,7 @@ function entitlementBundle(db, code) {
 
 function resolveCodeFromBody(db, body = {}) {
   const direct = normalizeCode(body.code || body.unl || body.license || '');
-  if (isUnL(direct)) return direct;
+  if (isLicenseCode(direct)) return direct;
   const email = normalizeEmail(body.email || body.appleId || body.appleID || '');
   if (email && db.appleIds && db.appleIds[email] && db.appleIds[email].code) {
     return normalizeCode(db.appleIds[email].code);
@@ -1129,7 +1143,7 @@ app.get('/health', (_req, res) => {
   const db = loadDb();
   res.json({
     ok: true,
-    service: 'unl-license-api',
+    service: 'as-license-api',
     installs: Object.keys(db.installs || {}).length,
     licenses: Object.keys(db.licenses || {}).length,
     appleIds: Object.keys(db.appleIds || {}).length
@@ -1139,8 +1153,8 @@ app.get('/health', (_req, res) => {
 // App update feed — Settings → Check for Updates
 app.get('/updates', (req, res) => {
   const payload = loadUpdates();
-  const code = normalizeCode(req.get('x-unl-code') || '');
-  if (isUnL(code)) {
+  const code = licenseCodeFrom(req);
+  if (isLicenseCode(code)) {
     const db = loadDb();
     recordSighting(db, code, {
       userAgent: req.get('user-agent'),
@@ -1216,12 +1230,12 @@ function installResponse(db, code, { registered = false, firstRegistration = fal
   };
 }
 
-// First launch after mint — register UnL code as a new install (idempotent).
+// First launch after mint — register AS License code as a new install (idempotent).
 // POST /v1/register  { code, vendorID, deviceModel, … }
 app.post(['/v1/register', '/register'], (req, res) => {
   const body = req.body || {};
-  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const code = licenseCodeFrom(req, body);
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   const existed = Boolean(db.installs[code] && db.installs[code].registeredAt);
   const sight = upsertInstall(db, code, body, req);
@@ -1259,8 +1273,8 @@ app.post(['/v1/register', '/register'], (req, res) => {
 // POST /v1/heartbeat  { code, vendorID, deviceModel, systemVersion, locale, timezone, bundleID, version, build }
 app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
   const body = req.body || {};
-  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const code = licenseCodeFrom(req, body);
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   const existed = Boolean(db.installs[code] && db.installs[code].registeredAt);
   const sight = upsertInstall(db, code, body, req);
@@ -1292,13 +1306,13 @@ app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
   }));
 });
 
-// Bind Apple ID email to this UnL install (no password — admin tracking only).
+// Bind Apple ID email to this AS License install (no password — admin tracking only).
 // POST /v1/appleid  { code, email, appleName?, firstName?, lastName? }
 app.post(['/v1/appleid', '/appleid'], (req, res) => {
   const body = req.body || {};
-  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
+  const code = licenseCodeFrom(req, body);
   const email = normalizeEmail(body.email);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   if (!isEmail(email)) return res.status(400).json({ error: 'invalid_email' });
 
   const firstName = String(body.firstName || '').trim();
@@ -1367,16 +1381,16 @@ app.post(['/v1/appleid', '/appleid'], (req, res) => {
 });
 
 // Premium / privileged installs pull admin-attached certificates.
-// GET /v1/certificates  header X-UnL-Code
+// GET /v1/certificates  header X-AS-Code (X-UnL-Code still accepted)
 app.get(['/v1/certificates', '/certificates'], (req, res) => {
-  const code = normalizeCode(req.get('x-unl-code') || req.query.code || '');
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const code = licenseCodeFrom(req);
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   const entitlements = entitlementsPayload(db, code);
   if (entitlements.banned) {
     return res.status(403).json({
       error: 'banned',
-      message: entitlements.banReason || 'This UnL code is banned',
+      message: entitlements.banReason || 'This AS License code is banned',
       role: roleOf(db, code),
       ...entitlementBundle(db, code)
     });
@@ -1415,20 +1429,20 @@ app.get(['/panel', '/panel/'], (_req, res) => {
   res.sendFile(path.join(PANEL_DIR, 'index.html'));
 });
 
-// App lookup: GET /license/UnL-xxxxx-xxx-xx (and short /UnL-… URLs).
+// App lookup: GET /license/AS-xxxxx-xxx-xx (legacy UnL-… still works).
 app.get('/license/:code', (req, res) => {
   return sendLicenseLookup(res, req.params.code);
 });
 app.get('/:code', (req, res, next) => {
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return next();
+  if (!isLicenseCode(code)) return next();
   return sendLicenseLookup(res, code);
 });
 
 function sendLicenseLookup(res, rawCode) {
   const code = normalizeCode(rawCode);
-  if (!isUnL(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'Expected UnL-xxxxx-xxx-xx' });
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'Expected AS-xxxxx-xxx-xx (or legacy UnL-…)' });
   }
   const db = loadDb();
   const row = db.licenses[code];
@@ -1481,14 +1495,14 @@ app.get('/admin/users', (req, res) => {
 app.get('/admin/users/:code', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   res.json(installSummary(loadDb(), code));
 });
 
 app.get('/admin/users/:code/logs', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   const kind = String(req.query.kind || '').trim().toLowerCase();
   let events = Array.isArray(db.events && db.events[code]) ? db.events[code] : [];
@@ -1523,7 +1537,7 @@ app.get('/admin/licenses', (req, res) => {
 app.put('/admin/licenses/:code', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) {
+  if (!isLicenseCode(code)) {
     return res.status(400).json({ error: 'invalid_code' });
   }
   const rawRole = String(req.body?.role || req.body?.privilege || '').toLowerCase();
@@ -1606,7 +1620,7 @@ app.put('/admin/licenses/:code', (req, res) => {
   });
 });
 
-// Grant / extend / revoke timed premium for a UnL code (admin → others or self).
+// Grant / extend / revoke timed premium for an AS License code (admin → others or self).
 // PUT /admin/licenses/:code/premium
 // Body examples:
 //   { "amount": 3, "unit": "days" }
@@ -1617,7 +1631,7 @@ app.put('/admin/licenses/:code', (req, res) => {
 app.put('/admin/licenses/:code/premium', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   try {
     grantPremiumToCode(db, code, req.body || {});
@@ -1648,16 +1662,16 @@ app.put('/admin/licenses/:code/premium', (req, res) => {
   });
 });
 
-// Same grant by UnL code **or** bound Apple ID email (admin → anyone including self).
+// Same grant by AS License code **or** bound Apple ID email (admin → anyone including self).
 // PUT /admin/premium  { code|email, amount, unit } | { lifetime: true } | { premium: false }
 app.put('/admin/premium', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const db = loadDb();
   const code = resolveCodeFromBody(db, req.body || {});
-  if (!code || !isUnL(code)) {
+  if (!code || !isLicenseCode(code)) {
     return res.status(400).json({
       error: 'invalid_target',
-      message: 'Provide a UnL code or a previously bound Apple ID email'
+      message: 'Provide an AS License code or a previously bound Apple ID email'
     });
   }
   try {
@@ -1699,13 +1713,13 @@ app.delete('/admin/licenses/:code', (req, res) => {
   res.json({ ok: true, code, deleted: existed });
 });
 
-// Attach a signing certificate to a UnL install (premium users pull via /v1/certificates).
+// Attach a signing certificate to an AS License install (premium users pull via /v1/certificates).
 // PUT /admin/licenses/:code/certificates
 // Body: { displayName, p12Base64, profileBase64?, password, locked? }
 app.put('/admin/licenses/:code/certificates', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const body = req.body || {};
   const p12Base64 = String(body.p12Base64 || body.p12 || '').trim();
   if (!p12Base64) return res.status(400).json({ error: 'missing_p12' });
@@ -1765,7 +1779,7 @@ app.put('/admin/licenses/:code/certificates', (req, res) => {
 app.get('/admin/licenses/:code/certificates', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   const list = (db.certificates[code] || []).map((c) => ({
     id: c.id,
@@ -1790,8 +1804,8 @@ app.delete('/admin/licenses/:code/certificates/:id', (req, res) => {
 });
 
 app.post('/sightings', (req, res) => {
-  const code = normalizeCode(req.body?.code || req.get('x-unl-code') || '');
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const db = loadDb();
   recordSighting(db, code, {
     userAgent: req.get('user-agent'),
@@ -1801,7 +1815,7 @@ app.post('/sightings', (req, res) => {
   res.json({ ok: true });
 });
 
-// Feature catalog + role defaults (no device/seat limits — one UnL per sideload).
+// Feature catalog + role defaults (no device/seat limits — one AS License per sideload).
 // GET /admin/features
 app.get('/admin/features', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
@@ -1820,13 +1834,13 @@ app.get('/admin/metrics/retention', (req, res) => {
   res.json({ ok: true, ...retentionMetrics(db) });
 });
 
-// Ban / unban a UnL code (kills premium + feature entitlements; install row stays for audit).
+// Ban / unban an AS License code (kills premium + feature entitlements; install row stays for audit).
 // PUT /admin/licenses/:code/ban  { "banned": true, "reason": "abuse" }
 // PUT /admin/licenses/:code/ban  { "banned": false }
 app.put('/admin/licenses/:code/ban', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const body = req.body || {};
   const banned = body.banned === true || body.ban === true
     || String(body.action || '').toLowerCase() === 'ban';
@@ -1880,7 +1894,7 @@ app.put('/admin/licenses/:code/ban', (req, res) => {
 app.put('/admin/licenses/:code/features', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const body = req.body || {};
   const db = loadDb();
   const prev = db.licenses[code] || { role: 'standard', note: null };
@@ -1939,7 +1953,7 @@ app.put('/admin/licenses/:code/features', (req, res) => {
 app.put('/admin/licenses/:code/revoke', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const body = req.body || {};
   const db = loadDb();
   const prev = db.licenses[code] || { role: 'standard', note: null };
@@ -2054,7 +2068,7 @@ app.delete('/admin/policies/:id', (req, res) => {
 });
 
 // Bulk feature toggles for the admin matrix.
-// PUT /admin/features/bulk  { codes: ["UnL-…"], features: { decrypt: false } }
+// PUT /admin/features/bulk  { codes: ["AS-…"], features: { decrypt: false } }
 // PUT /admin/features/bulk  { all: true, features: { inject: false } }
 app.put('/admin/features/bulk', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
@@ -2072,9 +2086,9 @@ app.put('/admin/features/bulk', (req, res) => {
     codes = Array.from(new Set([
       ...Object.keys(db.installs || {}),
       ...Object.keys(db.licenses || {})
-    ])).filter(isUnL);
+    ])).filter(isLicenseCode);
   } else if (Array.isArray(body.codes)) {
-    codes = body.codes.map(normalizeCode).filter(isUnL);
+    codes = body.codes.map(normalizeCode).filter(isLicenseCode);
   }
   if (!codes.length) {
     return res.status(400).json({ error: 'missing_codes' });
@@ -2177,13 +2191,13 @@ app.post('/admin/grants', (req, res) => {
   res.json({ ok: true, grant });
 });
 
-// Redeem a gift token onto a UnL code (no admin token — code proves possession).
+// Redeem a gift token onto an AS License code (no admin token — code proves possession).
 // POST /v1/grants/redeem  { code, token }
 app.post(['/v1/grants/redeem', '/grants/redeem'], (req, res) => {
   const body = req.body || {};
-  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
+  const code = licenseCodeFrom(req, body);
   const token = String(body.token || body.grant || '').trim();
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   if (!token) return res.status(400).json({ error: 'missing_token' });
   const db = loadDb();
   const grant = Object.values(db.grants || {}).find((g) => g && g.token === token);
@@ -2231,8 +2245,8 @@ app.post(['/v1/grants/redeem', '/grants/redeem'], (req, res) => {
 // POST /v1/jobs  { code, type, phase?, checkpoint?, meta? }
 app.post(['/v1/jobs', '/jobs'], (req, res) => {
   const body = req.body || {};
-  const code = normalizeCode(body.code || req.get('x-unl-code') || '');
-  if (!isUnL(code)) return res.status(400).json({ error: 'invalid_code' });
+  const code = licenseCodeFrom(req, body);
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
   const type = String(body.type || body.kind || 'decrypt').toLowerCase();
   if (!['decrypt', 'sign', 'install', 'download'].includes(type)) {
     return res.status(400).json({ error: 'invalid_type', allowed: ['decrypt', 'sign', 'install', 'download'] });

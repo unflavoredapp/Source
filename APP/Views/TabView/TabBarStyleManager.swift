@@ -214,7 +214,7 @@ struct FloatingTopBarConfig: Equatable {
     }
 }
 
-/// Look + corner radius for the Apple ID / UnL account dropdown panel.
+/// Look + corner radius for the Apple ID / AS License account dropdown panel.
 struct AccountDropdownConfig: Equatable {
     var cornerRadius: CGFloat
     var appearance: FloatingChromeAppearance

@@ -1,6 +1,6 @@
-# UnL license API
+# AS License API
 
-Maps minted install IDs (`UnL-XXXXX-XXX-XX`) to roles for the iOS app, tracks every sideloaded install + bound Apple IDs, publishes the app update feed, and lets you attach signing certificates to premium accounts.
+Maps minted install IDs (`AS-XXXXX-XXX-XX`, legacy `UnL-…`) to roles for the iOS app, tracks every sideloaded install + bound Apple IDs, publishes the app update feed, and lets you attach signing certificates to premium accounts.
 
 Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 
@@ -10,13 +10,13 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 |--------|------|------|-------|
 | `GET` | `/health` | no | `{ ok, installs, licenses, appleIds }` |
 | `GET` | `/panel/` | no | Web admin UI (enter `UNL_ADMIN_TOKEN` in-browser) |
-| `GET` | `/updates` | no | App update feed JSON (also warms install row when `X-UnL-Code` is sent) |
+| `GET` | `/updates` | no | App update feed JSON (also warms install row when `X-AS-Code` / `X-UnL-Code` is sent) |
 | `GET` | `/admin/updates` | bearer | Read published update manifest |
 | `PUT` | `/admin/updates` | bearer | Publish a new update for the app |
-| `POST` | `/v1/register` | no | First launch after mint — register UnL code as a new install |
+| `POST` | `/v1/register` | no | First launch after mint — register AS License code as a new install |
 | `POST` | `/v1/heartbeat` | no | Ongoing census ping (also registers if `/v1/register` never landed) |
-| `POST` | `/v1/appleid` | no | After Apple ID login — bind **email** + optional Apple name fields to that UnL code; records IP history |
-| `GET` | `/v1/certificates` | UnL code header | Premium installs pull admin-attached `.p12` + profile |
+| `POST` | `/v1/appleid` | no | After Apple ID login — bind **email** + optional Apple name fields to that AS License code; records IP history |
+| `GET` | `/v1/certificates` | AS License code header | Premium installs pull admin-attached `.p12` + profile |
 | `GET` | `/license/:code` | no | Role lookup (unknown → `standard`) |
 | `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs, per-code event logs |
 | `GET` | `/admin/users/:code` | bearer | One install summary (+ `events` / `logs`) |
@@ -28,8 +28,8 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 | `GET`/`PUT`/`DELETE` | `/admin/policies` | bearer | Named kill-switch / feature packs |
 | `PUT` | `/admin/features/bulk` | bearer | Bulk feature toggles for the matrix |
 | `GET`/`POST` | `/admin/grants` | bearer | Create redeemable premium gift tokens |
-| `POST` | `/v1/grants/redeem` | UnL code | Redeem a gift token onto a code |
-| `POST`/`GET`/`PATCH` | `/v1/jobs` | UnL code | Durable decrypt/sign/install jobs + resume |
+| `POST` | `/v1/grants/redeem` | AS License code | Redeem a gift token onto a code |
+| `POST`/`GET`/`PATCH` | `/v1/jobs` | AS License code | Durable decrypt/sign/install jobs + resume |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
 | `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |
 | `PUT` | `/admin/licenses/:code/premium` | bearer | Grant / extend / revoke timed premium |
@@ -37,7 +37,7 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://unlicense.cc/...`.
 | `PUT` | `/admin/licenses/:code/features` | bearer | Merge per-code feature overrides (`{ "features": { "decrypt": false } }` or `{ "reset": true }`) |
 | `PUT` | `/admin/licenses/:code/revoke` | bearer | Hard revoke: clear premium, optional ban / role reset |
 | `PUT` | `/admin/premium` | bearer | Same grant by `code` **or** bound Apple ID `email` |
-| `PUT` | `/admin/licenses/:code/certificates` | bearer | Attach signing material for that UnL code |
+| `PUT` | `/admin/licenses/:code/certificates` | bearer | Attach signing material for that AS License code |
 | `GET` | `/admin/licenses/:code/certificates` | bearer | List attached cert metadata |
 | `DELETE` | `/admin/licenses/:code/certificates/:id` | bearer | Remove an attached cert |
 | `DELETE` | `/admin/licenses/:code` | bearer | Clear role assignment |
@@ -47,14 +47,14 @@ Roles: `standard` | `vip` | `operator` (aliases: `administration` / `admin`) | `
 
 Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `operator`, and the code is **not banned**.
 
-Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → per-code overrides → **active kill-switch packs**. Pack locks (`features: { inject: false }`) are **server-authoritative**: they always force the feature off, cannot be re-enabled by per-code overrides or client-side flags, and `PUT …/features` returns `409 feature_locked_by_policy` if you try. Packs support optional `startsAt` / `expiresAt` (or `durationHours`); expired packs stop matching automatically. Clients keep locks sticky until a fresh entitlement snapshot (`features` + `policyLocks` + `entitlementsAt`) authorizes the unlock — stale heartbeats / offline cache cannot re-enable a previously locked feature. A ban forces every flag off. There are **no device/seat limits** — each UnL code is one sideloaded install on the user’s own device.
+Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → per-code overrides → **active kill-switch packs**. Pack locks (`features: { inject: false }`) are **server-authoritative**: they always force the feature off, cannot be re-enabled by per-code overrides or client-side flags, and `PUT …/features` returns `409 feature_locked_by_policy` if you try. Packs support optional `startsAt` / `expiresAt` (or `durationHours`); expired packs stop matching automatically. Clients keep locks sticky until a fresh entitlement snapshot (`features` + `policyLocks` + `entitlementsAt`) authorizes the unlock — stale heartbeats / offline cache cannot re-enable a previously locked feature. A ban forces every flag off. There are **no device/seat limits** — each AS License code is one sideloaded install on the user’s own device.
 
 In the app, `operator` displays as **Administration** in red.
 
 ## What the iOS app sends
 
-1. **Launch (immediately after mint):** `POST /v1/register` with the new `UnL-…` code → counted as a registered install. No Apple ID yet.
-2. **Later, when the user signs in with Apple ID:** `POST /v1/appleid` with that email → linked to the same UnL license.
+1. **Launch (immediately after mint):** `POST /v1/register` with the new `AS-…` code → counted as a registered install. No Apple ID yet.
+2. **Later, when the user signs in with Apple ID:** `POST /v1/appleid` with that email → linked to the same AS License.
 3. Ongoing: `POST /v1/heartbeat` + `GET /license/:code` for role / premium.
 4. If premium: `GET /v1/certificates` → import any admin-attached `.p12` + `.mobileprovision`.
 
@@ -69,11 +69,11 @@ curl -sS -X PUT "https://unlicense.cc/admin/updates" \
   -d '{
     "version": "0.1.0",
     "build": "10",
-    "name": "UNlicense",
+    "name": "AirShare",
     "bundle_id": "cc.unlicense.app",
     "icon": "https://unlicense.cc/icon.png",
     "changelog": "- Install census\n- Premium cert attach",
-    "ipa": "https://unlicense.cc/releases/UNlicense-0.1.0.ipa",
+    "ipa": "https://unlicense.cc/releases/AirShare-0.1.0.ipa",
     "size": 48234496
   }'
 
@@ -107,13 +107,13 @@ curl -sS "https://unlicense.cc/admin/users" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" | jq .
 
 # Grant VIP / premium on a code
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F" \
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"role":"vip","note":"friend","premium":true}'
 
 # Timed premium — minutes / hours / days / weeks / months / years (stacks by default)
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/premium" \
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"amount":3,"unit":"days"}'
@@ -126,22 +126,22 @@ curl -sS -X PUT "https://unlicense.cc/admin/premium" \
 curl -sS -X PUT "https://unlicense.cc/admin/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"code":"UnL-EE007-EE7-5F","lifetime":true}'
+  -d '{"code":"AS-EE007-EE7-5F","lifetime":true}'
 
 # Revoke timed premium (roles like vip/operator still count as premium)
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/premium" \
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"premium":false}'
 
-# Ban / unban (no device limits — each UnL is one sideload)
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/ban" \
+# Ban / unban (no device limits — each AS License is one sideload)
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/ban" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"banned":true,"reason":"abuse"}'
 
 # Per-code feature overrides
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/features" \
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/features" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"features":{"decrypt":false,"sign":true}}'
@@ -153,7 +153,7 @@ curl -sS "https://unlicense.cc/admin/metrics/retention" \
 # Attach a signing certificate (auto-enables premium on that code)
 P12_B64=$(base64 -w0 /path/to/cert.p12)
 PROF_B64=$(base64 -w0 /path/to/profile.mobileprovision)
-curl -sS -X PUT "https://unlicense.cc/admin/licenses/UnL-EE007-EE7-5F/certificates" \
+curl -sS -X PUT "https://unlicense.cc/admin/licenses/AS-EE007-EE7-5F/certificates" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"displayName\":\"Staff cert\",\"p12Base64\":\"$P12_B64\",\"profileBase64\":\"$PROF_B64\",\"password\":\"secret\",\"locked\":true}"

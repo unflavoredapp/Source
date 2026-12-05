@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Appearance → Account Dropdown — Look / corner / GIF for Apple ID + UnL panel.
+/// Appearance → Account Dropdown — Look / corner / GIF for Apple ID + AS License panel.
 struct SettingsAccountDropdownView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager

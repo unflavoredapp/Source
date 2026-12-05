@@ -14,11 +14,12 @@ enum AppChangelog {
     static let releases: [Release] = [
         Release(
             version: "4.3.15",
-            title: "Full AirShare identity & integrity",
+            title: "Full AirShare identity & AS License",
             dateLabel: "2026-12-05",
             notes: [
                 "Bundle ID lol.airshare.app + product name AirShare",
                 "Credit watermark: AirShare.lol Made by ᴍƦᴢᴇꜰΛ",
+                "UnL License renamed to AS License; codes mint as AS-XXXXX-XXX-XX",
                 "Build integrity hash reported to license API for tamper detection",
             ]
         ),

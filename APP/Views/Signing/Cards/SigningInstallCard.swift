@@ -121,7 +121,7 @@ struct SigningInstallCard: SwiftUI.View {
     private var keepAliveBanner: some SwiftUI.View {
         if BackgroundKeepAlive.enabled {
             VStack(spacing: 4) {
-                Label("You can leave UNlicense", systemImage: "checkmark.shield.fill")
+                Label("You can leave AirShare", systemImage: "checkmark.shield.fill")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(green)
                 Text("The install keeps going in the background and you'll get a notification when it's done.")

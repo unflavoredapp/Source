@@ -12,12 +12,23 @@ enum AirShareBrand {
     static let poweredLine = "Powered by DELvEK.net"
     static let bundleID = "lol.airshare.app"
     static let userAgentPrefix = "AirShare"
+    /// Product name for the install license / DEVICE PASS.
+    static let licenseName = "AS License"
+    /// Public code prefix — `AS-XXXXX-XXX-XX` (legacy `UnL-…` still accepted).
+    static let licenseCodePrefix = "AS"
+    static let adminName = "AS Admin"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
     static let sealMaterial = Data("airshare.lol/AirShare-seal/v1".utf8)
 
     /// Brand mark embedded into integrity hashes so stripped/rebranded builds diverge.
     static let tamperMark = "AirShare.lol|ᴍƦᴢᴇꜰΛ|v1"
+
+    /// Attach AS (+ legacy UnL) license code headers on API requests.
+    static func applyLicenseHeaders(to request: inout URLRequest, code: String) {
+        request.setValue(code, forHTTPHeaderField: "X-AS-Code")
+        request.setValue(code, forHTTPHeaderField: "X-UnL-Code") // legacy alias until hosts cut over
+    }
 }
 
 /// Hashes the installed binary + brand mark so the license API can spot tampered builds.
