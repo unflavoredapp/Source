@@ -267,6 +267,16 @@
 "settings_about_footer_joke" = "It puts the lotion on the dirty skin or the sponsor gets it again!";
 "settings_about_footer" = "AirShare signs and installs on this device. Integrity checks talk to airshare.lol when online.";
 "popup_learn_more" = "Learn more";
+"mail_title" = "Mail";
+"mail_settings_hint" = "Inbox from AirShare · alerts on new mail";
+"mail_unread_count" = "{count} unread";
+"mail_notifications" = "Mail notifications";
+"mail_notifications_hint" = "Alert when AirShare sends you a message";
+"mail_mark_all_read" = "Mark all as read";
+"mail_inbox" = "Inbox";
+"mail_inbox_footer" = "Messages are tied to your AS License. Admins can send to everyone or specific codes.";
+"mail_loading" = "Loading inbox…";
+"mail_empty" = "No messages yet.";
 "settings_storage_hint" = "Device free space, apps, and caches";
 "settings_storage_usage" = "Usage";
 "settings_storage_usage_footer" = "Documents includes Library IPAs and signed packages. Clearing temp does not delete your Library.";

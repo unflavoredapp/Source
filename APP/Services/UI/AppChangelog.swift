@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.23",
+            title: "In-app Mail + notifications",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Settings → Mail inbox tied to your AS License",
+                "Local notifications + badge for new messages",
+                "Admins POST /admin/mail to everyone or specific codes / roles",
+            ]
+        ),
+        Release(
             version: "4.3.22",
             title: "Targeted in-app popups",
             dateLabel: "2026-12-05",

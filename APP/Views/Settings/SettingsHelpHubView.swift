@@ -20,6 +20,16 @@ struct SettingsHelpHubView: View {
         List {
             Section {
                 hubLink(
+                    title: "mail_title".localized,
+                    caption: "mail_settings_hint".localized,
+                    systemImage: "envelope.fill"
+                ) {
+                    SettingsMailView()
+                        .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
+                }
+
+                hubLink(
                     title: "airguide_title".localized,
                     caption: "airguide_settings_hint".localized,
                     systemImage: "lightbulb.max.fill"

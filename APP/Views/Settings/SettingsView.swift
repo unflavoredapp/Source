@@ -11,6 +11,7 @@ struct SettingsView: View {
 
     @ObservedObject private var updateChecker = UpdateChecker.shared
     @ObservedObject private var installFingerprint = InstallFingerprintStore.shared
+    @ObservedObject private var mail = AirMailStore.shared
     @State private var showUpdateSheet = false
     @State private var showAppearance = false
     @State private var showingIconSuccess = false
@@ -116,6 +117,15 @@ struct SettingsView: View {
 
                         settingsSection(header: "settings_section_support".localized) {
                             settingsLink(
+                                title: "mail_title".localized,
+                                subtitle: mailSubtitle,
+                                systemImage: "envelope.fill",
+                                destination: SettingsMailView()
+                                    .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
+                            )
+                            divider
+                            settingsLink(
                                 title: "settings_help".localized,
                                 subtitle: "settings_help_hint".localized,
                                 systemImage: "questionmark.circle",
@@ -184,6 +194,7 @@ struct SettingsView: View {
                     await installFingerprint.syncWithServer(
                         appleIDEmail: appStore.selectedAccount?.email
                     )
+                    await mail.sync(force: false)
                 }
             }
             .navigationDestinationCompat(isPresented: $showAppearance) {
@@ -255,6 +266,13 @@ struct SettingsView: View {
             }
             .buttonStyle(PlainButtonStyle(), sound: .tick)
         }
+    }
+
+    private var mailSubtitle: String {
+        if mail.unreadCount > 0 {
+            return "mail_unread_count".localized(arguments: ["count": "\(mail.unreadCount)"])
+        }
+        return "mail_settings_hint".localized
     }
 
     private var divider: some View {

@@ -14,6 +14,8 @@ enum AirShareBrand {
     static var guideURL: URL { apiBaseURL.appendingPathComponent("guide") }
     /// Pushable in-app popups / What's New feed (`GET /popups`).
     static var popupsURL: URL { apiBaseURL.appendingPathComponent("popups") }
+    /// In-app mail inbox (`GET /v1/mail`).
+    static var mailURL: URL { apiBaseURL.appendingPathComponent("v1/mail") }
     static var adminPanelURL: URL { apiBaseURL.appendingPathComponent("panel/") }
     /// Stylized maker credit used in watermarks / footers.
     static let maker = "ᴍƦᴢᴇꜰΛ"
