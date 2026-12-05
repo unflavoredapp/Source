@@ -1,5 +1,5 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  InstalledAppsView.swift
 //  Lists user apps on this device and uninstalls them through the Native VPN + pairing connection.
 //
@@ -167,7 +167,7 @@ struct InstalledAppsScreen: View {
                 Section {
                     ForEach(filtered) { app in row(app) }
                 } footer: {
-                    Text("\(model.apps.count) apps\(model.totalBytes > 0 ? " · " + ByteCountFormatter.string(fromByteCount: model.totalBytes, countStyle: .file) : ""). Swipe left or long-press an app to uninstall it. Uninstalling also deletes the app's data. System apps and UNlicense itself aren't listed.")
+                    Text("\(model.apps.count) apps\(model.totalBytes > 0 ? " · " + ByteCountFormatter.string(fromByteCount: model.totalBytes, countStyle: .file) : ""). Swipe left or long-press an app to uninstall it. Uninstalling also deletes the app's data. System apps and AirShare itself aren't listed.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

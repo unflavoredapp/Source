@@ -1,5 +1,5 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  StorageCleaner.swift
 //  Keeps UNlicense from slowly eating the phone: old inbox IPAs, extra signed builds,
 //  leftover Downloads, and temp folders. Runs quietly at most twice a day.

@@ -136,10 +136,10 @@ struct SigningInstallCard: SwiftUI.View {
             .padding(.top, 4)
         } else {
             VStack(spacing: 4) {
-                Label("Keep UNlicense open", systemImage: "exclamationmark.triangle.fill")
+                Label("Keep AirShare open", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(Color(red: 1, green: 0.8, blue: 0.3))
-                Text("Please stay on this screen until the app finishes installing. Leaving UNlicense may interrupt the installation process.")
+                Text("Please stay on this screen until the app finishes installing. Leaving AirShare may interrupt the installation process.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.white.opacity(0.7))
                     .multilineTextAlignment(.center)

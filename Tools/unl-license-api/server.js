@@ -924,11 +924,26 @@ function appendEvent(db, code, event) {
   return row;
 }
 
+function normalizeIntegrityHash(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{16,128}$/.test(raw)) return null;
+  return raw;
+}
+
 function upsertInstall(db, code, body, req) {
   if (!db.installs) db.installs = {};
   const prev = db.installs[code] || {};
   const now = new Date().toISOString();
   const ip = clientIP(req);
+  const integrityHash = normalizeIntegrityHash(
+    body.integrityHash || req.get('x-airshare-integrity') || ''
+  );
+  const brand = body.brand ? String(body.brand).slice(0, 120) : (prev.brand || null);
+  const maker = body.maker ? String(body.maker).slice(0, 64) : (prev.maker || null);
+  const prevHash = prev.integrityHash || null;
+  const tampered = Boolean(
+    integrityHash && prevHash && integrityHash !== prevHash
+  );
   db.installs[code] = {
     code,
     firstSeenAt: prev.firstSeenAt || now,
@@ -943,6 +958,12 @@ function upsertInstall(db, code, body, req) {
     version: body.version || prev.version || null,
     build: body.build || prev.build || null,
     userAgent: req.get('user-agent') || prev.userAgent || null,
+    integrityHash: integrityHash || prevHash || null,
+    previousIntegrityHash: tampered ? prevHash : (prev.previousIntegrityHash || null),
+    integrityChangedAt: tampered ? now : (prev.integrityChangedAt || null),
+    tamperSuspected: tampered ? true : (prev.tamperSuspected === true),
+    brand: brand,
+    maker: maker,
     lastAppleID: prev.lastAppleID || null,
     lastAppleIDName: prev.lastAppleIDName || prev.appleName || null,
     appleName: prev.appleName || null,
@@ -957,6 +978,23 @@ function upsertInstall(db, code, body, req) {
     lastIPAddress: prev.lastIPAddress || prev.lastIP || prev.ip || null
   };
   rememberIP(db.installs[code], ip);
+  if (tampered) {
+    appendEvent(db, code, {
+      kind: 'tamper',
+      message: 'Integrity hash changed — possible binary tampering',
+      ip,
+      deviceModel: db.installs[code].deviceModel,
+      meta: {
+        previousIntegrityHash: prevHash,
+        integrityHash,
+        brand,
+        maker,
+        bundleID: db.installs[code].bundleID,
+        version: db.installs[code].version,
+        build: db.installs[code].build
+      }
+    });
+  }
   recordSighting(db, code, {
     userAgent: req.get('user-agent'),
     version: body.version || null
@@ -1203,13 +1241,17 @@ app.post(['/v1/register', '/register'], (req, res) => {
       phase: 'register',
       firstRegistration: !existed,
       version: body.version || null,
-      build: body.build || null
+      build: body.build || null,
+      integrityHash: db.installs[code].integrityHash || null,
+      brand: db.installs[code].brand || null
     }
   });
   saveDb(db);
   res.json(installResponse(db, code, {
     registered: true,
-    firstRegistration: !existed
+    firstRegistration: !existed,
+    tamperSuspected: Boolean(db.installs[code].tamperSuspected),
+    integrityHash: db.installs[code].integrityHash || null
   }));
 });
 
@@ -1236,13 +1278,17 @@ app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
     meta: {
       phase: 'heartbeat',
       version: body.version || null,
-      systemVersion: body.systemVersion || null
+      systemVersion: body.systemVersion || null,
+      integrityHash: db.installs[code].integrityHash || null,
+      brand: db.installs[code].brand || null
     }
   });
   saveDb(db);
   res.json(installResponse(db, code, {
     registered: true,
-    firstRegistration: !existed
+    firstRegistration: !existed,
+    tamperSuspected: Boolean(db.installs[code].tamperSuspected),
+    integrityHash: db.installs[code].integrityHash || null
   }));
 });
 

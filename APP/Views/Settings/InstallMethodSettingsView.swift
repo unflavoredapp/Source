@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
 
-/// Connection Controller — AirShare NativeInstallScreen port for UNlicense.
+/// Connection Controller — AirShare NativeInstallScreen port for AirShare.
 struct InstallMethodSettingsView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
@@ -254,7 +254,7 @@ struct InstallMethodSettingsView: View {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(accent)
                     Text("Update to iOS 27 for native installs").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(.primary)
                 }
-                Text("This phone is on iOS \(UIDevice.current.systemVersion). On iOS 27, UNlicense installs apps straight to the phone with no install link or prompt, finishes in the background, and keeps your apps updated automatically.")
+                Text("This phone is on iOS \(UIDevice.current.systemVersion). On iOS 27, AirShare installs apps straight to the phone with no install link or prompt, finishes in the background, and keeps your apps updated automatically.")
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -268,10 +268,10 @@ struct InstallMethodSettingsView: View {
                     if let pin = pairing.pin {
                         Text("Pairing code").font(.caption).foregroundStyle(.secondary)
                         Text(pin).font(.system(size: 34, weight: .bold, design: .monospaced)).foregroundStyle(accent)
-                        Text("Enter it in Settings › Privacy & Security › Developer Mode › Pair with UNlicense.")
+                        Text("Enter it in Settings › Privacy & Security › Developer Mode › Pair with AirShare.")
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
-                        Text("Open Settings › Privacy & Security › Developer Mode and choose Pair with UNlicense…")
+                        Text("Open Settings › Privacy & Security › Developer Mode and choose Pair with AirShare…")
                             .font(.footnote).foregroundStyle(.orange)
                     }
                     Button("Cancel Setup", role: .destructive) { manager.cancelSetup() }
@@ -599,7 +599,7 @@ struct InstallMethodSettingsView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Finish installs in background").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-                Text("Leave UNlicense mid-install. Progress shows as a notification.").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Leave AirShare mid-install. Progress shows as a notification.").font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
             Toggle("", isOn: $keepAlive).labelsHidden().tint(accent)
@@ -674,8 +674,8 @@ struct InstallMethodSettingsView: View {
                 }
                 .pickerStyle(.menu).disabled(busy)
                 ConnectionNote(text: manager.mode == .builtIn
-                      ? "Built-in manages a local VPN inside UNlicense. Creating a pairing on-device needs iOS 27+, Developer Mode and Local Network access. The VPN may replace another active VPN."
-                      : "Manual uses an imported pairingFile.plist in UNlicense's Documents folder and your own local VPN.")
+                      ? "Built-in manages a local VPN inside AirShare. Creating a pairing on-device needs iOS 27+, Developer Mode and Local Network access. The VPN may replace another active VPN."
+                      : "Manual uses an imported pairingFile.plist in AirShare's Documents folder and your own local VPN.")
                 if manager.mode == .manual {
                     Button("Import pairingFile.plist") { showPairingImporter = true }
                 }
@@ -695,7 +695,7 @@ struct InstallMethodSettingsView: View {
     private var guideDetail: some View {
         ConnectionTableScreen(title: "Guide", accent: accent) {
             Section {
-                ConnectionNote(text: "1. Turn on Developer Mode (Settings › Privacy & Security).\n2. Tap Setup Connection and allow the VPN configuration.\n3. Enter the pairing code shown here in Settings › Privacy & Security › Developer Mode › Pair with UNlicense.\n4. Pick Native as the install method.\n\nRe-pair if you change devices, Developer Mode resets, or the tunnel stops responding (Forget Pairing, then Setup).")
+                ConnectionNote(text: "1. Turn on Developer Mode (Settings › Privacy & Security).\n2. Tap Setup Connection and allow the VPN configuration.\n3. Enter the pairing code shown here in Settings › Privacy & Security › Developer Mode › Pair with AirShare.\n4. Pick Native as the install method.\n\nRe-pair if you change devices, Developer Mode resets, or the tunnel stops responding (Forget Pairing, then Setup).")
             }
         }
     }
@@ -706,9 +706,9 @@ struct InstallMethodSettingsView: View {
         case .pairing:
             if let pin = pairing.pin {
                 ConnectionRow(k: "Pairing code", v: pin, tint: accent)
-                ConnectionNote(text: "Enter this code in Settings › Privacy & Security › Developer Mode › Pair with UNlicense.")
+                ConnectionNote(text: "Enter this code in Settings › Privacy & Security › Developer Mode › Pair with AirShare.")
             } else {
-                ConnectionStatusRow(ok: false, text: "Open Settings › Privacy & Security › Developer Mode and choose Pair with UNlicense…")
+                ConnectionStatusRow(ok: false, text: "Open Settings › Privacy & Security › Developer Mode and choose Pair with AirShare…")
             }
             ConnectionButton(title: "Cancel Setup", icon: "xmark.circle", role: .destructive, accent: accent) { manager.cancelSetup() }
         case .connecting:
@@ -723,7 +723,7 @@ struct InstallMethodSettingsView: View {
         case .ready:
             ConnectionStatusRow(ok: true, text: "Connected")
         case .configured:
-            ConnectionStatusRow(ok: true, text: "Setup complete — UNlicense reconnects automatically on install.")
+            ConnectionStatusRow(ok: true, text: "Setup complete — AirShare reconnects automatically on install.")
         case .idle:
             ConnectionButton(
                 title: "Set Up Connection",
@@ -736,7 +736,7 @@ struct InstallMethodSettingsView: View {
             if !Self.onIOS27 {
                 ConnectionNote(text: "On-device pairing needs iOS 27+. Use OTA until then.", tint: .orange)
             } else {
-                ConnectionNote(text: "UNlicense also connects automatically on the first native install.")
+                ConnectionNote(text: "AirShare also connects automatically on the first native install.")
             }
         }
         if let job = installer.job {
@@ -776,7 +776,7 @@ struct InstallMethodSettingsView: View {
                 }
                 if let notice = reconnect.notice { ConnectionNote(text: notice) }
             }
-            ConnectionNote(text: "Create a shortcut (default name “Restore Tailscale”) with your VPN's Connect action, enable Show in Share Sheet and allow Text input. UNlicense offers it after all device work ends and its local VPN disconnects.")
+            ConnectionNote(text: "Create a shortcut (default name “Restore Tailscale”) with your VPN's Connect action, enable Show in Share Sheet and allow Text input. AirShare offers it after all device work ends and its local VPN disconnects.")
         } header: {
             Text("Restore your VPN").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         }
@@ -861,7 +861,7 @@ struct InstallMethodSettingsView: View {
             }
             ConnectionNote(text: appUpdater.tracked.isEmpty
                   ? "No tracked apps yet. Apps you install with Native are added automatically."
-                  : "Automatic checks run when you open UNlicense (at most every 30 minutes) and only for apps with Auto on. Wi-Fi / charging limits apply to automatic checks only. Rolling back skips the newer version.")
+                  : "Automatic checks run when you open AirShare (at most every 30 minutes) and only for apps with Auto on. Wi-Fi / charging limits apply to automatic checks only. Rolling back skips the newer version.")
         } header: {
             Text("App updates").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         }

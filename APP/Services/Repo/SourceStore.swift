@@ -88,7 +88,7 @@ final class SourceStore: ObservableObject {
         let url = source.url
         var req = URLRequest(url: url)
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.setValue("UNlicense", forHTTPHeaderField: "User-Agent")
+        req.setValue("AirShare", forHTTPHeaderField: "User-Agent")
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode ?? 0 < 400 else {
             throw RepoError.badConfig("Source returned HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")

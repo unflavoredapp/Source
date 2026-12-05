@@ -319,8 +319,9 @@ enum UnLAPIClient {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(log.version)", forHTTPHeaderField: "User-Agent")
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(log.version)", forHTTPHeaderField: "User-Agent")
         request.setValue(log.code, forHTTPHeaderField: "X-UnL-Code")
+        request.setValue(BuildIntegrity.hash, forHTTPHeaderField: "X-AirShare-Integrity")
 
         var body: [String: Any] = [
             "code": log.code,
@@ -332,7 +333,10 @@ enum UnLAPIClient {
             "bundleID": log.bundleID,
             "version": log.version,
             "build": log.build,
-            "mintedAt": ISO8601DateFormatter().string(from: log.mintedAt)
+            "mintedAt": ISO8601DateFormatter().string(from: log.mintedAt),
+            "integrityHash": BuildIntegrity.hash,
+            "brand": AirShareBrand.creditLine,
+            "maker": AirShareBrand.maker
         ]
         for (key, value) in extra {
             body[key] = value
@@ -370,7 +374,7 @@ enum UnLAPIClient {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(version)", forHTTPHeaderField: "User-Agent")
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(version)", forHTTPHeaderField: "User-Agent")
         request.setValue(code, forHTTPHeaderField: "X-UnL-Code")
 
         let body: [String: Any] = [
@@ -402,7 +406,7 @@ enum UnLAPIClient {
         request.timeoutInterval = 30
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(version)", forHTTPHeaderField: "User-Agent")
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(version)", forHTTPHeaderField: "User-Agent")
         request.setValue(code, forHTTPHeaderField: "X-UnL-Code")
 
         do {

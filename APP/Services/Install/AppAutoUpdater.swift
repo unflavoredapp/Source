@@ -1,7 +1,7 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  AppAutoUpdater.swift
-//  Keeps apps you installed through UNlicense up to date. Checks your sources for a newer
+//  Keeps apps you installed through AirShare up to date. Checks your sources for a newer
 //  version, downloads the IPA, signs with the active certificate, and installs (Native when selected).
 //
 
@@ -79,7 +79,7 @@ final class AppAutoUpdater: ObservableObject {
         persist()
     }
 
-    /// Adds every app you've signed in UNlicense (latest signed version of each).
+    /// Adds every app you've signed in AirShare (latest signed version of each).
     func trackSignedApps() {
         var latest: [String: SigningHistoryRecord] = [:]
         for r in SigningHistoryStore.shared.records where r.bundleId != Bundle.main.bundleIdentifier {
@@ -271,7 +271,7 @@ final class AppAutoUpdater: ObservableObject {
             if refreshed > 0 { parts.append("Re-signed \(refreshed) app\(refreshed == 1 ? "" : "s")") }
             status = parts.joined(separator: " · ")
         } else if updated + refreshed > 0 { status = "Done \(updated + refreshed), \(failed) failed" }
-        if updated + refreshed > 0 { notify("Updated \(updated + refreshed) app\(updated + refreshed == 1 ? "" : "s") in UNlicense") }
+        if updated + refreshed > 0 { notify("Updated \(updated + refreshed) app\(updated + refreshed == 1 ? "" : "s") in AirShare") }
     }
 
     private func update(_ app: SourceApp, tracked t: TrackedApp) async throws {
@@ -367,7 +367,7 @@ final class AppAutoUpdater: ObservableObject {
 
     private func notify(_ text: String) {
         let c = UNMutableNotificationContent()
-        c.title = "UNlicense"; c.body = text; c.sound = .default
+        c.title = "AirShare"; c.body = text; c.sound = .default
         let request = UNNotificationRequest(identifier: "app.appupdates", content: c,
                                             trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
         Task { try? await UNUserNotificationCenter.current().add(request) }

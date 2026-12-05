@@ -1,0 +1,59 @@
+import CryptoKit
+import Foundation
+
+/// Canonical AirShare brand + build integrity material.
+enum AirShareBrand {
+    static let displayName = "AirShare"
+    static let domain = "airshare.lol"
+    static let siteURL = URL(string: "https://airshare.lol")!
+    /// Stylized maker credit used in watermarks / footers.
+    static let maker = "ᴍƦᴢᴇꜰΛ"
+    static let creditLine = "AirShare.lol Made by ᴍƦᴢᴇꜰΛ"
+    static let poweredLine = "Powered by DELvEK.net"
+    static let bundleID = "lol.airshare.app"
+    static let userAgentPrefix = "AirShare"
+
+    /// Seal key material — rotating this invalidates new DEVICE PASS seals.
+    static let sealMaterial = Data("airshare.lol/AirShare-seal/v1".utf8)
+
+    /// Brand mark embedded into integrity hashes so stripped/rebranded builds diverge.
+    static let tamperMark = "AirShare.lol|ᴍƦᴢᴇꜰΛ|v1"
+}
+
+/// Hashes the installed binary + brand mark so the license API can spot tampered builds.
+enum BuildIntegrity {
+    /// Stable hex SHA-256 for this install of the main executable + brand mark.
+    static var hash: String {
+        var hasher = SHA256()
+        hasher.update(data: Data(AirShareBrand.tamperMark.utf8))
+        hasher.update(data: Data("|".utf8))
+        hasher.update(data: Data((Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID).utf8))
+        hasher.update(data: Data("|".utf8))
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        hasher.update(data: Data("\(version)+\(build)".utf8))
+        hasher.update(data: Data("|".utf8))
+
+        if let url = Bundle.main.executableURL,
+           let handle = try? FileHandle(forReadingFrom: url) {
+            defer { try? handle.close() }
+            // Stream the main Mach-O — any binary patch changes the digest.
+            while true {
+                let chunk = handle.readData(ofLength: 256 * 1024)
+                if chunk.isEmpty { break }
+                hasher.update(data: chunk)
+            }
+        } else if let path = Bundle.main.executablePath,
+                  let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: [.mappedIfSafe]) {
+            hasher.update(data: data)
+        } else {
+            hasher.update(data: Data("missing-executable".utf8))
+        }
+
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static var shortHash: String {
+        String(hash.prefix(16))
+    }
+}

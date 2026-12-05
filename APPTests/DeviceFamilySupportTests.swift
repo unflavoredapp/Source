@@ -1,5 +1,5 @@
 import XCTest
-@testable import UNlicense
+@testable import AirShare
 
 /// Pure-logic coverage for device-family persistence, platform validation,
 /// product-page evid selection, asset gating, and track-id helpers.

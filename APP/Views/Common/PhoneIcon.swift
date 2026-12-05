@@ -1,5 +1,5 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  PhoneIcon.swift
 //  AirShare iPhone render next to the Certificates UDID / “this device” card.
 //  Falls back to a drawn glyph only if the asset is missing.

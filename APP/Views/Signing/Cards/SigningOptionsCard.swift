@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// AirShare `buildOptions`: BUILD OPTIONS with General / Strip / Scrubbers / Plist + UNlicense.
+/// AirShare `buildOptions`: BUILD OPTIONS with General / Strip / Scrubbers / Plist + AirShare.
 struct SigningOptionsCard: SwiftUI.View {
     @Binding var removeProvision: Bool
     @Binding var removeWatchApp: Bool

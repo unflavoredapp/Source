@@ -61,7 +61,7 @@ nonisolated final class IPADownloader: NSObject, URLSessionDownloadDelegate, @un
 
     static func request(for src: URL) -> URLRequest {
         var req = URLRequest(url: src)
-        req.setValue("UNlicense", forHTTPHeaderField: "User-Agent")
+        req.setValue("AirShare", forHTTPHeaderField: "User-Agent")
         return req
     }
 

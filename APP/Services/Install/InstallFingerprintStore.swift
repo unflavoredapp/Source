@@ -144,7 +144,7 @@ final class InstallFingerprintStore: ObservableObject {
     @Published private(set) var boundAppleIDEmail: String?
 
     /// App-local seal key — not a user secret; binds the code to this build family.
-    private static let sealMaterial = Data("UNlicense.cc/UnL-seal/v1".utf8)
+    private static let sealMaterial = AirShareBrand.sealMaterial
 
     private init() {
         if let existing = Self.loadLog() {
@@ -264,7 +264,7 @@ final class InstallFingerprintStore: ObservableObject {
         request.timeoutInterval = 12
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(log.version)", forHTTPHeaderField: "User-Agent")
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(log.version)", forHTTPHeaderField: "User-Agent")
         request.setValue(log.code, forHTTPHeaderField: "X-UnL-Code")
 
         do {
@@ -623,7 +623,7 @@ final class InstallFingerprintStore: ObservableObject {
         let seedB = randomHex(bytes: 4)
         let head = String(randomHex(bytes: 3).prefix(5)) // xxxxx
 
-        let bundleID = Bundle.main.bundleIdentifier ?? "cc.unlicense.app"
+        let bundleID = Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         let vendorID = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
@@ -708,7 +708,7 @@ final class InstallFingerprintStore: ObservableObject {
     private static var keychainQuery: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "cc.unlicense.app") + ".unl-install",
+            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID) + ".airshare-install",
             kSecAttrAccount as String: "install-fingerprint-v1"
         ]
     }

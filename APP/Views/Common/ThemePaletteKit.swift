@@ -1,5 +1,5 @@
 //
-// Ported from AirShare ThemeKit — live accent / particles palette for UNlicense chrome.
+// Ported from AirShare ThemeKit — live accent / particles palette for AirShare chrome.
 //
 
 import SwiftUI

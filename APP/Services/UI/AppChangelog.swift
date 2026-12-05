@@ -13,13 +13,23 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
-            version: "4.3.14",
-            title: "Airshare rebrand & onboarding",
+            version: "4.3.15",
+            title: "Full AirShare identity & integrity",
             dateLabel: "2026-12-05",
             notes: [
-                "Home-screen AppIcon with edge-aligned orange border + transparent in-app Airshare mark",
-                "Airshare first-launch onboarding (DEVICE PASS, local zsign, DELvEKBot / DELvEK.NET links)",
-                "Display name Airshare; FastDecryptBot link replaced with @DELvEKBot",
+                "Bundle ID lol.airshare.app + product name AirShare",
+                "Credit watermark: AirShare.lol Made by ᴍƦᴢᴇꜰΛ",
+                "Build integrity hash reported to license API for tamper detection",
+            ]
+        ),
+        Release(
+            version: "4.3.14",
+            title: "AirShare rebrand & onboarding",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Home-screen AppIcon with edge-aligned orange border + transparent in-app AirShare mark",
+                "AirShare first-launch onboarding (DEVICE PASS, local zsign, DELvEKBot / DELvEK.NET links)",
+                "Display name AirShare; FastDecryptBot link replaced with @DELvEKBot",
             ]
         ),
         Release(

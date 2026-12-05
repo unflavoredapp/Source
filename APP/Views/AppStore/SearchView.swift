@@ -449,7 +449,7 @@ struct SearchView: SwiftUI.View {
                     }
                 }
             }
-            .navigationTitle(floatingTop ? "" : "UNlicense")
+            .navigationTitle(floatingTop ? "" : "AirShare")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(floatingTop && !showsDismissButton ? .hidden : .visible, for: .navigationBar)
             .toolbar {

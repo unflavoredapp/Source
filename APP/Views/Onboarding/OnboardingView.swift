@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Airshare first-launch onboarding — local DEVICE PASS (UnL), no account required.
+/// AirShare first-launch onboarding — local DEVICE PASS (UnL), no account required.
 struct OnboardingView: View {
     var onContinue: () -> Void
 
@@ -28,11 +28,11 @@ struct OnboardingView: View {
         case success
     }
 
-    /// Bumped so existing installs see the Airshare rebrand once.
-    static let completedKey = "Airshare.onboarding.completed.v1"
+    /// Bumped so existing installs see the AirShare rebrand once.
+    static let completedKey = "AirShare.onboarding.completed.v1"
 
     static var isCompleted: Bool {
-        // New key only — prior UnL onboarding completions still see the Airshare intro once.
+        // New key only — prior UnL onboarding completions still see the AirShare intro once.
         UserDefaults.standard.bool(forKey: completedKey)
     }
 
@@ -119,7 +119,7 @@ struct OnboardingView: View {
                         HStack(spacing: 12) {
                             brandMark(side: 40, radius: 12)
                                 .scaleEffect(logoScale)
-                            Text("Airshare")
+                            Text("AirShare")
                                 .font(.system(size: 22, weight: .bold))
                                 .foregroundStyle(.white)
                         }
@@ -319,7 +319,7 @@ struct OnboardingView: View {
                 VStack(spacing: 4) {
                     HStack(spacing: 4) {
                         Text("onboarding_made_by".localized).foregroundStyle(.white.opacity(0.5))
-                        Text("MRZEFv").foregroundStyle(.white)
+                        Text(AirShareBrand.maker).foregroundStyle(.white)
                     }
                     .font(.system(size: 13))
 

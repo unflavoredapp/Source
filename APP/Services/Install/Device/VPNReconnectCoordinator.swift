@@ -1,4 +1,4 @@
-// Brand: UNlicense
+// Brand: AirShare
 import Combine
 import Foundation
 #if canImport(UIKit)
@@ -121,14 +121,14 @@ final class VPNReconnectCoordinator: ObservableObject {
         if isForeground() {
             await runPendingShortcut()
         } else {
-            notice = "Tap the reconnect notification, or return to UNlicense and tap Reconnect VPN."
+            notice = "Tap the reconnect notification, or return to AirShare and tap Reconnect VPN."
             let delivered = await notify(name, id)
             guard requestID == id else {
                 removeNotification(id)
                 return
             }
             if !delivered {
-                notice = "Return to UNlicense and tap Reconnect VPN. Enable UNlicense notifications for a reminder when installation finishes in the background."
+                notice = "Return to AirShare and tap Reconnect VPN. Enable AirShare notifications for a reminder when installation finishes in the background."
             }
         }
     }
@@ -249,7 +249,7 @@ final class VPNReconnectCoordinator: ObservableObject {
                 settings.authorizationStatus == .ephemeral else { return false }
         let content = UNMutableNotificationContent()
         content.title = "Reconnect your VPN"
-        content.body = "UNlicense has finished using its local VPN. Tap to reconnect using \(name)."
+        content.body = "AirShare has finished using its local VPN. Tap to reconnect using \(name)."
         content.sound = .default
         content.userInfo = ["appVPNReconnectID": id]
         do {

@@ -91,7 +91,7 @@ private struct UnlicenseUpdateFeed: Decodable {
         return UpdateManifest(
             version: tag,
             build: build,
-            name: name ?? "UNlicense",
+            name: name ?? "AirShare",
             bundleID: resolvedBundleID,
             iconURL: resolvedIcon,
             changelog: resolvedChangelog,

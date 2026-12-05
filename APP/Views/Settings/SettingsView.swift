@@ -37,7 +37,7 @@ struct SettingsView: View {
                     VStack(spacing: 22) {
                         settingsSection(
                             header: "settings_section_general".localized,
-                            trailing: "Airshare \(UpdateChecker.shared.currentVersion)"
+                            trailing: "AirShare \(UpdateChecker.shared.currentVersion)"
                         ) {
                             settingsLink(
                                 title: "settings_appearance_color".localized,

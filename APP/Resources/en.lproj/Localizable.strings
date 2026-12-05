@@ -39,7 +39,7 @@
 "download" = "Download";
 "install" = "INSTALL";
 "card_footer_install" = "Install";
-"powered_by_delvek" = "powered by DELvEK.NET";
+"powered_by_delvek" = "AirShare.lol Made by ᴍƦᴢᴇꜰΛ · powered by DELvEK.NET";
 "update" = "Update";
 "all" = "All";
 "none" = "None";
@@ -74,7 +74,7 @@
 "language_switch_message" = "The app interface will update immediately after switching languages. Some system components may require a restart to take full effect.";
 "confirm_switch" = "Confirm Switch";
 "icon_default" = "Default";
-"icon_author" = "UNlicense.cc";
+"icon_author" = "AirShare.lol";
 "icon_dark" = "Unlock";
 "icon_gta" = "Pulse";
 "icon_diddy" = "Mach-O";
@@ -248,7 +248,7 @@
 "settings_signing_help_title" = "Help and Support";
 "settings_signing_help_body" = "Import a .p12 and matching .mobileprovision to sign IPAs. Set your UDID so each profile can show whether this device is included. Development and ad-hoc profiles only install on listed devices.";
 "settings_signing_about_title" = "About certificates";
-"settings_signing_about_body" = "UNlicense signs apps with the active certificate. Development and ad-hoc profiles only install on devices listed inside them, so check that this device shows as included.";
+"settings_signing_about_body" = "AirShare signs apps with the active certificate. Development and ad-hoc profiles only install on devices listed inside them, so check that this device shows as included.";
 "settings_signing_add_certificate" = "Add Certificate";
 "settings_signing_add_certificate_detail" = "Import your own .p12 and .mobileprovision.";
 "settings_signing_add_another" = "Add another certificate";
@@ -316,8 +316,8 @@
 "onboarding_minting" = "Decrypting install license";
 "onboarding_continue" = "Continue";
 "onboarding_scanning_title" = "Scanning your device";
-"onboarding_scanning_detail" = "Preparing your local Airshare identity…";
-"onboarding_detecting_footer" = "Airshare · airshare.lol · DELvEK.net";
+"onboarding_scanning_detail" = "Preparing your local AirShare identity…";
+"onboarding_detecting_footer" = "AirShare.lol · Made by ᴍƦᴢᴇꜰΛ · DELvEK.net";
 "onboarding_headline_sign" = "Sign anything.\n";
 "onboarding_headline_local" = "Keep it local.";
 "onboarding_subhead" = "Your signing environment lives on this device. No account needed.";
@@ -329,9 +329,9 @@
 "onboarding_feature_certs_detail" = "Certificates remain protected by the existing certificate store.";
 "onboarding_even_more" = "& even more…";
 "onboarding_no_account" = "No account required to start signing.";
-"onboarding_preparing" = "Preparing Airshare…";
+"onboarding_preparing" = "Preparing AirShare…";
 "onboarding_success_title" = "You're all set.";
-"onboarding_success_detail" = "Airshare is ready to sign, package and install apps locally.";
+"onboarding_success_detail" = "AirShare is ready to sign, package and install apps locally.";
 "onboarding_continue_app" = "Continue to app";
 "onboarding_identity_detected" = "Identity detected";
 "onboarding_made_by" = "Made by";
@@ -502,7 +502,7 @@
 "clear_all" = "Clear All";
 "x_results_found" = "%@ Results Found";
 "finding_best_results" = "Finding the best results for you";
-"app_downgrade" = "UNlicense";
+"app_downgrade" = "AirShare";
 "search_error" = "Search Error";
 "purchasing" = "Purchasing";
 "purchase" = "Purchase";
@@ -979,7 +979,7 @@
 "install_native_mode" = "Connection";
 "install_native_mode_builtin" = "Built-in";
 "install_native_mode_manual" = "Manual";
-"install_native_vpn_stuck" = "The previous local VPN did not disconnect. Turn off UNlicense Local Installation in VPN settings and retry.";
+"install_native_vpn_stuck" = "The previous local VPN did not disconnect. Turn off AirShare Local Installation in VPN settings and retry.";
 "install_native_vpn_disconnecting" = "The previous VPN connection is still disconnecting. Try again in a moment.";
 "install_native_vpn_connect_failed" = "The local VPN did not connect. Check VPN permission and this build's signing profiles, then try again.";
 "install_native_vpn_invalid" = "The local VPN configuration is invalid. Reset VPN settings for this app and try again.";
