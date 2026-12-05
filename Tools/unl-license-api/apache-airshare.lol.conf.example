@@ -4,14 +4,13 @@
 #   certbot --apache -d airshare.lol -d www.airshare.lol
 #   systemctl reload apache2
 #
-# Proxies the same paths as the legacy unlicense.cc front door onto
-# the local unl-license-api (pm2 on 127.0.0.1:3010).
+# Proxies API paths + Node-rendered homepage (/) onto unl-license-api
+# (pm2 on 127.0.0.1:3010). Landing is public/www/{site,css}.js — not static HTML.
 
 <VirtualHost *:80>
     ServerName airshare.lol
     ServerAlias www.airshare.lol
     DocumentRoot /var/www/airshare.lol
-    DirectoryIndex index.html
 
     <Directory /var/www/airshare.lol>
         Options -Indexes +FollowSymLinks
@@ -43,6 +42,10 @@
     ProxyPassReverse /certificates http://127.0.0.1:3010/certificates
     ProxyPass        /sightings    http://127.0.0.1:3010/sightings
     ProxyPassReverse /sightings    http://127.0.0.1:3010/sightings
+
+    # Node homepage (site.js + css.js via Express GET /)
+    ProxyPassMatch   ^/(?:index\.html)?$  http://127.0.0.1:3010/
+    ProxyPassReverse /                    http://127.0.0.1:3010/
 
     ErrorLog ${APACHE_LOG_DIR}/airshare.lol-error.log
     CustomLog ${APACHE_LOG_DIR}/airshare.lol-access.log combined

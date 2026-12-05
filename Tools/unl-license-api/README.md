@@ -4,12 +4,13 @@ Maps minted install IDs (`AS-XXXXX-XXX-XX`, legacy `UnL-…`) to roles for the i
 
 Live on the VPS at `127.0.0.1:3010`, proxied as `https://airshare.lol/...`.
 
-Static homepage lives in `public/www/` — copy to `/var/www/airshare.lol/` on the VPS so `/` is not an empty Apache index.
+Homepage is Node-rendered: `public/www/site.js` + `public/www/css.js`, served by Express at `GET /`. Apache must proxy `/` to `127.0.0.1:3010` (see `apache-airshare.lol.conf.example`). After pulling, `pm2 restart unl-license-api`.
 
 ## Endpoints
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
+| `GET` | `/` | no | AirShare.lol landing (Node: `site.js` + `css.js`) |
 | `GET` | `/health` | no | `{ ok, installs, licenses, appleIds }` |
 | `GET` | `/panel/` | no | Web admin UI (enter `UNL_ADMIN_TOKEN` in-browser) |
 | `GET` | `/updates` | no | App update feed JSON (also warms install row when `X-AS-Code` / `X-UnL-Code` is sent) |
