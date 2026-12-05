@@ -32,9 +32,15 @@ struct SettingsMailView: View {
                             .environmentObject(themeManager)
                             .environmentObject(tabBarStyleManager)
                     } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "paperplane.fill")
-                                .foregroundStyle(accent)
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(accent.opacity(0.16))
+                                    .frame(width: 40, height: 40)
+                                Image(systemName: "paperplane.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(accent)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("mail_admin_title".localized)
                                     .font(contentLook.look.bodyFont(size: 15, weight: .semibold))
@@ -48,7 +54,7 @@ struct SettingsMailView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(metaColor)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 2)
                     }
                     .buttonStyle(.plain)
                 }
@@ -252,7 +258,8 @@ struct SettingsMailView: View {
     }
 
     private func messageRow(_ message: AirMailStore.Message) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let replyCount = message.replies?.count ?? 0
+        return HStack(alignment: .top, spacing: 12) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(message.read ? Color.clear : accent)
                 .frame(width: 3, height: 46)
@@ -278,6 +285,18 @@ struct SettingsMailView: View {
                     .font(contentLook.look.bodyFont(size: 13))
                     .foregroundStyle(metaColor)
                     .lineLimit(2)
+                if replyCount > 0 || message.canReply {
+                    HStack(spacing: 6) {
+                        Image(systemName: replyCount > 0 ? "arrowshape.turn.up.left.fill" : "bubble.left")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(replyCount > 0
+                              ? "mail_row_replied".localized(arguments: ["count": "\(replyCount)"])
+                              : "mail_row_reply".localized)
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(accent.opacity(0.9))
+                    .padding(.top, 2)
+                }
             }
         }
         .padding(.vertical, 12)
@@ -285,7 +304,7 @@ struct SettingsMailView: View {
         .opacity(message.read ? 0.78 : 1)
     }
 
-    private static func shortDate(_ raw: String) -> String {
+    static func shortDate(_ raw: String) -> String {
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let date = iso.date(from: raw) ?? {
@@ -300,7 +319,7 @@ struct SettingsMailView: View {
     }
 }
 
-/// Branded message reader — deep canvas chrome matching in-app popups.
+/// Conversation-style message reader with pinned reply composer.
 struct MailMessageSheet: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var mail = AirMailStore.shared
@@ -311,85 +330,61 @@ struct MailMessageSheet: View {
     @State private var replyText = ""
     @State private var localReplies: [AirMailStore.Reply] = []
     @State private var replyError: String?
+    @State private var justSent = false
     @FocusState private var replyFocused: Bool
+    @Namespace private var threadNS
 
     private var accent: Color { themeManager.accentColor }
     private var liveMessage: AirMailStore.Message {
         mail.messages.first(where: { $0.id == message.id }) ?? message
     }
+    private var threadReplies: [AirMailStore.Reply] {
+        localReplies.isEmpty ? (liveMessage.replies ?? []) : localReplies
+    }
+    private var canSend: Bool {
+        !mail.isReplying && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(AirShareBrand.displayName.uppercased())
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(2)
-                        .foregroundStyle(accent)
-
-                    Text(liveMessage.subject)
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(spacing: 10) {
-                        Text(liveMessage.from?.isEmpty == false ? liveMessage.from! : AirShareBrand.displayName)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(accent)
-                        if let created = liveMessage.createdAt {
-                            Text("·")
-                                .foregroundStyle(.white.opacity(0.35))
-                            Text(SettingsMailView.shortDatePublic(created))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.55))
-                        }
-                    }
-
-                    Rectangle()
-                        .fill(accent.opacity(0.35))
-                        .frame(height: 1)
-
-                    Text(liveMessage.body)
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .lineSpacing(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if let url = liveMessage.url {
-                        Link(destination: url) {
-                            HStack(spacing: 8) {
-                                Text("popup_learn_more".localized)
-                                    .font(.system(size: 15, weight: .semibold))
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 13, weight: .bold))
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        header
+                        incomingBubble
+                        if !threadReplies.isEmpty {
+                            ForEach(threadReplies) { reply in
+                                outgoingBubble(reply)
+                                    .id(reply.id)
                             }
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .background(Capsule().fill(accent))
                         }
-                        .padding(.top, 6)
+                        if justSent {
+                            Text("mail_reply_sent".localized)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+                        Color.clear.frame(height: 8).id("thread-end")
                     }
-
-                    repliesBlock
-
-                    if liveMessage.canReply {
-                        replyComposer
-                    } else {
-                        Text("mail_replies_disabled".localized)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.45))
-                    }
-
-                    Text(AirShareBrand.creditLine)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.4))
-                        .padding(.top, 12)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                    .opacity(reveal ? 1 : 0)
+                    .offset(y: reveal ? 0 : 10)
                 }
-                .padding(22)
-                .padding(.bottom, 16)
-                .opacity(reveal ? 1 : 0)
-                .offset(y: reveal ? 0 : 12)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if liveMessage.canReply {
+                        replyDock
+                    } else {
+                        disabledDock
+                    }
+                }
+                .onChangeCompat(of: threadReplies.count) { _ in
+                    withAnimation(.easeOut(duration: 0.28)) {
+                        proxy.scrollTo("thread-end", anchor: .bottom)
+                    }
+                }
             }
             .background {
                 LinearGradient(
@@ -404,10 +399,13 @@ struct MailMessageSheet: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("mail_conversation".localized)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        onDismiss()
-                    } label: {
+                    Button(action: onDismiss) {
                         Text("done".localized)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
@@ -426,110 +424,177 @@ struct MailMessageSheet: View {
         }
     }
 
-    private var repliesBlock: some View {
-        let replies = localReplies.isEmpty ? (liveMessage.replies ?? []) : localReplies
-        return Group {
-            if !replies.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("mail_your_replies".localized.uppercased())
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(1.2)
-                        .foregroundStyle(.white.opacity(0.45))
-                    ForEach(replies) { reply in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(reply.from ?? "You")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(accent)
-                                Spacer()
-                                if let created = reply.createdAt {
-                                    Text(SettingsMailView.shortDatePublic(created))
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.white.opacity(0.4))
-                                }
-                            }
-                            Text(reply.body)
-                                .font(.system(size: 14))
-                                .foregroundStyle(.white.opacity(0.88))
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.white.opacity(0.06))
-                        )
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(AirShareBrand.displayName.uppercased())
+                .font(.system(size: 11, weight: .bold))
+                .tracking(2)
+                .foregroundStyle(accent)
+            Text(liveMessage.subject)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+            if let created = liveMessage.createdAt {
+                Text(SettingsMailView.shortDate(created))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private var incomingBubble: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(accent.opacity(0.25))
+                    .frame(width: 28, height: 28)
+                    .overlay(
+                        Image(systemName: "airplane")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(accent)
+                    )
+                Text(liveMessage.from?.isEmpty == false ? liveMessage.from! : AirShareBrand.displayName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            Text(liveMessage.body)
+                .font(.system(size: 15))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineSpacing(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let url = liveMessage.url {
+                Link(destination: url) {
+                    HStack(spacing: 6) {
+                        Text("popup_learn_more".localized)
+                            .font(.system(size: 13, weight: .semibold))
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11, weight: .bold))
                     }
+                    .foregroundStyle(accent)
                 }
             }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.07))
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .matchedGeometryEffect(id: "incoming", in: threadNS)
+    }
+
+    private func outgoingBubble(_ reply: AirMailStore.Reply) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            HStack {
+                Spacer(minLength: 40)
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(reply.body)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.black.opacity(0.92))
+                        .multilineTextAlignment(.trailing)
+                    if let created = reply.createdAt {
+                        Text(SettingsMailView.shortDate(created))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.black.opacity(0.45))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(accent)
+                )
+            }
+            Text("mail_you".localized)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.4))
+                .padding(.trailing, 4)
         }
     }
 
-    private var replyComposer: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("mail_reply_title".localized.uppercased())
-                .font(.system(size: 11, weight: .bold))
-                .tracking(1.2)
-                .foregroundStyle(.white.opacity(0.45))
+    private var replyDock: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 1)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("mail_reply_to_airshare".localized)
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(.white.opacity(0.4))
 
-            TextField("mail_reply_placeholder".localized, text: $replyText, axis: .vertical)
-                .lineLimit(3...6)
-                .focused($replyFocused)
-                .padding(12)
-                .foregroundStyle(.white)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-                )
+                HStack(alignment: .bottom, spacing: 10) {
+                    TextField("mail_reply_placeholder".localized, text: $replyText, axis: .vertical)
+                        .lineLimit(1...5)
+                        .focused($replyFocused)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .foregroundStyle(.white)
+                        .background(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(Color.white.opacity(0.1))
+                        )
 
-            if let replyError {
-                Text(replyError)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.orange)
-            }
-
-            Button {
-                Task { await sendReply() }
-            } label: {
-                HStack(spacing: 8) {
-                    if mail.isReplying {
-                        ProgressView().tint(.black)
-                    } else {
-                        Image(systemName: "arrowshape.turn.up.left.fill")
-                        Text("mail_reply_send".localized)
-                            .font(.system(size: 15, weight: .semibold))
+                    Button {
+                        Task { await sendReply() }
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(canSend ? accent : Color.white.opacity(0.12))
+                                .frame(width: 42, height: 42)
+                            if mail.isReplying {
+                                ProgressView().tint(canSend ? .black : .white)
+                            } else {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(canSend ? .black : .white.opacity(0.35))
+                            }
+                        }
                     }
+                    .disabled(!canSend)
+                    .accessibilityLabel("mail_reply_send".localized)
                 }
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(Capsule().fill(accent))
-            }
-            .disabled(mail.isReplying || replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .buttonStyle(.plain)
 
-            Text("mail_reply_hint".localized)
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.4))
+                if let replyError {
+                    Text(replyError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .background(Color.black.opacity(0.92))
         }
-        .padding(.top, 4)
+    }
+
+    private var disabledDock: some View {
+        Text("mail_replies_disabled".localized)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white.opacity(0.45))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(Color.black.opacity(0.9))
     }
 
     private func sendReply() async {
         let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if let reply = await mail.reply(to: liveMessage, body: text) {
-            localReplies.append(reply)
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                localReplies.append(reply)
+                justSent = true
+            }
             replyText = ""
             replyError = nil
             replyFocused = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                withAnimation { justSent = false }
+            }
         } else {
             replyError = mail.lastError ?? "mail_reply_failed".localized
         }
-    }
-}
-
-private extension SettingsMailView {
-    static func shortDatePublic(_ raw: String) -> String {
-        shortDate(raw)
     }
 }
