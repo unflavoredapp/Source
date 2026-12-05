@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { AIR, BLOCKS, ITEMS, isSolid } from "./blocks.js";
+import { AIR, BLOCKS, ITEMS, emptyInventory, isSolid } from "./blocks.js";
 
 const PLAYER_H = 1.7;
 const PLAYER_R = 0.28;
@@ -16,24 +16,23 @@ export class Player {
     this.onGround = false;
     this.health = 100;
     this.maxHealth = 100;
-    this.inventory = {
-      dirt: 8,
-      wood: 6,
-      plank: 0,
-      stone: 0,
-      coal: 0,
-      iron: 0,
-      gold: 0,
-      brick: 0,
-      stick: 0,
+    this.inventory = emptyInventory();
+    Object.assign(this.inventory, {
+      dirt: 12,
+      wood: 16,
+      plank: 8,
+      stone: 8,
+      coal: 2,
+      brick: 8,
+      plaster: 12,
+      stick: 8,
       pick_wood: 1,
-      pick_stone: 0,
-      pick_iron: 0,
-      sword_wood: 0,
-      sword_iron: 0,
-      torch: 0,
-    };
-    this.hotbar = ["pick_wood", "dirt", "wood", "stone", "brick", "sword_wood"];
+      chair: 2,
+      table: 1,
+      lantern: 2,
+      carpet_red: 4,
+    });
+    this.hotbar = ["pick_wood", "plaster", "chair", "table", "lantern", "carpet_red"];
     this.selected = 0;
     this.mining = null;
     this.mineProgress = 0;
@@ -271,7 +270,7 @@ export class Player {
     this.yaw = data.yaw ?? 0;
     this.pitch = data.pitch ?? -0.15;
     this.health = data.health ?? 100;
-    this.inventory = { ...this.inventory, ...(data.inventory || {}) };
+    this.inventory = { ...emptyInventory(), ...this.inventory, ...(data.inventory || {}) };
     this.hotbar = data.hotbar || this.hotbar;
     this.selected = data.selected || 0;
     this.nightsSurvived = data.nightsSurvived || 0;

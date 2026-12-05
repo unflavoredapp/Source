@@ -1,5 +1,12 @@
 import { ITEMS, RECIPES } from "./blocks.js";
 
+const CRAFT_FILTERS = [
+  { id: "all", label: "All" },
+  { id: "walls", label: "Walls" },
+  { id: "furniture", label: "Furnish" },
+  { id: "tools", label: "Tools" },
+];
+
 export class UI {
   constructor(player) {
     this.player = player;
@@ -14,6 +21,7 @@ export class UI {
     this.invBody = document.getElementById("tab-inv");
     this.toastTimer = 0;
     this._hotbarSig = "";
+    this.craftFilter = "all";
     this.bindPanel();
     this.renderHotbar(true);
   }
@@ -101,16 +109,37 @@ export class UI {
   renderCraft() {
     const p = this.player;
     this.craftBody.innerHTML = "";
-    for (const recipe of RECIPES) {
+
+    const filters = document.createElement("div");
+    filters.className = "craft-filters";
+    for (const f of CRAFT_FILTERS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "filter-chip" + (this.craftFilter === f.id ? " active" : "");
+      b.textContent = f.label;
+      b.addEventListener("click", () => {
+        this.craftFilter = f.id;
+        this.renderCraft();
+      });
+      filters.appendChild(b);
+    }
+    this.craftBody.appendChild(filters);
+
+    const list = RECIPES.filter(
+      (r) => this.craftFilter === "all" || r.category === this.craftFilter
+    );
+
+    for (const recipe of list) {
       const ok = recipe.need.every((n) => p.count(n.item) >= n.count);
       const row = document.createElement("div");
       row.className = "craft-row";
       const needStr = recipe.need
         .map((n) => `${ITEMS[n.item]?.glyph || ""} ${n.count} ${ITEMS[n.item]?.name || n.item}`)
         .join(" · ");
+      const tag = recipe.category ? `<em class="tag">${recipe.category}</em>` : "";
       row.innerHTML = `
         <div class="craft-meta">
-          <strong>${ITEMS[recipe.out.item]?.glyph || ""} ${recipe.name}</strong>
+          <strong>${ITEMS[recipe.out.item]?.glyph || ""} ${recipe.name} ${tag}</strong>
           <small>${needStr}</small>
         </div>
       `;
@@ -124,15 +153,20 @@ export class UI {
         if (!recipe.need.every((n) => p.count(n.item) >= n.count)) return;
         for (const n of recipe.need) p.takeItem(n.item, n.count);
         p.addItem(recipe.out.item, recipe.out.count);
-        // equip tools into hotbar
-        if (ITEMS[recipe.out.item]?.tool) {
-          const idx = p.hotbar.findIndex((h) => !h || !ITEMS[h]?.tool);
-          if (idx >= 0) p.hotbar[idx] = recipe.out.item;
-          else p.hotbar[0] = recipe.out.item;
+        const out = ITEMS[recipe.out.item];
+        if (out?.tool || out?.place) {
+          const idx = p.hotbar.findIndex((h) => !h || (!ITEMS[h]?.tool && p.count(h) <= 0));
+          if (out.tool) {
+            const t = p.hotbar.findIndex((h) => !h || !ITEMS[h]?.tool);
+            if (t >= 0) p.hotbar[t] = recipe.out.item;
+            else p.hotbar[0] = recipe.out.item;
+          } else if (idx >= 0 && !p.hotbar.includes(recipe.out.item)) {
+            p.hotbar[idx] = recipe.out.item;
+          }
         }
         this.toast(`Crafted ${recipe.name}`);
         this.renderCraft();
-        this.renderHotbar();
+        this.renderHotbar(true);
       });
       row.appendChild(btn);
       this.craftBody.appendChild(row);
@@ -147,10 +181,17 @@ export class UI {
       this.invBody.innerHTML = "<p>Pack is empty. Dig.</p>";
       return;
     }
+    const order = ["furniture", "walls", "tools", "terrain"];
+    keys.sort((a, b) => {
+      const ca = order.indexOf(ITEMS[a]?.category || "terrain");
+      const cb = order.indexOf(ITEMS[b]?.category || "terrain");
+      return ca - cb || a.localeCompare(b);
+    });
     for (const key of keys) {
       const row = document.createElement("div");
       row.className = "inv-row";
-      row.innerHTML = `<span>${ITEMS[key]?.glyph || ""} ${ITEMS[key]?.name || key}</span><strong>×${p.count(key)}</strong>`;
+      const cat = ITEMS[key]?.category || "";
+      row.innerHTML = `<span>${ITEMS[key]?.glyph || ""} ${ITEMS[key]?.name || key} <em class="tag">${cat}</em></span><strong>×${p.count(key)}</strong>`;
       if (ITEMS[key]?.place || ITEMS[key]?.tool) {
         const btn = document.createElement("button");
         btn.className = "ghost-btn";
@@ -159,7 +200,7 @@ export class UI {
         btn.style.fontSize = "0.8rem";
         btn.addEventListener("click", () => {
           p.hotbar[p.selected] = key;
-          this.renderHotbar();
+          this.renderHotbar(true);
           this.toast(`${ITEMS[key].name} equipped`);
         });
         row.appendChild(btn);

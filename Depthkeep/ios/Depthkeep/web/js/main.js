@@ -3,7 +3,8 @@ import { World } from "./world.js";
 import { Player } from "./player.js";
 import { ZombieSystem } from "./zombies.js";
 import { UI } from "./ui.js";
-import { hasSave, loadSave, writeSave } from "./save.js";
+import { emptyInventory } from "./blocks.js";
+import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
 
 const canvas = document.getElementById("game");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -78,36 +79,39 @@ function applySky() {
 }
 
 function startNew() {
+  clearSave();
   world.generate(Math.floor(Math.random() * 100000));
   world.rebuildMesh();
   player.spawnAt(world.spawn);
-  player.yaw = Math.PI * 0.2;
-  player.pitch = -0.28;
+  player.yaw = 0; // look toward -Z into the keep doorway
+  player.pitch = -0.12;
   player.syncCamera();
-  player.inventory = {
-    dirt: 8,
-    wood: 8,
-    plank: 0,
-    stone: 0,
-    coal: 0,
-    iron: 0,
-    gold: 0,
-    brick: 4,
-    stick: 0,
+  player.inventory = emptyInventory();
+  Object.assign(player.inventory, {
+    dirt: 12,
+    wood: 16,
+    plank: 8,
+    stone: 8,
+    coal: 2,
+    brick: 8,
+    plaster: 12,
+    wood_panel: 8,
+    stick: 8,
     pick_wood: 1,
-    pick_stone: 0,
-    pick_iron: 0,
-    sword_wood: 0,
-    sword_iron: 0,
-    torch: 0,
-  };
-  player.hotbar = ["pick_wood", "dirt", "wood", "brick", "stone", "sword_wood"];
+    chair: 2,
+    table: 1,
+    bed: 1,
+    lantern: 2,
+    carpet_red: 4,
+    door: 1,
+  });
+  player.hotbar = ["pick_wood", "plaster", "chair", "table", "lantern", "carpet_red"];
   player.nightsSurvived = 0;
   player.blocksMined = 0;
   zombies.clear();
   dayTime = 0.22;
   enterPlay();
-  ui.toast("Gather timber. Raise walls before night.");
+  ui.toast("Furnish the keep — walls, chairs, lanterns.");
 }
 
 function continueSave() {

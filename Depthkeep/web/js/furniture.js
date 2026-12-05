@@ -1,0 +1,164 @@
+import * as THREE from "three";
+
+function mat(color, opts = {}) {
+  return new THREE.MeshLambertMaterial({ color, ...opts });
+}
+
+function box(w, h, d, color, x, y, z, opts) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color, opts));
+  m.position.set(x, y, z);
+  return m;
+}
+
+/** Build a decorative furniture mesh centered in a 1x1 floor cell. */
+export function createFurnitureMesh(shape, color) {
+  const g = new THREE.Group();
+  const wood = color || 0x8b5a2b;
+  const dark = 0x3a2a1c;
+  const cloth = 0x6b3a4a;
+  const metal = 0x6a6a6a;
+
+  switch (shape) {
+    case "chair": {
+      g.add(box(0.55, 0.08, 0.55, wood, 0, 0.42, 0));
+      g.add(box(0.55, 0.55, 0.08, wood, 0, 0.72, -0.24));
+      g.add(box(0.08, 0.42, 0.08, dark, -0.2, 0.21, -0.2));
+      g.add(box(0.08, 0.42, 0.08, dark, 0.2, 0.21, -0.2));
+      g.add(box(0.08, 0.42, 0.08, dark, -0.2, 0.21, 0.2));
+      g.add(box(0.08, 0.42, 0.08, dark, 0.2, 0.21, 0.2));
+      break;
+    }
+    case "stool": {
+      g.add(box(0.42, 0.08, 0.42, wood, 0, 0.38, 0));
+      g.add(box(0.08, 0.38, 0.08, dark, -0.14, 0.19, -0.14));
+      g.add(box(0.08, 0.38, 0.08, dark, 0.14, 0.19, -0.14));
+      g.add(box(0.08, 0.38, 0.08, dark, -0.14, 0.19, 0.14));
+      g.add(box(0.08, 0.38, 0.08, dark, 0.14, 0.19, 0.14));
+      break;
+    }
+    case "table": {
+      g.add(box(0.9, 0.08, 0.9, wood, 0, 0.72, 0));
+      g.add(box(0.1, 0.7, 0.1, dark, -0.35, 0.35, -0.35));
+      g.add(box(0.1, 0.7, 0.1, dark, 0.35, 0.35, -0.35));
+      g.add(box(0.1, 0.7, 0.1, dark, -0.35, 0.35, 0.35));
+      g.add(box(0.1, 0.7, 0.1, dark, 0.35, 0.35, 0.35));
+      break;
+    }
+    case "desk": {
+      g.add(box(0.95, 0.08, 0.55, wood, 0, 0.7, 0));
+      g.add(box(0.95, 0.45, 0.1, wood, 0, 0.42, -0.22));
+      g.add(box(0.12, 0.7, 0.5, dark, -0.4, 0.35, 0));
+      g.add(box(0.12, 0.7, 0.5, dark, 0.4, 0.35, 0));
+      break;
+    }
+    case "bed": {
+      g.add(box(0.95, 0.18, 0.95, wood, 0, 0.18, 0));
+      g.add(box(0.9, 0.14, 0.7, cloth, 0, 0.32, 0.05));
+      g.add(box(0.9, 0.12, 0.22, 0xd8cbb5, 0, 0.34, -0.32));
+      g.add(box(0.95, 0.45, 0.08, wood, 0, 0.4, -0.44));
+      break;
+    }
+    case "sofa": {
+      g.add(box(0.95, 0.22, 0.55, 0x4a5e72, 0, 0.28, 0.05));
+      g.add(box(0.95, 0.4, 0.12, 0x3a4a5a, 0, 0.45, -0.22));
+      g.add(box(0.12, 0.35, 0.55, 0x3a4a5a, -0.42, 0.4, 0.05));
+      g.add(box(0.12, 0.35, 0.55, 0x3a4a5a, 0.42, 0.4, 0.05));
+      break;
+    }
+    case "chest": {
+      g.add(box(0.7, 0.45, 0.45, wood, 0, 0.28, 0));
+      g.add(box(0.72, 0.08, 0.47, dark, 0, 0.52, 0));
+      g.add(box(0.12, 0.08, 0.06, 0xd4a35c, 0, 0.36, 0.24));
+      break;
+    }
+    case "cabinet": {
+      g.add(box(0.7, 0.95, 0.4, wood, 0, 0.48, 0));
+      g.add(box(0.02, 0.7, 0.02, dark, 0, 0.5, 0.21));
+      g.add(box(0.08, 0.04, 0.04, 0xd4a35c, 0.15, 0.5, 0.22));
+      g.add(box(0.08, 0.04, 0.04, 0xd4a35c, -0.15, 0.5, 0.22));
+      break;
+    }
+    case "bookshelf": {
+      g.add(box(0.85, 0.95, 0.35, wood, 0, 0.48, 0));
+      g.add(box(0.75, 0.06, 0.28, dark, 0, 0.3, 0.02));
+      g.add(box(0.75, 0.06, 0.28, dark, 0, 0.55, 0.02));
+      g.add(box(0.75, 0.06, 0.28, dark, 0, 0.8, 0.02));
+      g.add(box(0.12, 0.18, 0.08, 0xa83828, -0.25, 0.42, 0.12));
+      g.add(box(0.12, 0.18, 0.08, 0x2f4f8e, -0.08, 0.42, 0.12));
+      g.add(box(0.12, 0.18, 0.08, 0x3f6b4a, 0.1, 0.42, 0.12));
+      g.add(box(0.12, 0.18, 0.08, 0xb8963b, 0.28, 0.42, 0.12));
+      break;
+    }
+    case "throne": {
+      g.add(box(0.7, 0.18, 0.65, 0x8a6b2e, 0, 0.45, 0));
+      g.add(box(0.7, 0.85, 0.12, 0x8a6b2e, 0, 0.9, -0.26));
+      g.add(box(0.12, 0.45, 0.65, 0x6e5520, -0.3, 0.7, 0));
+      g.add(box(0.12, 0.45, 0.65, 0x6e5520, 0.3, 0.7, 0));
+      g.add(box(0.2, 0.1, 0.1, 0xd4a35c, 0, 1.35, -0.26));
+      break;
+    }
+    case "carpet": {
+      g.add(box(0.95, 0.04, 0.95, color || 0x8e2f2f, 0, 0.02, 0));
+      break;
+    }
+    case "lantern": {
+      g.add(box(0.18, 0.35, 0.18, metal, 0, 0.45, 0));
+      g.add(box(0.22, 0.08, 0.22, dark, 0, 0.64, 0));
+      const glow = box(0.14, 0.18, 0.14, 0xffc56e, 0, 0.48, 0, { emissive: 0xffa040, emissiveIntensity: 0.85 });
+      g.add(glow);
+      break;
+    }
+    case "plant": {
+      g.add(box(0.35, 0.28, 0.35, 0x7a4a32, 0, 0.14, 0));
+      g.add(box(0.12, 0.35, 0.12, 0x3f6b4a, 0, 0.45, 0));
+      g.add(box(0.28, 0.12, 0.28, 0x4f7a45, 0, 0.62, 0));
+      break;
+    }
+    case "barrel": {
+      g.add(box(0.55, 0.7, 0.55, wood, 0, 0.35, 0));
+      g.add(box(0.58, 0.06, 0.58, metal, 0, 0.18, 0));
+      g.add(box(0.58, 0.06, 0.58, metal, 0, 0.52, 0));
+      break;
+    }
+    case "crate": {
+      g.add(box(0.65, 0.5, 0.65, wood, 0, 0.25, 0));
+      g.add(box(0.68, 0.04, 0.04, dark, 0, 0.25, 0));
+      g.add(box(0.04, 0.04, 0.68, dark, 0, 0.25, 0));
+      break;
+    }
+    case "stove": {
+      g.add(box(0.7, 0.55, 0.55, 0x3a3a3a, 0, 0.28, 0));
+      g.add(box(0.2, 0.45, 0.2, metal, 0.15, 0.75, -0.1));
+      g.add(box(0.35, 0.08, 0.35, 0x222222, 0, 0.58, 0.05));
+      g.add(box(0.2, 0.08, 0.2, 0xff6a2a, 0, 0.3, 0.28, { emissive: 0xff4a10, emissiveIntensity: 0.6 }));
+      break;
+    }
+    case "curtain": {
+      g.add(box(0.7, 0.95, 0.06, cloth, 0, 0.5, 0));
+      g.add(box(0.75, 0.06, 0.08, dark, 0, 0.95, 0));
+      break;
+    }
+    case "window": {
+      g.add(box(0.85, 0.85, 0.08, wood, 0, 0.5, 0));
+      g.add(box(0.65, 0.65, 0.04, 0x9ec9d4, 0, 0.5, 0.02, { transparent: true, opacity: 0.55 }));
+      g.add(box(0.04, 0.65, 0.05, wood, 0, 0.5, 0.03));
+      g.add(box(0.65, 0.04, 0.05, wood, 0, 0.5, 0.03));
+      break;
+    }
+    case "door": {
+      g.add(box(0.7, 0.95, 0.1, wood, 0, 0.48, 0));
+      g.add(box(0.08, 0.08, 0.06, 0xd4a35c, 0.22, 0.48, 0.06));
+      break;
+    }
+    case "banner": {
+      g.add(box(0.06, 0.95, 0.06, dark, 0, 0.5, -0.2));
+      g.add(box(0.55, 0.7, 0.04, color || 0xa83828, 0, 0.55, -0.1));
+      break;
+    }
+    default: {
+      g.add(box(0.6, 0.6, 0.6, wood, 0, 0.3, 0));
+    }
+  }
+
+  return g;
+}

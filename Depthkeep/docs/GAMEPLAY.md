@@ -12,3 +12,12 @@ Original mobile dig-and-defend loop inspired by classic voxel survival (CastleMi
 ## Progression
 
 Wood pick → stone pick → iron pick, plus keep bricks (stone + coal) for fortifying the courtyard spawn pad.
+
+## Sandbox building
+
+Craft menu filters: **Walls**, **Furnish**, **Tools**.
+
+- **Interior walls:** plaster, wood panel, stone tile, marble, glass, wallpapers, half-timber, castle trim
+- **Furniture:** chair, stool, table, desk, bed, sofa, chest, cabinet, bookshelf, barrel, crate, stove, throne, carpets, lantern, plant, curtain, window, door, banner
+
+You spawn beside a furnished starter keep to show the sandbox loop immediately.

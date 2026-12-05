@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { AIR, BLOCKS, blockColor, isSolid } from "./blocks.js";
+import { AIR, BLOCKS, blockColor, isOpaque, isShaped, isSolid } from "./blocks.js";
+import { createFurnitureMesh } from "./furniture.js";
 
 export const WORLD_W = 64;
 export const WORLD_H = 36;
@@ -40,6 +41,8 @@ export class World {
     this.sizeZ = WORLD_D;
     this.blocks = new Uint8Array(this.sizeX * this.sizeY * this.sizeZ);
     this.mesh = null;
+    this.furnitureGroup = new THREE.Group();
+    this.scene.add(this.furnitureGroup);
     this.dirty = true;
     this.spawn = { x: WORLD_W / 2, y: 20, z: WORLD_D / 2 };
   }
@@ -133,13 +136,56 @@ export class World {
         }
       }
     }
-    // Starter brick marker / mini keep corner
-    this.set(cx - 3, padY + 1, cz - 3, 9);
-    this.set(cx - 3, padY + 2, cz - 3, 9);
-    this.set(cx + 3, padY + 1, cz - 3, 9);
-    this.set(cx + 3, padY + 2, cz - 3, 9);
+    // Starter keep shell + furnished interior showcase
+    const roomMinX = cx - 3;
+    const roomMaxX = cx + 3;
+    const roomMinZ = cz - 3;
+    const roomMaxZ = cz + 1;
+    for (let z = roomMinZ; z <= roomMaxZ; z++) {
+      for (let x = roomMinX; x <= roomMaxX; x++) {
+        this.set(x, padY, z, 10); // plank floor
+        const edge =
+          x === roomMinX || x === roomMaxX || z === roomMinZ || z === roomMaxZ;
+        const doorway = z === roomMaxZ && x >= cx - 1 && x <= cx;
+        for (let y = 1; y <= 3; y++) {
+          if (edge && !doorway) {
+            // Glass windows at mid-height on side walls
+            const windowSlot =
+              y === 2 && (x === roomMinX || x === roomMaxX) && z > roomMinZ && z < roomMaxZ;
+            this.set(x, padY + y, z, windowSlot ? 16 : 12);
+          } else {
+            this.set(x, padY + y, z, AIR);
+          }
+        }
+        this.set(x, padY + 4, z, 13); // wood panel ceiling
+      }
+    }
+    // Door in the entry gap
+    this.set(cx - 1, padY + 1, roomMaxZ, 39);
 
-    this.spawn = { x: cx + 0.5, y: padY + 2, z: cz + 0.5 };
+    // Furniture layout inside
+    this.set(cx, padY + 1, cz - 1, 29); // red carpet
+    this.set(cx + 1, padY + 1, cz - 1, 29);
+    this.set(cx - 1, padY + 1, cz - 2, 22); // table
+    this.set(cx - 2, padY + 1, cz - 2, 21); // chair
+    this.set(cx, padY + 1, cz - 2, 36); // stool
+    this.set(cx + 2, padY + 1, cz - 2, 23); // bed
+    this.set(cx + 2, padY + 1, cz - 1, 24); // chest
+    this.set(cx - 2, padY + 1, cz - 1, 25); // bookshelf
+    this.set(cx - 2, padY + 1, roomMinZ + 1, 32); // plant
+    this.set(cx + 1, padY + 1, roomMinZ + 1, 31); // lantern
+    this.set(cx, padY + 1, roomMinZ + 1, 35); // desk
+    this.set(roomMinX + 1, padY + 1, roomMinZ + 1, 40); // banner
+    this.set(cx + 2, padY + 1, roomMinZ + 1, 33); // barrel
+    this.set(cx - 1, padY + 1, cz - 1, 42); // crate
+
+    // Outer keep towers
+    this.set(cx - 4, padY + 1, cz - 4, 9);
+    this.set(cx - 4, padY + 2, cz - 4, 9);
+    this.set(cx + 4, padY + 1, cz - 4, 9);
+    this.set(cx + 4, padY + 2, cz - 4, 9);
+
+    this.spawn = { x: cx + 0.5, y: padY + 1.2, z: cz + 3.8 };
     this.dirty = true;
   }
 
@@ -160,28 +206,51 @@ export class World {
       { n: [-1, 0, 0], e: [[0, 0, 1], [0, 0, 0], [0, 1, 0], [0, 1, 1]], dir: [-1, 0, 0] },
     ];
 
+    // Clear prior furniture meshes
+    while (this.furnitureGroup.children.length) {
+      const child = this.furnitureGroup.children.pop();
+      child.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+    }
+
     for (let y = 0; y < this.sizeY; y++) {
       for (let z = 0; z < this.sizeZ; z++) {
         for (let x = 0; x < this.sizeX; x++) {
           const id = this.get(x, y, z);
           if (!id || !BLOCKS[id]) continue;
+
+          if (isShaped(id)) {
+            const def = BLOCKS[id];
+            const prop = createFurnitureMesh(def.shape, def.color);
+            prop.position.set(x + 0.5, y, z + 0.5);
+            this.furnitureGroup.add(prop);
+            continue;
+          }
+
           const base = blockColor(id);
           const cr = ((base >> 16) & 255) / 255;
           const cg = ((base >> 8) & 255) / 255;
           const cb = (base & 255) / 255;
+          const glass = id === 16;
 
           for (const face of faces) {
             const nx = x + face.dir[0];
             const ny = y + face.dir[1];
             const nz = z + face.dir[2];
             const neighbor = this.inBounds(nx, ny, nz) ? this.get(nx, ny, nz) : AIR;
-            if (isSolid(neighbor)) continue;
+            if (isOpaque(neighbor)) continue;
 
             const shade = 0.65 + 0.35 * Math.max(0, face.n[1]) + 0.12 * Math.max(0, face.n[0]);
+            const alphaBoost = glass ? 0.85 : 1;
             for (const [ex, ey, ez] of face.e) {
               positions.push(x + ex, y + ey, z + ez);
               normals.push(face.n[0], face.n[1], face.n[2]);
-              colors.push(cr * shade, cg * shade, cb * shade);
+              colors.push(cr * shade * alphaBoost, cg * shade * alphaBoost, cb * shade * alphaBoost);
             }
             indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
             v += 4;
@@ -249,8 +318,12 @@ export class World {
     let face = [0, 0, 0];
 
     for (let i = 0; i < 80; i++) {
-      if (this.inBounds(x, y, z) && isSolid(this.get(x, y, z))) {
-        return { x, y, z, face, dist };
+      if (this.inBounds(x, y, z)) {
+        const id = this.get(x, y, z);
+        // Hit solid walls and any placed prop (furniture/carpet/lantern)
+        if (id && (isSolid(id) || isShaped(id))) {
+          return { x, y, z, face, dist };
+        }
       }
       if (tMaxX < tMaxY) {
         if (tMaxX < tMaxZ) {

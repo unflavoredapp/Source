@@ -1,4 +1,4 @@
-const KEY = "depthkeep.save.v1";
+const KEY = "depthkeep.save.v2";
 
 export function hasSave() {
   try {
