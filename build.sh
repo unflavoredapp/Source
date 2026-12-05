@@ -7,7 +7,7 @@
 #
 set -uo pipefail   # NOT -e: failures are caught and explained below
 
-APP_NAME="${APP_NAME:-UNlicense}"
+APP_NAME="${APP_NAME:-AirShare}"
 SCHEME="${SCHEME:-APP}"
 CONFIG="${CONFIG:-Release}"
 
