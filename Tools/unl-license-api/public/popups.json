@@ -1,18 +1,19 @@
 {
-  "updatedAt": "2026-12-05T20:50:00Z",
+  "updatedAt": "2026-12-05T20:55:00Z",
   "popups": [
     {
-      "id": "airshare-about-popups-v1",
+      "id": "airshare-broadcast-popups-v2",
       "title": "What's New",
       "heading": "Pushable in-app popups",
-      "body": "AirShare can show announcements on launch from airshare.lol/popups.\nEdit public/popups.json (or data/popups.json) and restart the API to push a new sheet to devices.\nEach popup id is shown once per install.",
+      "body": "Broadcast popups (no codes/vendors/roles) go to everyone.\nTargeted popups only hit matching AS License codes, vendor IDs, or roles.",
       "notes": [
-        "Edit Tools/unl-license-api/public/popups.json (or data/popups.json on the VPS)",
-        "Bump the id when you want everyone to see a new sheet",
-        "Optional: minVersion, maxVersion, expiresAt, priority, url"
+        "Broadcast: omit codes / vendorIDs / roles (or audience: all)",
+        "Target devices: set codes: [\"AS-XXXXX-XXX-XX\", ...] and audience: targeted",
+        "Or vendorIDs / roles: [\"vip\",\"operator\"]",
+        "POST /admin/popups with admin token to append one popup"
       ],
       "style": "announcement",
-      "priority": 10
+      "priority": 5
     }
   ]
 }

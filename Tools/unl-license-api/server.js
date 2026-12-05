@@ -1200,9 +1200,89 @@ function loadPopups() {
   return { updatedAt: new Date().toISOString(), popups: [] };
 }
 
-// Pushable in-app popups — cold-start sheets on devices (id shown once)
-app.get(['/popups', '/announcements'], (_req, res) => {
-  res.type('application/json').json(loadPopups());
+function savePopups(payload) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(POPUPS_DATA_PATH, JSON.stringify(payload, null, 2));
+}
+
+function asStringList(value) {
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v || '').trim()).filter(Boolean);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(/[\s,]+/).map((v) => v.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function popupAudience(popup) {
+  const codes = asStringList(popup.codes || popup.targetCodes || popup.asCodes)
+    .map((c) => normalizeCode(c))
+    .filter((c) => isLicenseCode(c));
+  const vendorIDs = asStringList(popup.vendorIDs || popup.vendors || popup.devices)
+    .map((v) => v.toLowerCase());
+  const roles = asStringList(popup.roles || popup.privileges || popup.audienceRoles)
+    .map((r) => r.toLowerCase());
+  const explicit = String(popup.audience || popup.target || '').toLowerCase();
+  const targeted = explicit === 'targeted'
+    || explicit === 'codes'
+    || codes.length > 0
+    || vendorIDs.length > 0
+    || roles.length > 0;
+  return { codes, vendorIDs, roles, targeted };
+}
+
+/** Filter popups for one install. Broadcast (no targets) always pass; targeted must match. */
+function popupsForDevice(feed, { code, vendorID, role }) {
+  const normalizedCode = isLicenseCode(code) ? normalizeCode(code) : '';
+  const vendor = String(vendorID || '').trim().toLowerCase();
+  const roleName = String(role || 'standard').trim().toLowerCase();
+  const out = [];
+  for (const popup of feed.popups || []) {
+    if (!popup || typeof popup !== 'object') continue;
+    const audience = popupAudience(popup);
+    if (!audience.targeted) {
+      out.push(popup);
+      continue;
+    }
+    let match = false;
+    if (audience.codes.length && normalizedCode && audience.codes.includes(normalizedCode)) {
+      match = true;
+    }
+    if (audience.vendorIDs.length && vendor && audience.vendorIDs.includes(vendor)) {
+      match = true;
+    }
+    if (audience.roles.length && audience.roles.includes(roleName)) {
+      match = true;
+    }
+    if (match) out.push(popup);
+  }
+  return {
+    updatedAt: feed.updatedAt || null,
+    targeted: true,
+    code: normalizedCode || null,
+    popups: out
+  };
+}
+
+// Pushable in-app popups — filtered per AS License / vendor / role when targeted
+app.get(['/popups', '/announcements'], (req, res) => {
+  const feed = loadPopups();
+  const code = licenseCodeFrom(req);
+  const vendorID = String(
+    req.get('x-airshare-vendor') ||
+      req.get('x-as-vendor') ||
+      req.query.vendorID ||
+      req.query.vendor ||
+      ''
+  ).trim();
+  let role = 'standard';
+  if (isLicenseCode(code)) {
+    const db = loadDb();
+    role = roleOf(db, code);
+  }
+  const filtered = popupsForDevice(feed, { code, vendorID, role });
+  res.type('application/json').json(filtered);
 });
 
 app.put('/admin/popups', (req, res) => {
@@ -1217,12 +1297,62 @@ app.put('/admin/popups', (req, res) => {
     popups
   };
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(POPUPS_DATA_PATH, JSON.stringify(next, null, 2));
+    savePopups(next);
   } catch (err) {
     return res.status(500).json({ error: 'write_failed', message: String(err && err.message || err) });
   }
   res.json({ ok: true, popups: next });
+});
+
+/** Append one popup (optionally targeted to codes / vendors / roles). */
+app.post('/admin/popups', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const id = String(body.id || '').trim();
+  const title = String(body.title || '').trim();
+  const heading = body.heading != null ? String(body.heading) : undefined;
+  const text = body.body != null ? String(body.body) : (Array.isArray(body.notes) ? body.notes.join('\n') : '');
+  if (!id || !title || !text) {
+    return res.status(400).json({
+      error: 'invalid_popup',
+      message: 'id, title, and body (or notes) are required'
+    });
+  }
+  const feed = loadPopups();
+  const popups = Array.isArray(feed.popups) ? feed.popups.slice() : [];
+  const nextPopup = {
+    id,
+    title,
+    heading: heading || title,
+    body: text,
+    notes: Array.isArray(body.notes) ? body.notes.map(String) : undefined,
+    style: body.style || 'announcement',
+    priority: body.priority != null ? Number(body.priority) : 50,
+    minVersion: body.minVersion || undefined,
+    maxVersion: body.maxVersion || undefined,
+    expiresAt: body.expiresAt || undefined,
+    url: body.url || undefined,
+    audience: body.audience || undefined,
+    codes: asStringList(body.codes || body.targetCodes || body.asCodes).map(normalizeCode).filter(isLicenseCode),
+    vendorIDs: asStringList(body.vendorIDs || body.vendors || body.devices),
+    roles: asStringList(body.roles || body.privileges).map((r) => r.toLowerCase())
+  };
+  if (!nextPopup.codes.length) delete nextPopup.codes;
+  if (!nextPopup.vendorIDs.length) delete nextPopup.vendorIDs;
+  if (!nextPopup.roles.length) delete nextPopup.roles;
+  if (nextPopup.codes || nextPopup.vendorIDs || nextPopup.roles) {
+    nextPopup.audience = nextPopup.audience || 'targeted';
+  }
+  const idx = popups.findIndex((p) => p && p.id === id);
+  if (idx >= 0) popups[idx] = { ...popups[idx], ...nextPopup };
+  else popups.unshift(nextPopup);
+  const next = { updatedAt: new Date().toISOString(), popups };
+  try {
+    savePopups(next);
+  } catch (err) {
+    return res.status(500).json({ error: 'write_failed', message: String(err && err.message || err) });
+  }
+  res.json({ ok: true, popup: nextPopup, count: popups.length });
 });
 
 app.get('/admin/popups', (req, res) => {

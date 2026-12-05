@@ -1,6 +1,7 @@
 import Foundation
 
 /// Remote + local in-app popups (What's New / announcements) pushed from airshare.lol.
+/// Targeted popups can address AS License codes, vendor IDs, and/or roles.
 @MainActor
 final class InAppPopupStore: ObservableObject {
     static let shared = InAppPopupStore()
@@ -20,10 +21,25 @@ final class InAppPopupStore: ObservableObject {
         var expiresAt: String?
         var priority: Int?
         var url: URL?
+        /// `all` (default) or `targeted`
+        var audience: String?
+        /// AS License codes this popup is limited to (when targeted).
+        var codes: [String]?
+        var targetCodes: [String]?
+        var asCodes: [String]?
+        /// `identifierForVendor` strings (case-insensitive).
+        var vendorIDs: [String]?
+        var vendors: [String]?
+        var devices: [String]?
+        /// Role names: standard, vip, premium, operator, …
+        var roles: [String]?
+        var privileges: [String]?
     }
 
     struct Feed: Codable {
         var updatedAt: String?
+        var targeted: Bool?
+        var code: String?
         var popups: [RemotePopup]
     }
 
@@ -65,7 +81,7 @@ final class InAppPopupStore: ObservableObject {
         presentNext()
     }
 
-    /// Cold start: local What's New first, then any remote push popups.
+    /// Cold start: local What's New first, then any remote push popups (device-filtered).
     func prepareLaunchPopups() async {
         enqueueLocalWhatsNewIfNeeded()
         await refreshRemote(force: false)
@@ -83,6 +99,18 @@ final class InAppPopupStore: ObservableObject {
             request.cachePolicy = force ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue("\(AirShareBrand.userAgentPrefix)/Popups", forHTTPHeaderField: "User-Agent")
+
+            let fingerprint = InstallFingerprintStore.shared
+            let code = fingerprint.code
+            if !code.isEmpty {
+                AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+            }
+            let vendor = fingerprint.log.vendorID
+            if !vendor.isEmpty, vendor != "unknown" {
+                request.setValue(vendor, forHTTPHeaderField: "X-AirShare-Vendor")
+            }
+            request.setValue(fingerprint.privilege.rawValue, forHTTPHeaderField: "X-AirShare-Role")
+
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
@@ -123,6 +151,10 @@ final class InAppPopupStore: ObservableObject {
 
     private func enqueueRemote(_ popups: [RemotePopup]) {
         let appVersion = UpdateChecker.shared.currentVersion
+        let fingerprint = InstallFingerprintStore.shared
+        let deviceCode = fingerprint.code.uppercased()
+        let deviceVendor = fingerprint.log.vendorID.lowercased()
+        let deviceRole = fingerprint.privilege.rawValue.lowercased()
         let now = Date()
         let sorted = popups.sorted { ($0.priority ?? 0) > ($1.priority ?? 0) }
         for popup in sorted {
@@ -133,6 +165,9 @@ final class InAppPopupStore: ObservableObject {
             if let minV = popup.minVersion, !minV.isEmpty, Self.compareVersion(appVersion, minV) < 0 { continue }
             if let maxV = popup.maxVersion, !maxV.isEmpty, Self.compareVersion(appVersion, maxV) > 0 { continue }
             if let exp = popup.expiresAt, let date = Self.parseDate(exp), date < now { continue }
+            guard Self.matchesAudience(popup, code: deviceCode, vendor: deviceVendor, role: deviceRole) else {
+                continue
+            }
 
             let notes = popup.notes ?? popup.body
                 .components(separatedBy: CharacterSet.newlines)
@@ -151,6 +186,33 @@ final class InAppPopupStore: ObservableObject {
                 )
             )
         }
+    }
+
+    /// Broadcast when no target lists; otherwise require a codes / vendor / role hit.
+    private static func matchesAudience(
+        _ popup: RemotePopup,
+        code: String,
+        vendor: String,
+        role: String
+    ) -> Bool {
+        let codes = ((popup.codes ?? []) + (popup.targetCodes ?? []) + (popup.asCodes ?? []))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+            .filter { !$0.isEmpty }
+        let vendors = ((popup.vendorIDs ?? []) + (popup.vendors ?? []) + (popup.devices ?? []))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        let roles = ((popup.roles ?? []) + (popup.privileges ?? []))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        let audience = (popup.audience ?? "").lowercased()
+        let targeted = audience == "targeted" || audience == "codes"
+            || !codes.isEmpty || !vendors.isEmpty || !roles.isEmpty
+        guard targeted else { return true }
+
+        if !codes.isEmpty, codes.contains(code) { return true }
+        if !vendors.isEmpty, !vendor.isEmpty, vendors.contains(vendor) { return true }
+        if !roles.isEmpty, roles.contains(role) { return true }
+        return false
     }
 
     private func presentNext() {

@@ -13,6 +13,15 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.22",
+            title: "Targeted in-app popups",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Push popups to specific AS License codes, vendor IDs, or roles",
+                "GET /popups filters per device; POST /admin/popups appends a targeted sheet",
+            ]
+        ),
+        Release(
             version: "4.3.21",
             title: "About redesign + pushable popups",
             dateLabel: "2026-12-05",
