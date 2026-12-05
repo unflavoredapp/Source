@@ -58,7 +58,8 @@ final class InAppPopupStore: ObservableObject {
         }
     }
 
-    @Published private(set) var pending: PresentedPopup?
+    /// Writable so SwiftUI `.sheet(item:)` can clear on dismiss (`$store.pending`).
+    @Published var pending: PresentedPopup?
     @Published private(set) var lastFetchError: String?
 
     private var queue: [PresentedPopup] = []
