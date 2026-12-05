@@ -48,8 +48,8 @@ struct SettingsAboutView: View {
                 id: "delvek",
                 title: "DELvEK",
                 detail: "Trusted partner. Respected, protected apps updated daily with signed builds.",
-                assetImage: nil,
-                systemImage: "shippingbox.fill",
+                assetImage: "DelvekIcon",
+                systemImage: nil,
                 url: URL(string: "https://delvek.net")
             )
         ]
