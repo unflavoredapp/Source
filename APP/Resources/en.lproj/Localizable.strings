@@ -182,6 +182,19 @@
 "download_waiting" = "Waiting";
 "all_start" = "Start All";
 "no_downloads" = "No Downloads";
+"no_downloads_hint" = "Import an IPA or download from Browse.";
+"no_downloads_action" = "Open Browse";
+"library_empty" = "No apps yet";
+"library_import_ipa" = "Import IPA";
+"library_import_url" = "Import from URL";
+"library_import_url_title" = "Import IPA from URL";
+"library_import_url_placeholder" = "https://example.com/app.ipa";
+"library_import_url_message" = "Paste a direct link to an .ipa or .pkg.";
+"library_import_url_invalid" = "That isn’t a valid http(s) URL.";
+"library_import_failed" = "Import failed";
+"library_importing" = "Importing…";
+"library_delete_selected" = "Delete Selected";
+"library_select_apps" = "Select Apps";
 
 "account" = "Account";
 "apple_id" = "Apple ID";

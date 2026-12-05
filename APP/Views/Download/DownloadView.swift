@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import Network
 import NIOSSL
+import UniformTypeIdentifiers
 
 let installServerHost = "localhost.flarestore.vip"
 
@@ -906,6 +907,14 @@ struct DownloadView: SwiftUI.View {
     @State private var actionsTarget: DownloadRequest?
     /// Bumps a card to start decrypt from the long-press menu.
     @State private var decryptTriggerID: UUID?
+    /// Browse-style edit mode for multi-delete.
+    @State private var isEditing = false
+    @State private var showIPAImporter = false
+    @State private var showURLImport = false
+    @State private var importURLText = ""
+    @State private var importError: String?
+    @State private var showImportErrorAlert = false
+    @State private var isImporting = false
 
     @SwiftUI.Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var themeManager: ThemeManager
@@ -915,6 +924,7 @@ struct DownloadView: SwiftUI.View {
     @StateObject private var decryptCoordinator = DecryptCoordinator.shared
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
+    private var accent: Color { themeManager.accentColor }
 
     /// Scroll clearance under the custom tab dock (List + bottom fade otherwise clips cards).
     private var scrollBottomPadding: CGFloat {
@@ -926,33 +936,64 @@ struct DownloadView: SwiftUI.View {
 
     // Qualify SwiftUI.View — this file also imports Vapor, which defines View.
     private var libraryTrailingActions: some SwiftUI.View {
-        Button {
-            SoundEffects.play(.tap)
-            activeSheet = .decryptedFiles
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image("XcodeIcon")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
+        HStack(spacing: 14) {
+            Button(isEditing ? "done".localized : "edit".localized) {
+                SoundEffects.play(.tap)
+                withAnimation { isEditing.toggle() }
+            }
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(accent)
 
-                if decryptedCount > 0 {
-                    Text(decryptedCount > 99 ? "99+" : "\(decryptedCount)")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 3)
-                        .frame(minWidth: 15, minHeight: 15)
-                        .background(
-                            Capsule()
-                                .fill(Color.red)
-                                .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
-                        )
-                        .offset(x: 6, y: -5)
+            Menu {
+                Button {
+                    SoundEffects.play(.tap)
+                    showIPAImporter = true
+                } label: {
+                    Label("library_import_ipa".localized, systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    SoundEffects.play(.tap)
+                    importURLText = ""
+                    importError = nil
+                    showURLImport = true
+                } label: {
+                    Label("library_import_url".localized, systemImage: "link")
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            .accessibilityLabel("library_import_ipa".localized)
+
+            Button {
+                SoundEffects.play(.tap)
+                activeSheet = .decryptedFiles
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image("XcodeIcon")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 28, height: 28)
+
+                    if decryptedCount > 0 {
+                        Text(decryptedCount > 99 ? "99+" : "\(decryptedCount)")
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3)
+                            .frame(minWidth: 15, minHeight: 15)
+                            .background(
+                                Capsule()
+                                    .fill(Color.red)
+                                    .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
+                            )
+                            .offset(x: 6, y: -5)
+                    }
                 }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("decrypted_files_title".localized)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("decrypted_files_title".localized)
     }
 
     private var libraryToolbarTrailing: some SwiftUI.View {
@@ -1026,6 +1067,54 @@ struct DownloadView: SwiftUI.View {
                 }
             }
         }
+        .fileImporter(
+            isPresented: $showIPAImporter,
+            allowedContentTypes: Self.ipaContentTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            handleIPAImport(result)
+        }
+        .alert("library_import_url_title".localized, isPresented: $showURLImport) {
+            TextField("library_import_url_placeholder".localized, text: $importURLText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            Button("library_import_ipa".localized) {
+                Task { await importFromURL() }
+            }
+            .disabled(isImporting)
+            Button("cancel".localized, role: .cancel) {
+                importURLText = ""
+                importError = nil
+            }
+        } message: {
+            Text(importError ?? "library_import_url_message".localized)
+        }
+        .alert("library_import_failed".localized, isPresented: $showImportErrorAlert) {
+            Button("done".localized, role: .cancel) {
+                importError = nil
+            }
+        } message: {
+            Text(importError ?? "library_import_failed".localized)
+        }
+        .overlay {
+            if isImporting {
+                ZStack {
+                    Color.black.opacity(0.25).ignoresSafeArea()
+                    ProgressView("library_importing".localized)
+                        .padding(18)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+            }
+        }
+    }
+
+    private static var ipaContentTypes: [UTType] {
+        var types: [UTType] = [.zip, .data]
+        if let ipa = UTType(filenameExtension: "ipa") { types.insert(ipa, at: 0) }
+        if let pkg = UTType(filenameExtension: "pkg") { types.insert(pkg, at: 0) }
+        if let apple = UTType("com.apple.itunes.ipa") { types.insert(apple, at: 0) }
+        return types
     }
 
     private func withLibraryLifecycle<Content: SwiftUI.View>(_ content: Content) -> some SwiftUI.View {
@@ -1301,14 +1390,24 @@ struct DownloadView: SwiftUI.View {
         List {
             Group {
                 if vm.downloadRequests.isEmpty {
-                    emptyStateView
-                        .scaleEffect(animateCards ? 1 : 0.9)
-                        .opacity(animateCards ? 1 : 0)
-                        .animation(.spring().delay(0.1), value: animateCards)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .padding(.top, 40)
+                    VStack(spacing: 12) {
+                        Image(systemName: "tray")
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundStyle(.secondary)
+                        Text("library_empty".localized)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("library_import_ipa".localized) {
+                            showIPAImporter = true
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(accent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 80)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
                 } else {
                     ForEach(Array(vm.sortedDownloadRequests.enumerated()), id: \.element.id) { index, request in
                         DownloadCardView(
@@ -1354,6 +1453,14 @@ struct DownloadView: SwiftUI.View {
                             }
                         }
                     }
+                    .onDelete { offsets in
+                        let sorted = vm.sortedDownloadRequests
+                        let targets = offsets.compactMap { idx -> DownloadRequest? in
+                            guard sorted.indices.contains(idx) else { return nil }
+                            return sorted[idx]
+                        }
+                        targets.forEach(requestDelete)
+                    }
                 }
             }
             .background(
@@ -1369,6 +1476,7 @@ struct DownloadView: SwiftUI.View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.clear)
+        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
         // Keep last card (file path) clear of the floating tab pill.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Color.clear.frame(height: scrollBottomPadding)
@@ -1381,116 +1489,58 @@ struct DownloadView: SwiftUI.View {
         }
     }
 
-    private var emptyStateView: some SwiftUI.View {
-        VStack(spacing: 22) {
-            ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [themeManager.accentColor.opacity(0.16), .clear],
-                            center: .center,
-                            startRadius: 8,
-                            endRadius: 68
-                        )
-                    )
-                    .frame(width: 136, height: 136)
-
-                Circle()
-                    .strokeBorder(
-                        AngularGradient(
-                            colors: [
-                                themeManager.accentColor.opacity(0),
-                                themeManager.accentColor.opacity(0.55),
-                                themeManager.accentColor.opacity(0)
-                            ],
-                            center: .center
-                        ),
-                        lineWidth: 1.2
-                    )
-                    .frame(width: 132, height: 132)
-                    .rotationEffect(.degrees(animateCards ? 360 : 0))
-                    .animation(
-                        .linear(duration: 9).repeatForever(autoreverses: false),
-                        value: animateCards
-                    )
-
-                Circle()
-                    .strokeBorder(themeManager.accentColor.opacity(0.10), lineWidth: 0.8)
-                    .frame(width: 104, height: 104)
-
-                Image(systemName: "arrow.down.app.fill")
-                    .font(.system(size: 44, weight: .regular))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [themeManager.accentColor, themeManager.accentColor.opacity(0.65)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .scaleEffect(animateCards ? 1.04 : 0.96)
-                    .animation(
-                        .easeInOut(duration: 2.4).repeatForever(autoreverses: true),
-                        value: animateCards
-                    )
-            }
-
-            VStack(spacing: 6) {
-                Text("no_downloads".localized)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(.primary)
-
-                Text("no_downloads_hint".localized)
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 40)
-            }
-
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                TabRouter.shared.select(.browse)
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("no_downloads_action".localized)
-                        .font(.system(size: 15, weight: .semibold))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 11)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [themeManager.accentColor, themeManager.accentColor.opacity(0.78)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                )
-                .shadow(color: themeManager.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.28), radius: 14, x: 0, y: 6)
-            }
-            .buttonStyle(ScaleButtonStyle())
-
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                guard let url = URL(string: "https://github.com/pxx917144686"),
-                      UIApplication.shared.canOpenURL(url) else {
-                    return
-                }
-                SoundEffects.play(.tap)
-                UIApplication.shared.open(url)
-            } label: {
-                Text("view_source_code".localized)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.secondary)
-            }
-            .buttonStyle(.plain)
+    private func handleIPAImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            importError = error.localizedDescription
+            showImportErrorAlert = true
+        case .success(let urls):
+            Task { await importLocalURLs(urls) }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.vertical, 32)
+    }
+
+    @MainActor
+    private func importLocalURLs(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        isImporting = true
+        defer { isImporting = false }
+        var failures: [String] = []
+        for url in urls {
+            do {
+                _ = try vm.importCompletedPackage(from: url)
+            } catch {
+                failures.append(url.lastPathComponent)
+            }
+        }
+        if !failures.isEmpty {
+            importError = failures.joined(separator: ", ")
+            showImportErrorAlert = true
+        }
+        vm.syncDownloadStatus()
+    }
+
+    @MainActor
+    private func importFromURL() async {
+        let raw = importURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else {
+            importError = "library_import_url_invalid".localized
+            showURLImport = true
+            return
+        }
+        isImporting = true
+        defer { isImporting = false }
+        do {
+            _ = try await vm.importPackage(fromRemoteURL: url)
+            importURLText = ""
+            importError = nil
+            vm.syncDownloadStatus()
+        } catch {
+            importError = error.localizedDescription
+            showURLImport = true
+        }
     }
 
     private static func decryptedOutputURLs(for request: DownloadRequest) -> [URL] {
