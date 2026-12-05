@@ -62,6 +62,22 @@ enum DeviceFamily: String, CaseIterable, Codable {
 
     static let `default` = DeviceFamily.phone
 
+    /// Families offered in search / package pickers.
+    /// Mac, Watch, and Vision stay decodable for library history but are no longer selectable.
+    static let selectableCases: [DeviceFamily] = [.phone, .pad, .tv]
+
+    var isSelectable: Bool {
+        switch self {
+        case .phone, .pad, .tv: return true
+        case .mac, .watch, .vision: return false
+        }
+    }
+
+    /// Map retired families back to a usable picker default.
+    func coalescedForSelection() -> DeviceFamily {
+        isSelectable ? self : .phone
+    }
+
     var displayName: String {
         switch self {
         case .phone: return "iPhone"

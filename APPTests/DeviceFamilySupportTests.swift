@@ -14,6 +14,18 @@ final class DeviceFamilySupportTests: XCTestCase {
         XCTAssertEqual(DeviceFamily.vision.displayName, "Vision")
     }
 
+    func testSelectablePickerFamiliesRetireMacWatchVision() {
+        XCTAssertEqual(DeviceFamily.selectableCases, [.phone, .pad, .tv])
+        XCTAssertTrue(DeviceFamily.phone.isSelectable)
+        XCTAssertTrue(DeviceFamily.tv.isSelectable)
+        XCTAssertFalse(DeviceFamily.mac.isSelectable)
+        XCTAssertFalse(DeviceFamily.watch.isSelectable)
+        XCTAssertFalse(DeviceFamily.vision.isSelectable)
+        XCTAssertEqual(DeviceFamily.mac.coalescedForSelection(), .phone)
+        XCTAssertEqual(DeviceFamily.watch.coalescedForSelection(), .phone)
+        XCTAssertEqual(DeviceFamily.vision.coalescedForSelection(), .phone)
+    }
+
     func testStorefrontMetadataLabels() {
         XCTAssertEqual(DeviceFamily.mac.osName, "macOS")
         XCTAssertEqual(DeviceFamily.pad.storefrontBadge, "IPAD")

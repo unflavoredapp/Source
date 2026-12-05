@@ -605,7 +605,7 @@ struct SearchView: SwiftUI.View {
 
     private var searchChromeDeviceMenu: some SwiftUI.View {
         Menu {
-            ForEach(DeviceFamily.allCases, id: \.self) { type in
+            ForEach(DeviceFamily.selectableCases, id: \.self) { type in
                 Button {
                     selectSearchDeviceFamily(type)
                 } label: {
@@ -762,7 +762,7 @@ struct SearchView: SwiftUI.View {
     var modernSearchBarFiltersOnly: some SwiftUI.View {
         HStack(spacing: 8) {
             Menu {
-                ForEach(DeviceFamily.allCases, id: \.self) { type in
+                ForEach(DeviceFamily.selectableCases, id: \.self) { type in
                     Button {
                         selectSearchDeviceFamily(type)
                     } label: {
@@ -1447,6 +1447,7 @@ struct SearchView: SwiftUI.View {
 
     @MainActor
     private func selectSearchDeviceFamily(_ type: DeviceFamily) {
+        let type = type.coalescedForSelection()
         guard searchType != type else { return }
         searchType = type
         catalogEmptyState = nil
@@ -1937,7 +1938,7 @@ struct SearchView: SwiftUI.View {
                 isLoadingDevicePackages = false
                 // Keep the detail chrome on a fetchable family when the open
                 // search filter has no Store package for this title.
-                let available = rows.filter(\.isAvailable)
+                let available = rows.filter { $0.isAvailable && $0.family.isSelectable }
                 if !available.isEmpty,
                    !available.contains(where: { $0.family == searchType }),
                    let first = available.first {
@@ -1950,6 +1951,7 @@ struct SearchView: SwiftUI.View {
     /// Switch the open detail to another device family's package + metadata.
     @MainActor
     private func selectDevicePackageFamily(_ family: DeviceFamily, reloadOffers: Bool = false) {
+        let family = family.coalescedForSelection()
         guard let app = selectedApp else {
             searchType = family
             return
@@ -1972,12 +1974,13 @@ struct SearchView: SwiftUI.View {
             showPurchaseAlert = true
             return
         }
-        searchType = row.family
+        let family = row.family.coalescedForSelection()
+        searchType = family
         // Refresh detail chrome for the package's storefront before queuing download.
         if let refreshed = await Self.lookupAcrossRegions(
             trackId: app.trackId,
             accountRegion: appStore.sessionStorefrontCountry,
-            deviceFamily: row.family
+            deviceFamily: family
         ) {
             selectedApp = refreshed
             await downloadVersion(app: refreshed, version: StoreAppVersion(
@@ -2694,7 +2697,7 @@ struct SearchView: SwiftUI.View {
     /// Compact device picker in the meta column: icon + chevron, small title under.
     @ViewBuilder
     private func devicePackagesMetaSlot(accent: Color) -> some View {
-        let available = devicePackageOffers.filter(\.isAvailable)
+        let available = devicePackageOffers.filter { $0.isAvailable && $0.family.isSelectable }
         let selected = available.first(where: { $0.family == searchType }) ?? available.first
         let hideSlot = !isLoadingDevicePackages && available.isEmpty && !devicePackageOffers.isEmpty
 
