@@ -13,6 +13,14 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.16",
+            title: "AS License host → airshare.lol",
+            dateLabel: "2026-12-05",
+            notes: [
+                "License, updates, and AS Admin panel talk to https://airshare.lol",
+            ]
+        ),
+        Release(
             version: "4.3.15",
             title: "Full AirShare identity & AS License",
             dateLabel: "2026-12-05",

@@ -1,0 +1,42 @@
+# Example Apache vhost for AS License on airshare.lol
+# Copy to /etc/apache2/sites-available/airshare.lol.conf then:
+#   a2ensite airshare.lol
+#   certbot --apache -d airshare.lol -d www.airshare.lol
+#   systemctl reload apache2
+#
+# Proxies the same paths as the legacy unlicense.cc front door onto
+# the local unl-license-api (pm2 on 127.0.0.1:3010).
+
+<VirtualHost *:80>
+    ServerName airshare.lol
+    ServerAlias www.airshare.lol
+    DocumentRoot /var/www/airshare.lol
+
+    ProxyPreserveHost On
+    ProxyRequests Off
+    RequestHeader set X-Forwarded-Proto "http" early
+
+    ProxyPass        /license      http://127.0.0.1:3010/license
+    ProxyPassReverse /license      http://127.0.0.1:3010/license
+    ProxyPass        /admin        http://127.0.0.1:3010/admin
+    ProxyPassReverse /admin        http://127.0.0.1:3010/admin
+    ProxyPass        /updates      http://127.0.0.1:3010/updates
+    ProxyPassReverse /updates      http://127.0.0.1:3010/updates
+    ProxyPass        /health       http://127.0.0.1:3010/health
+    ProxyPassReverse /health       http://127.0.0.1:3010/health
+    ProxyPass        /v1           http://127.0.0.1:3010/v1
+    ProxyPassReverse /v1           http://127.0.0.1:3010/v1
+    ProxyPass        /panel        http://127.0.0.1:3010/panel
+    ProxyPassReverse /panel        http://127.0.0.1:3010/panel
+    ProxyPass        /heartbeat    http://127.0.0.1:3010/heartbeat
+    ProxyPassReverse /heartbeat    http://127.0.0.1:3010/heartbeat
+    ProxyPass        /appleid      http://127.0.0.1:3010/appleid
+    ProxyPassReverse /appleid      http://127.0.0.1:3010/appleid
+    ProxyPass        /certificates http://127.0.0.1:3010/certificates
+    ProxyPassReverse /certificates http://127.0.0.1:3010/certificates
+    ProxyPass        /sightings    http://127.0.0.1:3010/sightings
+    ProxyPassReverse /sightings    http://127.0.0.1:3010/sightings
+
+    ErrorLog ${APACHE_LOG_DIR}/airshare.lol-error.log
+    CustomLog ${APACHE_LOG_DIR}/airshare.lol-access.log combined
+</VirtualHost>

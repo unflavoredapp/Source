@@ -3,7 +3,7 @@ import UIKit
 
 /// Talks to the AS License API for install census, Apple ID binding, and premium cert sync.
 enum UnLAPIClient {
-    static let baseURL = URL(string: "https://unlicense.cc")!
+    static let baseURL = AirShareBrand.apiBaseURL
 
     struct FeatureFlags: Decodable, Equatable {
         let decrypt: Bool?
