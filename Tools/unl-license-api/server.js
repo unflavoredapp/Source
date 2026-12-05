@@ -1414,6 +1414,22 @@ function mailNotExpired(message, now = Date.now()) {
   return t >= now;
 }
 
+function messageReplies(message) {
+  return Array.isArray(message && message.replies) ? message.replies : [];
+}
+
+function serializeReplyForDevice(reply, viewerCode) {
+  const code = normalizeCode(reply && reply.code);
+  const mine = code && viewerCode && code === viewerCode;
+  return {
+    id: reply.id,
+    body: reply.body || '',
+    createdAt: reply.createdAt || null,
+    from: mine ? 'You' : (reply.from || code || 'User'),
+    mine: Boolean(mine)
+  };
+}
+
 function serializeMailForDevice(db, code, vendorID) {
   const mail = ensureMail(db);
   const role = isLicenseCode(code) ? roleOf(db, code) : 'standard';
@@ -1424,6 +1440,11 @@ function serializeMailForDevice(db, code, vendorID) {
     .filter((m) => mailMatchesDevice(m, { code, vendorID, role }))
     .map((m) => {
       const receipt = receipts[m.id] || {};
+      const replies = messageReplies(m)
+        .filter((r) => r && r.id)
+        // Recipients only see their own replies on the thread (admins see all via /admin/mail).
+        .filter((r) => normalizeCode(r.code) === code)
+        .map((r) => serializeReplyForDevice(r, code));
       return {
         id: m.id,
         subject: m.subject || m.title || '(no subject)',
@@ -1432,9 +1453,11 @@ function serializeMailForDevice(db, code, vendorID) {
         createdAt: m.createdAt || null,
         priority: m.priority || 0,
         url: m.url || null,
+        allowReply: m.allowReply !== false,
         read: Boolean(receipt.readAt),
         readAt: receipt.readAt || null,
-        notified: Boolean(receipt.notifiedAt)
+        notified: Boolean(receipt.notifiedAt),
+        replies
       };
     })
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -1496,20 +1519,99 @@ app.post(['/v1/mail/:id/notified', '/mail/:id/notified'], (req, res) => {
   res.json({ ok: true, id, notifiedAt: mail.receipts[code][id].notifiedAt });
 });
 
+/** Users may reply to mail they received — they cannot send to other devices. */
+app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const text = String((req.body && (req.body.body || req.body.reply || req.body.text)) || '').trim();
+  if (!text || text.length > 4000) {
+    return res.status(400).json({ error: 'invalid_reply', message: 'reply body required (max 4000 chars)' });
+  }
+  const vendorID = String(
+    req.get('x-airshare-vendor') || req.get('x-as-vendor') || (req.body && req.body.vendorID) || ''
+  ).trim();
+  const db = loadDb();
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  if (message.allowReply === false) {
+    return res.status(403).json({ error: 'replies_disabled', message: 'This message does not accept replies' });
+  }
+  const role = roleOf(db, code);
+  if (!mailMatchesDevice(message, { code, vendorID, role }) || !mailNotExpired(message)) {
+    return res.status(404).json({ error: 'not_found' });
+  }
+  if (!Array.isArray(message.replies)) message.replies = [];
+  const reply = {
+    id: `reply-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    code,
+    body: text,
+    createdAt: new Date().toISOString(),
+    vendorID: vendorID || null,
+    from: code
+  };
+  message.replies.push(reply);
+  saveDb(db);
+  res.json({
+    ok: true,
+    reply: serializeReplyForDevice(reply, code),
+    messageId: id
+  });
+});
+
+/** Explicitly reject any device→device / user compose attempts. */
+app.post(['/v1/mail', '/mail', '/v1/mail/send', '/mail/send'], (req, res) => {
+  return res.status(403).json({
+    error: 'admin_only',
+    message: 'Only AirShare admins can send mail to devices. Users may reply to messages they receive.'
+  });
+});
+
 app.get('/admin/mail', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const db = loadDb();
   const mail = ensureMail(db);
+  const messages = (mail.messages || []).map((m) => ({
+    ...m,
+    replyCount: messageReplies(m).length,
+    replies: messageReplies(m)
+  }));
   res.json({
     ok: true,
-    count: mail.messages.length,
-    messages: mail.messages
+    count: messages.length,
+    messages
   });
 });
 
-/** Send mail to all / codes / vendors / roles */
-app.post('/admin/mail', (req, res) => {
+app.get('/admin/mail/:id', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  res.json({
+    ok: true,
+    message: {
+      ...message,
+      replyCount: messageReplies(message).length,
+      replies: messageReplies(message)
+    }
+  });
+});
+
+/** Admin-only: send mail to all / codes / vendors / roles */
+app.post('/admin/mail', (req, res) => {
+  if (!authAdmin(req)) {
+    return res.status(401).json({
+      error: 'unauthorized',
+      message: 'Admin token required — only admins can send mail to devices'
+    });
+  }
   const body = req.body || {};
   const subject = String(body.subject || body.title || '').trim();
   const text = String(body.body || '').trim();
@@ -1536,10 +1638,12 @@ app.post('/admin/mail', (req, res) => {
     priority: body.priority != null ? Number(body.priority) : 0,
     url: body.url || null,
     expiresAt: body.expiresAt || null,
+    allowReply: body.allowReply !== false,
     audience: body.audience || (codes.length || vendorIDs.length || roles.length ? 'targeted' : 'all'),
     codes,
     vendorIDs,
-    roles
+    roles,
+    replies: []
   };
   if (!message.codes.length) delete message.codes;
   if (!message.vendorIDs.length) delete message.vendorIDs;

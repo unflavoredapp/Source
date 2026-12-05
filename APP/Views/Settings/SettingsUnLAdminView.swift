@@ -68,6 +68,30 @@ struct SettingsUnLAdminView: View {
                 header
                 tokenCard
                 if !adminToken.isEmpty {
+                    NavigationLink {
+                        SettingsMailAdminView()
+                            .environmentObject(themeManager)
+                            .environmentObject(tabBarStyleManager)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "envelope.badge.fill")
+                                .foregroundStyle(accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("mail_admin_title".localized)
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text("mail_admin_entry_hint".localized)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+
                     statsRow
                     retentionDashboard
                     funnelCard
