@@ -1636,7 +1636,7 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin_policy_overnight" = "Overnight lock (disable inject + sign)";
 "settings_unl_admin_policy_on" = "Overnight pack enabled (8h)";
 "settings_unl_admin_policy_off" = "Overnight pack disabled";
-"settings_unl_admin_policy_expires_fmt" = "Expires %@",
+"settings_unl_admin_policy_expires_fmt" = "Expires %@";
 "settings_unl_admin_matrix_title" = "Feature flag matrix";
 "settings_unl_admin_matrix_disable_inject" = "Disable inject (all)";
 "settings_unl_admin_matrix_disable_sign" = "Disable sign (all)";
