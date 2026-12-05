@@ -91,14 +91,22 @@ struct DecryptView: SwiftUI.View {
             if floatingTop {
                 ChromeTopBar(
                     title: "tab_decrypt".localized,
-                    leadingSystemImage: "lock.fill",
+                    leadingSystemImage: nil,
                     showsAccountRow: true,
                     centersTitleInZStack: true,
                     trailing: { decryptTrailingActions },
                     accountAccessory: {
                         SettingsAccountChip()
                             .environmentObject(themeManager)
-                    }
+                    },
+                    titleLeading: {
+                        Image("DelvekIcon")
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 26, height: 26)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    },
+                    underTitle: { EmptyView() }
                 )
                 .environmentObject(themeManager)
                 .padding(.top, 6)

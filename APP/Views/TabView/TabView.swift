@@ -415,10 +415,20 @@ struct TabbarView: View {
             UISelectionFeedbackGenerator().selectionChanged()
         }) {
             VStack(spacing: iconOnly ? 0 : 3) {
-                Image(systemName: tab.icon)
-                    .font(look.bodyFont(size: iconOnly ? 20 : 18, weight: active ? .semibold : .regular))
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(active ? activeColor : inactiveColor)
+                if tab == .decrypt {
+                    // Love to DELvEK — brand mark on the decrypt dock even though decrypt is on-device.
+                    Image("DelvekIcon")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: iconOnly ? 22 : 20, height: iconOnly ? 22 : 20)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .opacity(active ? 1 : 0.72)
+                } else {
+                    Image(systemName: tab.icon)
+                        .font(look.bodyFont(size: iconOnly ? 20 : 18, weight: active ? .semibold : .regular))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(active ? activeColor : inactiveColor)
+                }
 
                 if !iconOnly {
                     Text(tab.title)

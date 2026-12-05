@@ -315,6 +315,27 @@
 "onboarding_step_repo_detail" = "Grab from Sources, sign, deliver OTA or native.";
 "onboarding_minting" = "Decrypting install license";
 "onboarding_continue" = "Continue";
+"onboarding_scanning_title" = "Scanning your device";
+"onboarding_scanning_detail" = "Preparing your local Airshare identity…";
+"onboarding_detecting_footer" = "Airshare · airshare.lol · DELvEK.net";
+"onboarding_headline_sign" = "Sign anything.\n";
+"onboarding_headline_local" = "Keep it local.";
+"onboarding_subhead" = "Your signing environment lives on this device. No account needed.";
+"onboarding_feature_history_title" = "LOCAL HISTORY";
+"onboarding_feature_history_detail" = "Your signing history stays on this device.";
+"onboarding_feature_engine_title" = "LOCAL ZSIGN ENGINE";
+"onboarding_feature_engine_detail" = "No signing request leaves this device.";
+"onboarding_feature_certs_title" = "PROTECTED CERTIFICATES";
+"onboarding_feature_certs_detail" = "Certificates remain protected by the existing certificate store.";
+"onboarding_even_more" = "& even more…";
+"onboarding_no_account" = "No account required to start signing.";
+"onboarding_preparing" = "Preparing Airshare…";
+"onboarding_success_title" = "You're all set.";
+"onboarding_success_detail" = "Airshare is ready to sign, package and install apps locally.";
+"onboarding_continue_app" = "Continue to app";
+"onboarding_identity_detected" = "Identity detected";
+"onboarding_made_by" = "Made by";
+"onboarding_powered_by" = "Powered by";
 "unl_install_log_title" = "Install Log";
 "unl_code_title" = "UnL License Code";
 "unl_code_footer" = "Minted once when this IPA was sideloaded. Share it for support or privilege assignment. Never includes your Apple ID or password.";
@@ -1350,7 +1371,7 @@
 "sign_remove_uncovered_extensions_hint" = "Extensions with no covering profile are removed. Leave off to keep them; check extension profiles if installation fails.";
 "sign_self_injection_warning" = "You are signing this signing tool itself. The built-in InAppPurchase.dylib will not be injected; injecting it can break file pickers and other system integrations.";
 
-"tab_decrypt" = "Decrypt";
+"tab_decrypt" = "DELvEKBot";
 "decrypt_import" = "Import IPA";
 "decrypt_import_hint" = "Pick any IPA file. Decryption starts automatically and you can share the result when it finishes.";
 "decrypt_import_failed" = "Import Failed";

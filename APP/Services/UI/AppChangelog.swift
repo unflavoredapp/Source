@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.14",
+            title: "Airshare rebrand & onboarding",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Home-screen AppIcon with edge-aligned orange border + transparent in-app Airshare mark",
+                "Airshare first-launch onboarding (DEVICE PASS, local zsign, DELvEKBot / DELvEK.NET links)",
+                "Display name Airshare; FastDecryptBot link replaced with @DELvEKBot",
+            ]
+        ),
+        Release(
             version: "4.3.13",
             title: "Platform slice: packs, jobs, admin dashboards",
             dateLabel: "2026-12-04",
