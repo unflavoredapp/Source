@@ -16,6 +16,11 @@ struct SettingsAirGuideView: View {
         return tabHeight + max(0, config.bottomOffset) + homeLift + 24
     }
 
+    private var tagline: String {
+        guide.pack.persona?.tagline?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? AirGuidePersona.tagline
+    }
+
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
@@ -56,7 +61,7 @@ struct SettingsAirGuideView: View {
     }
 
     private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Image(systemName: "lightbulb.max.fill")
                     .font(.system(size: 22, weight: .semibold))
@@ -65,7 +70,7 @@ struct SettingsAirGuideView: View {
                     .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("airguide_title".localized)
+                    Text(AirGuidePersona.name)
                         .font(.system(size: 18, weight: .semibold))
                     Text(networkCaption)
                         .font(.system(size: 12))
@@ -73,9 +78,13 @@ struct SettingsAirGuideView: View {
                 }
             }
 
-            Text("airguide_intro".localized)
+            Text(tagline)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(accent)
+
+            Text(AirGuidePersona.greeting(network: guide.networkKind, packVersion: guide.pack.version))
                 .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.88))
 
             Text(guide.statusMessage)
                 .font(.system(size: 12, weight: .medium))
@@ -99,28 +108,34 @@ struct SettingsAirGuideView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("airguide_search_placeholder".localized, text: $guide.query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            if !guide.query.isEmpty {
-                Button {
-                    guide.query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("airguide_search_placeholder".localized, text: $guide.query)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !guide.query.isEmpty {
+                    Button {
+                        guide.query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
+
+            Text(AirGuidePersona.searchingBlurb(query: guide.query))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-        )
     }
 
     private var syncRow: some View {
@@ -173,7 +188,7 @@ struct SettingsAirGuideView: View {
             .foregroundStyle(.secondary)
 
             if hits.isEmpty {
-                Text("airguide_no_matches".localized)
+                Text(AirGuidePersona.noMatchLine(query: guide.query))
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
@@ -213,10 +228,24 @@ struct SettingsAirGuideView: View {
             .buttonStyle(.plain)
 
             if open {
+                Text(AirGuidePersona.replyLead(for: entry.title))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+
                 Text(entry.body)
                     .font(.system(size: 13))
                     .foregroundStyle(.primary.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
+
+                if let voice = entry.voice?.trimmingCharacters(in: .whitespacesAndNewlines), !voice.isEmpty {
+                    Text("— \(AirGuidePersona.name)")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    Text(voice)
+                        .font(.system(size: 13, weight: .medium))
+                        .italic()
+                        .foregroundStyle(.primary.opacity(0.85))
+                }
 
                 if !entry.tags.isEmpty {
                     Text(entry.tags.joined(separator: " · "))
@@ -231,5 +260,12 @@ struct SettingsAirGuideView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.primary.opacity(0.05))
         )
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        let t = trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 }

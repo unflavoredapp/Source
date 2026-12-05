@@ -19,6 +19,7 @@ enum AppChangelog {
             notes: [
                 "Settings → AirGuide: fast local topic search for Sign, Library, decrypt, AS License",
                 "Guide pack syncs from https://airshare.lol/guide (Wi‑Fi-first; Sync Now works on data)",
+                "AirGuide persona: sharp on-device voice — tagline, greetings, and topic asides",
             ]
         ),
         Release(

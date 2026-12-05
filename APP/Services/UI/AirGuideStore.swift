@@ -16,7 +16,14 @@ final class AirGuideStore: ObservableObject {
         var updatedAt: String?
         var name: String?
         var summary: String?
+        var persona: PersonaMeta?
         var entries: [Entry]
+    }
+
+    struct PersonaMeta: Codable, Equatable {
+        var name: String?
+        var tagline: String?
+        var tone: String?
     }
 
     struct Entry: Codable, Equatable, Identifiable {
@@ -26,6 +33,8 @@ final class AirGuideStore: ObservableObject {
         var body: String
         var tags: [String]
         var keywords: [String]?
+        /// Optional first-person aside in AirGuide’s voice.
+        var voice: String?
     }
 
     struct Hit: Identifiable, Equatable {
@@ -73,7 +82,7 @@ final class AirGuideStore: ObservableObject {
         }
         let last = UserDefaults.standard.double(forKey: Self.lastSyncKey)
         if last > 0 { lastSyncDate = Date(timeIntervalSince1970: last) }
-        statusMessage = Self.sourceLabel(for: pack, lastSync: lastSyncDate)
+        statusMessage = AirGuidePersona.sourceLabel(packVersion: pack.version, lastSync: lastSyncDate)
 
         monitor.pathUpdateHandler = { [weak self] p in
             Task { @MainActor in
@@ -104,11 +113,11 @@ final class AirGuideStore: ObservableObject {
 
         switch networkKind {
         case .offline:
-            statusMessage = "Offline — using on-device AirGuide pack"
+            statusMessage = AirGuidePersona.offlineStatus()
             return
         case .cellular where wifiOnly && !force:
             // Auto sync stays Wi‑Fi-first; Sync Now can still pull on data.
-            statusMessage = "Waiting for Wi‑Fi (cellular auto-sync off)"
+            statusMessage = AirGuidePersona.waitingForWifi()
             return
         case .wifi, .cellular, .other:
             break
@@ -116,9 +125,7 @@ final class AirGuideStore: ObservableObject {
 
         isSyncing = true
         defer { isSyncing = false }
-        statusMessage = networkKind == .wifi
-            ? "Updating AirGuide over Wi‑Fi…"
-            : "Updating AirGuide over data…"
+        statusMessage = AirGuidePersona.syncing(overWifi: networkKind == .wifi)
 
         do {
             var request = URLRequest(url: AirShareBrand.guideURL)
@@ -135,7 +142,7 @@ final class AirGuideStore: ObservableObject {
             }
 
             if remote.version < pack.version {
-                statusMessage = "Server pack older — kept on-device v\(pack.version)"
+                statusMessage = AirGuidePersona.keptLocalNewer(version: pack.version)
                 return
             }
 
@@ -145,11 +152,9 @@ final class AirGuideStore: ObservableObject {
             lastSyncDate = now
             UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastSyncKey)
             UserDefaults.standard.set(remote.version, forKey: Self.syncedVersionKey)
-            statusMessage = networkKind == .wifi
-                ? "AirGuide · Updated over Wi‑Fi (v\(remote.version))"
-                : "AirGuide · Updated over data (v\(remote.version))"
+            statusMessage = AirGuidePersona.syncSuccess(version: remote.version, overWifi: networkKind == .wifi)
         } catch {
-            statusMessage = "Sync failed — using on-device pack (\(error.localizedDescription))"
+            statusMessage = AirGuidePersona.syncFailed(error.localizedDescription)
         }
     }
 
@@ -216,16 +221,22 @@ final class AirGuideStore: ObservableObject {
         return Pack(
             version: 1,
             updatedAt: nil,
-            name: "AirGuide",
-            summary: "Bundled fallback pack",
+            name: AirGuidePersona.name,
+            summary: AirGuidePersona.tagline,
+            persona: PersonaMeta(
+                name: AirGuidePersona.name,
+                tagline: AirGuidePersona.tagline,
+                tone: AirGuidePersona.tone
+            ),
             entries: [
                 Entry(
                     id: "fallback",
                     title: "AirGuide",
-                    summary: "On-device help for AirShare.",
-                    body: "Open Settings → AirGuide and ask about signing, Library import, AS License, or install methods.",
+                    summary: "On-device help for AirShare — I don’t phone home to answer.",
+                    body: "Ask me about signing, Library import, AS License, or install methods. Packs refresh from airshare.lol when you’re on Wi‑Fi.",
                     tags: ["airguide"],
-                    keywords: ["help"]
+                    keywords: ["help"],
+                    voice: "Still here. Bundled notes only — Sync Now when you have signal."
                 )
             ]
         )
@@ -258,12 +269,4 @@ final class AirGuideStore: ObservableObject {
         return .other
     }
 
-    private static func sourceLabel(for pack: Pack, lastSync: Date?) -> String {
-        if let lastSync {
-            let formatter = RelativeDateTimeFormatter()
-            formatter.unitsStyle = .short
-            return "On-device pack v\(pack.version) · synced \(formatter.localizedString(for: lastSync, relativeTo: Date()))"
-        }
-        return "On-device pack v\(pack.version) · bundled"
-    }
 }
