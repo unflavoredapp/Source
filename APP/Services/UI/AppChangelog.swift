@@ -13,6 +13,15 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.26",
+            title: "Mail reply & send UI",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Conversation sheet with pinned reply dock",
+                "Admin Send Mail: audience picker, preview, expandable reply threads",
+            ]
+        ),
+        Release(
             version: "4.3.25",
             title: "Mail replies + admin-only send",
             dateLabel: "2026-12-05",
