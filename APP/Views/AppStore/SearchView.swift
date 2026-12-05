@@ -389,7 +389,7 @@ struct SearchView: SwiftUI.View {
                         let topConfig = tabBarStyleManager.topBarConfig
                         VStack(spacing: 0) {
                             ChromeTopBar(
-                                title: "UNlicense",
+                                title: "tab_decrypt".localized,
                                 leadingSystemImage: FlatChrome.symbol(.theme),
                                 leadingAction: {
                                     UISelectionFeedbackGenerator().selectionChanged()
@@ -405,7 +405,7 @@ struct SearchView: SwiftUI.View {
                                     decryptChromeAccountStrip
                                 },
                                 titleLeading: {
-                                    Image("AppLogo")
+                                    Image("DelvekIcon")
                                         .resizable()
                                         .scaledToFill()
                                         .frame(width: 26, height: 26)

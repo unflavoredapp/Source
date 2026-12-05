@@ -1371,7 +1371,7 @@
 "sign_remove_uncovered_extensions_hint" = "Extensions with no covering profile are removed. Leave off to keep them; check extension profiles if installation fails.";
 "sign_self_injection_warning" = "You are signing this signing tool itself. The built-in InAppPurchase.dylib will not be injected; injecting it can break file pickers and other system integrations.";
 
-"tab_decrypt" = "Decrypt";
+"tab_decrypt" = "DELvEKBot";
 "decrypt_import" = "Import IPA";
 "decrypt_import_hint" = "Pick any IPA file. Decryption starts automatically and you can share the result when it finishes.";
 "decrypt_import_failed" = "Import Failed";
