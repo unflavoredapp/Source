@@ -68,6 +68,15 @@ struct AppearanceView: View {
                         .environmentObject(themeManager)
                         .environmentObject(tabBarStyleManager)
                 }
+
+                chromeLink(
+                    title: "live_island".localized,
+                    caption: "live_island_desc".localized,
+                    systemImage: "iphone.gen3"
+                ) {
+                    SettingsIslandView()
+                        .environmentObject(themeManager)
+                }
             } footer: {
                 if !contentLook.look.layout.hideSectionFooters {
                     Text("settings_appearance_chrome_footer".localized)

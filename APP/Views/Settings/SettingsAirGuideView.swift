@@ -91,11 +91,7 @@ struct SettingsAirGuideView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
+        .padding(.vertical, 6)
     }
 
     private var networkCaption: String {
@@ -125,12 +121,11 @@ struct SettingsAirGuideView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 4)
             .padding(.vertical, 11)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
+            .overlay(alignment: .bottom) {
+                Divider()
+            }
 
             Text(AirGuidePersona.searchingBlurb(query: guide.query))
                 .font(.system(size: 12))
@@ -169,11 +164,7 @@ struct SettingsAirGuideView: View {
             .disabled(guide.isSyncing)
             .buttonStyle(.plain)
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
+        .padding(.vertical, 6)
     }
 
     private var results: some View {
@@ -254,12 +245,11 @@ struct SettingsAirGuideView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
     }
 }
 
