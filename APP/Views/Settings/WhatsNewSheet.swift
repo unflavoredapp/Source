@@ -1,78 +1,35 @@
 import SwiftUI
 
-/// Cold-start sheet: releases newer than the last-seen AppChangelog version.
+/// Legacy What's New sheet — kept for previews; launch uses `InAppPopupSheet` + `InAppPopupStore`.
 struct WhatsNewSheet: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.dismiss) private var dismiss
 
     let releases: [AppChangelog.Release]
 
-    private var accent: Color { themeManager.accentColor }
+    private var popup: InAppPopupStore.PresentedPopup {
+        var notes: [String] = []
+        for release in releases.prefix(5) {
+            notes.append("v\(release.version) — \(release.title)")
+            notes.append(contentsOf: release.notes.prefix(4))
+        }
+        return InAppPopupStore.PresentedPopup(
+            id: "preview-whats-new",
+            title: "whats_new_title".localized,
+            heading: "whats_new_heading".localized,
+            subtitle: "whats_new_subtitle".localized,
+            notes: notes,
+            url: nil,
+            source: .localChangelog
+        )
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("whats_new_heading".localized)
-                        .font(.system(size: 22, weight: .bold))
-                    Text("whats_new_subtitle".localized)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-
-                    ForEach(releases) { release in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("v\(release.version)")
-                                    .font(.system(size: 16, weight: .bold).monospacedDigit())
-                                    .foregroundStyle(accent)
-                                Spacer()
-                                Text(release.dateLabel)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            Text(release.title)
-                                .font(.system(size: 14, weight: .semibold))
-                            ForEach(Array(release.notes.enumerated()), id: \.offset) { _, note in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Circle()
-                                        .fill(accent.opacity(0.85))
-                                        .frame(width: 6, height: 6)
-                                        .padding(.top, 6)
-                                    Text(note)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(Color(.secondarySystemBackground).opacity(0.92))
-                        )
-                    }
-                }
-                .padding(16)
-            }
-            .background {
-                ContentCanvasBackground()
-                    .environmentObject(themeManager)
-            }
-            .navigationTitle("whats_new_title".localized)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("done".localized) {
-                        WhatsNewStore.markSeen()
-                        dismiss()
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                }
-            }
+        InAppPopupSheet(popup: popup) { _ in
+            WhatsNewStore.markSeen()
+            dismiss()
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .environmentObject(themeManager)
     }
 }
 

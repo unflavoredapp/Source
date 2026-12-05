@@ -11,8 +11,7 @@ struct App: SwiftUI.App {
     @State private var languageToggle = false
     @State private var isAppInitialized = false
     @State private var showOnboarding = !OnboardingView.isCompleted
-    @State private var showWhatsNew = false
-    @State private var whatsNewReleases: [AppChangelog.Release] = []
+    @StateObject private var popupStore = InAppPopupStore.shared
 
     init() {
         CrashLogger.install()
@@ -63,12 +62,14 @@ struct App: SwiftUI.App {
                             languageToggle.toggle()
                         }
                         .appPresentationHost()
-                        .sheet(isPresented: $showWhatsNew) {
-                            WhatsNewSheet(releases: whatsNewReleases)
-                                .environmentObject(themeManager)
+                        .sheet(item: $popupStore.pending) { popup in
+                            InAppPopupSheet(popup: popup) { id in
+                                handlePopupDismiss(id)
+                            }
+                            .environmentObject(themeManager)
                         }
                         .onAppear {
-                            presentWhatsNewIfNeeded()
+                            presentLaunchPopupsIfNeeded()
                         }
                 }
             }
@@ -84,15 +85,19 @@ struct App: SwiftUI.App {
         }
     }
 
-    private func presentWhatsNewIfNeeded() {
+    private func presentLaunchPopupsIfNeeded() {
         guard !showOnboarding else { return }
-        let unseen = WhatsNewStore.unseenReleases()
-        guard WhatsNewStore.shouldPresent, !unseen.isEmpty else { return }
-        whatsNewReleases = unseen
         // Slight delay so the tab chrome settles before the sheet.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            showWhatsNew = true
+            Task { await popupStore.prepareLaunchPopups() }
         }
+    }
+
+    private func handlePopupDismiss(_ id: String) {
+        if id.hasPrefix("local-changelog-") {
+            WhatsNewStore.markSeen()
+        }
+        popupStore.markSeen(id)
     }
 
     private var colorScheme: ColorScheme? {

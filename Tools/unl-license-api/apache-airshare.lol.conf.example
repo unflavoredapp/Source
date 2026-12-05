@@ -32,6 +32,10 @@
     ProxyPassReverse /guide        http://127.0.0.1:3010/guide
     ProxyPass        /airguide     http://127.0.0.1:3010/airguide
     ProxyPassReverse /airguide     http://127.0.0.1:3010/airguide
+    ProxyPass        /popups       http://127.0.0.1:3010/popups
+    ProxyPassReverse /popups       http://127.0.0.1:3010/popups
+    ProxyPass        /announcements http://127.0.0.1:3010/announcements
+    ProxyPassReverse /announcements http://127.0.0.1:3010/announcements
     ProxyPass        /health       http://127.0.0.1:3010/health
     ProxyPassReverse /health       http://127.0.0.1:3010/health
     ProxyPass        /v1           http://127.0.0.1:3010/v1

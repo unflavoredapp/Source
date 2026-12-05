@@ -19,6 +19,8 @@ const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
 const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
 const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
+const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
+const POPUPS_DATA_PATH = path.join(DATA_DIR, 'popups.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
 
 function defaultUpdates() {
@@ -1183,6 +1185,49 @@ function loadAirGuide() {
 // AirGuide pack — Settings → AirGuide (on-device help; Wi‑Fi-preferred sync)
 app.get(['/guide', '/airguide'], (_req, res) => {
   res.type('application/json').json(loadAirGuide());
+});
+
+function loadPopups() {
+  for (const candidate of [POPUPS_DATA_PATH, POPUPS_PATH]) {
+    try {
+      const raw = fs.readFileSync(candidate, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.popups)) {
+        return parsed;
+      }
+    } catch (_) {}
+  }
+  return { updatedAt: new Date().toISOString(), popups: [] };
+}
+
+// Pushable in-app popups — cold-start sheets on devices (id shown once)
+app.get(['/popups', '/announcements'], (_req, res) => {
+  res.type('application/json').json(loadPopups());
+});
+
+app.put('/admin/popups', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const popups = Array.isArray(body.popups) ? body.popups : null;
+  if (!popups) {
+    return res.status(400).json({ error: 'invalid_popups', message: 'popups array required' });
+  }
+  const next = {
+    updatedAt: new Date().toISOString(),
+    popups
+  };
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(POPUPS_DATA_PATH, JSON.stringify(next, null, 2));
+  } catch (err) {
+    return res.status(500).json({ error: 'write_failed', message: String(err && err.message || err) });
+  }
+  res.json({ ok: true, popups: next });
+});
+
+app.get('/admin/popups', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  res.type('application/json').json(loadPopups());
 });
 
 // App update feed — Settings → Check for Updates

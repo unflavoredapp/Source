@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.21",
+            title: "About redesign + pushable popups",
+            dateLabel: "2026-12-05",
+            notes: [
+                "About matches AirShare credits / sponsors layout",
+                "What's New is an in-app popup sheet (Done + drag)",
+                "Push announcements to devices via https://airshare.lol/popups",
+            ]
+        ),
+        Release(
             version: "4.3.20",
             title: "Storage: device space + apps to delete",
             dateLabel: "2026-12-05",
