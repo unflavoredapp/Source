@@ -1430,6 +1430,217 @@ function serializeReplyForDevice(reply, viewerCode) {
   };
 }
 
+/** Built-in mail + popup copy for grant / role events. */
+const MAIL_TEMPLATES = {
+  premium_granted: {
+    id: 'premium_granted',
+    kind: 'premium',
+    subject: 'Premium unlocked',
+    heading: 'You’re premium',
+    body: (ctx) => {
+      if (ctx.lifetime) {
+        return 'Premium is live on this device — lifetime. Certificates and premium features are unlocked.';
+      }
+      if (ctx.summary) {
+        return `Premium is live on this device for ${ctx.summary}. Certificates and premium features are unlocked.`;
+      }
+      return 'Premium is live on this device. Certificates and premium features are unlocked.';
+    },
+    notes: (ctx) => [
+      ctx.lifetime ? 'Lifetime premium' : (ctx.summary ? `Duration: ${ctx.summary}` : 'Premium active'),
+      'Pull certificates from Settings when ready',
+      'Reply here if something looks off'
+    ],
+    allowReply: true
+  },
+  premium_revoked: {
+    id: 'premium_revoked',
+    kind: 'premium',
+    subject: 'Premium ended',
+    heading: 'Premium revoked',
+    body: () => 'Premium was removed from this AS License. Certificate sync and premium-only features are locked until granted again.',
+    notes: () => ['Premium revoked', 'Standard features still work', 'Reply if this was unexpected'],
+    allowReply: true
+  },
+  role_changed: {
+    id: 'role_changed',
+    kind: 'role',
+    subject: (ctx) => `Role · ${ctx.roleLabel || ctx.role || 'updated'}`,
+    heading: (ctx) => `You’re now ${ctx.roleLabel || ctx.role || 'updated'}`,
+    body: (ctx) => `Your AirShare role on this device is now ${ctx.roleLabel || ctx.role || 'updated'}.${ctx.note ? ` Note: ${ctx.note}` : ''}`,
+    notes: (ctx) => [
+      `Role: ${ctx.roleLabel || ctx.role || 'updated'}`,
+      ctx.note ? String(ctx.note) : 'Privileges updated remotely',
+      'Reply here if you need anything'
+    ],
+    allowReply: true
+  },
+  welcome: {
+    id: 'welcome',
+    kind: 'system',
+    subject: 'Welcome to AirShare',
+    heading: 'Welcome',
+    body: () => 'Thanks for installing AirShare. Mail from us lands here — roles, premium, certs, and heads-ups.',
+    notes: () => ['Inbox is tied to your AS License', 'Admins can message this device', 'You can reply from the message sheet'],
+    allowReply: true
+  }
+};
+
+function roleLabel(role) {
+  const r = String(role || '').toLowerCase();
+  if (r === 'operator') return 'Operator';
+  if (r === 'vip') return 'VIP';
+  if (r === 'licensed') return 'Licensed';
+  if (r === 'standard') return 'Standard';
+  return role || 'updated';
+}
+
+function renderTemplateField(field, ctx) {
+  if (typeof field === 'function') return field(ctx || {});
+  return field;
+}
+
+function formatPremiumSummary(premium) {
+  if (!premium) return null;
+  if (premium.premiumLifetime) return 'lifetime';
+  if (!premium.premium) return null;
+  const secs = Number(premium.remainingSeconds || 0);
+  if (secs <= 0) return null;
+  const days = Math.floor(secs / 86400);
+  const hours = Math.floor((secs % 86400) / 3600);
+  if (days >= 1) return days === 1 ? '1 day' : `${days} days`;
+  if (hours >= 1) return hours === 1 ? '1 hour' : `${hours} hours`;
+  const mins = Math.max(1, Math.floor(secs / 60));
+  return mins === 1 ? '1 minute' : `${mins} minutes`;
+}
+
+function createMailMessage(opts) {
+  const codes = asStringList(opts.codes).map(normalizeCode).filter(isLicenseCode);
+  const vendorIDs = asStringList(opts.vendorIDs || opts.vendors);
+  const roles = asStringList(opts.roles).map((r) => r.toLowerCase());
+  const message = {
+    id: String(opts.id || `mail-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`).trim(),
+    subject: String(opts.subject || '(no subject)').trim(),
+    body: String(opts.body || '').trim(),
+    from: String(opts.from || 'AirShare').trim() || 'AirShare',
+    createdAt: new Date().toISOString(),
+    priority: opts.priority != null ? Number(opts.priority) : 0,
+    url: opts.url || null,
+    expiresAt: opts.expiresAt || null,
+    allowReply: opts.allowReply !== false,
+    audience: opts.audience || (codes.length || vendorIDs.length || roles.length ? 'targeted' : 'all'),
+    codes,
+    vendorIDs,
+    roles,
+    kind: opts.kind || 'custom',
+    templateId: opts.templateId || null,
+    trigger: opts.trigger || 'admin',
+    meta: opts.meta && typeof opts.meta === 'object' ? opts.meta : null,
+    replies: []
+  };
+  if (!message.codes.length) delete message.codes;
+  if (!message.vendorIDs.length) delete message.vendorIDs;
+  if (!message.roles.length) delete message.roles;
+  if (!message.meta) delete message.meta;
+  if (!message.templateId) delete message.templateId;
+  return message;
+}
+
+function enqueueMail(db, opts) {
+  const mail = ensureMail(db);
+  const message = createMailMessage(opts);
+  if (mail.messages.some((m) => m && m.id === message.id)) {
+    message.id = `mail-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+  }
+  mail.messages.unshift(message);
+  return message;
+}
+
+function enqueuePopupForCodes(codes, { id, title, heading, body, notes }) {
+  const feed = loadPopups();
+  const popups = Array.isArray(feed.popups) ? feed.popups.slice() : [];
+  const popup = {
+    id: id || `popup-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    title: title || 'AirShare',
+    heading: heading || title || 'AirShare',
+    body: body || '',
+    notes: Array.isArray(notes) ? notes : undefined,
+    audience: 'targeted',
+    codes: asStringList(codes).map(normalizeCode).filter(isLicenseCode),
+    createdAt: new Date().toISOString()
+  };
+  if (!popup.notes) delete popup.notes;
+  const idx = popups.findIndex((p) => p && p.id === popup.id);
+  if (idx >= 0) popups[idx] = { ...popups[idx], ...popup };
+  else popups.unshift(popup);
+  savePopups({ updatedAt: new Date().toISOString(), popups });
+  return popup;
+}
+
+/**
+ * When admins grant premium / change role, optionally drop targeted mail + popup.
+ * Defaults: notify mail + popup ON unless body.notify === false / notifyMail/notifyPopup false.
+ */
+function notifyEntitlementChange(db, code, body, event) {
+  const opts = body || {};
+  const notify = opts.notify !== false;
+  const notifyMail = notify && opts.notifyMail !== false && opts.mail !== false;
+  const notifyPopup = notify && opts.notifyPopup !== false && opts.popup !== false;
+  if (!notifyMail && !notifyPopup) return { mail: null, popup: null };
+
+  const template = MAIL_TEMPLATES[event.templateId];
+  if (!template) return { mail: null, popup: null };
+  const ctx = {
+    code,
+    role: event.role || roleOf(db, code),
+    roleLabel: roleLabel(event.role || roleOf(db, code)),
+    note: event.note || null,
+    lifetime: Boolean(event.lifetime),
+    summary: event.summary || null,
+    premium: event.premium || null
+  };
+  const subject = String(renderTemplateField(template.subject, ctx) || 'AirShare');
+  const heading = String(renderTemplateField(template.heading, ctx) || subject);
+  const text = String(renderTemplateField(template.body, ctx) || '');
+  const notes = renderTemplateField(template.notes, ctx) || [];
+
+  let mail = null;
+  if (notifyMail) {
+    mail = enqueueMail(db, {
+      subject,
+      body: text,
+      codes: [code],
+      from: 'AirShare',
+      allowReply: template.allowReply !== false,
+      kind: template.kind || 'system',
+      templateId: template.id,
+      trigger: event.trigger || 'grant',
+      meta: {
+        code,
+        role: ctx.role,
+        lifetime: ctx.lifetime,
+        summary: ctx.summary
+      }
+    });
+  }
+
+  let popup = null;
+  if (notifyPopup) {
+    try {
+      popup = enqueuePopupForCodes([code], {
+        id: `grant-${template.id}-${code}-${Date.now().toString(36)}`,
+        title: subject,
+        heading,
+        body: text,
+        notes: Array.isArray(notes) ? notes.map(String) : [text]
+      });
+    } catch (_) {
+      popup = null;
+    }
+  }
+  return { mail, popup };
+}
+
 function serializeMailForDevice(db, code, vendorID) {
   const mail = ensureMail(db);
   const role = isLicenseCode(code) ? roleOf(db, code) : 'standard';
@@ -1454,6 +1665,10 @@ function serializeMailForDevice(db, code, vendorID) {
         priority: m.priority || 0,
         url: m.url || null,
         allowReply: m.allowReply !== false,
+        kind: m.kind || 'custom',
+        templateId: m.templateId || null,
+        trigger: m.trigger || null,
+        meta: m.meta || null,
         read: Boolean(receipt.readAt),
         readAt: receipt.readAt || null,
         notified: Boolean(receipt.notifiedAt),
@@ -1587,6 +1802,21 @@ app.get('/admin/mail', (req, res) => {
   });
 });
 
+app.get('/admin/mail/templates', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const sample = { role: 'vip', roleLabel: 'VIP', lifetime: true, summary: '3 days', note: null };
+  const templates = Object.values(MAIL_TEMPLATES).map((t) => ({
+    id: t.id,
+    kind: t.kind,
+    subject: renderTemplateField(t.subject, sample),
+    heading: renderTemplateField(t.heading, sample),
+    body: renderTemplateField(t.body, sample),
+    notes: renderTemplateField(t.notes, sample),
+    allowReply: t.allowReply !== false
+  }));
+  res.json({ ok: true, templates });
+});
+
 app.get('/admin/mail/:id', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const id = String(req.params.id || '').trim();
@@ -1604,7 +1834,7 @@ app.get('/admin/mail/:id', (req, res) => {
   });
 });
 
-/** Admin-only: send mail to all / codes / vendors / roles */
+/** Admin-only: send mail to all / codes / vendors / roles (optional templateId + companion popup). */
 app.post('/admin/mail', (req, res) => {
   if (!authAdmin(req)) {
     return res.status(401).json({
@@ -1613,44 +1843,91 @@ app.post('/admin/mail', (req, res) => {
     });
   }
   const body = req.body || {};
-  const subject = String(body.subject || body.title || '').trim();
-  const text = String(body.body || '').trim();
-  if (!subject || !text) {
-    return res.status(400).json({ error: 'invalid_mail', message: 'subject and body required' });
-  }
-  const id = String(body.id || `mail-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`).trim();
   const db = loadDb();
-  const mail = ensureMail(db);
-  if (mail.messages.some((m) => m && m.id === id)) {
-    return res.status(409).json({ error: 'duplicate_id', message: 'message id already exists' });
+  const template = body.templateId ? MAIL_TEMPLATES[String(body.templateId)] : null;
+  const ctx = {
+    role: body.role || 'vip',
+    roleLabel: roleLabel(body.role || 'vip'),
+    lifetime: body.lifetime === true,
+    summary: body.summary || null,
+    note: body.note || null
+  };
+  let subject = String(body.subject || body.title || '').trim();
+  let text = String(body.body || '').trim();
+  if (template) {
+    if (!subject) subject = String(renderTemplateField(template.subject, ctx) || '');
+    if (!text) text = String(renderTemplateField(template.body, ctx) || '');
+  }
+  if (!subject || !text) {
+    return res.status(400).json({ error: 'invalid_mail', message: 'subject and body required (or templateId)' });
   }
   const codes = asStringList(body.codes || body.targetCodes || body.asCodes)
     .map(normalizeCode)
     .filter(isLicenseCode);
   const vendorIDs = asStringList(body.vendorIDs || body.vendors || body.devices);
   const roles = asStringList(body.roles || body.privileges).map((r) => r.toLowerCase());
-  const message = {
-    id,
+  const message = enqueueMail(db, {
+    id: body.id,
     subject,
     body: text,
-    from: String(body.from || 'AirShare').trim() || 'AirShare',
-    createdAt: new Date().toISOString(),
-    priority: body.priority != null ? Number(body.priority) : 0,
+    from: body.from || 'AirShare',
+    priority: body.priority,
     url: body.url || null,
     expiresAt: body.expiresAt || null,
     allowReply: body.allowReply !== false,
-    audience: body.audience || (codes.length || vendorIDs.length || roles.length ? 'targeted' : 'all'),
+    audience: body.audience,
     codes,
     vendorIDs,
     roles,
-    replies: []
-  };
-  if (!message.codes.length) delete message.codes;
-  if (!message.vendorIDs.length) delete message.vendorIDs;
-  if (!message.roles.length) delete message.roles;
-  mail.messages.unshift(message);
+    kind: body.kind || (template && template.kind) || 'custom',
+    templateId: template ? template.id : (body.templateId || null),
+    trigger: body.trigger || 'admin',
+    meta: body.meta || null
+  });
+  let popup = null;
+  if (body.popup === true || body.withPopup === true) {
+    try {
+      popup = enqueuePopupForCodes(
+        codes.length ? codes : [],
+        {
+          id: body.popupId,
+          title: subject,
+          heading: template ? String(renderTemplateField(template.heading, ctx) || subject) : subject,
+          body: text,
+          notes: template ? renderTemplateField(template.notes, ctx) : [text]
+        }
+      );
+      // Broadcast popup when no code targets (everyone).
+      if (!codes.length && !vendorIDs.length && !roles.length) {
+        const feed = loadPopups();
+        const popups = Array.isArray(feed.popups) ? feed.popups.slice() : [];
+        const broadcast = {
+          id: (popup && popup.id) || `popup-${Date.now().toString(36)}`,
+          title: subject,
+          heading: subject,
+          body: text,
+          notes: Array.isArray(template ? renderTemplateField(template.notes, ctx) : [text])
+            ? (template ? renderTemplateField(template.notes, ctx) : [text])
+            : [text],
+          audience: 'all',
+          createdAt: new Date().toISOString()
+        };
+        delete broadcast.codes;
+        popups.unshift(broadcast);
+        savePopups({ updatedAt: new Date().toISOString(), popups });
+        popup = broadcast;
+      }
+    } catch (_) {
+      popup = null;
+    }
+  }
   saveDb(db);
-  res.json({ ok: true, message, total: mail.messages.length });
+  res.json({
+    ok: true,
+    message,
+    popup,
+    total: ensureMail(db).messages.length
+  });
 });
 
 // App update feed — Settings → Check for Updates
@@ -2111,6 +2388,15 @@ app.put('/admin/licenses/:code', (req, res) => {
     deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
     meta: { role, note, premiumTouched: wantsPremiumGrant }
   });
+  const notifications = [];
+  if (prev.role !== role) {
+    notifications.push(notifyEntitlementChange(db, code, req.body || {}, {
+      templateId: 'role_changed',
+      trigger: 'role',
+      role,
+      note
+    }));
+  }
   if (wantsPremiumGrant) {
     const premium = premiumPayload(db, code);
     appendEvent(db, code, {
@@ -2124,6 +2410,14 @@ app.put('/admin/licenses/:code', (req, res) => {
       deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
       meta: premium
     });
+    notifications.push(notifyEntitlementChange(db, code, req.body || {}, {
+      templateId: premium.premium ? 'premium_granted' : 'premium_revoked',
+      trigger: 'grant',
+      role,
+      lifetime: premium.premiumLifetime,
+      summary: formatPremiumSummary(premium),
+      premium
+    }));
   }
   saveDb(db);
   res.json({
@@ -2132,6 +2426,7 @@ app.put('/admin/licenses/:code', (req, res) => {
     role,
     note,
     privilege: role,
+    notifications: notifications.filter((n) => n && (n.mail || n.popup)),
     ...entitlementBundle(db, code)
   });
 });
@@ -2169,17 +2464,26 @@ app.put('/admin/licenses/:code/premium', (req, res) => {
     deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
     meta: { ...(req.body || {}), ...premium }
   });
+  const notification = notifyEntitlementChange(db, code, req.body || {}, {
+    templateId: premium.premium ? 'premium_granted' : 'premium_revoked',
+    trigger: 'grant',
+    lifetime: premium.premiumLifetime,
+    summary: formatPremiumSummary(premium),
+    premium
+  });
   saveDb(db);
   res.json({
     ok: true,
     code,
     role: roleOf(db, code),
+    notification,
     ...entitlementBundle(db, code)
   });
 });
 
 // Same grant by AS License code **or** bound Apple ID email (admin → anyone including self).
 // PUT /admin/premium  { code|email, amount, unit } | { lifetime: true } | { premium: false }
+// Optional: notify / notifyMail / notifyPopup (default true) → targeted mail + popup
 app.put('/admin/premium', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const db = loadDb();
@@ -2210,11 +2514,19 @@ app.put('/admin/premium', (req, res) => {
     deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
     meta: { ...(req.body || {}), ...premium }
   });
+  const notification = notifyEntitlementChange(db, code, req.body || {}, {
+    templateId: premium.premium ? 'premium_granted' : 'premium_revoked',
+    trigger: 'grant',
+    lifetime: premium.premiumLifetime,
+    summary: formatPremiumSummary(premium),
+    premium
+  });
   saveDb(db);
   res.json({
     ok: true,
     code,
     role: roleOf(db, code),
+    notification,
     ...entitlementBundle(db, code)
   });
 });

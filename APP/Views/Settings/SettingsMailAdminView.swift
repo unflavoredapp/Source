@@ -18,6 +18,7 @@ struct SettingsMailAdminView: View {
     @State private var targetRoles = ""
     @State private var audience: Audience = .everyone
     @State private var allowReply = true
+    @State private var withPopup = true
     @State private var busy = false
     @State private var sending = false
     @State private var banner: String?
@@ -25,6 +26,7 @@ struct SettingsMailAdminView: View {
     @State private var messages: [UnLAPIClient.AdminMailMessage] = []
     @State private var expandedID: String?
     @State private var showPreview = false
+    @State private var selectedTemplate: String?
     @FocusState private var focusedField: Field?
 
     private enum Field { case subject, body, codes, roles }
@@ -235,6 +237,20 @@ struct SettingsMailAdminView: View {
             }
             .tint(accent)
 
+            Toggle(isOn: $withPopup) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("mail_admin_with_popup".localized)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(titleColor)
+                    Text("mail_admin_with_popup_hint".localized)
+                        .font(.system(size: 12))
+                        .foregroundStyle(metaColor)
+                }
+            }
+            .tint(accent)
+
+            templateChips
+
             HStack(spacing: 10) {
                 Button {
                     withAnimation(.easeOut(duration: 0.2)) { showPreview.toggle() }
@@ -272,6 +288,61 @@ struct SettingsMailAdminView: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    private var templateChips: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("mail_admin_templates".localized.uppercased())
+                .font(.system(size: 11, weight: .bold))
+                .tracking(1.2)
+                .foregroundStyle(metaColor)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(["premium_granted", "role_changed", "welcome"], id: \.self) { id in
+                        Button {
+                            applyTemplate(id)
+                        } label: {
+                            Text(templateLabel(id))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(selectedTemplate == id ? .black : titleColor)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(
+                                    Capsule().fill(selectedTemplate == id ? accent : Color.primary.opacity(0.06))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func templateLabel(_ id: String) -> String {
+        switch id {
+        case "premium_granted": return "mail_template_premium".localized
+        case "role_changed": return "mail_template_role".localized
+        case "welcome": return "mail_template_welcome".localized
+        default: return id
+        }
+    }
+
+    private func applyTemplate(_ id: String) {
+        selectedTemplate = id
+        switch id {
+        case "premium_granted":
+            subject = "Premium unlocked"
+            bodyText = "Premium is live on this device. Certificates and premium features are unlocked."
+        case "role_changed":
+            subject = "Role updated"
+            bodyText = "Your AirShare role on this device was updated. Reply here if you need anything."
+        case "welcome":
+            subject = "Welcome to AirShare"
+            bodyText = "Thanks for installing AirShare. Mail from us lands here — roles, premium, certs, and heads-ups."
+        default:
+            break
+        }
+        showPreview = true
     }
 
     private var audiencePicker: some View {
@@ -502,14 +573,17 @@ struct SettingsMailAdminView: View {
                 body: body,
                 codes: codes,
                 roles: roles,
-                allowReply: allowReply
+                allowReply: allowReply,
+                withPopup: withPopup,
+                templateId: selectedTemplate
             )
             subject = ""
             bodyText = ""
             targetCodes = ""
             targetRoles = ""
+            selectedTemplate = nil
             showPreview = false
-            banner = "mail_admin_sent_ok".localized
+            banner = withPopup ? "mail_admin_sent_popup_ok".localized : "mail_admin_sent_ok".localized
             errorText = nil
             await refresh()
         } catch {

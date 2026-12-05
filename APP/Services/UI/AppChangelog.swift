@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.27",
+            title: "Intricate mail — grant notify",
+            dateLabel: "2026-12-05",
+            notes: [
+                "Granting premium or changing role auto-sends mail + optional popup",
+                "Templates for premium / role / welcome; Send Mail can pair a popup",
+                "AS Admin toggles: Mail on grant · Popup on grant",
+            ]
+        ),
+        Release(
             version: "4.3.26",
             title: "Mail reply & send UI",
             dateLabel: "2026-12-05",

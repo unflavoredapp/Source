@@ -277,10 +277,21 @@ struct SettingsMailView: View {
                             .foregroundStyle(metaColor)
                     }
                 }
-                Text(message.subject)
-                    .font(contentLook.look.bodyFont(size: 16, weight: message.read ? .medium : .semibold))
-                    .foregroundStyle(titleColor)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(message.subject)
+                        .font(contentLook.look.bodyFont(size: 16, weight: message.read ? .medium : .semibold))
+                        .foregroundStyle(titleColor)
+                        .lineLimit(1)
+                    if let kind = message.kind, kind != "custom" {
+                        Text(message.kindLabel.uppercased())
+                            .font(.system(size: 9, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(accent.opacity(0.14)))
+                    }
+                }
                 Text(message.body)
                     .font(contentLook.look.bodyFont(size: 13))
                     .foregroundStyle(metaColor)
@@ -430,10 +441,21 @@ struct MailMessageSheet: View {
                 .font(.system(size: 11, weight: .bold))
                 .tracking(2)
                 .foregroundStyle(accent)
-            Text(liveMessage.subject)
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(.white)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Text(liveMessage.subject)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let kind = liveMessage.kind, !kind.isEmpty {
+                    Text(liveMessage.kindLabel.uppercased())
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(0.7)
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(accent))
+                }
+            }
             if let created = liveMessage.createdAt {
                 Text(SettingsMailView.shortDate(created))
                     .font(.system(size: 12, weight: .medium))
