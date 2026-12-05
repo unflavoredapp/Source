@@ -1,0 +1,18 @@
+{
+  "updatedAt": "2026-12-05T20:50:00Z",
+  "popups": [
+    {
+      "id": "airshare-about-popups-v1",
+      "title": "What's New",
+      "heading": "Pushable in-app popups",
+      "body": "AirShare can show announcements on launch from airshare.lol/popups.\nEdit public/popups.json (or data/popups.json) and restart the API to push a new sheet to devices.\nEach popup id is shown once per install.",
+      "notes": [
+        "Edit Tools/unl-license-api/public/popups.json (or data/popups.json on the VPS)",
+        "Bump the id when you want everyone to see a new sheet",
+        "Optional: minVersion, maxVersion, expiresAt, priority, url"
+      ],
+      "style": "announcement",
+      "priority": 10
+    }
+  ]
+}
