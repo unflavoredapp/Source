@@ -308,7 +308,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                 .padding(.bottom, showsAccountRow ? 6 : 8)
             }
 
-            // Two-tone strip under chrome (count / Apple ID / UnL chip).
+            // Two-tone strip under chrome (count / Apple ID / AS License chip).
             // Square fill is fine — `FloatingGlassChrome` clips the whole bar to the rounded shape.
             if showsAccountRow {
                 HStack(spacing: 8) {
@@ -490,13 +490,13 @@ private struct TopBarFloatingChrome: ViewModifier {
     }
 }
 
-/// AirShare `AccountChip` — Apple ID sign-in until authenticated; then UnL + Apple ID.
+/// AirShare `AccountChip` — Apple ID sign-in until authenticated; then AS License + Apple ID.
 struct SettingsAccountChip: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
     @ObservedObject private var accountChrome = AccountChromeController.shared
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var appStore: AppStore
-    /// Optional override; default opens the UnL account dropdown.
+    /// Optional override; default opens the AS License account dropdown.
     var onTap: (() -> Void)? = nil
 
     private var isSignedIn: Bool { appStore.selectedAccount != nil }
@@ -576,7 +576,7 @@ struct SettingsAccountChip: View {
         return "apple_id".localized.uppercased()
     }
 
-    /// UnL license code always sits under the Apple ID line.
+    /// AS License code always sits under the Apple ID line.
     private var chipSubtitle: String {
         fingerprint.code
     }

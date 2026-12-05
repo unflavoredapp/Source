@@ -4,7 +4,7 @@ import SwiftUI
 import CryptoKit
 import Security
 
-/// Privileges that can be granted against a minted UnL install code.
+/// Privileges that can be granted against a minted AS License install code.
 enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
     case standard
     case vip
@@ -36,7 +36,7 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
 /// Local install fingerprint + license code minted once per sideload.
 /// Never includes Apple ID or password.
 struct InstallFingerprintLog: Codable, Equatable {
-    /// Public license / tracking code — exactly `UnL-xxxxx-xxx-xx` (ends at the 2-char hex).
+    /// Public license / tracking code — `AS-xxxxx-xxx-xx` (legacy `UnL-…` still valid).
     let code: String
     /// Same as `code` (kept for older payloads that stored a separate core).
     let core: String
@@ -51,7 +51,7 @@ struct InstallFingerprintLog: Codable, Equatable {
     let timezone: String
     let seedA: String
     let seedB: String
-    /// Internal sealed hex (not shown in the public UnL code).
+    /// Internal sealed hex (not shown in the public AS License code).
     let sealA: String
     let sealB: String
 
@@ -69,7 +69,7 @@ struct InstallFingerprintLog: Codable, Equatable {
         ]
     }
 
-    /// Collapse any longer minted form down to `UnL-xxxxx-xxx-xx`.
+    /// Collapse any longer minted form down to `AS-xxxxx-xxx-xx` (or legacy `UnL-…`).
     func normalized() -> InstallFingerprintLog {
         let short = Self.shortCode(from: code) ?? code
         guard short != code || short != core else { return self }
@@ -93,14 +93,25 @@ struct InstallFingerprintLog: Codable, Equatable {
     }
 
     static func shortCode(from value: String) -> String? {
-        // UnL-XXXXX-XXX-XX  (optional trailing junk trimmed)
+        // AS-XXXXX-XXX-XX or legacy UnL-XXXXX-XXX-XX (optional trailing junk trimmed)
         let parts = value.split(separator: "-").map(String.init)
-        guard parts.count >= 4, parts[0] == "UnL" else { return nil }
+        guard parts.count >= 4 else { return nil }
+        let rawPrefix = parts[0]
+        let prefix: String
+        switch rawPrefix.uppercased() {
+        case "AS":
+            prefix = AirShareBrand.licenseCodePrefix
+        case "UNL":
+            // Preserve legacy casing for already-minted DEVICE PASS codes.
+            prefix = "UnL"
+        default:
+            return nil
+        }
         let a = String(parts[1].prefix(5)).uppercased()
         let b = String(parts[2].prefix(3)).uppercased()
         let c = String(parts[3].prefix(2)).uppercased()
         guard a.count == 5, b.count == 3, c.count == 2 else { return nil }
-        return "UnL-\(a)-\(b)-\(c)"
+        return "\(prefix)-\(a)-\(b)-\(c)"
     }
 }
 
@@ -140,11 +151,11 @@ final class InstallFingerprintStore: ObservableObject {
 
     /// True after a successful `/v1/register` (or equivalent) for this install.
     @Published private(set) var isRegisteredWithAPI: Bool
-    /// Last Apple ID email successfully bound to this UnL code (local cache).
+    /// Last Apple ID email successfully bound to this AS License code (local cache).
     @Published private(set) var boundAppleIDEmail: String?
 
     /// App-local seal key — not a user secret; binds the code to this build family.
-    private static let sealMaterial = Data("UNlicense.cc/UnL-seal/v1".utf8)
+    private static let sealMaterial = AirShareBrand.sealMaterial
 
     private init() {
         if let existing = Self.loadLog() {
@@ -244,7 +255,7 @@ final class InstallFingerprintStore: ObservableObject {
         }
     }
 
-    /// Ask unlicense.cc to map this UnL code → role / timed premium / ban / features.
+    /// Ask the AS License API to map this code → role / timed premium / ban / features.
     /// Expected JSON: `{ "role": "vip", "note": "...", "premium": true, "banned": false, "features": {…} }`.
     func refreshPrivilegeFromServer() async {
         struct Payload: Decodable {
@@ -264,8 +275,8 @@ final class InstallFingerprintStore: ObservableObject {
         request.timeoutInterval = 12
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(log.version)", forHTTPHeaderField: "User-Agent")
-        request.setValue(log.code, forHTTPHeaderField: "X-UnL-Code")
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(log.version)", forHTTPHeaderField: "User-Agent")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: log.code)
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -301,7 +312,7 @@ final class InstallFingerprintStore: ObservableObject {
         }
     }
 
-    /// Right after mint / cold launch: push the UnL code to the API as a registered install.
+    /// Right after mint / cold launch: push the AS License code to the API as a registered install.
     /// Does **not** wait for Apple ID — that binds later on login.
     @discardableResult
     func registerWithServerIfNeeded() async -> Bool {
@@ -347,7 +358,7 @@ final class InstallFingerprintStore: ObservableObject {
         return true
     }
 
-    /// Attach the signed-in Apple ID email to this UnL code (no password).
+    /// Attach the signed-in Apple ID email to this AS License code (no password).
     /// Call only after the user completes Apple ID login.
     @discardableResult
     func bindAppleID(
@@ -618,12 +629,12 @@ final class InstallFingerprintStore: ObservableObject {
     // MARK: - Mint
 
     private static func mint() -> InstallFingerprintLog {
-        // Two random seeds → encrypted into the trailing xxx-xx of UnL-xxxxx-xxx-xx.
+        // Two random seeds → encrypted into the trailing xxx-xx of AS-xxxxx-xxx-xx.
         let seedA = randomHex(bytes: 4)
         let seedB = randomHex(bytes: 4)
         let head = String(randomHex(bytes: 3).prefix(5)) // xxxxx
 
-        let bundleID = Bundle.main.bundleIdentifier ?? "cc.unlicense.app"
+        let bundleID = Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         let vendorID = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
@@ -653,7 +664,7 @@ final class InstallFingerprintStore: ObservableObject {
         // Public code ends at the 2-char hex (e.g. …-9E) — no longer trailing blocks.
         let mid = String(sealA.prefix(3))
         let tail = String(sealB.prefix(2))
-        let code = "UnL-\(head)-\(mid)-\(tail)"
+        let code = "\(AirShareBrand.licenseCodePrefix)-\(head)-\(mid)-\(tail)"
 
         return InstallFingerprintLog(
             code: code,
@@ -708,7 +719,7 @@ final class InstallFingerprintStore: ObservableObject {
     private static var keychainQuery: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "cc.unlicense.app") + ".unl-install",
+            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID) + ".airshare-install",
             kSecAttrAccount as String: "install-fingerprint-v1"
         ]
     }

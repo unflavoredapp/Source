@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shared credit stack: Made by uNlicense · Powered by the device UnL code.
+/// Shared credit stack: AirShare.lol Made by ᴍƦᴢᴇꜰΛ · Powered by device pass / DELvEK.
 struct UnLCreditFooter: View {
     var accent: Color
     var titleColor: Color = .orange
@@ -26,11 +26,11 @@ struct UnLCreditFooter: View {
 
     var body: some View {
         VStack(spacing: compact ? 1 : 2) {
-            Text("Made by uNlicense")
+            Text(AirShareBrand.creditLine)
                 .font(titleFont)
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
-                .minimumScaleFactor(compact ? 0.45 : 0.7)
+                .minimumScaleFactor(compact ? 0.40 : 0.55)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             Text("Powered by \(fingerprint.code)")
@@ -44,6 +44,6 @@ struct UnLCreditFooter: View {
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Made by uNlicense. Powered by \(fingerprint.code)")
+        .accessibilityLabel("\(AirShareBrand.creditLine). Powered by \(fingerprint.code)")
     }
 }

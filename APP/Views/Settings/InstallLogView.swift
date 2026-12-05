@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Sideload fingerprint / UnL license log + per-event activity cards.
+/// Sideload fingerprint / AS License log + per-event activity cards.
 struct InstallLogView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var store = InstallFingerprintStore.shared
@@ -262,7 +262,7 @@ struct InstallLogView: View {
         let privilege = "Role: \(store.privilege.title)"
             + (store.privilegeNote.map { "\nNote: \($0)" } ?? "")
         let body = """
-        === UnL License ===
+        === AS License ===
         \(store.code)
 
         === Privileges ===

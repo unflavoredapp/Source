@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Toggles the UnL account dropdown from any chrome chip (AirShare `ZefvAccount.panelShown`).
+/// Toggles the AS License account dropdown from any chrome chip (AirShare `ZefvAccount.panelShown`).
 @MainActor
 final class AccountChromeController: ObservableObject {
     static let shared = AccountChromeController()
@@ -20,7 +20,7 @@ final class AccountChromeController: ObservableObject {
     }
 }
 
-/// Compact UnL / Apple ID dropdown — sign-in lives here; local UnL details appear after Apple ID sign-in.
+/// Compact AS License / Apple ID dropdown — sign-in lives here; local AS details appear after Apple ID sign-in.
 struct AccountDropdownPanel: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
     @ObservedObject private var history = SigningHistoryStore.shared
@@ -65,7 +65,7 @@ struct AccountDropdownPanel: View {
             if isSignedIn {
                 signedInContent
             } else {
-                // Signed-out: Apple ID Login + Create Free only (no UnL / admin rows).
+                // Signed-out: Apple ID Login + Create Free only (no AS License / admin rows).
                 signInContent
             }
         }
@@ -248,7 +248,7 @@ struct AccountDropdownPanel: View {
         }
     }
 
-    // MARK: - Signed in (compact / blended with local UnL data)
+    // MARK: - Signed in (compact / blended with local AS License data)
 
     @ViewBuilder
     private var signedInContent: some View {

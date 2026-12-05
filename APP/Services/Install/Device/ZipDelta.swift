@@ -1,5 +1,5 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  ZipDelta.swift
 //  Builds a small signed IPA without recompressing the whole app.
 //

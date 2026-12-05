@@ -1,5 +1,5 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  UnLPremiumCountdown.swift
 //  Live premium remaining time (down to the second) under Role.
 //

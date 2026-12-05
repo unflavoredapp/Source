@@ -1,5 +1,5 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  ZipFast.swift
 //  Faster IPA unpack / repack for signing.
 //

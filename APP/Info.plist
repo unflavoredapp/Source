@@ -127,7 +127,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleDisplayName</key>
-	<string>Airshare</string>
+	<string>AirShare</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -142,6 +142,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>appisland</string>
+				<string>airshare</string>
 			</array>
 		</dict>
 	</array>

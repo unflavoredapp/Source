@@ -27,7 +27,7 @@ struct UpdateSheet: View {
     private var asset: AppReleaseAsset? { checker.ipaAsset }
 
     private var displayName: String {
-        manifest?.name ?? latest?.name ?? "UNlicense"
+        manifest?.name ?? latest?.name ?? "AirShare"
     }
 
     private var displayBundleID: String {

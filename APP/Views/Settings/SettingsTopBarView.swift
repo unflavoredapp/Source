@@ -174,7 +174,7 @@ struct SettingsTopBarView: View {
                             .scaledToFill()
                             .frame(width: 16, height: 16)
                             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        Text("UNlicense")
+                        Text("AirShare")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)

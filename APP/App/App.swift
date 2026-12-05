@@ -128,7 +128,7 @@ struct App: SwiftUI.App {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             Task { @MainActor in
-                // Mint UnL once per sideload, then register the code with the API immediately
+                // Mint AS License once per sideload, then register the code with the API immediately
                 // (before Apple ID login). Login later binds the email to this same license.
                 _ = InstallFingerprintStore.shared
                 _ = await InstallFingerprintStore.shared.registerWithServerIfNeeded()

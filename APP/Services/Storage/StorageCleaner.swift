@@ -1,7 +1,7 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  StorageCleaner.swift
-//  Keeps UNlicense from slowly eating the phone: old inbox IPAs, extra signed builds,
+//  Keeps AirShare from slowly eating the phone: old inbox IPAs, extra signed builds,
 //  leftover Downloads, and temp folders. Runs quietly at most twice a day.
 //
 
@@ -28,7 +28,7 @@ nonisolated enum StorageCleaner {
         return total
     }
 
-    /// Everything UNlicense could clean right now, for the Settings readout.
+    /// Everything AirShare could clean right now, for the Settings readout.
     static func reclaimable() -> Int64 {
         var n: Int64 = 0
         n += staleIPAs(in: AppPaths.dir("inbox"), days: keepDays).reduce(0) { $0 + $1.size }

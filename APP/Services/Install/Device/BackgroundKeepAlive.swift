@@ -1,7 +1,7 @@
 //
-// Brand: UNlicense
+// Brand: AirShare
 //  BackgroundKeepAlive.swift
-//  Keeps UNlicense running while a native install is in progress, so you can leave the app mid-install.
+//  Keeps AirShare running while a native install is in progress, so you can leave the app mid-install.
 //
 //  While at least one install workflow is active, a silent audio loop plays (UIBackgroundModes = audio,
 //  mixes with whatever else is playing). Optionally posts a quiet progress banner while backgrounded.

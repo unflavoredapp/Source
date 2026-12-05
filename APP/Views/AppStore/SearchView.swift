@@ -449,7 +449,7 @@ struct SearchView: SwiftUI.View {
                     }
                 }
             }
-            .navigationTitle(floatingTop ? "" : "UNlicense")
+            .navigationTitle(floatingTop ? "" : "AirShare")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(floatingTop && !showsDismissButton ? .hidden : .visible, for: .navigationBar)
             .toolbar {
@@ -3149,7 +3149,7 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    /// Compact Apple ID + UnL chip for the chrome strip under the title row.
+    /// Compact Apple ID + AS License chip for the chrome strip under the title row.
     private var decryptChromeAccountStrip: some SwiftUI.View {
         HStack(spacing: 10) {
             Button {
@@ -3987,7 +3987,7 @@ private struct SearchDecryptConsoleCover: View {
     }
 }
 
-/// Footer: Download · UnL credit · Decrypt (Decrypt only active after download finishes).
+/// Footer: Download · AirShare credit · Decrypt (Decrypt only active after download finishes).
 /// When `preferCTL` is on, both actions route to AppStoreCTL instead of CDN/FairPlay.
 private struct DecryptDetailFooterBar: View {
     @ObservedObject var request: DownloadRequest

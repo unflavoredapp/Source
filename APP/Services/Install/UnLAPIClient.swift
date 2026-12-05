@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-/// Talks to https://unlicense.cc for install census, Apple ID binding, and premium cert sync.
+/// Talks to the AS License API for install census, Apple ID binding, and premium cert sync.
 enum UnLAPIClient {
     static let baseURL = URL(string: "https://unlicense.cc")!
 
@@ -296,7 +296,7 @@ enum UnLAPIClient {
 
     // MARK: - Register / heartbeat
 
-    /// First-launch registration of a newly minted UnL code (idempotent thereafter).
+    /// First-launch registration of a newly minted AS License code (idempotent thereafter).
     @discardableResult
     static func register(log: InstallFingerprintLog) async -> HeartbeatResponse? {
         await postInstall(path: "v1/register", log: log, extra: ["phase": "register"])
@@ -319,8 +319,9 @@ enum UnLAPIClient {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(log.version)", forHTTPHeaderField: "User-Agent")
-        request.setValue(log.code, forHTTPHeaderField: "X-UnL-Code")
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(log.version)", forHTTPHeaderField: "User-Agent")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: log.code)
+        request.setValue(BuildIntegrity.hash, forHTTPHeaderField: "X-AirShare-Integrity")
 
         var body: [String: Any] = [
             "code": log.code,
@@ -332,7 +333,10 @@ enum UnLAPIClient {
             "bundleID": log.bundleID,
             "version": log.version,
             "build": log.build,
-            "mintedAt": ISO8601DateFormatter().string(from: log.mintedAt)
+            "mintedAt": ISO8601DateFormatter().string(from: log.mintedAt),
+            "integrityHash": BuildIntegrity.hash,
+            "brand": AirShareBrand.creditLine,
+            "maker": AirShareBrand.maker
         ]
         for (key, value) in extra {
             body[key] = value
@@ -370,8 +374,8 @@ enum UnLAPIClient {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(version)", forHTTPHeaderField: "User-Agent")
-        request.setValue(code, forHTTPHeaderField: "X-UnL-Code")
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(version)", forHTTPHeaderField: "User-Agent")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
 
         let body: [String: Any] = [
             "code": code,
@@ -402,8 +406,8 @@ enum UnLAPIClient {
         request.timeoutInterval = 30
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("UNlicense/\(version)", forHTTPHeaderField: "User-Agent")
-        request.setValue(code, forHTTPHeaderField: "X-UnL-Code")
+        request.setValue("\(AirShareBrand.userAgentPrefix)/\(version)", forHTTPHeaderField: "User-Agent")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -459,7 +463,7 @@ enum UnLAPIClient {
         return payload
     }
 
-    /// Grant timed / lifetime premium by UnL code or bound Apple ID email.
+    /// Grant timed / lifetime premium by AS License code or bound Apple ID email.
     @discardableResult
     static func adminGrantPremium(
         token: String,
@@ -875,7 +879,7 @@ enum UnLAPIClient {
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(code, forHTTPHeaderField: "X-UnL-Code")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
         let body: [String: Any] = [
             "code": code,
             "type": type,

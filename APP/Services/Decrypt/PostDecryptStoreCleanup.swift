@@ -19,7 +19,7 @@ enum PostDecryptStoreCleanup {
         let bid = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !bid.isEmpty else { return }
         guard bid != Bundle.main.bundleIdentifier else {
-            log?.append("▸ REMOVE SKIP  refusing to uninstall UNlicense", level: .warning)
+            log?.append("▸ REMOVE SKIP  refusing to uninstall AirShare", level: .warning)
             return
         }
 

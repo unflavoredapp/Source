@@ -103,7 +103,7 @@
 "chrome_top_bar_footer" = "高级布局与背景收在下拉组里。";
 "chrome_top_bar_preview_footer" = "预览实时更新 — 选尺寸，展开外观调节毛玻璃、着色与布局。";
 "chrome_account_dropdown" = "账户下拉菜单";
-"chrome_account_dropdown_hint" = "未登录显示 Apple ID 登录；已登录显示 UnL 管理。";
+"chrome_account_dropdown_hint" = "未登录显示 Apple ID 登录；已登录显示 AS 管理。";
 "chrome_account_dropdown_footer" = "调节账户芯片下拉的毛玻璃、着色与圆角。未登录仅显示 Apple ID 登录与创建免费账号。";
 "chrome_island_activities" = "活动类型";
 "chrome_island_advanced" = "边缘设置";
@@ -174,7 +174,7 @@
 "sign_in" = "登录";
 "apple_id_login_chip" = "Apple ID 登录";
 "settings_use_topbar_title" = "使用顶栏";
-"settings_use_topbar_body" = "Apple ID 登录与 UnL 在账户芯片里。外观从画板图标打开。";
+"settings_use_topbar_body" = "Apple ID 登录与 AS License 在账户芯片里。外观从画板图标打开。";
 "switch_account" = "切换账户";
 "current_account" = "当前账户";
 "all_accounts" = "所有账户";
@@ -265,7 +265,7 @@
 "clear_all" = "清除全部";
 "x_results_found" = "找到 %@ 个结果";
 "finding_best_results" = "为您寻找最佳结果";
-"app_downgrade" = "UNlicense";
+"app_downgrade" = "AirShare";
 "search_error" = "搜索出现问题";
 "purchasing" = "购买中";
 "purchase" = "购买";
