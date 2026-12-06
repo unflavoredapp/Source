@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { AIR, BLOCKS, isOpaque, isShaped, isSolid } from "./blocks.js";
-import { createFurnitureMesh } from "./furniture.js";
+import { createFurnitureMesh, disposeFurnitureProp } from "./furniture.js";
 import { faceTileIndex, getBlockAtlas, tileUVs } from "./textures.js";
 
 export const CHUNK = 16;
@@ -772,13 +772,7 @@ export class World {
     }
     while (chunk.furniture.children.length) {
       const child = chunk.furniture.children.pop();
-      child.traverse((o) => {
-        o.geometry?.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeFurnitureProp(child);
     }
     this.chunkGroup.remove(chunk.furniture);
   }
@@ -896,16 +890,10 @@ export class World {
     const baseX = chunk.cx * CHUNK;
     const baseZ = chunk.cz * CHUNK;
 
-    // Clear furniture
+    // Clear furniture — shared geo/mats must not be disposed
     while (chunk.furniture.children.length) {
       const child = chunk.furniture.children.pop();
-      child.traverse((o) => {
-        o.geometry?.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeFurnitureProp(child);
     }
 
     for (let y = 0; y < this.sizeY; y++) {
@@ -918,7 +906,7 @@ export class World {
 
           if (isShaped(id)) {
             const def = BLOCKS[id];
-            const prop = createFurnitureMesh(def.shape, def.color);
+            const prop = createFurnitureMesh(def.shape, def.color, def.material || null);
             prop.position.set(wx + 0.5, y, wz + 0.5);
             chunk.furniture.add(prop);
             continue;

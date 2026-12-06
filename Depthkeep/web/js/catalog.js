@@ -6,22 +6,20 @@
  */
 
 import {
-  ARCHITECTURE_SHAPES,
-  CAVE_PROPS,
-  DECOR_SHAPES,
   ENVIRONMENTAL_STATES,
-  INDUSTRIAL_SHAPES,
-  LIGHTING_SHAPES,
   MATERIALS,
+  MESH_FAMILIES,
   NATURAL_FORMATIONS,
-  SURVIVAL_SHAPES,
-  UNDERGROUND_SHAPES,
-  VARIANTS,
-  VEGETATION,
+  VEGETATION_SPECIES,
+  allRegistryShapes,
   blendHex,
-  materialByKey,
+  craftNeedForMaterial,
+  getMaterial,
+  resolveColor,
   shadeHex as regShade,
+  shapesByFamily,
   title as regTitle,
+  variantsForMaterial,
 } from "./catalog-registry.js";
 
 /** Named dye / material hues used across walls, carpets, furniture */
@@ -152,28 +150,8 @@ function shadeHex(hex, t) {
   return regShade(hex, t);
 }
 
-const WOOD_VARIANTS = VARIANTS.filter((v) => ["plain", "weathered", "burnt", "reinforced"].includes(v.key));
-const STONE_VARIANTS = VARIANTS.filter((v) => ["plain", "weathered", "cracked", "mossy", "ornate"].includes(v.key));
-const METAL_VARIANTS = VARIANTS.filter((v) => ["plain", "weathered", "reinforced"].includes(v.key));
-const CAMP_VARIANTS = VARIANTS.filter((v) => ["plain", "weathered", "burnt"].includes(v.key));
-
-function variantsForMat(matKey) {
-  const mat = materialByKey(matKey);
-  if (!mat) return [VARIANTS[0]];
-  if (mat.tags?.includes("wood") || mat.tags?.includes("fabric") || mat.tags?.includes("organic")) return WOOD_VARIANTS;
-  if (mat.tags?.includes("metal") || mat.tags?.includes("industrial")) return METAL_VARIANTS;
-  if (mat.tags?.includes("stone") || mat.tags?.includes("earth")) return STONE_VARIANTS;
-  return CAMP_VARIANTS;
-}
-
 function craftNeedFor(matKey, shapeDef) {
-  const mat = materialByKey(matKey);
-  const tags = mat?.tags || [];
-  if (tags.includes("metal")) return [{ item: "iron", count: 2 }, { item: "coal", count: 1 }];
-  if (tags.includes("stone")) return [{ item: "stone", count: 2 }, { item: "coal", count: 1 }];
-  if (tags.includes("fabric") || tags.includes("organic")) return [{ item: "plank", count: 1 }, { item: "stick", count: 2 }];
-  if (shapeDef.tags?.includes("industrial")) return [{ item: "iron", count: 3 }, { item: "coal", count: 2 }];
-  return [{ item: "plank", count: 2 }, { item: "stick", count: 1 }];
+  return craftNeedForMaterial(matKey, shapeDef.tags || []);
 }
 
 /**
@@ -228,26 +206,27 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
     return bid;
   };
 
-  /** Placeable mesh family: shape × curated materials × variants */
-  const expandShapeFamily = (shapes, family, category, glyph, variantCap = null) => {
+  /**
+   * Placeable mesh family from SHAPE_REGISTRY × MATERIAL_REGISTRY × variants.
+   * One shape geometry serves every material; variants are color data only.
+   */
+  const expandRegistryFamily = (family, category = "furniture") => {
+    const shapes = allRegistryShapes().filter((s) => s.family === family && s.mats?.length);
     for (const shapeDef of shapes) {
-      const matKeys = shapeDef.mats || ["oak"];
-      for (const matKey of matKeys) {
-        const mat = materialByKey(matKey);
+      for (const matKey of shapeDef.mats) {
+        const mat = getMaterial(matKey);
         if (!mat) continue;
-        const vars = variantCap ? variantsForMat(matKey).slice(0, variantCap) : variantsForMat(matKey);
-        for (const v of vars) {
-          const key = v.key === "plain" ? `${shapeDef.shape}_${matKey}` : `${shapeDef.shape}_${matKey}_${v.key}`;
+        for (const v of variantsForMaterial(matKey)) {
+          const key = v.key === "plain" ? `${shapeDef.key}_${matKey}` : `${shapeDef.key}_${matKey}_${v.key}`;
           if (ITEMS[key]) continue;
-          let color = shadeHex(mat.color, v.shade);
-          if (v.tint) color = blendHex(color, v.tint, 0.35);
+          const color = resolveColor(matKey, v.key);
           const name = [v.name, mat.name, shapeDef.name].filter(Boolean).join(" ");
           addBlock({
             key,
             name,
             color,
             style: mat.style,
-            shape: shapeDef.shape,
+            shape: shapeDef.key,
             hardness: (shapeDef.hardness ?? 0.5) + (v.key === "reinforced" ? 0.25 : 0),
             solid: shapeDef.solid !== false,
             opaque: shapeDef.opaque !== false,
@@ -258,8 +237,8 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
             tags: [...(shapeDef.tags || []), ...(mat.tags || [])],
             interactive: shapeDef.interactive,
             climb: shapeDef.climb,
-            stack: 16,
-            glyph,
+            stack: shapeDef.stack ?? 16,
+            glyph: shapeDef.glyph || "▢",
           });
           addRecipe(key, name, key, craftNeedFor(matKey, shapeDef), category);
         }
@@ -516,47 +495,44 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
     }
   }
 
-  // —— Cave mesh props ——
-  for (const p of CAVE_PROPS) {
+  // —— Cave mesh props (SHAPE_REGISTRY family: cave) ——
+  for (const p of shapesByFamily("cave")) {
     for (let v = 0; v < 4; v++) {
-      const key = v === 0 ? p.shape : `${p.shape}_v${v}`;
+      const key = v === 0 ? p.key : `${p.key}_v${v}`;
+      if (ITEMS[key]) continue;
       addBlock({
         key,
         name: v === 0 ? p.name : `${p.name} ${v + 1}`,
-        color: shadeHex(p.color, (v - 1) * 10),
+        color: shadeHex(0xb0a890, (v - 1) * 10),
         style: "stone",
-        shape: p.shape,
-        hardness: p.hardness,
+        shape: p.key,
+        hardness: p.hardness ?? 0.7,
         solid: p.solid !== false,
         opaque: p.opaque !== false,
         category: "furniture",
         family: "cave",
         tags: p.tags,
         stack: 16,
-        glyph: "◇",
+        glyph: p.glyph || "◇",
       });
       addRecipe(key, p.name, key, [{ item: "stone", count: 2 }], "furniture");
     }
   }
 
-  // —— Vegetation (unique species / props, light color variants) ——
-  for (const veg of VEGETATION) {
+  // —— Vegetation species — all reuse a few SHAPE_REGISTRY templates ——
+  for (const veg of VEGETATION_SPECIES) {
     for (let v = 0; v < 3; v++) {
-      const key = v === 0 ? veg.shape : `${veg.shape}_v${v}`;
+      const key = v === 0 ? veg.key : `${veg.key}_v${v}`;
       if (ITEMS[key]) continue;
       addBlock({
         key,
         name: v === 0 ? veg.name : `${veg.name} ${v + 1}`,
         color: shadeHex(veg.color, (v - 1) * 14),
         style: "plank",
-        shape: veg.shape.startsWith("tree_")
-          ? "tree"
-          : veg.shape.startsWith("bush_")
-            ? "bush"
-            : veg.shape,
+        shape: veg.shape,
         hardness: veg.hardness,
-        solid: veg.solid !== false,
-        opaque: veg.opaque !== false,
+        solid: false,
+        opaque: false,
         category: "furniture",
         family: "vegetation",
         tags: veg.tags,
@@ -567,48 +543,19 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
     }
   }
 
-  // —— Building systems (registry families) ——
-  expandShapeFamily(UNDERGROUND_SHAPES, "underground", "furniture", "⛏");
-  expandShapeFamily(SURVIVAL_SHAPES, "survival", "furniture", "⛺");
-  expandShapeFamily(INDUSTRIAL_SHAPES, "industrial", "furniture", "⚙");
-  expandShapeFamily(ARCHITECTURE_SHAPES, "architecture", "furniture", "⌂");
-  expandShapeFamily(DECOR_SHAPES, "decor", "furniture", "✦");
-  expandShapeFamily(LIGHTING_SHAPES, "electrical", "furniture", "⚡");
-
-  // —— Structural material × shape board (beams, slabs, etc. without exploding dyes) ——
-  const STRUCT_SHAPES = [
-    { shape: "beam", name: "Beam", hardness: 0.7 },
-    { shape: "panel", name: "Panel", hardness: 0.55 },
-    { shape: "hatch", name: "Hatch", hardness: 0.5, solid: false, opaque: false },
-  ];
-  for (const mat of MATERIALS) {
-    for (const s of STRUCT_SHAPES) {
-      for (const v of variantsForMat(mat.key).slice(0, 3)) {
-        const key = v.key === "plain" ? `${s.shape}_${mat.key}` : `${s.shape}_${mat.key}_${v.key}`;
-        if (ITEMS[key]) continue;
-        addBlock({
-          key,
-          name: [v.name, mat.name, s.name].filter(Boolean).join(" "),
-          color: shadeHex(mat.color, v.shade),
-          style: mat.style,
-          shape: s.shape,
-          hardness: s.hardness,
-          solid: s.solid !== false,
-          opaque: s.opaque !== false,
-          category: "furniture",
-          family: "structural",
-          material: mat.key,
-          variant: v.key,
-          tags: ["structural", ...(mat.tags || [])],
-          stack: 32,
-          glyph: "▭",
-        });
-        addRecipe(key, `${mat.name} ${s.name}`, key, craftNeedFor(mat.key, s), "furniture");
-      }
-    }
+  // —— Building systems from SHAPE_REGISTRY × MATERIAL_REGISTRY ——
+  for (const family of MESH_FAMILIES) {
+    expandRegistryFamily(family, "furniture");
   }
 
-  return { blocks, items, recipes, nextId: id, materials: MATERIALS.length };
+  return {
+    blocks,
+    items,
+    recipes,
+    nextId: id,
+    materials: MATERIALS.length,
+    shapes: allRegistryShapes().length,
+  };
 }
 
 /** IDs useful for worldgen biomes (filled after expand). */

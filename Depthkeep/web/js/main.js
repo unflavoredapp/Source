@@ -167,7 +167,7 @@ function startNew() {
       ].map((k) => (k && ITEMS[k] ? k : null));
       player.clips = { pistol: 12, shotgun: 0, rifle: 0, smg: 0, lmg: 0, bolt_rifle: 0, laser_rifle: 0 };
       console.info(
-        `[Depthkeep] catalog: ${CATALOG_STATS.blocks} blocks · underground/survival/industrial/architecture families · mine deeper for Bloodstone`
+        `[Depthkeep] catalog: ${CATALOG_STATS.blocks} blocks · ${CATALOG_STATS.shapes || "?"} shapes · ${CATALOG_STATS.materials} materials (shared geo/mats) · mine deeper for Bloodstone`
       );
       // Sample bunker + camp kit so the new systems are immediately placeable
       for (const k of [
