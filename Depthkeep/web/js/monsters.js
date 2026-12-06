@@ -24,8 +24,9 @@ export class MonsterSystem {
   }
 
   setNight(active) {
+    // Only clear the accumulator on a night→day transition (not every daytime frame)
+    if (this.nightActive && !active) this.spawnAcc = 0;
     this.nightActive = active;
-    if (!active) this.spawnAcc = 0;
   }
 
   /** Prefer kind by how far / how deep the player has pushed (+ mode bias). */
