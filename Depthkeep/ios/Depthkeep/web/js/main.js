@@ -70,6 +70,16 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 80));
+
+async function preferLandscape() {
+  try {
+    const o = screen.orientation;
+    if (o?.lock) await o.lock("landscape");
+  } catch {
+    // Browsers often block lock outside fullscreen; iOS uses Info.plist instead.
+  }
+}
 
 function isNight() {
   return dayTime > 0.62 || dayTime < 0.18;
@@ -165,6 +175,8 @@ function enterPlay() {
   document.body.classList.add("playing");
   document.getElementById("title-screen").hidden = true;
   document.getElementById("death-screen").hidden = true;
+  preferLandscape();
+  resize();
   applySky();
 }
 

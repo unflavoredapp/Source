@@ -495,10 +495,106 @@ h2 { font-size: 2.4rem; margin-bottom: 8px; }
 
 body.playing #title-screen { display: none; }
 
-@media (min-width: 820px) {
-  .joystick { left: 48px; bottom: 48px; }
-  #action-pad { right: 48px; bottom: 48px; }
-  #hotbar { bottom: 28px; }
+.rotate-hint {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--cmz-cyan-dim, rgba(126, 200, 255, 0.35));
+  border-radius: 8px;
+  color: #9ed0ff;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* Landscape-first play (phone turned sideways) */
+@media (orientation: landscape) {
+  #hud-top.cmz-top {
+    padding: calc(8px + var(--safe-top)) 14px 6px;
+    gap: 18px;
+    justify-content: flex-start;
+  }
+  .distance-cluster { margin-left: auto; margin-right: 52px; }
+  #weapon-readout {
+    bottom: calc(78px + var(--safe-bottom));
+    font-size: 0.9rem;
+  }
+  #hotbar.dual {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 8px;
+    bottom: calc(10px + var(--safe-bottom));
+    padding: 5px 7px;
+  }
+  .hotbar-row { gap: 5px; }
+  .slot, .slot.cmz-slot {
+    width: 44px;
+    height: 44px;
+  }
+  .joystick {
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    bottom: calc(16px + var(--safe-bottom));
+    width: 128px;
+    height: 128px;
+    opacity: 1;
+  }
+  #action-pad {
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(18px + var(--safe-bottom));
+    opacity: 1;
+  }
+  .act-btn { width: 62px; height: 62px; }
+  .act-btn.mine { height: 134px; }
+  .menu-fab {
+    top: calc(8px + var(--safe-top));
+    right: calc(10px + env(safe-area-inset-right, 0px));
+  }
+  .title-content {
+    width: min(560px, 92%);
+    display: grid;
+    grid-template-columns: 1.2fr 0.9fr;
+    gap: 18px 28px;
+    align-items: end;
+  }
+  .title-content .eyebrow,
+  .title-content h1,
+  .title-content .lede { grid-column: 1; }
+  .title-actions {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: center;
+  }
+  .title-content .fineprint,
+  .title-content .rotate-hint { grid-column: 1 / -1; }
+  .sheet.cmz-sheet { padding: 8px 16px; }
+  .cmz-sheet-inner {
+    width: min(900px, 96vw);
+    max-height: min(92vh, 640px);
+  }
+  .cmz-craft-layout,
+  .cmz-inv-layout {
+    grid-template-columns: 1.2fr 0.9fr;
+  }
+  .cmz-pane { max-height: min(70vh, 480px); }
+}
+
+/* Portrait: nudge to turn the phone */
+@media (orientation: portrait) {
+  body:not(.playing) #rotate-hint { display: block !important; }
+  body.playing #rotate-hint { display: none !important; }
+  .joystick {
+    left: 18px;
+    bottom: calc(128px + var(--safe-bottom));
+  }
+  #action-pad {
+    right: 14px;
+    bottom: calc(128px + var(--safe-bottom));
+  }
+}
+
+@media (min-width: 820px) and (orientation: landscape) {
+  .joystick { left: 36px; bottom: 28px; }
+  #action-pad { right: 36px; bottom: 28px; }
+  #hotbar { bottom: 20px; }
 }
 
 @media (hover: hover) and (pointer: fine) {

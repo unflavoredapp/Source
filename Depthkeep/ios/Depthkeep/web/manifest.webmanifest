@@ -4,7 +4,7 @@
   "description": "Dig, build your keep, and survive the night.",
   "start_url": "./index.html",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "landscape",
   "background_color": "#1a1510",
   "theme_color": "#1a1510",
   "icons": [
