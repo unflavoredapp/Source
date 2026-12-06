@@ -376,11 +376,12 @@ function frame(now) {
       if (player.tryFire(zombies)) viewmodel.pulseFire();
     }
 
+    // Stream before physics so the stand ring exists for collision
+    world.updateChunks(player.pos.x, player.pos.z);
     player.update(dt);
     viewmodel.setMode(player.viewMode());
     viewmodel.update(dt, Math.hypot(player.move.x, player.move.z) > 0.1);
     zombies.update(dt, player, night);
-    world.updateChunks(player.pos.x, player.pos.z);
 
     // Look-at target label (CMZ style)
     const origin = camera.position;

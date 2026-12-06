@@ -145,7 +145,11 @@ export class World {
     if (yi >= this.sizeY) return AIR;
     const { cx, cz } = this.worldToChunk(xi, zi);
     const chunk = this.getChunk(cx, cz, false);
-    if (!chunk || !chunk.generated) return AIR;
+    // Unloaded / still-queued chunks must not be empty air — otherwise the
+    // player falls through the world while the streamer catches up.
+    if (!chunk || !chunk.generated) {
+      return yi <= this.surfaceHeight(xi, zi) ? 2 : AIR;
+    }
     const lx = ((xi % CHUNK) + CHUNK) % CHUNK;
     const lz = ((zi % CHUNK) + CHUNK) % CHUNK;
     return chunk.blocks[chunk.idx(lx, yi, lz)];
@@ -431,17 +435,14 @@ export class World {
    */
   updateChunks(wx, wz) {
     const { cx, cz } = this.worldToChunk(wx, wz);
-    // Prefetch next ring while approaching a chunk edge
-    const localX = ((wx % CHUNK) + CHUNK) % CHUNK;
-    const localZ = ((wz % CHUNK) + CHUNK) % CHUNK;
-    let radius = LOAD_RADIUS;
-    if (localX < 4 || localX > CHUNK - 5 || localZ < 4 || localZ > CHUNK - 5) {
-      radius = LOAD_RADIUS; // keep ring warm near borders
-    }
+
+    // Sync a 3×3 under/around the player so collision + first mesh never lag
+    this.ensureRadius(wx, wz, 1, true);
 
     if (cx !== this._lastPlayerChunk.cx || cz !== this._lastPlayerChunk.cz) {
       this._lastPlayerChunk = { cx, cz };
-      this.ensureRadius(wx, wz, radius, false);
+      // Outer ring streams in over subsequent frames
+      this.ensureRadius(wx, wz, LOAD_RADIUS, false);
 
       // Drop anything outside the live ring so RAM stays flat on phones
       for (const [key, chunk] of [...this.chunks]) {
@@ -453,8 +454,14 @@ export class World {
         }
       }
     } else {
-      // Still queue anything missing while standing / near edge
-      this.ensureRadius(wx, wz, radius, false);
+      this.ensureRadius(wx, wz, LOAD_RADIUS, false);
+    }
+
+    // Prioritize meshing the stand chunk so ground isn't invisible
+    const stand = this.getChunk(cx, cz, false);
+    if (stand?.dirty) {
+      this._meshQueue = this._meshQueue.filter((c) => c !== stand);
+      this._meshQueue.unshift(stand);
     }
 
     this.rebuildGen(GEN_PER_FRAME);
