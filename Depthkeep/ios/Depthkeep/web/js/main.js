@@ -6,6 +6,7 @@ import { UI, blockLookName } from "./ui.js";
 import { ViewModel } from "./viewmodel.js";
 import { emptyInventory, CATALOG_STATS, ITEMS } from "./blocks.js";
 import { unifyItemDefinitions } from "./item-catalog.js";
+import { getMode } from "./modes.js";
 import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
 import { getBlockAtlas } from "./textures.js";
 
@@ -109,8 +110,15 @@ function applySky() {
   fill.intensity = night ? 0.08 : 0.22;
 }
 
+function selectedModeId() {
+  const el = document.querySelector('input[name="game-mode"]:checked');
+  return el?.value || "survival";
+}
+
 function startNew() {
   clearSave();
+  const modeId = selectedModeId();
+  const mode = getMode(modeId);
   const playBtn = document.getElementById("btn-play");
   playBtn.disabled = true;
   playBtn.textContent = "Carving world…";
@@ -124,6 +132,7 @@ function startNew() {
         world.spawn.yaw ?? Math.atan2(-world.spawn.x, -world.spawn.z);
       player.pitch = world.spawn.pitch ?? -0.08;
       player.syncCamera();
+      player.applyGameMode(modeId);
       player.inventory = emptyInventory();
       Object.assign(player.inventory, {
         dirt: 12,
@@ -142,7 +151,7 @@ function startNew() {
         axe: 1,
         compass: 1,
         pistol: 1,
-        ammo: 60,
+        ammo: mode.forceDragon ? 120 : 60,
         lantern: 4,
         chair: 2,
         table: 1,
@@ -153,7 +162,7 @@ function startNew() {
       const sampleKeys = Object.keys(ITEMS).filter((k) => ITEMS[k].catalog && ITEMS[k].place && ITEMS[k].category === "walls");
       for (let i = 0; i < Math.min(40, sampleKeys.length); i += 3) {
         const k = sampleKeys[i];
-        player.inventory[k] = (player.inventory[k] || 0) + 12;
+        player.inventory[k] = (player.inventory[k] || 0) + (mode.infiniteItems ? 64 : 12);
       }
       player.toolBar = ["pick_wood", "axe", "pistol", "compass", "workbench_oak", null, null, null, null, null];
       player.blockBar = [
@@ -168,9 +177,19 @@ function startNew() {
         "door",
         "loot",
       ].map((k) => (k && ITEMS[k] ? k : null));
-      player.clips = { pistol: 12, shotgun: 0, rifle: 0, smg: 0, lmg: 0, bolt_rifle: 0, laser_rifle: 0 };
+      if (mode.infiniteItems) {
+        player.toolBar = ["pick_bloodstone", "axe_bloodstone", "rifle", "laser_rifle", "compass", "grenade", null, null, null, null].map(
+          (k) => (k && ITEMS[k] ? k : null)
+        );
+        for (const k of Object.keys(ITEMS)) {
+          if (ITEMS[k].place || ITEMS[k].tool) player.inventory[k] = ITEMS[k].stack || 64;
+        }
+        player.clips = { pistol: 99, shotgun: 99, rifle: 99, smg: 99, lmg: 99, bolt_rifle: 99, laser_rifle: 99 };
+      } else {
+        player.clips = { pistol: 12, shotgun: 0, rifle: 0, smg: 0, lmg: 0, bolt_rifle: 0, laser_rifle: 0 };
+      }
       console.info(
-        `[Depthkeep] catalog: ${CATALOG_STATS.blocks} blocks · ${CATALOG_STATS.shapes || "?"} shapes · ${CATALOG_STATS.materials} materials (shared geo/mats) · mine deeper for Bloodstone`
+        `[Depthkeep] mode=${mode.id} · catalog: ${CATALOG_STATS.blocks} blocks · ${CATALOG_STATS.shapes || "?"} shapes · ${CATALOG_STATS.materials} materials · biomes + distance danger`
       );
       // Sample bunker + camp kit so the new systems are immediately placeable
       for (const k of [
@@ -197,7 +216,7 @@ function startNew() {
       playBtn.disabled = false;
       playBtn.textContent = "Drop in";
       enterPlay();
-      // Keep HUD clean like CMZ — no objective banner toast on drop-in
+      ui.toast(`${mode.label}: ${mode.blurb}`);
     }, 30);
   });
 }
@@ -207,12 +226,14 @@ function continueSave() {
   if (!data) return startNew();
   world.load(data.world || { seed: 1 });
   player.load(data.player);
+  if (data.gameMode && !data.player?.gameMode) player.applyGameMode(data.gameMode);
   world.ensureRadius(player.pos.x, player.pos.z, 2);
   world.rebuildDirty(99);
   dayTime = data.dayTime ?? 0.22;
   zombies.clear();
   enterPlay();
-  ui.toast("Welcome back, keeper.");
+  const mode = getMode(player.gameMode);
+  ui.toast(`Welcome back · ${mode.label}`);
 }
 
 function enterPlay() {
@@ -230,14 +251,22 @@ function persist() {
     world: world.serialize(),
     player: player.serialize(),
     dayTime,
+    gameMode: player.gameMode,
   });
 }
 
-// Title buttons
+// Title buttons + mode picker
 const continueBtn = document.getElementById("btn-continue");
 if (hasSave()) continueBtn.hidden = false;
 document.getElementById("btn-play").addEventListener("click", startNew);
 continueBtn.addEventListener("click", continueSave);
+const modeBlurb = document.getElementById("mode-blurb");
+document.querySelectorAll('input[name="game-mode"]').forEach((input) => {
+  input.addEventListener("change", () => {
+    if (modeBlurb) modeBlurb.textContent = getMode(input.value).blurb;
+  });
+});
+if (modeBlurb) modeBlurb.textContent = getMode(selectedModeId()).blurb;
 document.getElementById("btn-respawn").addEventListener("click", () => {
   player.spawnAt(world.spawn);
   if (world.spawn.yaw != null) player.yaw = world.spawn.yaw;

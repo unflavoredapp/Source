@@ -336,7 +336,10 @@ export class UI {
     this.energyPct.textContent = `${Math.max(0, Math.round(p.energy))}%`;
 
     const band = p.distanceBand();
-    this.distanceLabel.textContent = `${band.lo}-${band.hi}${band.max ? " Max" : " Max"}`;
+    const biome = this.player.world?.pickBiome?.(Math.floor(this.player.pos.x), Math.floor(this.player.pos.z));
+    const modeTag = this.player.gameMode && this.player.gameMode !== "survival" ? ` · ${this.player.gameMode.replace("_", " ")}` : "";
+    const biomeTag = biome && biome !== "plains" ? ` · ${biome}` : "";
+    this.distanceLabel.textContent = `${band.lo}-${band.hi} Max${biomeTag}${modeTag}`;
 
     this._fpsAcc += dt;
     this._fpsFrames += 1;

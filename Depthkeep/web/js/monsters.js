@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import { isSolid } from "./blocks.js";
+import { getMode } from "./modes.js";
 
 /**
  * Threats scale with distance from keep + nights survived.
  * Types: zombie (near), skeleton (mid), crawler (deep/hell), dragon (far).
+ * Mode rules (Endurance / Dragon Endurance / Creative) live in modes.js.
  */
 export class MonsterSystem {
   constructor(scene, world) {
@@ -26,34 +28,45 @@ export class MonsterSystem {
     if (!active) this.spawnAcc = 0;
   }
 
-  /** Prefer kind by how far / how deep the player has pushed. */
-  pickKind(dist, depth = 0) {
-    if (dist > 220 && Math.random() < 0.22) return "dragon";
-    if ((dist > 120 || depth > 10) && Math.random() < 0.35 + (depth > 10 ? 0.15 : 0)) return "crawler";
-    if ((dist > 50 || depth > 6) && Math.random() < 0.45) return "skeleton";
+  /** Prefer kind by how far / how deep the player has pushed (+ mode bias). */
+  pickKind(dist, depth = 0, modeId = "survival", biome = null) {
+    const mode = getMode(modeId);
+    if (mode.forceDragon && Math.random() < 0.55) return "dragon";
+    if (mode.forceDragon && Math.random() < 0.75) return Math.random() < 0.5 ? "dragon" : "crawler";
+    // Hell / ruins biomes lean harder
+    const hellish = biome === "hell" || biome === "ruins";
+    if ((dist > 200 || hellish) && Math.random() < (hellish ? 0.32 : 0.22)) return "dragon";
+    if ((dist > 110 || depth > 10 || biome === "caves") && Math.random() < 0.38 + (depth > 10 ? 0.15 : 0))
+      return "crawler";
+    if ((dist > 45 || depth > 6 || biome === "snow") && Math.random() < 0.48) return "skeleton";
     return "zombie";
   }
 
-  statsFor(kind, dist, nights) {
-    const scale = 1 + nights * 0.08 + dist / 200;
+  statsFor(kind, dist, nights, modeId = "survival") {
+    const mode = getMode(modeId);
+    const scale = (1 + nights * 0.08 + dist / 200) * (mode.nightScale || 1);
+    // Classic-feel: zombies tankier/slower, skeletons glass cannons, dragons dive hard
     if (kind === "dragon") {
-      return { hp: 120 * scale, speed: 3.2, dmg: 22 + nights * 2, reach: 2.4, color: 0x6a1a28 };
+      return { hp: 130 * scale, speed: 3.4, dmg: 24 + nights * 2, reach: 2.5, color: 0x6a1a28 };
     }
     if (kind === "crawler") {
-      return { hp: 45 * scale, speed: 2.8, dmg: 14 + nights, reach: 1.3, color: 0x4a2030 };
+      return { hp: 48 * scale, speed: 3.0, dmg: 15 + nights, reach: 1.35, color: 0x4a2030 };
     }
     if (kind === "skeleton") {
-      return { hp: 32 * scale, speed: 2.4, dmg: 11 + nights, reach: 1.5, color: 0xd8d0c0 };
+      return { hp: 28 * scale, speed: 2.55, dmg: 12 + nights, reach: 1.5, color: 0xd8d0c0 };
     }
-    return { hp: 28 * scale, speed: 1.7 + Math.random() * 0.4, dmg: 9 + nights, reach: 1.2, color: 0x2a3328 };
+    return { hp: 34 * scale, speed: 1.55 + Math.random() * 0.35, dmg: 10 + nights, reach: 1.25, color: 0x2a3328 };
   }
 
   spawnNear(player, count = 1) {
+    const mode = getMode(player.gameMode);
+    if (mode.noMonsters) return;
     const dist = player.distanceFromOrigin();
     const depth = Math.max(0, 18 - player.pos.y);
+    const biome = this.world.pickBiome?.(Math.floor(player.pos.x), Math.floor(player.pos.z));
     for (let i = 0; i < count; i++) {
-      const kind = this.pickKind(dist, depth);
-      const stats = this.statsFor(kind, dist, player.nightsSurvived);
+      const kind = this.pickKind(dist, depth, player.gameMode, biome);
+      const stats = this.statsFor(kind, dist, player.nightsSurvived, player.gameMode);
       const ang = Math.random() * Math.PI * 2;
       const range = kind === "dragon" ? 28 + Math.random() * 18 : 14 + Math.random() * 16;
       let x = Math.floor(player.pos.x + Math.cos(ang) * range);
@@ -229,20 +242,31 @@ export class MonsterSystem {
 
   update(dt, player, isNight) {
     this.setNight(isNight);
+    const mode = getMode(player.gameMode);
+    if (mode.noMonsters) {
+      if (this.mobs.length) this.clear();
+      return;
+    }
+
     const dist = player.distanceFromOrigin();
     const depth = Math.max(0, 18 - player.pos.y);
+    const danger = this.world.dangerAt?.(player.pos.x, player.pos.z) ?? Math.min(1, dist / 260);
+    const threaten = mode.alwaysThreat || isNight || dist > 90 || depth > 8 || danger > 0.35;
 
-    if (isNight || dist > 100 || depth > 8) {
+    if (threaten) {
       this.spawnAcc += dt;
-      const distScale = Math.min(3, 1 + dist / 70 + depth / 20);
-      const cap = Math.min(28, Math.floor((5 + player.nightsSurvived * 2) * distScale));
-      const interval = Math.max(0.7, 3.0 - player.nightsSurvived * 0.12 - dist / 400);
+      const distScale = Math.min(3.4, 1 + dist / 65 + depth / 18) * (mode.spawnMult || 1);
+      const cap = Math.min(32, Math.floor((5 + player.nightsSurvived * 2) * distScale));
+      let interval = Math.max(0.55, (2.8 - player.nightsSurvived * 0.12 - dist / 380) / (mode.spawnMult || 1));
+      // Endurance / Dragon Endurance — first wave lands quickly so the mode reads
+      if (mode.alwaysThreat && this.mobs.length === 0) interval = Math.min(interval, 0.85);
       if (this.mobs.length < cap && this.spawnAcc > interval) {
         this.spawnAcc = 0;
-        this.spawnNear(player, 1 + (Math.random() > 0.7 ? 1 : 0));
+        const burst = mode.forceDragon ? 1 + (Math.random() > 0.55 ? 1 : 0) : 1 + (Math.random() > 0.7 ? 1 : 0);
+        this.spawnNear(player, burst);
       }
-    } else if (this.mobs.length && !isNight && Math.random() < dt * 0.1) {
-      // Day near keep — weaker mobs despawn
+    } else if (this.mobs.length && !isNight && !mode.alwaysThreat && Math.random() < dt * 0.1) {
+      // Day near keep — weaker mobs despawn (Endurance keeps pressure)
       const idx = this.mobs.findIndex((m) => m.kind === "zombie");
       if (idx >= 0) {
         this.group.remove(this.mobs[idx].mesh);
@@ -267,15 +291,19 @@ export class MonsterSystem {
 
       const step = m.speed * dt;
       if (m.flying) {
-        m.mesh.position.x += to.x * step;
-        m.mesh.position.z += to.z * step;
-        const targetY = player.pos.y + 5;
-        m.mesh.position.y += (targetY - m.mesh.position.y) * Math.min(1, dt * 1.5);
-        // wing bob
+        // Dragon dive: close the gap then climb
+        const dive = d < 14 ? 1.35 : 1;
+        m.mesh.position.x += to.x * step * dive;
+        m.mesh.position.z += to.z * step * dive;
+        const targetY = d < 10 ? player.pos.y + 1.2 : player.pos.y + 5;
+        m.mesh.position.y += (targetY - m.mesh.position.y) * Math.min(1, dt * (d < 10 ? 2.4 : 1.5));
         m.mesh.rotation.z = Math.sin(performance.now() * 0.006) * 0.12;
       } else {
-        const nx = m.mesh.position.x + to.x * step;
-        const nz = m.mesh.position.z + to.z * step;
+        // Mild zig-zag so zombies don't bee-line perfectly
+        const sway = Math.sin(performance.now() * 0.003 + i) * 0.35;
+        const side = new THREE.Vector3(-to.z, 0, to.x).multiplyScalar(sway * step);
+        const nx = m.mesh.position.x + to.x * step + side.x;
+        const nz = m.mesh.position.z + to.z * step + side.z;
         if (!this.blocked(nx, m.mesh.position.y, m.mesh.position.z)) m.mesh.position.x = nx;
         if (!this.blocked(m.mesh.position.x, m.mesh.position.y, nz)) m.mesh.position.z = nz;
         const gx = Math.floor(m.mesh.position.x);
@@ -287,14 +315,14 @@ export class MonsterSystem {
 
       m.mesh.lookAt(player.pos.x, m.mesh.position.y, player.pos.z);
 
-      // Skeleton snipes from range
-      if (m.kind === "skeleton" && d < 18 && d > 3 && m.hitCd <= 0) {
-        player.hurt(Math.floor(m.dmg * 0.65));
-        m.hitCd = 1.6;
+      // Skeleton snipes from range (classic mid-fight pressure)
+      if (m.kind === "skeleton" && d < 20 && d > 3 && m.hitCd <= 0) {
+        player.hurt(Math.floor(m.dmg * 0.7));
+        m.hitCd = 1.45;
       } else if (d < m.reach && m.hitCd <= 0) {
-        const bonus = Math.floor(dist / 40);
+        const bonus = Math.floor(dist / 35);
         player.hurt(m.dmg + bonus);
-        m.hitCd = m.kind === "dragon" ? 0.85 : 1.05;
+        m.hitCd = m.kind === "dragon" ? 0.75 : m.kind === "crawler" ? 0.9 : 1.05;
       }
 
       if (!player.holdingGun() && !player.holdingExplosive?.() && player.wantMine && d < 2.6) {

@@ -218,7 +218,37 @@ export class World {
     const a = fbm(x * 0.035 + this.seed * 17.13, z * 0.035 + this.seed * 29.71);
     const b = fbm(x * 0.09 + this.seed * 3.1, z * 0.09 + this.seed * 7.7);
     const c = Math.abs(fbm(x * 0.18 + this.seed, z * 0.18) - 0.5) * 2;
-    return Math.min(this.sizeY - 8, Math.max(7, Math.floor(9 + a * 6 + b * 4 + c * 3)));
+    let h = 9 + a * 6 + b * 4 + c * 3;
+    const biome = this.pickBiome(x, z);
+    if (biome === "desert") h -= 1.5;
+    else if (biome === "snow") h += 2.2;
+    else if (biome === "hell") h += 1.0;
+    return Math.min(this.sizeY - 8, Math.max(7, Math.floor(h)));
+  }
+
+  /**
+   * Named biomes across the infinite stream.
+   * Near-spawn plains stay safe; desert/snow appear mid-range; hell dominates far out.
+   * Distance from world origin (0,0) also ramps dungeon/cave density.
+   */
+  pickBiome(x, z) {
+    const dist = Math.hypot(x, z);
+    if (dist < 28) return "plains";
+    if (dist > 200) return "hell";
+    const n = fbm(x * 0.0075 + this.seed * 1.7, z * 0.0075 + this.seed * 2.3);
+    const ridge = fbm(x * 0.018 + 11.1, z * 0.018 + this.seed);
+    // Mid-ring biomes appear often enough that travel from the keep pays off
+    if (dist > 40 && n > 0.6) return "snow";
+    if (dist > 36 && n < 0.4) return "desert";
+    if (dist > 70 && ridge > 0.68) return "caves"; // rocky highland — denser caverns below
+    if (dist > 95 && n > 0.44 && n < 0.56) return "ruins"; // dungeon-prone belt
+    return "plains";
+  }
+
+  /** Danger 0..1 for HUD / spawners — rises with distance from origin. */
+  dangerAt(x, z) {
+    const dist = Math.hypot(x, z);
+    return Math.min(1, dist / 260 + (this.pickBiome(x, z) === "hell" ? 0.25 : 0));
   }
 
   _catalogId(key) {
@@ -259,6 +289,14 @@ export class World {
       this._vegIds = ["fern", "tall_grass", "bush_0", "flower_patch", "mushroom_cap", "reed", "cattail"]
         .map((k) => this._keyToId.get(k))
         .filter(Boolean);
+      this._desertVegIds = ["dead_branch", "reed", "tall_grass", "driftwood"]
+        .map((k) => this._keyToId.get(k))
+        .filter(Boolean);
+      this._snowVegIds = ["dead_branch", "pine_needles", "fern"]
+        .map((k) => this._keyToId.get(k))
+        .filter(Boolean);
+      this._dungeonWall = this._keyToId.get("ruin_stone") || this._keyToId.get("brick") || 9;
+      this._dungeonFloor = this._keyToId.get("stone_tile") || 3;
     }
     return this._keyToId.get(key) || 0;
   }
@@ -281,15 +319,21 @@ export class World {
         const z = baseZ + lz;
         const capped = this.surfaceHeight(x, z);
         const dist = Math.hypot(x, z);
-        const hellBand = dist > 180;
-        const sandBand = dist > 90 && dist <= 180 && hash2(x * 0.02, z * 0.02 + this.seed) > 0.45;
+        const biome = this.pickBiome(x, z);
+        const hellBand = biome === "hell";
+        const desert = biome === "desert";
+        const snow = biome === "snow";
+        const caveBiome = biome === "caves" || biome === "ruins";
+        // Cave density ramps with distance; cave/ruins biomes carve more
+        const caveLo = caveBiome ? 0.72 : 0.78 - Math.min(0.06, dist / 2000);
+        const caveHi = caveBiome ? 0.94 : 0.92;
         for (let y = 0; y < this.sizeY; y++) {
           let id = AIR;
           if (y === 0) id = 11;
           else if (y < capped - 5) {
             const oreRoll = hash2(x * 3.1 + y, z * 5.7 + this.seed);
             const caveRoll = hash2(x * 0.11 + this.seed, z * 0.11 + y * 0.07);
-            const inCave = y > 3 && y < capped - 7 && caveRoll > 0.78 && caveRoll < 0.92;
+            const inCave = y > 3 && y < capped - 7 && caveRoll > caveLo && caveRoll < caveHi;
             if (inCave) {
               id = AIR;
             } else if (hellBand) {
@@ -300,6 +344,10 @@ export class World {
                 id = this._hellfleshIds[Math.abs(x * 3 + y) % this._hellfleshIds.length];
               } else if (oreRoll > 0.85) id = this._formationIds?.volcanic_glass || 3;
               else id = this._catalogId("basalt") || 3;
+            } else if (snow && oreRoll > 0.86) {
+              id = this._formationIds?.permafrost || this._catalogId("packed_ice") || this._catalogId("ice") || 3;
+            } else if (desert && oreRoll > 0.87) {
+              id = this._catalogId("sandstone") || this._catalogId("sand") || 3;
             } else if (y < 8 && oreRoll > 0.94 && dist > 30) {
               // Deep blood rock veins — mine for Bloodstone gear
               id = this._catalogId("blood_rock") || this._catalogId("blood_rock_v1") || 8;
@@ -313,13 +361,15 @@ export class World {
             else id = 3;
           } else if (y < capped) {
             if (hellBand) id = this._catalogId("blood_rock") || 2;
-            else if (sandBand) id = this._catalogId("sand") || 2;
+            else if (desert) id = this._catalogId("sand") || 2;
+            else if (snow) id = this._formationIds?.frozen_dirt || this._formationIds?.permafrost || 2;
             else if (dist > 70 && hash2(x, z + this.seed) > 0.7) id = this._formationIds?.root_soil || 2;
             else if (capped > 26 && hash2(x + 3, z) > 0.75) id = this._formationIds?.permafrost || 2;
             else id = 2;
           } else if (y === capped) {
             if (hellBand) id = this._hellSurfaceId(x, z);
-            else if (sandBand) id = this._catalogId("red_sand") || this._catalogId("sand") || 1;
+            else if (desert) id = this._catalogId("red_sand") || this._catalogId("sand") || 1;
+            else if (snow) id = this._catalogId("snow") || this._formationIds?.permafrost || 1;
             else if (capped > 28) id = this._catalogId("gravel") || 3;
             else if (dist > 100 && hash2(x * 0.3, z * 0.3) > 0.6) id = this._formationIds?.coral || 1;
             else if (dist > 60 && hash2(z * 0.2, x * 0.2) > 0.85) id = this._formationIds?.salt || 1;
@@ -328,15 +378,16 @@ export class World {
           chunk.blocks[chunk.idx(lx, y, lz)] = id;
         }
 
-        // Cave props: stalactites / crystals / timber supports in carved pockets
+        // Cave props: denser farther out / in cave biomes
+        const propChance = caveBiome ? 0.94 : 0.97 - Math.min(0.03, dist / 4000);
         for (let y = 4; y < capped - 6; y++) {
           if (chunk.blocks[chunk.idx(lx, y, lz)] !== AIR) continue;
           const below = chunk.blocks[chunk.idx(lx, y - 1, lz)];
           const above = y + 1 < this.sizeY ? chunk.blocks[chunk.idx(lx, y + 1, lz)] : AIR;
           const pr = hash2(x * 7.1 + y, z * 9.3 + this.seed);
-          if (above && above !== AIR && pr > 0.97 && this._cavePropIds?.length) {
+          if (above && above !== AIR && pr > propChance && this._cavePropIds?.length) {
             chunk.blocks[chunk.idx(lx, y, lz)] = this._keyToId.get("stalactite") || this._cavePropIds[0];
-          } else if (below && below !== AIR && pr > 0.96 && this._cavePropIds?.length) {
+          } else if (below && below !== AIR && pr > propChance - 0.01 && this._cavePropIds?.length) {
             const prop =
               pr > 0.985
                 ? this._keyToId.get("crystal_cluster") || this._cavePropIds[2]
@@ -347,9 +398,16 @@ export class World {
           }
         }
 
-        // Trees sit on solid turf (no floating canopy over empty air)
+        // Trees — plains/forest only (not desert/snow/hell)
         const distOrigin = Math.hypot(x, z);
-        if (distOrigin > 14 && capped < 22 && hash2(x + this.seed, z - this.seed) > 0.975) {
+        if (
+          !desert &&
+          !snow &&
+          !hellBand &&
+          distOrigin > 14 &&
+          capped < 22 &&
+          hash2(x + this.seed, z - this.seed) > 0.975
+        ) {
           const trunkH = 3 + Math.floor(hash2(z, x) * 2);
           for (let t = 1; t <= trunkH && capped + t < this.sizeY; t++) {
             chunk.blocks[chunk.idx(lx, capped + t, lz)] = 4;
@@ -371,26 +429,38 @@ export class World {
           }
         }
 
-        // Surface vegetation props (ferns, bushes, flowers)
+        // Biome vegetation
+        const surfaceId = chunk.blocks[chunk.idx(lx, capped, lz)];
+        const vegList = desert ? this._desertVegIds : snow ? this._snowVegIds : this._vegIds;
+        const vegOk =
+          desert || snow
+            ? surfaceId === this._catalogId("sand") ||
+              surfaceId === this._catalogId("red_sand") ||
+              surfaceId === this._catalogId("snow") ||
+              surfaceId === this._formationIds?.permafrost
+            : surfaceId === 1;
         if (
           distOrigin > 10 &&
-          capped < 24 &&
-          this._vegIds?.length &&
-          chunk.blocks[chunk.idx(lx, capped, lz)] === 1 &&
+          capped < 26 &&
+          vegList?.length &&
+          vegOk &&
           chunk.blocks[chunk.idx(lx, capped + 1, lz)] === AIR &&
-          hash2(x * 1.7 + this.seed, z * 2.3) > 0.982
+          hash2(x * 1.7 + this.seed, z * 2.3) > (desert || snow ? 0.975 : 0.982)
         ) {
           chunk.blocks[chunk.idx(lx, capped + 1, lz)] =
-            this._vegIds[Math.abs(x * 13 + z * 7) % this._vegIds.length];
+            vegList[Math.abs(x * 13 + z * 7) % vegList.length];
         }
 
-        // Sparse loot on surface (lucky blocks with grit top)
-        if (hash2(x + 9, z + this.seed) > 0.995) {
+        // Sparse loot on surface (lucky blocks with grit top) — denser in ruins belt
+        const lootChance = biome === "ruins" ? 0.988 : 0.995;
+        if (hash2(x + 9, z + this.seed) > lootChance) {
           const ly = capped + 1;
           if (ly < this.sizeY) chunk.blocks[chunk.idx(lx, ly, lz)] = 43;
         }
       }
     }
+
+    this._maybePlaceDungeon(chunk);
 
     // Re-apply saved edits for this chunk only
     const edits = this._editsByChunk.get(chunkKey(chunk.cx, chunk.cz));
@@ -409,6 +479,67 @@ export class World {
     this._dirtyChunk(chunk.cx + 1, chunk.cz);
     this._dirtyChunk(chunk.cx, chunk.cz - 1);
     this._dirtyChunk(chunk.cx, chunk.cz + 1);
+  }
+
+  /**
+   * Rare underground dungeon / ruin chamber. Density rises with distance;
+   * ruins biome and hell belt place more often.
+   */
+  _maybePlaceDungeon(chunk) {
+    const wx = chunk.cx * CHUNK + 8;
+    const wz = chunk.cz * CHUNK + 8;
+    const dist = Math.hypot(wx, wz);
+    if (dist < 65) return;
+    const biome = this.pickBiome(wx, wz);
+    const roll = hash2(chunk.cx * 19.1 + this.seed * 0.01, chunk.cz * 23.7);
+    const threshold = biome === "ruins" ? 0.82 : biome === "hell" ? 0.86 : biome === "caves" ? 0.9 : 0.935;
+    if (roll < threshold) return;
+
+    this._catalogId("sand");
+    const wall = this._dungeonWall || 9;
+    const floor = this._dungeonFloor || 3;
+    const surface = this.surfaceHeight(wx, wz);
+    const baseY = Math.max(4, Math.min(surface - 10, surface - 6));
+    const half = 3 + Math.floor(hash2(chunk.cx, chunk.cz) * 2); // 3..4
+    const h = 4;
+
+    for (let dz = -half; dz <= half; dz++) {
+      for (let dx = -half; dx <= half; dx++) {
+        const x = wx + dx;
+        const z = wz + dz;
+        const lx = ((x % CHUNK) + CHUNK) % CHUNK;
+        const lz = ((z % CHUNK) + CHUNK) % CHUNK;
+        // Only edit cells that belong to this chunk
+        if (Math.floor(x / CHUNK) !== chunk.cx || Math.floor(z / CHUNK) !== chunk.cz) continue;
+        const edge = Math.abs(dx) === half || Math.abs(dz) === half;
+        for (let dy = 0; dy <= h; dy++) {
+          const y = baseY + dy;
+          if (y < 1 || y >= this.sizeY) continue;
+          const idx = chunk.idx(lx, y, lz);
+          if (dy === 0) chunk.blocks[idx] = floor;
+          else if (dy === h || edge) chunk.blocks[idx] = wall;
+          else chunk.blocks[idx] = AIR;
+        }
+        // Corner pillars + loot
+        if (Math.abs(dx) === half && Math.abs(dz) === half) {
+          const py = baseY + 1;
+          if (py < this.sizeY) chunk.blocks[chunk.idx(lx, py, lz)] = this._keyToId.get("ruin_pillar") || wall;
+        }
+      }
+    }
+    // Center loot + torch-ish light prop
+    const clx = ((wx % CHUNK) + CHUNK) % CHUNK;
+    const clz = ((wz % CHUNK) + CHUNK) % CHUNK;
+    if (Math.floor(wx / CHUNK) === chunk.cx && Math.floor(wz / CHUNK) === chunk.cz) {
+      const ly = baseY + 1;
+      if (ly < this.sizeY) {
+        chunk.blocks[chunk.idx(clx, ly, clz)] = 43; // lucky loot
+        if (ly + 1 < this.sizeY) {
+          const lamp = this._keyToId.get("lantern") || this._keyToId.get("oil_lamp_bronze");
+          if (lamp) chunk.blocks[chunk.idx(clx, ly + 1, clz)] = lamp;
+        }
+      }
+    }
   }
 
   /** Place hollow furnished keep + spawn inside once origin chunks exist. */

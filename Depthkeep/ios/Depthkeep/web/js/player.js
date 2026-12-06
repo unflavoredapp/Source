@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { AIR, BLOCKS, ITEMS, emptyInventory, isSolid } from "./blocks.js";
+import { getMode } from "./modes.js";
 
 const PLAYER_H = 1.7;
 const PLAYER_R = 0.28;
@@ -18,6 +19,8 @@ export class Player {
     this.maxHealth = 100;
     this.energy = 100;
     this.maxEnergy = 100;
+    this.gameMode = "survival";
+    this.flying = false;
     this.inventory = emptyInventory();
     Object.assign(this.inventory, {
       dirt: 12,
@@ -221,9 +224,20 @@ export class Player {
   }
 
   takeItem(item, n = 1) {
+    if (getMode(this.gameMode).infiniteItems) return true;
     if (this.count(item) < n) return false;
     this.inventory[item] -= n;
     return true;
+  }
+
+  applyGameMode(modeId) {
+    this.gameMode = getMode(modeId).id;
+    const mode = getMode(this.gameMode);
+    this.flying = !!mode.flight;
+    if (mode.invulnerable) {
+      this.health = this.maxHealth;
+      this.energy = this.maxEnergy;
+    }
   }
 
   toolPower() {
@@ -308,7 +322,14 @@ export class Player {
     const footId = this.world.get(Math.floor(this.pos.x), Math.floor(this.pos.y), Math.floor(this.pos.z));
     const bodyId = this.world.get(Math.floor(this.pos.x), Math.floor(this.pos.y + 1), Math.floor(this.pos.z));
     const onLadder = !!(BLOCKS[footId]?.climb || BLOCKS[bodyId]?.climb);
-    if (onLadder) {
+    if (this.flying) {
+      this.vel.y = 0;
+      if (this.wantJump) this.vel.y = 7.5;
+      else if (this._sprint) this.vel.y = -7.5;
+      this.onGround = false;
+      this.wantJump = false;
+      this.energy = this.maxEnergy;
+    } else if (onLadder) {
       this.vel.y = 0;
       if (this.wantJump || this.move.z > 0.2) this.vel.y = 4.2;
       else if (this.move.z < -0.2) this.vel.y = -4.2;
@@ -389,27 +410,40 @@ export class Player {
     }
 
     if (def.tool !== "gun") return false;
+    const creative = getMode(this.gameMode).infiniteItems;
     if ((this.clips[key] || 0) <= 0) {
-      if (this.count("ammo") <= 0) return false;
-      const need = def.clip || 12;
-      const take = Math.min(need, this.count("ammo"));
-      this.takeItem("ammo", take);
-      this.clips[key] = take;
+      if (!creative) {
+        if (this.count("ammo") <= 0) return false;
+        const need = def.clip || 12;
+        const take = Math.min(need, this.count("ammo"));
+        this.takeItem("ammo", take);
+        this.clips[key] = take;
+      } else {
+        this.clips[key] = def.clip || 12;
+      }
     }
-    this.clips[key] -= 1;
-    this.fireCd = def.fireRate ?? 0.2;
+    if (!creative) this.clips[key] -= 1;
+    // Classic-feel pacing: pistols snappy, rifles slightly heavier recovery
+    const rate = def.fireRate ?? 0.2;
+    this.fireCd = key === "pistol" ? rate * 0.92 : key === "bolt_rifle" ? rate * 1.05 : rate;
     this.lastShot = { t: 0.05 };
 
     const origin = this.camera.position.clone();
     const baseDir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
     const pellets = def.pellets || 1;
-    const range = key === "shotgun" ? 22 : key === "bolt_rifle" ? 64 : 48;
+    const range = key === "shotgun" ? 24 : key === "bolt_rifle" ? 72 : key === "pistol" ? 36 : 52;
     for (let i = 0; i < pellets; i++) {
       const dir = baseDir.clone();
       if (pellets > 1) {
-        dir.x += (Math.random() - 0.5) * 0.18;
-        dir.y += (Math.random() - 0.5) * 0.12;
-        dir.z += (Math.random() - 0.5) * 0.18;
+        // Tighter classic scatter vs wide cone
+        dir.x += (Math.random() - 0.5) * 0.14;
+        dir.y += (Math.random() - 0.5) * 0.09;
+        dir.z += (Math.random() - 0.5) * 0.14;
+        dir.normalize();
+      } else if (key === "smg" || key === "lmg") {
+        dir.x += (Math.random() - 0.5) * 0.04;
+        dir.y += (Math.random() - 0.5) * 0.03;
+        dir.z += (Math.random() - 0.5) * 0.04;
         dir.normalize();
       }
       if (monsters?.rayHit) {
@@ -526,6 +560,7 @@ export class Player {
 
   hurt(amount) {
     if (this.dead || this.invuln > 0) return;
+    if (getMode(this.gameMode).invulnerable) return;
     this.health -= amount;
     this.invuln = 0.7;
     if (this.health <= 0) {
@@ -552,6 +587,8 @@ export class Player {
       blockBar: [...this.blockBar],
       activeRow: this.activeRow,
       crate: (this.crate || []).map((c) => (c ? { key: c.key, count: c.count } : null)),
+      gameMode: this.gameMode,
+      flying: this.flying,
     };
   }
 
@@ -576,6 +613,8 @@ export class Player {
     this.crate = Array(40)
       .fill(null)
       .map((_, i) => (data.crate?.[i] ? { key: data.crate[i].key, count: data.crate[i].count } : null));
+    this.applyGameMode(data.gameMode || "survival");
+    if (typeof data.flying === "boolean") this.flying = data.flying;
     this.dead = false;
     this.syncCamera();
   }

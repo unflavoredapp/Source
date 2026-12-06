@@ -88,7 +88,15 @@
       <div class="title-content">
         <p class="eyebrow">Mine · Craft · Fortify</p>
         <h1>Depthkeep</h1>
-        <p class="lede">Mine ores, craft gear without a table, and fortify against zombies, skeletons, dragons, and worse as you push farther and dig deeper.</p>
+        <p class="lede">Infinite terrain, biomes, and distance-scaled danger — mine, craft, and fortify as threats grow the farther you travel.</p>
+        <fieldset class="mode-picker" id="mode-picker">
+          <legend>Mode</legend>
+          <label class="mode-opt"><input type="radio" name="game-mode" value="survival" checked /><span>Survival</span></label>
+          <label class="mode-opt"><input type="radio" name="game-mode" value="creative" /><span>Creative</span></label>
+          <label class="mode-opt"><input type="radio" name="game-mode" value="endurance" /><span>Endurance</span></label>
+          <label class="mode-opt"><input type="radio" name="game-mode" value="dragon_endurance" /><span>Dragon Endurance</span></label>
+        </fieldset>
+        <p id="mode-blurb" class="mode-blurb">Mine, craft, fortify. Threats rise with distance and night.</p>
         <div class="title-actions">
           <button type="button" id="btn-play" class="primary-btn">Drop in</button>
           <button type="button" id="btn-continue" class="ghost-btn" hidden>Continue dig</button>

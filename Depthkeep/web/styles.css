@@ -518,6 +518,38 @@ h2 { font-size: 2.4rem; margin-bottom: 8px; }
   color: rgba(232,220,200,0.88);
 }
 .title-actions { display: flex; flex-direction: column; gap: 10px; }
+.mode-picker {
+  border: 1px solid rgba(126, 200, 255, 0.28);
+  background: rgba(8, 16, 24, 0.45);
+  padding: 10px 12px;
+  margin: 0 0 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+}
+.mode-picker legend {
+  padding: 0 6px;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #9ed0ff;
+}
+.mode-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: rgba(232, 220, 200, 0.92);
+  cursor: pointer;
+}
+.mode-opt input { accent-color: #55aaff; }
+.mode-blurb {
+  margin: 0 0 14px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: rgba(185, 201, 180, 0.85);
+  max-width: 34ch;
+}
 .fineprint { margin-top: 16px; font-size: 0.75rem; opacity: 0.55; }
 
 body.playing #title-screen { display: none; }
