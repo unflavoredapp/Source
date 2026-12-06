@@ -433,6 +433,9 @@ export class World {
     }
     this.set(tx, baseY + 1, tz + 2, 39, { skipEditLog: true });
 
+    // Suburban house + attached garage showcase (east of keep)
+    this.buildHouseWithGarage(12, 8);
+
     // Spawn inside the keep, facing the furnished back wall (yaw 0 → -Z)
     this.spawn = {
       x: cx + 0.5,
@@ -441,6 +444,188 @@ export class World {
       yaw: 0,
       pitch: -0.05,
     };
+  }
+
+  /**
+   * Hollow cottage with attached open-bay garage.
+   * Origin (hx, hz) is roughly the front-left of the house footprint.
+   */
+  buildHouseWithGarage(hx, hz) {
+    const baseY = this.surfaceHeight(hx + 3, hz + 2);
+    const opt = { skipEditLog: true };
+
+    // Clear pad + driveway yard
+    for (let z = hz - 2; z <= hz + 10; z++) {
+      for (let x = hx - 2; x <= hx + 12; x++) {
+        this.set(x, baseY, z, 1, opt);
+        for (let y = baseY + 1; y < Math.min(this.sizeY, baseY + 9); y++) {
+          this.set(x, y, z, AIR, opt);
+        }
+      }
+    }
+
+    // —— House body (living + bedroom) ——
+    // Footprint: x hx..hx+6, z hz..hz+5
+    const hMinX = hx;
+    const hMaxX = hx + 6;
+    const hMinZ = hz;
+    const hMaxZ = hz + 5;
+    for (let z = hMinZ; z <= hMaxZ; z++) {
+      for (let x = hMinX; x <= hMaxX; x++) {
+        const edge = x === hMinX || x === hMaxX || z === hMinZ || z === hMaxZ;
+        const corner =
+          (x === hMinX || x === hMaxX) && (z === hMinZ || z === hMaxZ);
+        // Front door on +Z, living-room side (left half)
+        const frontDoor = z === hMaxZ && x >= hx + 1 && x <= hx + 2;
+        // Interior doorway into garage wall (right wall cut later via garage join)
+        const garageJoin = x === hMaxX && z >= hz + 2 && z <= hz + 3;
+
+        this.set(x, baseY, z, 10, opt); // plank floor
+
+        for (let y = 1; y <= 3; y++) {
+          if ((frontDoor && y <= 2) || (garageJoin && y <= 2)) {
+            this.set(x, baseY + y, z, AIR, opt);
+            continue;
+          }
+          if (!edge) {
+            this.set(x, baseY + y, z, AIR, opt);
+            continue;
+          }
+          const frontWin =
+            y === 2 && z === hMaxZ && (x === hx + 4 || x === hx + 5);
+          const sideWin =
+            y === 2 &&
+            x === hMinX &&
+            (z === hz + 1 || z === hz + 3);
+          const backWin = y === 2 && z === hMinZ && x === hx + 3;
+
+          let wallId = 12; // plaster
+          if (corner) wallId = 19;
+          else if (y === 1) wallId = 13;
+          else if (y === 3) wallId = 18; // sage wallpaper band
+          if (frontWin || sideWin || backWin) wallId = 16;
+          this.set(x, baseY + y, z, wallId, opt);
+        }
+
+        // Simple pitched roof (stepped wood + brick ridge)
+        const roofY = baseY + 4;
+        this.set(x, roofY, z, 13, opt);
+        if (!edge || corner) this.set(x, roofY + 1, z, 9, opt);
+        if (x === hx + 3) this.set(x, roofY + 2, z, 9, opt); // ridge
+      }
+    }
+
+    // Front door leaf
+    this.set(hx + 1, baseY + 1, hMaxZ, 39, opt);
+
+    // Living room (left / front)
+    this.set(hx + 1, baseY + 1, hz + 3, 30, opt); // blue carpet
+    this.set(hx + 2, baseY + 1, hz + 3, 30, opt);
+    this.set(hx + 1, baseY + 1, hz + 2, 22, opt); // table
+    this.set(hx + 2, baseY + 1, hz + 2, 21, opt); // chair
+    this.set(hx + 1, baseY + 1, hz + 1, 26, opt); // sofa
+    this.set(hx + 3, baseY + 1, hz + 1, 31, opt); // lantern
+    this.set(hx + 1, baseY + 1, hz + 4, 32, opt); // plant by door
+
+    // Bedroom / back-right of house
+    this.set(hx + 4, baseY + 1, hz + 1, 29, opt); // red carpet
+    this.set(hx + 5, baseY + 1, hz + 1, 29, opt);
+    this.set(hx + 5, baseY + 1, hz + 2, 23, opt); // bed
+    this.set(hx + 4, baseY + 1, hz + 2, 24, opt); // chest
+    this.set(hx + 5, baseY + 1, hz + 3, 27, opt); // cabinet
+    this.set(hx + 4, baseY + 1, hz + 3, 25, opt); // bookshelf
+    this.set(hx + 3, baseY + 1, hz + 4, 35, opt); // desk near front window
+    this.set(hx + 5, baseY + 1, hz + 4, 37, opt); // curtain
+
+    // Partial interior divider (half wall between living & bedroom)
+    this.set(hx + 3, baseY + 1, hz + 2, 13, opt);
+    this.set(hx + 3, baseY + 2, hz + 2, 13, opt);
+
+    // —— Attached garage (right of house) ——
+    // Footprint: x hx+6..hx+10, z hz+1..hz+5  (shares wall at hx+6)
+    const gMinX = hx + 6;
+    const gMaxX = hx + 10;
+    const gMinZ = hz + 1;
+    const gMaxZ = hz + 5;
+    for (let z = gMinZ; z <= gMaxZ; z++) {
+      for (let x = gMinX; x <= gMaxX; x++) {
+        const edge = x === gMinX || x === gMaxX || z === gMinZ || z === gMaxZ;
+        // Wide garage bay on +Z
+        const bay = z === gMaxZ && x >= hx + 7 && x <= hx + 9;
+        // Opening into house
+        const toHouse = x === gMinX && z >= hz + 2 && z <= hz + 3;
+
+        this.set(x, baseY, z, 14, opt); // stone-tile "concrete" floor
+
+        for (let y = 1; y <= 3; y++) {
+          if ((bay && y <= 2) || (toHouse && y <= 2)) {
+            this.set(x, baseY + y, z, AIR, opt);
+            continue;
+          }
+          if (!edge) {
+            this.set(x, baseY + y, z, AIR, opt);
+            continue;
+          }
+          const sideWin =
+            y === 2 && x === gMaxX && (z === hz + 2 || z === hz + 3);
+          let wallId = 9; // keep brick garage shell
+          if (y === 3) wallId = 20; // castle trim eaves
+          if (sideWin) wallId = 16;
+          // Don't double-fill shared house wall cells that are already plaster —
+          // overwrite join wall with brick except the doorway cut (already AIR).
+          this.set(x, baseY + y, z, wallId, opt);
+        }
+        // Flat garage roof (lower than house ridge)
+        this.set(x, baseY + 4, z, 20, opt);
+      }
+    }
+
+    // Garage door rails (visual lintel + side posts)
+    this.set(hx + 7, baseY + 3, gMaxZ, 20, opt);
+    this.set(hx + 8, baseY + 3, gMaxZ, 20, opt);
+    this.set(hx + 9, baseY + 3, gMaxZ, 20, opt);
+    this.set(hx + 6, baseY + 1, gMaxZ, 20, opt);
+    this.set(hx + 6, baseY + 2, gMaxZ, 20, opt);
+    this.set(hx + 10, baseY + 1, gMaxZ, 20, opt);
+    this.set(hx + 10, baseY + 2, gMaxZ, 20, opt);
+
+    // Garage clutter
+    this.set(hx + 7, baseY + 1, hz + 2, 33, opt); // barrel
+    this.set(hx + 7, baseY + 1, hz + 3, 42, opt); // crate
+    this.set(hx + 9, baseY + 1, hz + 2, 42, opt);
+    this.set(hx + 9, baseY + 1, hz + 3, 33, opt);
+    this.set(hx + 8, baseY + 1, hz + 2, 34, opt); // stove / workbench stand-in
+    this.set(hx + 8, baseY + 1, hz + 4, 31, opt); // lantern
+    this.set(hx + 9, baseY + 1, hz + 4, 43, opt); // loot on the bench shelf vibe
+
+    // Driveway apron + path to house door
+    for (let z = gMaxZ + 1; z <= gMaxZ + 3; z++) {
+      for (let x = hx + 7; x <= hx + 9; x++) {
+        this.set(x, baseY, z, 14, opt);
+      }
+    }
+    for (let z = hMaxZ + 1; z <= hMaxZ + 2; z++) {
+      this.set(hx + 1, baseY, z, 14, opt);
+      this.set(hx + 2, baseY, z, 14, opt);
+    }
+    // Connect drive to door with a short walk
+    for (let x = hx + 3; x <= hx + 6; x++) {
+      this.set(x, baseY, hMaxZ + 1, 14, opt);
+    }
+
+    // Porch lanterns
+    this.set(hx, baseY + 1, hMaxZ + 1, 31, opt);
+    this.set(hx + 3, baseY + 1, hMaxZ + 1, 31, opt);
+
+    // Strip leftover trees around the lot so the facade reads clean
+    for (let z = hz - 4; z <= hz + 14; z++) {
+      for (let x = hx - 4; x <= hx + 14; x++) {
+        for (let y = baseY + 1; y < baseY + 14; y++) {
+          const id = this.get(x, y, z);
+          if (id === 4 || id === 5) this.set(x, y, z, AIR, opt);
+        }
+      }
+    }
   }
 
   generate(seed = 1) {
