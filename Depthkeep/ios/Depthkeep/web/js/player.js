@@ -38,8 +38,8 @@ export class Player {
       loot: 3,
     });
     // CMZ-style dual rows: tools/weapons + building blocks
-    this.toolBar = ["pick_wood", "pistol", "rifle", null, null, null];
-    this.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair"];
+    this.toolBar = ["pick_wood", "axe", "pistol", "rifle", "compass", null, null, null];
+    this.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair", null, null];
     this.activeRow = "tools"; // tools | blocks
     this.selected = 0;
     /** Keep storage crate — CMZ-style 40-slot grid */
@@ -135,9 +135,10 @@ export class Player {
   toolPower() {
     const key = this.selectedItem;
     const item = ITEMS[key];
-    if (item?.tool === "pick") return item.power;
+    if (item?.tool === "pick" || item?.tool === "axe") return item.power;
     if (this.count("pick_iron")) return 2.3;
     if (this.count("pick_stone")) return 1.6;
+    if (this.count("axe")) return 1.4;
     if (this.count("pick_wood")) return 1.0;
     return 0.55;
   }
@@ -291,7 +292,12 @@ export class Player {
         this.mineProgress = 0;
         return;
       }
-      this.mineProgress += (this.toolPower() / block.hardness) * dt;
+      let rate = this.toolPower() / block.hardness;
+      // Axe chops timber / leaves faster
+      if (ITEMS[this.selectedItem]?.tool === "axe" && (block.key === "wood" || block.key === "leaves")) {
+        rate *= 1.8;
+      }
+      this.mineProgress += rate * dt;
       if (this.mineProgress >= 1) {
         const id = this.world.get(hit.x, hit.y, hit.z);
         const def = BLOCKS[id];

@@ -18,6 +18,8 @@ const WEAPON_SUBS = [
 
 const TOOL_SUBS = [
   { id: "picks", label: "Picks", match: (r) => r.id.startsWith("pick_") },
+  { id: "axes", label: "Axes", match: (r) => r.id === "axe" },
+  { id: "nav", label: "Navigation", match: (r) => r.id === "compass" },
   { id: "light", label: "Light", match: (r) => r.id === "torch" || r.out?.item === "lantern" },
   { id: "basics", label: "Basics", match: (r) => ["plank", "stick", "brick"].includes(r.id) },
 ];
@@ -40,6 +42,8 @@ function tabRecipes(tabId) {
     return RECIPES.filter(
       (r) =>
         r.id.startsWith("pick_") ||
+        r.id === "axe" ||
+        r.id === "compass" ||
         r.id === "torch" ||
         r.out?.item === "lantern" ||
         ["plank", "stick"].includes(r.id)
@@ -61,9 +65,32 @@ function subsFor(tabId) {
   return STRUCTURE_SUBS;
 }
 
+function toolSvg(kind) {
+  if (kind === "axe") {
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><path fill="#7a4a28" d="M14 4h4v22h-4z"/><path fill="#4a6a9a" d="M8 6l14 4-2 6-8-2-6 4z"/><path fill="#6a8ab8" d="M18 8l6 2-1 4-5-1z"/></svg>`;
+  }
+  if (kind === "pick") {
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><path fill="#8a5a32" d="M14 8h4v20h-4z" transform="rotate(-25 16 18)"/><path fill="#9a9aa0" d="M6 10l20 6-3 5-8-2-6 3z"/></svg>`;
+  }
+  if (kind === "compass") {
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="#c8ccd2" stroke="#d4a017" stroke-width="2"/><circle cx="16" cy="16" r="9" fill="#101418"/><path fill="#f2f2f2" d="M15 7h2v12h-2z"/><circle cx="16" cy="16" r="2" fill="#d4a017"/></svg>`;
+  }
+  if (kind === "pistol") {
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="12" width="20" height="8" rx="1" fill="#2a2a2a"/><rect x="8" y="18" width="7" height="10" fill="#1a1a1a"/><rect x="22" y="13" width="6" height="4" fill="#444"/></svg>`;
+  }
+  if (kind === "rifle") {
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="14" width="24" height="6" fill="#2a2a2a"/><rect x="0" y="12" width="8" height="5" fill="#6b4424"/><rect x="24" y="15" width="8" height="3" fill="#1a1a1a"/></svg>`;
+  }
+  if (kind === "knife") {
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><path fill="#c0c4c8" d="M10 26L22 6l4 2-12 20z"/><rect x="8" y="24" width="8" height="4" fill="#2a2a2a"/></svg>`;
+  }
+  return "";
+}
+
 function itemIconHtml(key) {
   const item = key ? ITEMS[key] : null;
   if (!item) return "";
+  if (item.icon) return toolSvg(item.icon);
   const grit = item.place ? blockTopIconDataUrl(item.place) : null;
   if (grit) return `<img class="grit-icon" alt="" src="${grit}" width="28" height="28" />`;
   return `<span class="glyph">${item.glyph || "?"}</span>`;
@@ -140,6 +167,28 @@ export class UI {
     return !this.panel.hidden;
   }
 
+  updateCompass(yaw) {
+    const track = document.getElementById("compass-track");
+    if (!track) return;
+    // Horizontal strip: N E S W repeating; yaw 0 faces -Z (north)
+    const labels = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    if (!track.dataset.ready) {
+      let html = "";
+      for (let rep = 0; rep < 3; rep++) {
+        for (const L of labels) {
+          html += `<span class="comp-mark${L.length === 1 ? " major" : ""}">${L}</span>`;
+        }
+      }
+      track.innerHTML = html;
+      track.dataset.ready = "1";
+    }
+    const deg = ((yaw * 180) / Math.PI + 360) % 360;
+    // Each mark ~36px; 8 marks = 288px per cycle
+    const cycle = 288;
+    const x = -((deg / 360) * cycle) - cycle;
+    track.style.transform = `translateX(calc(-50% + ${x}px))`;
+  }
+
   toast(msg) {
     this.toastEl.hidden = false;
     this.toastEl.textContent = msg;
@@ -189,7 +238,7 @@ export class UI {
   _paintSegments(id, ratio, kind) {
     const el = document.getElementById(id);
     if (!el) return;
-    const n = 10;
+    const n = 8;
     const lit = Math.round(ratio * n);
     if (el.childElementCount !== n) {
       el.innerHTML = "";
@@ -222,9 +271,10 @@ export class UI {
       slot.className = "slot cmz-slot" + (active ? " selected" : "");
       const item = key ? ITEMS[key] : null;
       const count = key ? this.player.count(key) : 0;
+      const showDura = item?.tool === "pick" || item?.tool === "axe" || item?.tool === "sword" || item?.tool === "gun";
       slot.innerHTML = `${itemIconHtml(key)}${
         count > 1 ? `<span class="count">${count}</span>` : ""
-      }${item?.tool ? `<span class="dura"></span>` : ""}`;
+      }${showDura ? `<span class="dura"></span>` : ""}`;
       slot.addEventListener("click", (e) => {
         e.stopPropagation();
         this.player.activeRow = rowName;
@@ -368,7 +418,7 @@ export class UI {
     for (const n of recipe.need) p.takeItem(n.item, n.count);
     p.addItem(recipe.out.item, recipe.out.count);
     const out = ITEMS[recipe.out.item];
-    if (out?.tool) {
+    if (out?.tool || out?.view === "compass" || out?.view === "axe" || out?.view === "pick") {
       const t = p.toolBar.findIndex((h) => !h);
       if (t >= 0) p.toolBar[t] = recipe.out.item;
       else p.toolBar[0] = recipe.out.item;
@@ -438,7 +488,7 @@ export class UI {
       const cell = slots[index];
       if (cell?.key) {
         const item = ITEMS[cell.key];
-        if (item?.tool) {
+        if (item?.tool || item?.view === "compass" || item?.view === "axe" || item?.view === "pick") {
           p.toolBar[p.selected] = cell.key;
           p.activeRow = "tools";
         } else if (item?.place) {

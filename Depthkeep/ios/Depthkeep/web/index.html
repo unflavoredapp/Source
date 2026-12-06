@@ -27,11 +27,11 @@
     </div>
 
     <header id="hud-top" class="hud cmz-top">
-      <div class="stat-cluster">
+      <div class="stat-cluster hp-cluster">
         <div class="stat-line"><span class="plus">+</span><span id="hp-pct">100%</span></div>
         <div class="seg-bar"><div id="hp-fill" class="seg-fill hp"></div><div id="hp-segs" class="seg-pips" aria-hidden="true"></div></div>
       </div>
-      <div class="stat-cluster">
+      <div class="stat-cluster energy-cluster">
         <div class="stat-line energy"><span class="bolt">⚡</span><span id="energy-pct">100%</span></div>
         <div class="seg-bar"><div id="energy-fill" class="seg-fill energy"></div><div id="energy-segs" class="seg-pips" aria-hidden="true"></div></div>
       </div>
@@ -48,6 +48,8 @@
       <div id="hotbar-blocks" class="hotbar-row"></div>
     </div>
 
+    <button type="button" id="btn-menu" class="hud menu-fab" aria-label="Menu">☰</button>
+
     <div id="touch-layer" class="hud">
       <div id="joystick" class="joystick">
         <div id="joystick-knob" class="joystick-knob"></div>
@@ -61,7 +63,7 @@
 
     <div id="toast" class="hud" hidden></div>
 
-    <aside id="panel" class="sheet cmz-sheet" hidden>
+    <aside id="panel" class="sheet cmz-sheet left-menu" hidden>
       <div class="sheet-inner cmz-sheet-inner">
         <div class="sheet-tabs cmz-tabs">
           <button type="button" data-tab="craft" class="tab active">Crafting</button>
@@ -73,8 +75,8 @@
         <div id="tab-help" class="tab-body" hidden>
           <p><strong>Depthkeep</strong> is an original FPS voxel sandbox inspired by classic dig-and-survive keep games.</p>
           <ul>
-            <li>Look / move like an FPS. Hotbar: pick, pistol, rifle, blocks.</li>
-            <li>Chunks stream in as you walk — lighter on phones.</li>
+            <li>Hotbar: guns, pick, axe, compass, blocks.</li>
+            <li>Compass needle points north — follow Distance out.</li>
             <li>Craft: Materials / Tools / Weapons / Structures.</li>
             <li>Crate ↔ Inventory: tap to select, tap other side to move.</li>
           </ul>
@@ -82,8 +84,6 @@
         <button type="button" id="close-panel" class="primary-btn cmz-close">Close</button>
       </div>
     </aside>
-
-    <button type="button" id="btn-menu" class="hud menu-fab" aria-label="Menu">☰</button>
 
     <section id="title-screen" class="overlay">
       <div class="title-atmosphere" aria-hidden="true"></div>
