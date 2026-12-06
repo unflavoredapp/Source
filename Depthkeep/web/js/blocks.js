@@ -123,16 +123,10 @@ export const ITEMS = {
   ammo: { key: "ammo", name: "Ammo", glyph: "▮", place: null, stack: 999, category: "tools" },
   bloodstone: { key: "bloodstone", name: "Bloodstone", glyph: "♦", place: null, stack: 64, category: "terrain" },
   torch: { key: "torch", name: "Torch Kit", glyph: "🔥", place: 31, stack: 16, category: "tools", view: "block" },
-  // Blueprint tokens — craft unlocks a progressive construction project
+  // Blueprint tokens (catalog kits — not placeable; craft grants the set)
   bp_bunker: { key: "bp_bunker", name: "Bunker Blueprint", glyph: "▤", place: null, stack: 8, category: "tools", family: "blueprint" },
   bp_camp: { key: "bp_camp", name: "Camp Blueprint", glyph: "⛺", place: null, stack: 8, category: "tools", family: "blueprint" },
   bp_keep_wing: { key: "bp_keep_wing", name: "Keep Wing Blueprint", glyph: "⌂", place: null, stack: 8, category: "tools", family: "blueprint" },
-  bp_shelter: { key: "bp_shelter", name: "Shelter Blueprint", glyph: "▣", place: null, stack: 8, category: "tools", family: "blueprint" },
-  bp_workshop: { key: "bp_workshop", name: "Workshop Blueprint", glyph: "⚒", place: null, stack: 8, category: "tools", family: "blueprint" },
-  bp_power: { key: "bp_power", name: "Power Bay Blueprint", glyph: "⚡", place: null, stack: 8, category: "tools", family: "blueprint" },
-  bp_storage: { key: "bp_storage", name: "Storage Vault Blueprint", glyph: "▣", place: null, stack: 8, category: "tools", family: "blueprint" },
-  bp_defense: { key: "bp_defense", name: "Bastion Blueprint", glyph: "♜", place: null, stack: 8, category: "tools", family: "blueprint" },
-  bp_furnished_base: { key: "bp_furnished_base", name: "Furnished Base Blueprint", glyph: "⌂", place: null, stack: 8, category: "tools", family: "blueprint" },
 };
 
 function R(id, name, out, need, category, extra = {}) {
@@ -169,16 +163,60 @@ export const RECIPES = [
   // Smelt / furnace stage
   R("smelt_brick", "Fire Brick x4", { item: "brick", count: 4 }, [{ item: "stone", count: 4 }, { item: "coal", count: 2 }], "tools", { station: "furnace" }),
   R("smelt_glass", "Glass x6", { item: "glass", count: 6 }, [{ item: "stone", count: 2 }, { item: "coal", count: 2 }], "tools", { station: "furnace" }),
-  // Construction blueprints — unlock progressive build projects (see construction-projects.js)
-  R("bp_bunker", "Blueprint: Underground Bunker", { item: "bp_bunker", count: 1 }, [{ item: "plank", count: 12 }, { item: "iron", count: 4 }, { item: "stone", count: 8 }], "furniture", { blueprint: true, project: "bunker" }),
-  R("bp_camp", "Blueprint: Survival Camp", { item: "bp_camp", count: 1 }, [{ item: "plank", count: 8 }, { item: "stick", count: 6 }, { item: "coal", count: 2 }], "furniture", { blueprint: true, project: "camp" }),
-  R("bp_keep_wing", "Blueprint: Keep Wing", { item: "bp_keep_wing", count: 1 }, [{ item: "brick", count: 16 }, { item: "plank", count: 10 }, { item: "glass", count: 4 }], "furniture", { blueprint: true, project: "keep_wing", station: "workbench" }),
-  R("bp_shelter", "Blueprint: Reinforced Shelter", { item: "bp_shelter", count: 1 }, [{ item: "brick", count: 12 }, { item: "iron", count: 6 }, { item: "stone", count: 10 }], "furniture", { blueprint: true, project: "shelter" }),
-  R("bp_workshop", "Blueprint: Underground Workshop", { item: "bp_workshop", count: 1 }, [{ item: "plank", count: 14 }, { item: "iron", count: 8 }, { item: "stone", count: 10 }], "furniture", { blueprint: true, project: "workshop", station: "workbench" }),
-  R("bp_power", "Blueprint: Generator Bay", { item: "bp_power", count: 1 }, [{ item: "iron", count: 12 }, { item: "copper", count: 6 }, { item: "coal", count: 8 }], "furniture", { blueprint: true, project: "power", station: "workbench" }),
-  R("bp_storage", "Blueprint: Storage Vault", { item: "bp_storage", count: 1 }, [{ item: "plank", count: 16 }, { item: "brick", count: 8 }, { item: "iron", count: 4 }], "furniture", { blueprint: true, project: "storage" }),
-  R("bp_defense", "Blueprint: Defensive Bastion", { item: "bp_defense", count: 1 }, [{ item: "brick", count: 20 }, { item: "stone", count: 16 }, { item: "iron", count: 8 }], "furniture", { blueprint: true, project: "defense", station: "workbench" }),
-  R("bp_furnished_base", "Blueprint: Furnished Base", { item: "bp_furnished_base", count: 1 }, [{ item: "brick", count: 18 }, { item: "plank", count: 16 }, { item: "glass", count: 6 }], "furniture", { blueprint: true, project: "furnished_base", station: "workbench" }),
+  // Construction blueprints — grant multi-item kits from one craft
+  R(
+    "bp_bunker",
+    "Blueprint: Bunker Set",
+    { item: "bp_bunker", count: 1 },
+    [{ item: "plank", count: 20 }, { item: "iron", count: 8 }, { item: "stone", count: 12 }],
+    "furniture",
+    {
+      blueprint: true,
+      grants: [
+        { item: "timber_support_oak", count: 8 },
+        { item: "mine_ladder_oak", count: 4 },
+        { item: "air_duct_steel", count: 4 },
+        { item: "reinforced_door_steel", count: 1 },
+        { item: "rail_track_iron", count: 6 },
+      ],
+    }
+  ),
+  R(
+    "bp_camp",
+    "Blueprint: Camp Kit",
+    { item: "bp_camp", count: 1 },
+    [{ item: "plank", count: 12 }, { item: "stick", count: 8 }, { item: "coal", count: 4 }],
+    "furniture",
+    {
+      blueprint: true,
+      grants: [
+        { item: "tent_canvas", count: 1 },
+        { item: "firepit_granite", count: 1 },
+        { item: "bedroll_canvas", count: 2 },
+        { item: "workbench_oak", count: 1 },
+        { item: "oil_lamp_bronze", count: 2 },
+      ],
+    }
+  ),
+  R(
+    "bp_keep_wing",
+    "Blueprint: Keep Wing",
+    { item: "bp_keep_wing", count: 1 },
+    [{ item: "brick", count: 24 }, { item: "plank", count: 16 }, { item: "glass", count: 8 }],
+    "furniture",
+    {
+      blueprint: true,
+      station: "workbench",
+      grants: [
+        { item: "brick", count: 32 },
+        { item: "door", count: 2 },
+        { item: "window_frame", count: 4 },
+        { item: "railing_oak", count: 6 },
+        { item: "stairs_umber", count: 4 },
+        { item: "lantern", count: 4 },
+      ],
+    }
+  ),
 
   // Interior walls
   R("plaster", "Plaster x4", { item: "plaster", count: 4 }, [{ item: "dirt", count: 2 }, { item: "stone", count: 1 }], "walls"),

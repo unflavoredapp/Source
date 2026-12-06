@@ -1,10 +1,8 @@
-const KEY = "mythra.save.v1";
-const LEGACY_KEYS = ["depthkeep.save.v4"];
+const KEY = "depthkeep.save.v4";
 
 export function hasSave() {
   try {
-    if (localStorage.getItem(KEY)) return true;
-    return LEGACY_KEYS.some((k) => !!localStorage.getItem(k));
+    return !!localStorage.getItem(KEY);
   } catch {
     return false;
   }
@@ -12,13 +10,7 @@ export function hasSave() {
 
 export function loadSave() {
   try {
-    let raw = localStorage.getItem(KEY);
-    if (!raw) {
-      for (const k of LEGACY_KEYS) {
-        raw = localStorage.getItem(k);
-        if (raw) break;
-      }
-    }
+    const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     return JSON.parse(raw);
   } catch {
@@ -38,7 +30,6 @@ export function writeSave(data) {
 export function clearSave() {
   try {
     localStorage.removeItem(KEY);
-    for (const k of LEGACY_KEYS) localStorage.removeItem(k);
   } catch {
     /* ignore */
   }
