@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { getLootTopTexture } from "./textures.js";
 
 function mat(color, opts = {}) {
   return new THREE.MeshLambertMaterial({ color, ...opts });
@@ -156,11 +157,28 @@ export function createFurnitureMesh(shape, color) {
       break;
     }
     case "loot": {
-      g.add(box(0.92, 0.22, 0.92, 0x6b2a1a, 0, 0.12, 0));
-      g.add(box(0.78, 0.08, 0.78, 0x1a2030, 0, 0.24, 0, { emissive: 0x204060, emissiveIntensity: 0.35 }));
-      g.add(box(0.16, 0.28, 0.08, 0xffc040, 0, 0.42, 0, { emissive: 0xffaa00, emissiveIntensity: 1.1 }));
-      const glow = new THREE.PointLight(0xffaa33, 0.85, 5);
-      glow.position.set(0, 0.5, 0);
+      // Pedestal + grit sides
+      g.add(box(0.94, 0.55, 0.94, 0x6b2a1a, 0, 0.28, 0));
+      g.add(box(0.98, 0.06, 0.98, 0xd4a017, 0, 0.58, 0, { emissive: 0xa07010, emissiveIntensity: 0.25 }));
+      // Detail plate sits right on top of the block
+      const lid = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.9, 0.9),
+        new THREE.MeshLambertMaterial({
+          map: getLootTopTexture(),
+          emissive: 0x332200,
+          emissiveIntensity: 0.45,
+        })
+      );
+      lid.rotation.x = -Math.PI / 2;
+      lid.position.set(0, 0.62, 0);
+      g.add(lid);
+      const gem = box(0.12, 0.12, 0.12, 0xffe080, 0, 0.72, 0, {
+        emissive: 0xffaa00,
+        emissiveIntensity: 1.2,
+      });
+      g.add(gem);
+      const glow = new THREE.PointLight(0xffaa33, 1.1, 6);
+      glow.position.set(0, 0.85, 0);
       g.add(glow);
       break;
     }

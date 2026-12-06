@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { AIR, BLOCKS, blockColor, isOpaque, isShaped, isSolid } from "./blocks.js";
+import { AIR, BLOCKS, isOpaque, isShaped, isSolid } from "./blocks.js";
 import { createFurnitureMesh } from "./furniture.js";
+import { faceTileIndex, getBlockAtlas, tileUVs } from "./textures.js";
 
 export const CHUNK = 16;
 export const WORLD_H = 40;
@@ -259,8 +260,8 @@ export class World {
           }
         }
 
-        // Sparse loot on surface
-        if (hash2(x + 9, z + this.seed) > 0.997) {
+        // Sparse loot on surface (lucky blocks with grit top)
+        if (hash2(x + 9, z + this.seed) > 0.994) {
           const ly = capped + 1;
           if (ly < this.sizeY) chunk.blocks[chunk.idx(lx, ly, lz)] = 43;
         }
@@ -335,6 +336,10 @@ export class World {
     this.set(cx + 4, padY + 1, cz - 4, 9, { skipEditLog: true });
     this.set(cx + 4, padY + 2, cz - 4, 9, { skipEditLog: true });
 
+    // Showcase loot blocks near keep (detail texture on top)
+    this.set(cx + 2, padY + 1, cz + 3, 43, { skipEditLog: true });
+    this.set(cx - 2, padY + 1, cz + 3, 43, { skipEditLog: true });
+
     // Landmark tower
     const tx = 18;
     const tz = -16;
@@ -392,7 +397,7 @@ export class World {
     if (chunk.mesh) {
       this.chunkGroup.remove(chunk.mesh);
       chunk.mesh.geometry.dispose();
-      chunk.mesh.material.dispose();
+      // Shared terrain atlas material — never dispose here
       chunk.mesh = null;
     }
     while (chunk.furniture.children.length) {
@@ -515,6 +520,7 @@ export class World {
     const positions = [];
     const normals = [];
     const colors = [];
+    const uvs = [];
     const indices = [];
     let v = 0;
     const baseX = chunk.cx * CHUNK;
@@ -548,22 +554,23 @@ export class World {
             continue;
           }
 
-          const base = blockColor(id);
-          const cr = ((base >> 16) & 255) / 255;
-          const cg = ((base >> 8) & 255) / 255;
-          const cb = (base & 255) / 255;
           const glass = id === 16;
+          const tileBase = faceTileIndex(id, [0, 1, 0]);
 
           for (const face of FACES) {
             const neighbor = this._neighborId(chunk, lx, y, lz, face.dir[0], face.dir[1], face.dir[2]);
             if (isOpaque(neighbor)) continue;
 
-            const shade = 0.65 + 0.35 * Math.max(0, face.n[1]) + 0.12 * Math.max(0, face.n[0]);
+            const shade = 0.72 + 0.28 * Math.max(0, face.n[1]) + 0.1 * Math.max(0, face.n[0]);
             const alphaBoost = glass ? 0.85 : 1;
-            for (const [ex, ey, ez] of face.e) {
+            const tile = faceTileIndex(id, face.dir) || tileBase;
+            const faceUV = tileUVs(tile);
+            for (let i = 0; i < 4; i++) {
+              const [ex, ey, ez] = face.e[i];
               positions.push(wx + ex, y + ey, wz + ez);
               normals.push(face.n[0], face.n[1], face.n[2]);
-              colors.push(cr * shade * alphaBoost, cg * shade * alphaBoost, cb * shade * alphaBoost);
+              colors.push(shade * alphaBoost, shade * alphaBoost, shade * alphaBoost);
+              uvs.push(faceUV[i][0], faceUV[i][1]);
             }
             indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
             v += 4;
@@ -575,7 +582,7 @@ export class World {
     if (chunk.mesh) {
       this.chunkGroup.remove(chunk.mesh);
       chunk.mesh.geometry.dispose();
-      chunk.mesh.material.dispose();
+      // Shared atlas material — do not dispose the map
       chunk.mesh = null;
     }
 
@@ -585,10 +592,16 @@ export class World {
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeBoundingSphere();
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    chunk.mesh = new THREE.Mesh(geo, mat);
+    if (!this._terrainMat) {
+      this._terrainMat = new THREE.MeshLambertMaterial({
+        map: getBlockAtlas(),
+        vertexColors: true,
+      });
+    }
+    chunk.mesh = new THREE.Mesh(geo, this._terrainMat);
     this.chunkGroup.add(chunk.mesh);
   }
 

@@ -216,6 +216,14 @@ body.playing #weapon-readout { opacity: 0.95; }
   background: rgba(196,92,42,0.18);
 }
 .slot .glyph { font-size: 1.05rem; line-height: 1; }
+.slot .grit-icon {
+  width: 28px;
+  height: 28px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 3px;
+  display: block;
+}
 .slot .count {
   position: absolute;
   right: 4px;

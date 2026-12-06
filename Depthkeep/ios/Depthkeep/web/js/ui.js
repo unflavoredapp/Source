@@ -1,4 +1,5 @@
 import { BLOCKS, ITEMS, RECIPES } from "./blocks.js";
+import { blockTopIconDataUrl } from "./textures.js";
 
 const CRAFT_FILTERS = [
   { id: "all", label: "All" },
@@ -126,7 +127,12 @@ export class UI {
       slot.className = "slot" + (active ? " selected" : "");
       const item = key ? ITEMS[key] : null;
       const count = key ? this.player.count(key) : 0;
-      slot.innerHTML = `<span class="glyph">${item?.glyph || ""}</span>${
+      const placeId = item?.place;
+      const gritIcon = placeId ? blockTopIconDataUrl(placeId) : null;
+      const glyphHtml = gritIcon
+        ? `<img class="grit-icon" alt="" src="${gritIcon}" width="28" height="28" />`
+        : `<span class="glyph">${item?.glyph || ""}</span>`;
+      slot.innerHTML = `${glyphHtml}${
         count > 1 ? `<span class="count">${count}</span>` : ""
       }`;
       slot.addEventListener("click", (e) => {

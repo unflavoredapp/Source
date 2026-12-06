@@ -95,6 +95,7 @@ export const ITEMS = {
   door: { key: "door", name: "Door", glyph: "🚪", place: 39, stack: 8, category: "furniture" },
   banner: { key: "banner", name: "Banner", glyph: "🏴", place: 40, stack: 16, category: "furniture" },
   crate: { key: "crate", name: "Crate", glyph: "☐", place: 42, stack: 16, category: "furniture" },
+  loot: { key: "loot", name: "Lucky Loot", glyph: "✦", place: 43, stack: 16, category: "furniture" },
   pick_wood: { key: "pick_wood", name: "Wood Pick", glyph: "⛏", tool: "pick", power: 1.0, place: null, stack: 1, category: "tools", view: "pick" },
   pick_stone: { key: "pick_stone", name: "Stone Pick", glyph: "⛏", tool: "pick", power: 1.6, place: null, stack: 1, category: "tools", view: "pick" },
   pick_iron: { key: "pick_iron", name: "Iron Pick", glyph: "⛏", tool: "pick", power: 2.3, place: null, stack: 1, category: "tools", view: "pick" },

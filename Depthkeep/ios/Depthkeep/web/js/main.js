@@ -6,6 +6,10 @@ import { UI, blockLookName } from "./ui.js";
 import { ViewModel } from "./viewmodel.js";
 import { emptyInventory } from "./blocks.js";
 import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
+import { getBlockAtlas } from "./textures.js";
+
+// Warm grit atlas once (CMZ-inspired procedural tops — original art)
+getBlockAtlas();
 
 const canvas = document.getElementById("game");
 // No AA + capped DPR keeps fill-rate down on older phones while chunks stream in
@@ -122,9 +126,10 @@ function startNew() {
         lantern: 4,
         chair: 2,
         table: 1,
+        loot: 3,
       });
       player.toolBar = ["pick_wood", "pistol", "rifle", null, null, null];
-      player.blockBar = ["brick", "plaster", "lantern", "stone", "plank", "chair"];
+      player.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair"];
       player.activeRow = "tools";
       player.selected = 0;
       player.clips = { pistol: 12, rifle: 30 };

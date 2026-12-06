@@ -35,10 +35,11 @@ export class Player {
       ammo: 90,
       lantern: 4,
       chair: 2,
+      loot: 3,
     });
     // CMZ-style dual rows: tools/weapons + building blocks
     this.toolBar = ["pick_wood", "pistol", "rifle", null, null, null];
-    this.blockBar = ["brick", "plaster", "lantern", "stone", "plank", "chair"];
+    this.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair"];
     this.activeRow = "tools"; // tools | blocks
     this.selected = 0;
     this.mining = null;
