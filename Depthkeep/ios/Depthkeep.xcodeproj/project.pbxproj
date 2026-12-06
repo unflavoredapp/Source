@@ -182,7 +182,7 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Depthkeep/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Depthkeep;
+				INFOPLIST_KEY_CFBundleDisplayName = MYTHRA;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -208,7 +208,7 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Depthkeep/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Depthkeep;
+				INFOPLIST_KEY_CFBundleDisplayName = MYTHRA;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
