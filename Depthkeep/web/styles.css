@@ -98,12 +98,13 @@ body.playing #crosshair { opacity: 1; }
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  gap: 36px;
+  gap: 22px;
   justify-self: center;
   width: 100%;
-  max-width: 380px;
+  max-width: 480px;
 }
-.stat-cluster { display: flex; flex-direction: column; gap: 1px; min-width: 130px; }
+.stat-cluster { display: flex; flex-direction: column; gap: 1px; min-width: 110px; }
+.stat-cluster.level-cluster { min-width: 88px; }
 .stat-line {
   display: flex;
   align-items: center;
@@ -117,6 +118,11 @@ body.playing #crosshair { opacity: 1; }
   line-height: 1;
 }
 .stat-line.energy { color: #ffff00; }
+.stat-line.level {
+  color: #c8f06a;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+}
 .plus, .bolt { font-size: 1.45rem; line-height: 1; font-weight: 800; }
 .seg-bar {
   width: 140px;
@@ -125,6 +131,19 @@ body.playing #crosshair { opacity: 1; }
   border: none;
   overflow: hidden;
   position: relative;
+}
+.xp-bar {
+  width: 88px;
+  height: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(200, 240, 106, 0.35);
+  overflow: hidden;
+}
+.xp-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #6a9a28, #c8f06a);
+  transition: width 0.15s ease-out;
 }
 .distance-cluster {
   justify-self: end;

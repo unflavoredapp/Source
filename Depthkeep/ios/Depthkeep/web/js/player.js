@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { AIR, BLOCKS, ITEMS, emptyInventory, isSolid } from "./blocks.js";
 import { getMode } from "./modes.js";
+import { levelBonuses, xpForMine, xpToNext } from "./leveling.js";
 
 const PLAYER_H = 1.7;
 const PLAYER_R = 0.28;
@@ -58,7 +59,12 @@ export class Player {
     this.dead = false;
     this.nightsSurvived = 0;
     this.blocksMined = 0;
+    this.level = 1;
+    this.xp = 0;
+    this._pendingLevelUps = 0;
+    this._exploreBands = new Set();
     this.invuln = 0;
+    this._applyLevelStats();
     this.origin = new THREE.Vector3();
     this.fireCd = 0;
     this.clips = {
@@ -234,10 +240,69 @@ export class Player {
     this.gameMode = getMode(modeId).id;
     const mode = getMode(this.gameMode);
     this.flying = !!mode.flight;
+    this._applyLevelStats();
     if (mode.invulnerable) {
       this.health = this.maxHealth;
       this.energy = this.maxEnergy;
     }
+  }
+
+  _applyLevelStats() {
+    const b = levelBonuses(this.level);
+    const hpRatio = this.maxHealth > 0 ? this.health / this.maxHealth : 1;
+    const enRatio = this.maxEnergy > 0 ? this.energy / this.maxEnergy : 1;
+    this.maxHealth = b.maxHealth;
+    this.maxEnergy = b.maxEnergy;
+    this.health = Math.min(this.maxHealth, Math.round(hpRatio * this.maxHealth));
+    this.energy = Math.min(this.maxEnergy, Math.round(enRatio * this.maxEnergy));
+    this.mineSpeedBonus = b.mineSpeed;
+    this.gunDamageBonus = b.gunDamage;
+  }
+
+  /**
+   * Grant XP; returns { leveled: boolean, levels: number, level: number } when done.
+   */
+  gainXp(amount) {
+    if (!amount || amount <= 0) return { leveled: false, levels: 0, level: this.level };
+    if (getMode(this.gameMode).id === "creative") {
+      // Still track XP in creative so builds/systems can be tested, but softer
+      amount = Math.max(1, Math.floor(amount * 0.35));
+    }
+    this.xp += amount;
+    let gained = 0;
+    while (this.xp >= xpToNext(this.level)) {
+      this.xp -= xpToNext(this.level);
+      this.level += 1;
+      gained += 1;
+    }
+    if (gained) {
+      this._pendingLevelUps += gained;
+      this._applyLevelStats();
+      this.health = this.maxHealth;
+      this.energy = Math.min(this.maxEnergy, this.energy + 20 * gained);
+    }
+    return { leveled: gained > 0, levels: gained, level: this.level, amount };
+  }
+
+  consumeLevelUps() {
+    const n = this._pendingLevelUps;
+    this._pendingLevelUps = 0;
+    return n;
+  }
+
+  xpProgress() {
+    const need = xpToNext(this.level);
+    return { xp: this.xp, need, pct: need ? this.xp / need : 0, level: this.level };
+  }
+
+  /** First time crossing a distance band grants explore XP. */
+  noteExploreDistance() {
+    const d = this.distanceFromOrigin();
+    const band = Math.floor(d / 50) * 50;
+    if (band < 50) return null;
+    if (this._exploreBands.has(band)) return null;
+    this._exploreBands.add(band);
+    return this.gainXp(15 + Math.floor(band / 25));
   }
 
   toolPower() {
@@ -448,7 +513,7 @@ export class Player {
       }
       if (monsters?.rayHit) {
         const m = monsters.rayHit(origin, dir, range);
-        if (m) m.hp -= def.power;
+        if (m) m.hp -= def.power * (this.gunDamageBonus || 1);
       }
     }
     return true;
@@ -506,7 +571,7 @@ export class Player {
         this.mineProgress = 0;
         return;
       }
-      let rate = this.toolPower() / block.hardness;
+      let rate = (this.toolPower() * (this.mineSpeedBonus || 1)) / block.hardness;
       // Axe chops timber / leaves faster
       if (ITEMS[this.selectedItem]?.tool === "axe" && (block.key === "wood" || block.key === "leaves")) {
         rate *= 1.8;
@@ -525,6 +590,7 @@ export class Player {
           this.addItem(def.drops, def.dropCount || 1);
         }
         this.blocksMined += 1;
+        this.gainXp(xpForMine(def));
         this.energy = Math.max(0, this.energy - 2);
         this.mining = null;
         this.mineProgress = 0;
@@ -554,7 +620,10 @@ export class Player {
         pz + 1 > this.pos.z - PLAYER_R &&
         pz < this.pos.z + PLAYER_R;
       if (solidBox) return;
-      if (this.takeItem(itemKey, 1)) this.world.set(px, py, pz, item.place);
+      if (this.takeItem(itemKey, 1)) {
+        this.world.set(px, py, pz, item.place);
+        this.gainXp(1);
+      }
     }
   }
 
@@ -581,6 +650,9 @@ export class Player {
       selected: this.selected,
       nightsSurvived: this.nightsSurvived,
       blocksMined: this.blocksMined,
+      level: this.level,
+      xp: this.xp,
+      exploreBands: [...(this._exploreBands || [])],
       clips: { ...this.clips },
       energy: this.energy,
       toolBar: [...this.toolBar],
@@ -609,12 +681,16 @@ export class Player {
     this.selected = data.selected || 0;
     this.nightsSurvived = data.nightsSurvived || 0;
     this.blocksMined = data.blocksMined || 0;
+    this.level = Math.max(1, data.level || 1);
+    this.xp = Math.max(0, data.xp || 0);
+    this._exploreBands = new Set(data.exploreBands || []);
     this.clips = { pistol: 12, rifle: 30, ...(data.clips || {}) };
     this.crate = Array(40)
       .fill(null)
       .map((_, i) => (data.crate?.[i] ? { key: data.crate[i].key, count: data.crate[i].count } : null));
     this.applyGameMode(data.gameMode || "survival");
     if (typeof data.flying === "boolean") this.flying = data.flying;
+    this._applyLevelStats();
     this.dead = false;
     this.syncCamera();
   }

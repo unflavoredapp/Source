@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { isSolid } from "./blocks.js";
 import { getMode } from "./modes.js";
+import { xpForKill } from "./leveling.js";
 
 /**
  * Threats scale with distance from keep + nights survived.
@@ -336,6 +337,7 @@ export class MonsterSystem {
   }
 
   lootDrop(player, kind) {
+    player.gainXp?.(xpForKill(kind));
     if (kind === "dragon") {
       player.addItem("ammo", 20 + Math.floor(Math.random() * 30));
       player.addItem("bloodstone", 1 + Math.floor(Math.random() * 2));

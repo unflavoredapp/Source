@@ -7,6 +7,7 @@ import { ViewModel } from "./viewmodel.js";
 import { emptyInventory, CATALOG_STATS, ITEMS } from "./blocks.js";
 import { unifyItemDefinitions } from "./item-catalog.js";
 import { ConstructionProjects } from "./construction-projects.js";
+import { XP } from "./leveling.js";
 import { getMode } from "./modes.js";
 import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
 import { getBlockAtlas } from "./textures.js";
@@ -214,6 +215,11 @@ function startNew() {
       player.energy = 100;
       player.nightsSurvived = 0;
       player.blocksMined = 0;
+      player.level = 1;
+      player.xp = 0;
+      player._exploreBands = new Set();
+      player._pendingLevelUps = 0;
+      player._applyLevelStats?.();
       zombies.clear();
       dayTime = 0.28;
       playBtn.disabled = false;
@@ -480,11 +486,13 @@ function frame(now) {
     if (night && !wasNight) ui.toast("Night falls. Zombies, skeletons, worse…");
     if (!night && wasNight) {
       player.nightsSurvived += 1;
+      player.gainXp?.(XP.nightSurvived);
       ui.toast(`Dawn. Nights endured: ${player.nightsSurvived}`);
       player.health = Math.min(player.maxHealth, player.health + 20);
     }
     wasNight = night;
     applySky();
+    player.noteExploreDistance?.();
 
     // Storm flashes at night
     if (night) {
@@ -526,7 +534,7 @@ function frame(now) {
     if (player.dead) {
       document.getElementById("death-screen").hidden = false;
       document.getElementById("death-msg").textContent =
-        `Distance ${player.distanceFromOrigin()} · nights ${player.nightsSurvived}`;
+        `Lv ${player.level} · Distance ${player.distanceFromOrigin()} · nights ${player.nightsSurvived}`;
       persist();
     }
   } else if (playing) {
@@ -545,6 +553,7 @@ window.__mythra = {
   chunkCount: () => world.chunks.size,
   genQueued: () => world._genQueue.length,
   meshQueued: () => world._meshQueue.length,
+  gainXp: (n) => player.gainXp(n),
 };
 window.__depthkeep = window.__mythra;
 

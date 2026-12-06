@@ -1,6 +1,7 @@
 import { BLOCKS, ITEMS, RECIPES } from "./blocks.js";
 import { filterItemEntries, formatInspect, sortItemEntries } from "./item-catalog.js";
 import { PROJECTS } from "./construction-projects.js";
+import { XP } from "./leveling.js";
 import { blockTopIconDataUrl } from "./textures.js";
 
 /** Exact CMZ craft categories (4 tall buttons with silhouette icons) */
@@ -222,6 +223,8 @@ export class UI {
     this.hpPct = document.getElementById("hp-pct");
     this.energyPct = document.getElementById("energy-pct");
     this.distanceLabel = document.getElementById("distance-label");
+    this.levelLabel = document.getElementById("level-label");
+    this.xpFill = document.getElementById("xp-fill");
     this.fpsLabel = document.getElementById("fps-label");
     this.weaponReadout = document.getElementById("weapon-readout");
     this.toastEl = document.getElementById("toast");
@@ -334,14 +337,21 @@ export class UI {
     const en = Math.max(0, Math.min(1, p.energy / p.maxEnergy));
     this._paintSegments("hp-segs", hp, "hp");
     this._paintSegments("energy-segs", en, "energy");
-    this.hpPct.textContent = `${Math.max(0, Math.round(p.health))}%`;
-    this.energyPct.textContent = `${Math.max(0, Math.round(p.energy))}%`;
+    this.hpPct.textContent = `${Math.max(0, Math.round(hp * 100))}%`;
+    this.energyPct.textContent = `${Math.max(0, Math.round(en * 100))}%`;
 
     const band = p.distanceBand();
     const biome = this.player.world?.pickBiome?.(Math.floor(this.player.pos.x), Math.floor(this.player.pos.z));
     const modeTag = this.player.gameMode && this.player.gameMode !== "survival" ? ` · ${this.player.gameMode.replace("_", " ")}` : "";
     const biomeTag = biome && biome !== "plains" ? ` · ${biome}` : "";
     this.distanceLabel.textContent = `${band.lo}-${band.hi} Max${biomeTag}${modeTag}`;
+
+    const progress = p.xpProgress?.() || { level: 1, xp: 0, need: 40, pct: 0 };
+    if (this.levelLabel) this.levelLabel.textContent = `Lv ${progress.level}`;
+    if (this.xpFill) this.xpFill.style.width = `${Math.round(Math.max(0, Math.min(1, progress.pct)) * 100)}%`;
+
+    const ups = p.consumeLevelUps?.() || 0;
+    if (ups) this.toast(ups > 1 ? `Level up ×${ups} → ${p.level}` : `Level up → ${p.level}`);
 
     this._fpsAcc += dt;
     this._fpsFrames += 1;
@@ -752,6 +762,12 @@ export class UI {
     }
     for (const n of recipe.need) p.takeItem(n.item, n.count);
     p.addItem(recipe.out.item, recipe.out.count);
+    const craftXp = recipe.blueprint
+      ? XP.craftBlueprint
+      : recipe.station
+        ? XP.craftStation
+        : XP.craft;
+    p.gainXp?.(craftXp);
     if (recipe.blueprint && this.projects) {
       const unlocked = this.projects.unlockFromBlueprint(recipe.out.item);
       const def = unlocked ? this.projects.defFor(unlocked) : null;
@@ -808,12 +824,17 @@ export class UI {
     `;
     card.querySelector(".cmz-project-supply")?.addEventListener("click", () => {
       const res = this.projects.contribute(entry.id, this.player);
+      if (res.ok) {
+        this.player.gainXp?.(res.advanced ? XP.projectStage : Math.ceil(XP.projectStage / 3));
+        if (res.completed) this.player.gainXp?.(XP.projectComplete);
+      }
       this.toast(res.message);
       this.renderCraft();
       this.renderHotbar(true);
     });
     card.querySelector(".cmz-project-build")?.addEventListener("click", () => {
       const res = this.projects.buildOnSite(entry.id, this.player.world, this.player);
+      if (res.ok) this.player.gainXp?.(XP.projectComplete);
       this.toast(res.message);
       this.hidePanel();
       this.renderHotbar(true);
