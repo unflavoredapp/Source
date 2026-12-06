@@ -1,5 +1,7 @@
 import { BLOCKS, ITEMS, RECIPES } from "./blocks.js";
 import { filterItemEntries, formatInspect, sortItemEntries } from "./item-catalog.js";
+import { PROJECTS } from "./construction-projects.js";
+import { XP } from "./leveling.js";
 import { blockTopIconDataUrl } from "./textures.js";
 
 /** Exact CMZ craft categories (4 tall buttons with silhouette icons) */
@@ -213,13 +215,16 @@ const INV_SLOTS_CRAFT = 24; // 4×6 fits above hotbar
 const INV_SLOTS_CRATE = 30; // 5×6
 
 export class UI {
-  constructor(player) {
+  constructor(player, projects = null) {
     this.player = player;
+    this.projects = projects;
     this.toolsEl = document.getElementById("hotbar-tools");
     this.blocksEl = document.getElementById("hotbar-blocks");
     this.hpPct = document.getElementById("hp-pct");
     this.energyPct = document.getElementById("energy-pct");
     this.distanceLabel = document.getElementById("distance-label");
+    this.levelLabel = document.getElementById("level-label");
+    this.xpFill = document.getElementById("xp-fill");
     this.fpsLabel = document.getElementById("fps-label");
     this.weaponReadout = document.getElementById("weapon-readout");
     this.toastEl = document.getElementById("toast");
@@ -332,14 +337,21 @@ export class UI {
     const en = Math.max(0, Math.min(1, p.energy / p.maxEnergy));
     this._paintSegments("hp-segs", hp, "hp");
     this._paintSegments("energy-segs", en, "energy");
-    this.hpPct.textContent = `${Math.max(0, Math.round(p.health))}%`;
-    this.energyPct.textContent = `${Math.max(0, Math.round(p.energy))}%`;
+    this.hpPct.textContent = `${Math.max(0, Math.round(hp * 100))}%`;
+    this.energyPct.textContent = `${Math.max(0, Math.round(en * 100))}%`;
 
     const band = p.distanceBand();
     const biome = this.player.world?.pickBiome?.(Math.floor(this.player.pos.x), Math.floor(this.player.pos.z));
     const modeTag = this.player.gameMode && this.player.gameMode !== "survival" ? ` · ${this.player.gameMode.replace("_", " ")}` : "";
     const biomeTag = biome && biome !== "plains" ? ` · ${biome}` : "";
     this.distanceLabel.textContent = `${band.lo}-${band.hi} Max${biomeTag}${modeTag}`;
+
+    const progress = p.xpProgress?.() || { level: 1, xp: 0, need: 40, pct: 0 };
+    if (this.levelLabel) this.levelLabel.textContent = `Lv ${progress.level}`;
+    if (this.xpFill) this.xpFill.style.width = `${Math.round(Math.max(0, Math.min(1, progress.pct)) * 100)}%`;
+
+    const ups = p.consumeLevelUps?.() || 0;
+    if (ups) this.toast(ups > 1 ? `Level up ×${ups} → ${p.level}` : `Level up → ${p.level}`);
 
     this._fpsAcc += dt;
     this._fpsFrames += 1;
@@ -532,11 +544,14 @@ export class UI {
           ? `Station: ${recipe.station} (nearby)`
           : `Requires nearby ${recipe.station}`
         : null;
-      const grantLine = recipe.blueprint && recipe.grants?.length
-        ? `Kit: ${recipe.grants.map((g) => `${ITEMS[g.item]?.name || g.item}×${g.count}`).join(", ")}`
-        : null;
+      const proj = recipe.project ? PROJECTS[recipe.project] : null;
+      const projectLine = proj
+        ? `Project: ${proj.name} · ${proj.stages.length} stages — ${proj.blurb}`
+        : recipe.blueprint && recipe.grants?.length
+          ? `Kit: ${recipe.grants.map((g) => `${ITEMS[g.item]?.name || g.item}×${g.count}`).join(", ")}`
+          : null;
       const desc =
-        grantLine ||
+        projectLine ||
         inspect.lines.find((l) => l.startsWith("Used in:") || l.startsWith("World use:") || l.startsWith("Hardness:")) ||
         this._recipeDesc(recipe, out);
       detail.innerHTML = `
@@ -563,6 +578,8 @@ export class UI {
     }
     left.appendChild(detail);
     if (this.inspectKey) left.appendChild(this._buildInspectCard(this.inspectKey));
+    const projectCard = this._buildProjectCard();
+    if (projectCard) left.appendChild(projectCard);
 
     const foot = document.createElement("div");
     foot.className = "cmz-ingredients";
@@ -745,10 +762,23 @@ export class UI {
     }
     for (const n of recipe.need) p.takeItem(n.item, n.count);
     p.addItem(recipe.out.item, recipe.out.count);
-    if (recipe.blueprint && Array.isArray(recipe.grants)) {
+    const craftXp = recipe.blueprint
+      ? XP.craftBlueprint
+      : recipe.station
+        ? XP.craftStation
+        : XP.craft;
+    p.gainXp?.(craftXp);
+    if (recipe.blueprint && this.projects) {
+      const unlocked = this.projects.unlockFromBlueprint(recipe.out.item);
+      const def = unlocked ? this.projects.defFor(unlocked) : null;
+      this.toast(def ? `Project unlocked: ${def.name}` : `Unlocked ${recipe.name}`);
+    } else if (recipe.blueprint && Array.isArray(recipe.grants)) {
       for (const g of recipe.grants) {
         if (ITEMS[g.item]) p.addItem(g.item, g.count);
       }
+      this.toast(`Unlocked ${recipe.name}`);
+    } else {
+      this.toast(`Crafted ${recipe.name}`);
     }
     const out = ITEMS[recipe.out.item];
     if (out?.tool || out?.view === "compass" || out?.view === "axe" || out?.view === "pick") {
@@ -757,9 +787,59 @@ export class UI {
       else p.toolBar[0] = recipe.out.item;
       p.activeRow = "tools";
     }
-    this.toast(recipe.blueprint ? `Unlocked ${recipe.name}` : `Crafted ${recipe.name}`);
     this.renderCraft();
     this.renderHotbar(true);
+  }
+
+  _buildProjectCard() {
+    if (!this.projects) return null;
+    const open = this.projects.list().filter((p) => !p.built);
+    if (!open.length) return null;
+    const entry = open.find((p) => !p.complete) || open[0];
+    const def = this.projects.defFor(entry);
+    if (!def) return null;
+    const stage = this.projects.currentStage(entry);
+    const pct = Math.round(this.projects.overallProgress(entry) * 100);
+    const card = document.createElement("div");
+    card.className = "cmz-project";
+    const needHtml = stage
+      ? stage.need
+          .map((n) => {
+            const have = entry.contributed[n.item] || 0;
+            const inv = this.player.count(n.item);
+            return `<li class="${have >= n.count ? "done" : ""}">${ITEMS[n.item]?.name || n.item}: ${have}/${n.count} <span class="inv">(${inv})</span></li>`;
+          })
+          .join("")
+      : "<li>Ready to raise on site</li>";
+    card.innerHTML = `
+      <div class="cmz-project-head">
+        <strong>${def.name}</strong>
+        <span class="cmz-project-pct">${pct}%</span>
+      </div>
+      <div class="cmz-project-stage">${entry.complete ? "Complete — build on site" : `Stage ${entry.stage + 1}/${def.stages.length}: ${stage?.name || ""}`}</div>
+      <ul class="cmz-project-need">${needHtml}</ul>
+      <div class="cmz-project-actions">
+        ${entry.complete ? `<button type="button" class="cmz-project-build">Build on site</button>` : `<button type="button" class="cmz-project-supply">Supply stage</button>`}
+      </div>
+    `;
+    card.querySelector(".cmz-project-supply")?.addEventListener("click", () => {
+      const res = this.projects.contribute(entry.id, this.player);
+      if (res.ok) {
+        this.player.gainXp?.(res.advanced ? XP.projectStage : Math.ceil(XP.projectStage / 3));
+        if (res.completed) this.player.gainXp?.(XP.projectComplete);
+      }
+      this.toast(res.message);
+      this.renderCraft();
+      this.renderHotbar(true);
+    });
+    card.querySelector(".cmz-project-build")?.addEventListener("click", () => {
+      const res = this.projects.buildOnSite(entry.id, this.player.world, this.player);
+      if (res.ok) this.player.gainXp?.(XP.projectComplete);
+      this.toast(res.message);
+      this.hidePanel();
+      this.renderHotbar(true);
+    });
+    return card;
   }
 
   _invSlots(n = INV_SLOTS_CRAFT) {

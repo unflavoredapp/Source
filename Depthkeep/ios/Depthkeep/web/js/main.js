@@ -6,6 +6,8 @@ import { UI, blockLookName } from "./ui.js";
 import { ViewModel } from "./viewmodel.js";
 import { emptyInventory, CATALOG_STATS, ITEMS } from "./blocks.js";
 import { unifyItemDefinitions } from "./item-catalog.js";
+import { ConstructionProjects } from "./construction-projects.js";
+import { XP } from "./leveling.js";
 import { getMode } from "./modes.js";
 import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
 import { getBlockAtlas } from "./textures.js";
@@ -48,7 +50,8 @@ const world = new World(scene);
 const player = new Player(camera, world);
 const monsters = new MonsterSystem(scene, world);
 const zombies = monsters; // alias for fire/melee call sites
-const ui = new UI(player);
+const projects = new ConstructionProjects();
+const ui = new UI(player, projects);
 const viewmodel = new ViewModel(camera);
 
 let playing = false;
@@ -189,8 +192,9 @@ function startNew() {
         player.clips = { pistol: 12, shotgun: 0, rifle: 0, smg: 0, lmg: 0, bolt_rifle: 0, laser_rifle: 0 };
       }
       console.info(
-        `[Depthkeep] mode=${mode.id} · catalog: ${CATALOG_STATS.blocks} blocks · ${CATALOG_STATS.shapes || "?"} shapes · ${CATALOG_STATS.materials} materials · biomes + distance danger`
+        `[MYTHRA] mode=${mode.id} · catalog: ${CATALOG_STATS.blocks} blocks · ${CATALOG_STATS.shapes || "?"} shapes · ${CATALOG_STATS.materials} materials · biomes + projects`
       );
+      projects.load([]);
       // Sample bunker + camp kit so the new systems are immediately placeable
       for (const k of [
         "timber_support_oak",
@@ -211,6 +215,11 @@ function startNew() {
       player.energy = 100;
       player.nightsSurvived = 0;
       player.blocksMined = 0;
+      player.level = 1;
+      player.xp = 0;
+      player._exploreBands = new Set();
+      player._pendingLevelUps = 0;
+      player._applyLevelStats?.();
       zombies.clear();
       dayTime = 0.28;
       playBtn.disabled = false;
@@ -227,13 +236,14 @@ function continueSave() {
   world.load(data.world || { seed: 1 });
   player.load(data.player);
   if (data.gameMode && !data.player?.gameMode) player.applyGameMode(data.gameMode);
+  projects.load(data.projects || []);
   world.ensureRadius(player.pos.x, player.pos.z, 2);
   world.rebuildDirty(99);
   dayTime = data.dayTime ?? 0.22;
   zombies.clear();
   enterPlay();
   const mode = getMode(player.gameMode);
-  ui.toast(`Welcome back · ${mode.label}`);
+  ui.toast(`Welcome back to MYTHRA · ${mode.label}`);
 }
 
 function enterPlay() {
@@ -252,6 +262,7 @@ function persist() {
     player: player.serialize(),
     dayTime,
     gameMode: player.gameMode,
+    projects: projects.serialize(),
   });
 }
 
@@ -475,11 +486,13 @@ function frame(now) {
     if (night && !wasNight) ui.toast("Night falls. Zombies, skeletons, worse…");
     if (!night && wasNight) {
       player.nightsSurvived += 1;
+      player.gainXp?.(XP.nightSurvived);
       ui.toast(`Dawn. Nights endured: ${player.nightsSurvived}`);
       player.health = Math.min(player.maxHealth, player.health + 20);
     }
     wasNight = night;
     applySky();
+    player.noteExploreDistance?.();
 
     // Storm flashes at night
     if (night) {
@@ -521,7 +534,7 @@ function frame(now) {
     if (player.dead) {
       document.getElementById("death-screen").hidden = false;
       document.getElementById("death-msg").textContent =
-        `Distance ${player.distanceFromOrigin()} · nights ${player.nightsSurvived}`;
+        `Lv ${player.level} · Distance ${player.distanceFromOrigin()} · nights ${player.nightsSurvived}`;
       persist();
     }
   } else if (playing) {
@@ -533,13 +546,16 @@ function frame(now) {
 }
 
 // Lightweight probe for streaming tests / Safari remote debug
-window.__depthkeep = {
+window.__mythra = {
   world,
   player,
+  projects,
   chunkCount: () => world.chunks.size,
   genQueued: () => world._genQueue.length,
   meshQueued: () => world._meshQueue.length,
+  gainXp: (n) => player.gainXp(n),
 };
+window.__depthkeep = window.__mythra;
 
 resize();
 requestAnimationFrame(frame);

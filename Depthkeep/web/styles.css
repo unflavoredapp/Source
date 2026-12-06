@@ -98,12 +98,13 @@ body.playing #crosshair { opacity: 1; }
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  gap: 36px;
+  gap: 22px;
   justify-self: center;
   width: 100%;
-  max-width: 380px;
+  max-width: 480px;
 }
-.stat-cluster { display: flex; flex-direction: column; gap: 1px; min-width: 130px; }
+.stat-cluster { display: flex; flex-direction: column; gap: 1px; min-width: 110px; }
+.stat-cluster.level-cluster { min-width: 88px; }
 .stat-line {
   display: flex;
   align-items: center;
@@ -117,6 +118,11 @@ body.playing #crosshair { opacity: 1; }
   line-height: 1;
 }
 .stat-line.energy { color: #ffff00; }
+.stat-line.level {
+  color: #c8f06a;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+}
 .plus, .bolt { font-size: 1.45rem; line-height: 1; font-weight: 800; }
 .seg-bar {
   width: 140px;
@@ -125,6 +131,19 @@ body.playing #crosshair { opacity: 1; }
   border: none;
   overflow: hidden;
   position: relative;
+}
+.xp-bar {
+  width: 88px;
+  height: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(200, 240, 106, 0.35);
+  overflow: hidden;
+}
+.xp-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #6a9a28, #c8f06a);
+  transition: width 0.15s ease-out;
 }
 .distance-cluster {
   justify-self: end;
@@ -1009,6 +1028,49 @@ body.playing #title-screen { display: none; }
   font-family: var(--font-hud);
   font-size: 0.74rem;
   line-height: 1.35;
+}
+.cmz-project {
+  margin-top: 8px;
+  border: 1px solid rgba(255, 170, 85, 0.4);
+  background: rgba(24, 16, 8, 0.85);
+  padding: 8px 10px;
+}
+.cmz-project-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffb86a;
+  font-family: var(--font-hud);
+  margin-bottom: 2px;
+}
+.cmz-project-head strong { flex: 1; font-size: 0.9rem; }
+.cmz-project-pct { font-size: 0.78rem; color: #9ed4ff; }
+.cmz-project-stage {
+  font-size: 0.74rem;
+  color: #e8f0ff;
+  font-family: var(--font-hud);
+  margin-bottom: 4px;
+}
+.cmz-project-need {
+  margin: 0 0 6px;
+  padding-left: 1.1rem;
+  font-size: 0.72rem;
+  color: #d8e4f0;
+  font-family: var(--font-hud);
+}
+.cmz-project-need .done { color: #8fd48a; }
+.cmz-project-need .inv { opacity: 0.55; }
+.cmz-project-actions { display: flex; gap: 6px; }
+.cmz-project-supply,
+.cmz-project-build {
+  border: 1px solid rgba(255, 170, 85, 0.55);
+  background: rgba(80, 40, 12, 0.7);
+  color: #ffe0c0;
+  font-family: var(--font-hud);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  padding: 5px 10px;
+  cursor: pointer;
 }
 .cmz-ingredients {
   display: flex;

@@ -6,11 +6,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#1a1510" />
-  <meta name="description" content="Depthkeep — mine resources, build shelters, craft guns and tools, and fight off zombies, skeletons, dragons, and other monsters." />
+  <meta name="description" content="MYTHRA — mine resources, raise construction projects, craft guns and tools, and fight off zombies, skeletons, dragons, and other monsters." />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./icon-180.png" />
-  <title>Depthkeep</title>
+  <title>MYTHRA</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Cinzel:wght@600;800&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
@@ -37,6 +37,10 @@
         <div class="stat-cluster energy-cluster">
           <div class="stat-line energy"><span class="bolt">⚡</span><span id="energy-pct">100%</span></div>
           <div class="seg-bar"><div id="energy-segs" class="seg-pips" aria-hidden="true"></div></div>
+        </div>
+        <div class="stat-cluster level-cluster">
+          <div class="stat-line level"><span id="level-label">Lv 1</span></div>
+          <div class="xp-bar" aria-hidden="true"><div id="xp-fill" class="xp-fill"></div></div>
         </div>
       </div>
       <div class="distance-cluster">
@@ -87,8 +91,8 @@
       <div class="title-atmosphere" aria-hidden="true"></div>
       <div class="title-content">
         <p class="eyebrow">Mine · Craft · Fortify</p>
-        <h1>Depthkeep</h1>
-        <p class="lede">Infinite terrain, biomes, and distance-scaled danger — mine, craft, and fortify as threats grow the farther you travel.</p>
+        <h1>MYTHRA</h1>
+        <p class="lede">Infinite terrain, biomes, and construction projects — mine, craft, and fortify as threats grow the farther you travel.</p>
         <fieldset class="mode-picker" id="mode-picker">
           <legend>Mode</legend>
           <label class="mode-opt"><input type="radio" name="game-mode" value="survival" checked /><span>Survival</span></label>

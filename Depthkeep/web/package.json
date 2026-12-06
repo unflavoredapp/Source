@@ -1,8 +1,8 @@
 {
-  "name": "depthkeep",
+  "name": "mythra",
   "version": "1.0.0",
   "private": true,
-  "description": "Depthkeep — mobile dig-and-defend voxel survival",
+  "description": "MYTHRA — mobile dig-and-defend voxel survival",
   "scripts": {
     "start": "python3 -m http.server 8765 --bind 127.0.0.1",
     "serve": "python3 -m http.server 8765 --bind 127.0.0.1"

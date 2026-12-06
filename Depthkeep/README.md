@@ -1,6 +1,6 @@
-# Depthkeep
+# MYTHRA
 
-An original **mobile dig-and-defend** game inspired by classic voxel survival (CastleMiner Z–style fantasy): mine a world, raise a keep, craft better tools, and hold out against the night horde.
+An original **mobile dig-and-defend** game inspired by classic voxel survival (CastleMiner Z–style fantasy): mine a world, raise construction projects, craft better tools, and hold out against the night horde.
 
 This is **not** affiliated with DigitalDNA Games or CastleMiner.
 

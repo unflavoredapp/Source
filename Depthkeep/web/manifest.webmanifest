@@ -1,7 +1,7 @@
 {
-  "name": "Depthkeep",
-  "short_name": "Depthkeep",
-  "description": "Dig, build your keep, and survive the night.",
+  "name": "MYTHRA",
+  "short_name": "MYTHRA",
+  "description": "Mine, raise construction projects, and survive the night.",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "landscape",

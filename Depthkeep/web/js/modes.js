@@ -1,5 +1,5 @@
 /**
- * Classic-style Depthkeep modes (CMZ-inspired naming, original rules).
+ * Classic-style MYTHRA modes (CMZ-inspired naming, original rules).
  * Survival · Creative · Endurance · Dragon Endurance
  */
 
