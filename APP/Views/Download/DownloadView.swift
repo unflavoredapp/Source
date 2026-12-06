@@ -909,7 +909,6 @@ struct DownloadView: SwiftUI.View {
     @State private var decryptTriggerID: UUID?
     /// Browse-style edit mode for multi-delete.
     @State private var isEditing = false
-    @State private var showIPAImporter = false
     @State private var showURLImport = false
     @State private var importURLText = ""
     @State private var importError: String?
@@ -947,7 +946,7 @@ struct DownloadView: SwiftUI.View {
             Menu {
                 Button {
                     SoundEffects.play(.tap)
-                    showIPAImporter = true
+                    presentIPAFilePicker()
                 } label: {
                     Label("library_import_ipa".localized, systemImage: "square.and.arrow.down")
                 }
@@ -1067,13 +1066,6 @@ struct DownloadView: SwiftUI.View {
                 }
             }
         }
-        .fileImporter(
-            isPresented: $showIPAImporter,
-            allowedContentTypes: Self.ipaContentTypes,
-            allowsMultipleSelection: true
-        ) { result in
-            handleIPAImport(result)
-        }
         .alert("library_import_url_title".localized, isPresented: $showURLImport) {
             TextField("library_import_url_placeholder".localized, text: $importURLText)
                 .textInputAutocapitalization(.never)
@@ -1109,12 +1101,10 @@ struct DownloadView: SwiftUI.View {
         }
     }
 
-    private static var ipaContentTypes: [UTType] {
-        var types: [UTType] = [.zip, .data]
-        if let ipa = UTType(filenameExtension: "ipa") { types.insert(ipa, at: 0) }
-        if let pkg = UTType(filenameExtension: "pkg") { types.insert(pkg, at: 0) }
-        if let apple = UTType("com.apple.itunes.ipa") { types.insert(apple, at: 0) }
-        return types
+    private func presentIPAFilePicker() {
+        IncomingIPAImporter.presentPicker { urls in
+            Task { await importLocalURLs(urls) }
+        }
     }
 
     private func withLibraryLifecycle<Content: SwiftUI.View>(_ content: Content) -> some SwiftUI.View {
@@ -1398,7 +1388,7 @@ struct DownloadView: SwiftUI.View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         Button("library_import_ipa".localized) {
-                            showIPAImporter = true
+                            presentIPAFilePicker()
                         }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(accent)
@@ -1489,34 +1479,16 @@ struct DownloadView: SwiftUI.View {
         }
     }
 
-    private func handleIPAImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .failure(let error):
-            importError = error.localizedDescription
-            showImportErrorAlert = true
-        case .success(let urls):
-            Task { await importLocalURLs(urls) }
-        }
-    }
-
     @MainActor
     private func importLocalURLs(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
         isImporting = true
         defer { isImporting = false }
-        var failures: [String] = []
-        for url in urls {
-            do {
-                _ = try vm.importCompletedPackage(from: url)
-            } catch {
-                failures.append(url.lastPathComponent)
-            }
-        }
+        let failures = IncomingIPAImporter.importURLs(urls)
         if !failures.isEmpty {
             importError = failures.joined(separator: ", ")
             showImportErrorAlert = true
         }
-        vm.syncDownloadStatus()
     }
 
     @MainActor

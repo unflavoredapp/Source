@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.28",
+            title: "Library IPA import that actually opens",
+            dateLabel: "2026-12-06",
+            notes: [
+                "Library + / Import IPA uses the UIKit Files picker (Menu no longer swallows SwiftUI fileImporter)",
+                "Open In / Share → AirShare imports .ipa/.pkg/.zip into Library",
+                "Document types registered so Files offers AirShare for IPA packages",
+            ]
+        ),
+        Release(
             version: "4.3.27",
             title: "Intricate mail — grant notify",
             dateLabel: "2026-12-05",
