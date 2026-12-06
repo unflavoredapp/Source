@@ -30,15 +30,15 @@ export class Player {
       plaster: 12,
       stick: 8,
       pick_wood: 1,
+      axe: 1,
       pistol: 1,
-      rifle: 1,
-      ammo: 90,
+      ammo: 60,
       lantern: 4,
       chair: 2,
       loot: 3,
     });
-    // CMZ-style dual rows: tools/weapons + building blocks
-    this.toolBar = ["pick_wood", "axe", "pistol", "rifle", "compass", null, null, null, null, null];
+    // CMZ-style dual rows: tools/weapons + building blocks — basic start, craft up
+    this.toolBar = ["pick_wood", "axe", "pistol", "compass", null, null, null, null, null, null];
     this.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair", null, null, null, null];
     this.activeRow = "tools"; // tools | blocks
     this.selected = 0;
@@ -58,8 +58,17 @@ export class Player {
     this.invuln = 0;
     this.origin = new THREE.Vector3();
     this.fireCd = 0;
-    this.clips = { pistol: 12, rifle: 30 };
+    this.clips = {
+      pistol: 12,
+      shotgun: 6,
+      rifle: 30,
+      smg: 40,
+      lmg: 80,
+      bolt_rifle: 8,
+      laser_rifle: 50,
+    };
     this.lastShot = null;
+    this.grenades = [];
   }
 
   spawnAt(spawn) {
@@ -86,6 +95,10 @@ export class Player {
 
   holdingGun() {
     return ITEMS[this.selectedItem]?.tool === "gun";
+  }
+
+  holdingExplosive() {
+    return ITEMS[this.selectedItem]?.tool === "explosive";
   }
 
   get activeBar() {
@@ -242,13 +255,47 @@ export class Player {
     this.syncCamera();
   }
 
-  tryFire(zombies) {
-    if (!this.holdingGun() || this.fireCd > 0) return false;
+  tryFire(monsters) {
     const key = this.selectedItem;
     const def = ITEMS[key];
-    if (!def) return false;
+    if (!def || this.fireCd > 0) return false;
+
+    // Explosives: throw grenade / detonate C4 pack at aim point
+    if (def.tool === "explosive") {
+      if (this.count(key) <= 0) return false;
+      this.takeItem(key, 1);
+      this.fireCd = 0.85;
+      this.lastShot = { t: 0.08 };
+      const origin = this.camera.position.clone();
+      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      if (key === "grenade") {
+        this.grenades.push({
+          pos: origin.clone().addScaledVector(dir, 0.6),
+          vel: dir.clone().multiplyScalar(14).add(new THREE.Vector3(0, 3, 0)),
+          life: 1.35,
+          power: def.power,
+          radius: 5.5,
+        });
+      } else {
+        // C4 — explode on impact / short fuse at aim block
+        const hit = this.world.raycast(origin, dir, 8);
+        const center = hit
+          ? new THREE.Vector3(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5)
+          : origin.clone().addScaledVector(dir, 6);
+        this.grenades.push({
+          pos: center,
+          vel: new THREE.Vector3(0, 0, 0),
+          life: 0.45,
+          power: def.power,
+          radius: 7,
+          blastBlocks: true,
+        });
+      }
+      return true;
+    }
+
+    if (def.tool !== "gun") return false;
     if ((this.clips[key] || 0) <= 0) {
-      // reload from reserve
       if (this.count("ammo") <= 0) return false;
       const need = def.clip || 12;
       const take = Math.min(need, this.count("ammo"));
@@ -256,16 +303,55 @@ export class Player {
       this.clips[key] = take;
     }
     this.clips[key] -= 1;
-    this.fireCd = key === "rifle" ? 0.11 : 0.28;
+    this.fireCd = def.fireRate ?? 0.2;
     this.lastShot = { t: 0.05 };
-    // Hitscan zombies
+
     const origin = this.camera.position.clone();
-    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-    if (zombies?.rayHit) {
-      const z = zombies.rayHit(origin, dir, 48);
-      if (z) z.hp -= def.power;
+    const baseDir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    const pellets = def.pellets || 1;
+    const range = key === "shotgun" ? 22 : key === "bolt_rifle" ? 64 : 48;
+    for (let i = 0; i < pellets; i++) {
+      const dir = baseDir.clone();
+      if (pellets > 1) {
+        dir.x += (Math.random() - 0.5) * 0.18;
+        dir.y += (Math.random() - 0.5) * 0.12;
+        dir.z += (Math.random() - 0.5) * 0.18;
+        dir.normalize();
+      }
+      if (monsters?.rayHit) {
+        const m = monsters.rayHit(origin, dir, range);
+        if (m) m.hp -= def.power;
+      }
     }
     return true;
+  }
+
+  updateGrenades(dt, monsters) {
+    for (let i = this.grenades.length - 1; i >= 0; i--) {
+      const g = this.grenades[i];
+      g.life -= dt;
+      g.vel.y -= 18 * dt;
+      g.pos.addScaledVector(g.vel, dt);
+      if (g.life > 0) continue;
+      monsters?.damageRadius?.(g.pos, g.radius, g.power);
+      if (g.blastBlocks) {
+        const cx = Math.floor(g.pos.x);
+        const cy = Math.floor(g.pos.y);
+        const cz = Math.floor(g.pos.z);
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            for (let dx = -2; dx <= 2; dx++) {
+              if (dx * dx + dy * dy + dz * dz > 6) continue;
+              const id = this.world.get(cx + dx, cy + dy, cz + dz);
+              if (id && id !== 11 && BLOCKS[id]?.hardness < 90) {
+                this.world.set(cx + dx, cy + dy, cz + dz, AIR);
+              }
+            }
+          }
+        }
+      }
+      this.grenades.splice(i, 1);
+    }
   }
 
   handleMinePlace(dt) {
@@ -274,8 +360,8 @@ export class Player {
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
     const hit = this.world.raycast(origin, dir, 6.5);
 
-    if (this.holdingGun()) {
-      // guns don't mine
+    if (this.holdingGun() || this.holdingExplosive()) {
+      // guns / explosives don't mine
       this.mining = null;
       this.mineProgress = 0;
       return;

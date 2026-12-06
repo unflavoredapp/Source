@@ -70,7 +70,7 @@ const TERRAIN_BASES = [
   { key: "cobble", name: "Cobble", style: "cracked", color: 0x6a6660, hardness: 1.15 },
   { key: "moss_stone", name: "Moss Stone", style: "stone", color: 0x4a6a48, hardness: 1.1 },
   { key: "cracked_earth", name: "Cracked Earth", style: "cracked", color: 0x6a5040, hardness: 0.5 },
-  { key: "bloodstone", name: "Bloodstone", style: "hell", color: 0x6a1820, hardness: 1.6 },
+  { key: "blood_rock", name: "Blood Rock", style: "hell", color: 0x6a1820, hardness: 1.6, drops: "bloodstone" },
   { key: "voidstone", name: "Voidstone", style: "stone", color: 0x1a1028, hardness: 1.7 },
   { key: "obsidian", name: "Obsidian", style: "glass", color: 0x1a0a28, hardness: 2.2 },
   { key: "pumice", name: "Pumice", style: "ash", color: 0x9a9088, hardness: 0.55 },
@@ -222,7 +222,7 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
     for (let v = 0; v < 8; v++) {
       const key = v === 0 ? t.key : `${t.key}_v${v}`;
       if (ITEMS[key]) continue;
-      addBlock({
+      const bid = addBlock({
         key,
         name: v === 0 ? t.name : `${t.name} ${v + 1}`,
         color: shadeHex(t.color, (v - 3) * 12),
@@ -232,6 +232,10 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
         category: "terrain",
         glyph: "◼",
       });
+      if (t.drops && BLOCKS[bid]) {
+        BLOCKS[bid].drops = t.drops;
+        // Keep placeable item as the rock; craft resource is separate
+      }
     }
   }
 

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { World } from "./world.js";
 import { Player } from "./player.js";
-import { ZombieSystem } from "./zombies.js";
+import { MonsterSystem } from "./monsters.js";
 import { UI, blockLookName } from "./ui.js";
 import { ViewModel } from "./viewmodel.js";
 import { emptyInventory, CATALOG_STATS, ITEMS } from "./blocks.js";
@@ -42,7 +42,8 @@ scene.add(flash);
 
 const world = new World(scene);
 const player = new Player(camera, world);
-const zombies = new ZombieSystem(scene, world);
+const monsters = new MonsterSystem(scene, world);
+const zombies = monsters; // alias for fire/melee call sites
 const ui = new UI(player);
 const viewmodel = new ViewModel(camera);
 
@@ -133,42 +134,43 @@ function startNew() {
         plaster: 12,
         stick: 24,
         glass: 16,
+        // Start basic — progress through firearms & BloodStone by mining farther/deeper
         pick_wood: 1,
         axe: 1,
         compass: 1,
         pistol: 1,
-        rifle: 1,
-        ammo: 120,
+        ammo: 60,
         lantern: 4,
         chair: 2,
         table: 1,
-        loot: 3,
+        brick: 32,
+        loot: 2,
       });
-      // Seed a wide sample of catalog dyes / meshes so the hotbar & crate show variety
-      const sampleKeys = Object.keys(ITEMS).filter((k) => ITEMS[k].catalog && ITEMS[k].place);
-      for (let i = 0; i < sampleKeys.length; i += 7) {
+      // Sample build blocks for fortifying
+      const sampleKeys = Object.keys(ITEMS).filter((k) => ITEMS[k].catalog && ITEMS[k].place && ITEMS[k].category === "walls");
+      for (let i = 0; i < Math.min(40, sampleKeys.length); i += 3) {
         const k = sampleKeys[i];
-        player.inventory[k] = (player.inventory[k] || 0) + 8;
+        player.inventory[k] = (player.inventory[k] || 0) + 12;
       }
-      player.toolBar = ["rifle", "pistol", "pick_wood", "axe", "compass", null, null, null, null, null];
+      player.toolBar = ["pick_wood", "axe", "pistol", "compass", null, null, null, null, null, null];
       player.blockBar = [
         "brick",
         "plaster_crimson",
         "glass_azure",
-        "hell_ember",
-        "marble_bone",
-        "chair_navy",
+        "plank",
+        "lantern",
+        "door",
         "stairs_umber",
-        "carpet_gold",
         "loot",
-        "pillar_slate",
-      ].map((k) => (ITEMS[k] ? k : "brick"));
+        null,
+        null,
+      ].map((k) => (k && ITEMS[k] ? k : null));
+      player.clips = { pistol: 12, shotgun: 0, rifle: 0, smg: 0, lmg: 0, bolt_rifle: 0, laser_rifle: 0 };
       console.info(
-        `[Depthkeep] catalog: ${CATALOG_STATS.blocks} blocks, ${Object.keys(ITEMS).length} items, ${CATALOG_STATS.recipes} recipes`
+        `[Depthkeep] catalog: ${CATALOG_STATS.blocks} blocks · mine deeper/farther for Bloodstone · craft guns from the menu`
       );
       player.activeRow = "tools";
       player.selected = 0;
-      player.clips = { pistol: 12, rifle: 30 };
       player.energy = 100;
       player.nightsSurvived = 0;
       player.blocksMined = 0;
@@ -413,7 +415,7 @@ function frame(now) {
 
     dayTime = (dayTime + dt / 180) % 1; // ~3 min full cycle
     const night = isNight();
-    if (night && !wasNight) ui.toast("Night falls. Weapons ready.");
+    if (night && !wasNight) ui.toast("Night falls. Zombies, skeletons, worse…");
     if (!night && wasNight) {
       player.nightsSurvived += 1;
       ui.toast(`Dawn. Nights endured: ${player.nightsSurvived}`);
@@ -434,16 +436,17 @@ function frame(now) {
       flash.intensity = 0;
     }
 
-    if ((player.wantFire || player.wantMine) && player.holdingGun()) {
-      if (player.tryFire(zombies)) viewmodel.pulseFire();
+    if ((player.wantFire || player.wantMine) && (player.holdingGun() || player.holdingExplosive())) {
+      if (player.tryFire(monsters)) viewmodel.pulseFire();
     }
 
     // Stream before physics so the stand ring exists for collision
     world.updateChunks(player.pos.x, player.pos.z);
     player.update(dt);
+    player.updateGrenades(dt, monsters);
     viewmodel.setMode(player.viewMode());
     viewmodel.update(dt, Math.hypot(player.move.x, player.move.z) > 0.1, player.yaw);
-    zombies.update(dt, player, night);
+    monsters.update(dt, player, night);
 
     // Look-at target label (CMZ style)
     const origin = camera.position;

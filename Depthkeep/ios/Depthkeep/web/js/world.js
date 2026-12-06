@@ -222,7 +222,7 @@ export class World {
 
   _hellSurfaceId(x, z) {
     const list = this._hellfleshIds || [];
-    if (!list.length) return this._catalogId("bloodstone") || 3;
+    if (!list.length) return this._catalogId("blood_rock") || 3;
     return list[Math.abs((x * 17 + z * 31) | 0) % list.length];
   }
 
@@ -251,13 +251,16 @@ export class World {
               } else if (oreRoll > 0.88 && this._hellfleshIds?.length) {
                 id = this._hellfleshIds[Math.abs(x * 3 + y) % this._hellfleshIds.length];
               } else id = this._catalogId("basalt") || 3;
+            } else if (y < 8 && oreRoll > 0.94 && dist > 30) {
+              // Deep blood rock veins — mine for Bloodstone gear
+              id = this._catalogId("blood_rock") || this._catalogId("blood_rock_v1") || 8;
             } else if (y < 10 && oreRoll > 0.97) id = 8;
             else if (y < 16 && oreRoll > 0.93) id = 7;
             else if (oreRoll > 0.88) id = 6;
             else if (oreRoll > 0.84 && dist > 40) id = this._catalogId("basalt") || 3;
             else id = 3;
           } else if (y < capped) {
-            if (hellBand) id = this._catalogId("bloodstone") || 2;
+            if (hellBand) id = this._catalogId("blood_rock") || 2;
             else if (sandBand) id = this._catalogId("sand") || 2;
             else id = 2;
           } else if (y === capped) {

@@ -27,20 +27,21 @@ const CRAFT_TABS = [
 
 const WEAPON_SUBS = [
   { id: "ammo", label: "Ammo", match: (r) => r.id === "ammo" },
-  { id: "knives", label: "Knives", match: (r) => r.id.startsWith("sword_") },
+  { id: "knives", label: "Knives", match: (r) => r.id.startsWith("sword_") && !r.id.includes("bloodstone") },
   { id: "pistols", label: "Pistols", match: (r) => r.id === "pistol" },
-  { id: "shotguns", label: "Shotguns", match: () => false },
-  { id: "rifles", label: "Rifles", match: (r) => r.id === "rifle" },
-  { id: "assault", label: "Assault Rifles", match: (r) => r.id === "rifle" },
-  { id: "smg", label: "SMG's", match: () => false },
-  { id: "lmg", label: "LMG's", match: () => false },
-  { id: "rpg", label: "RPG", match: () => false },
-  { id: "laser", label: "Laser Swords", match: (r) => r.id === "sword_iron" },
+  { id: "shotguns", label: "Shotguns", match: (r) => r.id === "shotgun" },
+  { id: "rifles", label: "Rifles", match: (r) => r.id === "bolt_rifle" },
+  { id: "assault", label: "Assault Rifles", match: (r) => r.id === "rifle" || r.id === "laser_rifle" },
+  { id: "smg", label: "SMG's", match: (r) => r.id === "smg" },
+  { id: "lmg", label: "LMG's", match: (r) => r.id === "lmg" },
+  { id: "rpg", label: "Explosives", match: (r) => r.id === "grenade" || r.id === "c4" },
+  { id: "laser", label: "Laser Swords", match: (r) => r.id === "sword_bloodstone" },
 ];
 
 const TOOL_SUBS = [
   { id: "picks", label: "Picks", match: (r) => r.id.startsWith("pick_") },
-  { id: "axes", label: "Axes", match: (r) => r.id === "axe" },
+  { id: "axes", label: "Axes", match: (r) => r.id.startsWith("axe") },
+  { id: "blood", label: "BloodStone", match: (r) => r.id.includes("bloodstone") },
   { id: "nav", label: "Navigation", match: (r) => r.id === "compass" },
   { id: "light", label: "Light", match: (r) => r.id === "torch" || r.out?.item === "lantern" },
   { id: "basics", label: "Basics", match: (r) => ["plank", "stick", "brick"].includes(r.id) },
@@ -52,7 +53,7 @@ const MATERIAL_SUBS = [
   { id: "plaster", label: "Plaster Dyes", match: (r) => r.id.startsWith("plaster_") },
   { id: "glass", label: "Glass / Crystal", match: (r) => r.id.startsWith("glass_") || r.id.startsWith("crystal_") || r.id.startsWith("glowcube_") },
   { id: "metal", label: "Metal / Alloy", match: (r) => r.id.startsWith("metal_") || r.id.startsWith("alloy_") || r.id.startsWith("castle_") },
-  { id: "hell", label: "Hellstone", match: (r) => r.id.startsWith("hell_") || r.id.startsWith("hellflesh_") },
+  { id: "hell", label: "Hell / Blood", match: (r) => r.id.startsWith("hell_") || r.id.startsWith("hellflesh_") || r.id.includes("blood") },
   { id: "wallpaper", label: "Wallpaper", match: (r) => r.id.startsWith("wallpaper_") },
   { id: "panel", label: "Panels", match: (r) => r.id.startsWith("plank_") || r.id.startsWith("half_timber_") },
 ];
@@ -76,7 +77,7 @@ function tabRecipes(tabId) {
     return RECIPES.filter(
       (r) =>
         r.id.startsWith("pick_") ||
-        r.id === "axe" ||
+        r.id.startsWith("axe") ||
         r.id === "compass" ||
         r.id === "torch" ||
         r.out?.item === "lantern" ||
@@ -85,7 +86,11 @@ function tabRecipes(tabId) {
   }
   if (tabId === "weapons") {
     return RECIPES.filter(
-      (r) => r.id.startsWith("sword_") || r.id === "pistol" || r.id === "rifle" || r.id === "ammo"
+      (r) =>
+        r.id.startsWith("sword_") ||
+        ["pistol", "shotgun", "rifle", "smg", "lmg", "bolt_rifle", "laser_rifle", "grenade", "c4", "ammo"].includes(
+          r.id
+        )
     );
   }
   // Structures — furniture + carpets + build pieces (catalog included)
@@ -117,6 +122,9 @@ function toolSvg(kind) {
   }
   if (kind === "knife") {
     return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><path fill="#c0c4c8" d="M10 26L22 6l4 2-12 20z"/><rect x="8" y="24" width="8" height="4" fill="#2a2a2a"/></svg>`;
+  }
+  if (kind === "grenade") {
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="19" rx="8" ry="9" fill="#3a5a38"/><rect x="13" y="8" width="6" height="5" rx="1" fill="#2a2a2a"/><path fill="#c8a020" d="M16 5c2 0 4 2 4 3h-2c0-.5-1-1.5-2-1.5S14 7.5 14 8h-2c0-1 2-3 4-3z"/></svg>`;
   }
   return "";
 }
@@ -267,6 +275,10 @@ export class UI {
       this.weaponReadout.textContent = `${item.name} ${clip}/${reserve}`;
       this.mineBtn?.classList.add("fire-mode");
       if (this.mineBtn) this.mineBtn.textContent = "🔫";
+    } else if (item?.tool === "explosive") {
+      this.weaponReadout.textContent = `${item.name} ×${p.count(p.selectedItem)}`;
+      this.mineBtn?.classList.add("fire-mode");
+      if (this.mineBtn) this.mineBtn.textContent = "💣";
     } else {
       this.weaponReadout.textContent = item?.name || "Bare Hands";
       this.mineBtn?.classList.remove("fire-mode");
@@ -431,17 +443,29 @@ export class UI {
       const ok = recipe.need.every((n) => p.count(n.item) >= n.count);
       const needStr = recipe.need.map((n) => ITEMS[n.item]?.name || n.item).join(", ");
       const desc =
-        out?.tool === "gun"
-          ? "High power full auto. Uses Bullets"
-          : out?.tool === "axe"
-            ? "Chops timber fast."
-            : out?.view === "compass"
-              ? "Shows heading. Needle points north."
-              : out?.tool === "pick"
-                ? "Mines stone, ore, and walls."
-                : out?.tool
-                  ? "Mining & melee gear."
-                  : "Build & fortify your keep.";
+        out?.tool === "explosive"
+          ? "Thrown or placed charge. Clears mobs and soft rock."
+          : out?.tool === "gun"
+            ? out.pellets
+              ? "Close-range scatter. Uses Bullets."
+              : out.fireRate < 0.12
+                ? "High power full auto. Uses Bullets."
+                : "Aimed fire. Uses Bullets."
+            : out?.tool === "axe"
+              ? out.tier >= 4
+                ? "BloodStone edge — chops timber and soft rock fast."
+                : "Chops timber fast."
+              : out?.view === "compass"
+                ? "Shows heading. Needle points north."
+                : out?.tool === "pick"
+                  ? out.tier >= 4
+                    ? "BloodStone tip — mines deep veins and hell rock."
+                    : "Mines stone, ore, and walls."
+                  : out?.tool === "sword"
+                    ? "Melee blade for close threats."
+                    : out?.tool
+                      ? "Mining & melee gear."
+                      : "Build & fortify your keep.";
       detail.innerHTML = `
         <button type="button" class="cmz-detail-preview" title="${ok ? "Craft" : "Need parts"}">${itemIconHtml(recipe.out.item)}</button>
         <div class="cmz-detail-copy">

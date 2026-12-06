@@ -74,20 +74,31 @@ export class ViewModel {
     // Compass is one-handed like CMZ — tuck the left arm
     this.leftArm.visible = mode !== "compass";
     if (mode === "pick") this.held.add(this.makePick());
+    else if (mode === "pick_blood") this.held.add(this.makePick(0xc02828));
     else if (mode === "axe") this.held.add(this.makeAxe());
+    else if (mode === "axe_blood") this.held.add(this.makeAxe(0xc02828));
     else if (mode === "compass") this.held.add(this.makeCompass());
     else if (mode === "pistol") this.held.add(this.makePistol());
+    else if (mode === "shotgun") this.held.add(this.makeShotgun());
+    else if (mode === "smg") this.held.add(this.makeSmg());
+    else if (mode === "lmg") this.held.add(this.makeLmg());
     else if (mode === "rifle") this.held.add(this.makeRifle());
+    else if (mode === "laser") this.held.add(this.makeLaser());
+    else if (mode === "grenade") this.held.add(this.makeGrenade());
     else if (mode === "block") this.held.add(this.makeBlock());
     else if (mode === "hands") {
       /* bare hands */
     } else this.held.add(this.makePick());
   }
 
-  makePick() {
+  makePick(headColor = 0x9a9aa0) {
     const g = new THREE.Group();
     const wood = new THREE.MeshLambertMaterial({ color: 0x8a5a32 });
-    const steel = new THREE.MeshLambertMaterial({ color: 0x9a9aa0, emissive: 0x222228, emissiveIntensity: 0.15 });
+    const steel = new THREE.MeshLambertMaterial({
+      color: headColor,
+      emissive: headColor === 0xc02828 ? 0x501010 : 0x222228,
+      emissiveIntensity: headColor === 0xc02828 ? 0.35 : 0.15,
+    });
     const haft = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.62, 0.045), wood);
     haft.position.set(0.02, 0.08, 0);
     haft.rotation.z = 0.55;
@@ -106,16 +117,18 @@ export class ViewModel {
     return g;
   }
 
-  /** Wooden haft + blue-steel axe bit (matches CMZ hotbar axe). */
-  makeAxe() {
+  /** Wooden haft + steel axe bit (blue default, bloodstone red optional). */
+  makeAxe(headColor = 0x5a7ab0) {
     const g = new THREE.Group();
     const wood = new THREE.MeshLambertMaterial({ color: 0x8a5530 });
     const steel = new THREE.MeshLambertMaterial({
-      color: 0x5a7ab0,
-      emissive: 0x203050,
+      color: headColor,
+      emissive: headColor === 0xc02828 ? 0x501010 : 0x203050,
       emissiveIntensity: 0.22,
     });
-    const darkSteel = new THREE.MeshLambertMaterial({ color: 0x3a5078 });
+    const darkSteel = new THREE.MeshLambertMaterial({
+      color: headColor === 0xc02828 ? 0x6a2020 : 0x3a5078,
+    });
     // Long straight haft
     const haft = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.72, 0.038), wood);
     haft.position.set(0.04, 0.02, 0);
@@ -223,6 +236,86 @@ export class ViewModel {
     );
     barrel.position.set(0, 0.06, 0.42);
     g.add(body, stock, barrel);
+    return g;
+  }
+
+  makeShotgun() {
+    const g = this.makeRifle();
+    const tube = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.05, 0.35),
+      new THREE.MeshLambertMaterial({ color: 0x3a3a3a })
+    );
+    tube.position.set(0, 0.0, 0.35);
+    g.add(tube);
+    return g;
+  }
+
+  makeSmg() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.07, 0.11, 0.36),
+      new THREE.MeshLambertMaterial({ color: 0x2a2a2a })
+    );
+    body.position.set(0, 0.04, 0.08);
+    const mag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.16, 0.08),
+      new THREE.MeshLambertMaterial({ color: 0x1a1a1a })
+    );
+    mag.position.set(0, -0.08, 0.02);
+    const barrel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.035, 0.035, 0.18),
+      new THREE.MeshLambertMaterial({ color: 0x111111 })
+    );
+    barrel.position.set(0, 0.05, 0.3);
+    g.add(body, mag, barrel);
+    return g;
+  }
+
+  makeLmg() {
+    const g = this.makeRifle();
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.1, 0.2),
+      new THREE.MeshLambertMaterial({ color: 0x3a4038 })
+    );
+    box.position.set(0.08, 0.02, 0.05);
+    const bipod = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.02, 0.02),
+      new THREE.MeshLambertMaterial({ color: 0x555555 })
+    );
+    bipod.position.set(0, -0.04, 0.35);
+    g.add(box, bipod);
+    return g;
+  }
+
+  makeLaser() {
+    const g = this.makeRifle();
+    const glow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 0.04, 0.5),
+      new THREE.MeshLambertMaterial({ color: 0x40c0ff, emissive: 0x2080ff, emissiveIntensity: 0.85 })
+    );
+    glow.position.set(0, 0.1, 0.2);
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06, 0.02, 0.4),
+      new THREE.MeshLambertMaterial({ color: 0xc45c2a })
+    );
+    stripe.position.set(0, 0.12, 0.1);
+    g.add(glow, stripe);
+    return g;
+  }
+
+  makeGrenade() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.SphereGeometry(0.07, 10, 10),
+      new THREE.MeshLambertMaterial({ color: 0x3a5a30 })
+    );
+    const pin = new THREE.Mesh(
+      new THREE.BoxGeometry(0.02, 0.06, 0.02),
+      new THREE.MeshLambertMaterial({ color: 0xc0c0c0 })
+    );
+    pin.position.y = 0.08;
+    g.add(body, pin);
+    g.position.set(0.02, 0.04, 0.1);
     return g;
   }
 
