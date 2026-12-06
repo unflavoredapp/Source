@@ -1,32 +1,34 @@
+import { expandCatalog } from "./catalog.js";
+
 export const AIR = 0;
 
-/** @typedef {{ id:number, key:string, name:string, color:number, solid?:boolean, opaque?:boolean, hardness:number, drops:string|null, dropCount:number, shape?:string, category?:string }} BlockDef */
+/** @typedef {{ id:number, key:string, name:string, color:number, solid?:boolean, opaque?:boolean, hardness:number, drops:string|null, dropCount:number, shape?:string, style?:string, category?:string }} BlockDef */
 
 /** @type {Record<number, BlockDef>} */
 export const BLOCKS = {
   // Terrain
-  1: { id: 1, key: "grass", name: "Turf", color: 0x4f7a45, solid: true, opaque: true, hardness: 0.35, drops: "dirt", dropCount: 1, category: "terrain" },
-  2: { id: 2, key: "dirt", name: "Dirt", color: 0x6b4a2e, solid: true, opaque: true, hardness: 0.3, drops: "dirt", dropCount: 1, category: "terrain" },
-  3: { id: 3, key: "stone", name: "Stone", color: 0x6e6a66, solid: true, opaque: true, hardness: 1.0, drops: "stone", dropCount: 1, category: "terrain" },
-  4: { id: 4, key: "wood", name: "Timber", color: 0x8a5a32, solid: true, opaque: true, hardness: 0.55, drops: "wood", dropCount: 1, category: "terrain" },
-  5: { id: 5, key: "leaves", name: "Leaves", color: 0x3d6b3a, solid: true, opaque: true, hardness: 0.15, drops: null, dropCount: 0, category: "terrain" },
-  6: { id: 6, key: "coal", name: "Coal Ore", color: 0x2f2f2f, solid: true, opaque: true, hardness: 1.2, drops: "coal", dropCount: 1, category: "terrain" },
-  7: { id: 7, key: "iron", name: "Iron Ore", color: 0x8d7355, solid: true, opaque: true, hardness: 1.6, drops: "iron", dropCount: 1, category: "terrain" },
-  8: { id: 8, key: "gold", name: "Gold Ore", color: 0xb8963b, solid: true, opaque: true, hardness: 1.9, drops: "gold", dropCount: 1, category: "terrain" },
-  9: { id: 9, key: "brick", name: "Keep Brick", color: 0x8b4e3a, solid: true, opaque: true, hardness: 1.4, drops: "brick", dropCount: 1, category: "walls" },
-  10: { id: 10, key: "plank", name: "Planks", color: 0xa8733d, solid: true, opaque: true, hardness: 0.5, drops: "plank", dropCount: 1, category: "walls" },
-  11: { id: 11, key: "bedrock", name: "Bedrock", color: 0x22201e, solid: true, opaque: true, hardness: 99, drops: null, dropCount: 0, category: "terrain" },
+  1: { id: 1, key: "grass", name: "Turf", color: 0x4f7a45, solid: true, opaque: true, hardness: 0.35, drops: "dirt", dropCount: 1, category: "terrain", style: "grass" },
+  2: { id: 2, key: "dirt", name: "Dirt", color: 0x6b4a2e, solid: true, opaque: true, hardness: 0.3, drops: "dirt", dropCount: 1, category: "terrain", style: "dirt" },
+  3: { id: 3, key: "stone", name: "Stone", color: 0x6e6a66, solid: true, opaque: true, hardness: 1.0, drops: "stone", dropCount: 1, category: "terrain", style: "stone" },
+  4: { id: 4, key: "wood", name: "Wood", color: 0x8a5a32, solid: true, opaque: true, hardness: 0.55, drops: "wood", dropCount: 1, category: "terrain", style: "plank" },
+  5: { id: 5, key: "leaves", name: "Leaves", color: 0x3d6b3a, solid: true, opaque: true, hardness: 0.15, drops: null, dropCount: 0, category: "terrain", style: "leaves" },
+  6: { id: 6, key: "coal", name: "Coal Ore", color: 0x2f2f2f, solid: true, opaque: true, hardness: 1.2, drops: "coal", dropCount: 1, category: "terrain", style: "ore" },
+  7: { id: 7, key: "iron", name: "Iron Ore", color: 0x8d7355, solid: true, opaque: true, hardness: 1.6, drops: "iron", dropCount: 1, category: "terrain", style: "ore" },
+  8: { id: 8, key: "gold", name: "Gold Ore", color: 0xb8963b, solid: true, opaque: true, hardness: 1.9, drops: "gold", dropCount: 1, category: "terrain", style: "ore" },
+  9: { id: 9, key: "brick", name: "Keep Brick", color: 0x8b4e3a, solid: true, opaque: true, hardness: 1.4, drops: "brick", dropCount: 1, category: "walls", style: "brick" },
+  10: { id: 10, key: "plank", name: "Planks", color: 0xa8733d, solid: true, opaque: true, hardness: 0.5, drops: "plank", dropCount: 1, category: "walls", style: "plank" },
+  11: { id: 11, key: "bedrock", name: "Bedrock", color: 0x22201e, solid: true, opaque: true, hardness: 99, drops: null, dropCount: 0, category: "terrain", style: "stone" },
 
   // Interior walls & finishes
-  12: { id: 12, key: "plaster", name: "Plaster Wall", color: 0xd8cbb5, solid: true, opaque: true, hardness: 0.7, drops: "plaster", dropCount: 1, category: "walls" },
-  13: { id: 13, key: "wood_panel", name: "Wood Panel", color: 0x7a4e2e, solid: true, opaque: true, hardness: 0.6, drops: "wood_panel", dropCount: 1, category: "walls" },
-  14: { id: 14, key: "stone_tile", name: "Stone Tile", color: 0x8a8680, solid: true, opaque: true, hardness: 1.1, drops: "stone_tile", dropCount: 1, category: "walls" },
-  15: { id: 15, key: "marble", name: "Marble", color: 0xe8e2d6, solid: true, opaque: true, hardness: 1.3, drops: "marble", dropCount: 1, category: "walls" },
-  16: { id: 16, key: "glass", name: "Glass Pane", color: 0x9ec9d4, solid: true, opaque: false, hardness: 0.25, drops: "glass", dropCount: 1, category: "walls" },
-  17: { id: 17, key: "wallpaper_rose", name: "Rose Wallpaper", color: 0xb87a7a, solid: true, opaque: true, hardness: 0.45, drops: "wallpaper_rose", dropCount: 1, category: "walls" },
-  18: { id: 18, key: "wallpaper_sage", name: "Sage Wallpaper", color: 0x7f9478, solid: true, opaque: true, hardness: 0.45, drops: "wallpaper_sage", dropCount: 1, category: "walls" },
-  19: { id: 19, key: "half_timber", name: "Half-Timber", color: 0xc4b49a, solid: true, opaque: true, hardness: 0.75, drops: "half_timber", dropCount: 1, category: "walls" },
-  20: { id: 20, key: "castle_trim", name: "Castle Trim", color: 0x5c564e, solid: true, opaque: true, hardness: 1.2, drops: "castle_trim", dropCount: 1, category: "walls" },
+  12: { id: 12, key: "plaster", name: "Plaster Wall", color: 0xd8cbb5, solid: true, opaque: true, hardness: 0.7, drops: "plaster", dropCount: 1, category: "walls", style: "plaster" },
+  13: { id: 13, key: "wood_panel", name: "Wood Panel", color: 0x7a4e2e, solid: true, opaque: true, hardness: 0.6, drops: "wood_panel", dropCount: 1, category: "walls", style: "plank" },
+  14: { id: 14, key: "stone_tile", name: "Stone Tile", color: 0x8a8680, solid: true, opaque: true, hardness: 1.1, drops: "stone_tile", dropCount: 1, category: "walls", style: "stone_tile" },
+  15: { id: 15, key: "marble", name: "Marble", color: 0xe8e2d6, solid: true, opaque: true, hardness: 1.3, drops: "marble", dropCount: 1, category: "walls", style: "marble" },
+  16: { id: 16, key: "glass", name: "Glass Pane", color: 0x9ec9d4, solid: true, opaque: false, hardness: 0.25, drops: "glass", dropCount: 1, category: "walls", style: "glass" },
+  17: { id: 17, key: "wallpaper_rose", name: "Rose Wallpaper", color: 0xb87a7a, solid: true, opaque: true, hardness: 0.45, drops: "wallpaper_rose", dropCount: 1, category: "walls", style: "wallpaper" },
+  18: { id: 18, key: "wallpaper_sage", name: "Sage Wallpaper", color: 0x7f9478, solid: true, opaque: true, hardness: 0.45, drops: "wallpaper_sage", dropCount: 1, category: "walls", style: "wallpaper" },
+  19: { id: 19, key: "half_timber", name: "Half-Timber", color: 0xc4b49a, solid: true, opaque: true, hardness: 0.75, drops: "half_timber", dropCount: 1, category: "walls", style: "half_timber" },
+  20: { id: 20, key: "castle_trim", name: "Castle Trim", color: 0x5c564e, solid: true, opaque: true, hardness: 1.2, drops: "castle_trim", dropCount: 1, category: "walls", style: "castle" },
 
   // Furniture & decor (custom meshes)
   21: { id: 21, key: "chair", name: "Chair", color: 0x8b5a2b, solid: true, opaque: false, hardness: 0.4, drops: "chair", dropCount: 1, shape: "chair", category: "furniture" },
@@ -171,8 +173,19 @@ ITEMS.leaves = { key: "leaves", name: "Leaves", glyph: "🍃", place: null, stac
 BLOCKS[5].drops = "leaves";
 BLOCKS[5].dropCount = 1;
 
+/** Expand to thousands of dyed walls, terrain, ores, furniture meshes */
+export const CATALOG_STATS = expandCatalog(BLOCKS, ITEMS, RECIPES, 100);
+
 export function blockColor(id) {
   return BLOCKS[id]?.color ?? 0x000000;
+}
+
+export function blockCount() {
+  return Object.keys(BLOCKS).length;
+}
+
+export function itemCount() {
+  return Object.keys(ITEMS).length;
 }
 
 export function isSolid(id) {

@@ -4,7 +4,7 @@ import { Player } from "./player.js";
 import { ZombieSystem } from "./zombies.js";
 import { UI, blockLookName } from "./ui.js";
 import { ViewModel } from "./viewmodel.js";
-import { emptyInventory } from "./blocks.js";
+import { emptyInventory, CATALOG_STATS, ITEMS } from "./blocks.js";
 import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
 import { getBlockAtlas } from "./textures.js";
 
@@ -124,13 +124,15 @@ function startNew() {
       Object.assign(player.inventory, {
         dirt: 12,
         wood: 16,
-        plank: 8,
-        stone: 16,
-        coal: 4,
-        iron: 8,
+        plank: 32,
+        stone: 32,
+        coal: 16,
+        iron: 16,
+        gold: 4,
         brick: 24,
         plaster: 12,
-        stick: 8,
+        stick: 24,
+        glass: 16,
         pick_wood: 1,
         axe: 1,
         compass: 1,
@@ -142,8 +144,28 @@ function startNew() {
         table: 1,
         loot: 3,
       });
+      // Seed a wide sample of catalog dyes / meshes so the hotbar & crate show variety
+      const sampleKeys = Object.keys(ITEMS).filter((k) => ITEMS[k].catalog && ITEMS[k].place);
+      for (let i = 0; i < sampleKeys.length; i += 7) {
+        const k = sampleKeys[i];
+        player.inventory[k] = (player.inventory[k] || 0) + 8;
+      }
       player.toolBar = ["rifle", "pistol", "pick_wood", "axe", "compass", null, null, null, null, null];
-      player.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair", null, null, null, null];
+      player.blockBar = [
+        "brick",
+        "plaster_crimson",
+        "glass_azure",
+        "hell_ember",
+        "marble_bone",
+        "chair_navy",
+        "stairs_umber",
+        "carpet_gold",
+        "loot",
+        "pillar_slate",
+      ].map((k) => (ITEMS[k] ? k : "brick"));
+      console.info(
+        `[Depthkeep] catalog: ${CATALOG_STATS.blocks} blocks, ${Object.keys(ITEMS).length} items, ${CATALOG_STATS.recipes} recipes`
+      );
       player.activeRow = "tools";
       player.selected = 0;
       player.clips = { pistol: 12, rifle: 30 };

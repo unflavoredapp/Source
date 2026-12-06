@@ -184,6 +184,74 @@ export function createFurnitureMesh(shape, color) {
       g.add(glow);
       break;
     }
+    case "stairs": {
+      g.add(box(0.95, 0.48, 0.48, wood, 0, 0.24, 0.24));
+      g.add(box(0.95, 0.95, 0.48, wood, 0, 0.48, -0.24));
+      break;
+    }
+    case "slab": {
+      g.add(box(0.95, 0.45, 0.95, wood, 0, 0.22, 0));
+      break;
+    }
+    case "fence": {
+      g.add(box(0.12, 0.85, 0.12, wood, -0.28, 0.42, 0));
+      g.add(box(0.12, 0.85, 0.12, wood, 0.28, 0.42, 0));
+      g.add(box(0.7, 0.1, 0.08, dark, 0, 0.55, 0));
+      g.add(box(0.7, 0.1, 0.08, dark, 0, 0.3, 0));
+      break;
+    }
+    case "pillar": {
+      g.add(box(0.55, 0.95, 0.55, wood, 0, 0.48, 0));
+      g.add(box(0.7, 0.1, 0.7, dark, 0, 0.08, 0));
+      g.add(box(0.7, 0.1, 0.7, dark, 0, 0.92, 0));
+      break;
+    }
+    case "lamp_post": {
+      g.add(box(0.1, 0.95, 0.1, metal, 0, 0.48, 0));
+      g.add(box(0.28, 0.28, 0.28, 0xffc56e, 0, 0.95, 0, { emissive: 0xffa040, emissiveIntensity: 0.9 }));
+      break;
+    }
+    case "bench": {
+      g.add(box(0.95, 0.1, 0.4, wood, 0, 0.42, 0));
+      g.add(box(0.1, 0.4, 0.1, dark, -0.35, 0.2, -0.12));
+      g.add(box(0.1, 0.4, 0.1, dark, 0.35, 0.2, -0.12));
+      g.add(box(0.1, 0.4, 0.1, dark, -0.35, 0.2, 0.12));
+      g.add(box(0.1, 0.4, 0.1, dark, 0.35, 0.2, 0.12));
+      break;
+    }
+    case "anvil": {
+      g.add(box(0.55, 0.25, 0.4, metal, 0, 0.2, 0));
+      g.add(box(0.75, 0.2, 0.35, 0x4a4a4a, 0, 0.4, 0));
+      g.add(box(0.35, 0.15, 0.55, metal, 0, 0.55, 0));
+      break;
+    }
+    case "altar": {
+      g.add(box(0.85, 0.55, 0.55, wood, 0, 0.28, 0));
+      g.add(box(0.95, 0.1, 0.65, 0xd4a017, 0, 0.58, 0));
+      g.add(box(0.2, 0.15, 0.2, 0xffe080, 0, 0.7, 0, { emissive: 0xffaa00, emissiveIntensity: 0.5 }));
+      break;
+    }
+    case "statue": {
+      const stone = color || 0x8a8680;
+      g.add(box(0.35, 0.25, 0.35, stone, 0, 0.12, 0));
+      g.add(box(0.28, 0.55, 0.22, stone, 0, 0.5, 0));
+      g.add(box(0.22, 0.22, 0.22, stone, 0, 0.85, 0));
+      break;
+    }
+    case "spikes": {
+      g.add(box(0.12, 0.55, 0.12, metal, -0.25, 0.28, -0.2));
+      g.add(box(0.12, 0.7, 0.12, metal, 0.05, 0.35, 0.1));
+      g.add(box(0.12, 0.45, 0.12, metal, 0.28, 0.22, -0.15));
+      g.add(box(0.12, 0.6, 0.12, metal, -0.1, 0.3, 0.25));
+      break;
+    }
+    case "shelf": {
+      g.add(box(0.9, 0.08, 0.35, wood, 0, 0.55, 0));
+      g.add(box(0.9, 0.08, 0.35, wood, 0, 0.3, 0));
+      g.add(box(0.08, 0.55, 0.35, dark, -0.4, 0.4, 0));
+      g.add(box(0.08, 0.55, 0.35, dark, 0.4, 0.4, 0));
+      break;
+    }
     default: {
       g.add(box(0.6, 0.6, 0.6, wood, 0, 0.3, 0));
     }

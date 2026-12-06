@@ -6,12 +6,14 @@ import * as THREE from "three";
 import { BLOCKS } from "./blocks.js";
 
 export const TILE = 32;
-export const ATLAS_COLS = 8;
+export const ATLAS_COLS = 16;
 export const ATLAS_ROWS = 8;
 
 let _atlas = null;
 let _lootTop = null;
-/** blockId -> { top, side, bottom } tile indices */
+/** style name -> { top, side, bottom } tile indices (grayscale patterns, tinted in mesh) */
+const STYLE_TILES = new Map();
+/** legacy per-block overrides (loot) */
 const TILE_MAP = new Map();
 
 function hash(n) {
@@ -406,97 +408,115 @@ function tileOrigin(index) {
   return { ox: col * TILE, oy: row * TILE, col, row };
 }
 
-function assignTiles() {
+/** Paint grayscale pattern (near-white) so mesh vertex colors supply hue. */
+function paintGrayStyle(data, ox, oy, w, style, face, seed) {
+  const white = 0xf2f2f2;
+  const mortar = 0x6a6a6a;
+  if (style === "grass" && face === "top") {
+    paintGrit(data, ox, oy, w, white, { contrast: 0.28, speck: 0.2, seed });
+    for (let i = 0; i < 24; i++) {
+      const x = (hash(i * 3.7 + seed) * TILE) | 0;
+      const y = (hash(i * 8.1 + seed) * TILE) | 0;
+      setPx(data, ox + x, oy + y, w, 0x88, 0x88, 0x88);
+    }
+    return;
+  }
+  if (style === "dirt" || (style === "grass" && face !== "top")) {
+    return paintDirt(data, ox, oy, w, white, seed);
+  }
+  if (style === "leaves") return paintLeaves(data, ox, oy, w, white, seed);
+  if (style === "brick") return paintBrick(data, ox, oy, w, white, mortar, seed, face !== "top");
+  if (style === "plank") {
+    if (face === "top") return paintFloorBoards(data, ox, oy, w, white, seed);
+    return paintPlanks(data, ox, oy, w, white, seed, 8);
+  }
+  if (style === "stone_tile") return paintStoneTile(data, ox, oy, w, white, seed);
+  if (style === "marble") return paintMarble(data, ox, oy, w, white, seed);
+  if (style === "glass" || style === "crystal") return paintGlass(data, ox, oy, w, white, seed);
+  if (style === "wallpaper") return paintWallpaper(data, ox, oy, w, white, mortar, seed);
+  if (style === "half_timber") return paintHalfTimber(data, ox, oy, w, white, 0x404040, seed);
+  if (style === "castle") return paintCastle(data, ox, oy, w, white, seed);
+  if (style === "ore") return paintOre(data, ox, oy, w, 0xc8c8c8, 0xffffff, seed);
+  if (style === "sand") return paintGrit(data, ox, oy, w, white, { contrast: 0.2, speck: 0.22, seed });
+  if (style === "snow") return paintGrit(data, ox, oy, w, white, { contrast: 0.1, speck: 0.06, seed });
+  if (style === "ash") return paintGrit(data, ox, oy, w, 0xd0d0d0, { contrast: 0.26, speck: 0.18, seed });
+  if (style === "gravel") return paintGrit(data, ox, oy, w, white, { contrast: 0.3, speck: 0.25, veins: true, seed });
+  if (style === "cracked") return paintGrit(data, ox, oy, w, white, { contrast: 0.28, speck: 0.12, veins: true, seed });
+  if (style === "hell") {
+    paintGrit(data, ox, oy, w, 0xe8e0e0, { contrast: 0.32, speck: 0.16, veins: true, seed });
+    for (let i = 0; i < 20; i++) {
+      const x = 2 + ((hash(i * 5 + seed) * (TILE - 4)) | 0);
+      const y = 2 + ((hash(i * 9 + seed) * (TILE - 4)) | 0);
+      setPx(data, ox + x, oy + y, w, 0xff, 0xff, 0xff);
+    }
+    return;
+  }
+  if (style === "metal") {
+    paintGrit(data, ox, oy, w, white, { contrast: 0.12, speck: 0.05, seed });
+    for (let i = 4; i < TILE - 4; i++) {
+      setPx(data, ox + i, oy + 8, w, 0x90, 0x90, 0x90);
+      setPx(data, ox + i, oy + 24, w, 0x90, 0x90, 0x90);
+    }
+    return;
+  }
+  if (style === "stone") {
+    return paintGrit(data, ox, oy, w, white, { contrast: 0.24, speck: 0.14, veins: true, seed });
+  }
+  if (style === "plaster") {
+    return paintGrit(data, ox, oy, w, white, { contrast: 0.12, speck: 0.06, seed });
+  }
+  return paintGrit(data, ox, oy, w, white, { contrast: 0.22, speck: 0.12, seed });
+}
+
+function assignStyleTiles() {
+  STYLE_TILES.clear();
   TILE_MAP.clear();
   let next = 0;
   const take = () => next++;
+  take(); // blank 0
 
-  const blank = take();
-
-  const defs = [
-    { id: 1, top: "grass", side: 0x6b4a2e, bottom: 0x6b4a2e },
-    { id: 2, top: 0x6b4a2e, side: 0x5a3c24, bottom: 0x4a301c },
-    { id: 3, top: 0x6e6a66, side: 0x5c5854, bottom: 0x4a4642, veins: true },
-    { id: 4, top: 0x8a5a32, side: 0x8a5a32, bottom: 0x6a4424, stripe: true },
-    { id: 5, top: 0x3d6b3a, side: 0x2f5530, bottom: 0x2a4a28 },
-    { id: 6, ore: [0x2f2f2f, 0x111111] },
-    { id: 7, ore: [0x8d7355, 0xc4c4c8] },
-    { id: 8, ore: [0xb8963b, 0xffe066] },
-    { id: 9, top: 0x8b4e3a, side: 0x7a3e2e, bottom: 0x6a3020, brick: true },
-    { id: 10, top: 0xa8733d, side: 0x966432, bottom: 0x7a5228, plank: true },
-    { id: 11, top: 0x22201e, side: 0x1a1816, bottom: 0x121010 },
-    { id: 12, top: 0xd8cbb5, side: 0xc4b8a2, bottom: 0xb0a490 },
-    { id: 13, top: 0x7a4e2e, side: 0x6a4024, bottom: 0x5a341c, plank: true },
-    { id: 14, top: 0x8a8680, side: 0x7a7670, bottom: 0x6a665e, stoneTile: true },
-    { id: 15, top: 0xe8e2d6, side: 0xd4cec2, bottom: 0xc0baae, marble: true },
-    { id: 16, top: 0x9ec9d4, side: 0x8ab8c4, bottom: 0x7aa8b4, glass: true },
-    { id: 17, top: 0xb87a7a, side: 0xa86a6a, bottom: 0x985a5a, wallpaper: 0x8e4a4a },
-    { id: 18, top: 0x7f9478, side: 0x6f8468, bottom: 0x5f7458, wallpaper: 0x5a7050 },
-    { id: 19, top: 0xc4b49a, side: 0xb4a48a, bottom: 0xa4947a, halfTimber: true },
-    { id: 20, top: 0x5c564e, side: 0x4c463e, bottom: 0x3c362e, castle: true },
+  const styles = [
+    "grass",
+    "dirt",
+    "stone",
+    "plank",
+    "leaves",
+    "ore",
+    "brick",
+    "plaster",
+    "stone_tile",
+    "marble",
+    "glass",
+    "wallpaper",
+    "half_timber",
+    "castle",
+    "sand",
+    "snow",
+    "ash",
+    "gravel",
+    "cracked",
+    "hell",
+    "metal",
+    "crystal",
+    "grit",
   ];
 
-  for (const d of defs) {
-    if (d.ore) {
-      const top = take();
-      const side = take();
-      TILE_MAP.set(d.id, { top, side, bottom: side, meta: d });
-      continue;
-    }
+  for (const style of styles) {
     const top = take();
     const side = take();
-    const needBottom = d.bottom !== d.side && d.bottom !== d.top;
-    const bottom = needBottom ? take() : side;
-    TILE_MAP.set(d.id, { top, side, bottom, meta: d });
+    const bottom = style === "grass" || style === "plank" ? take() : side;
+    STYLE_TILES.set(style, { top, side, bottom });
   }
 
+  // Lucky loot keeps unique colored art
   const lootTop = take();
-  TILE_MAP.set(43, { top: lootTop, side: take(), bottom: take(), meta: { id: 43 } });
+  TILE_MAP.set(43, { top: lootTop, side: take(), bottom: take(), special: "loot" });
 
-  return { blank, lootTop, count: next, defs };
-}
-
-function paintFace(data, ox, oy, w, id, face, hex, meta) {
-  const seed = id * 17 + (face === "top" ? 1 : face === "side" ? 2 : 3);
-  if (id === 1 && face === "top") return paintGrassTop(data, ox, oy, w);
-  if (id === 1) return paintDirt(data, ox, oy, w, hex, seed);
-  if (id === 2) return paintDirt(data, ox, oy, w, hex, seed);
-  if (id === 5) return paintLeaves(data, ox, oy, w, hex, seed);
-  if (meta?.brick || id === 9) {
-    return paintBrick(data, ox, oy, w, hex, 0x5a4034, seed, face !== "top");
-  }
-  if (meta?.plank || id === 4 || id === 10 || id === 13) {
-    if (face === "top" && id === 10) return paintFloorBoards(data, ox, oy, w, hex, seed);
-    return paintPlanks(data, ox, oy, w, hex, seed, id === 13 ? 7 : 8);
-  }
-  if (meta?.stoneTile || id === 14) return paintStoneTile(data, ox, oy, w, hex, seed);
-  if (meta?.marble || id === 15) return paintMarble(data, ox, oy, w, hex, seed);
-  if (meta?.glass || id === 16) return paintGlass(data, ox, oy, w, hex, seed);
-  if (meta?.wallpaper) return paintWallpaper(data, ox, oy, w, hex, meta.wallpaper, seed);
-  if (meta?.halfTimber || id === 19) return paintHalfTimber(data, ox, oy, w, hex, 0x3a2818, seed);
-  if (meta?.castle || id === 20) return paintCastle(data, ox, oy, w, hex, seed);
-  if (id === 3 || id === 11) {
-    return paintGrit(data, ox, oy, w, hex, {
-      contrast: 0.24,
-      speck: 0.14,
-      veins: true,
-      seed,
-    });
-  }
-  if (id === 12) {
-    return paintGrit(data, ox, oy, w, hex, { contrast: 0.14, speck: 0.08, seed });
-  }
-  return paintGrit(data, ox, oy, w, hex, {
-    contrast: 0.22,
-    speck: 0.12,
-    stripe: !!meta?.stripe,
-    veins: !!meta?.veins,
-    seed,
-  });
+  return { lootTop, count: next, styles };
 }
 
 function buildAtlasImageData() {
-  const meta = assignTiles();
+  const meta = assignStyleTiles();
   const w = ATLAS_COLS * TILE;
   const h = ATLAS_ROWS * TILE;
   const canvas = document.createElement("canvas");
@@ -518,49 +538,23 @@ function buildAtlasImageData() {
     fn(data, ox, oy, w);
   };
 
-  const defById = new Map(meta.defs.map((d) => [d.id, d]));
-
-  for (const [id, tiles] of TILE_MAP) {
-    const def = BLOCKS[id];
-    if (!def) continue;
-    if (id === 6) {
-      paintAt(tiles.top, (d, ox, oy, aw) => paintOre(d, ox, oy, aw, 0x2f2f2f, 0x111111, 60));
-      paintAt(tiles.side, (d, ox, oy, aw) => paintOre(d, ox, oy, aw, 0x2a2a2a, 0x0a0a0a, 61));
-      continue;
-    }
-    if (id === 7) {
-      paintAt(tiles.top, (d, ox, oy, aw) => paintOre(d, ox, oy, aw, 0x8d7355, 0xc8c8cc, 70));
-      paintAt(tiles.side, (d, ox, oy, aw) => paintOre(d, ox, oy, aw, 0x7d6345, 0xb0b0b4, 71));
-      continue;
-    }
-    if (id === 8) {
-      paintAt(tiles.top, (d, ox, oy, aw) => paintOre(d, ox, oy, aw, 0xb8963b, 0xffe066, 80));
-      paintAt(tiles.side, (d, ox, oy, aw) => paintOre(d, ox, oy, aw, 0xa8862b, 0xe8d050, 81));
-      continue;
-    }
-    if (id === 43) {
-      paintAt(tiles.top, paintLootTop);
-      paintAt(tiles.side, (d, ox, oy, aw) =>
-        paintBrick(d, ox, oy, aw, 0x6b2a1a, 0x3a1810, 43, true)
-      );
-      paintAt(tiles.bottom, (d, ox, oy, aw) =>
-        paintGrit(d, ox, oy, aw, 0x4a1a10, { contrast: 0.15, speck: 0.08, seed: 44 })
-      );
-      continue;
-    }
-
-    const faceDef = defById.get(id) || {};
-    const topHex = typeof faceDef.top === "number" ? faceDef.top : def.color;
-    const sideHex = typeof faceDef.side === "number" ? faceDef.side : def.color;
-    const bottomHex = typeof faceDef.bottom === "number" ? faceDef.bottom : sideHex;
-
-    paintAt(tiles.top, (d, ox, oy, aw) => paintFace(d, ox, oy, aw, id, "top", topHex, faceDef));
-    paintAt(tiles.side, (d, ox, oy, aw) => paintFace(d, ox, oy, aw, id, "side", sideHex, faceDef));
+  let si = 0;
+  for (const [style, tiles] of STYLE_TILES) {
+    paintAt(tiles.top, (d, ox, oy, aw) => paintGrayStyle(d, ox, oy, aw, style, "top", 10 + si));
+    paintAt(tiles.side, (d, ox, oy, aw) => paintGrayStyle(d, ox, oy, aw, style, "side", 20 + si));
     if (tiles.bottom !== tiles.side) {
-      paintAt(tiles.bottom, (d, ox, oy, aw) =>
-        paintFace(d, ox, oy, aw, id, "bottom", bottomHex, faceDef)
-      );
+      paintAt(tiles.bottom, (d, ox, oy, aw) => paintGrayStyle(d, ox, oy, aw, style, "bottom", 30 + si));
     }
+    si++;
+  }
+
+  const loot = TILE_MAP.get(43);
+  if (loot) {
+    paintAt(loot.top, paintLootTop);
+    paintAt(loot.side, (d, ox, oy, aw) => paintBrick(d, ox, oy, aw, 0x6b2a1a, 0x3a1810, 43, true));
+    paintAt(loot.bottom, (d, ox, oy, aw) =>
+      paintGrit(d, ox, oy, aw, 0x4a1a10, { contrast: 0.15, speck: 0.08, seed: 44 })
+    );
   }
 
   ctx.putImageData(img, 0, 0);
@@ -599,11 +593,16 @@ export function getLootTopTexture() {
 }
 
 export function faceTileIndex(blockId, faceDir) {
-  const tiles = TILE_MAP.get(blockId);
-  if (!tiles) {
-    getBlockAtlas();
+  getBlockAtlas();
+  // Unique loot art
+  const special = TILE_MAP.get(blockId);
+  if (special) {
+    if (faceDir[1] > 0) return special.top;
+    if (faceDir[1] < 0) return special.bottom;
+    return special.side;
   }
-  const t = TILE_MAP.get(blockId);
+  const style = BLOCKS[blockId]?.style || "grit";
+  const t = STYLE_TILES.get(style) || STYLE_TILES.get("grit");
   if (!t) return 0;
   if (faceDir[1] > 0) return t.top;
   if (faceDir[1] < 0) return t.bottom;
@@ -627,12 +626,13 @@ export function tileUVs(tileIndex) {
   ];
 }
 
-/** Data-URL for hotbar / UI preview of a block top. */
+/** Data-URL for hotbar / UI preview of a block top (pattern × block tint). */
 export function blockTopIconDataUrl(blockId) {
   getBlockAtlas();
-  const t = TILE_MAP.get(blockId);
-  if (!t) return null;
-  const { ox, oy } = tileOrigin(t.top);
+  const def = BLOCKS[blockId];
+  if (!def) return null;
+  const tile = faceTileIndex(blockId, [0, 1, 0]);
+  const { ox, oy } = tileOrigin(tile);
   const src = getBlockAtlas().image;
   const c = document.createElement("canvas");
   c.width = TILE;
@@ -640,5 +640,19 @@ export function blockTopIconDataUrl(blockId) {
   const ctx = c.getContext("2d");
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(src, ox, oy, TILE, TILE, 0, 0, TILE, TILE);
+  // Tint grayscale pattern with block color (loot keeps painted art)
+  if (blockId !== 43) {
+    const img = ctx.getImageData(0, 0, TILE, TILE);
+    const cr = ((def.color >> 16) & 255) / 255;
+    const cg = ((def.color >> 8) & 255) / 255;
+    const cb = (def.color & 255) / 255;
+    for (let i = 0; i < img.data.length; i += 4) {
+      const lum = img.data[i] / 255;
+      img.data[i] = (lum * cr * 255) | 0;
+      img.data[i + 1] = (lum * cg * 255) | 0;
+      img.data[i + 2] = (lum * cb * 255) | 0;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
   return c.toDataURL("image/png");
 }

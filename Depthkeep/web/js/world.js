@@ -57,7 +57,7 @@ class Chunk {
   constructor(cx, cz) {
     this.cx = cx;
     this.cz = cz;
-    this.blocks = new Uint8Array(CHUNK * WORLD_H * CHUNK);
+    this.blocks = new Uint16Array(CHUNK * WORLD_H * CHUNK);
     this.mesh = null;
     this.furniture = new THREE.Group();
     this.dirty = true;
@@ -202,29 +202,70 @@ export class World {
     return Math.min(this.sizeY - 8, Math.max(7, Math.floor(9 + a * 6 + b * 4 + c * 3)));
   }
 
+  _catalogId(key) {
+    if (!this._keyToId) {
+      this._keyToId = new Map();
+      for (const b of Object.values(BLOCKS)) this._keyToId.set(b.key, b.id);
+      this._hellfleshIds = [...this._keyToId.entries()]
+        .filter(([k]) => k.startsWith("hellflesh_"))
+        .map(([, id]) => id);
+      this._oreIds = [...this._keyToId.entries()]
+        .filter(([k]) =>
+          ["copper", "tin", "silver", "mythril", "blood_ore", "crystal_ore", "emerald_ore", "ruby_ore"].some(
+            (p) => k === p || k.startsWith(p + "_")
+          )
+        )
+        .map(([, id]) => id);
+    }
+    return this._keyToId.get(key) || 0;
+  }
+
+  _hellSurfaceId(x, z) {
+    const list = this._hellfleshIds || [];
+    if (!list.length) return this._catalogId("bloodstone") || 3;
+    return list[Math.abs((x * 17 + z * 31) | 0) % list.length];
+  }
+
   generateChunk(chunk) {
     if (chunk.generated) return;
-    const sx = this.seed * 17.13;
-    const sz = this.seed * 29.71;
     const baseX = chunk.cx * CHUNK;
     const baseZ = chunk.cz * CHUNK;
+    this._catalogId("sand"); // warm key cache
 
     for (let lz = 0; lz < CHUNK; lz++) {
       for (let lx = 0; lx < CHUNK; lx++) {
         const x = baseX + lx;
         const z = baseZ + lz;
         const capped = this.surfaceHeight(x, z);
+        const dist = Math.hypot(x, z);
+        const hellBand = dist > 180;
+        const sandBand = dist > 90 && dist <= 180 && hash2(x * 0.02, z * 0.02 + this.seed) > 0.45;
         for (let y = 0; y < this.sizeY; y++) {
           let id = AIR;
           if (y === 0) id = 11;
           else if (y < capped - 5) {
             const oreRoll = hash2(x * 3.1 + y, z * 5.7 + this.seed);
-            if (y < 10 && oreRoll > 0.97) id = 8;
+            if (hellBand) {
+              if (oreRoll > 0.96 && this._oreIds?.length) {
+                id = this._oreIds[Math.abs(x + z + y) % this._oreIds.length];
+              } else if (oreRoll > 0.88 && this._hellfleshIds?.length) {
+                id = this._hellfleshIds[Math.abs(x * 3 + y) % this._hellfleshIds.length];
+              } else id = this._catalogId("basalt") || 3;
+            } else if (y < 10 && oreRoll > 0.97) id = 8;
             else if (y < 16 && oreRoll > 0.93) id = 7;
             else if (oreRoll > 0.88) id = 6;
+            else if (oreRoll > 0.84 && dist > 40) id = this._catalogId("basalt") || 3;
             else id = 3;
-          } else if (y < capped) id = 2;
-          else if (y === capped) id = capped > 28 ? 3 : 1;
+          } else if (y < capped) {
+            if (hellBand) id = this._catalogId("bloodstone") || 2;
+            else if (sandBand) id = this._catalogId("sand") || 2;
+            else id = 2;
+          } else if (y === capped) {
+            if (hellBand) id = this._hellSurfaceId(x, z);
+            else if (sandBand) id = this._catalogId("red_sand") || this._catalogId("sand") || 1;
+            else if (capped > 28) id = this._catalogId("gravel") || 3;
+            else id = 1;
+          }
           chunk.blocks[chunk.idx(lx, y, lz)] = id;
         }
 
@@ -811,8 +852,12 @@ export class World {
             continue;
           }
 
-          const glass = id === 16;
+          const def = BLOCKS[id];
+          const glass = !def.opaque;
           const tileBase = faceTileIndex(id, [0, 1, 0]);
+          const cr = ((def.color >> 16) & 255) / 255;
+          const cg = ((def.color >> 8) & 255) / 255;
+          const cb = (def.color & 255) / 255;
 
           for (const face of FACES) {
             const neighbor = this._neighborId(chunk, lx, y, lz, face.dir[0], face.dir[1], face.dir[2]);
@@ -822,11 +867,14 @@ export class World {
             const alphaBoost = glass ? 0.85 : 1;
             const tile = faceTileIndex(id, face.dir) || tileBase;
             const faceUV = tileUVs(tile);
+            const tr = shade * alphaBoost * cr;
+            const tg = shade * alphaBoost * cg;
+            const tb = shade * alphaBoost * cb;
             for (let i = 0; i < 4; i++) {
               const [ex, ey, ez] = face.e[i];
               positions.push(wx + ex, y + ey, wz + ez);
               normals.push(face.n[0], face.n[1], face.n[2]);
-              colors.push(shade * alphaBoost, shade * alphaBoost, shade * alphaBoost);
+              colors.push(tr, tg, tb);
               uvs.push(faceUV[i][0], faceUV[i][1]);
             }
             indices.push(v, v + 1, v + 2, v, v + 2, v + 3);

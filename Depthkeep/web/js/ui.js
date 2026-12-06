@@ -47,15 +47,25 @@ const TOOL_SUBS = [
 ];
 
 const MATERIAL_SUBS = [
-  { id: "walls", label: "Walls", match: (r) => r.category === "walls" },
-  { id: "ores", label: "Ores / Bars", match: (r) => ["brick", "plank", "stick"].includes(r.id) },
-  { id: "basics", label: "Basics", match: (r) => ["plank", "stick", "brick"].includes(r.id) },
+  { id: "basics", label: "Basics", match: (r) => ["plank", "stick", "brick", "plaster", "glass", "stone_tile", "marble"].includes(r.id) },
+  { id: "brick", label: "Brick Dyes", match: (r) => r.id.startsWith("brick_") },
+  { id: "plaster", label: "Plaster Dyes", match: (r) => r.id.startsWith("plaster_") },
+  { id: "glass", label: "Glass / Crystal", match: (r) => r.id.startsWith("glass_") || r.id.startsWith("crystal_") || r.id.startsWith("glowcube_") },
+  { id: "metal", label: "Metal / Alloy", match: (r) => r.id.startsWith("metal_") || r.id.startsWith("alloy_") || r.id.startsWith("castle_") },
+  { id: "hell", label: "Hellstone", match: (r) => r.id.startsWith("hell_") || r.id.startsWith("hellflesh_") },
+  { id: "wallpaper", label: "Wallpaper", match: (r) => r.id.startsWith("wallpaper_") },
+  { id: "panel", label: "Panels", match: (r) => r.id.startsWith("plank_") || r.id.startsWith("half_timber_") },
 ];
 
 const STRUCTURE_SUBS = [
-  { id: "furniture", label: "Furniture", match: (r) => r.category === "furniture" },
-  { id: "doors", label: "Doors / Windows", match: (r) => ["door", "window_frame", "curtain", "banner"].includes(r.id) },
-  { id: "fort", label: "Fortify", match: (r) => r.category === "walls" },
+  { id: "core", label: "Core Set", match: (r) => r.category === "furniture" && !r.id.includes("_") },
+  { id: "chairs", label: "Seating", match: (r) => /^(chair|stool|sofa|bench|throne)_/.test(r.id) || ["chair", "stool", "sofa", "throne"].includes(r.id) },
+  { id: "tables", label: "Tables", match: (r) => /^(table|desk|altar)_/.test(r.id) || ["table", "desk"].includes(r.id) },
+  { id: "storage", label: "Storage", match: (r) => /^(chest|cabinet|barrel|crate|bookshelf|shelf)_/.test(r.id) || ["chest", "cabinet", "barrel", "crate", "bookshelf"].includes(r.id) },
+  { id: "build", label: "Stairs / Fence", match: (r) => /^(stairs|slab|fence|pillar)_/.test(r.id) },
+  { id: "doors", label: "Doors / Windows", match: (r) => /^(door|window|curtain|banner)_/.test(r.id) || ["door", "window_frame", "curtain", "banner"].includes(r.id) },
+  { id: "carpets", label: "Carpets", match: (r) => r.id.startsWith("carpet_") },
+  { id: "decor", label: "Decor", match: (r) => /^(lantern|lamp_post|plant|statue|spikes|anvil|stove)_/.test(r.id) },
 ];
 
 function tabRecipes(tabId) {
@@ -78,7 +88,8 @@ function tabRecipes(tabId) {
       (r) => r.id.startsWith("sword_") || r.id === "pistol" || r.id === "rifle" || r.id === "ammo"
     );
   }
-  return RECIPES.filter((r) => r.category === "furniture" || r.category === "walls");
+  // Structures — furniture + carpets + build pieces (catalog included)
+  return RECIPES.filter((r) => r.category === "furniture");
 }
 
 function subsFor(tabId) {
