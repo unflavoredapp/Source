@@ -2,9 +2,14 @@ import * as THREE from "three";
 import { AIR, BLOCKS, blockColor, isOpaque, isShaped, isSolid } from "./blocks.js";
 import { createFurnitureMesh } from "./furniture.js";
 
-export const WORLD_W = 56;
+export const CHUNK = 16;
 export const WORLD_H = 40;
-export const WORLD_D = 56;
+/** How many chunks around the player stay loaded (radius). 2 => 5×5 chunks. */
+export const LOAD_RADIUS = 2;
+/** Generate at most this many new chunks per frame while walking. */
+export const GEN_PER_FRAME = 1;
+/** Build one dirty chunk mesh per frame to avoid spikes. */
+export const MESHES_PER_FRAME = 1;
 
 function hash2(x, z) {
   let n = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
@@ -33,270 +38,484 @@ function fbm(x, z) {
   );
 }
 
+function chunkKey(cx, cz) {
+  return `${cx},${cz}`;
+}
+
+const FACES = [
+  { n: [0, 1, 0], e: [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]], dir: [0, 1, 0] },
+  { n: [0, -1, 0], e: [[0, 0, 0], [0, 0, 1], [1, 0, 1], [1, 0, 0]], dir: [0, -1, 0] },
+  { n: [0, 0, 1], e: [[0, 0, 1], [0, 1, 1], [1, 1, 1], [1, 0, 1]], dir: [0, 0, 1] },
+  { n: [0, 0, -1], e: [[1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 0]], dir: [0, 0, -1] },
+  { n: [1, 0, 0], e: [[1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]], dir: [1, 0, 0] },
+  { n: [-1, 0, 0], e: [[0, 0, 1], [0, 0, 0], [0, 1, 0], [0, 1, 1]], dir: [-1, 0, 0] },
+];
+
+class Chunk {
+  constructor(cx, cz) {
+    this.cx = cx;
+    this.cz = cz;
+    this.blocks = new Uint8Array(CHUNK * WORLD_H * CHUNK);
+    this.mesh = null;
+    this.furniture = new THREE.Group();
+    this.dirty = true;
+    this.generated = false;
+  }
+
+  idx(lx, y, lz) {
+    return y * CHUNK * CHUNK + lz * CHUNK + lx;
+  }
+}
+
 export class World {
   constructor(scene) {
     this.scene = scene;
-    this.sizeX = WORLD_W;
     this.sizeY = WORLD_H;
-    this.sizeZ = WORLD_D;
-    this.blocks = new Uint8Array(this.sizeX * this.sizeY * this.sizeZ);
-    this.mesh = null;
-    this.furnitureGroup = new THREE.Group();
-    this.scene.add(this.furnitureGroup);
-    this.dirty = true;
-    this.spawn = { x: WORLD_W / 2, y: 20, z: WORLD_D / 2 };
+    // Soft bounds for legacy callers (zombies / clamps) — streaming world is effectively open
+    this.sizeX = 4096;
+    this.sizeZ = 4096;
+    this.chunks = new Map();
+    this.chunkGroup = new THREE.Group();
+    this.scene.add(this.chunkGroup);
+    this.seed = 1;
+    this.spawn = { x: 0.5, y: 20, z: 0.5 };
+    this._originChunk = { cx: 0, cz: 0 };
+    this._edited = new Map(); // "x,y,z" -> block id
+    this._editsByChunk = new Map(); // "cx,cz" -> [[x,y,z,id], ...]
+    this._meshQueue = [];
+    this._genQueue = [];
+    this._lastPlayerChunk = { cx: NaN, cz: NaN };
   }
 
-  idx(x, y, z) {
-    return y * this.sizeX * this.sizeZ + z * this.sizeX + x;
+  _rememberEdit(xi, yi, zi, id) {
+    const key = `${xi},${yi},${zi}`;
+    this._edited.set(key, id);
+    const { cx, cz } = this.worldToChunk(xi, zi);
+    const ck = chunkKey(cx, cz);
+    let list = this._editsByChunk.get(ck);
+    if (!list) {
+      list = [];
+      this._editsByChunk.set(ck, list);
+    }
+    const existing = list.findIndex((e) => e[0] === xi && e[1] === yi && e[2] === zi);
+    if (existing >= 0) list[existing][3] = id;
+    else list.push([xi, yi, zi, id]);
+  }
+
+  _rebuildEditIndex(edits) {
+    this._edited = new Map(edits);
+    this._editsByChunk.clear();
+    for (const [key, id] of edits) {
+      const [ex, ey, ez] = key.split(",").map(Number);
+      const { cx, cz } = this.worldToChunk(ex, ez);
+      const ck = chunkKey(cx, cz);
+      let list = this._editsByChunk.get(ck);
+      if (!list) {
+        list = [];
+        this._editsByChunk.set(ck, list);
+      }
+      list.push([ex, ey, ez, id]);
+    }
+  }
+
+  worldToChunk(x, z) {
+    return { cx: Math.floor(x / CHUNK), cz: Math.floor(z / CHUNK) };
+  }
+
+  getChunk(cx, cz, create = false) {
+    const k = chunkKey(cx, cz);
+    let c = this.chunks.get(k);
+    if (!c && create) {
+      c = new Chunk(cx, cz);
+      this.chunks.set(k, c);
+      this.chunkGroup.add(c.furniture);
+    }
+    return c || null;
   }
 
   inBounds(x, y, z) {
-    return x >= 0 && y >= 0 && z >= 0 && x < this.sizeX && y < this.sizeY && z < this.sizeZ;
+    return y >= 0 && y < this.sizeY;
   }
 
   get(x, y, z) {
-    if (!this.inBounds(x, y, z)) return 11; // bedrock-like outside
-    return this.blocks[this.idx(x, y, z)];
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const zi = Math.floor(z);
+    if (yi < 0) return 11;
+    if (yi >= this.sizeY) return AIR;
+    const { cx, cz } = this.worldToChunk(xi, zi);
+    const chunk = this.getChunk(cx, cz, false);
+    if (!chunk || !chunk.generated) return AIR;
+    const lx = ((xi % CHUNK) + CHUNK) % CHUNK;
+    const lz = ((zi % CHUNK) + CHUNK) % CHUNK;
+    return chunk.blocks[chunk.idx(lx, yi, lz)];
   }
 
-  set(x, y, z, id) {
-    if (!this.inBounds(x, y, z)) return false;
-    if (this.get(x, y, z) === 11 && id === AIR) return false;
-    this.blocks[this.idx(x, y, z)] = id;
-    this.dirty = true;
+  set(x, y, z, id, opts = {}) {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const zi = Math.floor(z);
+    if (yi < 0 || yi >= this.sizeY) return false;
+    if (this.get(xi, yi, zi) === 11 && id === AIR) return false;
+    const { cx, cz } = this.worldToChunk(xi, zi);
+    const chunk = this.getChunk(cx, cz, true);
+    if (!chunk.generated) this.generateChunk(chunk);
+    const lx = ((xi % CHUNK) + CHUNK) % CHUNK;
+    const lz = ((zi % CHUNK) + CHUNK) % CHUNK;
+    chunk.blocks[chunk.idx(lx, yi, lz)] = id;
+    chunk.dirty = true;
+    this._queueMesh(chunk);
+    // Neighbor faces may change
+    if (lx === 0) this._dirtyChunk(cx - 1, cz);
+    if (lx === CHUNK - 1) this._dirtyChunk(cx + 1, cz);
+    if (lz === 0) this._dirtyChunk(cx, cz - 1);
+    if (lz === CHUNK - 1) this._dirtyChunk(cx, cz + 1);
+    if (!opts.skipEditLog) {
+      this._rememberEdit(xi, yi, zi, id);
+    }
     return true;
   }
 
-  generate(seed = 1) {
-    const sx = seed * 17.13;
-    const sz = seed * 29.71;
-    const cx0 = this.sizeX / 2;
-    const cz0 = this.sizeZ / 2;
-    for (let z = 0; z < this.sizeZ; z++) {
-      for (let x = 0; x < this.sizeX; x++) {
-        // Mountain ridges + deep central valley (CMZ-style verticality)
-        const hNoise = fbm(x + sx, z + sz);
-        const ridge = Math.abs(fbm(x * 0.7 + sx * 2, z * 0.7 + sz * 2) - 0.5) * 2;
-        const dx = (x - cx0) / cx0;
-        const dz = (z - cz0) / cz0;
-        const valley = Math.min(1, Math.hypot(dx * 1.1, dz * 0.85));
-        const surface = Math.floor(
-          6 + hNoise * 10 + ridge * 18 + valley * 12
-        );
-        const capped = Math.min(this.sizeY - 6, surface);
+  _dirtyChunk(cx, cz) {
+    const c = this.getChunk(cx, cz, false);
+    if (c) {
+      c.dirty = true;
+      this._queueMesh(c);
+    }
+  }
+
+  _queueMesh(chunk) {
+    if (!this._meshQueue.includes(chunk)) this._meshQueue.push(chunk);
+  }
+
+  surfaceHeight(x, z) {
+    const hNoise = fbm(x + this.seed * 17.13, z + this.seed * 29.71);
+    const ridge = Math.abs(fbm(x * 0.7 + this.seed * 34, z * 0.7 + this.seed * 59) - 0.5) * 2;
+    const dx = x / 64;
+    const dz = z / 64;
+    const valley = Math.min(1, Math.hypot(dx * 1.1, dz * 0.85));
+    return Math.min(this.sizeY - 6, Math.floor(6 + hNoise * 10 + ridge * 18 + valley * 8));
+  }
+
+  generateChunk(chunk) {
+    if (chunk.generated) return;
+    const sx = this.seed * 17.13;
+    const sz = this.seed * 29.71;
+    const baseX = chunk.cx * CHUNK;
+    const baseZ = chunk.cz * CHUNK;
+
+    for (let lz = 0; lz < CHUNK; lz++) {
+      for (let lx = 0; lx < CHUNK; lx++) {
+        const x = baseX + lx;
+        const z = baseZ + lz;
+        const capped = this.surfaceHeight(x, z);
         for (let y = 0; y < this.sizeY; y++) {
           let id = AIR;
           if (y === 0) id = 11;
           else if (y < capped - 5) {
-            const oreRoll = hash2(x * 3.1 + y, z * 5.7 + seed);
+            const oreRoll = hash2(x * 3.1 + y, z * 5.7 + this.seed);
             if (y < 10 && oreRoll > 0.97) id = 8;
             else if (y < 16 && oreRoll > 0.93) id = 7;
             else if (oreRoll > 0.88) id = 6;
             else id = 3;
           } else if (y < capped) id = 2;
-          else if (y === capped) id = capped > 28 ? 3 : 1; // rocky peaks
-          this.blocks[this.idx(x, y, z)] = id;
+          else if (y === capped) id = capped > 28 ? 3 : 1;
+          chunk.blocks[chunk.idx(lx, y, lz)] = id;
         }
 
-        // Forested slopes
-        const distCenter = Math.hypot(x - cx0, z - cz0);
-        if (
-          distCenter > 10 &&
-          capped < 30 &&
-          capped + 5 < this.sizeY &&
-          hash2(x + seed, z - seed) > 0.965
-        ) {
+        // Trees (local only — leaves may spill; OK)
+        const distOrigin = Math.hypot(x, z);
+        if (distOrigin > 12 && capped < 30 && hash2(x + this.seed, z - this.seed) > 0.968) {
           const trunkH = 3 + Math.floor(hash2(z, x) * 3);
-          for (let t = 1; t <= trunkH; t++) {
-            if (capped + t < this.sizeY) this.blocks[this.idx(x, capped + t, z)] = 4;
+          for (let t = 1; t <= trunkH && capped + t < this.sizeY; t++) {
+            chunk.blocks[chunk.idx(lx, capped + t, lz)] = 4;
           }
           const top = capped + trunkH;
-          for (let ly = -1; ly <= 2; ly++) {
-            const r = ly > 0 ? 1 : 2;
-            for (let lz = -r; lz <= r; lz++) {
-              for (let lx = -r; lx <= r; lx++) {
-                if (Math.abs(lx) === r && Math.abs(lz) === r && ly !== 0) continue;
-                const tx = x + lx;
-                const ty = top + ly;
-                const tz = z + lz;
-                if (this.inBounds(tx, ty, tz) && this.blocks[this.idx(tx, ty, tz)] === AIR) {
-                  this.blocks[this.idx(tx, ty, tz)] = 5;
+          for (let ly = 0; ly <= 1; ly++) {
+            for (let oz = -1; oz <= 1; oz++) {
+              for (let ox = -1; ox <= 1; ox++) {
+                const nlx = lx + ox;
+                const nlz = lz + oz;
+                const ny = top + ly;
+                if (nlx < 0 || nlx >= CHUNK || nlz < 0 || nlz >= CHUNK) continue;
+                if (ny >= this.sizeY) continue;
+                if (chunk.blocks[chunk.idx(nlx, ny, nlz)] === AIR) {
+                  chunk.blocks[chunk.idx(nlx, ny, nlz)] = 5;
                 }
               }
             }
           }
         }
-      }
-    }
 
-    // Floating cloud plates
-    for (let i = 0; i < 18; i++) {
-      const bx = 4 + Math.floor(hash2(i, seed) * (this.sizeX - 10));
-      const bz = 4 + Math.floor(hash2(seed, i + 3) * (this.sizeZ - 10));
-      const by = Math.min(this.sizeY - 3, 30 + Math.floor(hash2(i * 2, seed) * 6));
-      const rw = 2 + Math.floor(hash2(i, i) * 2);
-      for (let oz = -rw; oz <= rw; oz++) {
-        for (let ox = -rw; ox <= rw; ox++) {
-          if (Math.hypot(ox, oz) > rw + 0.2) continue;
-          if (this.inBounds(bx + ox, by, bz + oz) && this.blocks[this.idx(bx + ox, by, bz + oz)] === AIR) {
-            this.blocks[this.idx(bx + ox, by, bz + oz)] = 15;
+        // Occasional cloud plate cell
+        if (hash2(x * 0.2, z * 0.2 + this.seed) > 0.992) {
+          const by = Math.min(this.sizeY - 2, 30 + Math.floor(hash2(x, z) * 5));
+          if (chunk.blocks[chunk.idx(lx, by, lz)] === AIR) {
+            chunk.blocks[chunk.idx(lx, by, lz)] = 15;
           }
         }
+
+        // Sparse loot on surface
+        if (hash2(x + 9, z + this.seed) > 0.997) {
+          const ly = capped + 1;
+          if (ly < this.sizeY) chunk.blocks[chunk.idx(lx, ly, lz)] = 43;
+        }
       }
     }
 
-    // Flatten a keep courtyard and carve air above it
-    const cx = Math.floor(this.sizeX / 2);
-    const cz = Math.floor(this.sizeZ / 2);
-    let padY = 12;
-    for (let y = this.sizeY - 1; y >= 0; y--) {
-      if (isSolid(this.get(cx, y, cz))) {
-        padY = y;
-        break;
+    // Re-apply saved edits for this chunk only
+    const edits = this._editsByChunk.get(chunkKey(chunk.cx, chunk.cz));
+    if (edits) {
+      for (const [ex, ey, ez, id] of edits) {
+        const lx = ((ex % CHUNK) + CHUNK) % CHUNK;
+        const lz = ((ez % CHUNK) + CHUNK) % CHUNK;
+        if (ey >= 0 && ey < this.sizeY) chunk.blocks[chunk.idx(lx, ey, lz)] = id;
       }
     }
+
+    chunk.generated = true;
+    chunk.dirty = true;
+    // Neighbor borders need a remesh once this side exists
+    this._dirtyChunk(chunk.cx - 1, chunk.cz);
+    this._dirtyChunk(chunk.cx + 1, chunk.cz);
+    this._dirtyChunk(chunk.cx, chunk.cz - 1);
+    this._dirtyChunk(chunk.cx, chunk.cz + 1);
+  }
+
+  /** Place keep + spawn once origin chunks exist. */
+  decorateSpawn() {
+    const cx = 0;
+    const cz = 0;
+    let padY = this.surfaceHeight(cx, cz);
+    // Courtyard
     for (let z = cz - 4; z <= cz + 4; z++) {
       for (let x = cx - 4; x <= cx + 4; x++) {
-        if (!this.inBounds(x, padY, z)) continue;
-        this.set(x, padY, z, 1);
+        this.set(x, padY, z, 1, { skipEditLog: true });
         for (let y = padY + 1; y < Math.min(this.sizeY, padY + 8); y++) {
-          this.set(x, y, z, AIR);
-        }
-        // dirt under pad
-        for (let y = padY - 1; y >= padY - 3 && y > 0; y--) {
-          if (this.get(x, y, z) === AIR) this.set(x, y, z, 2);
+          this.set(x, y, z, AIR, { skipEditLog: true });
         }
       }
     }
-    // Starter keep shell + furnished interior showcase
     const roomMinX = cx - 3;
     const roomMaxX = cx + 3;
     const roomMinZ = cz - 3;
     const roomMaxZ = cz + 1;
     for (let z = roomMinZ; z <= roomMaxZ; z++) {
       for (let x = roomMinX; x <= roomMaxX; x++) {
-        this.set(x, padY, z, 10); // plank floor
-        const edge =
-          x === roomMinX || x === roomMaxX || z === roomMinZ || z === roomMaxZ;
+        this.set(x, padY, z, 10, { skipEditLog: true });
+        const edge = x === roomMinX || x === roomMaxX || z === roomMinZ || z === roomMaxZ;
         const doorway = z === roomMaxZ && x >= cx - 1 && x <= cx;
         for (let y = 1; y <= 3; y++) {
           if (edge && !doorway) {
-            // Glass windows at mid-height on side walls
             const windowSlot =
               y === 2 && (x === roomMinX || x === roomMaxX) && z > roomMinZ && z < roomMaxZ;
-            this.set(x, padY + y, z, windowSlot ? 16 : 12);
+            this.set(x, padY + y, z, windowSlot ? 16 : 12, { skipEditLog: true });
           } else {
-            this.set(x, padY + y, z, AIR);
+            this.set(x, padY + y, z, AIR, { skipEditLog: true });
           }
         }
-        this.set(x, padY + 4, z, 13); // wood panel ceiling
+        this.set(x, padY + 4, z, 13, { skipEditLog: true });
       }
     }
-    // Door in the entry gap
-    this.set(cx - 1, padY + 1, roomMaxZ, 39);
+    this.set(cx - 1, padY + 1, roomMaxZ, 39, { skipEditLog: true });
+    this.set(cx, padY + 1, cz - 1, 29, { skipEditLog: true });
+    this.set(cx + 1, padY + 1, cz - 1, 29, { skipEditLog: true });
+    this.set(cx - 1, padY + 1, cz - 2, 22, { skipEditLog: true });
+    this.set(cx - 2, padY + 1, cz - 2, 21, { skipEditLog: true });
+    this.set(cx + 2, padY + 1, cz - 2, 23, { skipEditLog: true });
+    this.set(cx + 2, padY + 1, cz - 1, 24, { skipEditLog: true });
+    this.set(cx - 2, padY + 1, cz - 1, 25, { skipEditLog: true });
+    this.set(cx + 1, padY + 1, roomMinZ + 1, 31, { skipEditLog: true });
+    this.set(cx - 4, padY + 1, cz - 4, 9, { skipEditLog: true });
+    this.set(cx - 4, padY + 2, cz - 4, 9, { skipEditLog: true });
+    this.set(cx + 4, padY + 1, cz - 4, 9, { skipEditLog: true });
+    this.set(cx + 4, padY + 2, cz - 4, 9, { skipEditLog: true });
 
-    // Furniture layout inside
-    this.set(cx, padY + 1, cz - 1, 29); // red carpet
-    this.set(cx + 1, padY + 1, cz - 1, 29);
-    this.set(cx - 1, padY + 1, cz - 2, 22); // table
-    this.set(cx - 2, padY + 1, cz - 2, 21); // chair
-    this.set(cx, padY + 1, cz - 2, 36); // stool
-    this.set(cx + 2, padY + 1, cz - 2, 23); // bed
-    this.set(cx + 2, padY + 1, cz - 1, 24); // chest
-    this.set(cx - 2, padY + 1, cz - 1, 25); // bookshelf
-    this.set(cx - 2, padY + 1, roomMinZ + 1, 32); // plant
-    this.set(cx + 1, padY + 1, roomMinZ + 1, 31); // lantern
-    this.set(cx, padY + 1, roomMinZ + 1, 35); // desk
-    this.set(roomMinX + 1, padY + 1, roomMinZ + 1, 40); // banner
-    this.set(cx + 2, padY + 1, roomMinZ + 1, 33); // barrel
-    this.set(cx - 1, padY + 1, cz - 1, 42); // crate
-
-    // Lucky loot blocks scattered near ridges
-    for (let i = 0; i < 6; i++) {
-      const lx = 6 + Math.floor(hash2(i + 9, seed + 1) * (this.sizeX - 12));
-      const lz = 6 + Math.floor(hash2(seed + 2, i + 4) * (this.sizeZ - 12));
-      let ly = 8;
-      for (let y = this.sizeY - 2; y >= 1; y--) {
-        if (isSolid(this.get(lx, y, lz))) {
-          ly = y + 1;
-          break;
-        }
-      }
-      if (ly < this.sizeY - 1) this.set(lx, ly, lz, 43);
-    }
-
-    // Outer keep towers
-    this.set(cx - 4, padY + 1, cz - 4, 9);
-    this.set(cx - 4, padY + 2, cz - 4, 9);
-    this.set(cx + 4, padY + 1, cz - 4, 9);
-    this.set(cx + 4, padY + 2, cz - 4, 9);
-
-    // Distant landmark tower (vista)
-    const tx = Math.min(this.sizeX - 8, cx + 18);
-    const tz = Math.max(8, cz - 20);
-    let baseY = 8;
-    for (let y = this.sizeY - 1; y >= 0; y--) {
-      if (isSolid(this.get(tx, y, tz))) {
-        baseY = y;
-        break;
-      }
-    }
-    for (let ty = 1; ty <= 18; ty++) {
-      const r = ty < 6 ? 2 : ty < 12 ? 1 : 0;
+    // Landmark tower
+    const tx = 18;
+    const tz = -16;
+    const baseY = this.surfaceHeight(tx, tz);
+    for (let ty = 1; ty <= 16; ty++) {
+      const r = ty < 5 ? 2 : ty < 11 ? 1 : 0;
       for (let oz = -r; oz <= r; oz++) {
         for (let ox = -r; ox <= r; ox++) {
           if (Math.abs(ox) === r || Math.abs(oz) === r || r === 0) {
-            this.set(tx + ox, baseY + ty, tz + oz, 20);
+            this.set(tx + ox, baseY + ty, tz + oz, 20, { skipEditLog: true });
           }
         }
       }
-      if (ty % 5 === 0) this.set(tx, baseY + ty, tz, 8); // gold accent
+      if (ty % 5 === 0) this.set(tx, baseY + ty, tz, 8, { skipEditLog: true });
     }
 
-    // Spawn on a ridge overlooking the keep/valley
-    const spawnX = Math.max(4, cx - 10);
-    const spawnZ = Math.min(this.sizeZ - 4, cz + 12);
-    let spawnY = padY + 1;
-    for (let y = this.sizeY - 2; y >= 1; y--) {
-      if (isSolid(this.get(spawnX, y, spawnZ)) && !isSolid(this.get(spawnX, y + 1, spawnZ))) {
-        spawnY = y + 1;
-        break;
-      }
-    }
-    // Clear lookout pad
+    // Lookout spawn
+    const spawnX = -8;
+    const spawnZ = 10;
+    let spawnY = this.surfaceHeight(spawnX, spawnZ) + 1;
     for (let oz = -2; oz <= 2; oz++) {
       for (let ox = -2; ox <= 2; ox++) {
-        this.set(spawnX + ox, spawnY - 1, spawnZ + oz, 14);
-        for (let oy = 0; oy < 4; oy++) this.set(spawnX + ox, spawnY + oy, spawnZ + oz, AIR);
+        this.set(spawnX + ox, spawnY - 1, spawnZ + oz, 14, { skipEditLog: true });
+        for (let oy = 0; oy < 4; oy++) {
+          this.set(spawnX + ox, spawnY + oy, spawnZ + oz, AIR, { skipEditLog: true });
+        }
       }
     }
     this.spawn = { x: spawnX + 0.5, y: spawnY + 0.05, z: spawnZ + 0.5 };
-    this.dirty = true;
   }
 
+  generate(seed = 1) {
+    this.seed = seed;
+    this.clearAllChunks();
+    this._edited.clear();
+    this._editsByChunk.clear();
+    // Bootstrap chunks around origin / spawn ridge (sync for first paint)
+    this.ensureRadius(-8, 10, LOAD_RADIUS, true);
+    this.decorateSpawn();
+    this.ensureRadius(this.spawn.x, this.spawn.z, LOAD_RADIUS, true);
+    this.rebuildDirty(99);
+  }
+
+  clearAllChunks() {
+    for (const chunk of this.chunks.values()) {
+      this._disposeChunk(chunk);
+    }
+    this.chunks.clear();
+    this._meshQueue = [];
+    this._genQueue = [];
+    this._lastPlayerChunk = { cx: NaN, cz: NaN };
+  }
+
+  _disposeChunk(chunk) {
+    if (chunk.mesh) {
+      this.chunkGroup.remove(chunk.mesh);
+      chunk.mesh.geometry.dispose();
+      chunk.mesh.material.dispose();
+      chunk.mesh = null;
+    }
+    while (chunk.furniture.children.length) {
+      const child = chunk.furniture.children.pop();
+      child.traverse((o) => {
+        o.geometry?.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+    }
+    this.chunkGroup.remove(chunk.furniture);
+  }
+
+  _queueGen(chunk) {
+    if (!chunk.generated && !this._genQueue.includes(chunk)) this._genQueue.push(chunk);
+  }
+
+  /**
+   * @param {boolean} sync when true, generate immediately (title → play).
+   */
+  ensureRadius(wx, wz, radius, sync = false) {
+    const { cx, cz } = this.worldToChunk(wx, wz);
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const chunk = this.getChunk(cx + dx, cz + dz, true);
+        if (!chunk.generated) {
+          if (sync) this.generateChunk(chunk);
+          else this._queueGen(chunk);
+        }
+        if (chunk.generated && chunk.dirty) this._queueMesh(chunk);
+      }
+    }
+  }
+
+  /**
+   * Stream chunks as the player walks. Call every frame.
+   * Spreads generation + meshing so low-end devices don't hitch.
+   */
+  updateChunks(wx, wz) {
+    const { cx, cz } = this.worldToChunk(wx, wz);
+    // Prefetch next ring while approaching a chunk edge
+    const localX = ((wx % CHUNK) + CHUNK) % CHUNK;
+    const localZ = ((wz % CHUNK) + CHUNK) % CHUNK;
+    let radius = LOAD_RADIUS;
+    if (localX < 4 || localX > CHUNK - 5 || localZ < 4 || localZ > CHUNK - 5) {
+      radius = LOAD_RADIUS; // keep ring warm near borders
+    }
+
+    if (cx !== this._lastPlayerChunk.cx || cz !== this._lastPlayerChunk.cz) {
+      this._lastPlayerChunk = { cx, cz };
+      this.ensureRadius(wx, wz, radius, false);
+
+      // Drop anything outside the live ring so RAM stays flat on phones
+      for (const [key, chunk] of [...this.chunks]) {
+        if (Math.abs(chunk.cx - cx) > LOAD_RADIUS || Math.abs(chunk.cz - cz) > LOAD_RADIUS) {
+          this._disposeChunk(chunk);
+          this.chunks.delete(key);
+          this._meshQueue = this._meshQueue.filter((c) => c !== chunk);
+          this._genQueue = this._genQueue.filter((c) => c !== chunk);
+        }
+      }
+    } else {
+      // Still queue anything missing while standing / near edge
+      this.ensureRadius(wx, wz, radius, false);
+    }
+
+    this.rebuildGen(GEN_PER_FRAME);
+    this.rebuildDirty(MESHES_PER_FRAME);
+  }
+
+  rebuildGen(budget = GEN_PER_FRAME) {
+    let n = 0;
+    while (n < budget && this._genQueue.length) {
+      const chunk = this._genQueue.shift();
+      if (!chunk || !this.chunks.has(chunkKey(chunk.cx, chunk.cz))) continue;
+      if (chunk.generated) continue;
+      this.generateChunk(chunk);
+      this._queueMesh(chunk);
+      n++;
+    }
+  }
+
+  /** @deprecated use updateChunks — kept so old calls don't crash */
   rebuildMesh() {
-    if (!this.dirty && this.mesh) return;
+    this.rebuildDirty(99);
+  }
+
+  rebuildDirty(budget = MESHES_PER_FRAME) {
+    let built = 0;
+    while (built < budget && this._meshQueue.length) {
+      const chunk = this._meshQueue.shift();
+      if (!chunk || !this.chunks.has(chunkKey(chunk.cx, chunk.cz))) continue;
+      if (!chunk.dirty) continue;
+      this._buildChunkMesh(chunk);
+      chunk.dirty = false;
+      built++;
+    }
+  }
+
+  _neighborId(chunk, lx, y, lz, dx, dy, dz) {
+    const ny = y + dy;
+    if (ny < 0) return 11;
+    if (ny >= this.sizeY) return AIR;
+    const nlx = lx + dx;
+    const nlz = lz + dz;
+    if (nlx >= 0 && nlx < CHUNK && nlz >= 0 && nlz < CHUNK) {
+      return chunk.blocks[chunk.idx(nlx, ny, nlz)];
+    }
+    return this.get(chunk.cx * CHUNK + nlx, ny, chunk.cz * CHUNK + nlz);
+  }
+
+  _buildChunkMesh(chunk) {
     const positions = [];
     const normals = [];
     const colors = [];
     const indices = [];
     let v = 0;
+    const baseX = chunk.cx * CHUNK;
+    const baseZ = chunk.cz * CHUNK;
 
-    const faces = [
-      { n: [0, 1, 0], e: [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]], dir: [0, 1, 0] },
-      { n: [0, -1, 0], e: [[0, 0, 0], [0, 0, 1], [1, 0, 1], [1, 0, 0]], dir: [0, -1, 0] },
-      { n: [0, 0, 1], e: [[0, 0, 1], [0, 1, 1], [1, 1, 1], [1, 0, 1]], dir: [0, 0, 1] },
-      { n: [0, 0, -1], e: [[1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 0]], dir: [0, 0, -1] },
-      { n: [1, 0, 0], e: [[1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]], dir: [1, 0, 0] },
-      { n: [-1, 0, 0], e: [[0, 0, 1], [0, 0, 0], [0, 1, 0], [0, 1, 1]], dir: [-1, 0, 0] },
-    ];
-
-    // Clear prior furniture meshes
-    while (this.furnitureGroup.children.length) {
-      const child = this.furnitureGroup.children.pop();
+    // Clear furniture
+    while (chunk.furniture.children.length) {
+      const child = chunk.furniture.children.pop();
       child.traverse((o) => {
-        if (o.geometry) o.geometry.dispose();
+        o.geometry?.dispose();
         if (o.material) {
           if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
           else o.material.dispose();
@@ -305,16 +524,18 @@ export class World {
     }
 
     for (let y = 0; y < this.sizeY; y++) {
-      for (let z = 0; z < this.sizeZ; z++) {
-        for (let x = 0; x < this.sizeX; x++) {
-          const id = this.get(x, y, z);
+      for (let lz = 0; lz < CHUNK; lz++) {
+        for (let lx = 0; lx < CHUNK; lx++) {
+          const id = chunk.blocks[chunk.idx(lx, y, lz)];
           if (!id || !BLOCKS[id]) continue;
+          const wx = baseX + lx;
+          const wz = baseZ + lz;
 
           if (isShaped(id)) {
             const def = BLOCKS[id];
             const prop = createFurnitureMesh(def.shape, def.color);
-            prop.position.set(x + 0.5, y, z + 0.5);
-            this.furnitureGroup.add(prop);
+            prop.position.set(wx + 0.5, y, wz + 0.5);
+            chunk.furniture.add(prop);
             continue;
           }
 
@@ -324,17 +545,14 @@ export class World {
           const cb = (base & 255) / 255;
           const glass = id === 16;
 
-          for (const face of faces) {
-            const nx = x + face.dir[0];
-            const ny = y + face.dir[1];
-            const nz = z + face.dir[2];
-            const neighbor = this.inBounds(nx, ny, nz) ? this.get(nx, ny, nz) : AIR;
+          for (const face of FACES) {
+            const neighbor = this._neighborId(chunk, lx, y, lz, face.dir[0], face.dir[1], face.dir[2]);
             if (isOpaque(neighbor)) continue;
 
             const shade = 0.65 + 0.35 * Math.max(0, face.n[1]) + 0.12 * Math.max(0, face.n[0]);
             const alphaBoost = glass ? 0.85 : 1;
             for (const [ex, ey, ez] of face.e) {
-              positions.push(x + ex, y + ey, z + ez);
+              positions.push(wx + ex, y + ey, wz + ez);
               normals.push(face.n[0], face.n[1], face.n[2]);
               colors.push(cr * shade * alphaBoost, cg * shade * alphaBoost, cb * shade * alphaBoost);
             }
@@ -345,29 +563,26 @@ export class World {
       }
     }
 
+    if (chunk.mesh) {
+      this.chunkGroup.remove(chunk.mesh);
+      chunk.mesh.geometry.dispose();
+      chunk.mesh.material.dispose();
+      chunk.mesh = null;
+    }
+
+    if (!positions.length) return;
+
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     geo.setIndex(indices);
     geo.computeBoundingSphere();
-
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    if (this.mesh) {
-      this.scene.remove(this.mesh);
-      this.mesh.geometry.dispose();
-      this.mesh.material.dispose();
-    }
-    this.mesh = new THREE.Mesh(geo, mat);
-    this.mesh.castShadow = false;
-    this.mesh.receiveShadow = true;
-    this.scene.add(this.mesh);
-    this.dirty = false;
+    chunk.mesh = new THREE.Mesh(geo, mat);
+    this.chunkGroup.add(chunk.mesh);
   }
 
-  /**
-   * DDA raycast through voxel grid.
-   */
   raycast(origin, direction, maxDist = 7) {
     let x = Math.floor(origin.x);
     let y = Math.floor(origin.y);
@@ -406,7 +621,6 @@ export class World {
     for (let i = 0; i < 80; i++) {
       if (this.inBounds(x, y, z)) {
         const id = this.get(x, y, z);
-        // Hit solid walls and any placed prop (furniture/carpet/lantern)
         if (id && (isSolid(id) || isShaped(id))) {
           return { x, y, z, face, dist };
         }
@@ -441,19 +655,30 @@ export class World {
 
   serialize() {
     return {
-      w: this.sizeX,
-      h: this.sizeY,
-      d: this.sizeZ,
-      blocks: Array.from(this.blocks),
+      seed: this.seed,
       spawn: this.spawn,
+      edits: Array.from(this._edited.entries()),
+      streaming: true,
     };
   }
 
   load(data) {
-    if (!data?.blocks) return false;
-    this.blocks = Uint8Array.from(data.blocks);
+    if (!data) return false;
+    this.seed = data.seed || 1;
     this.spawn = data.spawn || this.spawn;
-    this.dirty = true;
+    const edits = new Map(data.edits || []);
+    this.clearAllChunks();
+    this._edited.clear();
+    this._editsByChunk.clear();
+    this.ensureRadius(this.spawn.x, this.spawn.z, LOAD_RADIUS, true);
+    this.decorateSpawn();
+    // Player edits win over procedural keep
+    for (const [key, id] of edits) {
+      const [ex, ey, ez] = key.split(",").map(Number);
+      this.set(ex, ey, ez, id);
+    }
+    this._rebuildEditIndex(edits);
+    this.rebuildDirty(99);
     return true;
   }
 }

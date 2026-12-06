@@ -231,9 +231,7 @@ export class Player {
     if (!this.collide(this.pos.x, this.pos.y, nz)) this.pos.z = nz;
     else this.vel.z = 0;
 
-    // world bounds soft clamp
-    this.pos.x = Math.max(1.2, Math.min(this.world.sizeX - 1.2, this.pos.x));
-    this.pos.z = Math.max(1.2, Math.min(this.world.sizeZ - 1.2, this.pos.z));
+    // Keep player inside streamed area; chunks load ahead as you walk
     if (this.pos.y < -5) this.hurt(100);
 
     this.handleMinePlace(dt);

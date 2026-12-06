@@ -28,8 +28,6 @@ export class ZombieSystem {
       const dist = 16 + Math.random() * 14;
       let x = Math.floor(player.pos.x + Math.cos(ang) * dist);
       let z = Math.floor(player.pos.z + Math.sin(ang) * dist);
-      x = Math.max(2, Math.min(this.world.sizeX - 3, x));
-      z = Math.max(2, Math.min(this.world.sizeZ - 3, z));
       let y = this.world.sizeY - 2;
       for (; y > 1; y--) {
         if (isSolid(this.world.get(x, y, z)) && !isSolid(this.world.get(x, y + 1, z))) {

@@ -8,16 +8,18 @@ import { emptyInventory } from "./blocks.js";
 import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
 
 const canvas = document.getElementById("game");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+// No AA + capped DPR keeps fill-rate down on older phones while chunks stream in
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x6a92a8);
-scene.fog = new THREE.Fog(0x6a92a8, 55, 160);
+// Fog matches ~LOAD_RADIUS so far terrain can unload without popping hard
+scene.fog = new THREE.Fog(0x6a92a8, 28, 72);
 
-const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 220);
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 90);
 camera.rotation.order = "YXZ";
 scene.add(camera); // required so FPS viewmodel children render
 const hemi = new THREE.HemisphereLight(0xb7c9d4, 0x3a2a1c, 0.95);
@@ -97,11 +99,9 @@ function startNew() {
   requestAnimationFrame(() => {
     setTimeout(() => {
       world.generate(Math.floor(Math.random() * 100000));
-      world.rebuildMesh();
       player.spawnAt(world.spawn);
-      const dx = world.sizeX / 2 - player.pos.x;
-      const dz = world.sizeZ / 2 - player.pos.z;
-      player.yaw = Math.atan2(-dx, -dz);
+      // Look toward origin keep
+      player.yaw = Math.atan2(-world.spawn.x, -world.spawn.z);
       player.pitch = -0.18;
       player.syncCamera();
       player.inventory = emptyInventory();
@@ -144,10 +144,10 @@ function startNew() {
 function continueSave() {
   const data = loadSave();
   if (!data) return startNew();
-  world.generate(1);
-  world.load(data.world);
-  world.rebuildMesh();
+  world.load(data.world || { seed: 1 });
   player.load(data.player);
+  world.ensureRadius(player.pos.x, player.pos.z, 2);
+  world.rebuildDirty(99);
   dayTime = data.dayTime ?? 0.22;
   zombies.clear();
   enterPlay();
@@ -380,7 +380,7 @@ function frame(now) {
     viewmodel.setMode(player.viewMode());
     viewmodel.update(dt, Math.hypot(player.move.x, player.move.z) > 0.1);
     zombies.update(dt, player, night);
-    world.rebuildMesh();
+    world.updateChunks(player.pos.x, player.pos.z);
 
     // Look-at target label (CMZ style)
     const origin = camera.position;
@@ -408,6 +408,15 @@ function frame(now) {
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
+
+// Lightweight probe for streaming tests / Safari remote debug
+window.__depthkeep = {
+  world,
+  player,
+  chunkCount: () => world.chunks.size,
+  genQueued: () => world._genQueue.length,
+  meshQueued: () => world._meshQueue.length,
+};
 
 resize();
 requestAnimationFrame(frame);
