@@ -13,40 +13,52 @@
   <title>Depthkeep</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Cinzel:wght@600;800&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Cinzel:wght@600;800&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div id="app">
     <canvas id="game"></canvas>
 
-    <div id="crosshair" aria-hidden="true">+</div>
+    <!-- CMZ crosshair: thin broken plus -->
+    <div id="crosshair" aria-hidden="true">
+      <span class="ch ch-n"></span><span class="ch ch-s"></span>
+      <span class="ch ch-e"></span><span class="ch ch-w"></span>
+    </div>
 
+    <!-- Exact CMZ top HUD: FPS | HP+Energy | Distance -->
     <header id="hud-top" class="hud cmz-top">
+      <div id="fps-label" class="fps-label">60</div>
       <div class="hud-top-center">
         <div class="stat-cluster hp-cluster">
           <div class="stat-line"><span class="plus">+</span><span id="hp-pct">100%</span></div>
-          <div class="seg-bar"><div id="hp-fill" class="seg-fill hp" hidden></div><div id="hp-segs" class="seg-pips" aria-hidden="true"></div></div>
+          <div class="seg-bar"><div id="hp-segs" class="seg-pips" aria-hidden="true"></div></div>
         </div>
         <div class="stat-cluster energy-cluster">
           <div class="stat-line energy"><span class="bolt">⚡</span><span id="energy-pct">100%</span></div>
-          <div class="seg-bar"><div id="energy-fill" class="seg-fill energy" hidden></div><div id="energy-segs" class="seg-pips" aria-hidden="true"></div></div>
+          <div class="seg-bar"><div id="energy-segs" class="seg-pips" aria-hidden="true"></div></div>
         </div>
       </div>
       <div class="distance-cluster">
         <div class="distance-title">Distance</div>
-        <div id="distance-label">0-0</div>
-        <div id="lookat-label" class="lookat"></div>
+        <div id="distance-label">0-0 Max</div>
       </div>
     </header>
 
+    <!-- Item name left-above hotbar (CMZ: "Assault Rifle 15/1940") -->
     <div id="weapon-readout" class="hud">Bare Hands</div>
+
+    <!-- Dual 10-slot hotbar -->
     <div id="hotbar" class="hud dual">
       <div id="hotbar-tools" class="hotbar-row"></div>
       <div id="hotbar-blocks" class="hotbar-row"></div>
     </div>
 
-    <button type="button" id="btn-menu" class="hud menu-fab" aria-label="Menu">☰</button>
+    <!-- Touch openers — tucked near action pad; desktop uses E / C -->
+    <div id="menu-rail" class="hud menu-rail">
+      <button type="button" id="btn-craft" class="rail-btn" aria-label="Crafting">⚒</button>
+      <button type="button" id="btn-crate" class="rail-btn" aria-label="Crate">▣</button>
+    </div>
 
     <div id="touch-layer" class="hud">
       <div id="joystick" class="joystick">
@@ -61,23 +73,12 @@
 
     <div id="toast" class="hud" hidden></div>
 
+    <!-- Dual-pane overlay — no tab chrome; panes ARE the UI -->
     <aside id="panel" class="sheet cmz-sheet cmz-exact" hidden>
+      <button type="button" id="close-panel" class="cmz-x" aria-label="Close">×</button>
       <div class="sheet-inner cmz-sheet-inner">
-        <div class="sheet-tabs cmz-tabs">
-          <button type="button" data-tab="craft" class="tab active">Crafting</button>
-          <button type="button" data-tab="inv" class="tab">Crate</button>
-          <button type="button" data-tab="help" class="tab">Guide</button>
-          <button type="button" id="close-panel" class="tab cmz-close-tab">Close</button>
-        </div>
         <div id="tab-craft" class="tab-body"></div>
         <div id="tab-inv" class="tab-body" hidden></div>
-        <div id="tab-help" class="tab-body" hidden>
-          <p><strong>Depthkeep</strong> — dig, build, loot, survive.</p>
-          <ul>
-            <li>Hotbar: guns, pick, axe, compass, blocks.</li>
-            <li>Craft &amp; Crate menus match classic dig-and-defend layout.</li>
-          </ul>
-        </div>
       </div>
     </aside>
 

@@ -155,7 +155,7 @@ function startNew() {
       playBtn.disabled = false;
       playBtn.textContent = "Drop in";
       enterPlay();
-      ui.toast("Find Lucky Loot Blocks. Fortify. Survive nights.");
+      // Keep HUD clean like CMZ — no objective banner toast on drop-in
     }, 30);
   });
 }
@@ -211,17 +211,33 @@ document.getElementById("btn-respawn").addEventListener("click", () => {
 const keys = new Set();
 window.addEventListener("keydown", (e) => {
   keys.add(e.code);
-  if (!playing || ui.panelOpen) return;
+  if (!playing) return;
+  if (e.code === "Escape" && ui.panelOpen) {
+    e.preventDefault();
+    ui.hidePanel();
+    return;
+  }
+  if (e.code === "KeyE" || e.code === "Tab") {
+    e.preventDefault();
+    ui.panelOpen && ui.mode === "craft" ? ui.hidePanel() : ui.showPanel("craft");
+    return;
+  }
+  if (e.code === "KeyC") {
+    e.preventDefault();
+    ui.panelOpen && ui.mode === "inv" ? ui.hidePanel() : ui.showPanel("inv");
+    return;
+  }
+  if (ui.panelOpen) return;
   if (e.code === "Digit1") player.selected = 0;
   if (e.code === "Digit2") player.selected = 1;
   if (e.code === "Digit3") player.selected = 2;
   if (e.code === "Digit4") player.selected = 3;
   if (e.code === "Digit5") player.selected = 4;
   if (e.code === "Digit6") player.selected = 5;
-  if (e.code === "KeyE" || e.code === "Tab") {
-    e.preventDefault();
-    ui.panelOpen ? ui.hidePanel() : ui.showPanel();
-  }
+  if (e.code === "Digit7") player.selected = 6;
+  if (e.code === "Digit8") player.selected = 7;
+  if (e.code === "Digit9") player.selected = 8;
+  if (e.code === "Digit0") player.selected = 9;
   if (e.code === "Space") player.wantJump = true;
   if (e.code === "KeyQ") {
     player.activeRow = player.activeRow === "tools" ? "blocks" : "tools";
@@ -261,7 +277,7 @@ window.addEventListener("mouseup", (e) => {
 window.addEventListener("contextmenu", (e) => e.preventDefault());
 window.addEventListener("wheel", (e) => {
   if (!playing) return;
-  player.selected = (player.selected + (e.deltaY > 0 ? 1 : -1) + 6) % 6;
+  player.selected = (player.selected + (e.deltaY > 0 ? 1 : -1) + 10) % 10;
 });
 
 // Touch controls
@@ -329,7 +345,7 @@ btnJump.addEventListener("pointerdown", (e) => {
 // Look: right-side drag on canvas / touch layer
 function onLookStart(e) {
   if (!playing || ui.panelOpen) return;
-  if (e.target.closest?.("#joystick, #action-pad, #hotbar, #btn-menu, .sheet")) return;
+  if (e.target.closest?.("#joystick, #action-pad, #hotbar, #menu-rail, .sheet")) return;
   // left half reserved for joystick on touch
   if (e.pointerType === "touch" && e.clientX < window.innerWidth * 0.42) return;
   lookState.active = true;

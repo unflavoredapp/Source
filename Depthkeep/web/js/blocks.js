@@ -57,7 +57,7 @@ export const BLOCKS = {
 export const ITEMS = {
   dirt: { key: "dirt", name: "Dirt", glyph: "🟫", place: 2, stack: 64, category: "terrain" },
   stone: { key: "stone", name: "Stone", glyph: "🪨", place: 3, stack: 64, category: "terrain" },
-  wood: { key: "wood", name: "Timber", glyph: "🪵", place: 4, stack: 64, category: "terrain" },
+  wood: { key: "wood", name: "Wood", glyph: "🪵", place: 4, stack: 64, category: "terrain" },
   coal: { key: "coal", name: "Coal", glyph: "⬤", place: null, stack: 64, category: "terrain" },
   iron: { key: "iron", name: "Iron", glyph: "⬜", place: null, stack: 64, category: "terrain" },
   gold: { key: "gold", name: "Gold", glyph: "✦", place: null, stack: 64, category: "terrain" },
@@ -126,7 +126,7 @@ export const RECIPES = [
   R("sword_wood", "Wood Blade", { item: "sword_wood", count: 1 }, [{ item: "plank", count: 2 }, { item: "stick", count: 1 }], "tools"),
   R("sword_iron", "Iron Blade", { item: "sword_iron", count: 1 }, [{ item: "iron", count: 2 }, { item: "stick", count: 1 }], "tools"),
   R("pistol", "Pistol", { item: "pistol", count: 1 }, [{ item: "iron", count: 4 }, { item: "plank", count: 1 }], "tools"),
-  R("rifle", "Assault Rifle", { item: "rifle", count: 1 }, [{ item: "iron", count: 8 }, { item: "gold", count: 1 }], "tools"),
+  R("rifle", "Assault Rifle", { item: "rifle", count: 1 }, [{ item: "iron", count: 8 }, { item: "wood", count: 4 }], "tools"),
   R("ammo", "Ammo x20", { item: "ammo", count: 20 }, [{ item: "iron", count: 1 }, { item: "coal", count: 1 }], "tools"),
   R("torch", "Lantern", { item: "lantern", count: 1 }, [{ item: "coal", count: 1 }, { item: "stick", count: 1 }], "tools"),
 

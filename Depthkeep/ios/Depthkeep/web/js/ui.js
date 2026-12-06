@@ -1,19 +1,41 @@
 import { BLOCKS, ITEMS, RECIPES } from "./blocks.js";
 import { blockTopIconDataUrl } from "./textures.js";
 
-/** CMZ-style craft categories → recipe groups */
+/** Exact CMZ craft categories (4 tall buttons with silhouette icons) */
 const CRAFT_TABS = [
-  { id: "materials", label: "Materials", icon: "▣" },
-  { id: "tools", label: "Tools", icon: "⛏" },
-  { id: "weapons", label: "Weapons", icon: "🔫" },
-  { id: "structures", label: "Structures", icon: "⌂" },
+  {
+    id: "materials",
+    label: "Materials",
+    icon: `<svg viewBox="0 0 32 32" class="cat-svg"><rect x="4" y="14" width="10" height="10" fill="#c8e4ff"/><rect x="12" y="8" width="10" height="10" fill="#9ed4ff"/><rect x="18" y="16" width="10" height="10" fill="#7eb8e8"/></svg>`,
+  },
+  {
+    id: "tools",
+    label: "Tools",
+    icon: `<svg viewBox="0 0 32 32" class="cat-svg"><path fill="#c8e4ff" d="M14 8h4v20h-4z" transform="rotate(-28 16 18)"/><path fill="#e8f4ff" d="M5 9l22 7-3 5-9-3-6 3z"/></svg>`,
+  },
+  {
+    id: "weapons",
+    label: "Weapons",
+    icon: `<svg viewBox="0 0 32 32" class="cat-svg"><rect x="3" y="13" width="20" height="7" rx="1" fill="#c8e4ff"/><rect x="8" y="19" width="7" height="9" fill="#9ed4ff"/><rect x="22" y="14" width="7" height="4" fill="#e8f4ff"/></svg>`,
+  },
+  {
+    id: "structures",
+    label: "Structures",
+    icon: `<svg viewBox="0 0 32 32" class="cat-svg"><path fill="#c8e4ff" d="M6 22h6V12l4-4 4 4v10h6v2H6z"/><rect x="14" y="16" width="4" height="8" fill="#0a1828"/></svg>`,
+  },
 ];
 
 const WEAPON_SUBS = [
   { id: "ammo", label: "Ammo", match: (r) => r.id === "ammo" },
   { id: "knives", label: "Knives", match: (r) => r.id.startsWith("sword_") },
   { id: "pistols", label: "Pistols", match: (r) => r.id === "pistol" },
+  { id: "shotguns", label: "Shotguns", match: () => false },
   { id: "rifles", label: "Rifles", match: (r) => r.id === "rifle" },
+  { id: "assault", label: "Assault Rifles", match: (r) => r.id === "rifle" },
+  { id: "smg", label: "SMG's", match: () => false },
+  { id: "lmg", label: "LMG's", match: () => false },
+  { id: "rpg", label: "RPG", match: () => false },
+  { id: "laser", label: "Laser Swords", match: (r) => r.id === "sword_iron" },
 ];
 
 const TOOL_SUBS = [
@@ -26,12 +48,14 @@ const TOOL_SUBS = [
 
 const MATERIAL_SUBS = [
   { id: "walls", label: "Walls", match: (r) => r.category === "walls" },
+  { id: "ores", label: "Ores / Bars", match: (r) => ["brick", "plank", "stick"].includes(r.id) },
   { id: "basics", label: "Basics", match: (r) => ["plank", "stick", "brick"].includes(r.id) },
 ];
 
 const STRUCTURE_SUBS = [
   { id: "furniture", label: "Furniture", match: (r) => r.category === "furniture" },
   { id: "doors", label: "Doors / Windows", match: (r) => ["door", "window_frame", "curtain", "banner"].includes(r.id) },
+  { id: "fort", label: "Fortify", match: (r) => r.category === "walls" },
 ];
 
 function tabRecipes(tabId) {
@@ -54,7 +78,6 @@ function tabRecipes(tabId) {
       (r) => r.id.startsWith("sword_") || r.id === "pistol" || r.id === "rifle" || r.id === "ammo"
     );
   }
-  // structures
   return RECIPES.filter((r) => r.category === "furniture" || r.category === "walls");
 }
 
@@ -73,13 +96,13 @@ function toolSvg(kind) {
     return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><path fill="#8a5a32" d="M14 8h4v20h-4z" transform="rotate(-25 16 18)"/><path fill="#9a9aa0" d="M6 10l20 6-3 5-8-2-6 3z"/></svg>`;
   }
   if (kind === "compass") {
-    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="#c8ccd2" stroke="#d4a017" stroke-width="2"/><circle cx="16" cy="16" r="9" fill="#101418"/><path fill="#f2f2f2" d="M15 7h2v12h-2z"/><circle cx="16" cy="16" r="2" fill="#d4a017"/></svg>`;
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="#c8ccd2" stroke="#d4a017" stroke-width="2"/><circle cx="16" cy="16" r="9" fill="#101418"/><path fill="#f2f2f2" d="M15 7h2v12h-2z"/><path fill="#c03030" d="M15 7h2v5h-2z"/><circle cx="16" cy="16" r="2" fill="#d4a017"/></svg>`;
   }
   if (kind === "pistol") {
     return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="12" width="20" height="8" rx="1" fill="#2a2a2a"/><rect x="8" y="18" width="7" height="10" fill="#1a1a1a"/><rect x="22" y="13" width="6" height="4" fill="#444"/></svg>`;
   }
   if (kind === "rifle") {
-    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="14" width="24" height="6" fill="#2a2a2a"/><rect x="0" y="12" width="8" height="5" fill="#6b4424"/><rect x="24" y="15" width="8" height="3" fill="#1a1a1a"/></svg>`;
+    return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="14" width="24" height="6" fill="#2a2a2a"/><rect x="0" y="12" width="8" height="5" fill="#6b4424"/><rect x="24" y="15" width="8" height="3" fill="#1a1a1a"/><rect x="10" y="11" width="10" height="2" fill="#c45c2a"/></svg>`;
   }
   if (kind === "knife") {
     return `<svg class="tool-ico" viewBox="0 0 32 32" aria-hidden="true"><path fill="#c0c4c8" d="M10 26L22 6l4 2-12 20z"/><rect x="8" y="24" width="8" height="4" fill="#2a2a2a"/></svg>`;
@@ -96,19 +119,19 @@ function itemIconHtml(key) {
   return `<span class="glyph">${item.glyph || "?"}</span>`;
 }
 
-const CRATE_SLOTS = 40;
+const CRATE_SLOTS = 30; // 5×6 fits above hotbar
+const INV_SLOTS_CRAFT = 24; // 4×6 fits above hotbar
+const INV_SLOTS_CRATE = 30; // 5×6
 
 export class UI {
   constructor(player) {
     this.player = player;
     this.toolsEl = document.getElementById("hotbar-tools");
     this.blocksEl = document.getElementById("hotbar-blocks");
-    this.hpFill = document.getElementById("hp-fill");
     this.hpPct = document.getElementById("hp-pct");
-    this.energyFill = document.getElementById("energy-fill");
     this.energyPct = document.getElementById("energy-pct");
     this.distanceLabel = document.getElementById("distance-label");
-    this.lookatLabel = document.getElementById("lookat-label");
+    this.fpsLabel = document.getElementById("fps-label");
     this.weaponReadout = document.getElementById("weapon-readout");
     this.toastEl = document.getElementById("toast");
     this.panel = document.getElementById("panel");
@@ -117,50 +140,74 @@ export class UI {
     this.mineBtn = document.getElementById("btn-mine");
     this.toastTimer = 0;
     this._hotbarSig = "";
-    this.lookAtName = "";
-    this.mode = "craft"; // craft | inv
+    this._fpsAcc = 0;
+    this._fpsFrames = 0;
+    this.mode = "craft";
     this.craftTab = "weapons";
-    this.craftSub = "rifles";
+    this.craftSub = "assault";
     this.selectedRecipeId = "rifle";
-    this.invCursor = null; // { side: 'crate'|'inv', index }
+    this.invCursor = null;
     if (!player.crate) player.crate = Array(CRATE_SLOTS).fill(null);
+    this._seedCrateIfEmpty();
     this.bindPanel();
     this.renderHotbar(true);
   }
 
-  bindPanel() {
-    document.querySelectorAll(".sheet-tabs .tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".sheet-tabs .tab").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        const tab = btn.dataset.tab;
-        this.mode = tab === "inv" ? "inv" : tab === "help" ? "help" : "craft";
-        document.getElementById("tab-craft").hidden = this.mode !== "craft";
-        document.getElementById("tab-inv").hidden = this.mode !== "inv";
-        document.getElementById("tab-help").hidden = this.mode !== "help";
-        if (this.mode === "craft") this.renderCraft();
-        if (this.mode === "inv") this.renderInv();
-      });
+  _seedCrateIfEmpty() {
+    const p = this.player;
+    if (!p.crate) p.crate = Array(CRATE_SLOTS).fill(null);
+    if (p.crate.some((c) => c)) return;
+    const seed = [
+      { key: "rifle", count: 1 },
+      { key: "pistol", count: 1 },
+      { key: "pick_wood", count: 1 },
+      { key: "axe", count: 1 },
+      { key: "compass", count: 1 },
+      { key: "ammo", count: 2500 },
+      { key: "iron", count: 42 },
+      { key: "gold", count: 24 },
+      { key: "wood", count: 64 },
+      { key: "stone", count: 80 },
+      { key: "brick", count: 48 },
+      { key: "loot", count: 3 },
+      { key: "coal", count: 16 },
+      { key: "dirt", count: 32 },
+      { key: "plank", count: 40 },
+    ];
+    seed.forEach((s, i) => {
+      p.crate[i] = { key: s.key, count: s.count };
     });
+  }
+
+  bindPanel() {
     document.getElementById("close-panel").addEventListener("click", () => this.hidePanel());
-    document.getElementById("btn-menu").addEventListener("click", () => this.showPanel("craft"));
+    document.getElementById("btn-craft").addEventListener("click", () => {
+      if (this.panelOpen && this.mode === "craft") this.hidePanel();
+      else this.showPanel("craft");
+    });
+    document.getElementById("btn-crate").addEventListener("click", () => {
+      if (this.panelOpen && this.mode === "inv") this.hidePanel();
+      else this.showPanel("inv");
+    });
+    this.panel.addEventListener("click", (e) => {
+      if (e.target === this.panel) this.hidePanel();
+    });
   }
 
   showPanel(mode = "craft") {
     this.panel.hidden = false;
     this.mode = mode === "inv" ? "inv" : "craft";
-    document.querySelectorAll(".sheet-tabs .tab").forEach((b) => {
-      b.classList.toggle("active", b.dataset.tab === (this.mode === "inv" ? "inv" : "craft"));
-    });
+    document.body.classList.add("menu-open");
     document.getElementById("tab-craft").hidden = this.mode !== "craft";
     document.getElementById("tab-inv").hidden = this.mode !== "inv";
-    document.getElementById("tab-help").hidden = true;
     if (this.mode === "craft") this.renderCraft();
     else this.renderInv();
   }
 
   hidePanel() {
     this.panel.hidden = true;
+    document.body.classList.remove("menu-open");
+    this.invCursor = null;
   }
 
   get panelOpen() {
@@ -173,8 +220,8 @@ export class UI {
     this.toastTimer = 2.2;
   }
 
-  setLookAt(name) {
-    this.lookAtName = name || "";
+  setLookAt(_name) {
+    /* CMZ HUD has no look-at label */
   }
 
   update(dt) {
@@ -185,17 +232,22 @@ export class UI {
     const p = this.player;
     const hp = Math.max(0, Math.min(1, p.health / p.maxHealth));
     const en = Math.max(0, Math.min(1, p.energy / p.maxEnergy));
-    this.hpFill.style.transform = `scaleX(${hp})`;
-    this.energyFill.style.transform = `scaleX(${en})`;
-    // Light individual segments for CMZ look
     this._paintSegments("hp-segs", hp, "hp");
     this._paintSegments("energy-segs", en, "energy");
     this.hpPct.textContent = `${Math.max(0, Math.round(p.health))}%`;
     this.energyPct.textContent = `${Math.max(0, Math.round(p.energy))}%`;
 
     const band = p.distanceBand();
-    this.distanceLabel.textContent = `${band.lo}-${band.hi}${band.max ? " Max" : ""}`;
-    this.lookatLabel.textContent = this.lookAtName;
+    this.distanceLabel.textContent = `${band.lo}-${band.hi}${band.max ? " Max" : " Max"}`;
+
+    this._fpsAcc += dt;
+    this._fpsFrames += 1;
+    if (this._fpsAcc >= 0.5) {
+      const fps = Math.round(this._fpsFrames / this._fpsAcc);
+      if (this.fpsLabel) this.fpsLabel.textContent = String(fps);
+      this._fpsAcc = 0;
+      this._fpsFrames = 0;
+    }
 
     const item = ITEMS[p.selectedItem];
     if (item?.tool === "gun") {
@@ -249,7 +301,8 @@ export class UI {
       slot.className = "slot cmz-slot" + (active ? " selected" : "");
       const item = key ? ITEMS[key] : null;
       const count = key ? this.player.count(key) : 0;
-      const showDura = item?.tool === "pick" || item?.tool === "axe" || item?.tool === "sword" || item?.tool === "gun";
+      const showDura =
+        item?.tool === "pick" || item?.tool === "axe" || item?.tool === "sword" || item?.tool === "gun";
       slot.innerHTML = `${itemIconHtml(key)}${
         count > 1 ? `<span class="count">${count}</span>` : ""
       }${showDura ? `<span class="dura"></span>` : ""}`;
@@ -271,6 +324,7 @@ export class UI {
     this.renderRow(this.blocksEl, this.player.blockBar, "blocks");
   }
 
+  /** Exact CRAFTING dual-pane from CMZ craft screenshot */
   renderCraft() {
     const p = this.player;
     const root = this.craftBody;
@@ -280,13 +334,12 @@ export class UI {
     const layout = document.createElement("div");
     layout.className = "cmz-craft-layout exact";
 
-    // LEFT — CRAFTING pane (cats | subs | recipes + detail)
     const left = document.createElement("div");
     left.className = "cmz-pane craft-pane";
-    left.innerHTML = `<div class="cmz-pane-title">CRAFTING</div>`;
+    left.innerHTML = `<div class="cmz-pane-title orange">CRAFTING</div>`;
 
-    const body = document.createElement("div");
-    body.className = "cmz-craft-body";
+    const upper = document.createElement("div");
+    upper.className = "cmz-craft-upper";
 
     const cats = document.createElement("div");
     cats.className = "cmz-cats";
@@ -294,7 +347,7 @@ export class UI {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "cmz-cat" + (this.craftTab === t.id ? " active" : "");
-      b.innerHTML = `<span class="cmz-cat-ico">${t.icon}</span><span>${t.label}</span>`;
+      b.innerHTML = `<span class="cmz-cat-ico">${t.icon}</span><span class="cmz-cat-label">${t.label}</span>`;
       b.addEventListener("click", () => {
         this.craftTab = t.id;
         const subs = subsFor(t.id);
@@ -334,19 +387,31 @@ export class UI {
 
     const recipeCol = document.createElement("div");
     recipeCol.className = "cmz-recipe-col";
-    for (const r of recipes) {
+    // CMZ shows a tall vertical strip of ~8 silhouette slots
+    const pad = Math.max(8, recipes.length);
+    for (let i = 0; i < pad; i++) {
+      const r = recipes[i];
       const c = document.createElement("button");
       c.type = "button";
-      c.className = "cmz-chip" + (r.id === recipe?.id ? " active" : "");
-      c.innerHTML = itemIconHtml(r.out.item);
-      c.title = r.name;
-      c.addEventListener("click", () => {
-        this.selectedRecipeId = r.id;
-        this.renderCraft();
-      });
+      if (r) {
+        c.className = "cmz-chip" + (r.id === recipe?.id ? " active" : "");
+        c.innerHTML = itemIconHtml(r.out.item);
+        c.title = r.name;
+        c.addEventListener("click", () => {
+          this.selectedRecipeId = r.id;
+          this.renderCraft();
+        });
+      } else {
+        c.className = "cmz-chip empty";
+        c.disabled = true;
+      }
       recipeCol.appendChild(c);
     }
     mid.appendChild(recipeCol);
+
+    upper.appendChild(cats);
+    upper.appendChild(mid);
+    left.appendChild(upper);
 
     const detail = document.createElement("div");
     detail.className = "cmz-detail";
@@ -361,51 +426,70 @@ export class UI {
             ? "Chops timber fast."
             : out?.view === "compass"
               ? "Shows heading. Needle points north."
-              : out?.tool
-                ? "Mining & melee gear."
-                : "Build & fortify your keep.";
+              : out?.tool === "pick"
+                ? "Mines stone, ore, and walls."
+                : out?.tool
+                  ? "Mining & melee gear."
+                  : "Build & fortify your keep.";
       detail.innerHTML = `
-        <div class="cmz-detail-preview">${itemIconHtml(recipe.out.item)}</div>
+        <button type="button" class="cmz-detail-preview" title="${ok ? "Craft" : "Need parts"}">${itemIconHtml(recipe.out.item)}</button>
         <div class="cmz-detail-copy">
           <div class="cmz-detail-name">${recipe.name.replace(/ x\d+$/, "")}</div>
-          <div class="cmz-detail-desc">${desc}</div>
           <div class="cmz-detail-need">Components: ${needStr}</div>
+          <div class="cmz-detail-desc">${desc}</div>
         </div>
       `;
-      const craftBtn = document.createElement("button");
-      craftBtn.type = "button";
-      craftBtn.className = ok ? "cmz-craft-btn" : "cmz-craft-btn disabled";
-      craftBtn.textContent = ok ? "CRAFT" : "NEED PARTS";
-      craftBtn.disabled = !ok;
-      craftBtn.addEventListener("click", () => this._doCraft(recipe));
-      detail.appendChild(craftBtn);
-
-      const foot = document.createElement("div");
-      foot.className = "cmz-ingredients";
-      for (const n of recipe.need) {
-        const chip = document.createElement("div");
-        chip.className = "cmz-ing";
-        chip.innerHTML = `${itemIconHtml(n.item)}<span>${p.count(n.item)}/${n.count}</span>`;
-        foot.appendChild(chip);
-      }
-      detail.appendChild(foot);
+      detail.querySelector(".cmz-detail-preview")?.addEventListener("click", () => {
+        if (ok) this._doCraft(recipe);
+        else this.toast("Need parts");
+      });
     } else {
       detail.innerHTML = `<p class="cmz-empty">No recipes in this group.</p>`;
     }
-
-    body.appendChild(cats);
-    body.appendChild(mid);
-    left.appendChild(body);
     left.appendChild(detail);
+
+    const foot = document.createElement("div");
+    foot.className = "cmz-ingredients";
+    const prev = document.createElement("button");
+    prev.type = "button";
+    prev.className = "cmz-ing-nav";
+    prev.textContent = "‹";
+    prev.addEventListener("click", () => this._cycleRecipe(-1));
+    foot.appendChild(prev);
+    if (recipe) {
+      for (const n of recipe.need) {
+        const chip = document.createElement("div");
+        chip.className = "cmz-ing";
+        chip.innerHTML = `${itemIconHtml(n.item)}<span>${p.count(n.item)}</span>`;
+        foot.appendChild(chip);
+      }
+    }
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "cmz-ing-nav";
+    next.textContent = "›";
+    next.addEventListener("click", () => this._cycleRecipe(1));
+    foot.appendChild(next);
+    left.appendChild(foot);
 
     const right = document.createElement("div");
     right.className = "cmz-pane inv-pane";
-    right.innerHTML = `<div class="cmz-pane-title">INVENTORY</div>`;
-    right.appendChild(this._buildInvGrid("inv", this._invSlots(), false));
+    right.innerHTML = `<div class="cmz-pane-title orange">INVENTORY</div>`;
+    right.appendChild(this._buildInvGrid("inv", this._invSlots(INV_SLOTS_CRAFT), false, 4));
 
     layout.appendChild(left);
     layout.appendChild(right);
     root.appendChild(layout);
+  }
+
+  _cycleRecipe(dir) {
+    const list = this._filteredRecipes();
+    if (!list.length) return;
+    let i = list.findIndex((r) => r.id === this.selectedRecipeId);
+    if (i < 0) i = 0;
+    i = (i + dir + list.length) % list.length;
+    this.selectedRecipeId = list[i].id;
+    this.renderCraft();
   }
 
   _filteredRecipes() {
@@ -432,15 +516,14 @@ export class UI {
     this.renderHotbar(true);
   }
 
-  /** Flatten inventory into grid cells {key, count} */
-  _invSlots() {
+  _invSlots(n = INV_SLOTS_CRAFT) {
     const p = this.player;
     const keys = Object.keys(p.inventory)
       .filter((k) => p.count(k) > 0)
       .sort((a, b) => (ITEMS[a]?.name || a).localeCompare(ITEMS[b]?.name || b));
     const slots = keys.map((key) => ({ key, count: p.count(key) }));
-    while (slots.length < CRATE_SLOTS) slots.push(null);
-    return slots.slice(0, CRATE_SLOTS);
+    while (slots.length < n) slots.push(null);
+    return slots.slice(0, n);
   }
 
   _crateSlots() {
@@ -451,14 +534,13 @@ export class UI {
     return slots.slice(0, CRATE_SLOTS);
   }
 
-  _buildInvGrid(side, slots, isCrate) {
+  _buildInvGrid(side, slots, isCrate, cols) {
     const grid = document.createElement("div");
-    grid.className = "cmz-grid" + (isCrate ? " cols-5" : " cols-4");
+    grid.className = "cmz-grid cols-" + cols;
     slots.forEach((cell, index) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      const selected =
-        this.invCursor?.side === side && this.invCursor?.index === index;
+      const selected = this.invCursor?.side === side && this.invCursor?.index === index;
       btn.className = "cmz-cell" + (selected ? " selected" : "");
       if (cell?.key) {
         const it = ITEMS[cell.key];
@@ -479,18 +561,17 @@ export class UI {
     const p = this.player;
     const cursor = this.invCursor;
 
-    // First click selects; second click on other side transfers; same cell equips
     if (!cursor) {
-      const slots = isCrate ? this._crateSlots() : this._invSlots();
+      const slots = isCrate ? this._crateSlots() : this._invSlots(isCrate ? INV_SLOTS_CRATE : INV_SLOTS_CRAFT);
       if (!slots[index]?.key) return;
       this.invCursor = { side, index };
-      this.renderInv();
+      if (this.mode === "craft") this.renderCraft();
+      else this.renderInv();
       return;
     }
 
     if (cursor.side === side && cursor.index === index) {
-      // Equip to hotbar
-      const slots = isCrate ? this._crateSlots() : this._invSlots();
+      const slots = isCrate ? this._crateSlots() : this._invSlots(INV_SLOTS_CRATE);
       const cell = slots[index];
       if (cell?.key) {
         const item = ITEMS[cell.key];
@@ -505,11 +586,11 @@ export class UI {
         this.renderHotbar(true);
       }
       this.invCursor = null;
-      this.renderInv();
+      if (this.mode === "craft") this.renderCraft();
+      else this.renderInv();
       return;
     }
 
-    // Transfer between crate ↔ inventory
     if (cursor.side !== side) {
       this._transfer(cursor.side, cursor.index, side, index);
       this.invCursor = null;
@@ -519,19 +600,16 @@ export class UI {
     }
 
     this.invCursor = { side, index };
-    this.renderInv();
+    if (this.mode === "craft") this.renderCraft();
+    else this.renderInv();
   }
 
   _transfer(fromSide, fromIndex, toSide, toIndex) {
     const p = this.player;
     if (!p.crate) p.crate = Array(CRATE_SLOTS).fill(null);
 
-    const takeFromInv = (key, count) => {
-      p.takeItem(key, count);
-    };
-    const addToInv = (key, count) => {
-      p.addItem(key, count);
-    };
+    const takeFromInv = (key, count) => p.takeItem(key, count);
+    const addToInv = (key, count) => p.addItem(key, count);
 
     let fromCell;
     if (fromSide === "crate") {
@@ -539,7 +617,7 @@ export class UI {
       if (!fromCell) return;
       p.crate[fromIndex] = null;
     } else {
-      const slots = this._invSlots();
+      const slots = this._invSlots(INV_SLOTS_CRATE);
       fromCell = slots[fromIndex];
       if (!fromCell) return;
       takeFromInv(fromCell.key, fromCell.count);
@@ -552,18 +630,16 @@ export class UI {
       } else if (!existing) {
         p.crate[toIndex] = { ...fromCell };
       } else {
-        // swap
         p.crate[toIndex] = { ...fromCell };
         if (fromSide === "crate") p.crate[fromIndex] = existing;
         else addToInv(existing.key, existing.count);
-        return;
       }
     } else {
       addToInv(fromCell.key, fromCell.count);
-      // if destination had something and we came from crate empty slot intent — ignore grid dest packing
     }
   }
 
+  /** Exact CRATE + INVENTORY dual pane from CMZ crate screenshot */
   renderInv() {
     const root = this.invBody;
     root.innerHTML = "";
@@ -574,17 +650,13 @@ export class UI {
 
     const cratePane = document.createElement("div");
     cratePane.className = "cmz-pane";
-    cratePane.innerHTML = `<div class="cmz-pane-title">CRATE</div>`;
-    cratePane.appendChild(this._buildInvGrid("crate", this._crateSlots(), true));
-    const hint = document.createElement("p");
-    hint.className = "cmz-hint";
-    hint.textContent = "Tap item, then tap other side to move. Tap twice to equip.";
-    cratePane.appendChild(hint);
+    cratePane.innerHTML = `<div class="cmz-pane-title crimson">CRATE</div>`;
+    cratePane.appendChild(this._buildInvGrid("crate", this._crateSlots(), true, 5));
 
     const invPane = document.createElement("div");
     invPane.className = "cmz-pane";
-    invPane.innerHTML = `<div class="cmz-pane-title">INVENTORY</div>`;
-    invPane.appendChild(this._buildInvGrid("inv", this._invSlots(), false));
+    invPane.innerHTML = `<div class="cmz-pane-title crimson">INVENTORY</div>`;
+    invPane.appendChild(this._buildInvGrid("inv", this._invSlots(INV_SLOTS_CRATE), false, 5));
 
     layout.appendChild(cratePane);
     layout.appendChild(invPane);
