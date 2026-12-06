@@ -16,10 +16,10 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x6a92a8);
-// Fog matches ~LOAD_RADIUS so far terrain can unload without popping hard
-scene.fog = new THREE.Fog(0x6a92a8, 28, 72);
+// Soft fog hides the unload ring without reading as an empty void underfoot
+scene.fog = new THREE.Fog(0x6a92a8, 38, 85);
 
-const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 90);
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 100);
 camera.rotation.order = "YXZ";
 scene.add(camera); // required so FPS viewmodel children render
 const hemi = new THREE.HemisphereLight(0xb7c9d4, 0x3a2a1c, 0.95);

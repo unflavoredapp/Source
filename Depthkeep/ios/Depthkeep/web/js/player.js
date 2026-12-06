@@ -12,7 +12,7 @@ export class Player {
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.yaw = 0;
-    this.pitch = -0.15;
+    this.pitch = -0.05;
     this.onGround = false;
     this.health = 100;
     this.maxHealth = 100;

@@ -436,8 +436,17 @@ export class World {
   updateChunks(wx, wz) {
     const { cx, cz } = this.worldToChunk(wx, wz);
 
-    // Sync a 3×3 under/around the player so collision + first mesh never lag
+    // Sync + mesh a 3×3 under the player so ground is never invisible
     this.ensureRadius(wx, wz, 1, true);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const near = this.getChunk(cx + dx, cz + dz, false);
+        if (!near?.dirty) continue;
+        this._buildChunkMesh(near);
+        near.dirty = false;
+        this._meshQueue = this._meshQueue.filter((c) => c !== near);
+      }
+    }
 
     if (cx !== this._lastPlayerChunk.cx || cz !== this._lastPlayerChunk.cz) {
       this._lastPlayerChunk = { cx, cz };
@@ -455,13 +464,6 @@ export class World {
       }
     } else {
       this.ensureRadius(wx, wz, LOAD_RADIUS, false);
-    }
-
-    // Prioritize meshing the stand chunk so ground isn't invisible
-    const stand = this.getChunk(cx, cz, false);
-    if (stand?.dirty) {
-      this._meshQueue = this._meshQueue.filter((c) => c !== stand);
-      this._meshQueue.unshift(stand);
     }
 
     this.rebuildGen(GEN_PER_FRAME);
