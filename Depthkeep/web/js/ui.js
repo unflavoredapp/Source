@@ -1,4 +1,5 @@
 import { BLOCKS, ITEMS, RECIPES } from "./blocks.js";
+import { filterItemEntries, formatInspect, sortItemEntries } from "./item-catalog.js";
 import { blockTopIconDataUrl } from "./textures.js";
 
 /** Exact CMZ craft categories (4 tall buttons with silhouette icons) */
@@ -44,6 +45,7 @@ const TOOL_SUBS = [
   { id: "blood", label: "BloodStone", match: (r) => r.id.includes("bloodstone") },
   { id: "nav", label: "Navigation", match: (r) => r.id === "compass" },
   { id: "light", label: "Light", match: (r) => r.id === "torch" || r.out?.item === "lantern" },
+  { id: "furnace", label: "Furnace", match: (r) => r.station === "furnace" || r.id.startsWith("smelt_") },
   { id: "basics", label: "Basics", match: (r) => ["plank", "stick", "brick"].includes(r.id) },
 ];
 
@@ -67,7 +69,8 @@ const MATERIAL_SUBS = [
 ];
 
 const STRUCTURE_SUBS = [
-  { id: "core", label: "Core Set", match: (r) => r.category === "furniture" && !r.id.includes("_") },
+  { id: "blueprints", label: "Blueprints", match: (r) => !!(r.blueprint || r.id.startsWith("bp_")) },
+  { id: "core", label: "Core Set", match: (r) => r.category === "furniture" && !r.id.includes("_") && !r.blueprint },
   {
     id: "underground",
     label: "Underground",
@@ -146,6 +149,8 @@ function tabRecipes(tabId) {
         r.id === "compass" ||
         r.id === "torch" ||
         r.out?.item === "lantern" ||
+        r.station === "furnace" ||
+        r.id.startsWith("smelt_") ||
         ["plank", "stick"].includes(r.id)
     );
   }
@@ -231,6 +236,9 @@ export class UI {
     this.craftSub = "assault";
     this.selectedRecipeId = "rifle";
     this.invCursor = null;
+    this.invQuery = "";
+    this.invSort = "name";
+    this.inspectKey = null;
     if (!player.crate) player.crate = Array(CRATE_SLOTS).fill(null);
     this._seedCrateIfEmpty();
     this.bindPanel();
@@ -257,6 +265,11 @@ export class UI {
       { key: "coal", count: 16 },
       { key: "dirt", count: 32 },
       { key: "plank", count: 40 },
+      { key: "stick", count: 32 },
+      { key: "glass", count: 16 },
+      { key: "workbench_oak", count: 1 },
+      { key: "lantern", count: 2 },
+      { key: "oil_lamp_bronze", count: 1 },
     ];
     seed.forEach((s, i) => {
       p.crate[i] = { key: s.key, count: s.count };
@@ -292,6 +305,7 @@ export class UI {
     this.panel.hidden = true;
     document.body.classList.remove("menu-open");
     this.invCursor = null;
+    this.inspectKey = null;
   }
 
   get panelOpen() {
@@ -505,76 +519,47 @@ export class UI {
     detail.className = "cmz-detail";
     if (recipe) {
       const out = ITEMS[recipe.out.item];
-      const ok = recipe.need.every((n) => p.count(n.item) >= n.count);
+      const stationOk = !recipe.station || p.nearStation?.(recipe.station);
+      const partsOk = recipe.need.every((n) => p.count(n.item) >= n.count);
+      const ok = partsOk && stationOk;
       const needStr = recipe.need.map((n) => ITEMS[n.item]?.name || n.item).join(", ");
-      const block = out?.place != null ? BLOCKS[out.place] : null;
-      const family = block?.family || out?.family;
+      const inspect = formatInspect(recipe.out.item);
+      const stationLine = recipe.station
+        ? stationOk
+          ? `Station: ${recipe.station} (nearby)`
+          : `Requires nearby ${recipe.station}`
+        : null;
+      const grantLine = recipe.blueprint && recipe.grants?.length
+        ? `Kit: ${recipe.grants.map((g) => `${ITEMS[g.item]?.name || g.item}×${g.count}`).join(", ")}`
+        : null;
       const desc =
-        out?.tool === "explosive"
-          ? "Thrown or placed charge. Clears mobs and soft rock."
-          : out?.tool === "gun"
-            ? out.pellets
-              ? "Close-range scatter. Uses Bullets."
-              : out.fireRate < 0.12
-                ? "High power full auto. Uses Bullets."
-                : "Aimed fire. Uses Bullets."
-            : out?.tool === "axe"
-              ? out.tier >= 4
-                ? "BloodStone edge — chops timber and soft rock fast."
-                : "Chops timber fast."
-              : out?.view === "compass"
-                ? "Shows heading. Needle points north."
-                : out?.tool === "pick"
-                  ? out.tier >= 4
-                    ? "BloodStone tip — mines deep veins and hell rock."
-                    : "Mines stone, ore, and walls."
-                  : out?.tool === "sword"
-                    ? "Melee blade for close threats."
-                    : out?.tool
-                      ? "Mining & melee gear."
-                      : block?.climb
-                        ? "Climbable shaft access. Hold forward/jump to ascend."
-                        : block?.interactive === "cook"
-                          ? "Camp cooking station."
-                          : block?.interactive === "sleep"
-                            ? "Rest site for long nights."
-                            : block?.interactive === "power"
-                              ? "Industrial power equipment."
-                              : block?.interactive === "light"
-                                ? "Provides light in dark tunnels."
-                                : block?.interactive === "storage"
-                                  ? "Stash supplies on the trail."
-                                  : family === "underground"
-                                    ? "Bunker / mine structure — supports, ducts, access."
-                                    : family === "survival"
-                                      ? "Camp & survival prop."
-                                      : family === "industrial"
-                                        ? "Machinery with interaction hooks."
-                                        : family === "architecture"
-                                          ? "Architectural shape — corners, roofs, railings."
-                                          : family === "vegetation"
-                                            ? "Natural vegetation prop."
-                                            : family === "formation"
-                                              ? "Environmental terrain material."
-                                              : family === "electrical"
-                                                ? "Lighting & electrical infrastructure."
-                                                : "Build & fortify your keep.";
+        grantLine ||
+        inspect.lines.find((l) => l.startsWith("Used in:") || l.startsWith("World use:") || l.startsWith("Hardness:")) ||
+        this._recipeDesc(recipe, out);
       detail.innerHTML = `
-        <button type="button" class="cmz-detail-preview" title="${ok ? "Craft" : "Need parts"}">${itemIconHtml(recipe.out.item)}</button>
+        <button type="button" class="cmz-detail-preview" title="${ok ? "Craft" : stationOk ? "Need parts" : "Need station"}">${itemIconHtml(recipe.out.item)}</button>
         <div class="cmz-detail-copy">
           <div class="cmz-detail-name">${recipe.name.replace(/ x\d+$/, "")}</div>
           <div class="cmz-detail-need">Components: ${needStr}</div>
+          ${stationLine ? `<div class="cmz-detail-station${stationOk ? "" : " locked"}">${stationLine}</div>` : ""}
           <div class="cmz-detail-desc">${desc}</div>
+          <button type="button" class="cmz-inspect-btn">Inspect material</button>
         </div>
       `;
       detail.querySelector(".cmz-detail-preview")?.addEventListener("click", () => {
-        if (ok) this._doCraft(recipe);
-        else this.toast("Need parts");
+        if (!partsOk) this.toast("Need parts");
+        else if (!stationOk) this.toast(`Stand near a ${recipe.station}`);
+        else this._doCraft(recipe);
+      });
+      detail.querySelector(".cmz-inspect-btn")?.addEventListener("click", () => {
+        this.inspectKey = recipe.out.item;
+        this._showInspect(recipe.out.item);
       });
     } else {
       detail.innerHTML = `<p class="cmz-empty">No recipes in this group.</p>`;
     }
     left.appendChild(detail);
+    if (this.inspectKey) left.appendChild(this._buildInspectCard(this.inspectKey));
 
     const foot = document.createElement("div");
     foot.className = "cmz-ingredients";
@@ -603,11 +588,132 @@ export class UI {
     const right = document.createElement("div");
     right.className = "cmz-pane inv-pane";
     right.innerHTML = `<div class="cmz-pane-title orange">INVENTORY</div>`;
+    right.appendChild(this._buildSearchSortBar());
     right.appendChild(this._buildInvGrid("inv", this._invSlots(INV_SLOTS_CRAFT), false, 4));
 
     layout.appendChild(left);
     layout.appendChild(right);
     root.appendChild(layout);
+  }
+
+  _recipeDesc(recipe, out) {
+    const block = out?.place != null ? BLOCKS[out.place] : null;
+    const family = block?.family || out?.family;
+    if (out?.tool === "explosive") return "Thrown or placed charge. Clears mobs and soft rock.";
+    if (out?.tool === "gun") {
+      if (out.pellets) return "Close-range scatter. Uses Bullets.";
+      if (out.fireRate < 0.12) return "High power full auto. Uses Bullets.";
+      return "Aimed fire. Uses Bullets.";
+    }
+    if (out?.tool === "axe") return out.tier >= 4 ? "BloodStone edge — chops timber and soft rock fast." : "Chops timber fast.";
+    if (out?.view === "compass") return "Shows heading. Needle points north.";
+    if (out?.tool === "pick") return out.tier >= 4 ? "BloodStone tip — mines deep veins and hell rock." : "Mines stone, ore, and walls.";
+    if (out?.tool === "sword") return "Melee blade for close threats.";
+    if (out?.tool) return "Mining & melee gear.";
+    if (block?.climb) return "Climbable shaft access. Hold forward/jump to ascend.";
+    if (block?.interactive === "cook") return "Camp cooking station.";
+    if (block?.interactive === "sleep") return "Rest site for long nights.";
+    if (block?.interactive === "power") return "Industrial power equipment.";
+    if (block?.interactive === "light") return "Provides light in dark tunnels.";
+    if (block?.interactive === "storage") return "Stash supplies on the trail.";
+    if (block?.interactive === "craft") return "Crafting station — stand nearby for advanced recipes.";
+    if (family === "underground") return "Bunker / mine structure — supports, ducts, access.";
+    if (family === "survival") return "Camp & survival prop.";
+    if (family === "industrial") return "Machinery with interaction hooks.";
+    if (family === "architecture") return "Architectural shape — corners, roofs, railings.";
+    if (family === "vegetation") return "Natural vegetation prop.";
+    if (family === "formation") return "Environmental terrain material.";
+    if (family === "electrical") return "Lighting & electrical infrastructure.";
+    if (recipe?.blueprint) return "Construction blueprint — crafts a full structure kit.";
+    return "Build & fortify your keep.";
+  }
+
+  _buildSearchSortBar() {
+    const bar = document.createElement("div");
+    bar.className = "cmz-search-bar";
+    const input = document.createElement("input");
+    input.type = "search";
+    input.className = "cmz-search";
+    input.placeholder = "Search items…";
+    input.value = this.invQuery;
+    // Refresh grids only — full re-render would steal focus mid-type
+    input.addEventListener("input", () => {
+      this.invQuery = input.value;
+      this._refreshItemGrids();
+    });
+    const sort = document.createElement("select");
+    sort.className = "cmz-sort";
+    for (const [value, label] of [
+      ["name", "A–Z"],
+      ["qty", "Qty"],
+      ["category", "Category"],
+      ["material", "Material"],
+    ]) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label;
+      if (this.invSort === value) opt.selected = true;
+      sort.appendChild(opt);
+    }
+    sort.addEventListener("change", () => {
+      this.invSort = sort.value;
+      this._refreshItemGrids();
+    });
+    bar.appendChild(input);
+    bar.appendChild(sort);
+    return bar;
+  }
+
+  /** Update inventory/crate grids in place so the search field keeps focus. */
+  _refreshItemGrids() {
+    if (this.mode === "craft") {
+      const pane = this.craftBody?.querySelector(".inv-pane");
+      const grid = pane?.querySelector(".cmz-grid");
+      if (grid) grid.replaceWith(this._buildInvGrid("inv", this._invSlots(INV_SLOTS_CRAFT), false, 4));
+      return;
+    }
+    const panes = this.invBody?.querySelectorAll(".cmz-pane");
+    if (!panes?.length) return;
+    const crateGrid = panes[0]?.querySelector(".cmz-grid");
+    const invGrid = panes[1]?.querySelector(".cmz-grid");
+    if (crateGrid) crateGrid.replaceWith(this._buildInvGrid("crate", this._crateSlots(), true, 5));
+    if (invGrid) invGrid.replaceWith(this._buildInvGrid("inv", this._invSlots(INV_SLOTS_CRATE), false, 5));
+  }
+
+  _buildInspectCard(key) {
+    const info = formatInspect(key);
+    const card = document.createElement("div");
+    card.className = "cmz-inspect";
+    card.innerHTML = `
+      <div class="cmz-inspect-head">
+        <span class="cmz-inspect-ico">${itemIconHtml(key)}</span>
+        <strong>${info.title}</strong>
+        <button type="button" class="cmz-inspect-close" aria-label="Close inspect">×</button>
+      </div>
+      <ul class="cmz-inspect-lines">${info.lines.map((l) => `<li>${l}</li>`).join("")}</ul>
+    `;
+    card.querySelector(".cmz-inspect-close")?.addEventListener("click", () => {
+      this.inspectKey = null;
+      if (this.mode === "craft") this.renderCraft();
+      else this.renderInv();
+    });
+    return card;
+  }
+
+  _showInspect(key) {
+    this.inspectKey = key;
+    this.toast(formatInspect(key).title);
+    if (this.mode === "craft") this.renderCraft();
+    else this.renderInv();
+  }
+
+  /** Use aimed world prop — doors, lights, storage, stations. */
+  handleInteract() {
+    const result = this.player.tryInteract?.();
+    if (!result) return;
+    if (result.message) this.toast(result.message);
+    if (result.openStorage) this.showPanel("inv");
+    else if (result.openCraft || result.kind === "craft" || result.kind === "cook") this.showPanel("craft");
   }
 
   _cycleRecipe(dir) {
@@ -630,8 +736,17 @@ export class UI {
   _doCraft(recipe) {
     const p = this.player;
     if (!recipe.need.every((n) => p.count(n.item) >= n.count)) return;
+    if (recipe.station && !p.nearStation?.(recipe.station)) {
+      this.toast(`Need a ${recipe.station} nearby`);
+      return;
+    }
     for (const n of recipe.need) p.takeItem(n.item, n.count);
     p.addItem(recipe.out.item, recipe.out.count);
+    if (recipe.blueprint && Array.isArray(recipe.grants)) {
+      for (const g of recipe.grants) {
+        if (ITEMS[g.item]) p.addItem(g.item, g.count);
+      }
+    }
     const out = ITEMS[recipe.out.item];
     if (out?.tool || out?.view === "compass" || out?.view === "axe" || out?.view === "pick") {
       const t = p.toolBar.findIndex((h) => !h);
@@ -639,17 +754,19 @@ export class UI {
       else p.toolBar[0] = recipe.out.item;
       p.activeRow = "tools";
     }
-    this.toast(`Crafted ${recipe.name}`);
+    this.toast(recipe.blueprint ? `Unlocked ${recipe.name}` : `Crafted ${recipe.name}`);
     this.renderCraft();
     this.renderHotbar(true);
   }
 
   _invSlots(n = INV_SLOTS_CRAFT) {
     const p = this.player;
-    const keys = Object.keys(p.inventory)
+    let entries = Object.keys(p.inventory)
       .filter((k) => p.count(k) > 0)
-      .sort((a, b) => (ITEMS[a]?.name || a).localeCompare(ITEMS[b]?.name || b));
-    const slots = keys.map((key) => ({ key, count: p.count(key) }));
+      .map((key) => ({ key, count: p.count(key) }));
+    entries = filterItemEntries(entries, this.invQuery);
+    entries = sortItemEntries(entries, this.invSort);
+    const slots = [...entries];
     while (slots.length < n) slots.push(null);
     return slots.slice(0, n);
   }
@@ -657,7 +774,13 @@ export class UI {
   _crateSlots() {
     const p = this.player;
     if (!p.crate) p.crate = Array(CRATE_SLOTS).fill(null);
-    const slots = [...p.crate];
+    const filled = [];
+    p.crate.forEach((cell, index) => {
+      if (cell?.key) filled.push({ ...cell, _index: index });
+    });
+    let entries = filterItemEntries(filled, this.invQuery);
+    entries = sortItemEntries(entries, this.invSort);
+    const slots = [...entries];
     while (slots.length < CRATE_SLOTS) slots.push(null);
     return slots.slice(0, CRATE_SLOTS);
   }
@@ -665,10 +788,11 @@ export class UI {
   _buildInvGrid(side, slots, isCrate, cols) {
     const grid = document.createElement("div");
     grid.className = "cmz-grid cols-" + cols;
-    slots.forEach((cell, index) => {
+    slots.forEach((cell, viewIndex) => {
+      const physical = cell?._index ?? viewIndex;
       const btn = document.createElement("button");
       btn.type = "button";
-      const selected = this.invCursor?.side === side && this.invCursor?.index === index;
+      const selected = this.invCursor?.side === side && this.invCursor?.index === physical;
       btn.className = "cmz-cell" + (selected ? " selected" : "");
       if (cell?.key) {
         const it = ITEMS[cell.key];
@@ -677,40 +801,53 @@ export class UI {
         btn.innerHTML = `${itemIconHtml(cell.key)}${
           cell.count > 0 ? `<span class="count">${cell.count}</span>` : ""
         }${showDura ? `<span class="dura"></span>` : ""}`;
-        btn.title = it?.name || cell.key;
+        btn.title = `${it?.name || cell.key} — tap again to equip, hold Inspect`;
+        btn.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          this._showInspect(cell.key);
+        });
       }
-      btn.addEventListener("click", () => this._onGridClick(side, index, isCrate));
+      btn.addEventListener("click", () => this._onGridClick(side, physical, isCrate, cell?.key));
       grid.appendChild(btn);
     });
     return grid;
   }
 
-  _onGridClick(side, index, isCrate) {
+  _onGridClick(side, index, isCrate, knownKey = null) {
     const p = this.player;
     const cursor = this.invCursor;
 
     if (!cursor) {
-      const slots = isCrate ? this._crateSlots() : this._invSlots(isCrate ? INV_SLOTS_CRATE : INV_SLOTS_CRAFT);
-      if (!slots[index]?.key) return;
-      this.invCursor = { side, index };
+      const key = knownKey || (isCrate ? p.crate?.[index]?.key : this._invSlots(INV_SLOTS_CRATE).find((c) => c?._index === index)?.key);
+      // For inv side, index is view index when not using _index — resolve key
+      let resolvedKey = knownKey;
+      if (!resolvedKey) {
+        if (isCrate) resolvedKey = p.crate?.[index]?.key;
+        else {
+          const slots = this._invSlots(this.mode === "craft" ? INV_SLOTS_CRAFT : INV_SLOTS_CRATE);
+          resolvedKey = slots[index]?.key;
+        }
+      }
+      if (!resolvedKey) return;
+      this.invCursor = { side, index, key: resolvedKey };
+      this.inspectKey = resolvedKey;
       if (this.mode === "craft") this.renderCraft();
       else this.renderInv();
       return;
     }
 
     if (cursor.side === side && cursor.index === index) {
-      const slots = isCrate ? this._crateSlots() : this._invSlots(INV_SLOTS_CRATE);
-      const cell = slots[index];
-      if (cell?.key) {
-        const item = ITEMS[cell.key];
+      const itemKey = cursor.key || knownKey || (isCrate ? p.crate?.[index]?.key : null);
+      if (itemKey) {
+        const item = ITEMS[itemKey];
         if (item?.tool || item?.view === "compass" || item?.view === "axe" || item?.view === "pick") {
-          p.toolBar[p.selected] = cell.key;
+          p.toolBar[p.selected] = itemKey;
           p.activeRow = "tools";
         } else if (item?.place) {
-          p.blockBar[p.selected] = cell.key;
+          p.blockBar[p.selected] = itemKey;
           p.activeRow = "blocks";
         }
-        this.toast(`${item.name} → hotbar`);
+        this.toast(`${item?.name || itemKey} → hotbar`);
         this.renderHotbar(true);
       }
       this.invCursor = null;
@@ -720,19 +857,20 @@ export class UI {
     }
 
     if (cursor.side !== side) {
-      this._transfer(cursor.side, cursor.index, side, index);
+      this._transfer(cursor.side, cursor.index, side, index, cursor.key);
       this.invCursor = null;
       this.renderInv();
       this.renderHotbar(true);
       return;
     }
 
-    this.invCursor = { side, index };
+    this.invCursor = { side, index, key: knownKey };
+    this.inspectKey = knownKey;
     if (this.mode === "craft") this.renderCraft();
     else this.renderInv();
   }
 
-  _transfer(fromSide, fromIndex, toSide, toIndex) {
+  _transfer(fromSide, fromIndex, toSide, toIndex, fromKeyHint = null) {
     const p = this.player;
     if (!p.crate) p.crate = Array(CRATE_SLOTS).fill(null);
 
@@ -745,20 +883,27 @@ export class UI {
       if (!fromCell) return;
       p.crate[fromIndex] = null;
     } else {
-      const slots = this._invSlots(INV_SLOTS_CRATE);
-      fromCell = slots[fromIndex];
-      if (!fromCell) return;
+      const key = fromKeyHint;
+      const count = key ? p.count(key) : 0;
+      if (!key || count <= 0) return;
+      fromCell = { key, count };
       takeFromInv(fromCell.key, fromCell.count);
     }
 
     if (toSide === "crate") {
-      const existing = p.crate[toIndex];
+      // Prefer destination index; if occupied by other item, find first empty
+      let dest = toIndex;
+      if (p.crate[dest] && p.crate[dest].key !== fromCell.key) {
+        const empty = p.crate.findIndex((c) => !c);
+        if (empty >= 0) dest = empty;
+      }
+      const existing = p.crate[dest];
       if (existing?.key === fromCell.key) {
-        p.crate[toIndex] = { key: fromCell.key, count: existing.count + fromCell.count };
+        p.crate[dest] = { key: fromCell.key, count: existing.count + fromCell.count };
       } else if (!existing) {
-        p.crate[toIndex] = { ...fromCell };
+        p.crate[dest] = { key: fromCell.key, count: fromCell.count };
       } else {
-        p.crate[toIndex] = { ...fromCell };
+        p.crate[dest] = { key: fromCell.key, count: fromCell.count };
         if (fromSide === "crate") p.crate[fromIndex] = existing;
         else addToInv(existing.key, existing.count);
       }
@@ -779,12 +924,14 @@ export class UI {
     const cratePane = document.createElement("div");
     cratePane.className = "cmz-pane";
     cratePane.innerHTML = `<div class="cmz-pane-title crimson">CRATE</div>`;
+    cratePane.appendChild(this._buildSearchSortBar());
     cratePane.appendChild(this._buildInvGrid("crate", this._crateSlots(), true, 5));
 
     const invPane = document.createElement("div");
     invPane.className = "cmz-pane";
     invPane.innerHTML = `<div class="cmz-pane-title crimson">INVENTORY</div>`;
     invPane.appendChild(this._buildInvGrid("inv", this._invSlots(INV_SLOTS_CRATE), false, 5));
+    if (this.inspectKey) invPane.appendChild(this._buildInspectCard(this.inspectKey));
 
     layout.appendChild(cratePane);
     layout.appendChild(invPane);

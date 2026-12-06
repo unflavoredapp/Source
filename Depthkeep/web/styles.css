@@ -305,8 +305,10 @@ body.playing #action-pad { opacity: 1; }
   font-size: 1.35rem;
   backdrop-filter: blur(8px);
 }
-.act-btn.mine { grid-column: 2; grid-row: 1 / span 2; height: 138px; background: rgba(63,107,74,0.55); }
-.act-btn.place { background: rgba(196,92,42,0.4); }
+.act-btn.use { grid-column: 1; grid-row: 1; background: rgba(40, 90, 140, 0.5); }
+.act-btn.jump { grid-column: 1; grid-row: 2; }
+.act-btn.place { grid-column: 1; grid-row: 3; background: rgba(196,92,42,0.4); }
+.act-btn.mine { grid-column: 2; grid-row: 1 / span 3; height: 212px; background: rgba(63,107,74,0.55); }
 .act-btn:active { transform: scale(0.96); filter: brightness(1.1); }
 
 /* Craft / Crate touch openers — bottom-left, clear of HUD */
@@ -566,7 +568,7 @@ body.playing #title-screen { display: none; }
     opacity: 1;
   }
   .act-btn { width: 62px; height: 62px; }
-  .act-btn.mine { height: 134px; }
+  .act-btn.mine { height: 206px; }
   .title-content {
     width: min(560px, 92%);
     display: grid;
@@ -896,6 +898,85 @@ body.playing #title-screen { display: none; }
   margin: 0;
   color: #e8f0ff;
   font-family: var(--font-hud);
+}
+.cmz-detail-station {
+  font-size: 0.78rem;
+  color: #9ed4ff;
+  margin: 2px 0;
+  font-family: var(--font-hud);
+}
+.cmz-detail-station.locked {
+  color: #ff8a6a;
+}
+.cmz-inspect-btn {
+  margin-top: 6px;
+  border: 1px solid rgba(85, 170, 255, 0.45);
+  background: rgba(12, 28, 48, 0.75);
+  color: #9ed4ff;
+  font-family: var(--font-hud);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.cmz-search-bar {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 8px;
+  align-items: center;
+}
+.cmz-search {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid rgba(85, 170, 255, 0.4);
+  background: rgba(6, 14, 24, 0.85);
+  color: #e8f0ff;
+  font-family: var(--font-hud);
+  font-size: 0.78rem;
+  padding: 5px 8px;
+  border-radius: 0;
+}
+.cmz-sort {
+  border: 1px solid rgba(85, 170, 255, 0.4);
+  background: rgba(6, 14, 24, 0.85);
+  color: #9ed4ff;
+  font-family: var(--font-hud);
+  font-size: 0.72rem;
+  padding: 5px 6px;
+  border-radius: 0;
+}
+.cmz-inspect {
+  margin-top: 8px;
+  border: 1px solid rgba(85, 170, 255, 0.35);
+  background: rgba(8, 18, 32, 0.9);
+  padding: 8px 10px;
+}
+.cmz-inspect-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #55aaff;
+  font-family: var(--font-hud);
+  margin-bottom: 4px;
+}
+.cmz-inspect-head strong { flex: 1; font-size: 0.9rem; }
+.cmz-inspect-ico .grit-icon,
+.cmz-inspect-ico .tool-ico { width: 22px; height: 22px; }
+.cmz-inspect-close {
+  border: none;
+  background: transparent;
+  color: #9ed4ff;
+  font-size: 1.1rem;
+  cursor: pointer;
+  line-height: 1;
+}
+.cmz-inspect-lines {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: #e8f0ff;
+  font-family: var(--font-hud);
+  font-size: 0.74rem;
+  line-height: 1.35;
 }
 .cmz-ingredients {
   display: flex;

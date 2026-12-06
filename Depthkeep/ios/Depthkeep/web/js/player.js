@@ -101,6 +101,87 @@ export class Player {
     return ITEMS[this.selectedItem]?.tool === "explosive";
   }
 
+  /** True if a matching station block is within reach (workbench / furnace / anvil). */
+  nearStation(station) {
+    if (!station) return true;
+    const aliases = {
+      workbench: (d) => d.interactive === "craft" || d.shape === "workbench" || d.key?.includes("workbench"),
+      furnace: (d) => d.interactive === "cook" || d.shape === "stove" || d.shape === "wood_stove" || d.shape === "fireplace" || d.key === "stove",
+      anvil: (d) => d.shape === "anvil" || d.key === "anvil" || d.key?.startsWith("anvil_"),
+    };
+    const match = aliases[station];
+    if (!match) return true;
+    const cx = Math.floor(this.pos.x);
+    const cy = Math.floor(this.pos.y);
+    const cz = Math.floor(this.pos.z);
+    for (let dy = -1; dy <= 2; dy++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const id = this.world.get(cx + dx, cy + dy, cz + dz);
+          const def = BLOCKS[id];
+          if (def && match(def)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Use aimed interactive block — doors, lights, storage, sleep, machinery.
+   * @returns {{ ok:boolean, kind?:string, message?:string, openStorage?:boolean }}
+   */
+  tryInteract() {
+    const origin = this.camera.position.clone();
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    const hit = this.world.raycast(origin, dir, 5.5);
+    if (!hit) return { ok: false, message: "Nothing in reach." };
+    const id = this.world.get(hit.x, hit.y, hit.z);
+    const def = BLOCKS[id];
+    if (!def) return { ok: false, message: "Nothing in reach." };
+
+    const key = `${hit.x},${hit.y},${hit.z}`;
+    const state = this.world.interactState || (this.world.interactState = new Map());
+    const interactive = def.interactive || (def.shape === "door" || def.key === "door" || def.key?.includes("door") ? "door" : null);
+
+    if (interactive === "storage" || def.shape === "chest" || def.shape === "crate" || def.key === "chest" || def.key === "crate") {
+      return { ok: true, kind: "storage", openStorage: true, message: `Opened ${def.name}` };
+    }
+    if (interactive === "sleep" || def.shape === "bed" || def.shape === "bedroll" || def.shape === "cot") {
+      this.health = Math.min(this.maxHealth, this.health + 35);
+      this.energy = Math.min(this.maxEnergy, this.energy + 40);
+      return { ok: true, kind: "sleep", message: `Rested at ${def.name}` };
+    }
+    if (interactive === "light" || def.shape === "lantern" || def.shape === "lamp_post" || def.shape === "oil_lamp") {
+      const on = !(state.get(key)?.on);
+      state.set(key, { ...(state.get(key) || {}), on, kind: "light" });
+      this.world.toggleInteractLight?.(hit.x, hit.y, hit.z, on);
+      return { ok: true, kind: "light", message: `${def.name}: ${on ? "on" : "off"}` };
+    }
+    if (interactive === "door" || def.shape === "door" || def.shape === "reinforced_door" || def.shape === "bulkhead_door") {
+      const open = !(state.get(key)?.open);
+      state.set(key, { ...(state.get(key) || {}), open, kind: "door" });
+      return { ok: true, kind: "door", message: `${def.name}: ${open ? "open" : "closed"}` };
+    }
+    if (interactive === "power" || interactive === "panel" || interactive === "pump" || interactive === "drill" || interactive === "conveyor") {
+      const on = !(state.get(key)?.on);
+      state.set(key, { ...(state.get(key) || {}), on, kind: interactive });
+      return { ok: true, kind: interactive, message: `${def.name}: ${on ? "running" : "idle"}` };
+    }
+    if (interactive === "craft") {
+      return { ok: true, kind: "craft", openCraft: true, message: `${def.name} — advanced crafting` };
+    }
+    if (interactive === "cook") {
+      return { ok: true, kind: "cook", openCraft: true, message: `${def.name} — furnace recipes` };
+    }
+    if (interactive === "water" || interactive === "vent") {
+      return { ok: true, kind: interactive, message: `${def.name} ready (${interactive})` };
+    }
+    if (def.climb) {
+      return { ok: true, kind: "climb", message: `${def.name} — hold forward to climb` };
+    }
+    return { ok: false, message: `${def.name} — no interaction` };
+  }
+
   get activeBar() {
     return this.activeRow === "blocks" ? this.blockBar : this.toolBar;
   }

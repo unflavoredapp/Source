@@ -5,9 +5,12 @@ import { MonsterSystem } from "./monsters.js";
 import { UI, blockLookName } from "./ui.js";
 import { ViewModel } from "./viewmodel.js";
 import { emptyInventory, CATALOG_STATS, ITEMS } from "./blocks.js";
+import { unifyItemDefinitions } from "./item-catalog.js";
 import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
 import { getBlockAtlas } from "./textures.js";
 
+// One item def feeds craft / inventory / storage / building / drops / worldgen
+unifyItemDefinitions();
 // Warm grit atlas once (CMZ-inspired procedural tops — original art)
 getBlockAtlas();
 
@@ -266,6 +269,11 @@ window.addEventListener("keydown", (e) => {
     ui.panelOpen && ui.mode === "inv" ? ui.hidePanel() : ui.showPanel("inv");
     return;
   }
+  if (e.code === "KeyF") {
+    e.preventDefault();
+    if (!ui.panelOpen) ui.handleInteract();
+    return;
+  }
   if (ui.panelOpen) return;
   if (e.code === "Digit1") player.selected = 0;
   if (e.code === "Digit2") player.selected = 1;
@@ -325,6 +333,7 @@ const knobEl = document.getElementById("joystick-knob");
 const btnMine = document.getElementById("btn-mine");
 const btnPlace = document.getElementById("btn-place");
 const btnJump = document.getElementById("btn-jump");
+const btnUse = document.getElementById("btn-use");
 
 function joyReset() {
   joy.active = false;
@@ -379,6 +388,10 @@ btnPlace.addEventListener("pointerdown", (e) => {
 btnJump.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   player.wantJump = true;
+});
+btnUse?.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  if (playing && !ui.panelOpen && !player.dead) ui.handleInteract();
 });
 
 // Look: right-side drag on canvas / touch layer

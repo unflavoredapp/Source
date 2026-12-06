@@ -123,10 +123,14 @@ export const ITEMS = {
   ammo: { key: "ammo", name: "Ammo", glyph: "▮", place: null, stack: 999, category: "tools" },
   bloodstone: { key: "bloodstone", name: "Bloodstone", glyph: "♦", place: null, stack: 64, category: "terrain" },
   torch: { key: "torch", name: "Torch Kit", glyph: "🔥", place: 31, stack: 16, category: "tools", view: "block" },
+  // Blueprint tokens (catalog kits — not placeable; craft grants the set)
+  bp_bunker: { key: "bp_bunker", name: "Bunker Blueprint", glyph: "▤", place: null, stack: 8, category: "tools", family: "blueprint" },
+  bp_camp: { key: "bp_camp", name: "Camp Blueprint", glyph: "⛺", place: null, stack: 8, category: "tools", family: "blueprint" },
+  bp_keep_wing: { key: "bp_keep_wing", name: "Keep Wing Blueprint", glyph: "⌂", place: null, stack: 8, category: "tools", family: "blueprint" },
 };
 
-function R(id, name, out, need, category) {
-  return { id, name, out, need, category };
+function R(id, name, out, need, category, extra = {}) {
+  return { id, name, out, need, category, ...extra };
 }
 
 export const RECIPES = [
@@ -136,26 +140,83 @@ export const RECIPES = [
   R("brick", "Keep Brick x2", { item: "brick", count: 2 }, [{ item: "stone", count: 2 }, { item: "coal", count: 1 }], "walls"),
   R("pick_wood", "Wood Pick", { item: "pick_wood", count: 1 }, [{ item: "plank", count: 3 }, { item: "stick", count: 2 }], "tools"),
   R("pick_stone", "Stone Pick", { item: "pick_stone", count: 1 }, [{ item: "stone", count: 3 }, { item: "stick", count: 2 }], "tools"),
-  R("pick_iron", "Iron Pick", { item: "pick_iron", count: 1 }, [{ item: "iron", count: 3 }, { item: "stick", count: 2 }], "tools"),
-  R("pick_gold", "Gold Pick", { item: "pick_gold", count: 1 }, [{ item: "gold", count: 3 }, { item: "stick", count: 2 }], "tools"),
-  R("pick_bloodstone", "BloodStone PickAxe", { item: "pick_bloodstone", count: 1 }, [{ item: "bloodstone", count: 5 }, { item: "iron", count: 2 }, { item: "stick", count: 2 }], "tools"),
-  R("axe", "Steel Axe", { item: "axe", count: 1 }, [{ item: "iron", count: 2 }, { item: "stick", count: 2 }], "tools"),
-  R("axe_bloodstone", "BloodStone Axe", { item: "axe_bloodstone", count: 1 }, [{ item: "bloodstone", count: 4 }, { item: "stick", count: 2 }], "tools"),
-  R("compass", "Compass", { item: "compass", count: 1 }, [{ item: "iron", count: 1 }, { item: "gold", count: 1 }], "tools"),
+  R("pick_iron", "Iron Pick", { item: "pick_iron", count: 1 }, [{ item: "iron", count: 3 }, { item: "stick", count: 2 }], "tools", { station: "workbench" }),
+  R("pick_gold", "Gold Pick", { item: "pick_gold", count: 1 }, [{ item: "gold", count: 3 }, { item: "stick", count: 2 }], "tools", { station: "workbench" }),
+  R("pick_bloodstone", "BloodStone PickAxe", { item: "pick_bloodstone", count: 1 }, [{ item: "bloodstone", count: 5 }, { item: "iron", count: 2 }, { item: "stick", count: 2 }], "tools", { station: "anvil" }),
+  R("axe", "Steel Axe", { item: "axe", count: 1 }, [{ item: "iron", count: 2 }, { item: "stick", count: 2 }], "tools", { station: "workbench" }),
+  R("axe_bloodstone", "BloodStone Axe", { item: "axe_bloodstone", count: 1 }, [{ item: "bloodstone", count: 4 }, { item: "stick", count: 2 }], "tools", { station: "anvil" }),
+  R("compass", "Compass", { item: "compass", count: 1 }, [{ item: "iron", count: 1 }, { item: "gold", count: 1 }], "tools", { station: "workbench" }),
   R("sword_wood", "Wood Blade", { item: "sword_wood", count: 1 }, [{ item: "plank", count: 2 }, { item: "stick", count: 1 }], "tools"),
-  R("sword_iron", "Iron Blade", { item: "sword_iron", count: 1 }, [{ item: "iron", count: 2 }, { item: "stick", count: 1 }], "tools"),
-  R("sword_bloodstone", "BloodStone Blade", { item: "sword_bloodstone", count: 1 }, [{ item: "bloodstone", count: 4 }, { item: "stick", count: 1 }], "tools"),
-  R("pistol", "Pistol", { item: "pistol", count: 1 }, [{ item: "iron", count: 4 }, { item: "plank", count: 1 }], "tools"),
-  R("shotgun", "Shotgun", { item: "shotgun", count: 1 }, [{ item: "iron", count: 6 }, { item: "plank", count: 2 }], "tools"),
-  R("rifle", "Assault Rifle", { item: "rifle", count: 1 }, [{ item: "iron", count: 8 }, { item: "wood", count: 4 }], "tools"),
-  R("smg", "SMG", { item: "smg", count: 1 }, [{ item: "iron", count: 7 }, { item: "gold", count: 1 }], "tools"),
-  R("lmg", "LMG", { item: "lmg", count: 1 }, [{ item: "iron", count: 12 }, { item: "gold", count: 2 }], "tools"),
-  R("bolt_rifle", "Combat Rifle", { item: "bolt_rifle", count: 1 }, [{ item: "iron", count: 10 }, { item: "gold", count: 1 }], "tools"),
-  R("laser_rifle", "Laser Assault Rifle", { item: "laser_rifle", count: 1 }, [{ item: "iron", count: 10 }, { item: "gold", count: 3 }, { item: "bloodstone", count: 2 }], "tools"),
-  R("grenade", "Grenade x2", { item: "grenade", count: 2 }, [{ item: "iron", count: 2 }, { item: "coal", count: 2 }], "tools"),
-  R("c4", "C4", { item: "c4", count: 1 }, [{ item: "iron", count: 4 }, { item: "coal", count: 4 }, { item: "gold", count: 1 }], "tools"),
-  R("ammo", "Ammo x20", { item: "ammo", count: 20 }, [{ item: "iron", count: 1 }, { item: "coal", count: 1 }], "tools"),
+  R("sword_iron", "Iron Blade", { item: "sword_iron", count: 1 }, [{ item: "iron", count: 2 }, { item: "stick", count: 1 }], "tools", { station: "anvil" }),
+  R("sword_bloodstone", "BloodStone Blade", { item: "sword_bloodstone", count: 1 }, [{ item: "bloodstone", count: 4 }, { item: "stick", count: 1 }], "tools", { station: "anvil" }),
+  R("pistol", "Pistol", { item: "pistol", count: 1 }, [{ item: "iron", count: 4 }, { item: "plank", count: 1 }], "tools", { station: "workbench" }),
+  R("shotgun", "Shotgun", { item: "shotgun", count: 1 }, [{ item: "iron", count: 6 }, { item: "plank", count: 2 }], "tools", { station: "workbench" }),
+  R("rifle", "Assault Rifle", { item: "rifle", count: 1 }, [{ item: "iron", count: 8 }, { item: "wood", count: 4 }], "tools", { station: "workbench" }),
+  R("smg", "SMG", { item: "smg", count: 1 }, [{ item: "iron", count: 7 }, { item: "gold", count: 1 }], "tools", { station: "workbench" }),
+  R("lmg", "LMG", { item: "lmg", count: 1 }, [{ item: "iron", count: 12 }, { item: "gold", count: 2 }], "tools", { station: "workbench" }),
+  R("bolt_rifle", "Combat Rifle", { item: "bolt_rifle", count: 1 }, [{ item: "iron", count: 10 }, { item: "gold", count: 1 }], "tools", { station: "workbench" }),
+  R("laser_rifle", "Laser Assault Rifle", { item: "laser_rifle", count: 1 }, [{ item: "iron", count: 10 }, { item: "gold", count: 3 }, { item: "bloodstone", count: 2 }], "tools", { station: "anvil" }),
+  R("grenade", "Grenade x2", { item: "grenade", count: 2 }, [{ item: "iron", count: 2 }, { item: "coal", count: 2 }], "tools", { station: "workbench" }),
+  R("c4", "C4", { item: "c4", count: 1 }, [{ item: "iron", count: 4 }, { item: "coal", count: 4 }, { item: "gold", count: 1 }], "tools", { station: "workbench" }),
+  R("ammo", "Ammo x20", { item: "ammo", count: 20 }, [{ item: "iron", count: 1 }, { item: "coal", count: 1 }], "tools", { station: "furnace" }),
   R("torch", "Lantern", { item: "lantern", count: 1 }, [{ item: "coal", count: 1 }, { item: "stick", count: 1 }], "tools"),
+  // Smelt / furnace stage
+  R("smelt_brick", "Fire Brick x4", { item: "brick", count: 4 }, [{ item: "stone", count: 4 }, { item: "coal", count: 2 }], "tools", { station: "furnace" }),
+  R("smelt_glass", "Glass x6", { item: "glass", count: 6 }, [{ item: "stone", count: 2 }, { item: "coal", count: 2 }], "tools", { station: "furnace" }),
+  // Construction blueprints — grant multi-item kits from one craft
+  R(
+    "bp_bunker",
+    "Blueprint: Bunker Set",
+    { item: "bp_bunker", count: 1 },
+    [{ item: "plank", count: 20 }, { item: "iron", count: 8 }, { item: "stone", count: 12 }],
+    "furniture",
+    {
+      blueprint: true,
+      grants: [
+        { item: "timber_support_oak", count: 8 },
+        { item: "mine_ladder_oak", count: 4 },
+        { item: "air_duct_steel", count: 4 },
+        { item: "reinforced_door_steel", count: 1 },
+        { item: "rail_track_iron", count: 6 },
+      ],
+    }
+  ),
+  R(
+    "bp_camp",
+    "Blueprint: Camp Kit",
+    { item: "bp_camp", count: 1 },
+    [{ item: "plank", count: 12 }, { item: "stick", count: 8 }, { item: "coal", count: 4 }],
+    "furniture",
+    {
+      blueprint: true,
+      grants: [
+        { item: "tent_canvas", count: 1 },
+        { item: "firepit_granite", count: 1 },
+        { item: "bedroll_canvas", count: 2 },
+        { item: "workbench_oak", count: 1 },
+        { item: "oil_lamp_bronze", count: 2 },
+      ],
+    }
+  ),
+  R(
+    "bp_keep_wing",
+    "Blueprint: Keep Wing",
+    { item: "bp_keep_wing", count: 1 },
+    [{ item: "brick", count: 24 }, { item: "plank", count: 16 }, { item: "glass", count: 8 }],
+    "furniture",
+    {
+      blueprint: true,
+      station: "workbench",
+      grants: [
+        { item: "brick", count: 32 },
+        { item: "door", count: 2 },
+        { item: "window_frame", count: 4 },
+        { item: "railing_oak", count: 6 },
+        { item: "stairs_umber", count: 4 },
+        { item: "lantern", count: 4 },
+      ],
+    }
+  ),
 
   // Interior walls
   R("plaster", "Plaster x4", { item: "plaster", count: 4 }, [{ item: "dirt", count: 2 }, { item: "stone", count: 1 }], "walls"),

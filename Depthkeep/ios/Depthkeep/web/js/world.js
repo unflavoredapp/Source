@@ -87,6 +87,25 @@ export class World {
     this._meshQueue = [];
     this._genQueue = [];
     this._lastPlayerChunk = { cx: NaN, cz: NaN };
+    /** World interaction toggles (lights, doors, machinery) keyed "x,y,z" */
+    this.interactState = new Map();
+    this._interactLights = new Map();
+  }
+
+  toggleInteractLight(x, y, z, on) {
+    const key = `${x},${y},${z}`;
+    let light = this._interactLights.get(key);
+    if (on) {
+      if (!light) {
+        light = new THREE.PointLight(0xffc56e, 1.15, 10);
+        light.position.set(x + 0.5, y + 0.85, z + 0.5);
+        this.scene.add(light);
+        this._interactLights.set(key, light);
+      }
+      light.intensity = 1.15;
+    } else if (light) {
+      light.intensity = 0;
+    }
   }
 
   _rememberEdit(xi, yi, zi, id) {
