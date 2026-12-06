@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { World } from "./world.js";
 import { Player } from "./player.js";
 import { ZombieSystem } from "./zombies.js";
-import { UI } from "./ui.js";
+import { UI, blockLookName } from "./ui.js";
+import { ViewModel } from "./viewmodel.js";
 import { emptyInventory } from "./blocks.js";
 import { hasSave, loadSave, writeSave, clearSave } from "./save.js";
 
@@ -13,25 +14,30 @@ renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x7eb3c9);
-scene.fog = new THREE.Fog(0x7eb3c9, 42, 95);
+scene.background = new THREE.Color(0x6a92a8);
+scene.fog = new THREE.Fog(0x6a92a8, 55, 160);
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 140);
-const hemi = new THREE.HemisphereLight(0xc5e0ef, 0x4a3a28, 1.15);
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 220);
+camera.rotation.order = "YXZ";
+scene.add(camera); // required so FPS viewmodel children render
+const hemi = new THREE.HemisphereLight(0xb7c9d4, 0x3a2a1c, 0.95);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff2dc, 1.35);
-sun.position.set(40, 60, 20);
+const sun = new THREE.DirectionalLight(0xffe6c4, 1.15);
+sun.position.set(40, 70, 20);
 scene.add(sun);
-const fill = new THREE.AmbientLight(0x6a7a88, 0.28);
+const fill = new THREE.AmbientLight(0x4a5560, 0.22);
 scene.add(fill);
 const moon = new THREE.DirectionalLight(0x6e87b5, 0.0);
 moon.position.set(-30, 40, -20);
 scene.add(moon);
+const flash = new THREE.AmbientLight(0xffffff, 0);
+scene.add(flash);
 
 const world = new World(scene);
 const player = new Player(camera, world);
 const zombies = new ZombieSystem(scene, world);
 const ui = new UI(player);
+const viewmodel = new ViewModel(camera);
 
 let playing = false;
 let dayTime = 0.22; // 0..1
@@ -62,56 +68,77 @@ function isNight() {
   return dayTime > 0.62 || dayTime < 0.18;
 }
 
+let lightningT = 0;
+
 function applySky() {
   const night = isNight();
-  const t = night ? 1 : Math.max(0, (dayTime - 0.5) / 0.12);
-  const dayCol = new THREE.Color(0x7eb3c9);
+  const dayCol = new THREE.Color(0x6a92a8);
   const duskCol = new THREE.Color(0xc47a4a);
-  const nightCol = new THREE.Color(0x10151c);
+  const nightCol = new THREE.Color(0x0a1018);
   let col = dayCol;
   if (dayTime > 0.55 && dayTime < 0.7) col = dayCol.clone().lerp(duskCol, (dayTime - 0.55) / 0.15);
   else if (night) col = nightCol;
   scene.background.copy(col);
   scene.fog.color.copy(col);
-  sun.intensity = night ? 0.05 : 1.05;
-  moon.intensity = night ? 0.55 : 0.0;
-  hemi.intensity = night ? 0.25 : 0.85;
+  scene.fog.near = night ? 28 : 55;
+  scene.fog.far = night ? 110 : 160;
+  sun.intensity = night ? 0.04 : 1.15;
+  moon.intensity = night ? 0.45 : 0.0;
+  hemi.intensity = night ? 0.18 : 0.95;
+  fill.intensity = night ? 0.08 : 0.22;
 }
 
 function startNew() {
   clearSave();
-  world.generate(Math.floor(Math.random() * 100000));
-  world.rebuildMesh();
-  player.spawnAt(world.spawn);
-  player.yaw = 0; // look toward -Z into the keep doorway
-  player.pitch = -0.12;
-  player.syncCamera();
-  player.inventory = emptyInventory();
-  Object.assign(player.inventory, {
-    dirt: 12,
-    wood: 16,
-    plank: 8,
-    stone: 8,
-    coal: 2,
-    brick: 8,
-    plaster: 12,
-    wood_panel: 8,
-    stick: 8,
-    pick_wood: 1,
-    chair: 2,
-    table: 1,
-    bed: 1,
-    lantern: 2,
-    carpet_red: 4,
-    door: 1,
+  const playBtn = document.getElementById("btn-play");
+  playBtn.disabled = true;
+  playBtn.textContent = "Carving world…";
+  // Yield so the button label paints before heavy generation
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      world.generate(Math.floor(Math.random() * 100000));
+      world.rebuildMesh();
+      player.spawnAt(world.spawn);
+      const dx = world.sizeX / 2 - player.pos.x;
+      const dz = world.sizeZ / 2 - player.pos.z;
+      player.yaw = Math.atan2(-dx, -dz);
+      player.pitch = -0.18;
+      player.syncCamera();
+      player.inventory = emptyInventory();
+      Object.assign(player.inventory, {
+        dirt: 12,
+        wood: 16,
+        plank: 8,
+        stone: 16,
+        coal: 4,
+        iron: 8,
+        brick: 24,
+        plaster: 12,
+        stick: 8,
+        pick_wood: 1,
+        pistol: 1,
+        rifle: 1,
+        ammo: 120,
+        lantern: 4,
+        chair: 2,
+        table: 1,
+      });
+      player.toolBar = ["pick_wood", "pistol", "rifle", null, null, null];
+      player.blockBar = ["brick", "plaster", "lantern", "stone", "plank", "chair"];
+      player.activeRow = "tools";
+      player.selected = 0;
+      player.clips = { pistol: 12, rifle: 30 };
+      player.energy = 100;
+      player.nightsSurvived = 0;
+      player.blocksMined = 0;
+      zombies.clear();
+      dayTime = 0.28;
+      playBtn.disabled = false;
+      playBtn.textContent = "Drop in";
+      enterPlay();
+      ui.toast("Find Lucky Loot Blocks. Fortify. Survive nights.");
+    }, 30);
   });
-  player.hotbar = ["pick_wood", "plaster", "chair", "table", "lantern", "carpet_red"];
-  player.nightsSurvived = 0;
-  player.blocksMined = 0;
-  zombies.clear();
-  dayTime = 0.22;
-  enterPlay();
-  ui.toast("Furnish the keep — walls, chairs, lanterns.");
 }
 
 function continueSave() {
@@ -172,8 +199,15 @@ window.addEventListener("keydown", (e) => {
     ui.panelOpen ? ui.hidePanel() : ui.showPanel();
   }
   if (e.code === "Space") player.wantJump = true;
+  if (e.code === "KeyQ") {
+    player.activeRow = player.activeRow === "tools" ? "blocks" : "tools";
+  }
+  if (e.code === "ShiftLeft" || e.code === "ShiftRight") player._sprint = true;
 });
-window.addEventListener("keyup", (e) => keys.delete(e.code));
+window.addEventListener("keyup", (e) => {
+  keys.delete(e.code);
+  if (e.code === "ShiftLeft" || e.code === "ShiftRight") player._sprint = false;
+});
 
 canvas.addEventListener("click", () => {
   if (!playing || ui.panelOpen) return;
@@ -188,11 +222,17 @@ window.addEventListener("mousemove", (e) => {
 });
 window.addEventListener("mousedown", (e) => {
   if (!playing || ui.panelOpen || "ontouchstart" in window) return;
-  if (e.button === 0) player.wantMine = true;
+  if (e.button === 0) {
+    player.wantMine = true;
+    player.wantFire = true;
+  }
   if (e.button === 2) player.wantPlace = true;
 });
 window.addEventListener("mouseup", (e) => {
-  if (e.button === 0) player.wantMine = false;
+  if (e.button === 0) {
+    player.wantMine = false;
+    player.wantFire = false;
+  }
 });
 window.addEventListener("contextmenu", (e) => e.preventDefault());
 window.addEventListener("wheel", (e) => {
@@ -243,9 +283,16 @@ joyEl.addEventListener("pointercancel", joyReset);
 btnMine.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   player.wantMine = true;
+  player.wantFire = true;
 });
-btnMine.addEventListener("pointerup", () => (player.wantMine = false));
-btnMine.addEventListener("pointercancel", () => (player.wantMine = false));
+btnMine.addEventListener("pointerup", () => {
+  player.wantMine = false;
+  player.wantFire = false;
+});
+btnMine.addEventListener("pointercancel", () => {
+  player.wantMine = false;
+  player.wantFire = false;
+});
 btnPlace.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   player.wantPlace = true;
@@ -304,7 +351,7 @@ function frame(now) {
 
     dayTime = (dayTime + dt / 180) % 1; // ~3 min full cycle
     const night = isNight();
-    if (night && !wasNight) ui.toast("Night falls. Hold the keep.");
+    if (night && !wasNight) ui.toast("Night falls. Weapons ready.");
     if (!night && wasNight) {
       player.nightsSurvived += 1;
       ui.toast(`Dawn. Nights endured: ${player.nightsSurvived}`);
@@ -313,11 +360,34 @@ function frame(now) {
     wasNight = night;
     applySky();
 
+    // Storm flashes at night
+    if (night) {
+      lightningT -= dt;
+      if (lightningT <= 0) {
+        flash.intensity = 1.8;
+        lightningT = 4 + Math.random() * 8;
+      }
+      flash.intensity = Math.max(0, flash.intensity - dt * 6);
+    } else {
+      flash.intensity = 0;
+    }
+
+    if ((player.wantFire || player.wantMine) && player.holdingGun()) {
+      if (player.tryFire(zombies)) viewmodel.pulseFire();
+    }
+
     player.update(dt);
+    viewmodel.setMode(player.viewMode());
+    viewmodel.update(dt, Math.hypot(player.move.x, player.move.z) > 0.1);
     zombies.update(dt, player, night);
     world.rebuildMesh();
 
-    ui.update(dt, dayTime, night, player.pos.y);
+    // Look-at target label (CMZ style)
+    const origin = camera.position;
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    const aim = world.raycast(origin, dir, 7);
+    ui.setLookAt(aim ? blockLookName(world.get(aim.x, aim.y, aim.z)) : "");
+    ui.update(dt);
 
     saveAcc += dt;
     if (saveAcc > 8) {
@@ -328,11 +398,11 @@ function frame(now) {
     if (player.dead) {
       document.getElementById("death-screen").hidden = false;
       document.getElementById("death-msg").textContent =
-        `Mined ${player.blocksMined} blocks · survived ${player.nightsSurvived} nights`;
+        `Distance ${player.distanceFromOrigin()} · nights ${player.nightsSurvived}`;
       persist();
     }
   } else if (playing) {
-    ui.update(dt, dayTime, isNight(), player.pos.y);
+    ui.update(dt);
   }
 
   renderer.render(scene, camera);
@@ -341,7 +411,3 @@ function frame(now) {
 
 resize();
 requestAnimationFrame(frame);
-
-// Preload a quiet empty mesh so first play feels faster
-world.generate(42);
-world.rebuildMesh();

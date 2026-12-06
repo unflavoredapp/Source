@@ -51,6 +51,7 @@ export const BLOCKS = {
   40: { id: 40, key: "banner", name: "Banner", color: 0xa83828, solid: false, opaque: false, hardness: 0.25, drops: "banner", dropCount: 1, shape: "banner", category: "furniture" },
   41: { id: 41, key: "carpet_gold", name: "Gold Runner", color: 0xb8963b, solid: false, opaque: false, hardness: 0.2, drops: "carpet_gold", dropCount: 1, shape: "carpet", category: "furniture" },
   42: { id: 42, key: "crate", name: "Crate", color: 0x8a6238, solid: true, opaque: false, hardness: 0.45, drops: "crate", dropCount: 1, shape: "crate", category: "furniture" },
+  43: { id: 43, key: "loot", name: "Lucky Loot Block", color: 0xd4a017, solid: true, opaque: false, hardness: 0.35, drops: null, dropCount: 0, shape: "loot", category: "furniture", loot: true },
 };
 
 export const ITEMS = {
@@ -94,12 +95,15 @@ export const ITEMS = {
   door: { key: "door", name: "Door", glyph: "🚪", place: 39, stack: 8, category: "furniture" },
   banner: { key: "banner", name: "Banner", glyph: "🏴", place: 40, stack: 16, category: "furniture" },
   crate: { key: "crate", name: "Crate", glyph: "☐", place: 42, stack: 16, category: "furniture" },
-  pick_wood: { key: "pick_wood", name: "Wood Pick", glyph: "⛏", tool: "pick", power: 1.0, place: null, stack: 1, category: "tools" },
-  pick_stone: { key: "pick_stone", name: "Stone Pick", glyph: "⛏", tool: "pick", power: 1.6, place: null, stack: 1, category: "tools" },
-  pick_iron: { key: "pick_iron", name: "Iron Pick", glyph: "⛏", tool: "pick", power: 2.3, place: null, stack: 1, category: "tools" },
-  sword_wood: { key: "sword_wood", name: "Wood Blade", glyph: "⚔", tool: "sword", power: 1.2, place: null, stack: 1, category: "tools" },
-  sword_iron: { key: "sword_iron", name: "Iron Blade", glyph: "⚔", tool: "sword", power: 2.0, place: null, stack: 1, category: "tools" },
-  torch: { key: "torch", name: "Torch Kit", glyph: "🔥", place: 31, stack: 16, category: "tools" },
+  pick_wood: { key: "pick_wood", name: "Wood Pick", glyph: "⛏", tool: "pick", power: 1.0, place: null, stack: 1, category: "tools", view: "pick" },
+  pick_stone: { key: "pick_stone", name: "Stone Pick", glyph: "⛏", tool: "pick", power: 1.6, place: null, stack: 1, category: "tools", view: "pick" },
+  pick_iron: { key: "pick_iron", name: "Iron Pick", glyph: "⛏", tool: "pick", power: 2.3, place: null, stack: 1, category: "tools", view: "pick" },
+  sword_wood: { key: "sword_wood", name: "Wood Blade", glyph: "⚔", tool: "sword", power: 1.2, place: null, stack: 1, category: "tools", view: "pick" },
+  sword_iron: { key: "sword_iron", name: "Iron Blade", glyph: "⚔", tool: "sword", power: 2.0, place: null, stack: 1, category: "tools", view: "pick" },
+  pistol: { key: "pistol", name: "Pistol", glyph: "🔫", tool: "gun", power: 12, place: null, stack: 1, category: "tools", view: "pistol", clip: 12, ammoItem: "ammo" },
+  rifle: { key: "rifle", name: "Assault Rifle", glyph: "︻", tool: "gun", power: 18, place: null, stack: 1, category: "tools", view: "rifle", clip: 30, ammoItem: "ammo" },
+  ammo: { key: "ammo", name: "Ammo", glyph: "▮", place: null, stack: 200, category: "tools" },
+  torch: { key: "torch", name: "Torch Kit", glyph: "🔥", place: 31, stack: 16, category: "tools", view: "block" },
 };
 
 function R(id, name, out, need, category) {
@@ -116,6 +120,9 @@ export const RECIPES = [
   R("pick_iron", "Iron Pick", { item: "pick_iron", count: 1 }, [{ item: "iron", count: 3 }, { item: "stick", count: 2 }], "tools"),
   R("sword_wood", "Wood Blade", { item: "sword_wood", count: 1 }, [{ item: "plank", count: 2 }, { item: "stick", count: 1 }], "tools"),
   R("sword_iron", "Iron Blade", { item: "sword_iron", count: 1 }, [{ item: "iron", count: 2 }, { item: "stick", count: 1 }], "tools"),
+  R("pistol", "Pistol", { item: "pistol", count: 1 }, [{ item: "iron", count: 4 }, { item: "plank", count: 1 }], "tools"),
+  R("rifle", "Assault Rifle", { item: "rifle", count: 1 }, [{ item: "iron", count: 8 }, { item: "gold", count: 1 }], "tools"),
+  R("ammo", "Ammo x20", { item: "ammo", count: 20 }, [{ item: "iron", count: 1 }, { item: "coal", count: 1 }], "tools"),
   R("torch", "Lantern", { item: "lantern", count: 1 }, [{ item: "coal", count: 1 }, { item: "stick", count: 1 }], "tools"),
 
   // Interior walls

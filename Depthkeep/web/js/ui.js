@@ -1,27 +1,33 @@
-import { ITEMS, RECIPES } from "./blocks.js";
+import { BLOCKS, ITEMS, RECIPES } from "./blocks.js";
 
 const CRAFT_FILTERS = [
   { id: "all", label: "All" },
   { id: "walls", label: "Walls" },
   { id: "furniture", label: "Furnish" },
-  { id: "tools", label: "Tools" },
+  { id: "tools", label: "Arms" },
 ];
 
 export class UI {
   constructor(player) {
     this.player = player;
-    this.hotbarEl = document.getElementById("hotbar");
+    this.toolsEl = document.getElementById("hotbar-tools");
+    this.blocksEl = document.getElementById("hotbar-blocks");
     this.hpFill = document.getElementById("hp-fill");
-    this.timeFill = document.getElementById("time-fill");
-    this.timeLabel = document.getElementById("time-label");
-    this.depthLabel = document.getElementById("depth-label");
+    this.hpPct = document.getElementById("hp-pct");
+    this.energyFill = document.getElementById("energy-fill");
+    this.energyPct = document.getElementById("energy-pct");
+    this.distanceLabel = document.getElementById("distance-label");
+    this.lookatLabel = document.getElementById("lookat-label");
+    this.weaponReadout = document.getElementById("weapon-readout");
     this.toastEl = document.getElementById("toast");
     this.panel = document.getElementById("panel");
     this.craftBody = document.getElementById("tab-craft");
     this.invBody = document.getElementById("tab-inv");
+    this.mineBtn = document.getElementById("btn-mine");
     this.toastTimer = 0;
     this._hotbarSig = "";
     this.craftFilter = "all";
+    this.lookAtName = "";
     this.bindPanel();
     this.renderHotbar(true);
   }
@@ -63,53 +69,87 @@ export class UI {
     this.toastTimer = 2.2;
   }
 
-  update(dt, dayT, isNight, depthY) {
+  setLookAt(name) {
+    this.lookAtName = name || "";
+  }
+
+  update(dt) {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toastEl.hidden = true;
     }
-    const hp = this.player.health / this.player.maxHealth;
+    const p = this.player;
+    const hp = p.health / p.maxHealth;
+    const en = p.energy / p.maxEnergy;
     this.hpFill.style.transform = `scaleX(${Math.max(0, hp)})`;
-    this.timeFill.style.transform = `scaleX(${dayT})`;
-    this.timeLabel.textContent = isNight ? "Night" : "Day";
-    const depth = Math.max(0, Math.floor(20 - depthY));
-    this.depthLabel.textContent = depth <= 0 ? "Surface keep" : `Depth ${depth}m`;
+    this.energyFill.style.transform = `scaleX(${Math.max(0, en)})`;
+    this.hpPct.textContent = `${Math.max(0, Math.round(p.health))}%`;
+    this.energyPct.textContent = `${Math.max(0, Math.round(p.energy))}%`;
+
+    const band = p.distanceBand();
+    this.distanceLabel.textContent = `${band.lo}-${band.hi}${band.max ? " Max" : ""}`;
+    this.lookatLabel.textContent = this.lookAtName;
+
+    const item = ITEMS[p.selectedItem];
+    if (item?.tool === "gun") {
+      const clip = p.clips[p.selectedItem] || 0;
+      const reserve = p.count("ammo");
+      this.weaponReadout.textContent = `${item.name} ${clip}/${reserve}`;
+      this.mineBtn?.classList.add("fire-mode");
+      if (this.mineBtn) this.mineBtn.textContent = "🔫";
+    } else {
+      this.weaponReadout.textContent = item?.name || "Bare Hands";
+      this.mineBtn?.classList.remove("fire-mode");
+      if (this.mineBtn) this.mineBtn.textContent = "⛏";
+    }
+
     this.renderHotbar();
   }
 
   hotbarSignature() {
     const p = this.player;
-    return p.hotbar.map((k) => `${k}:${p.count(k) || 0}`).join("|") + `#${p.selected}`;
+    return (
+      p.toolBar.join(",") +
+      "|" +
+      p.blockBar.join(",") +
+      `#${p.activeRow}:${p.selected}` +
+      `#${p.count("ammo")}`
+    );
+  }
+
+  renderRow(el, rowKeys, rowName) {
+    el.innerHTML = "";
+    rowKeys.forEach((key, i) => {
+      const slot = document.createElement("button");
+      slot.type = "button";
+      const active = this.player.activeRow === rowName && this.player.selected === i;
+      slot.className = "slot" + (active ? " selected" : "");
+      const item = key ? ITEMS[key] : null;
+      const count = key ? this.player.count(key) : 0;
+      slot.innerHTML = `<span class="glyph">${item?.glyph || ""}</span>${
+        count > 1 ? `<span class="count">${count}</span>` : ""
+      }`;
+      slot.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.player.activeRow = rowName;
+        this.player.selected = i;
+        this.renderHotbar(true);
+      });
+      el.appendChild(slot);
+    });
   }
 
   renderHotbar(force = false) {
     const sig = this.hotbarSignature();
     if (!force && sig === this._hotbarSig) return;
     this._hotbarSig = sig;
-    const p = this.player;
-    this.hotbarEl.innerHTML = "";
-    p.hotbar.forEach((key, i) => {
-      const slot = document.createElement("button");
-      slot.type = "button";
-      slot.className = "slot" + (i === p.selected ? " selected" : "");
-      const item = ITEMS[key];
-      const count = key ? p.count(key) : 0;
-      slot.innerHTML = `<span class="glyph">${item?.glyph || ""}</span>${
-        count > 1 ? `<span class="count">${count}</span>` : ""
-      }`;
-      slot.addEventListener("click", (e) => {
-        e.stopPropagation();
-        p.selected = i;
-        this.renderHotbar(true);
-      });
-      this.hotbarEl.appendChild(slot);
-    });
+    this.renderRow(this.toolsEl, this.player.toolBar, "tools");
+    this.renderRow(this.blocksEl, this.player.blockBar, "blocks");
   }
 
   renderCraft() {
     const p = this.player;
     this.craftBody.innerHTML = "";
-
     const filters = document.createElement("div");
     filters.className = "craft-filters";
     for (const f of CRAFT_FILTERS) {
@@ -128,7 +168,6 @@ export class UI {
     const list = RECIPES.filter(
       (r) => this.craftFilter === "all" || r.category === this.craftFilter
     );
-
     for (const recipe of list) {
       const ok = recipe.need.every((n) => p.count(n.item) >= n.count);
       const row = document.createElement("div");
@@ -136,10 +175,9 @@ export class UI {
       const needStr = recipe.need
         .map((n) => `${ITEMS[n.item]?.glyph || ""} ${n.count} ${ITEMS[n.item]?.name || n.item}`)
         .join(" · ");
-      const tag = recipe.category ? `<em class="tag">${recipe.category}</em>` : "";
       row.innerHTML = `
         <div class="craft-meta">
-          <strong>${ITEMS[recipe.out.item]?.glyph || ""} ${recipe.name} ${tag}</strong>
+          <strong>${ITEMS[recipe.out.item]?.glyph || ""} ${recipe.name}</strong>
           <small>${needStr}</small>
         </div>
       `;
@@ -154,15 +192,11 @@ export class UI {
         for (const n of recipe.need) p.takeItem(n.item, n.count);
         p.addItem(recipe.out.item, recipe.out.count);
         const out = ITEMS[recipe.out.item];
-        if (out?.tool || out?.place) {
-          const idx = p.hotbar.findIndex((h) => !h || (!ITEMS[h]?.tool && p.count(h) <= 0));
-          if (out.tool) {
-            const t = p.hotbar.findIndex((h) => !h || !ITEMS[h]?.tool);
-            if (t >= 0) p.hotbar[t] = recipe.out.item;
-            else p.hotbar[0] = recipe.out.item;
-          } else if (idx >= 0 && !p.hotbar.includes(recipe.out.item)) {
-            p.hotbar[idx] = recipe.out.item;
-          }
+        if (out?.tool) {
+          const t = p.toolBar.findIndex((h) => !h);
+          if (t >= 0) p.toolBar[t] = recipe.out.item;
+          else p.toolBar[0] = recipe.out.item;
+          p.activeRow = "tools";
         }
         this.toast(`Crafted ${recipe.name}`);
         this.renderCraft();
@@ -181,17 +215,10 @@ export class UI {
       this.invBody.innerHTML = "<p>Pack is empty. Dig.</p>";
       return;
     }
-    const order = ["furniture", "walls", "tools", "terrain"];
-    keys.sort((a, b) => {
-      const ca = order.indexOf(ITEMS[a]?.category || "terrain");
-      const cb = order.indexOf(ITEMS[b]?.category || "terrain");
-      return ca - cb || a.localeCompare(b);
-    });
     for (const key of keys) {
       const row = document.createElement("div");
       row.className = "inv-row";
-      const cat = ITEMS[key]?.category || "";
-      row.innerHTML = `<span>${ITEMS[key]?.glyph || ""} ${ITEMS[key]?.name || key} <em class="tag">${cat}</em></span><strong>×${p.count(key)}</strong>`;
+      row.innerHTML = `<span>${ITEMS[key]?.glyph || ""} ${ITEMS[key]?.name || key}</span><strong>×${p.count(key)}</strong>`;
       if (ITEMS[key]?.place || ITEMS[key]?.tool) {
         const btn = document.createElement("button");
         btn.className = "ghost-btn";
@@ -199,7 +226,13 @@ export class UI {
         btn.style.padding = "6px 10px";
         btn.style.fontSize = "0.8rem";
         btn.addEventListener("click", () => {
-          p.hotbar[p.selected] = key;
+          if (ITEMS[key]?.tool) {
+            p.toolBar[p.selected] = key;
+            p.activeRow = "tools";
+          } else {
+            p.blockBar[p.selected] = key;
+            p.activeRow = "blocks";
+          }
           this.renderHotbar(true);
           this.toast(`${ITEMS[key].name} equipped`);
         });
@@ -208,4 +241,8 @@ export class UI {
       this.invBody.appendChild(row);
     }
   }
+}
+
+export function blockLookName(id) {
+  return BLOCKS[id]?.name || "";
 }

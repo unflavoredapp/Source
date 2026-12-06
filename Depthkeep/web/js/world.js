@@ -2,9 +2,9 @@ import * as THREE from "three";
 import { AIR, BLOCKS, blockColor, isOpaque, isShaped, isSolid } from "./blocks.js";
 import { createFurnitureMesh } from "./furniture.js";
 
-export const WORLD_W = 64;
-export const WORLD_H = 36;
-export const WORLD_D = 64;
+export const WORLD_W = 56;
+export const WORLD_H = 40;
+export const WORLD_D = 56;
 
 function hash2(x, z) {
   let n = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
@@ -71,30 +71,47 @@ export class World {
   generate(seed = 1) {
     const sx = seed * 17.13;
     const sz = seed * 29.71;
+    const cx0 = this.sizeX / 2;
+    const cz0 = this.sizeZ / 2;
     for (let z = 0; z < this.sizeZ; z++) {
       for (let x = 0; x < this.sizeX; x++) {
+        // Mountain ridges + deep central valley (CMZ-style verticality)
         const hNoise = fbm(x + sx, z + sz);
-        const surface = Math.floor(10 + hNoise * 14);
+        const ridge = Math.abs(fbm(x * 0.7 + sx * 2, z * 0.7 + sz * 2) - 0.5) * 2;
+        const dx = (x - cx0) / cx0;
+        const dz = (z - cz0) / cz0;
+        const valley = Math.min(1, Math.hypot(dx * 1.1, dz * 0.85));
+        const surface = Math.floor(
+          6 + hNoise * 10 + ridge * 18 + valley * 12
+        );
+        const capped = Math.min(this.sizeY - 6, surface);
         for (let y = 0; y < this.sizeY; y++) {
           let id = AIR;
           if (y === 0) id = 11;
-          else if (y < surface - 4) {
+          else if (y < capped - 5) {
             const oreRoll = hash2(x * 3.1 + y, z * 5.7 + seed);
-            if (y < 8 && oreRoll > 0.97) id = 8;
-            else if (y < 12 && oreRoll > 0.93) id = 7;
+            if (y < 10 && oreRoll > 0.97) id = 8;
+            else if (y < 16 && oreRoll > 0.93) id = 7;
             else if (oreRoll > 0.88) id = 6;
             else id = 3;
-          } else if (y < surface) id = 2;
-          else if (y === surface) id = 1;
+          } else if (y < capped) id = 2;
+          else if (y === capped) id = capped > 28 ? 3 : 1; // rocky peaks
           this.blocks[this.idx(x, y, z)] = id;
         }
 
-        // trees — keep the map center open for the starter keep
-        const distCenter = Math.hypot(x - this.sizeX / 2, z - this.sizeZ / 2);
-        if (distCenter > 8 && surface + 5 < this.sizeY && hash2(x + seed, z - seed) > 0.97) {
+        // Forested slopes
+        const distCenter = Math.hypot(x - cx0, z - cz0);
+        if (
+          distCenter > 10 &&
+          capped < 30 &&
+          capped + 5 < this.sizeY &&
+          hash2(x + seed, z - seed) > 0.965
+        ) {
           const trunkH = 3 + Math.floor(hash2(z, x) * 3);
-          for (let t = 1; t <= trunkH; t++) this.set(x, surface + t, z, 4);
-          const top = surface + trunkH;
+          for (let t = 1; t <= trunkH; t++) {
+            if (capped + t < this.sizeY) this.blocks[this.idx(x, capped + t, z)] = 4;
+          }
+          const top = capped + trunkH;
           for (let ly = -1; ly <= 2; ly++) {
             const r = ly > 0 ? 1 : 2;
             for (let lz = -r; lz <= r; lz++) {
@@ -103,11 +120,27 @@ export class World {
                 const tx = x + lx;
                 const ty = top + ly;
                 const tz = z + lz;
-                if (this.inBounds(tx, ty, tz) && this.get(tx, ty, tz) === AIR) {
-                  this.set(tx, ty, tz, 5);
+                if (this.inBounds(tx, ty, tz) && this.blocks[this.idx(tx, ty, tz)] === AIR) {
+                  this.blocks[this.idx(tx, ty, tz)] = 5;
                 }
               }
             }
+          }
+        }
+      }
+    }
+
+    // Floating cloud plates
+    for (let i = 0; i < 18; i++) {
+      const bx = 4 + Math.floor(hash2(i, seed) * (this.sizeX - 10));
+      const bz = 4 + Math.floor(hash2(seed, i + 3) * (this.sizeZ - 10));
+      const by = Math.min(this.sizeY - 3, 30 + Math.floor(hash2(i * 2, seed) * 6));
+      const rw = 2 + Math.floor(hash2(i, i) * 2);
+      for (let oz = -rw; oz <= rw; oz++) {
+        for (let ox = -rw; ox <= rw; ox++) {
+          if (Math.hypot(ox, oz) > rw + 0.2) continue;
+          if (this.inBounds(bx + ox, by, bz + oz) && this.blocks[this.idx(bx + ox, by, bz + oz)] === AIR) {
+            this.blocks[this.idx(bx + ox, by, bz + oz)] = 15;
           }
         }
       }
@@ -179,13 +212,66 @@ export class World {
     this.set(cx + 2, padY + 1, roomMinZ + 1, 33); // barrel
     this.set(cx - 1, padY + 1, cz - 1, 42); // crate
 
+    // Lucky loot blocks scattered near ridges
+    for (let i = 0; i < 6; i++) {
+      const lx = 6 + Math.floor(hash2(i + 9, seed + 1) * (this.sizeX - 12));
+      const lz = 6 + Math.floor(hash2(seed + 2, i + 4) * (this.sizeZ - 12));
+      let ly = 8;
+      for (let y = this.sizeY - 2; y >= 1; y--) {
+        if (isSolid(this.get(lx, y, lz))) {
+          ly = y + 1;
+          break;
+        }
+      }
+      if (ly < this.sizeY - 1) this.set(lx, ly, lz, 43);
+    }
+
     // Outer keep towers
     this.set(cx - 4, padY + 1, cz - 4, 9);
     this.set(cx - 4, padY + 2, cz - 4, 9);
     this.set(cx + 4, padY + 1, cz - 4, 9);
     this.set(cx + 4, padY + 2, cz - 4, 9);
 
-    this.spawn = { x: cx + 0.5, y: padY + 1.2, z: cz + 3.8 };
+    // Distant landmark tower (vista)
+    const tx = Math.min(this.sizeX - 8, cx + 18);
+    const tz = Math.max(8, cz - 20);
+    let baseY = 8;
+    for (let y = this.sizeY - 1; y >= 0; y--) {
+      if (isSolid(this.get(tx, y, tz))) {
+        baseY = y;
+        break;
+      }
+    }
+    for (let ty = 1; ty <= 18; ty++) {
+      const r = ty < 6 ? 2 : ty < 12 ? 1 : 0;
+      for (let oz = -r; oz <= r; oz++) {
+        for (let ox = -r; ox <= r; ox++) {
+          if (Math.abs(ox) === r || Math.abs(oz) === r || r === 0) {
+            this.set(tx + ox, baseY + ty, tz + oz, 20);
+          }
+        }
+      }
+      if (ty % 5 === 0) this.set(tx, baseY + ty, tz, 8); // gold accent
+    }
+
+    // Spawn on a ridge overlooking the keep/valley
+    const spawnX = Math.max(4, cx - 10);
+    const spawnZ = Math.min(this.sizeZ - 4, cz + 12);
+    let spawnY = padY + 1;
+    for (let y = this.sizeY - 2; y >= 1; y--) {
+      if (isSolid(this.get(spawnX, y, spawnZ)) && !isSolid(this.get(spawnX, y + 1, spawnZ))) {
+        spawnY = y + 1;
+        break;
+      }
+    }
+    // Clear lookout pad
+    for (let oz = -2; oz <= 2; oz++) {
+      for (let ox = -2; ox <= 2; ox++) {
+        this.set(spawnX + ox, spawnY - 1, spawnZ + oz, 14);
+        for (let oy = 0; oy < 4; oy++) this.set(spawnX + ox, spawnY + oy, spawnZ + oz, AIR);
+      }
+    }
+    this.spawn = { x: spawnX + 0.5, y: spawnY + 0.05, z: spawnZ + 0.5 };
     this.dirty = true;
   }
 

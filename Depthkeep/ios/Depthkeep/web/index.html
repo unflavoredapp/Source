@@ -20,26 +20,33 @@
   <div id="app">
     <canvas id="game"></canvas>
 
-    <div id="crosshair" aria-hidden="true"></div>
+    <div id="crosshair" aria-hidden="true">+</div>
 
-    <header id="hud-top" class="hud">
-      <div class="brand-lockup">
-        <span class="brand">Depthkeep</span>
-        <span id="depth-label" class="meta">Surface</span>
+    <div id="compass" class="hud" aria-hidden="true">
+      <div id="compass-track"></div>
+    </div>
+
+    <header id="hud-top" class="hud cmz-top">
+      <div class="stat-cluster">
+        <div class="stat-line"><span class="plus">+</span><span id="hp-pct">100%</span></div>
+        <div class="seg-bar"><div id="hp-fill" class="seg-fill hp"></div></div>
       </div>
-      <div class="vitals">
-        <div class="bar-wrap" title="Health">
-          <span class="bar-label">HP</span>
-          <div class="bar"><div id="hp-fill" class="bar-fill hp"></div></div>
-        </div>
-        <div class="bar-wrap" title="Day cycle">
-          <span class="bar-label" id="time-label">Day</span>
-          <div class="bar"><div id="time-fill" class="bar-fill time"></div></div>
-        </div>
+      <div class="stat-cluster">
+        <div class="stat-line energy"><span class="bolt">⚡</span><span id="energy-pct">100%</span></div>
+        <div class="seg-bar"><div id="energy-fill" class="seg-fill energy"></div></div>
+      </div>
+      <div class="distance-cluster">
+        <div class="distance-title">Distance</div>
+        <div id="distance-label">0-0</div>
+        <div id="lookat-label" class="lookat"></div>
       </div>
     </header>
 
-    <div id="hotbar" class="hud"></div>
+    <div id="weapon-readout" class="hud">Bare Hands</div>
+    <div id="hotbar" class="hud dual">
+      <div id="hotbar-tools" class="hotbar-row"></div>
+      <div id="hotbar-blocks" class="hotbar-row"></div>
+    </div>
 
     <div id="touch-layer" class="hud">
       <div id="joystick" class="joystick">
@@ -48,7 +55,7 @@
       <div id="action-pad">
         <button type="button" id="btn-jump" class="act-btn" aria-label="Jump">⤒</button>
         <button type="button" id="btn-place" class="act-btn place" aria-label="Place">▣</button>
-        <button type="button" id="btn-mine" class="act-btn mine" aria-label="Mine">⛏</button>
+        <button type="button" id="btn-mine" class="act-btn mine" aria-label="Mine / Fire">⛏</button>
       </div>
     </div>
 
@@ -64,12 +71,12 @@
         <div id="tab-craft" class="tab-body"></div>
         <div id="tab-inv" class="tab-body" hidden></div>
         <div id="tab-help" class="tab-body" hidden>
-          <p><strong>Depthkeep</strong> is an original dig-build-defend sandbox inspired by classic voxel survival.</p>
+          <p><strong>Depthkeep</strong> is an original FPS voxel sandbox inspired by classic dig-and-survive keep games.</p>
           <ul>
-            <li>Drag the right half of the screen to look; left stick to move.</li>
-            <li>Hold <em>Mine</em> to dig. <em>Place</em> walls, carpets, and furniture.</li>
-            <li>Craft interior finishes (plaster, panels, glass) and furnish rooms.</li>
-            <li>Nights bring the horde — a furnished keep still needs thick walls.</li>
+            <li>Look / move like an FPS. Hotbar: pick, pistol, rifle, blocks.</li>
+            <li>Mine mountains, place walls &amp; furniture, fortify a keep.</li>
+            <li>Distance from spawn raises night threat — bring ammo.</li>
+            <li>Compass, health %, and weapon readout stay on-screen.</li>
           </ul>
         </div>
         <button type="button" id="close-panel" class="primary-btn">Back to dig</button>
@@ -83,9 +90,9 @@
       <div class="title-content">
         <p class="eyebrow">Dig · Build · Endure</p>
         <h1>Depthkeep</h1>
-        <p class="lede">Carve a mine, raise a keep, and hold the night against the crawling dark.</p>
+        <p class="lede">Mine the mountains, raise a keep, and fight the dark with steel and gunfire.</p>
         <div class="title-actions">
-          <button type="button" id="btn-play" class="primary-btn">Enter the shaft</button>
+          <button type="button" id="btn-play" class="primary-btn">Drop in</button>
           <button type="button" id="btn-continue" class="ghost-btn" hidden>Continue dig</button>
         </div>
         <p class="fineprint">Portrait play · progress saves on this device</p>

@@ -16,39 +16,52 @@ export class Player {
     this.onGround = false;
     this.health = 100;
     this.maxHealth = 100;
+    this.energy = 100;
+    this.maxEnergy = 100;
     this.inventory = emptyInventory();
     Object.assign(this.inventory, {
       dirt: 12,
       wood: 16,
       plank: 8,
-      stone: 8,
-      coal: 2,
-      brick: 8,
+      stone: 12,
+      coal: 4,
+      iron: 6,
+      brick: 16,
       plaster: 12,
       stick: 8,
       pick_wood: 1,
+      pistol: 1,
+      rifle: 1,
+      ammo: 90,
+      lantern: 4,
       chair: 2,
-      table: 1,
-      lantern: 2,
-      carpet_red: 4,
     });
-    this.hotbar = ["pick_wood", "plaster", "chair", "table", "lantern", "carpet_red"];
+    // CMZ-style dual rows: tools/weapons + building blocks
+    this.toolBar = ["pick_wood", "pistol", "rifle", null, null, null];
+    this.blockBar = ["brick", "plaster", "lantern", "stone", "plank", "chair"];
+    this.activeRow = "tools"; // tools | blocks
     this.selected = 0;
     this.mining = null;
     this.mineProgress = 0;
     this.wantMine = false;
     this.wantPlace = false;
     this.wantJump = false;
+    this.wantFire = false;
     this.move = { x: 0, z: 0 };
     this.speed = 5.2;
     this.dead = false;
     this.nightsSurvived = 0;
     this.blocksMined = 0;
     this.invuln = 0;
+    this.origin = new THREE.Vector3();
+    this.fireCd = 0;
+    this.clips = { pistol: 12, rifle: 30 };
+    this.lastShot = null;
   }
 
   spawnAt(spawn) {
     this.pos.set(spawn.x, spawn.y, spawn.z);
+    this.origin.set(spawn.x, spawn.y, spawn.z);
     this.vel.set(0, 0, 0);
     this.health = this.maxHealth;
     this.dead = false;
@@ -56,8 +69,44 @@ export class Player {
     this.syncCamera();
   }
 
+  distanceFromOrigin() {
+    return Math.floor(this.pos.distanceTo(this.origin));
+  }
+
+  viewMode() {
+    const item = ITEMS[this.selectedItem];
+    if (!item) return "hands";
+    if (item?.view) return item.view;
+    if (item?.place) return "block";
+    return "pick";
+  }
+
+  holdingGun() {
+    return ITEMS[this.selectedItem]?.tool === "gun";
+  }
+
+  get activeBar() {
+    return this.activeRow === "blocks" ? this.blockBar : this.toolBar;
+  }
+
   get selectedItem() {
-    return this.hotbar[this.selected];
+    return this.activeBar[this.selected];
+  }
+
+  get hotbar() {
+    return this.activeBar;
+  }
+
+  set hotbar(v) {
+    // allow assign during load/start
+    if (Array.isArray(v)) this.toolBar = v;
+  }
+
+  distanceBand() {
+    const d = this.distanceFromOrigin();
+    const lo = d;
+    const hi = d + 8 + Math.floor(d * 0.05);
+    return { lo, hi, max: hi > 80 };
   }
 
   count(item) {
@@ -68,9 +117,9 @@ export class Player {
     if (!ITEMS[item]) return;
     const stack = ITEMS[item].stack || 64;
     this.inventory[item] = Math.min(stack, (this.inventory[item] || 0) + n);
-    if (!this.hotbar.includes(item) && ITEMS[item].place) {
-      const empty = this.hotbar.findIndex((h) => !h || this.count(h) <= 0);
-      if (empty >= 0) this.hotbar[empty] = item;
+    if (ITEMS[item].place && !this.blockBar.includes(item) && !this.toolBar.includes(item)) {
+      const empty = this.blockBar.findIndex((h) => !h || this.count(h) <= 0);
+      if (empty >= 0) this.blockBar[empty] = item;
     }
   }
 
@@ -149,13 +198,19 @@ export class Player {
       .addScaledVector(right, this.move.x);
     if (wish.lengthSq() > 1) wish.normalize();
 
-    this.vel.x = wish.x * this.speed;
-    this.vel.z = wish.z * this.speed;
+    const sprinting = wish.lengthSq() > 0.01 && this.energy > 0 && (this._sprint || false);
+    const spd = this.speed * (sprinting ? 1.35 : 1);
+    if (sprinting) this.energy = Math.max(0, this.energy - 18 * dt);
+    else this.energy = Math.min(this.maxEnergy, this.energy + 12 * dt);
+
+    this.vel.x = wish.x * spd;
+    this.vel.z = wish.z * spd;
     this.vel.y -= 18 * dt;
-    if (this.wantJump && this.onGround) {
+    if (this.wantJump && this.onGround && this.energy > 8) {
       this.vel.y = 7.4;
       this.onGround = false;
       this.wantJump = false;
+      this.energy = Math.max(0, this.energy - 8);
     }
 
     // axis-separated collision
@@ -185,10 +240,44 @@ export class Player {
     this.syncCamera();
   }
 
+  tryFire(zombies) {
+    if (!this.holdingGun() || this.fireCd > 0) return false;
+    const key = this.selectedItem;
+    const def = ITEMS[key];
+    if (!def) return false;
+    if ((this.clips[key] || 0) <= 0) {
+      // reload from reserve
+      if (this.count("ammo") <= 0) return false;
+      const need = def.clip || 12;
+      const take = Math.min(need, this.count("ammo"));
+      this.takeItem("ammo", take);
+      this.clips[key] = take;
+    }
+    this.clips[key] -= 1;
+    this.fireCd = key === "rifle" ? 0.11 : 0.28;
+    this.lastShot = { t: 0.05 };
+    // Hitscan zombies
+    const origin = this.camera.position.clone();
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    if (zombies?.rayHit) {
+      const z = zombies.rayHit(origin, dir, 48);
+      if (z) z.hp -= def.power;
+    }
+    return true;
+  }
+
   handleMinePlace(dt) {
+    this.fireCd = Math.max(0, this.fireCd - dt);
     const origin = this.camera.position.clone();
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
     const hit = this.world.raycast(origin, dir, 6.5);
+
+    if (this.holdingGun()) {
+      // guns don't mine
+      this.mining = null;
+      this.mineProgress = 0;
+      return;
+    }
 
     if (this.wantMine && hit) {
       const key = `${hit.x},${hit.y},${hit.z}`;
@@ -206,8 +295,16 @@ export class Player {
         const id = this.world.get(hit.x, hit.y, hit.z);
         const def = BLOCKS[id];
         this.world.set(hit.x, hit.y, hit.z, AIR);
-        if (def?.drops) this.addItem(def.drops, def.dropCount || 1);
+        if (def?.loot) {
+          this.addItem("ammo", 12 + Math.floor(Math.random() * 20));
+          this.addItem("iron", 1 + Math.floor(Math.random() * 3));
+          if (Math.random() > 0.5) this.addItem("gold", 1);
+          if (Math.random() > 0.6) this.addItem("brick", 4);
+        } else if (def?.drops) {
+          this.addItem(def.drops, def.dropCount || 1);
+        }
         this.blocksMined += 1;
+        this.energy = Math.max(0, this.energy - 2);
         this.mining = null;
         this.mineProgress = 0;
       }
@@ -253,6 +350,7 @@ export class Player {
   serialize() {
     return {
       pos: [this.pos.x, this.pos.y, this.pos.z],
+      origin: [this.origin.x, this.origin.y, this.origin.z],
       yaw: this.yaw,
       pitch: this.pitch,
       health: this.health,
@@ -261,20 +359,32 @@ export class Player {
       selected: this.selected,
       nightsSurvived: this.nightsSurvived,
       blocksMined: this.blocksMined,
+      clips: { ...this.clips },
+      energy: this.energy,
+      toolBar: [...this.toolBar],
+      blockBar: [...this.blockBar],
+      activeRow: this.activeRow,
     };
   }
 
   load(data) {
     if (!data) return;
     this.pos.fromArray(data.pos || [0, 20, 0]);
+    if (data.origin) this.origin.fromArray(data.origin);
+    else this.origin.copy(this.pos);
     this.yaw = data.yaw ?? 0;
     this.pitch = data.pitch ?? -0.15;
     this.health = data.health ?? 100;
+    this.energy = data.energy ?? 100;
     this.inventory = { ...emptyInventory(), ...this.inventory, ...(data.inventory || {}) };
-    this.hotbar = data.hotbar || this.hotbar;
+    if (data.toolBar) this.toolBar = data.toolBar;
+    else if (data.hotbar) this.toolBar = data.hotbar;
+    if (data.blockBar) this.blockBar = data.blockBar;
+    this.activeRow = data.activeRow || "tools";
     this.selected = data.selected || 0;
     this.nightsSurvived = data.nightsSurvived || 0;
     this.blocksMined = data.blocksMined || 0;
+    this.clips = { pistol: 12, rifle: 30, ...(data.clips || {}) };
     this.dead = false;
     this.syncCamera();
   }

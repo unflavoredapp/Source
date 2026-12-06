@@ -155,6 +155,15 @@ export function createFurnitureMesh(shape, color) {
       g.add(box(0.55, 0.7, 0.04, color || 0xa83828, 0, 0.55, -0.1));
       break;
     }
+    case "loot": {
+      g.add(box(0.92, 0.22, 0.92, 0x6b2a1a, 0, 0.12, 0));
+      g.add(box(0.78, 0.08, 0.78, 0x1a2030, 0, 0.24, 0, { emissive: 0x204060, emissiveIntensity: 0.35 }));
+      g.add(box(0.16, 0.28, 0.08, 0xffc040, 0, 0.42, 0, { emissive: 0xffaa00, emissiveIntensity: 1.1 }));
+      const glow = new THREE.PointLight(0xffaa33, 0.85, 5);
+      glow.position.set(0, 0.5, 0);
+      g.add(glow);
+      break;
+    }
     default: {
       g.add(box(0.6, 0.6, 0.6, wood, 0, 0.3, 0));
     }
