@@ -222,12 +222,25 @@ export class Player {
 
     this.vel.x = wish.x * spd;
     this.vel.z = wish.z * spd;
-    this.vel.y -= 18 * dt;
-    if (this.wantJump && this.onGround && this.energy > 8) {
-      this.vel.y = 7.4;
-      this.onGround = false;
+
+    // Climb shafts / mine ladders (blocks tagged climb)
+    const footId = this.world.get(Math.floor(this.pos.x), Math.floor(this.pos.y), Math.floor(this.pos.z));
+    const bodyId = this.world.get(Math.floor(this.pos.x), Math.floor(this.pos.y + 1), Math.floor(this.pos.z));
+    const onLadder = !!(BLOCKS[footId]?.climb || BLOCKS[bodyId]?.climb);
+    if (onLadder) {
+      this.vel.y = 0;
+      if (this.wantJump || this.move.z > 0.2) this.vel.y = 4.2;
+      else if (this.move.z < -0.2) this.vel.y = -4.2;
+      this.onGround = true;
       this.wantJump = false;
-      this.energy = Math.max(0, this.energy - 8);
+    } else {
+      this.vel.y -= 18 * dt;
+      if (this.wantJump && this.onGround && this.energy > 8) {
+        this.vel.y = 7.4;
+        this.onGround = false;
+        this.wantJump = false;
+        this.energy = Math.max(0, this.energy - 8);
+      }
     }
 
     // axis-separated collision

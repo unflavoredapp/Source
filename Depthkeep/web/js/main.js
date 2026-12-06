@@ -152,23 +152,38 @@ function startNew() {
         const k = sampleKeys[i];
         player.inventory[k] = (player.inventory[k] || 0) + 12;
       }
-      player.toolBar = ["pick_wood", "axe", "pistol", "compass", null, null, null, null, null, null];
+      player.toolBar = ["pick_wood", "axe", "pistol", "compass", "workbench_oak", null, null, null, null, null];
       player.blockBar = [
+        "timber_support_oak",
+        "mine_ladder_oak",
+        "tent_canvas",
+        "firepit_granite",
+        "generator_steel",
+        "railing_oak",
         "brick",
-        "plaster_crimson",
-        "glass_azure",
-        "plank",
         "lantern",
         "door",
-        "stairs_umber",
         "loot",
-        null,
-        null,
       ].map((k) => (k && ITEMS[k] ? k : null));
       player.clips = { pistol: 12, shotgun: 0, rifle: 0, smg: 0, lmg: 0, bolt_rifle: 0, laser_rifle: 0 };
       console.info(
-        `[Depthkeep] catalog: ${CATALOG_STATS.blocks} blocks · mine deeper/farther for Bloodstone · craft guns from the menu`
+        `[Depthkeep] catalog: ${CATALOG_STATS.blocks} blocks · underground/survival/industrial/architecture families · mine deeper for Bloodstone`
       );
+      // Sample bunker + camp kit so the new systems are immediately placeable
+      for (const k of [
+        "timber_support_oak",
+        "mine_ladder_oak",
+        "air_duct_steel",
+        "rail_track_iron",
+        "firepit_granite",
+        "tent_canvas",
+        "workbench_oak",
+        "generator_steel",
+        "railing_oak",
+        "fern",
+      ]) {
+        if (ITEMS[k]) player.inventory[k] = (player.inventory[k] || 0) + 8;
+      }
       player.activeRow = "tools";
       player.selected = 0;
       player.energy = 100;

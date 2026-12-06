@@ -54,24 +54,89 @@ const MATERIAL_SUBS = [
   { id: "glass", label: "Glass / Crystal", match: (r) => r.id.startsWith("glass_") || r.id.startsWith("crystal_") || r.id.startsWith("glowcube_") },
   { id: "metal", label: "Metal / Alloy", match: (r) => r.id.startsWith("metal_") || r.id.startsWith("alloy_") || r.id.startsWith("castle_") },
   { id: "hell", label: "Hell / Blood", match: (r) => r.id.startsWith("hell_") || r.id.startsWith("hellflesh_") || r.id.includes("blood") },
+  {
+    id: "formations",
+    label: "Natural Formations",
+    match: (r) =>
+      /^(limestone_formation|stalactite_rock|stalagmite_rock|cave_crystal|root_soil|frozen_dirt|permafrost|wet_stone|moss_log|volcanic_glass|lava_crust|coral_block|salt_formation|fossil_block|ruin_stone|cave_mushroom)/.test(
+        r.id
+      ),
+  },
   { id: "wallpaper", label: "Wallpaper", match: (r) => r.id.startsWith("wallpaper_") },
   { id: "panel", label: "Panels", match: (r) => r.id.startsWith("plank_") || r.id.startsWith("half_timber_") },
 ];
 
 const STRUCTURE_SUBS = [
   { id: "core", label: "Core Set", match: (r) => r.category === "furniture" && !r.id.includes("_") },
+  {
+    id: "underground",
+    label: "Underground",
+    match: (r) =>
+      /^(timber_support|timber_brace|stone_arch|reinforced_arch|tunnel_|shaft_ladder|mine_ladder|trapdoor|steel_hatch|drain_grate|ventilation|air_duct|water_pipe|cable_conduit|reinforced_door|bulkhead|mine_cart|rail_track|support_frame)/.test(
+        r.id
+      ),
+  },
+  {
+    id: "survival",
+    label: "Survival / Camp",
+    match: (r) =>
+      /^(fireplace|wood_stove|cooking_pot|grill|bedroll|sleeping_bag|cot|hammock|rucksack|supply_crate|food_barrel|oil_lamp|torch_holder|candle|wall_lantern|workbench|chopping_block|tool_rack|tent|canvas_shelter|firepit|drying_rack|rain_barrel|water_collector|wash_basin)/.test(
+        r.id
+      ),
+  },
+  {
+    id: "industrial",
+    label: "Industrial",
+    match: (r) =>
+      /^(generator|battery_bank|transformer|electric_motor|gear_assembly|piston|hydraulic|conveyor|industrial_fan|pressure_gauge|control_panel|switchboard|elevator|mining_drill|pump|water_wheel|steam_boiler|fuel_tank)/.test(
+        r.id
+      ),
+  },
+  {
+    id: "architecture",
+    label: "Architecture",
+    match: (r) =>
+      /^(inner_corner|outer_corner|rounded_corner|sloped_wall|roof_|dome|archway|balcony|window_shutter|railing|chimney|gutter|facade_panel|beam_|panel_|hatch_)/.test(
+        r.id
+      ),
+  },
+  {
+    id: "vegetation",
+    label: "Vegetation",
+    match: (r) =>
+      /^(tree_|bush_|fern|reed|tall_grass|vine|hanging_|fallen_tree|tree_stump|mushroom|flower_|dead_branch|cattail|lily_pad|driftwood|pine_needles)/.test(
+        r.id
+      ),
+  },
   { id: "chairs", label: "Seating", match: (r) => /^(chair|stool|sofa|bench|throne)_/.test(r.id) || ["chair", "stool", "sofa", "throne"].includes(r.id) },
   { id: "tables", label: "Tables", match: (r) => /^(table|desk|altar)_/.test(r.id) || ["table", "desk"].includes(r.id) },
   { id: "storage", label: "Storage", match: (r) => /^(chest|cabinet|barrel|crate|bookshelf|shelf)_/.test(r.id) || ["chest", "cabinet", "barrel", "crate", "bookshelf"].includes(r.id) },
   { id: "build", label: "Stairs / Fence", match: (r) => /^(stairs|slab|fence|pillar)_/.test(r.id) },
   { id: "doors", label: "Doors / Windows", match: (r) => /^(door|window|curtain|banner)_/.test(r.id) || ["door", "window_frame", "curtain", "banner"].includes(r.id) },
   { id: "carpets", label: "Carpets", match: (r) => r.id.startsWith("carpet_") },
-  { id: "decor", label: "Decor", match: (r) => /^(lantern|lamp_post|plant|statue|spikes|anvil|stove)_/.test(r.id) },
+  {
+    id: "decor",
+    label: "Decor / Relics",
+    match: (r) =>
+      /^(lantern|lamp_post|plant|statue|spikes|anvil|stove|book_stack|scroll|wall_map|globe|hammer_prop|toolbox|broken_chair|rubble|debris|artifact|relic|pedestal|stalactite|stalagmite|crystal_cluster|ruin_pillar)/.test(
+        r.id
+      ),
+  },
+  {
+    id: "electrical",
+    label: "Lighting / Power",
+    match: (r) => /^(flood_light|neon_tube|junction_box|power_cable|wall_outlet|signal_lamp)/.test(r.id),
+  },
 ];
 
 function tabRecipes(tabId) {
   if (tabId === "materials") {
-    return RECIPES.filter((r) => r.category === "walls" || ["plank", "stick", "brick"].includes(r.id));
+    return RECIPES.filter(
+      (r) =>
+        r.category === "walls" ||
+        r.category === "terrain" ||
+        ["plank", "stick", "brick"].includes(r.id)
+    );
   }
   if (tabId === "tools") {
     return RECIPES.filter(
@@ -442,6 +507,8 @@ export class UI {
       const out = ITEMS[recipe.out.item];
       const ok = recipe.need.every((n) => p.count(n.item) >= n.count);
       const needStr = recipe.need.map((n) => ITEMS[n.item]?.name || n.item).join(", ");
+      const block = out?.place != null ? BLOCKS[out.place] : null;
+      const family = block?.family || out?.family;
       const desc =
         out?.tool === "explosive"
           ? "Thrown or placed charge. Clears mobs and soft rock."
@@ -465,7 +532,33 @@ export class UI {
                     ? "Melee blade for close threats."
                     : out?.tool
                       ? "Mining & melee gear."
-                      : "Build & fortify your keep.";
+                      : block?.climb
+                        ? "Climbable shaft access. Hold forward/jump to ascend."
+                        : block?.interactive === "cook"
+                          ? "Camp cooking station."
+                          : block?.interactive === "sleep"
+                            ? "Rest site for long nights."
+                            : block?.interactive === "power"
+                              ? "Industrial power equipment."
+                              : block?.interactive === "light"
+                                ? "Provides light in dark tunnels."
+                                : block?.interactive === "storage"
+                                  ? "Stash supplies on the trail."
+                                  : family === "underground"
+                                    ? "Bunker / mine structure — supports, ducts, access."
+                                    : family === "survival"
+                                      ? "Camp & survival prop."
+                                      : family === "industrial"
+                                        ? "Machinery with interaction hooks."
+                                        : family === "architecture"
+                                          ? "Architectural shape — corners, roofs, railings."
+                                          : family === "vegetation"
+                                            ? "Natural vegetation prop."
+                                            : family === "formation"
+                                              ? "Environmental terrain material."
+                                              : family === "electrical"
+                                                ? "Lighting & electrical infrastructure."
+                                                : "Build & fortify your keep.";
       detail.innerHTML = `
         <button type="button" class="cmz-detail-preview" title="${ok ? "Craft" : "Need parts"}">${itemIconHtml(recipe.out.item)}</button>
         <div class="cmz-detail-copy">

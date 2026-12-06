@@ -1,7 +1,28 @@
 /**
  * Procedural Depthkeep catalog — thousands of placeable blocks / meshes.
- * Styles share atlas patterns; color + shape create visual variety.
+ * Styles share atlas patterns; shape/material/variant registry builds
+ * genuine building systems (underground, survival, industrial, architecture)
+ * instead of only recolored cubes.
  */
+
+import {
+  ARCHITECTURE_SHAPES,
+  CAVE_PROPS,
+  DECOR_SHAPES,
+  ENVIRONMENTAL_STATES,
+  INDUSTRIAL_SHAPES,
+  LIGHTING_SHAPES,
+  MATERIALS,
+  NATURAL_FORMATIONS,
+  SURVIVAL_SHAPES,
+  UNDERGROUND_SHAPES,
+  VARIANTS,
+  VEGETATION,
+  blendHex,
+  materialByKey,
+  shadeHex as regShade,
+  title as regTitle,
+} from "./catalog-registry.js";
 
 /** Named dye / material hues used across walls, carpets, furniture */
 export const DYES = [
@@ -124,14 +145,35 @@ const FURNITURE_SHAPES = [
 ];
 
 function title(s) {
-  return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return regTitle(s);
 }
 
 function shadeHex(hex, t) {
-  const r = Math.min(255, Math.max(0, ((hex >> 16) & 255) + t));
-  const g = Math.min(255, Math.max(0, ((hex >> 8) & 255) + t));
-  const b = Math.min(255, Math.max(0, (hex & 255) + t));
-  return (r << 16) | (g << 8) | b;
+  return regShade(hex, t);
+}
+
+const WOOD_VARIANTS = VARIANTS.filter((v) => ["plain", "weathered", "burnt", "reinforced"].includes(v.key));
+const STONE_VARIANTS = VARIANTS.filter((v) => ["plain", "weathered", "cracked", "mossy", "ornate"].includes(v.key));
+const METAL_VARIANTS = VARIANTS.filter((v) => ["plain", "weathered", "reinforced"].includes(v.key));
+const CAMP_VARIANTS = VARIANTS.filter((v) => ["plain", "weathered", "burnt"].includes(v.key));
+
+function variantsForMat(matKey) {
+  const mat = materialByKey(matKey);
+  if (!mat) return [VARIANTS[0]];
+  if (mat.tags?.includes("wood") || mat.tags?.includes("fabric") || mat.tags?.includes("organic")) return WOOD_VARIANTS;
+  if (mat.tags?.includes("metal") || mat.tags?.includes("industrial")) return METAL_VARIANTS;
+  if (mat.tags?.includes("stone") || mat.tags?.includes("earth")) return STONE_VARIANTS;
+  return CAMP_VARIANTS;
+}
+
+function craftNeedFor(matKey, shapeDef) {
+  const mat = materialByKey(matKey);
+  const tags = mat?.tags || [];
+  if (tags.includes("metal")) return [{ item: "iron", count: 2 }, { item: "coal", count: 1 }];
+  if (tags.includes("stone")) return [{ item: "stone", count: 2 }, { item: "coal", count: 1 }];
+  if (tags.includes("fabric") || tags.includes("organic")) return [{ item: "plank", count: 1 }, { item: "stick", count: 2 }];
+  if (shapeDef.tags?.includes("industrial")) return [{ item: "iron", count: 3 }, { item: "coal", count: 2 }];
+  return [{ item: "plank", count: 2 }, { item: "stick", count: 1 }];
 }
 
 /**
@@ -155,12 +197,20 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
       solid: def.solid !== false,
       opaque: def.opaque !== false,
       hardness: def.hardness ?? 0.5,
-      drops: key,
+      drops: def.drops || key,
       dropCount: 1,
       shape: def.shape || undefined,
       style: def.style || "grit",
       category: def.category || "walls",
       catalog: true,
+      material: def.material || undefined,
+      variant: def.variant || undefined,
+      tags: def.tags || undefined,
+      interactive: def.interactive || undefined,
+      climb: def.climb || undefined,
+      rotatable: def.rotatable !== false && !!def.shape,
+      collision: def.collision || (def.solid === false ? "none" : "box"),
+      family: def.family || undefined,
     };
     ITEMS[key] = {
       key,
@@ -170,10 +220,51 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
       stack: def.stack ?? (def.shape ? 16 : 64),
       category: def.category || "walls",
       catalog: true,
+      tags: def.tags || undefined,
+      family: def.family || undefined,
     };
     blocks++;
     items++;
     return bid;
+  };
+
+  /** Placeable mesh family: shape × curated materials × variants */
+  const expandShapeFamily = (shapes, family, category, glyph, variantCap = null) => {
+    for (const shapeDef of shapes) {
+      const matKeys = shapeDef.mats || ["oak"];
+      for (const matKey of matKeys) {
+        const mat = materialByKey(matKey);
+        if (!mat) continue;
+        const vars = variantCap ? variantsForMat(matKey).slice(0, variantCap) : variantsForMat(matKey);
+        for (const v of vars) {
+          const key = v.key === "plain" ? `${shapeDef.shape}_${matKey}` : `${shapeDef.shape}_${matKey}_${v.key}`;
+          if (ITEMS[key]) continue;
+          let color = shadeHex(mat.color, v.shade);
+          if (v.tint) color = blendHex(color, v.tint, 0.35);
+          const name = [v.name, mat.name, shapeDef.name].filter(Boolean).join(" ");
+          addBlock({
+            key,
+            name,
+            color,
+            style: mat.style,
+            shape: shapeDef.shape,
+            hardness: (shapeDef.hardness ?? 0.5) + (v.key === "reinforced" ? 0.25 : 0),
+            solid: shapeDef.solid !== false,
+            opaque: shapeDef.opaque !== false,
+            category,
+            family,
+            material: matKey,
+            variant: v.key,
+            tags: [...(shapeDef.tags || []), ...(mat.tags || [])],
+            interactive: shapeDef.interactive,
+            climb: shapeDef.climb,
+            stack: 16,
+            glyph,
+          });
+          addRecipe(key, name, key, craftNeedFor(matKey, shapeDef), category);
+        }
+      }
+    }
   };
 
   const addRecipe = (key, name, outItem, need, category) => {
@@ -351,7 +442,7 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
     });
   }
 
-  // —— Extra biome rock / soil shades to push past 2k unique placeables ——
+  // —— Extra biome rock / soil shades ——
   const biomeExtras = [
     ["tundra", 0xb8c4d0, "snow"],
     ["savanna", 0xb89050, "sand"],
@@ -363,21 +454,161 @@ export function expandCatalog(BLOCKS, ITEMS, RECIPES, startId = 100) {
     ["peat", 0x3a2a18, "dirt"],
   ];
   for (const [name, color, style] of biomeExtras) {
-    for (let v = 0; v < 32; v++) {
+    for (let v = 0; v < 16; v++) {
       const key = `${name}_${v}`;
       addBlock({
         key,
         name: `${title(name)} ${v + 1}`,
-        color: shadeHex(color, (v - 12) * 5),
+        color: shadeHex(color, (v - 8) * 5),
         style,
         hardness: 0.4 + (v % 5) * 0.08,
         category: "terrain",
+        family: "biome",
         glyph: "◼",
       });
     }
   }
 
-  return { blocks, items, recipes, nextId: id };
+  // —— Natural formations + environmental states ——
+  for (const f of NATURAL_FORMATIONS) {
+    for (const state of ["", ...ENVIRONMENTAL_STATES]) {
+      const key = state ? `${f.key}_${state}` : f.key;
+      if (ITEMS[key]) continue;
+      const shade =
+        state === "wet" || state === "moldy"
+          ? -20
+          : state === "frozen"
+            ? 24
+            : state === "burnt"
+              ? -30
+              : state === "dusty" || state === "weathered"
+                ? -12
+                : state === "mossy" || state === "overgrown"
+                  ? 10
+                  : state === "ancient" || state === "cracked"
+                    ? -8
+                    : 0;
+      let color = shadeHex(f.color, shade);
+      if (state === "mossy" || state === "overgrown") color = blendHex(color, 0x2a5a28, 0.3);
+      if (state === "frozen") color = blendHex(color, 0xa0c8e0, 0.35);
+      addBlock({
+        key,
+        name: state ? `${title(state)} ${f.name}` : f.name,
+        color,
+        style: f.style,
+        hardness: f.hardness + (state === "frozen" ? 0.2 : 0),
+        opaque: f.opaque !== false,
+        category: "terrain",
+        family: "formation",
+        variant: state || "plain",
+        tags: ["natural", state].filter(Boolean),
+        glyph: "◼",
+      });
+      if (!state || state === "mossy" || state === "weathered" || state === "cracked") {
+        addRecipe(
+          key,
+          state ? `${title(state)} ${f.name}` : f.name,
+          key,
+          [{ item: "stone", count: 1 }, { item: state === "mossy" ? "leaves" : "dirt", count: 1 }],
+          "terrain"
+        );
+      }
+    }
+  }
+
+  // —— Cave mesh props ——
+  for (const p of CAVE_PROPS) {
+    for (let v = 0; v < 4; v++) {
+      const key = v === 0 ? p.shape : `${p.shape}_v${v}`;
+      addBlock({
+        key,
+        name: v === 0 ? p.name : `${p.name} ${v + 1}`,
+        color: shadeHex(p.color, (v - 1) * 10),
+        style: "stone",
+        shape: p.shape,
+        hardness: p.hardness,
+        solid: p.solid !== false,
+        opaque: p.opaque !== false,
+        category: "furniture",
+        family: "cave",
+        tags: p.tags,
+        stack: 16,
+        glyph: "◇",
+      });
+      addRecipe(key, p.name, key, [{ item: "stone", count: 2 }], "furniture");
+    }
+  }
+
+  // —— Vegetation (unique species / props, light color variants) ——
+  for (const veg of VEGETATION) {
+    for (let v = 0; v < 3; v++) {
+      const key = v === 0 ? veg.shape : `${veg.shape}_v${v}`;
+      if (ITEMS[key]) continue;
+      addBlock({
+        key,
+        name: v === 0 ? veg.name : `${veg.name} ${v + 1}`,
+        color: shadeHex(veg.color, (v - 1) * 14),
+        style: "plank",
+        shape: veg.shape.startsWith("tree_")
+          ? "tree"
+          : veg.shape.startsWith("bush_")
+            ? "bush"
+            : veg.shape,
+        hardness: veg.hardness,
+        solid: veg.solid !== false,
+        opaque: veg.opaque !== false,
+        category: "furniture",
+        family: "vegetation",
+        tags: veg.tags,
+        stack: 16,
+        glyph: "☘",
+      });
+      addRecipe(key, veg.name, key, [{ item: "wood", count: 1 }, { item: "leaves", count: 1 }], "furniture");
+    }
+  }
+
+  // —— Building systems (registry families) ——
+  expandShapeFamily(UNDERGROUND_SHAPES, "underground", "furniture", "⛏");
+  expandShapeFamily(SURVIVAL_SHAPES, "survival", "furniture", "⛺");
+  expandShapeFamily(INDUSTRIAL_SHAPES, "industrial", "furniture", "⚙");
+  expandShapeFamily(ARCHITECTURE_SHAPES, "architecture", "furniture", "⌂");
+  expandShapeFamily(DECOR_SHAPES, "decor", "furniture", "✦");
+  expandShapeFamily(LIGHTING_SHAPES, "electrical", "furniture", "⚡");
+
+  // —— Structural material × shape board (beams, slabs, etc. without exploding dyes) ——
+  const STRUCT_SHAPES = [
+    { shape: "beam", name: "Beam", hardness: 0.7 },
+    { shape: "panel", name: "Panel", hardness: 0.55 },
+    { shape: "hatch", name: "Hatch", hardness: 0.5, solid: false, opaque: false },
+  ];
+  for (const mat of MATERIALS) {
+    for (const s of STRUCT_SHAPES) {
+      for (const v of variantsForMat(mat.key).slice(0, 3)) {
+        const key = v.key === "plain" ? `${s.shape}_${mat.key}` : `${s.shape}_${mat.key}_${v.key}`;
+        if (ITEMS[key]) continue;
+        addBlock({
+          key,
+          name: [v.name, mat.name, s.name].filter(Boolean).join(" "),
+          color: shadeHex(mat.color, v.shade),
+          style: mat.style,
+          shape: s.shape,
+          hardness: s.hardness,
+          solid: s.solid !== false,
+          opaque: s.opaque !== false,
+          category: "furniture",
+          family: "structural",
+          material: mat.key,
+          variant: v.key,
+          tags: ["structural", ...(mat.tags || [])],
+          stack: 32,
+          glyph: "▭",
+        });
+        addRecipe(key, `${mat.name} ${s.name}`, key, craftNeedFor(mat.key, s), "furniture");
+      }
+    }
+  }
+
+  return { blocks, items, recipes, nextId: id, materials: MATERIALS.length };
 }
 
 /** IDs useful for worldgen biomes (filled after expand). */

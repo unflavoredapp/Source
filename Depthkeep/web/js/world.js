@@ -216,6 +216,30 @@ export class World {
           )
         )
         .map(([, id]) => id);
+      this._formationIds = {
+        limestone: this._keyToId.get("limestone_formation") || this._keyToId.get("limestone") || 3,
+        wet_stone: this._keyToId.get("wet_stone") || 3,
+        root_soil: this._keyToId.get("root_soil") || 2,
+        permafrost: this._keyToId.get("permafrost") || this._keyToId.get("snow") || 2,
+        frozen_dirt: this._keyToId.get("frozen_dirt") || 2,
+        volcanic_glass: this._keyToId.get("volcanic_glass") || 3,
+        lava_crust: this._keyToId.get("lava_crust") || 2,
+        fossil: this._keyToId.get("fossil_block") || 3,
+        cave_crystal: this._keyToId.get("cave_crystal") || 3,
+        coral: this._keyToId.get("coral_block") || this._keyToId.get("coral_0") || 3,
+        salt: this._keyToId.get("salt_formation") || this._keyToId.get("salt_0") || 3,
+        ruin: this._keyToId.get("ruin_stone") || 3,
+        mushroom: this._keyToId.get("cave_mushroom") || 2,
+      };
+      this._cavePropIds = ["stalactite", "stalagmite", "crystal_cluster", "ruin_pillar", "mushroom_stalk"]
+        .map((k) => this._keyToId.get(k))
+        .filter(Boolean);
+      this._supportIds = ["timber_support_oak", "timber_brace_oak", "support_frame_oak", "rail_track_iron"]
+        .map((k) => this._keyToId.get(k))
+        .filter(Boolean);
+      this._vegIds = ["fern", "tall_grass", "bush_0", "flower_patch", "mushroom_cap", "reed", "cattail"]
+        .map((k) => this._keyToId.get(k))
+        .filter(Boolean);
     }
     return this._keyToId.get(key) || 0;
   }
@@ -245,31 +269,63 @@ export class World {
           if (y === 0) id = 11;
           else if (y < capped - 5) {
             const oreRoll = hash2(x * 3.1 + y, z * 5.7 + this.seed);
-            if (hellBand) {
+            const caveRoll = hash2(x * 0.11 + this.seed, z * 0.11 + y * 0.07);
+            const inCave = y > 3 && y < capped - 7 && caveRoll > 0.78 && caveRoll < 0.92;
+            if (inCave) {
+              id = AIR;
+            } else if (hellBand) {
               if (oreRoll > 0.96 && this._oreIds?.length) {
                 id = this._oreIds[Math.abs(x + z + y) % this._oreIds.length];
-              } else if (oreRoll > 0.88 && this._hellfleshIds?.length) {
+              } else if (oreRoll > 0.9) id = this._formationIds?.lava_crust || this._catalogId("lava_crust") || 2;
+              else if (oreRoll > 0.88 && this._hellfleshIds?.length) {
                 id = this._hellfleshIds[Math.abs(x * 3 + y) % this._hellfleshIds.length];
-              } else id = this._catalogId("basalt") || 3;
+              } else if (oreRoll > 0.85) id = this._formationIds?.volcanic_glass || 3;
+              else id = this._catalogId("basalt") || 3;
             } else if (y < 8 && oreRoll > 0.94 && dist > 30) {
               // Deep blood rock veins — mine for Bloodstone gear
               id = this._catalogId("blood_rock") || this._catalogId("blood_rock_v1") || 8;
             } else if (y < 10 && oreRoll > 0.97) id = 8;
+            else if (y < 12 && oreRoll > 0.95) id = this._formationIds?.fossil || 3;
+            else if (y < 14 && oreRoll > 0.93) id = this._formationIds?.limestone || 3;
             else if (y < 16 && oreRoll > 0.93) id = 7;
+            else if (oreRoll > 0.9) id = this._formationIds?.wet_stone || 3;
             else if (oreRoll > 0.88) id = 6;
             else if (oreRoll > 0.84 && dist > 40) id = this._catalogId("basalt") || 3;
             else id = 3;
           } else if (y < capped) {
             if (hellBand) id = this._catalogId("blood_rock") || 2;
             else if (sandBand) id = this._catalogId("sand") || 2;
+            else if (dist > 70 && hash2(x, z + this.seed) > 0.7) id = this._formationIds?.root_soil || 2;
+            else if (capped > 26 && hash2(x + 3, z) > 0.75) id = this._formationIds?.permafrost || 2;
             else id = 2;
           } else if (y === capped) {
             if (hellBand) id = this._hellSurfaceId(x, z);
             else if (sandBand) id = this._catalogId("red_sand") || this._catalogId("sand") || 1;
             else if (capped > 28) id = this._catalogId("gravel") || 3;
+            else if (dist > 100 && hash2(x * 0.3, z * 0.3) > 0.6) id = this._formationIds?.coral || 1;
+            else if (dist > 60 && hash2(z * 0.2, x * 0.2) > 0.85) id = this._formationIds?.salt || 1;
             else id = 1;
           }
           chunk.blocks[chunk.idx(lx, y, lz)] = id;
+        }
+
+        // Cave props: stalactites / crystals / timber supports in carved pockets
+        for (let y = 4; y < capped - 6; y++) {
+          if (chunk.blocks[chunk.idx(lx, y, lz)] !== AIR) continue;
+          const below = chunk.blocks[chunk.idx(lx, y - 1, lz)];
+          const above = y + 1 < this.sizeY ? chunk.blocks[chunk.idx(lx, y + 1, lz)] : AIR;
+          const pr = hash2(x * 7.1 + y, z * 9.3 + this.seed);
+          if (above && above !== AIR && pr > 0.97 && this._cavePropIds?.length) {
+            chunk.blocks[chunk.idx(lx, y, lz)] = this._keyToId.get("stalactite") || this._cavePropIds[0];
+          } else if (below && below !== AIR && pr > 0.96 && this._cavePropIds?.length) {
+            const prop =
+              pr > 0.985
+                ? this._keyToId.get("crystal_cluster") || this._cavePropIds[2]
+                : this._keyToId.get("stalagmite") || this._cavePropIds[1];
+            chunk.blocks[chunk.idx(lx, y, lz)] = prop;
+          } else if (pr > 0.992 && this._supportIds?.length && dist > 25) {
+            chunk.blocks[chunk.idx(lx, y, lz)] = this._supportIds[Math.abs(x + z) % this._supportIds.length];
+          }
         }
 
         // Trees sit on solid turf (no floating canopy over empty air)
@@ -294,6 +350,19 @@ export class World {
               }
             }
           }
+        }
+
+        // Surface vegetation props (ferns, bushes, flowers)
+        if (
+          distOrigin > 10 &&
+          capped < 24 &&
+          this._vegIds?.length &&
+          chunk.blocks[chunk.idx(lx, capped, lz)] === 1 &&
+          chunk.blocks[chunk.idx(lx, capped + 1, lz)] === AIR &&
+          hash2(x * 1.7 + this.seed, z * 2.3) > 0.982
+        ) {
+          chunk.blocks[chunk.idx(lx, capped + 1, lz)] =
+            this._vegIds[Math.abs(x * 13 + z * 7) % this._vegIds.length];
         }
 
         // Sparse loot on surface (lucky blocks with grit top)
