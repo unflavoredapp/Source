@@ -1,6 +1,8 @@
-# Depthkeep gameplay
+# MYTHRA gameplay
 
 Original mobile dig-and-defend loop inspired by classic voxel survival (CastleMiner Z fantasy), not a content copy.
+
+Construction blueprints unlock multi-stage projects (bunker, shelter, workshop, power, storage, defense, furnished base). Supply each stage from inventory, then raise the structure on site.
 
 ## Loop
 
