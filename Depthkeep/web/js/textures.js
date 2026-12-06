@@ -27,12 +27,24 @@ function mix(a, b, t) {
   return (a + (b - a) * t) | 0;
 }
 
+function clampByte(v) {
+  return Math.min(255, Math.max(0, v | 0));
+}
+
 function setPx(data, x, y, w, r, g, b, a = 255) {
   const i = (y * w + x) * 4;
   data[i] = r;
   data[i + 1] = g;
   data[i + 2] = b;
   data[i + 3] = a;
+}
+
+function shadeRgb(r, g, b, t) {
+  return [
+    clampByte(r + t * 255),
+    clampByte(g + t * 255),
+    clampByte(b + t * 255),
+  ];
 }
 
 /** Fill a tile with CMZ-like grit: base noise + speckles + edge darkening. */
@@ -58,7 +70,6 @@ function paintGrit(data, ox, oy, w, baseHex, opts = {}) {
       if (veins && hash(x * 3.1 + y * 7.7 + seed) > 0.82) {
         t -= 0.18;
       }
-      // Edge grit / bevel
       const edge = Math.min(x, y, TILE - 1 - x, TILE - 1 - y);
       if (edge === 0) t -= 0.12;
       else if (edge === 1) t -= 0.05;
@@ -69,9 +80,9 @@ function paintGrit(data, ox, oy, w, baseHex, opts = {}) {
 
       if (hash(x * 19 + y * 31 + seed * 2) < speck) {
         const s = hash(x + y * 99 + seed) > 0.5 ? 40 : -35;
-        r = Math.min(255, Math.max(0, r + s));
-        g = Math.min(255, Math.max(0, g + s));
-        b = Math.min(255, Math.max(0, b + s));
+        r = clampByte(r + s);
+        g = clampByte(g + s);
+        b = clampByte(b + s);
       }
       setPx(data, ox + x, oy + y, w, r, g, b);
     }
@@ -87,6 +98,215 @@ function paintGrassTop(data, ox, oy, w) {
     const [dr, dg, db] = hexToRgb(0x6b4a2e);
     setPx(data, ox + x, oy + y, w, dr, dg, db);
     if (x + 1 < TILE) setPx(data, ox + x + 1, oy + y, w, dr, dg, db);
+  }
+}
+
+/** Dirt with packed clumps. */
+function paintDirt(data, ox, oy, w, baseHex, seed) {
+  paintGrit(data, ox, oy, w, baseHex, { contrast: 0.26, speck: 0.2, seed });
+  for (let i = 0; i < 18; i++) {
+    const x = 2 + ((hash(i * 4.2 + seed) * (TILE - 6)) | 0);
+    const y = 2 + ((hash(i * 7.7 + seed) * (TILE - 6)) | 0);
+    const [pr, pg, pb] = shadeRgb(...hexToRgb(baseHex), hash(i + seed) > 0.5 ? 0.12 : -0.14);
+    for (let dy = 0; dy < 2; dy++) {
+      for (let dx = 0; dx < 2; dx++) {
+        setPx(data, ox + x + dx, oy + y + dy, w, pr, pg, pb);
+      }
+    }
+  }
+}
+
+/** Keep / masonry brick with mortar grid. */
+function paintBrick(data, ox, oy, w, brickHex, mortarHex, seed, staggered = true) {
+  const [mr, mg, mb] = hexToRgb(mortarHex);
+  const [br, bg, bb] = hexToRgb(brickHex);
+  const bw = 10;
+  const bh = 5;
+  for (let y = 0; y < TILE; y++) {
+    for (let x = 0; x < TILE; x++) {
+      const row = Math.floor(y / bh);
+      const shift = staggered && row % 2 ? bw >> 1 : 0;
+      const lx = (x + shift) % bw;
+      const ly = y % bh;
+      const mortar = lx === 0 || ly === 0;
+      let t =
+        (hash(x * 9.1 + y * 4.7 + seed + row) - 0.5) * 0.22 +
+        (hash((x >> 1) + (y >> 1) * 3 + seed) - 0.5) * 0.1;
+      if (mortar) t -= 0.08;
+      const base = mortar ? [mr, mg, mb] : [br, bg, bb];
+      const [r, g, b] = shadeRgb(base[0], base[1], base[2], t);
+      setPx(data, ox + x, oy + y, w, r, g, b);
+    }
+  }
+}
+
+/** Vertical wood grain / planks. */
+function paintPlanks(data, ox, oy, w, baseHex, seed, boardW = 8) {
+  const [br, bg, bb] = hexToRgb(baseHex);
+  const dark = shadeRgb(br, bg, bb, -0.22);
+  for (let y = 0; y < TILE; y++) {
+    for (let x = 0; x < TILE; x++) {
+      const board = Math.floor(x / boardW);
+      const lx = x % boardW;
+      let t =
+        (hash(y * 3.3 + board * 11 + seed) - 0.5) * 0.18 +
+        Math.sin((y + seed * 2) * 0.55 + board) * 0.04;
+      if (lx === 0) {
+        setPx(data, ox + x, oy + y, w, dark[0], dark[1], dark[2]);
+        continue;
+      }
+      if (hash(x * 17 + y * 2 + seed) > 0.88) t -= 0.12; // knot fleck
+      const [r, g, b] = shadeRgb(br, bg, bb, t + board * 0.015);
+      setPx(data, ox + x, oy + y, w, r, g, b);
+    }
+  }
+}
+
+/** Horizontal floor boards. */
+function paintFloorBoards(data, ox, oy, w, baseHex, seed) {
+  const [br, bg, bb] = hexToRgb(baseHex);
+  const dark = shadeRgb(br, bg, bb, -0.2);
+  for (let y = 0; y < TILE; y++) {
+    for (let x = 0; x < TILE; x++) {
+      const board = Math.floor(y / 6);
+      const ly = y % 6;
+      let t = (hash(x * 2.4 + board * 9 + seed) - 0.5) * 0.2;
+      if (ly === 0) {
+        setPx(data, ox + x, oy + y, w, dark[0], dark[1], dark[2]);
+        continue;
+      }
+      const [r, g, b] = shadeRgb(br, bg, bb, t);
+      setPx(data, ox + x, oy + y, w, r, g, b);
+    }
+  }
+}
+
+/** Stone tiles with grout. */
+function paintStoneTile(data, ox, oy, w, baseHex, seed) {
+  paintGrit(data, ox, oy, w, baseHex, { contrast: 0.18, speck: 0.1, veins: true, seed });
+  const [gr, gg, gb] = shadeRgb(...hexToRgb(baseHex), -0.28);
+  for (let i = 0; i < TILE; i++) {
+    setPx(data, ox + i, oy + 15, w, gr, gg, gb);
+    setPx(data, ox + i, oy + 16, w, gr, gg, gb);
+    setPx(data, ox + 15, oy + i, w, gr, gg, gb);
+    setPx(data, ox + 16, oy + i, w, gr, gg, gb);
+  }
+}
+
+/** Soft marble veins. */
+function paintMarble(data, ox, oy, w, baseHex, seed) {
+  const [br, bg, bb] = hexToRgb(baseHex);
+  for (let y = 0; y < TILE; y++) {
+    for (let x = 0; x < TILE; x++) {
+      const n =
+        hash(x * 0.35 + y * 0.12 + seed) * 0.5 +
+        hash(x * 0.08 + y * 0.4 + seed * 2) * 0.5;
+      let t = (n - 0.5) * 0.16;
+      const vein = Math.abs(Math.sin((x * 0.4 + y * 0.7 + seed) * 0.55) + n * 0.3);
+      if (vein < 0.18) t += 0.22;
+      if (vein < 0.08) t += 0.12;
+      const [r, g, b] = shadeRgb(br, bg, bb, t);
+      setPx(data, ox + x, oy + y, w, r, g, b);
+    }
+  }
+}
+
+/** Glass with frame + soft pane. */
+function paintGlass(data, ox, oy, w, paneHex, seed) {
+  const [pr, pg, pb] = hexToRgb(paneHex);
+  const [fr, fg, fb] = hexToRgb(0x5a4a38);
+  for (let y = 0; y < TILE; y++) {
+    for (let x = 0; x < TILE; x++) {
+      const edge = Math.min(x, y, TILE - 1 - x, TILE - 1 - y);
+      const mullion = x === 15 || x === 16 || y === 15 || y === 16;
+      if (edge < 3 || mullion) {
+        const t = (hash(x + y * 3 + seed) - 0.5) * 0.15;
+        const [r, g, b] = shadeRgb(fr, fg, fb, t);
+        setPx(data, ox + x, oy + y, w, r, g, b);
+      } else {
+        const t = (hash(x * 2.1 + y * 5.5 + seed) - 0.5) * 0.12 + 0.08;
+        const [r, g, b] = shadeRgb(pr, pg, pb, t);
+        setPx(data, ox + x, oy + y, w, r, g, b, 220);
+      }
+    }
+  }
+}
+
+/** Wallpaper with faint damask-ish dots. */
+function paintWallpaper(data, ox, oy, w, baseHex, accentHex, seed) {
+  paintGrit(data, ox, oy, w, baseHex, { contrast: 0.12, speck: 0.05, seed });
+  const [ar, ag, ab] = hexToRgb(accentHex);
+  for (let gy = 4; gy < TILE; gy += 8) {
+    for (let gx = 4; gx < TILE; gx += 8) {
+      const ox2 = (gy / 8) % 2 ? 4 : 0;
+      const cx = gx + ox2;
+      const cy = gy;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) > 3) continue;
+          const px = cx + dx;
+          const py = cy + dy;
+          if (px < 2 || py < 2 || px >= TILE - 2 || py >= TILE - 2) continue;
+          const t = 0.08 + hash(px + py * 9 + seed) * 0.1;
+          setPx(data, ox + px, oy + py, w, clampByte(ar + t * 40), clampByte(ag + t * 20), clampByte(ab));
+        }
+      }
+    }
+  }
+}
+
+/** Half-timber: dark beams on plaster. */
+function paintHalfTimber(data, ox, oy, w, plasterHex, beamHex, seed) {
+  paintGrit(data, ox, oy, w, plasterHex, { contrast: 0.14, speck: 0.08, seed });
+  const [tr, tg, tb] = hexToRgb(beamHex);
+  const beam = (x, y) => {
+    if (x < 0 || y < 0 || x >= TILE || y >= TILE) return;
+    const t = (hash(x * 3 + y + seed) - 0.5) * 0.12;
+    const [r, g, b] = shadeRgb(tr, tg, tb, t);
+    setPx(data, ox + x, oy + y, w, r, g, b);
+  };
+  for (let i = 0; i < TILE; i++) {
+    for (let t = 0; t < 3; t++) {
+      beam(t, i);
+      beam(TILE - 1 - t, i);
+      beam(i, t);
+      beam(i, TILE - 1 - t);
+    }
+  }
+  for (let i = 0; i < TILE; i++) {
+    const y = ((i * 0.95) | 0);
+    beam(i, y);
+    beam(i, y + 1);
+    beam(i, TILE - 1 - y);
+    beam(i, TILE - 2 - y);
+  }
+}
+
+/** Rough castle ashlar. */
+function paintCastle(data, ox, oy, w, baseHex, seed) {
+  paintBrick(data, ox, oy, w, baseHex, shadeHex(baseHex, -0.25), seed, true);
+  // Chip corners
+  for (let i = 0; i < 12; i++) {
+    const x = ((hash(i * 6 + seed) * TILE) | 0);
+    const y = ((hash(i * 9 + seed * 2) * TILE) | 0);
+    const [r, g, b] = shadeRgb(...hexToRgb(baseHex), -0.2);
+    setPx(data, ox + x, oy + y, w, r, g, b);
+  }
+}
+
+function shadeHex(hex, t) {
+  const [r, g, b] = shadeRgb(...hexToRgb(hex), t);
+  return (r << 16) | (g << 8) | b;
+}
+
+/** Leaf canopy mottling. */
+function paintLeaves(data, ox, oy, w, baseHex, seed) {
+  paintGrit(data, ox, oy, w, baseHex, { contrast: 0.3, speck: 0.22, seed });
+  for (let i = 0; i < 40; i++) {
+    const x = (hash(i * 2.2 + seed) * TILE) | 0;
+    const y = (hash(i * 5.1 + seed) * TILE) | 0;
+    const [r, g, b] = shadeRgb(...hexToRgb(baseHex), hash(i + seed) > 0.5 ? 0.18 : -0.2);
+    setPx(data, ox + x, oy + y, w, r, g, b);
   }
 }
 
@@ -147,7 +367,6 @@ function paintLootTop(data, ox, oy, w) {
       }
     }
   }
-  // Center gem / mark (diamond + cross sparkle)
   const cx = TILE / 2;
   const cy = TILE / 2;
   for (let y = 0; y < TILE; y++) {
@@ -170,7 +389,6 @@ function paintLootTop(data, ox, oy, w) {
       }
     }
   }
-  // Corner studs
   for (const [sx, sy] of [
     [5, 5],
     [TILE - 6, 5],
@@ -193,7 +411,6 @@ function assignTiles() {
   let next = 0;
   const take = () => next++;
 
-  // Shared blanks
   const blank = take();
 
   const defs = [
@@ -205,38 +422,77 @@ function assignTiles() {
     { id: 6, ore: [0x2f2f2f, 0x111111] },
     { id: 7, ore: [0x8d7355, 0xc4c4c8] },
     { id: 8, ore: [0xb8963b, 0xffe066] },
-    { id: 9, top: 0x8b4e3a, side: 0x7a3e2e, bottom: 0x6a3020 },
-    { id: 10, top: 0xa8733d, side: 0x966432, bottom: 0x7a5228, stripe: true },
+    { id: 9, top: 0x8b4e3a, side: 0x7a3e2e, bottom: 0x6a3020, brick: true },
+    { id: 10, top: 0xa8733d, side: 0x966432, bottom: 0x7a5228, plank: true },
     { id: 11, top: 0x22201e, side: 0x1a1816, bottom: 0x121010 },
     { id: 12, top: 0xd8cbb5, side: 0xc4b8a2, bottom: 0xb0a490 },
-    { id: 13, top: 0x7a4e2e, side: 0x6a4024, bottom: 0x5a341c, stripe: true },
-    { id: 14, top: 0x8a8680, side: 0x7a7670, bottom: 0x6a665e },
-    { id: 15, top: 0xe8e2d6, side: 0xd4cec2, bottom: 0xc0baae },
-    { id: 16, top: 0x9ec9d4, side: 0x8ab8c4, bottom: 0x7aa8b4 },
-    { id: 17, top: 0xb87a7a, side: 0xa86a6a, bottom: 0x985a5a },
-    { id: 18, top: 0x7f9478, side: 0x6f8468, bottom: 0x5f7458 },
-    { id: 19, top: 0xc4b49a, side: 0xb4a48a, bottom: 0xa4947a },
-    { id: 20, top: 0x5c564e, side: 0x4c463e, bottom: 0x3c362e },
+    { id: 13, top: 0x7a4e2e, side: 0x6a4024, bottom: 0x5a341c, plank: true },
+    { id: 14, top: 0x8a8680, side: 0x7a7670, bottom: 0x6a665e, stoneTile: true },
+    { id: 15, top: 0xe8e2d6, side: 0xd4cec2, bottom: 0xc0baae, marble: true },
+    { id: 16, top: 0x9ec9d4, side: 0x8ab8c4, bottom: 0x7aa8b4, glass: true },
+    { id: 17, top: 0xb87a7a, side: 0xa86a6a, bottom: 0x985a5a, wallpaper: 0x8e4a4a },
+    { id: 18, top: 0x7f9478, side: 0x6f8468, bottom: 0x5f7458, wallpaper: 0x5a7050 },
+    { id: 19, top: 0xc4b49a, side: 0xb4a48a, bottom: 0xa4947a, halfTimber: true },
+    { id: 20, top: 0x5c564e, side: 0x4c463e, bottom: 0x3c362e, castle: true },
   ];
 
   for (const d of defs) {
     if (d.ore) {
       const top = take();
       const side = take();
-      TILE_MAP.set(d.id, { top, side, bottom: side });
+      TILE_MAP.set(d.id, { top, side, bottom: side, meta: d });
       continue;
     }
     const top = take();
     const side = take();
-    const bottom = d.bottom !== d.side && d.bottom !== d.top ? take() : side;
-    TILE_MAP.set(d.id, { top, side, bottom: bottom === side ? side : bottom });
+    const needBottom = d.bottom !== d.side && d.bottom !== d.top;
+    const bottom = needBottom ? take() : side;
+    TILE_MAP.set(d.id, { top, side, bottom, meta: d });
   }
 
-  // Loot top tile (also used by furniture overlay)
   const lootTop = take();
-  TILE_MAP.set(43, { top: lootTop, side: take(), bottom: take() });
+  TILE_MAP.set(43, { top: lootTop, side: take(), bottom: take(), meta: { id: 43 } });
 
-  return { blank, lootTop, count: next };
+  return { blank, lootTop, count: next, defs };
+}
+
+function paintFace(data, ox, oy, w, id, face, hex, meta) {
+  const seed = id * 17 + (face === "top" ? 1 : face === "side" ? 2 : 3);
+  if (id === 1 && face === "top") return paintGrassTop(data, ox, oy, w);
+  if (id === 1) return paintDirt(data, ox, oy, w, hex, seed);
+  if (id === 2) return paintDirt(data, ox, oy, w, hex, seed);
+  if (id === 5) return paintLeaves(data, ox, oy, w, hex, seed);
+  if (meta?.brick || id === 9) {
+    return paintBrick(data, ox, oy, w, hex, 0x5a4034, seed, face !== "top");
+  }
+  if (meta?.plank || id === 4 || id === 10 || id === 13) {
+    if (face === "top" && id === 10) return paintFloorBoards(data, ox, oy, w, hex, seed);
+    return paintPlanks(data, ox, oy, w, hex, seed, id === 13 ? 7 : 8);
+  }
+  if (meta?.stoneTile || id === 14) return paintStoneTile(data, ox, oy, w, hex, seed);
+  if (meta?.marble || id === 15) return paintMarble(data, ox, oy, w, hex, seed);
+  if (meta?.glass || id === 16) return paintGlass(data, ox, oy, w, hex, seed);
+  if (meta?.wallpaper) return paintWallpaper(data, ox, oy, w, hex, meta.wallpaper, seed);
+  if (meta?.halfTimber || id === 19) return paintHalfTimber(data, ox, oy, w, hex, 0x3a2818, seed);
+  if (meta?.castle || id === 20) return paintCastle(data, ox, oy, w, hex, seed);
+  if (id === 3 || id === 11) {
+    return paintGrit(data, ox, oy, w, hex, {
+      contrast: 0.24,
+      speck: 0.14,
+      veins: true,
+      seed,
+    });
+  }
+  if (id === 12) {
+    return paintGrit(data, ox, oy, w, hex, { contrast: 0.14, speck: 0.08, seed });
+  }
+  return paintGrit(data, ox, oy, w, hex, {
+    contrast: 0.22,
+    speck: 0.12,
+    stripe: !!meta?.stripe,
+    veins: !!meta?.veins,
+    seed,
+  });
 }
 
 function buildAtlasImageData() {
@@ -250,7 +506,6 @@ function buildAtlasImageData() {
   const img = ctx.createImageData(w, h);
   const data = img.data;
 
-  // Fill dark
   for (let i = 0; i < data.length; i += 4) {
     data[i] = 20;
     data[i + 1] = 18;
@@ -263,16 +518,11 @@ function buildAtlasImageData() {
     fn(data, ox, oy, w);
   };
 
+  const defById = new Map(meta.defs.map((d) => [d.id, d]));
+
   for (const [id, tiles] of TILE_MAP) {
     const def = BLOCKS[id];
     if (!def) continue;
-    if (id === 1) {
-      paintAt(tiles.top, paintGrassTop);
-      paintAt(tiles.side, (d, ox, oy, aw) =>
-        paintGrit(d, ox, oy, aw, 0x6b4a2e, { contrast: 0.24, speck: 0.14, seed: 22 })
-      );
-      continue;
-    }
     if (id === 6) {
       paintAt(tiles.top, (d, ox, oy, aw) => paintOre(d, ox, oy, aw, 0x2f2f2f, 0x111111, 60));
       paintAt(tiles.side, (d, ox, oy, aw) => paintOre(d, ox, oy, aw, 0x2a2a2a, 0x0a0a0a, 61));
@@ -291,7 +541,7 @@ function buildAtlasImageData() {
     if (id === 43) {
       paintAt(tiles.top, paintLootTop);
       paintAt(tiles.side, (d, ox, oy, aw) =>
-        paintGrit(d, ox, oy, aw, 0x6b2a1a, { contrast: 0.2, speck: 0.1, seed: 43 })
+        paintBrick(d, ox, oy, aw, 0x6b2a1a, 0x3a1810, 43, true)
       );
       paintAt(tiles.bottom, (d, ox, oy, aw) =>
         paintGrit(d, ox, oy, aw, 0x4a1a10, { contrast: 0.15, speck: 0.08, seed: 44 })
@@ -299,23 +549,16 @@ function buildAtlasImageData() {
       continue;
     }
 
-    const stripe = id === 4 || id === 10 || id === 13;
-    const veins = id === 3 || id === 14 || id === 20;
-    paintAt(tiles.top, (d, ox, oy, aw) =>
-      paintGrit(d, ox, oy, aw, def.color, { contrast: 0.24, speck: 0.14, seed: id * 3, stripe, veins })
-    );
-    paintAt(tiles.side, (d, ox, oy, aw) =>
-      paintGrit(d, ox, oy, aw, def.color, {
-        contrast: 0.2,
-        speck: 0.12,
-        seed: id * 3 + 1,
-        stripe,
-        veins,
-      })
-    );
+    const faceDef = defById.get(id) || {};
+    const topHex = typeof faceDef.top === "number" ? faceDef.top : def.color;
+    const sideHex = typeof faceDef.side === "number" ? faceDef.side : def.color;
+    const bottomHex = typeof faceDef.bottom === "number" ? faceDef.bottom : sideHex;
+
+    paintAt(tiles.top, (d, ox, oy, aw) => paintFace(d, ox, oy, aw, id, "top", topHex, faceDef));
+    paintAt(tiles.side, (d, ox, oy, aw) => paintFace(d, ox, oy, aw, id, "side", sideHex, faceDef));
     if (tiles.bottom !== tiles.side) {
       paintAt(tiles.bottom, (d, ox, oy, aw) =>
-        paintGrit(d, ox, oy, aw, def.color, { contrast: 0.18, speck: 0.1, seed: id * 3 + 2 })
+        paintFace(d, ox, oy, aw, id, "bottom", bottomHex, faceDef)
       );
     }
   }
@@ -358,7 +601,6 @@ export function getLootTopTexture() {
 export function faceTileIndex(blockId, faceDir) {
   const tiles = TILE_MAP.get(blockId);
   if (!tiles) {
-    // Ensure atlas built
     getBlockAtlas();
   }
   const t = TILE_MAP.get(blockId);
@@ -375,10 +617,8 @@ export function tileUVs(tileIndex) {
   const row = Math.floor(tileIndex / ATLAS_COLS);
   const u0 = col / ATLAS_COLS;
   const u1 = (col + 1) / ATLAS_COLS;
-  // CanvasTexture: v=0 at bottom; tiles packed top-down in image → flip rows
   const v1 = 1 - row / ATLAS_ROWS;
   const v0 = 1 - (row + 1) / ATLAS_ROWS;
-  // Corners follow remapped face.e (0,1,2,3) — keep UVs axis-aligned
   return [
     [u0, v0],
     [u0, v1],

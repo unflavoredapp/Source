@@ -147,8 +147,10 @@ export function createFurnitureMesh(shape, color) {
       break;
     }
     case "door": {
-      g.add(box(0.7, 0.95, 0.1, wood, 0, 0.48, 0));
-      g.add(box(0.08, 0.08, 0.06, 0xd4a35c, 0.22, 0.48, 0.06));
+      // Tall leaf for 2-block keep doorway
+      g.add(box(0.72, 1.85, 0.1, wood, 0, 0.92, 0));
+      g.add(box(0.08, 0.08, 0.06, 0xd4a35c, 0.24, 0.95, 0.06));
+      g.add(box(0.7, 0.04, 0.04, dark, 0, 0.92, 0.04));
       break;
     }
     case "banner": {

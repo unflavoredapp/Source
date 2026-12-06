@@ -47,7 +47,7 @@ export const BLOCKS = {
   36: { id: 36, key: "stool", name: "Stool", color: 0x7a5230, solid: true, opaque: false, hardness: 0.35, drops: "stool", dropCount: 1, shape: "stool", category: "furniture" },
   37: { id: 37, key: "curtain", name: "Curtain", color: 0x6a2f4a, solid: false, opaque: false, hardness: 0.2, drops: "curtain", dropCount: 1, shape: "curtain", category: "furniture" },
   38: { id: 38, key: "window_frame", name: "Window", color: 0x9eb8c4, solid: true, opaque: false, hardness: 0.4, drops: "window_frame", dropCount: 1, shape: "window", category: "furniture" },
-  39: { id: 39, key: "door", name: "Door", color: 0x6b3f1f, solid: true, opaque: false, hardness: 0.55, drops: "door", dropCount: 1, shape: "door", category: "furniture" },
+  39: { id: 39, key: "door", name: "Door", color: 0x6b3f1f, solid: false, opaque: false, hardness: 0.55, drops: "door", dropCount: 1, shape: "door", category: "furniture" },
   40: { id: 40, key: "banner", name: "Banner", color: 0xa83828, solid: false, opaque: false, hardness: 0.25, drops: "banner", dropCount: 1, shape: "banner", category: "furniture" },
   41: { id: 41, key: "carpet_gold", name: "Gold Runner", color: 0xb8963b, solid: false, opaque: false, hardness: 0.2, drops: "carpet_gold", dropCount: 1, shape: "carpet", category: "furniture" },
   42: { id: 42, key: "crate", name: "Crate", color: 0x8a6238, solid: true, opaque: false, hardness: 0.45, drops: "crate", dropCount: 1, shape: "crate", category: "furniture" },

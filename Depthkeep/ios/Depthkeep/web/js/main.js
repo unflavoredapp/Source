@@ -115,9 +115,10 @@ function startNew() {
     setTimeout(() => {
       world.generate(Math.floor(Math.random() * 100000));
       player.spawnAt(world.spawn);
-      // Look toward origin keep
-      player.yaw = Math.atan2(-world.spawn.x, -world.spawn.z);
-      player.pitch = -0.08;
+      // Prefer spawn facing (inside keep); else look toward origin
+      player.yaw =
+        world.spawn.yaw ?? Math.atan2(-world.spawn.x, -world.spawn.z);
+      player.pitch = world.spawn.pitch ?? -0.08;
       player.syncCamera();
       player.inventory = emptyInventory();
       Object.assign(player.inventory, {
@@ -195,6 +196,9 @@ document.getElementById("btn-play").addEventListener("click", startNew);
 continueBtn.addEventListener("click", continueSave);
 document.getElementById("btn-respawn").addEventListener("click", () => {
   player.spawnAt(world.spawn);
+  if (world.spawn.yaw != null) player.yaw = world.spawn.yaw;
+  if (world.spawn.pitch != null) player.pitch = world.spawn.pitch;
+  player.syncCamera();
   player.health = player.maxHealth;
   player.dead = false;
   document.getElementById("death-screen").hidden = true;

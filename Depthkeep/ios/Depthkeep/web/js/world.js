@@ -279,60 +279,140 @@ export class World {
     this._dirtyChunk(chunk.cx, chunk.cz + 1);
   }
 
-  /** Place keep + spawn once origin chunks exist. */
+  /** Place hollow furnished keep + spawn inside once origin chunks exist. */
   decorateSpawn() {
     const cx = 0;
     const cz = 0;
     let padY = this.surfaceHeight(cx, cz);
-    // Courtyard
-    for (let z = cz - 4; z <= cz + 4; z++) {
-      for (let x = cx - 4; x <= cx + 4; x++) {
+
+    // Courtyard turf cleared above
+    for (let z = cz - 6; z <= cz + 6; z++) {
+      for (let x = cx - 6; x <= cx + 6; x++) {
         this.set(x, padY, z, 1, { skipEditLog: true });
-        for (let y = padY + 1; y < Math.min(this.sizeY, padY + 8); y++) {
+        for (let y = padY + 1; y < Math.min(this.sizeY, padY + 10); y++) {
           this.set(x, y, z, AIR, { skipEditLog: true });
         }
       }
     }
-    const roomMinX = cx - 3;
-    const roomMaxX = cx + 3;
-    const roomMinZ = cz - 3;
-    const roomMaxZ = cz + 1;
-    for (let z = roomMinZ; z <= roomMaxZ; z++) {
-      for (let x = roomMinX; x <= roomMaxX; x++) {
-        this.set(x, padY, z, 10, { skipEditLog: true });
-        const edge = x === roomMinX || x === roomMaxX || z === roomMinZ || z === roomMaxZ;
-        const doorway = z === roomMaxZ && x >= cx - 1 && x <= cx;
-        for (let y = 1; y <= 3; y++) {
-          if (edge && !doorway) {
-            const windowSlot =
-              y === 2 && (x === roomMinX || x === roomMaxX) && z > roomMinZ && z < roomMaxZ;
-            this.set(x, padY + y, z, windowSlot ? 16 : 12, { skipEditLog: true });
-          } else {
-            this.set(x, padY + y, z, AIR, { skipEditLog: true });
-          }
+
+    // Low brick courtyard wall (open toward +Z approach)
+    for (let z = cz - 6; z <= cz + 5; z++) {
+      for (let x = cx - 6; x <= cx + 6; x++) {
+        const rim = x === cx - 6 || x === cx + 6 || z === cz - 6 || z === cz + 5;
+        const gate = z === cz + 5 && x >= cx - 1 && x <= cx + 1;
+        if (rim && !gate) {
+          this.set(x, padY + 1, z, 9, { skipEditLog: true });
+          if ((x + z) % 3 === 0) this.set(x, padY + 2, z, 9, { skipEditLog: true });
         }
-        this.set(x, padY + 4, z, 13, { skipEditLog: true });
       }
     }
+
+    // Hollow keep shell — brick outside language, plaster / wallpaper / timber inside
+    const roomMinX = cx - 4;
+    const roomMaxX = cx + 4;
+    const roomMinZ = cz - 4;
+    const roomMaxZ = cz + 2;
+    for (let z = roomMinZ; z <= roomMaxZ; z++) {
+      for (let x = roomMinX; x <= roomMaxX; x++) {
+        const edge = x === roomMinX || x === roomMaxX || z === roomMinZ || z === roomMaxZ;
+        const corner =
+          (x === roomMinX || x === roomMaxX) && (z === roomMinZ || z === roomMaxZ);
+        // Open doorway on +Z wall (2 wide × 2 high)
+        const doorway = z === roomMaxZ && x >= cx - 1 && x <= cx;
+
+        // Floor: stone threshold near door, planks inside
+        const nearDoor = z >= roomMaxZ - 1;
+        this.set(x, padY, z, nearDoor ? 14 : 10, { skipEditLog: true });
+
+        for (let y = 1; y <= 4; y++) {
+          if (doorway && y <= 2) {
+            this.set(x, padY + y, z, AIR, { skipEditLog: true });
+            continue;
+          }
+          if (!edge) {
+            this.set(x, padY + y, z, AIR, { skipEditLog: true });
+            continue;
+          }
+          // Windows mid-height on side walls
+          const sideWindow =
+            y === 2 &&
+            (x === roomMinX || x === roomMaxX) &&
+            z > roomMinZ + 1 &&
+            z < roomMaxZ - 1;
+          const backWindow =
+            y === 2 && z === roomMinZ && x !== roomMinX && x !== roomMaxX && x % 2 === 0;
+
+          let wallId = 12; // plaster
+          if (corner) wallId = 19; // half-timber posts
+          else if (y === 1) wallId = 13; // wood wainscot
+          else if (y === 3 && !sideWindow && !backWindow) wallId = 17; // rose wallpaper band
+          else if (y === 4) wallId = 9; // brick eaves course
+          if (sideWindow || backWindow) wallId = 16;
+
+          this.set(x, padY + y, z, wallId, { skipEditLog: true });
+        }
+        // Roof + battlement ring
+        this.set(x, padY + 5, z, edge ? 20 : 13, { skipEditLog: true });
+        if (corner) {
+          this.set(x, padY + 6, z, 9, { skipEditLog: true });
+        }
+      }
+    }
+
+    // Door leaf (non-solid) against jamb — walk straight in
     this.set(cx - 1, padY + 1, roomMaxZ, 39, { skipEditLog: true });
+
+    // Interior furniture — readable room when you spawn inside
+    this.set(cx, padY + 1, cz, 41, { skipEditLog: true }); // gold runner center
     this.set(cx, padY + 1, cz - 1, 29, { skipEditLog: true });
-    this.set(cx + 1, padY + 1, cz - 1, 29, { skipEditLog: true });
-    this.set(cx - 1, padY + 1, cz - 2, 22, { skipEditLog: true });
-    this.set(cx - 2, padY + 1, cz - 2, 21, { skipEditLog: true });
-    this.set(cx + 2, padY + 1, cz - 2, 23, { skipEditLog: true });
-    this.set(cx + 2, padY + 1, cz - 1, 24, { skipEditLog: true });
-    this.set(cx - 2, padY + 1, cz - 1, 25, { skipEditLog: true });
-    this.set(cx + 1, padY + 1, roomMinZ + 1, 31, { skipEditLog: true });
-    this.set(cx - 4, padY + 1, cz - 4, 9, { skipEditLog: true });
-    this.set(cx - 4, padY + 2, cz - 4, 9, { skipEditLog: true });
-    this.set(cx + 4, padY + 1, cz - 4, 9, { skipEditLog: true });
-    this.set(cx + 4, padY + 2, cz - 4, 9, { skipEditLog: true });
+    this.set(cx, padY + 1, cz + 1, 29, { skipEditLog: true });
+    this.set(cx - 1, padY + 1, cz, 30, { skipEditLog: true });
+    this.set(cx + 1, padY + 1, cz, 30, { skipEditLog: true });
 
-    // Showcase loot blocks near keep (detail texture on top)
-    this.set(cx + 2, padY + 1, cz + 3, 43, { skipEditLog: true });
-    this.set(cx - 2, padY + 1, cz + 3, 43, { skipEditLog: true });
+    this.set(cx - 2, padY + 1, cz - 1, 22, { skipEditLog: true }); // table
+    this.set(cx - 3, padY + 1, cz - 1, 21, { skipEditLog: true }); // chair
+    this.set(cx - 2, padY + 1, cz, 36, { skipEditLog: true }); // stool
+    this.set(cx + 2, padY + 1, cz - 2, 23, { skipEditLog: true }); // bed
+    this.set(cx + 3, padY + 1, cz - 2, 23, { skipEditLog: true });
+    this.set(cx + 3, padY + 1, cz - 1, 24, { skipEditLog: true }); // chest
+    this.set(cx - 3, padY + 1, cz - 2, 25, { skipEditLog: true }); // bookshelf
+    this.set(cx - 3, padY + 1, cz + 1, 34, { skipEditLog: true }); // stove
+    this.set(cx + 3, padY + 1, cz + 1, 27, { skipEditLog: true }); // cabinet
+    this.set(cx + 2, padY + 1, cz + 1, 42, { skipEditLog: true }); // crate
+    this.set(cx - 1, padY + 1, cz - 2, 35, { skipEditLog: true }); // desk
+    this.set(cx, padY + 1, cz - 2, 36, { skipEditLog: true });
+    this.set(cx + 1, padY + 1, roomMinZ + 1, 31, { skipEditLog: true }); // lantern
+    this.set(cx - 2, padY + 1, roomMaxZ - 1, 31, { skipEditLog: true });
+    this.set(cx + 3, padY + 1, cz - 3, 32, { skipEditLog: true }); // plant
+    this.set(roomMinX + 1, padY + 1, roomMinZ + 1, 40, { skipEditLog: true }); // banner
+    this.set(roomMaxX - 1, padY + 1, roomMinZ + 1, 40, { skipEditLog: true });
+    this.set(roomMinX + 1, padY + 1, cz + 1, 37, { skipEditLog: true }); // curtains by windows
+    this.set(roomMaxX - 1, padY + 1, cz + 1, 37, { skipEditLog: true });
+    this.set(cx + 1, padY + 1, cz - 3, 28, { skipEditLog: true }); // throne accent
 
-    // Landmark tower
+    // Corner brick pillars outside keep
+    for (const [px, pz] of [
+      [roomMinX - 1, roomMinZ - 1],
+      [roomMaxX + 1, roomMinZ - 1],
+      [roomMinX - 1, roomMaxZ + 1],
+      [roomMaxX + 1, roomMaxZ + 1],
+    ]) {
+      for (let h = 1; h <= 5; h++) this.set(px, padY + h, pz, 9, { skipEditLog: true });
+      this.set(px, padY + 6, pz, 20, { skipEditLog: true });
+    }
+
+    // Stone path from door into courtyard
+    for (let z = roomMaxZ + 1; z <= cz + 5; z++) {
+      this.set(cx - 1, padY, z, 14, { skipEditLog: true });
+      this.set(cx, padY, z, 14, { skipEditLog: true });
+      this.set(cx + 1, padY, z, 14, { skipEditLog: true });
+    }
+
+    // Showcase loot just outside
+    this.set(cx + 3, padY + 1, cz + 4, 43, { skipEditLog: true });
+    this.set(cx - 3, padY + 1, cz + 4, 43, { skipEditLog: true });
+
+    // Landmark tower — hollow with doorway + floors so you can enter
     const tx = 18;
     const tz = -16;
     const baseY = this.surfaceHeight(tx, tz);
@@ -340,27 +420,27 @@ export class World {
       const r = ty < 5 ? 2 : ty < 11 ? 1 : 0;
       for (let oz = -r; oz <= r; oz++) {
         for (let ox = -r; ox <= r; ox++) {
-          if (Math.abs(ox) === r || Math.abs(oz) === r || r === 0) {
+          const onShell = Math.abs(ox) === r || Math.abs(oz) === r || r === 0;
+          const doorCut = ty <= 2 && r === 2 && oz === r && Math.abs(ox) <= 0;
+          if (onShell && !doorCut) {
             this.set(tx + ox, baseY + ty, tz + oz, 20, { skipEditLog: true });
+          } else if (!onShell && (ty === 1 || ty === 6 || ty === 11)) {
+            this.set(tx + ox, baseY + ty, tz + oz, 14, { skipEditLog: true });
           }
         }
       }
       if (ty % 5 === 0) this.set(tx, baseY + ty, tz, 8, { skipEditLog: true });
     }
+    this.set(tx, baseY + 1, tz + 2, 39, { skipEditLog: true });
 
-    // Lookout spawn
-    const spawnX = -8;
-    const spawnZ = 10;
-    let spawnY = this.surfaceHeight(spawnX, spawnZ) + 1;
-    for (let oz = -2; oz <= 2; oz++) {
-      for (let ox = -2; ox <= 2; ox++) {
-        this.set(spawnX + ox, spawnY - 1, spawnZ + oz, 14, { skipEditLog: true });
-        for (let oy = 0; oy < 4; oy++) {
-          this.set(spawnX + ox, spawnY + oy, spawnZ + oz, AIR, { skipEditLog: true });
-        }
-      }
-    }
-    this.spawn = { x: spawnX + 0.5, y: spawnY + 0.05, z: spawnZ + 0.5 };
+    // Spawn inside the keep, facing the furnished back wall (yaw 0 → -Z)
+    this.spawn = {
+      x: cx + 0.5,
+      y: padY + 1.05,
+      z: cz + 0.5,
+      yaw: 0,
+      pitch: -0.05,
+    };
   }
 
   generate(seed = 1) {
@@ -368,8 +448,8 @@ export class World {
     this.clearAllChunks();
     this._edited.clear();
     this._editsByChunk.clear();
-    // Bootstrap chunks around origin / spawn ridge (sync for first paint)
-    this.ensureRadius(-8, 10, LOAD_RADIUS, true);
+    // Bootstrap chunks around the keep (sync for first paint)
+    this.ensureRadius(0, 0, LOAD_RADIUS, true);
     this.decorateSpawn();
     this.ensureRadius(this.spawn.x, this.spawn.z, LOAD_RADIUS, true);
     this.rebuildDirty(99);
