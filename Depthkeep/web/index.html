@@ -29,11 +29,11 @@
     <header id="hud-top" class="hud cmz-top">
       <div class="stat-cluster">
         <div class="stat-line"><span class="plus">+</span><span id="hp-pct">100%</span></div>
-        <div class="seg-bar"><div id="hp-fill" class="seg-fill hp"></div></div>
+        <div class="seg-bar"><div id="hp-fill" class="seg-fill hp"></div><div id="hp-segs" class="seg-pips" aria-hidden="true"></div></div>
       </div>
       <div class="stat-cluster">
         <div class="stat-line energy"><span class="bolt">⚡</span><span id="energy-pct">100%</span></div>
-        <div class="seg-bar"><div id="energy-fill" class="seg-fill energy"></div></div>
+        <div class="seg-bar"><div id="energy-fill" class="seg-fill energy"></div><div id="energy-segs" class="seg-pips" aria-hidden="true"></div></div>
       </div>
       <div class="distance-cluster">
         <div class="distance-title">Distance</div>
@@ -61,11 +61,11 @@
 
     <div id="toast" class="hud" hidden></div>
 
-    <aside id="panel" class="sheet" hidden>
-      <div class="sheet-inner">
-        <div class="sheet-tabs">
-          <button type="button" data-tab="craft" class="tab active">Craft</button>
-          <button type="button" data-tab="inv" class="tab">Pack</button>
+    <aside id="panel" class="sheet cmz-sheet" hidden>
+      <div class="sheet-inner cmz-sheet-inner">
+        <div class="sheet-tabs cmz-tabs">
+          <button type="button" data-tab="craft" class="tab active">Crafting</button>
+          <button type="button" data-tab="inv" class="tab">Crate / Pack</button>
           <button type="button" data-tab="help" class="tab">Guide</button>
         </div>
         <div id="tab-craft" class="tab-body"></div>
@@ -75,11 +75,11 @@
           <ul>
             <li>Look / move like an FPS. Hotbar: pick, pistol, rifle, blocks.</li>
             <li>Chunks stream in as you walk — lighter on phones.</li>
-            <li>Mine mountains, place walls &amp; furniture, fortify a keep.</li>
-            <li>Distance from spawn raises night threat — bring ammo.</li>
+            <li>Craft: Materials / Tools / Weapons / Structures.</li>
+            <li>Crate ↔ Inventory: tap to select, tap other side to move.</li>
           </ul>
         </div>
-        <button type="button" id="close-panel" class="primary-btn">Back to dig</button>
+        <button type="button" id="close-panel" class="primary-btn cmz-close">Close</button>
       </div>
     </aside>
 

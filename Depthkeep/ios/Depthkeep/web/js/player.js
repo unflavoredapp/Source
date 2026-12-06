@@ -42,6 +42,8 @@ export class Player {
     this.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair"];
     this.activeRow = "tools"; // tools | blocks
     this.selected = 0;
+    /** Keep storage crate — CMZ-style 40-slot grid */
+    this.crate = Array(40).fill(null);
     this.mining = null;
     this.mineProgress = 0;
     this.wantMine = false;
@@ -363,6 +365,7 @@ export class Player {
       toolBar: [...this.toolBar],
       blockBar: [...this.blockBar],
       activeRow: this.activeRow,
+      crate: (this.crate || []).map((c) => (c ? { key: c.key, count: c.count } : null)),
     };
   }
 
@@ -384,6 +387,9 @@ export class Player {
     this.nightsSurvived = data.nightsSurvived || 0;
     this.blocksMined = data.blocksMined || 0;
     this.clips = { pistol: 12, rifle: 30, ...(data.clips || {}) };
+    this.crate = Array(40)
+      .fill(null)
+      .map((_, i) => (data.crate?.[i] ? { key: data.crate[i].key, count: data.crate[i].count } : null));
     this.dead = false;
     this.syncCamera();
   }
