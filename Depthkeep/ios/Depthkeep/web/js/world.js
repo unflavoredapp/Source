@@ -5,12 +5,12 @@ import { faceTileIndex, getBlockAtlas, tileUVs } from "./textures.js";
 
 export const CHUNK = 16;
 export const WORLD_H = 40;
-/** How many chunks around the player stay loaded (radius). 2 => 5×5 chunks. */
-export const LOAD_RADIUS = 2;
+/** How many chunks around the player stay loaded (radius). 3 => 7×7 — fills the view with ground. */
+export const LOAD_RADIUS = 3;
 /** Generate at most this many new chunks per frame while walking. */
-export const GEN_PER_FRAME = 1;
-/** Build one dirty chunk mesh per frame to avoid spikes. */
-export const MESHES_PER_FRAME = 1;
+export const GEN_PER_FRAME = 2;
+/** Build dirty chunk meshes per frame (outer ring); stand 3×3 is sync. */
+export const MESHES_PER_FRAME = 2;
 
 function hash2(x, z) {
   let n = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
@@ -43,13 +43,14 @@ function chunkKey(cx, cz) {
   return `${cx},${cz}`;
 }
 
+// Quad corners are CCW when viewed along the outward normal (Three.js FrontSide).
 const FACES = [
-  { n: [0, 1, 0], e: [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]], dir: [0, 1, 0] },
-  { n: [0, -1, 0], e: [[0, 0, 0], [0, 0, 1], [1, 0, 1], [1, 0, 0]], dir: [0, -1, 0] },
-  { n: [0, 0, 1], e: [[0, 0, 1], [0, 1, 1], [1, 1, 1], [1, 0, 1]], dir: [0, 0, 1] },
-  { n: [0, 0, -1], e: [[1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 0]], dir: [0, 0, -1] },
-  { n: [1, 0, 0], e: [[1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]], dir: [1, 0, 0] },
-  { n: [-1, 0, 0], e: [[0, 0, 1], [0, 0, 0], [0, 1, 0], [0, 1, 1]], dir: [-1, 0, 0] },
+  { n: [0, 1, 0], e: [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], dir: [0, 1, 0] }, // +Y
+  { n: [0, -1, 0], e: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], dir: [0, -1, 0] }, // -Y
+  { n: [0, 0, 1], e: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], dir: [0, 0, 1] }, // +Z
+  { n: [0, 0, -1], e: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], dir: [0, 0, -1] }, // -Z
+  { n: [1, 0, 0], e: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], dir: [1, 0, 0] }, // +X
+  { n: [-1, 0, 0], e: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], dir: [-1, 0, 0] }, // -X
 ];
 
 class Chunk {
@@ -194,12 +195,11 @@ export class World {
   }
 
   surfaceHeight(x, z) {
-    const hNoise = fbm(x + this.seed * 17.13, z + this.seed * 29.71);
-    const ridge = Math.abs(fbm(x * 0.7 + this.seed * 34, z * 0.7 + this.seed * 59) - 0.5) * 2;
-    const dx = x / 64;
-    const dz = z / 64;
-    const valley = Math.min(1, Math.hypot(dx * 1.1, dz * 0.85));
-    return Math.min(this.sizeY - 6, Math.floor(6 + hNoise * 10 + ridge * 18 + valley * 8));
+    // Continuous rolling ground (CMZ outdoor feel) — always a solid floor under trees
+    const a = fbm(x * 0.035 + this.seed * 17.13, z * 0.035 + this.seed * 29.71);
+    const b = fbm(x * 0.09 + this.seed * 3.1, z * 0.09 + this.seed * 7.7);
+    const c = Math.abs(fbm(x * 0.18 + this.seed, z * 0.18) - 0.5) * 2;
+    return Math.min(this.sizeY - 8, Math.max(7, Math.floor(9 + a * 6 + b * 4 + c * 3)));
   }
 
   generateChunk(chunk) {
@@ -228,10 +228,10 @@ export class World {
           chunk.blocks[chunk.idx(lx, y, lz)] = id;
         }
 
-        // Trees (local only — leaves may spill; OK)
+        // Trees sit on solid turf (no floating canopy over empty air)
         const distOrigin = Math.hypot(x, z);
-        if (distOrigin > 12 && capped < 30 && hash2(x + this.seed, z - this.seed) > 0.968) {
-          const trunkH = 3 + Math.floor(hash2(z, x) * 3);
+        if (distOrigin > 14 && capped < 22 && hash2(x + this.seed, z - this.seed) > 0.975) {
+          const trunkH = 3 + Math.floor(hash2(z, x) * 2);
           for (let t = 1; t <= trunkH && capped + t < this.sizeY; t++) {
             chunk.blocks[chunk.idx(lx, capped + t, lz)] = 4;
           }
@@ -252,16 +252,8 @@ export class World {
           }
         }
 
-        // Occasional cloud plate cell
-        if (hash2(x * 0.2, z * 0.2 + this.seed) > 0.992) {
-          const by = Math.min(this.sizeY - 2, 30 + Math.floor(hash2(x, z) * 5));
-          if (chunk.blocks[chunk.idx(lx, by, lz)] === AIR) {
-            chunk.blocks[chunk.idx(lx, by, lz)] = 15;
-          }
-        }
-
         // Sparse loot on surface (lucky blocks with grit top)
-        if (hash2(x + 9, z + this.seed) > 0.994) {
+        if (hash2(x + 9, z + this.seed) > 0.995) {
           const ly = capped + 1;
           if (ly < this.sizeY) chunk.blocks[chunk.idx(lx, ly, lz)] = 43;
         }
@@ -599,6 +591,8 @@ export class World {
       this._terrainMat = new THREE.MeshLambertMaterial({
         map: getBlockAtlas(),
         vertexColors: true,
+        // Keep FrontSide once windings are CCW; DoubleSide as safety for atlas UVs
+        side: THREE.FrontSide,
       });
     }
     chunk.mesh = new THREE.Mesh(geo, this._terrainMat);

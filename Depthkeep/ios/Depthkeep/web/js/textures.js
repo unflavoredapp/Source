@@ -368,22 +368,22 @@ export function faceTileIndex(blockId, faceDir) {
   return t.side;
 }
 
-/** Quad UVs for a tile (matches FACES edge order: 4 corners). */
+/** Quad UVs for a tile (matches FACES edge order: 4 corners, CCW). */
 export function tileUVs(tileIndex) {
   getBlockAtlas();
   const col = tileIndex % ATLAS_COLS;
   const row = Math.floor(tileIndex / ATLAS_COLS);
   const u0 = col / ATLAS_COLS;
   const u1 = (col + 1) / ATLAS_COLS;
-  // CanvasTexture: v=0 at bottom; our tiles packed top-down in image → flip rows
+  // CanvasTexture: v=0 at bottom; tiles packed top-down in image → flip rows
   const v1 = 1 - row / ATLAS_ROWS;
   const v0 = 1 - (row + 1) / ATLAS_ROWS;
-  // Match face.e winding: 0,1,2,3
+  // Corners follow remapped face.e (0,1,2,3) — keep UVs axis-aligned
   return [
     [u0, v0],
-    [u1, v0],
-    [u1, v1],
     [u0, v1],
+    [u1, v1],
+    [u1, v0],
   ];
 }
 

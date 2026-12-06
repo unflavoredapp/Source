@@ -19,19 +19,20 @@ renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x6a92a8);
-// Soft fog hides the unload ring without reading as an empty void underfoot
-scene.fog = new THREE.Fog(0x6a92a8, 38, 85);
+// Sky slightly distinct from fog so fading ground doesn't read as empty void
+scene.background = new THREE.Color(0x7aa7bc);
+// Fog starts past the solid load ring (~LOAD_RADIUS * 16) so turf stays under trees
+scene.fog = new THREE.Fog(0x6e9a8a, 52, 110);
 
-const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 100);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.08, 130);
 camera.rotation.order = "YXZ";
 scene.add(camera); // required so FPS viewmodel children render
-const hemi = new THREE.HemisphereLight(0xb7c9d4, 0x3a2a1c, 0.95);
+const hemi = new THREE.HemisphereLight(0xc5d8e4, 0x4a3a28, 1.05);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffe6c4, 1.15);
+const sun = new THREE.DirectionalLight(0xffe6c4, 1.2);
 sun.position.set(40, 70, 20);
 scene.add(sun);
-const fill = new THREE.AmbientLight(0x4a5560, 0.22);
+const fill = new THREE.AmbientLight(0x6a7580, 0.38);
 scene.add(fill);
 const moon = new THREE.DirectionalLight(0x6e87b5, 0.0);
 moon.position.set(-30, 40, -20);
@@ -106,7 +107,7 @@ function startNew() {
       player.spawnAt(world.spawn);
       // Look toward origin keep
       player.yaw = Math.atan2(-world.spawn.x, -world.spawn.z);
-      player.pitch = -0.18;
+      player.pitch = -0.08;
       player.syncCamera();
       player.inventory = emptyInventory();
       Object.assign(player.inventory, {
