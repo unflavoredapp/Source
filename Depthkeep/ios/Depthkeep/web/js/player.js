@@ -38,8 +38,8 @@ export class Player {
       loot: 3,
     });
     // CMZ-style dual rows: tools/weapons + building blocks
-    this.toolBar = ["pick_wood", "axe", "pistol", "rifle", "compass", null, null, null];
-    this.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair", null, null];
+    this.toolBar = ["pick_wood", "axe", "pistol", "rifle", "compass", null, null, null, null, null];
+    this.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair", null, null, null, null];
     this.activeRow = "tools"; // tools | blocks
     this.selected = 0;
     /** Keep storage crate — CMZ-style 40-slot grid */
@@ -109,7 +109,7 @@ export class Player {
     const d = this.distanceFromOrigin();
     const lo = d;
     const hi = d + 8 + Math.floor(d * 0.05);
-    return { lo, hi, max: hi > 80 };
+    return { lo, hi, max: true };
   }
 
   count(item) {

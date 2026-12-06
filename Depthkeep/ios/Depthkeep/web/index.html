@@ -13,7 +13,7 @@
   <title>Depthkeep</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Cinzel:wght@600;800&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -22,18 +22,16 @@
 
     <div id="crosshair" aria-hidden="true">+</div>
 
-    <div id="compass" class="hud" aria-hidden="true">
-      <div id="compass-track"></div>
-    </div>
-
     <header id="hud-top" class="hud cmz-top">
-      <div class="stat-cluster hp-cluster">
-        <div class="stat-line"><span class="plus">+</span><span id="hp-pct">100%</span></div>
-        <div class="seg-bar"><div id="hp-fill" class="seg-fill hp"></div><div id="hp-segs" class="seg-pips" aria-hidden="true"></div></div>
-      </div>
-      <div class="stat-cluster energy-cluster">
-        <div class="stat-line energy"><span class="bolt">⚡</span><span id="energy-pct">100%</span></div>
-        <div class="seg-bar"><div id="energy-fill" class="seg-fill energy"></div><div id="energy-segs" class="seg-pips" aria-hidden="true"></div></div>
+      <div class="hud-top-center">
+        <div class="stat-cluster hp-cluster">
+          <div class="stat-line"><span class="plus">+</span><span id="hp-pct">100%</span></div>
+          <div class="seg-bar"><div id="hp-fill" class="seg-fill hp" hidden></div><div id="hp-segs" class="seg-pips" aria-hidden="true"></div></div>
+        </div>
+        <div class="stat-cluster energy-cluster">
+          <div class="stat-line energy"><span class="bolt">⚡</span><span id="energy-pct">100%</span></div>
+          <div class="seg-bar"><div id="energy-fill" class="seg-fill energy" hidden></div><div id="energy-segs" class="seg-pips" aria-hidden="true"></div></div>
+        </div>
       </div>
       <div class="distance-cluster">
         <div class="distance-title">Distance</div>
@@ -63,25 +61,23 @@
 
     <div id="toast" class="hud" hidden></div>
 
-    <aside id="panel" class="sheet cmz-sheet left-menu" hidden>
+    <aside id="panel" class="sheet cmz-sheet cmz-exact" hidden>
       <div class="sheet-inner cmz-sheet-inner">
         <div class="sheet-tabs cmz-tabs">
           <button type="button" data-tab="craft" class="tab active">Crafting</button>
-          <button type="button" data-tab="inv" class="tab">Crate / Pack</button>
+          <button type="button" data-tab="inv" class="tab">Crate</button>
           <button type="button" data-tab="help" class="tab">Guide</button>
+          <button type="button" id="close-panel" class="tab cmz-close-tab">Close</button>
         </div>
         <div id="tab-craft" class="tab-body"></div>
         <div id="tab-inv" class="tab-body" hidden></div>
         <div id="tab-help" class="tab-body" hidden>
-          <p><strong>Depthkeep</strong> is an original FPS voxel sandbox inspired by classic dig-and-survive keep games.</p>
+          <p><strong>Depthkeep</strong> — dig, build, loot, survive.</p>
           <ul>
             <li>Hotbar: guns, pick, axe, compass, blocks.</li>
-            <li>Compass needle points north — follow Distance out.</li>
-            <li>Craft: Materials / Tools / Weapons / Structures.</li>
-            <li>Crate ↔ Inventory: tap to select, tap other side to move.</li>
+            <li>Craft &amp; Crate menus match classic dig-and-defend layout.</li>
           </ul>
         </div>
-        <button type="button" id="close-panel" class="primary-btn cmz-close">Close</button>
       </div>
     </aside>
 

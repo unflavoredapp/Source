@@ -142,8 +142,8 @@ function startNew() {
         table: 1,
         loot: 3,
       });
-      player.toolBar = ["rifle", "pistol", "pick_wood", "axe", "compass", null, null, null];
-      player.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair", null, null];
+      player.toolBar = ["rifle", "pistol", "pick_wood", "axe", "compass", null, null, null, null, null];
+      player.blockBar = ["brick", "plaster", "lantern", "stone", "loot", "chair", null, null, null, null];
       player.activeRow = "tools";
       player.selected = 0;
       player.clips = { pistol: 12, rifle: 30 };
@@ -405,7 +405,6 @@ function frame(now) {
     player.update(dt);
     viewmodel.setMode(player.viewMode());
     viewmodel.update(dt, Math.hypot(player.move.x, player.move.z) > 0.1, player.yaw);
-    ui.updateCompass(player.yaw);
     zombies.update(dt, player, night);
 
     // Look-at target label (CMZ style)

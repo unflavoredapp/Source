@@ -167,28 +167,6 @@ export class UI {
     return !this.panel.hidden;
   }
 
-  updateCompass(yaw) {
-    const track = document.getElementById("compass-track");
-    if (!track) return;
-    // Horizontal strip: N E S W repeating; yaw 0 faces -Z (north)
-    const labels = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-    if (!track.dataset.ready) {
-      let html = "";
-      for (let rep = 0; rep < 3; rep++) {
-        for (const L of labels) {
-          html += `<span class="comp-mark${L.length === 1 ? " major" : ""}">${L}</span>`;
-        }
-      }
-      track.innerHTML = html;
-      track.dataset.ready = "1";
-    }
-    const deg = ((yaw * 180) / Math.PI + 360) % 360;
-    // Each mark ~36px; 8 marks = 288px per cycle
-    const cycle = 288;
-    const x = -((deg / 360) * cycle) - cycle;
-    track.style.transform = `translateX(calc(-50% + ${x}px))`;
-  }
-
   toast(msg) {
     this.toastEl.hidden = false;
     this.toastEl.textContent = msg;
@@ -238,7 +216,7 @@ export class UI {
   _paintSegments(id, ratio, kind) {
     const el = document.getElementById(id);
     if (!el) return;
-    const n = 8;
+    const n = 10;
     const lit = Math.round(ratio * n);
     if (el.childElementCount !== n) {
       el.innerHTML = "";
@@ -300,12 +278,15 @@ export class UI {
     root.className = "tab-body cmz-craft";
 
     const layout = document.createElement("div");
-    layout.className = "cmz-craft-layout";
+    layout.className = "cmz-craft-layout exact";
 
-    // LEFT — crafting
+    // LEFT — CRAFTING pane (cats | subs | recipes + detail)
     const left = document.createElement("div");
     left.className = "cmz-pane craft-pane";
     left.innerHTML = `<div class="cmz-pane-title">CRAFTING</div>`;
+
+    const body = document.createElement("div");
+    body.className = "cmz-craft-body";
 
     const cats = document.createElement("div");
     cats.className = "cmz-cats";
@@ -324,7 +305,6 @@ export class UI {
       });
       cats.appendChild(b);
     }
-    left.appendChild(cats);
 
     const mid = document.createElement("div");
     mid.className = "cmz-craft-mid";
@@ -352,17 +332,45 @@ export class UI {
     }
     const recipe = recipes.find((r) => r.id === this.selectedRecipeId) || recipes[0];
 
+    const recipeCol = document.createElement("div");
+    recipeCol.className = "cmz-recipe-col";
+    for (const r of recipes) {
+      const c = document.createElement("button");
+      c.type = "button";
+      c.className = "cmz-chip" + (r.id === recipe?.id ? " active" : "");
+      c.innerHTML = itemIconHtml(r.out.item);
+      c.title = r.name;
+      c.addEventListener("click", () => {
+        this.selectedRecipeId = r.id;
+        this.renderCraft();
+      });
+      recipeCol.appendChild(c);
+    }
+    mid.appendChild(recipeCol);
+
     const detail = document.createElement("div");
     detail.className = "cmz-detail";
     if (recipe) {
       const out = ITEMS[recipe.out.item];
       const ok = recipe.need.every((n) => p.count(n.item) >= n.count);
       const needStr = recipe.need.map((n) => ITEMS[n.item]?.name || n.item).join(", ");
+      const desc =
+        out?.tool === "gun"
+          ? "High power full auto. Uses Bullets"
+          : out?.tool === "axe"
+            ? "Chops timber fast."
+            : out?.view === "compass"
+              ? "Shows heading. Needle points north."
+              : out?.tool
+                ? "Mining & melee gear."
+                : "Build & fortify your keep.";
       detail.innerHTML = `
         <div class="cmz-detail-preview">${itemIconHtml(recipe.out.item)}</div>
-        <div class="cmz-detail-name">${recipe.name}</div>
-        <div class="cmz-detail-desc">${out?.tool === "gun" ? "High power. Uses Ammo." : out?.tool ? "Mining & melee gear." : "Build & fortify your keep."}</div>
-        <div class="cmz-detail-need"><span>Components</span> ${needStr}</div>
+        <div class="cmz-detail-copy">
+          <div class="cmz-detail-name">${recipe.name.replace(/ x\d+$/, "")}</div>
+          <div class="cmz-detail-desc">${desc}</div>
+          <div class="cmz-detail-need">Components: ${needStr}</div>
+        </div>
       `;
       const craftBtn = document.createElement("button");
       craftBtn.type = "button";
@@ -372,29 +380,24 @@ export class UI {
       craftBtn.addEventListener("click", () => this._doCraft(recipe));
       detail.appendChild(craftBtn);
 
-      // recipe picker chips
-      const chips = document.createElement("div");
-      chips.className = "cmz-recipe-chips";
-      for (const r of recipes) {
-        const c = document.createElement("button");
-        c.type = "button";
-        c.className = "cmz-chip" + (r.id === recipe.id ? " active" : "");
-        c.innerHTML = itemIconHtml(r.out.item);
-        c.title = r.name;
-        c.addEventListener("click", () => {
-          this.selectedRecipeId = r.id;
-          this.renderCraft();
-        });
-        chips.appendChild(c);
+      const foot = document.createElement("div");
+      foot.className = "cmz-ingredients";
+      for (const n of recipe.need) {
+        const chip = document.createElement("div");
+        chip.className = "cmz-ing";
+        chip.innerHTML = `${itemIconHtml(n.item)}<span>${p.count(n.item)}/${n.count}</span>`;
+        foot.appendChild(chip);
       }
-      detail.appendChild(chips);
+      detail.appendChild(foot);
     } else {
       detail.innerHTML = `<p class="cmz-empty">No recipes in this group.</p>`;
     }
-    mid.appendChild(detail);
-    left.appendChild(mid);
 
-    // RIGHT — inventory grid
+    body.appendChild(cats);
+    body.appendChild(mid);
+    left.appendChild(body);
+    left.appendChild(detail);
+
     const right = document.createElement("div");
     right.className = "cmz-pane inv-pane";
     right.innerHTML = `<div class="cmz-pane-title">INVENTORY</div>`;
@@ -450,7 +453,7 @@ export class UI {
 
   _buildInvGrid(side, slots, isCrate) {
     const grid = document.createElement("div");
-    grid.className = "cmz-grid";
+    grid.className = "cmz-grid" + (isCrate ? " cols-5" : " cols-4");
     slots.forEach((cell, index) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -458,10 +461,13 @@ export class UI {
         this.invCursor?.side === side && this.invCursor?.index === index;
       btn.className = "cmz-cell" + (selected ? " selected" : "");
       if (cell?.key) {
+        const it = ITEMS[cell.key];
+        const showDura =
+          it?.tool === "pick" || it?.tool === "axe" || it?.tool === "sword" || it?.tool === "gun";
         btn.innerHTML = `${itemIconHtml(cell.key)}${
-          cell.count > 1 ? `<span class="count">${cell.count}</span>` : ""
-        }${ITEMS[cell.key]?.tool ? `<span class="dura"></span>` : ""}`;
-        btn.title = ITEMS[cell.key]?.name || cell.key;
+          cell.count > 0 ? `<span class="count">${cell.count}</span>` : ""
+        }${showDura ? `<span class="dura"></span>` : ""}`;
+        btn.title = it?.name || cell.key;
       }
       btn.addEventListener("click", () => this._onGridClick(side, index, isCrate));
       grid.appendChild(btn);
@@ -572,7 +578,7 @@ export class UI {
     cratePane.appendChild(this._buildInvGrid("crate", this._crateSlots(), true));
     const hint = document.createElement("p");
     hint.className = "cmz-hint";
-    hint.textContent = "Tap item, then tap other side to move. Double-tap to hotbar.";
+    hint.textContent = "Tap item, then tap other side to move. Tap twice to equip.";
     cratePane.appendChild(hint);
 
     const invPane = document.createElement("div");
