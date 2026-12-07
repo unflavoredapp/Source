@@ -522,18 +522,6 @@ main.decrypt {
   align-items: center;
   box-sizing: border-box;
 }
-#dock.dock-ready .dock-inner,
-.decrypt .dock.dock-ready .dock-inner {
-  grid-template-columns: 72px minmax(0, 1fr) 72px;
-}
-#dock.dock-decrypt-only .dock-inner,
-.decrypt .dock.dock-decrypt-only .dock-inner {
-  grid-template-columns: 72px minmax(0, 1fr);
-}
-#dock.dock-decrypt-only #dockDownload,
-.decrypt .dock.dock-decrypt-only #dockDownload {
-  display: none;
-}
 #dock .dock-btn,
 .decrypt .dock-btn {
   width: 72px;
@@ -551,8 +539,24 @@ main.decrypt {
   appearance: none;
   -webkit-appearance: none;
 }
-#dock .dock-btn:disabled,
-.decrypt .dock-btn:disabled {
+/* Always show Download; muted until the IPA is ready, then accent color. */
+#dock #dockDownload:disabled,
+.decrypt #dockDownload:disabled {
+  color: #6b6760;
+  opacity: 1;
+  cursor: default;
+  pointer-events: none;
+}
+#dock #dockDownload:disabled .cap,
+.decrypt #dockDownload:disabled .cap {
+  color: #6b6760;
+}
+#dock #dockDownload:not(:disabled),
+.decrypt #dockDownload:not(:disabled) {
+  color: var(--accent);
+}
+#dock .dock-btn:disabled:not(#dockDownload),
+.decrypt .dock-btn:disabled:not(#dockDownload) {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -568,7 +572,7 @@ main.decrypt {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  color: var(--accent);
+  color: inherit;
 }
 #dock .dock-center,
 .decrypt .dock-center {
@@ -576,20 +580,10 @@ main.decrypt {
   min-width: 0;
   padding: 0 2px;
 }
-#dock .dock-center .made,
-.decrypt .dock-center .made {
-  color: #ff7a28;
-  font-size: 0.78rem;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 #dock .dock-center .powered,
 .decrypt .dock-center .powered {
-  margin-top: 2px;
   color: var(--accent);
-  font-size: 0.64rem;
+  font-size: 0.72rem;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -600,16 +594,10 @@ main.decrypt {
   .decrypt .dock-inner {
     grid-template-columns: 100px minmax(0, 1fr) 100px;
   }
-  #dock.dock-decrypt-only .dock-inner,
-  .decrypt .dock.dock-decrypt-only .dock-inner {
-    grid-template-columns: 100px minmax(0, 1fr);
-  }
   #dock .dock-btn,
   .decrypt .dock-btn { width: 100px; }
-  #dock .dock-center .made,
-  .decrypt .dock-center .made { font-size: 0.82rem; }
   #dock .dock-center .powered,
-  .decrypt .dock-center .powered { font-size: 0.68rem; }
+  .decrypt .dock-center .powered { font-size: 0.78rem; }
 }
 .decrypt .hidden { display: none !important; }
 @media (max-width: 640px) {
@@ -739,14 +727,13 @@ function render() {
     </section>
   </main>
 
-    <div class="dock dock-decrypt-only" id="dock" hidden>
+    <div class="dock" id="dock" hidden>
       <div class="dock-inner">
         <button type="button" class="dock-btn" id="dockDecrypt" title="Decrypt">
           ${ICON_DECRYPT}
           <span class="cap">Decrypt</span>
         </button>
         <div class="dock-center">
-          <div class="made">AirShare.lol Made by ᴍƦᴢᴇꜰΛ</div>
           <div class="powered" id="dockPowered">Powered by Decrypt.Team</div>
         </div>
         <button type="button" class="dock-btn" id="dockDownload" title="Download" disabled>
@@ -830,8 +817,8 @@ function render() {
 
   function updateDock() {
     const ready = jobReady && !downloadBtn.hidden && downloadBtn.href && downloadBtn.href !== '#';
-    dock.classList.toggle('dock-decrypt-only', !ready);
     dock.classList.toggle('dock-ready', ready);
+    // Always visible; muted + inert until the IPA is ready, then accent color.
     dockDownload.disabled = !ready;
     const live = String(logLive.textContent || '');
     const running = !!jobId && !ready
