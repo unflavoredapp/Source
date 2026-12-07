@@ -590,6 +590,46 @@ enum UnLAPIClient {
         return payload
     }
 
+    /// Permanently remove an AS License install from the census (install + role + Apple IDs + certs).
+    @discardableResult
+    static func adminDeleteAccount(
+        token: String,
+        code: String
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/users/\(code)"))
+        request.httpMethod = "DELETE"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = (try? JSONDecoder().decode(AdminPremiumResponse.self, from: data))
+            ?? AdminPremiumResponse(
+                ok: (200...299).contains(http.statusCode),
+                code: code,
+                role: nil,
+                staff: nil,
+                premium: nil,
+                premiumLifetime: nil,
+                premiumExpiresAt: nil,
+                remainingSeconds: nil,
+                banned: nil,
+                banReason: nil,
+                features: nil,
+                featureOverrides: nil,
+                error: nil
+            )
+        guard (200...299).contains(http.statusCode) else {
+            let message = payload.error
+                ?? (try? JSONSerialization.jsonObject(with: data) as? [String: Any]).flatMap { $0["message"] as? String }
+                ?? "HTTP \(http.statusCode)"
+            throw AdminAPIError.server(message)
+        }
+        return payload
+    }
+
     @discardableResult
     static func adminSetFeatures(
         token: String,

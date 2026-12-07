@@ -3240,7 +3240,11 @@ app.get([
   // Already proxied by Apache (/v1) — works before /decrypt ProxyPass is added on the VPS.
   '/v1/decrypt',
   '/v1/decrypt/',
-  '/v1/decrypt/index.html'
+  '/v1/decrypt/index.html',
+  // /panel is already proxied on the live vhost.
+  '/panel/decrypt',
+  '/panel/decrypt/',
+  '/panel/decrypt/index.html'
 ], (_req, res) => {
   res.type('html').send(airshareDecrypt.render());
 });
@@ -3599,14 +3603,87 @@ app.put('/admin/premium', (req, res) => {
   });
 });
 
-app.delete('/admin/licenses/:code', (req, res) => {
+/** Permanently wipe an AS License install (census row + role + Apple IDs + certs + jobs). */
+function deleteAccount(db, rawCode) {
+  const code = normalizeCode(rawCode);
+  if (!isLicenseCode(code)) {
+    return { ok: false, error: 'invalid_code', message: 'Expected AS-xxxxx-xxx-xx (or legacy UnL-…)' };
+  }
+  const removed = {
+    install: Boolean(db.installs && db.installs[code]),
+    license: Boolean(db.licenses && db.licenses[code]),
+    sighting: Boolean(db.sightings && db.sightings[code]),
+    certificates: Array.isArray(db.certificates && db.certificates[code])
+      ? db.certificates[code].length
+      : 0,
+    events: Array.isArray(db.events && db.events[code]) ? db.events[code].length : 0,
+    appleIds: 0,
+    jobs: 0,
+    mailReceipts: Boolean(db.mail && db.mail.receipts && db.mail.receipts[code])
+  };
+
+  if (db.installs) delete db.installs[code];
+  if (db.licenses) delete db.licenses[code];
+  if (db.sightings) delete db.sightings[code];
+  if (db.certificates) delete db.certificates[code];
+  if (db.events) delete db.events[code];
+
+  for (const [email, row] of Object.entries(db.appleIds || {})) {
+    if (row && normalizeCode(row.code) === code) {
+      delete db.appleIds[email];
+      removed.appleIds += 1;
+    }
+  }
+
+  for (const [id, job] of Object.entries(db.jobs || {})) {
+    if (job && normalizeCode(job.code) === code) {
+      delete db.jobs[id];
+      removed.jobs += 1;
+    }
+  }
+
+  const mail = ensureMail(db);
+  if (mail.receipts && mail.receipts[code]) {
+    delete mail.receipts[code];
+  }
+  // Drop 1:1 / targeted threads that only addressed this install.
+  mail.messages = (mail.messages || []).filter((msg) => {
+    if (!msg || typeof msg !== 'object') return false;
+    const from = normalizeCode(msg.fromCode || msg.from || '');
+    const to = normalizeCode(msg.toCode || msg.to || '');
+    if (from === code || to === code) return false;
+    const audience = mailAudience(msg);
+    if (audience.codes.length === 1 && audience.codes[0] === code && !audience.roles.length && !audience.staffAudience) {
+      return false;
+    }
+    if (audience.codes.includes(code)) {
+      msg.codes = audience.codes.filter((c) => c !== code);
+      msg.targetCodes = msg.codes;
+    }
+    return true;
+  });
+
+  const hadAnything = removed.install
+    || removed.license
+    || removed.sighting
+    || removed.certificates > 0
+    || removed.events > 0
+    || removed.appleIds > 0
+    || removed.jobs > 0
+    || removed.mailReceipts;
+
+  return { ok: true, code, deleted: hadAnything, removed };
+}
+
+app.delete(['/admin/licenses/:code', '/admin/users/:code'], (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
-  const code = normalizeCode(req.params.code);
   const db = loadDb();
-  const existed = Boolean(db.licenses[code]);
-  delete db.licenses[code];
+  const result = deleteAccount(db, req.params.code);
+  if (!result.ok) {
+    return res.status(400).json({ error: result.error, message: result.message });
+  }
   saveDb(db);
-  res.json({ ok: true, code, deleted: existed });
+  res.json(result);
 });
 
 /** Shared beta certificate template — copied onto installs that reply YES to the beta invite. */

@@ -1941,6 +1941,11 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin_banned" = "Install banned";
 "settings_unl_admin_unbanned" = "Install unbanned";
 "settings_unl_admin_banned_badge" = "BANNED";
+"settings_unl_admin_delete" = "Delete";
+"settings_unl_admin_delete_title" = "Delete account?";
+"settings_unl_admin_delete_confirm" = "Delete account";
+"settings_unl_admin_delete_message_fmt" = "Permanently remove %@ from the census — install, role, Apple IDs, certs, and jobs. This cannot be undone.";
+"settings_unl_admin_deleted_fmt" = "Deleted %@";
 "settings_unl_admin_features_title" = "Feature flags";
 "settings_unl_admin_features_saved" = "Features updated";
 "settings_unl_admin_features_reset" = "Feature overrides cleared";

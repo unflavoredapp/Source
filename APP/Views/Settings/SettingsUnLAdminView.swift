@@ -117,6 +117,7 @@ struct SettingsUnLAdminView: View {
                             onGrant3Days: { Task { await grant(code: user.code, amount: 3, unit: "days") } },
                             onRevoke: { Task { await revoke(user.code) } },
                             onToggleBan: { Task { await setBan(user.code, banned: !(user.banned == true)) } },
+                            onDeleteAccount: { Task { await deleteAccount(user.code) } },
                             onToggleFeature: { key, enabled in
                                 Task { await setFeature(user.code, key: key, enabled: enabled) }
                             },
@@ -765,6 +766,21 @@ struct SettingsUnLAdminView: View {
     }
 
     @MainActor
+    private func deleteAccount(_ code: String) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminDeleteAccount(token: token, code: code)
+            banner = String(format: "settings_unl_admin_deleted_fmt".localized, code)
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
     private func setFeature(_ code: String, key: String, enabled: Bool) async {
         let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { return }
@@ -887,10 +903,12 @@ private struct UnLAdminUserCard: View {
     let onGrant3Days: () -> Void
     let onRevoke: () -> Void
     let onToggleBan: () -> Void
+    let onDeleteAccount: () -> Void
     let onToggleFeature: (String, Bool) -> Void
     let onResetFeatures: () -> Void
 
     @State private var expanded = false
+    @State private var confirmDelete = false
     @State private var logFilter: LogFilter = .notable
 
     private static let featureKeys = ["decrypt", "sign", "inject", "certificates", "updates", "admin"]
@@ -1192,8 +1210,21 @@ private struct UnLAdminUserCard: View {
                     role: user.isBanned ? nil : .destructive,
                     action: onToggleBan
                 )
+                Button("settings_unl_admin_delete".localized, role: .destructive) {
+                    confirmDelete = true
+                }
             }
             .font(.caption)
+            .confirmationDialog(
+                "settings_unl_admin_delete_title".localized,
+                isPresented: $confirmDelete,
+                titleVisibility: .visible
+            ) {
+                Button("settings_unl_admin_delete_confirm".localized, role: .destructive, action: onDeleteAccount)
+                Button("cancel".localized, role: .cancel) {}
+            } message: {
+                Text(String(format: "settings_unl_admin_delete_message_fmt".localized, user.code))
+            }
 
             if expanded {
                 featuresSection
