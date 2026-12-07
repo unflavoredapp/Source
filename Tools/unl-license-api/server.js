@@ -1320,6 +1320,10 @@ function upsertInstall(db, code, body, req) {
     registeredAt: prev.registeredAt || null,
     mintedAt: prev.mintedAt || null,
     status: prev.status || null,
+    // Preserve phone-worker state + onboarding mail flags across census upserts.
+    worker: prev.worker && typeof prev.worker === 'object' ? prev.worker : undefined,
+    onboardingMailSent: prev.onboardingMailSent,
+    onboardingMailSentAt: prev.onboardingMailSentAt,
     ips: Array.isArray(prev.ips) ? prev.ips : [],
     ipHistory: Array.isArray(prev.ipHistory) ? prev.ipHistory : (Array.isArray(prev.ips) ? prev.ips : []),
     lastIP: prev.lastIP || prev.ip || null,
@@ -1327,6 +1331,7 @@ function upsertInstall(db, code, body, req) {
     ipAddress: prev.ipAddress || prev.lastIPAddress || prev.ip || null,
     lastIPAddress: prev.lastIPAddress || prev.lastIP || prev.ip || null
   };
+  if (db.installs[code].worker === undefined) delete db.installs[code].worker;
   rememberIP(db.installs[code], ip);
   if (tampered) {
     appendEvent(db, code, {
@@ -4553,6 +4558,8 @@ function publicPlatformStats(db, { session = '', touch = false } = {}) {
     .filter((seen) => Number.isFinite(Number(seen)) && now - Number(seen) <= ONLINE_MS)
     .length;
 
+  const phoneWorkers = summarizePhoneWorkers(db, now);
+
   return {
     ok: true,
     totalDecrypts,
@@ -4560,8 +4567,117 @@ function publicPlatformStats(db, { session = '', touch = false } = {}) {
     totalVisitors: Number(platform.totalVisitors || 0),
     visitors24h,
     onlineNow,
+    phoneWorkersOnline: phoneWorkers.online,
+    phoneWorkersBusy: phoneWorkers.busy,
     live: true
   };
+}
+
+/** How long a phone worker heartbeat stays "online" without a refresh. */
+const WORKER_ONLINE_MS = 45 * 1000;
+
+function ensureWorkerState(install) {
+  if (!install.worker || typeof install.worker !== 'object' || Array.isArray(install.worker)) {
+    install.worker = {
+      lastBeatAt: null,
+      armed: false,
+      busy: false,
+      status: null,
+      link: null,
+      jobId: null,
+      systemVersion: null,
+      version: null,
+      build: null,
+      beatCount: 0
+    };
+  }
+  return install.worker;
+}
+
+function workerIsOnline(worker, now = Date.now()) {
+  if (!worker || !worker.lastBeatAt) return false;
+  const t = Date.parse(String(worker.lastBeatAt));
+  return Number.isFinite(t) && (now - t) <= WORKER_ONLINE_MS;
+}
+
+function publicWorkerView(worker, now = Date.now()) {
+  if (!worker) {
+    return {
+      online: false,
+      armed: false,
+      busy: false,
+      status: null,
+      link: null,
+      jobId: null,
+      lastBeatAt: null,
+      systemVersion: null,
+      version: null,
+      build: null,
+      beatCount: 0
+    };
+  }
+  const online = workerIsOnline(worker, now);
+  return {
+    online,
+    armed: online && worker.armed === true,
+    busy: online && worker.busy === true,
+    status: worker.status != null ? String(worker.status) : null,
+    link: worker.link != null ? String(worker.link) : null,
+    jobId: worker.jobId != null ? String(worker.jobId) : null,
+    lastBeatAt: worker.lastBeatAt || null,
+    systemVersion: worker.systemVersion || null,
+    version: worker.version || null,
+    build: worker.build || null,
+    beatCount: Number(worker.beatCount || 0)
+  };
+}
+
+function summarizePhoneWorkers(db, now = Date.now()) {
+  let online = 0;
+  let busy = 0;
+  let armed = 0;
+  for (const install of Object.values(db.installs || {})) {
+    const worker = install && install.worker;
+    if (!workerIsOnline(worker, now)) continue;
+    online += 1;
+    if (worker.armed) armed += 1;
+    if (worker.busy) busy += 1;
+  }
+  return { online, busy, armed };
+}
+
+function touchPhoneWorker(db, code, body = {}, req) {
+  const key = normalizeCode(code);
+  if (!db.installs[key]) {
+    db.installs[key] = {
+      code: key,
+      firstSeenAt: new Date().toISOString(),
+      lastSeenAt: new Date().toISOString(),
+      heartbeatCount: 0
+    };
+  }
+  const install = db.installs[key];
+  const worker = ensureWorkerState(install);
+  const nowIso = new Date().toISOString();
+  worker.lastBeatAt = nowIso;
+  worker.beatCount = Number(worker.beatCount || 0) + 1;
+  if (body.armed != null) worker.armed = Boolean(body.armed);
+  if (body.busy != null) worker.busy = Boolean(body.busy);
+  if (body.status != null) worker.status = String(body.status).slice(0, 240);
+  if (body.link != null) worker.link = String(body.link).slice(0, 40);
+  if (body.jobId != null) {
+    const jid = String(body.jobId || '').trim();
+    worker.jobId = jid || null;
+  }
+  if (body.systemVersion != null) worker.systemVersion = String(body.systemVersion).slice(0, 32);
+  if (body.version != null) worker.version = String(body.version).slice(0, 32);
+  if (body.build != null) worker.build = String(body.build).slice(0, 32);
+  install.lastSeenAt = nowIso;
+  // Soft census touch so admin "last seen" stays fresh while the worker is armed.
+  if (req) {
+    try { upsertInstall(db, key, body, req); } catch (_) {}
+  }
+  return publicWorkerView(worker);
 }
 
 app.get(['/v1/platform/stats', '/platform/stats'], (req, res) => {
@@ -4864,6 +4980,93 @@ app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.download(file, name);
+});
+
+// ─── Phone worker API (website decrypt / FairPlay job runners) ──────────────
+// Phones armed for decrypt.team report here so the site + admin can see capacity.
+
+/** Phone worker heartbeat — keep-alive while the website decrypt worker is armed. */
+app.post(['/v1/worker/heartbeat', '/worker/heartbeat'], (req, res) => {
+  const body = req.body || {};
+  const code = licenseCodeFrom(req, body);
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code or body.code required' });
+  }
+  const db = loadDb();
+  const worker = touchPhoneWorker(db, code, body, req);
+  const pending = pendingDecryptItemsForCode(db, normalizeCode(code));
+  saveDb(db);
+  res.json({
+    ok: true,
+    worker,
+    pendingCount: pending.length,
+    nextJobId: pending[0] ? pending[0].id : null,
+    pollHintMs: 4000,
+    onlineWindowMs: WORKER_ONLINE_MS
+  });
+});
+
+/** Phone worker self-status (same AS License). */
+app.get(['/v1/worker', '/worker', '/v1/worker/status', '/worker/status'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const db = loadDb();
+  const key = normalizeCode(code);
+  const install = db.installs[key] || null;
+  const worker = publicWorkerView(install && install.worker);
+  const pending = pendingDecryptItemsForCode(db, key);
+  res.json({
+    ok: true,
+    worker,
+    pendingCount: pending.length,
+    nextJobId: pending[0] ? pending[0].id : null,
+    onlineWindowMs: WORKER_ONLINE_MS
+  });
+});
+
+/** Public capacity snapshot for decrypt.team (no codes leaked). */
+app.get(['/v1/worker/online', '/worker/online'], (_req, res) => {
+  const db = loadDb();
+  const now = Date.now();
+  const summary = summarizePhoneWorkers(db, now);
+  res.json({
+    ok: true,
+    online: summary.online,
+    busy: summary.busy,
+    armed: summary.armed,
+    idle: Math.max(0, summary.armed - summary.busy),
+    onlineWindowMs: WORKER_ONLINE_MS,
+    at: new Date(now).toISOString()
+  });
+});
+
+/** Admin: every phone worker with a recent beat. */
+app.get('/admin/workers', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const now = Date.now();
+  const items = Object.values(db.installs || {})
+    .map((install) => {
+      const worker = publicWorkerView(install && install.worker, now);
+      if (!worker.lastBeatAt) return null;
+      return {
+        code: install.code,
+        deviceModel: install.deviceModel || null,
+        systemVersion: install.systemVersion || worker.systemVersion || null,
+        lastSeenAt: install.lastSeenAt || null,
+        worker
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => String(b.worker.lastBeatAt || '').localeCompare(String(a.worker.lastBeatAt || '')));
+  res.json({
+    ok: true,
+    count: items.length,
+    online: items.filter((row) => row.worker.online).length,
+    items
+  });
 });
 
 /** In-memory SSE listeners keyed by AS License — wake phones when a web job is queued. */

@@ -53,6 +53,8 @@
     ProxyPassReverse /sightings    http://127.0.0.1:3010/sightings
     ProxyPass        /platform     http://127.0.0.1:3010/platform
     ProxyPassReverse /platform     http://127.0.0.1:3010/platform
+    ProxyPass        /worker       http://127.0.0.1:3010/worker
+    ProxyPassReverse /worker       http://127.0.0.1:3010/worker
     ProxyPass        /store        http://127.0.0.1:3010/store
     ProxyPassReverse /store        http://127.0.0.1:3010/store
     ProxyPass        /web          http://127.0.0.1:3010/web

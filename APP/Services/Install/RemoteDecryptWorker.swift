@@ -25,12 +25,16 @@ final class RemoteDecryptWorker: ObservableObject {
     private var timer: Timer?
     /// Fallback poll — SSE wake is primary; this covers dropped streams.
     private let pollInterval: TimeInterval = 4
+    /// Capacity heartbeat so decrypt.team /admin can see this phone online.
+    private var heartbeatTimer: Timer?
+    private let heartbeatInterval: TimeInterval = 15
     private var activeObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private let pathMonitor = NWPathMonitor()
     private var networkPath: NWPath?
     private var wakeTask: Task<Void, Never>?
+    private var activeJobId: String?
 
     /// Coalesce noisy progress / log patches so decrypt isn't stalled on VPS round-trips.
     private let patchMinInterval: TimeInterval = 1.5
@@ -62,6 +66,7 @@ final class RemoteDecryptWorker: ObservableObject {
 
     func stop() {
         stopWakeStream()
+        stopWorkerHeartbeat(final: true)
         disarmKeepAlive()
         timer?.invalidate()
         timer = nil
@@ -77,6 +82,7 @@ final class RemoteDecryptWorker: ObservableObject {
         progressFlushTask = nil
         endBackgroundTask()
         isArmed = false
+        activeJobId = nil
     }
 
     /// Call when the Settings toggle flips.
@@ -96,12 +102,52 @@ final class RemoteDecryptWorker: ObservableObject {
         isArmed = true
         renewArmedBackgroundTask()
         startWakeStream()
+        startWorkerHeartbeat()
         if lastStatus == nil || lastStatus == "Website decrypt worker off" {
             lastStatus = onFastLink
                 ? "Website decrypt worker armed · Wi‑Fi"
                 : "Website decrypt worker armed · prefer Wi‑Fi for speed"
         }
-        Task { await tick() }
+        Task {
+            await beatWorker()
+            await tick()
+        }
+    }
+
+    private func startWorkerHeartbeat() {
+        if heartbeatTimer == nil {
+            heartbeatTimer = Timer.scheduledTimer(withTimeInterval: heartbeatInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    await self?.beatWorker()
+                }
+            }
+            if let heartbeatTimer {
+                RunLoop.main.add(heartbeatTimer, forMode: .common)
+            }
+        }
+    }
+
+    private func stopWorkerHeartbeat(final: Bool) {
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+        if final {
+            Task { await beatWorker(armedOverride: false, busyOverride: false) }
+        }
+    }
+
+    private func beatWorker(armedOverride: Bool? = nil, busyOverride: Bool? = nil) async {
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else { return }
+        let armed = armedOverride ?? (Self.isEnabled && isArmed)
+        let busy = busyOverride ?? isBusy
+        _ = await UnLAPIClient.workerHeartbeat(
+            code: code,
+            armed: armed,
+            busy: busy,
+            status: lastStatus,
+            link: onFastLink ? "wifi" : "other",
+            jobId: activeJobId
+        )
     }
 
     private func armPolling() {
@@ -330,14 +376,18 @@ final class RemoteDecryptWorker: ObservableObject {
     private func process(job: UnLAPIClient.PendingDecryptJob, code: String) async {
         guard !isBusy else { return }
         isBusy = true
+        activeJobId = job.id
         resetProgressGate()
         armKeepAlive()
         beginBackgroundTask(named: "web-decrypt-\(job.id)")
+        await beatWorker()
         defer {
             isBusy = false
+            activeJobId = nil
             resetProgressGate()
             // Hand the background budget back to the armed poll loop.
             renewArmedBackgroundTask()
+            Task { await beatWorker() }
         }
         let jobId = job.id
         let linkNote = onFastLink ? "" : " · prefer Wi‑Fi for speed"

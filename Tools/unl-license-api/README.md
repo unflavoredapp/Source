@@ -50,12 +50,17 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `GET` | `/v1/role-groups` | AS License | List joinable custom role groups + membership |
 | `GET` | `/decrypt` or `/v1/decrypt` | no | Public website: App Store URL/name → versions → call phone to decrypt |
 | `GET` | `/` on `decrypt.team` (or `/team`) | no | Decrypt.team landing (search 5/page + total hits / decrypts) |
-| `GET`/`POST` | `/v1/platform/stats` | no | Live platform counters for the Decrypt.team landing |
+| `GET`/`POST` | `/v1/platform/stats` | no | Live platform counters for the Decrypt.team landing (`phoneWorkersOnline` / `phoneWorkersBusy`) |
+| `POST` | `/v1/worker/heartbeat` | AS License | Phone worker keep-alive (`armed`, `busy`, `status`, `link`, `jobId`) |
+| `GET` | `/v1/worker` | AS License | This phone’s worker status + pending count |
+| `GET` | `/v1/worker/online` | no | Public capacity: online / busy / armed phone workers |
+| `GET` | `/admin/workers` | bearer | Admin list of installs with worker beats |
 | `GET` | `/v1/store/search` | no | App Store search / URL resolve |
 | `GET` | `/v1/store/versions` | no | Version history (same sources as the app) |
 | `POST` | `/v1/web/decrypt` | AS License in body | Queue a decrypt job for that phone |
 | `GET` | `/v1/web/decrypt/:id` | no | Poll job status / download path |
 | `GET` | `/v1/jobs/pending` | AS License | Phone worker: pending web decrypt jobs |
+| `GET` | `/v1/jobs/pending/stream` | AS License | SSE wake when a job is queued |
 | `POST` | `/v1/jobs/:id/claim` | AS License | Phone claims a pending job |
 | `POST` | `/v1/jobs/:id/artifact` | AS License | Phone uploads decrypted IPA (raw body) |
 | `POST` | `/v1/mail/:id/accept-group` | AS License | Administration / AS Staff accept a `group_join` request (attaches group + feature unlocks) |
@@ -86,6 +91,8 @@ Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `l
 Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → **custom role-group membership unlocks** → per-code overrides → **active kill-switch packs**. Pack locks (`features: { inject: false }`) are **server-authoritative**: they always force the feature off, cannot be re-enabled by per-code overrides or client-side flags, and `PUT …/features` returns `409 feature_locked_by_policy` if you try. Packs support optional `startsAt` / `expiresAt` (or `durationHours`); expired packs stop matching automatically. Clients keep locks sticky until a fresh entitlement snapshot (`features` + `policyLocks` + `entitlementsAt`) authorizes the unlock — stale heartbeats / offline cache cannot re-enable a previously locked feature. A ban forces every flag off. There are **no device/seat limits** — each AS License code is one sideloaded install on the user’s own device.
 
 **Website decrypt:** after deploying this folder to the VPS, open [https://airshare.lol/v1/decrypt](https://airshare.lol/v1/decrypt) (also `/panel/decrypt`, or `/decrypt` once Apache proxies it). Paste an App Store URL or app name, list versions, then queue a job against an AS License. The phone running AirShare claims the job, uses the same native grab/decrypt path as the app, and uploads the IPA in **4 MiB chunks** (`POST /v1/jobs/:id/artifact` with `X-AS-Chunk-Index` / `X-AS-Chunk-Total`) so Apache’s proxy timeout cannot kill large Instagram-sized posts. The site auto-starts the IPA download when `status=completed`. Set `ProxyTimeout 3600` on the vhost (see the Apache example). Until `rsync` + `pm2 restart unl-license-api`, decrypt paths 404 on an older build.
+
+**Phone worker API:** while the website decrypt worker is armed, AirShare POSTs `/v1/worker/heartbeat` every ~15s (`armed`, `busy`, `status`, `link`, optional `jobId`). Use `GET /v1/worker/online` for public capacity (`online` / `busy` / `armed` / `idle`) and `GET /admin/workers` for the full list. A beat older than 45s drops the phone from “online”. Job control stays on `/v1/jobs/pending` (+ SSE stream), `/claim`, `PATCH /v1/jobs/:id`, and `/artifact`.
 
 **Activity terminal:** feature override writes log diff-only rows (`Features · admin on`) and skip no-ops; heartbeats only append when IP/version/device changes or after a quiet interval (default 6h).
 
