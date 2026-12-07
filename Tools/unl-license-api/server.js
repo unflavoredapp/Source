@@ -21,7 +21,20 @@ const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
 const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
 const POPUPS_DATA_PATH = path.join(DATA_DIR, 'popups.json');
-const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
+
+/** Strip wrapping quotes / whitespace — PM2 env_file and naive `cut` often keep `"…"`. */
+function cleanSecret(value) {
+  let s = String(value || '').trim();
+  if (
+    (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
+    (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+const ADMIN_TOKEN = cleanSecret(process.env.UNL_ADMIN_TOKEN);
 
 function defaultUpdates() {
   const version = process.env.UNL_APP_VERSION || '0.1.0';
@@ -168,10 +181,10 @@ function authAdmin(req) {
   if (!ADMIN_TOKEN) return false;
   const hdr = req.get('authorization') || '';
   const bearer = hdr.toLowerCase().startsWith('bearer ')
-    ? hdr.slice(7).trim()
+    ? cleanSecret(hdr.slice(7))
     : '';
-  const x = req.get('x-as-admin-token') || req.get('x-unl-admin-token') || '';
-  return bearer === ADMIN_TOKEN || x === ADMIN_TOKEN;
+  const x = cleanSecret(req.get('x-as-admin-token') || req.get('x-unl-admin-token') || '');
+  return Boolean(bearer && bearer === ADMIN_TOKEN) || Boolean(x && x === ADMIN_TOKEN);
 }
 
 function roleOf(db, code) {

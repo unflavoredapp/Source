@@ -64,7 +64,8 @@ In the app, `operator` displays as **Administration** in red.
 ## Publish an app update
 
 ```bash
-export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
+# Strip wrapping quotes — .env often has UNL_ADMIN_TOKEN="…"
+export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
 
 curl -sS -X PUT "https://airshare.lol/admin/updates" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
@@ -121,7 +122,8 @@ Web panel: [https://airshare.lol/panel/](https://airshare.lol/panel/) — paste 
 ## Admin: census + premium certificates
 
 ```bash
-export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
+# Strip wrapping quotes — .env often has UNL_ADMIN_TOKEN="…"
+export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
 
 # Who is running the app (installs + Apple IDs + roles)
 curl -sS "https://airshare.lol/admin/users" \
