@@ -11,12 +11,17 @@ struct OnboardingView: View {
     @State private var phase: Phase = .detecting
     @State private var deviceDescription = ""
     @State private var dotPhase = 0
+    @State private var detectPulse = false
+    @State private var detectLogoScale: CGFloat = 0.86
+    @State private var detectLogoOpacity = 0.0
     @State private var logoScale: CGFloat = 0.80
     @State private var logoOpacity = 0.0
     @State private var featuresOffset: CGFloat = 50
     @State private var featuresOpacity = 0.0
     @State private var buttonScale: CGFloat = 0.90
     @State private var buttonOpacity = 0.0
+    @State private var successMarkScale: CGFloat = 0.82
+    @State private var successContentOpacity = 0.0
     @State private var confettiPieces: [AirshareConfettiPiece] = []
 
     /// Match the main app: theme accent + navy Content Look canvas base.
@@ -75,45 +80,76 @@ struct OnboardingView: View {
     // MARK: Detecting
 
     private var detectingScreen: some View {
-        VStack(spacing: 30) {
-            Spacer()
+        VStack(spacing: 0) {
+            Spacer(minLength: 24)
+
             ZStack {
                 Circle()
-                    .fill(accent.opacity(0.10))
-                    .frame(width: 116, height: 116)
+                    .strokeBorder(accent.opacity(0.12), lineWidth: 1)
+                    .frame(width: 196, height: 196)
+                    .scaleEffect(detectPulse ? 1.08 : 0.94)
+                    .opacity(detectPulse ? 0.35 : 0.8)
+
                 Circle()
                     .strokeBorder(accent.opacity(0.28), lineWidth: 1.5)
-                    .frame(width: 116, height: 116)
-                Image(systemName: "touchid")
-                    .font(.system(size: 54, weight: .ultraLight))
-                    .foregroundStyle(accent)
+                    .frame(width: 158, height: 158)
+                    .scaleEffect(detectPulse ? 1.04 : 0.98)
+
+                Circle()
+                    .fill(accent.opacity(0.10))
+                    .frame(width: 128, height: 128)
+
+                Image("airshare_mark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 88, height: 88)
+                    .shadow(color: accent.opacity(0.45), radius: 18)
             }
-            VStack(spacing: 9) {
+            .scaleEffect(detectLogoScale)
+            .opacity(detectLogoOpacity)
+            .padding(.bottom, 28)
+
+            VStack(spacing: 10) {
                 Text("onboarding_scanning_title".localized)
-                    .font(.system(size: 23, weight: .semibold))
+                    .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(.white)
-                Text(deviceDescription.isEmpty
-                     ? "onboarding_scanning_detail".localized
-                     : deviceDescription)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.gray)
+
+                Text("onboarding_scanning_detail".localized)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.55))
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 40)
-            }
-            HStack(spacing: 7) {
-                ForEach(0..<3, id: \.self) { i in
-                    Circle()
-                        .fill(i == dotPhase ? accent : Color.gray.opacity(0.3))
-                        .frame(width: 8, height: 8)
-                        .scaleEffect(i == dotPhase ? 1.35 : 1)
-                        .animation(.easeInOut(duration: 0.3), value: dotPhase)
+                    .padding(.horizontal, 36)
+
+                if !deviceDescription.isEmpty {
+                    Text(deviceDescription)
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(accent.opacity(0.95))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(accent.opacity(0.14), in: Capsule())
+                        .padding(.top, 4)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
-            Spacer()
+            .opacity(detectLogoOpacity)
+
+            HStack(spacing: 8) {
+                ForEach(0..<3, id: \.self) { i in
+                    Capsule()
+                        .fill(i == dotPhase ? accent : Color.white.opacity(0.18))
+                        .frame(width: i == dotPhase ? 18 : 8, height: 8)
+                        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: dotPhase)
+                }
+            }
+            .padding(.top, 28)
+            .opacity(detectLogoOpacity)
+
+            Spacer(minLength: 24)
+
             Text("onboarding_detecting_footer".localized)
                 .font(.system(size: 12))
-                .foregroundStyle(.gray.opacity(0.55))
-                .padding(.bottom, 16)
+                .foregroundStyle(.white.opacity(0.4))
+                .padding(.bottom, 12)
         }
     }
 
@@ -241,36 +277,69 @@ struct OnboardingView: View {
     // MARK: Loading / Success
 
     private var loadingScreen: some View {
-        VStack(spacing: 24) {
-            ProgressView()
-                .scaleEffect(1.5)
-                .tint(accent)
-            Text("onboarding_preparing".localized)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white.opacity(0.85))
-            Text(devicePassCode)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .foregroundStyle(accent.opacity(0.9))
-                .tracking(2)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
+        VStack(spacing: 0) {
+            Spacer(minLength: 24)
+
+            ZStack {
+                Circle()
+                    .strokeBorder(accent.opacity(0.14), lineWidth: 1)
+                    .frame(width: 168, height: 168)
+                    .scaleEffect(detectPulse ? 1.06 : 0.96)
+                    .opacity(detectPulse ? 0.4 : 0.85)
+
+                Circle()
+                    .fill(accent.opacity(0.10))
+                    .frame(width: 128, height: 128)
+
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .scaleEffect(1.45)
+                    .tint(accent)
+            }
+            .padding(.bottom, 28)
+
+            VStack(spacing: 10) {
+                Text("onboarding_preparing".localized)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.white)
+
+                Text(devicePassCode)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(accent.opacity(0.95))
+                    .tracking(1.6)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(accent.opacity(0.12), in: Capsule())
+            }
+
+            Spacer(minLength: 24)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+                detectPulse = true
+            }
         }
     }
 
     private var successScreen: some View {
         ZStack {
             RadialGradient(
-                colors: [accent.opacity(0.20), .clear],
-                center: UnitPoint(x: 0.5, y: 0.28), startRadius: 0, endRadius: 300
+                colors: [accent.opacity(0.28), accent.opacity(0.06), .clear],
+                center: UnitPoint(x: 0.5, y: 0.22),
+                startRadius: 0,
+                endRadius: 340
             )
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
             ForEach(confettiPieces) { piece in
-                Circle()
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(piece.color)
-                    .frame(width: 9, height: 9)
+                    .frame(width: 8, height: 12)
                     .scaleEffect(piece.scale)
+                    .rotationEffect(.degrees(Double(piece.x.truncatingRemainder(dividingBy: 50))))
                     .position(x: piece.x, y: piece.y)
             }
 
@@ -284,35 +353,50 @@ struct OnboardingView: View {
                                 .kerning(1.4)
                                 .foregroundStyle(.white.opacity(0.55))
                         }
+                        .opacity(successContentOpacity)
                         .padding(.top, 12)
 
                         ZStack {
-                            Circle().strokeBorder(accent.opacity(0.18), lineWidth: 1).frame(width: 200, height: 200)
-                            Circle().strokeBorder(accent.opacity(0.34), lineWidth: 1).frame(width: 156, height: 156)
+                            Circle()
+                                .strokeBorder(accent.opacity(0.14), lineWidth: 1)
+                                .frame(width: 210, height: 210)
+                            Circle()
+                                .strokeBorder(accent.opacity(0.32), lineWidth: 1.5)
+                                .frame(width: 164, height: 164)
+                            Circle()
+                                .fill(accent.opacity(0.10))
+                                .frame(width: 132, height: 132)
                             Image("airshare_mark")
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: 124, height: 124)
+                                .frame(width: 112, height: 112)
                                 .shadow(color: accent.opacity(0.55), radius: 26)
                         }
-                        .padding(.top, 28)
+                        .scaleEffect(successMarkScale)
+                        .opacity(logoOpacity)
+                        .padding(.top, 20)
 
                         Text("onboarding_success_title".localized)
-                            .font(.system(size: 40, weight: .bold))
+                            .font(.system(size: 38, weight: .bold))
                             .foregroundStyle(.white)
-                            .padding(.top, 26)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 22)
+                            .opacity(successContentOpacity)
 
                         Text("onboarding_success_detail".localized)
-                            .font(.system(size: 16))
+                            .font(.system(size: 15))
                             .foregroundStyle(.white.opacity(0.62))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
-                            .padding(.top, 12)
+                            .padding(.top, 10)
+                            .opacity(successContentOpacity)
 
                         devicePassCard(phoneHeight: 58, compact: true)
-                            .padding(.top, 30)
+                            .padding(.top, 28)
+                            .offset(y: featuresOffset)
+                            .opacity(featuresOpacity)
 
-                        VStack(spacing: 4) {
+                        VStack(spacing: 6) {
                             HStack(spacing: 4) {
                                 Text("onboarding_made_by".localized).foregroundStyle(.white.opacity(0.5))
                                 Text(AirShareBrand.maker).foregroundStyle(.white)
@@ -327,7 +411,8 @@ struct OnboardingView: View {
                             }
                             .font(.system(size: 13))
                         }
-                        .padding(.top, 26)
+                        .padding(.top, 24)
+                        .opacity(successContentOpacity)
 
                         Spacer(minLength: 20)
 
@@ -338,8 +423,10 @@ struct OnboardingView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 58)
                                 .background(accent, in: Capsule())
-                                .shadow(color: accent.opacity(0.35), radius: 17, y: 10)
+                                .shadow(color: accent.opacity(0.4), radius: 18, y: 10)
                         }
+                        .scaleEffect(buttonScale)
+                        .opacity(buttonOpacity)
                         .padding(.bottom, 8)
                     }
                     .padding(.horizontal, 22)
@@ -574,7 +661,16 @@ struct OnboardingView: View {
     private func startDetection() {
         let device = UIDevice.current
         let bounds = UIScreen.main.nativeBounds
-        deviceDescription = "iOS \(device.systemVersion) · \(Int(bounds.width))×\(Int(bounds.height))"
+        // Delayed fill so the detecting chip can animate in after the logo.
+        let description = "\(device.model) · iOS \(device.systemVersion) · \(Int(bounds.width))×\(Int(bounds.height))"
+
+        withAnimation(.spring(response: 0.7, dampingFraction: 0.78)) {
+            detectLogoScale = 1
+            detectLogoOpacity = 1
+        }
+        withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+            detectPulse = true
+        }
 
         Timer.scheduledTimer(withTimeInterval: 0.42, repeats: true) { timer in
             if phase != .detecting {
@@ -584,13 +680,26 @@ struct OnboardingView: View {
             dotPhase = (dotPhase + 1) % 3
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) {
+                deviceDescription = description
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) {
             withAnimation { phase = .welcome }
             animateWelcome()
         }
     }
 
     private func animateWelcome() {
+        logoScale = 0.80
+        logoOpacity = 0
+        featuresOffset = 50
+        featuresOpacity = 0
+        buttonScale = 0.90
+        buttonOpacity = 0
+
         withAnimation(.spring(response: 0.8, dampingFraction: 0.7).delay(0.05)) {
             logoScale = 1
             logoOpacity = 1
@@ -605,13 +714,41 @@ struct OnboardingView: View {
         }
     }
 
+    private func animateSuccess() {
+        successMarkScale = 0.82
+        logoOpacity = 0
+        successContentOpacity = 0
+        featuresOffset = 36
+        featuresOpacity = 0
+        buttonScale = 0.92
+        buttonOpacity = 0
+
+        withAnimation(.spring(response: 0.72, dampingFraction: 0.72).delay(0.04)) {
+            successMarkScale = 1
+            logoOpacity = 1
+        }
+        withAnimation(.easeOut(duration: 0.45).delay(0.18)) {
+            successContentOpacity = 1
+        }
+        withAnimation(.spring(response: 0.7, dampingFraction: 0.82).delay(0.28)) {
+            featuresOffset = 0
+            featuresOpacity = 1
+        }
+        withAnimation(.spring(response: 0.6, dampingFraction: 0.74).delay(0.42)) {
+            buttonScale = 1
+            buttonOpacity = 1
+        }
+    }
+
     private func handleContinue() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        detectPulse = false
         withAnimation { phase = .registering }
         Task {
             _ = await InstallFingerprintStore.shared.registerWithServerIfNeeded()
             await MainActor.run {
                 withAnimation { phase = .success }
+                animateSuccess()
                 generateConfetti()
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
@@ -625,19 +762,26 @@ struct OnboardingView: View {
     }
 
     private func generateConfetti() {
-        let colors: [Color] = [.red, .orange, .yellow, .green, .blue, .purple, .pink]
+        let colors: [Color] = [
+            accent,
+            accent.opacity(0.85),
+            Color(red: 0.45, green: 0.78, blue: 1.0),
+            Color(red: 0.20, green: 0.55, blue: 1.0),
+            .white.opacity(0.9),
+            Color(red: 0.55, green: 0.88, blue: 1.0)
+        ]
         let w = UIScreen.main.bounds.width
         let h = UIScreen.main.bounds.height
-        confettiPieces = (0..<52).map { _ in
+        confettiPieces = (0..<56).map { _ in
             AirshareConfettiPiece(
                 x: .random(in: 0...w),
                 y: -50,
                 color: colors.randomElement() ?? accent,
-                scale: .random(in: 0.5...1.3)
+                scale: .random(in: 0.45...1.25)
             )
         }
         for i in confettiPieces.indices {
-            withAnimation(.easeIn(duration: .random(in: 1.8...3.5))) {
+            withAnimation(.easeIn(duration: .random(in: 1.7...3.2)).delay(.random(in: 0...0.25))) {
                 confettiPieces[i].y = h + 100
             }
         }
