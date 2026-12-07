@@ -78,7 +78,10 @@ struct App: SwiftUI.App {
             .ignoresSafeArea()
             .preferredColorScheme(colorScheme)
             .onOpenURL { url in
+                // Files / Share → Open in AirShare (IPA/PKG/ZIP → Library)
+                if IncomingIPAImporter.handleOpenURL(url) { return }
                 IslandDeepLink.handle(url)
+                AppDeepLink.handle(url)
             }
             .onAppear {
                 performDelayedInitialization()
