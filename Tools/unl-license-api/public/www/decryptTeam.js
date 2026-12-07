@@ -63,13 +63,20 @@ body {
   max-width: 36ch;
   line-height: 1.45;
 }
+.search-stack {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+}
 .search-wrap {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
   padding: 10px 10px 10px 18px;
   box-shadow: 0 16px 40px rgba(0,0,0,0.28);
 }
@@ -104,33 +111,24 @@ body {
 .search-go:disabled { opacity: 0.55; cursor: wait; transform: none; }
 .search-go svg { width: 20px; height: 20px; }
 
-.hits {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-@media (max-width: 560px) {
-  .hits { grid-template-columns: 1fr; }
-}
-.hit {
-  background: var(--panel);
+.stats-sliver {
+  width: 100%;
+  margin: 0;
+  padding: 5px 12px 6px;
   border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 16px 18px;
-  display: grid;
-  gap: 4px;
-}
-.hit .num {
-  font-size: 1.55rem;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
-  color: var(--ink);
-}
-.hit .lbl {
+  border-top: 1px solid rgba(255,255,255,0.05);
+  border-radius: 0 0 14px 14px;
+  background: #101012;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.72rem;
   font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: center;
+  line-height: 1.2;
+}
+.stats-sliver strong {
+  color: #d8d4cc;
+  font-weight: 700;
 }
 
 .results {
@@ -352,31 +350,27 @@ function render() {
       <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
     </header>
 
-    <form class="search-wrap" id="searchForm" role="search">
-      <svg class="mag" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
-        <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-      </svg>
-      <label class="sr-only" for="query">Search App Store apps</label>
-      <input id="query" type="search" placeholder="Search App Store apps" autocomplete="off" enterkeyhint="search" />
-      <button class="search-go" id="searchBtn" type="submit" aria-label="Search">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M5 12h12M13 6l6 6-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <div class="search-stack">
+      <form class="search-wrap" id="searchForm" role="search">
+        <svg class="mag" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
+          <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
         </svg>
-      </button>
-    </form>
+        <label class="sr-only" for="query">Search App Store apps</label>
+        <input id="query" type="search" placeholder="Search App Store apps" autocomplete="off" enterkeyhint="search" />
+        <button class="search-go" id="searchBtn" type="submit" aria-label="Search">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M5 12h12M13 6l6 6-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </form>
+      <p class="stats-sliver" id="statsSliver" aria-label="Totals">
+        <strong id="statHits">0</strong> hits
+        <span aria-hidden="true"> | </span>
+        <strong id="statDecrypts">0</strong> decrypts
+      </p>
+    </div>
     <div id="searchErr" class="err" role="alert"></div>
-
-    <section class="hits" aria-label="Totals">
-      <div class="hit">
-        <span class="num" id="statHits">0</span>
-        <span class="lbl">Total Hits</span>
-      </div>
-      <div class="hit">
-        <span class="num" id="statDecrypts">0</span>
-        <span class="lbl">Total Decrypts</span>
-      </div>
-    </section>
 
     <section class="results" id="results" aria-live="polite">
       <div class="meta">
