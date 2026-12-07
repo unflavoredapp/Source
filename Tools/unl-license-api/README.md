@@ -8,7 +8,7 @@ Homepage is Node-rendered: `public/www/site.js` + `public/www/css.js`, served by
 
 **Mail:** in-app inbox is `GET /v1/mail` (plus read / reply / notify). If the app shows `NSURLErrorDomain -1011` or “Cannot GET /v1/mail”, the VPS is still on an older build — rsync this folder and `pm2 restart unl-license-api`.
 
-**Bootstrap Administration:** codes in `UNL_BOOTSTRAP_OPERATORS` (and seeded owner codes in `server.js`) are promoted to `operator` on boot. Or:
+**Bootstrap Administration:** codes in `UNL_BOOTSTRAP_OPERATORS` (and seeded owner codes in `server.js`) are promoted to `admin` on boot. Or:
 
 ```bash
 export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
@@ -46,9 +46,9 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/register` | AS License | First launch — also sends Welcome + Beta invite mail once |
 | `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); beta testers earn extra premium |
 | `PUT` | `/admin/beta-certificate` | bearer | Shared beta `.p12` template copied to installs that reply YES |
-| `POST` | `/v1/mail/:id/staff-reply` | AS License | Administration / AS Staff (VIP) reply on a thread |
+| `POST` | `/v1/mail/:id/staff-reply` | AS License | Administration / AS Staff reply on a thread |
 | `POST` | `/admin/mail/:id/reply` | bearer | Admin reply on a thread (`{ "body", "code?" }` — omit code for all recipients) |
-| `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |
+| `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role?", "staff?", "note?", …premium duration fields }` — `staff` stacks on the current role |
 | `PUT` | `/admin/licenses/:code/premium` | bearer | Grant / extend / revoke timed premium |
 | `PUT` | `/admin/licenses/:code/ban` | bearer | Ban / unban (`{ "banned": true, "reason" }` — no device limits) |
 | `PUT` | `/admin/licenses/:code/features` | bearer | Merge per-code feature overrides (`{ "features": { "decrypt": false } }` or `{ "reset": true }`) |
@@ -60,13 +60,15 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `DELETE` | `/admin/licenses/:code` | bearer | Clear role assignment |
 | `POST` | `/sightings` | no | Lightweight sighting ping |
 
-Roles: `standard` | `vip` | `operator` (aliases: `administration` / `admin`) | `licensed`
+Roles: `standard` | `vip` | `admin` (aliases: `administration` / `administrator` / `admin`) | `licensed`
 
-Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `operator`, and the code is **not banned**.
+**AS Staff** is a separate stackable boolean (`staff: true` on the license). It is **not** VIP or premium — enable it alongside any role so that install can see/respond to user Mail requests. Administration (`admin`) can always staff-reply without the flag.
+
+Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `admin`, and the code is **not banned**.
 
 Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → per-code overrides → **active kill-switch packs**. Pack locks (`features: { inject: false }`) are **server-authoritative**: they always force the feature off, cannot be re-enabled by per-code overrides or client-side flags, and `PUT …/features` returns `409 feature_locked_by_policy` if you try. Packs support optional `startsAt` / `expiresAt` (or `durationHours`); expired packs stop matching automatically. Clients keep locks sticky until a fresh entitlement snapshot (`features` + `policyLocks` + `entitlementsAt`) authorizes the unlock — stale heartbeats / offline cache cannot re-enable a previously locked feature. A ban forces every flag off. There are **no device/seat limits** — each AS License code is one sideloaded install on the user’s own device.
 
-In the app, `operator` displays as **Administration** in red.
+In the app, **Administrator** displays as **Administration** in red.
 
 ## What the iOS app sends
 
@@ -165,7 +167,7 @@ curl -sS -X PUT "https://airshare.lol/admin/premium" \
   -H "Content-Type: application/json" \
   -d '{"code":"AS-EE007-EE7-5F","lifetime":true}'
 
-# Revoke timed premium (roles like vip/operator still count as premium)
+# Revoke timed premium (roles like vip/admin still count as premium)
 curl -sS -X PUT "https://airshare.lol/admin/licenses/AS-EE007-EE7-5F/premium" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
