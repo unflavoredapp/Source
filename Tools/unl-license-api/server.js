@@ -124,6 +124,13 @@ function emptyDb() {
     grants: {},
     // Durable decrypt/sign/install jobs (client-driven checkpoints).
     jobs: {},
+    // Decrypt.team landing counters (visitors / online presence).
+    platform: {
+      totalVisitors: 0,
+      dayCounts: {},
+      online: {},
+      dylibInjections: 0
+    },
     // In-app mail: messages[] + receipts[code][messageId]
     mail: { messages: [], receipts: {} },
     // Custom role groups — join via mail request; membership unlocks features.
@@ -158,6 +165,14 @@ function loadDb() {
         policies: parsed.policies || {},
         grants: parsed.grants || {},
         jobs: parsed.jobs || {},
+        platform: parsed.platform && typeof parsed.platform === 'object' && !Array.isArray(parsed.platform)
+          ? parsed.platform
+          : {
+              totalVisitors: 0,
+              dayCounts: {},
+              online: {},
+              dylibInjections: 0
+            },
         roleGroups: parsed.roleGroups && typeof parsed.roleGroups === 'object' && !Array.isArray(parsed.roleGroups)
           ? parsed.roleGroups
           : {},
@@ -3220,9 +3235,26 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
   });
 });
 
-// AirShare.lol homepage — Node-rendered from public/www/{site,css}.js (no static .html).
+// Homepages — Node-rendered from public/www/*.js (no static .html).
 const airshareSite = require('./public/www/site');
 const airshareDecrypt = require('./public/www/decrypt');
+const decryptTeamSite = require('./public/www/decryptTeam');
+
+function requestHost(req) {
+  const raw = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return raw.replace(/:\d+$/, '');
+}
+
+function isDecryptTeamHost(req) {
+  const host = requestHost(req);
+  return host === 'decrypt.team'
+    || host === 'www.decrypt.team'
+    || host.endsWith('.decrypt.team');
+}
+
 // Collapse Apache ProxyPassMatch oddities like "//" before routing.
 app.use((req, _res, next) => {
   if (typeof req.url === 'string' && req.url.startsWith('//')) {
@@ -3230,8 +3262,16 @@ app.use((req, _res, next) => {
   }
   next();
 });
-app.get(['/', '/index', '/index.html'], (_req, res) => {
+app.get(['/', '/index', '/index.html'], (req, res) => {
+  // decrypt.team → Decrypt.team landing; airshare.lol (and everything else) → AirShare.
+  if (isDecryptTeamHost(req)) {
+    return res.type('html').send(decryptTeamSite.render());
+  }
   res.type('html').send(airshareSite.render());
+});
+// Explicit Decrypt.team landing (works on airshare.lol too while DNS is settling).
+app.get(['/team', '/team/', '/decrypt-team', '/decrypt-team/'], (_req, res) => {
+  res.type('html').send(decryptTeamSite.render());
 });
 app.get([
   '/decrypt',
@@ -3245,8 +3285,8 @@ app.get([
   '/panel/decrypt',
   '/panel/decrypt/',
   '/panel/decrypt/index.html'
-], (_req, res) => {
-  res.type('html').send(airshareDecrypt.render());
+], (req, res) => {
+  res.type('html').send(airshareDecrypt.render({ decryptTeam: isDecryptTeamHost(req) }));
 });
 
 // Web admin panel — must be registered before the bare `/:code` license catch-all.
@@ -4392,18 +4432,142 @@ app.post(['/v1/grants/redeem', '/grants/redeem'], (req, res) => {
 app.get(['/v1/store/search', '/store/search'], async (req, res) => {
   const q = String(req.query.q || req.query.term || req.query.url || '').trim();
   const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  const pageSizeRaw = Number(req.query.pageSize || req.query.perPage || 0);
+  const pageRaw = Number(req.query.page || 1);
+  const limitRaw = Number(req.query.limit || 0);
+  // Fetch enough from iTunes for client/server pagination (landing uses 5 / page).
+  const fetchLimit = Math.max(1, Math.min(25, limitRaw || (pageSizeRaw > 0 ? 25 : 12)));
   if (!q) return res.status(400).json({ error: 'missing_query' });
   try {
     if (storeCatalog.extractAdamID(q) || storeCatalog.looksLikeStoreURL(q)) {
       const app = await storeCatalog.resolveApp(q, { country });
-      if (!app) return res.json({ ok: true, items: [], resolved: false });
-      return res.json({ ok: true, items: [app], app, resolved: true });
+      if (!app) {
+        return res.json({
+          ok: true, items: [], resolved: false, page: 1, pageSize: 5, total: 0, totalPages: 0
+        });
+      }
+      return res.json({
+        ok: true,
+        items: [app],
+        app,
+        resolved: true,
+        page: 1,
+        pageSize: 1,
+        total: 1,
+        totalPages: 1
+      });
     }
-    const items = await storeCatalog.searchCatalog(q, { country, limit: 12 });
-    res.json({ ok: true, items, resolved: items.length === 1 });
+    const items = await storeCatalog.searchCatalog(q, { country, limit: fetchLimit });
+    const pageSize = pageSizeRaw > 0
+      ? Math.max(1, Math.min(25, pageSizeRaw))
+      : items.length;
+    const total = items.length;
+    const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+    const page = Math.max(1, Math.min(totalPages, Number.isFinite(pageRaw) ? pageRaw : 1));
+    const start = (page - 1) * pageSize;
+    const pageItems = pageSizeRaw > 0 ? items.slice(start, start + pageSize) : items;
+    res.json({
+      ok: true,
+      items: pageItems,
+      resolved: items.length === 1,
+      page,
+      pageSize: pageSizeRaw > 0 ? pageSize : items.length,
+      total,
+      totalPages: pageSizeRaw > 0 ? totalPages : 1
+    });
   } catch (err) {
     res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
   }
+});
+
+function ensurePlatform(db) {
+  if (!db.platform || typeof db.platform !== 'object' || Array.isArray(db.platform)) {
+    db.platform = {
+      totalVisitors: 0,
+      dayCounts: {},
+      online: {},
+      dylibInjections: 0
+    };
+  }
+  if (!db.platform.dayCounts || typeof db.platform.dayCounts !== 'object') db.platform.dayCounts = {};
+  if (!db.platform.online || typeof db.platform.online !== 'object') db.platform.online = {};
+  if (db.platform.dylibInjections == null) db.platform.dylibInjections = 0;
+  if (db.platform.totalVisitors == null) db.platform.totalVisitors = 0;
+  return db.platform;
+}
+
+function dayKey(d = new Date()) {
+  return d.toISOString().slice(0, 10);
+}
+
+function publicPlatformStats(db, { session = '', touch = false } = {}) {
+  const platform = ensurePlatform(db);
+  const now = Date.now();
+  const ONLINE_MS = 2 * 60 * 1000;
+  const sid = String(session || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+  if (touch && sid) {
+    const prev = platform.online[sid];
+    const isNew = !prev;
+    platform.online[sid] = now;
+    if (isNew) {
+      platform.totalVisitors = Number(platform.totalVisitors || 0) + 1;
+      const key = dayKey();
+      platform.dayCounts[key] = Number(platform.dayCounts[key] || 0) + 1;
+    }
+  }
+
+  // Prune stale online sessions + old day buckets.
+  for (const [id, seen] of Object.entries(platform.online)) {
+    if (!Number.isFinite(Number(seen)) || now - Number(seen) > ONLINE_MS * 3) {
+      delete platform.online[id];
+    }
+  }
+  const keys = Object.keys(platform.dayCounts).sort();
+  while (keys.length > 40) {
+    delete platform.dayCounts[keys.shift()];
+  }
+
+  let visitors24h = 0;
+  for (let i = 0; i < 2; i += 1) {
+    const d = new Date(now - i * 86400000);
+    visitors24h += Number(platform.dayCounts[dayKey(d)] || 0);
+  }
+
+  let totalDecrypts = 0;
+  for (const job of Object.values(db.jobs || {})) {
+    if (job && job.type === 'decrypt' && job.status === 'completed') totalDecrypts += 1;
+  }
+
+  const onlineNow = Object.values(platform.online)
+    .filter((seen) => Number.isFinite(Number(seen)) && now - Number(seen) <= ONLINE_MS)
+    .length;
+
+  return {
+    ok: true,
+    totalDecrypts,
+    dylibInjections: Number(platform.dylibInjections || 0),
+    totalVisitors: Number(platform.totalVisitors || 0),
+    visitors24h,
+    onlineNow,
+    live: true
+  };
+}
+
+app.get(['/v1/platform/stats', '/platform/stats'], (req, res) => {
+  const db = loadDb();
+  const session = String(req.query.session || '');
+  const stats = publicPlatformStats(db, { session, touch: false });
+  res.json(stats);
+});
+
+app.post(['/v1/platform/stats', '/platform/stats'], (req, res) => {
+  const db = loadDb();
+  const body = req.body || {};
+  const session = String(body.session || req.query.session || '');
+  const stats = publicPlatformStats(db, { session, touch: true });
+  saveDb(db);
+  res.json(stats);
 });
 
 app.get(['/v1/store/lookup', '/store/lookup'], async (req, res) => {
