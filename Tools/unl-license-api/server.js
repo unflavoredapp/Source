@@ -3243,9 +3243,10 @@ const WWW_DIR = path.join(__dirname, 'public', 'www');
 // Logo / favicon for Decrypt.team (and shared assets).
 app.use('/assets', express.static(WWW_DIR, {
   index: false,
-  maxAge: '7d',
+  maxAge: '1h',
   setHeaders(res, filePath) {
-    if (/\.png$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=604800');
+    // Logo iterates often — keep cache short so transparent PNG updates show up.
+    if (/\.png$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
   }
 }));
 
