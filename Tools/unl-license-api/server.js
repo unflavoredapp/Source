@@ -198,6 +198,19 @@ function roleOf(db, code) {
   return row && row.role ? row.role : 'standard';
 }
 
+/** Administration + AS Staff may respond on user request threads. */
+function isMailStaffRole(role) {
+  const r = String(role || '').toLowerCase();
+  return r === 'operator' || r === 'vip';
+}
+
+function mailStaffLabel(role) {
+  const r = String(role || '').toLowerCase();
+  if (r === 'operator') return 'AirShare Admin';
+  if (r === 'vip') return 'AS Staff';
+  return 'AirShare';
+}
+
 const DURATION_ALIASES = {
   m: 'minutes',
   min: 'minutes',
@@ -1815,11 +1828,124 @@ app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
   });
 });
 
-/** Explicitly reject any device→device / user compose attempts. */
+/**
+ * User support request → AirShare (never another install).
+ * Visible to the requester + Administration / AS Staff inboxes.
+ */
+app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const subject = String((req.body && (req.body.subject || req.body.title)) || '').trim();
+  const text = String((req.body && (req.body.body || req.body.message || req.body.text)) || '').trim();
+  if (!subject || !text) {
+    return res.status(400).json({ error: 'invalid_request', message: 'subject and body required' });
+  }
+  if (subject.length > 200 || text.length > 4000) {
+    return res.status(400).json({ error: 'invalid_request', message: 'subject/body too long' });
+  }
+  // Ignore any attempted peer targeting — requests only go to AirShare staff.
+  const db = loadDb();
+  const message = enqueueMail(db, {
+    subject,
+    body: text,
+    from: code,
+    allowReply: true,
+    audience: 'targeted',
+    codes: [code],
+    roles: ['operator', 'vip'],
+    kind: 'request',
+    trigger: 'user_request',
+    meta: { requester: code, peerMessaging: false }
+  });
+  saveDb(db);
+  res.status(201).json({
+    ok: true,
+    message: {
+      id: message.id,
+      subject: message.subject,
+      body: message.body,
+      from: message.from,
+      createdAt: message.createdAt,
+      kind: message.kind,
+      allowReply: true,
+      codes: message.codes,
+      roles: message.roles
+    }
+  });
+});
+
+/** Explicitly reject peer DMs / broadcast compose from devices. */
 app.post(['/v1/mail', '/mail', '/v1/mail/send', '/mail/send'], (req, res) => {
   return res.status(403).json({
-    error: 'admin_only',
-    message: 'Only AirShare admins can send mail to devices. Users may reply to messages they receive.'
+    error: 'peer_messaging_disabled',
+    message: 'Users cannot message other installs. Open a request to AirShare via POST /v1/mail/request, or reply on a thread you received.'
+  });
+});
+
+/**
+ * Administration / AS Staff reply on a thread using their AS License
+ * (no separate admin token required).
+ */
+app.post(['/v1/mail/:id/staff-reply', '/mail/:id/staff-reply'], (req, res) => {
+  // Prefer header for staff identity so body.code can mean the user being answered.
+  const code = normalizeCode(
+    req.get('x-as-code') || req.get('x-unl-code') || (req.body && req.body.staffCode) || ''
+  );
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const text = String((req.body && (req.body.body || req.body.reply || req.body.text)) || '').trim();
+  if (!text || text.length > 4000) {
+    return res.status(400).json({ error: 'invalid_reply', message: 'reply body required (max 4000 chars)' });
+  }
+  const db = loadDb();
+  const role = roleOf(db, code);
+  if (!isMailStaffRole(role)) {
+    return res.status(403).json({
+      error: 'staff_only',
+      message: 'Only Administration and AS Staff can reply as staff'
+    });
+  }
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  if (!mailNotExpired(message)) return res.status(404).json({ error: 'not_found' });
+  // Staff may respond on any non-expired thread (requests + outbound mail).
+  if (!Array.isArray(message.replies)) message.replies = [];
+  const targetRaw = String(
+    (req.body && (req.body.targetCode || req.body.replyTo || req.body.code)) || ''
+  ).trim();
+  let target = targetRaw ? normalizeCode(targetRaw) : '';
+  if (target === code) target = '';
+  if (targetRaw && target && !isLicenseCode(target)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'target code must be a valid AS License' });
+  }
+  // Default request threads to the requester.
+  if (!target && message.kind === 'request' && message.meta && message.meta.requester) {
+    target = normalizeCode(message.meta.requester);
+  }
+  const reply = {
+    id: `reply-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    code: target || null,
+    body: text,
+    createdAt: new Date().toISOString(),
+    vendorID: null,
+    from: mailStaffLabel(role),
+    admin: true,
+    staffCode: code,
+    staffRole: role
+  };
+  message.replies.push(reply);
+  saveDb(db);
+  res.json({
+    ok: true,
+    reply: serializeReplyForDevice(reply, code),
+    messageId: id,
+    replyCount: messageReplies(message).length
   });
 });
 
