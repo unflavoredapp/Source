@@ -4,6 +4,20 @@ const { styles: landingStyles } = require('./css');
 
 const pageStyles = `
 ${landingStyles}
+:root {
+  /* Extra lift for iOS Safari’s floating URL bar (safe-area alone is often 0). */
+  --safari-toolbar: 72px;
+  --dock-pad-bottom: calc(14px + env(safe-area-inset-bottom, 0px) + var(--vv-bottom, var(--safari-toolbar)));
+  --dock-clearance: calc(96px + var(--dock-pad-bottom));
+}
+html, body {
+  height: auto;
+  min-height: 100%;
+}
+html {
+  scroll-padding-top: calc(12px + env(safe-area-inset-top, 0px));
+  scroll-padding-bottom: var(--dock-clearance);
+}
 body {
   place-items: stretch;
   align-items: start;
@@ -12,12 +26,10 @@ body {
   max-width: 100%;
   overflow-x: hidden;
   padding: 0;
-  /* Clear the fixed Decrypt/Download dock + iOS Safari chrome. */
-  padding-bottom: calc(220px + env(safe-area-inset-bottom, 0px));
-  scroll-padding-bottom: calc(220px + env(safe-area-inset-bottom, 0px));
-}
-html {
-  scroll-padding-bottom: calc(220px + env(safe-area-inset-bottom, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+  /* Clear the fixed Decrypt/Download dock + Safari bottom chrome. */
+  padding-bottom: var(--dock-clearance);
+  scroll-padding-bottom: var(--dock-clearance);
 }
 main.decrypt {
   width: min(720px, 100%);
@@ -25,7 +37,7 @@ main.decrypt {
   min-width: 0;
   margin: 0 auto;
   text-align: left;
-  padding: 20px 16px 28px;
+  padding: 16px 16px 28px;
   box-sizing: border-box;
   /* Landing main rise animation leaves a transform and breaks fixed dock. */
   animation: none !important;
@@ -389,17 +401,20 @@ main.decrypt {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 14px;
-  padding: 12px 14px;
+  margin: 0 0 14px;
+  padding: 12px 12px;
   border-radius: 14px;
   border: 1px solid rgba(255,122,40,0.45);
   background: rgba(255,122,40,0.08);
+  width: 100%;
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
+  overflow: hidden;
 }
 .decrypt .picked-version > div:first-child {
   min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
 }
 .decrypt .picked-version .label {
@@ -428,6 +443,8 @@ main.decrypt {
   font-weight: 600;
   cursor: pointer;
   flex: 0 0 auto;
+  white-space: nowrap;
+  box-sizing: border-box;
 }
 .decrypt .upload-meter {
   margin-top: 10px;
@@ -530,7 +547,8 @@ main.decrypt {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-/* Fixed bottom bar — keep both #dock and .decrypt .dock so it cannot miss. */
+/* Fixed bottom bar — keep both #dock and .decrypt .dock so it cannot miss.
+   Extra bottom pad lifts Decrypt/Download above iOS Safari’s floating URL bar. */
 #dock.dock,
 .decrypt .dock {
   position: fixed;
@@ -543,7 +561,9 @@ main.decrypt {
   box-sizing: border-box;
   background: #000;
   border-top: 1px solid var(--line);
-  padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 12px var(--dock-pad-bottom);
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
 }
 #dock .dock-inner,
 .decrypt .dock-inner {
@@ -605,8 +625,9 @@ main.decrypt {
   font-size: 0.78rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  line-height: 1.15;
   color: inherit;
+  padding-bottom: 2px;
 }
 #dock .dock-center,
 .decrypt .dock-center {
@@ -675,7 +696,7 @@ function render() {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>Decrypt · AirShare.lol</title>
   <meta name="description" content="Search any App Store app, open its detail page, decrypt on your phone, and download the IPA." />
   <meta name="theme-color" content="#0a0a0b" />
@@ -779,6 +800,23 @@ function render() {
 
   <script>
 (function () {
+  // Keep the fixed dock above iOS Safari’s floating URL bar.
+  function syncViewportBottom() {
+    try {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      document.documentElement.style.setProperty('--vv-bottom', Math.round(inset) + 'px');
+    } catch (_) {}
+  }
+  syncViewportBottom();
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewportBottom);
+    window.visualViewport.addEventListener('scroll', syncViewportBottom);
+  }
+  window.addEventListener('orientationchange', syncViewportBottom);
+  window.addEventListener('resize', syncViewportBottom);
+
   const $ = (id) => document.getElementById(id);
   const browseView = $('browseView');
   const detailView = $('detailView');
