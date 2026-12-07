@@ -64,7 +64,10 @@ class ThemeManager: ObservableObject, @unchecked Sendable {
         }
     }
 
-    @Published var accentColor: Color = Color(hex: "#007AFF") {
+    /// Electric blue from the AirShare mark / app icon (~#1C87FB).
+    static let defaultAccentHex = "#1C87FB"
+
+    @Published var accentColor: Color = Color(hex: ThemeManager.defaultAccentHex) {
         didSet {
             updateWindowTintColor()
             saveAccentColor()
@@ -79,6 +82,18 @@ class ThemeManager: ObservableObject, @unchecked Sendable {
         UserDefaults.standard.set(false, forKey: "APP.liquidGlass")
         UserDefaults.standard.set(false, forKey: "APP.waterEffect")
         UserDefaults.standard.set(true, forKey: "APP.flatChrome.v1")
+
+        // One-shot: adopt the new electric blue when still on the old system blue default.
+        if UserDefaults.standard.object(forKey: "APP.accentElectricBlue.v1") == nil {
+            let saved = UserDefaults.standard.string(forKey: "APP.userTintColor")?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased()
+            let legacyDefaults: Set<String> = ["", "#007AFF", "007AFF", "#5394F7", "5394F7", "#458FF7", "458FF7"]
+            if saved == nil || legacyDefaults.contains(saved ?? "") {
+                UserDefaults.standard.set(Self.defaultAccentHex, forKey: "APP.userTintColor")
+            }
+            UserDefaults.standard.set(true, forKey: "APP.accentElectricBlue.v1")
+        }
 
         let initialTheme: AppTheme
         if let theme = Self.storedTheme() {
@@ -113,7 +128,7 @@ class ThemeManager: ObservableObject, @unchecked Sendable {
 
     private func updateAccentColor() {
 
-        let savedColorHex = UserDefaults.standard.string(forKey: "APP.userTintColor") ?? "#007AFF"
+        let savedColorHex = UserDefaults.standard.string(forKey: "APP.userTintColor") ?? Self.defaultAccentHex
         guard savedColorHex != lastAppliedAccentHex else { return }
         let newColor = Color(hex: savedColorHex)
 
