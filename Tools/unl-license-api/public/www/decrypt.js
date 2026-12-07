@@ -93,6 +93,13 @@ main.decrypt {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  background: var(--accent);
+  color: #111;
+  font: inherit;
+  font-weight: 700;
+  border-radius: 14px;
+  padding: 13px 18px;
+  white-space: nowrap;
 }
 .decrypt .btn[hidden],
 .decrypt [hidden] {
@@ -665,7 +672,8 @@ function render() {
       ];
     }
     const parts = text
-      .split(/\r?\n|[•●▪︎]|\.\s+/)
+      // Double-escaped: this script lives inside a Node template string.
+      .split(/\\r?\\n|[•●▪︎]|\\.\\s+/)
       .map((s) => s.trim())
       .filter((s) => s.length > 12)
       .slice(0, 4);
@@ -710,7 +718,7 @@ function render() {
       const time = row.at ? String(row.at).slice(11, 19) : '';
       const pct = row.percent != null ? (' · ' + Math.round(Number(row.percent)) + '%') : '';
       const line = (time ? ('[' + time + '] ') : '') + msg + pct;
-      decryptLog.textContent += (decryptLog.textContent ? '\n' : '') + line;
+      decryptLog.textContent += (decryptLog.textContent ? '\\n' : '') + line;
       added = true;
     });
     if (added) decryptLog.scrollTop = decryptLog.scrollHeight;
