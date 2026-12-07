@@ -4436,6 +4436,22 @@ function artifactPathFor(jobId) {
   return path.join(ARTIFACTS_DIR, `${safe}.ipa`);
 }
 
+function publicJobLogs(job) {
+  const history = Array.isArray(job && job.history) ? job.history : [];
+  return history.slice(-80).map((row) => {
+    const at = row && row.at ? String(row.at) : null;
+    const phase = row && row.phase != null ? String(row.phase) : null;
+    const status = row && row.status != null ? String(row.status) : null;
+    const message = row && row.message != null
+      ? String(row.message)
+      : (row && row.error ? String(row.error) : null);
+    const percent = row && row.percent != null && Number.isFinite(Number(row.percent))
+      ? Number(row.percent)
+      : null;
+    return { at, phase, status, message, percent };
+  });
+}
+
 function publicJobView(job) {
   if (!job) return null;
   const meta = job.meta && typeof job.meta === 'object' ? job.meta : {};
@@ -4448,6 +4464,7 @@ function publicJobView(job) {
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
     source: job.source || null,
+    logs: publicJobLogs(job),
     meta: {
       adamId: meta.adamId || null,
       bundleId: meta.bundleId || null,
@@ -4495,6 +4512,10 @@ app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
   }
   const id = newJobId();
   const now = new Date().toISOString();
+  const trackName = body.trackName != null ? String(body.trackName) : null;
+  const versionString = body.versionString != null ? String(body.versionString) : null;
+  const versionId = body.versionId != null ? String(body.versionId) : null;
+  const queueLabel = `Queued · ${trackName || adamId}${versionString ? ` · ${versionString}` : ''}`;
   const job = {
     id,
     code,
@@ -4506,23 +4527,28 @@ app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
     meta: {
       adamId: String(adamId),
       bundleId: body.bundleId != null ? String(body.bundleId) : null,
-      trackName: body.trackName != null ? String(body.trackName) : null,
-      versionString: body.versionString != null ? String(body.versionString) : null,
-      versionId: body.versionId != null ? String(body.versionId) : null,
+      trackName,
+      versionString,
+      versionId,
       artworkUrl: body.artworkUrl != null ? String(body.artworkUrl) : null,
       web: true
     },
-    history: [{ at: now, phase: 'queued', status: 'pending' }],
+    history: [{
+      at: now,
+      phase: 'queued',
+      status: 'pending',
+      message: queueLabel
+    }],
     createdAt: now,
     updatedAt: now
   };
   db.jobs[id] = job;
   appendEvent(db, code, {
     kind: 'decrypt',
-    message: `Web decrypt queued · ${job.meta.trackName || adamId}${job.meta.versionString ? ` · ${job.meta.versionString}` : ''}`,
+    message: `Web decrypt queued · ${trackName || adamId}${versionString ? ` · ${versionString}` : ''}`,
     ip: clientIP(req),
     deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-    meta: { jobId: id, adamId, versionId: job.meta.versionId, source: 'web' }
+    meta: { jobId: id, adamId, versionId, source: 'web' }
   });
   saveDb(db);
   res.status(201).json({
@@ -4545,6 +4571,63 @@ app.get(['/v1/web/decrypt/:id', '/web/decrypt/:id'], (req, res) => {
     downloadPath: hasArtifact && job.status === 'completed'
       ? `/v1/web/decrypt/${id}/download`
       : null
+  });
+});
+
+/** Live decrypt log stream (SSE) — phone progress patches appear as they land. */
+app.get(['/v1/web/decrypt/:id/stream', '/web/decrypt/:id/stream'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db0 = loadDb();
+  const job0 = db0.jobs[id];
+  if (!job0 || job0.source !== 'web') return res.status(404).json({ error: 'not_found' });
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  let closed = false;
+  let lastStamp = '';
+  const write = (payload) => {
+    if (closed) return;
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+  const tick = () => {
+    if (closed) return;
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job || job.source !== 'web') {
+      write({ ok: false, error: 'not_found' });
+      closed = true;
+      clearInterval(timer);
+      return res.end();
+    }
+    const view = publicJobView(job);
+    const stamp = `${job.updatedAt || ''}|${(view.logs || []).length}|${job.status}|${job.phase}`;
+    if (stamp !== lastStamp) {
+      lastStamp = stamp;
+      const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
+      write({
+        ok: true,
+        job: view,
+        downloadPath: hasArtifact && job.status === 'completed'
+          ? `/v1/web/decrypt/${id}/download`
+          : null
+      });
+    }
+    if (['completed', 'failed', 'cancelled'].includes(String(job.status || ''))) {
+      closed = true;
+      clearInterval(timer);
+      return res.end();
+    }
+  };
+  const timer = setInterval(tick, 700);
+  tick();
+  req.on('close', () => {
+    closed = true;
+    clearInterval(timer);
   });
 });
 
@@ -4613,7 +4696,7 @@ app.post(['/v1/jobs/:id/claim', '/jobs/:id/claim'], (req, res) => {
   job.claimedAt = now;
   job.updatedAt = now;
   job.history = Array.isArray(job.history) ? job.history : [];
-  job.history.push({ at: now, phase: 'claimed', status: 'claimed' });
+  job.history.push({ at: now, phase: 'claimed', status: 'claimed', message: 'Claimed by phone · ' + code });
   db.jobs[id] = job;
   saveDb(db);
   res.json({ ok: true, job });
@@ -4641,7 +4724,14 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
   job.error = null;
   job.updatedAt = now;
   job.history = Array.isArray(job.history) ? job.history : [];
-  job.history.push({ at: now, phase: 'uploaded', status: 'completed', bytes });
+  job.history.push({
+    at: now,
+    phase: 'uploaded',
+    status: 'completed',
+    message: `IPA ready · ${safeName} · ${bytes} bytes`,
+    percent: 100,
+    bytes
+  });
   db.jobs[id] = job;
   appendEvent(db, code, {
     kind: 'decrypt',
@@ -4757,17 +4847,29 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     let totalBytes = bytes;
     if (chunked) {
       try { totalBytes = fs.statSync(tmp).size; } catch (_) {}
+      const uploadMsg = `Uploading chunk ${chunkIndex + 1}/${chunkTotal}`;
+      const uploadPct = Math.min(99, Math.round(((chunkIndex + 1) / chunkTotal) * 100));
+      const nowUpload = new Date().toISOString();
       job.meta = {
         ...(job.meta || {}),
         fileName,
         uploadChunkNext: chunkIndex + 1,
-        progressMessage: `Uploading chunk ${chunkIndex + 1}/${chunkTotal}`,
-        progressPercent: Math.min(99, Math.round(((chunkIndex + 1) / chunkTotal) * 100))
+        progressMessage: uploadMsg,
+        progressPercent: uploadPct
       };
       job.status = 'running';
       job.phase = 'uploading';
       job.error = null;
-      job.updatedAt = new Date().toISOString();
+      job.updatedAt = nowUpload;
+      job.history = Array.isArray(job.history) ? job.history : [];
+      job.history.push({
+        at: nowUpload,
+        phase: 'uploading',
+        status: 'running',
+        message: uploadMsg,
+        percent: uploadPct
+      });
+      if (job.history.length > 100) job.history = job.history.slice(-100);
       db.jobs[id] = job;
       if (chunkIndex + 1 < chunkTotal) {
         saveDb(db);
@@ -4854,12 +4956,37 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   if (body.error != null) job.error = String(body.error);
   job.updatedAt = now;
   job.history = Array.isArray(job.history) ? job.history : [];
-  job.history.push({
-    at: now,
-    phase: job.phase,
-    status: job.status,
-    error: job.error || null
-  });
+  const progressMessage = (body.meta && body.meta.progressMessage != null)
+    ? String(body.meta.progressMessage)
+    : (body.checkpoint && body.checkpoint.message != null
+      ? String(body.checkpoint.message)
+      : null);
+  const progressPercent = (body.meta && body.meta.progressPercent != null)
+    ? Number(body.meta.progressPercent)
+    : (body.checkpoint && body.checkpoint.percent != null
+      ? Number(body.checkpoint.percent)
+      : null);
+  const logMessage = progressMessage
+    || (body.error != null ? String(body.error) : null)
+    || `${job.phase || 'update'} · ${job.status || 'running'}`;
+  const prev = job.history[job.history.length - 1];
+  const sameAsPrev = prev
+    && prev.message === logMessage
+    && prev.phase === job.phase
+    && prev.status === job.status;
+  if (!sameAsPrev) {
+    job.history.push({
+      at: now,
+      phase: job.phase,
+      status: job.status,
+      message: logMessage,
+      percent: Number.isFinite(progressPercent) ? progressPercent : null,
+      error: job.error || null
+    });
+  } else {
+    prev.at = now;
+    if (Number.isFinite(progressPercent)) prev.percent = progressPercent;
+  }
   if (job.history.length > 100) job.history = job.history.slice(-100);
   db.jobs[id] = job;
   if (['failed', 'completed', 'cancelled'].includes(job.status)) {

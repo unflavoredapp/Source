@@ -342,6 +342,41 @@ main.decrypt {
   color: #d7d2c8;
   margin-top: 10px;
 }
+.decrypt .log-panel {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #070708;
+  overflow: hidden;
+}
+.decrypt .log-panel .log-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.decrypt .log-panel .log-head .live {
+  color: var(--accent);
+}
+.decrypt .log {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #d7d2c8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .decrypt .dock {
   position: fixed;
   left: 0;
@@ -510,6 +545,13 @@ function render() {
         </div>
         <p class="hint">Keep AirShare open and signed into the App Store. Tap the download button below to decrypt on that phone.</p>
         <div id="syncErr" class="err" hidden></div>
+        <div class="log-panel" id="logPanel" hidden>
+          <div class="log-head">
+            <span>Decrypt log</span>
+            <span class="live" id="logLive">idle</span>
+          </div>
+          <pre class="log" id="decryptLog"></pre>
+        </div>
         <pre id="status" class="status" hidden></pre>
         <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
       </div>
@@ -524,7 +566,7 @@ function render() {
       </button>
       <div class="dock-center">
         <div class="made">AirShare.lol Made by ᴍƦᴢᴇꜰΛ</div>
-        <div class="powered" id="dockPowered">Powered by your AS License</div>
+        <div class="powered" id="dockPowered">Powered by Decrypt.Team</div>
       </div>
       <button type="button" class="dock-btn" id="dockDecrypt" title="Decrypt">
         ${ICON_DECRYPT}
@@ -544,12 +586,17 @@ function render() {
   const downloadBtn = $('downloadBtn');
   const dock = $('dock');
   const dockPowered = $('dockPowered');
+  const logPanel = $('logPanel');
+  const decryptLog = $('decryptLog');
+  const logLive = $('logLive');
   let selectedApp = null;
   let selectedVersion = null;
   let versionsCache = [];
   let pollTimer = null;
+  let logSource = null;
   let jobId = null;
   let didAutoDownload = false;
+  let seenLogKeys = new Set();
 
   function showErr(id, msg) {
     const el = $(id);
@@ -559,19 +606,12 @@ function render() {
   }
   function saveCode(code) {
     try { localStorage.setItem('airshare.asCode', code); } catch (_) {}
-    updateDockPowered();
   }
   function loadCode() {
     try { return localStorage.getItem('airshare.asCode') || ''; } catch (_) { return ''; }
   }
-  function updateDockPowered() {
-    const code = ($('code').value || '').trim().toUpperCase();
-    dockPowered.textContent = code
-      ? ('Powered by ' + code)
-      : 'Powered by your AS License';
-  }
+  dockPowered.textContent = 'Powered by Decrypt.Team';
   $('code').value = loadCode();
-  updateDockPowered();
   $('code').addEventListener('input', () => {
     saveCode($('code').value.trim().toUpperCase());
   });
@@ -620,7 +660,7 @@ function render() {
       ];
     }
     const parts = text
-      .split(/\\r?\\n|[•●▪︎]|\\.\\s+/)
+      .split(/\r?\n|[•●▪︎]|\.\s+/)
       .map((s) => s.trim())
       .filter((s) => s.length > 12)
       .slice(0, 4);
@@ -632,6 +672,7 @@ function render() {
     selectedVersion = null;
     versionsCache = [];
     stopPoll();
+    resetLog();
     browseView.classList.remove('hidden');
     detailView.classList.add('hidden');
     dock.hidden = true;
@@ -641,7 +682,82 @@ function render() {
     browseView.classList.add('hidden');
     detailView.classList.remove('hidden');
     dock.hidden = false;
-    updateDockPowered();
+  }
+
+  function resetLog() {
+    seenLogKeys = new Set();
+    decryptLog.textContent = '';
+    logPanel.hidden = true;
+    logLive.textContent = 'idle';
+  }
+
+  function appendLogLines(logs) {
+    if (!Array.isArray(logs) || !logs.length) return;
+    logPanel.hidden = false;
+    let added = false;
+    logs.forEach((row) => {
+      if (!row) return;
+      const msg = row.message || row.error || [row.phase, row.status].filter(Boolean).join(' · ');
+      if (!msg) return;
+      const key = [row.at || '', row.phase || '', row.status || '', msg].join('|');
+      if (seenLogKeys.has(key)) return;
+      seenLogKeys.add(key);
+      const time = row.at ? String(row.at).slice(11, 19) : '';
+      const pct = row.percent != null ? (' · ' + Math.round(Number(row.percent)) + '%') : '';
+      const line = (time ? ('[' + time + '] ') : '') + msg + pct;
+      decryptLog.textContent += (decryptLog.textContent ? '\n' : '') + line;
+      added = true;
+    });
+    if (added) decryptLog.scrollTop = decryptLog.scrollHeight;
+  }
+
+  function applyJobUpdate(data) {
+    const job = (data && data.job) || {};
+    appendLogLines(job.logs || []);
+    if (job.meta && job.meta.progressMessage) {
+      appendLogLines([{
+        at: job.updatedAt,
+        phase: job.phase,
+        status: job.status,
+        message: job.meta.progressMessage,
+        percent: job.meta.progressPercent
+      }]);
+    }
+    const phase = job.phase || job.status || '…';
+    logLive.textContent = (job.status || 'running') + (phase ? (' · ' + phase) : '');
+    const lines = [
+      job.id ? ('Job ' + job.id) : null,
+      job.status ? ('Status · ' + job.status) : null,
+      phase ? ('Phase · ' + phase) : null,
+      job.error ? ('Error · ' + job.error) : null
+    ].filter(Boolean);
+    if (lines.length) setStatus(lines);
+
+    if (job.status === 'completed' && data.downloadPath) {
+      const fileName = (job.meta && job.meta.fileName) || 'decrypted.ipa';
+      downloadBtn.hidden = false;
+      downloadBtn.href = data.downloadPath;
+      downloadBtn.setAttribute('download', fileName);
+      downloadBtn.textContent = 'Save IPA · ' + fileName;
+      if (!didAutoDownload) {
+        didAutoDownload = true;
+        const a = document.createElement('a');
+        a.href = data.downloadPath;
+        a.setAttribute('download', fileName);
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — download started' }]);
+        setStatus(lines.concat(['IPA ready — download started.']));
+      }
+      stopPoll();
+    } else if (job.status === 'failed' || job.status === 'cancelled') {
+      if ((job.phase || '') === 'upload_failed' || /upload/i.test(job.error || '')) {
+        showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Download again.');
+      }
+      stopPoll();
+    }
   }
 
   function renderApps(items) {
@@ -673,6 +789,8 @@ function render() {
     didAutoDownload = false;
     downloadBtn.hidden = true;
     statusEl.hidden = true;
+    stopPoll();
+    resetLog();
     showErr('syncErr', '');
     showErr('versionsErr', '');
     showDetail();
@@ -799,60 +917,65 @@ function render() {
 
   function setStatus(lines) {
     statusEl.hidden = false;
-    statusEl.textContent = Array.isArray(lines) ? lines.join('\\n') : String(lines || '');
+    statusEl.textContent = Array.isArray(lines) ? lines.join('\n') : String(lines || '');
   }
   function stopPoll() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
+    if (logSource) {
+      try { logSource.close(); } catch (_) {}
+      logSource = null;
+    }
+    if (logLive.textContent.indexOf('completed') === -1
+        && logLive.textContent.indexOf('failed') === -1
+        && logLive.textContent.indexOf('cancelled') === -1) {
+      logLive.textContent = 'idle';
+    }
   }
 
   async function pollJob() {
     if (!jobId) return;
     try {
       const data = await api('/v1/web/decrypt/' + encodeURIComponent(jobId));
-      const job = data.job || {};
-      const phase = job.phase || job.status || '…';
-      const lines = [
-        'Job ' + job.id,
-        'Status · ' + (job.status || 'unknown'),
-        'Phase · ' + phase,
-        job.meta && job.meta.progressMessage ? ('Phone · ' + job.meta.progressMessage) : null,
-        job.error ? ('Error · ' + job.error) : null
-      ].filter(Boolean);
-      setStatus(lines);
-      if (job.status === 'completed' && data.downloadPath) {
-        const fileName = (job.meta && job.meta.fileName) || 'decrypted.ipa';
-        downloadBtn.hidden = false;
-        downloadBtn.href = data.downloadPath;
-        downloadBtn.setAttribute('download', fileName);
-        downloadBtn.textContent = 'Save IPA · ' + fileName;
-        if (!didAutoDownload) {
-          didAutoDownload = true;
-          const a = document.createElement('a');
-          a.href = data.downloadPath;
-          a.setAttribute('download', fileName);
-          a.rel = 'noopener';
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setStatus(lines.concat(['IPA ready — download started.']));
-        }
-        stopPoll();
-      } else if (job.status === 'failed' || job.status === 'cancelled') {
-        if ((job.phase || '') === 'upload_failed' || /upload/i.test(job.error || '')) {
-          showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Download again.');
-        }
-        stopPoll();
-      }
+      applyJobUpdate(data);
     } catch (err) {
       setStatus('Poll error · ' + (err.message || 'failed'));
+      appendLogLines([{ at: new Date().toISOString(), message: 'Poll error · ' + (err.message || 'failed') }]);
     }
+  }
+
+  function startLogStream(id) {
+    stopPoll();
+    logLive.textContent = 'live';
+    if (typeof EventSource !== 'undefined') {
+      try {
+        logSource = new EventSource('/v1/web/decrypt/' + encodeURIComponent(id) + '/stream');
+        logSource.onmessage = (ev) => {
+          try {
+            const data = JSON.parse(ev.data || '{}');
+            applyJobUpdate(data);
+          } catch (_) {}
+        };
+        logSource.onerror = () => {
+          // Fall back to polling if SSE drops (proxies sometimes buffer/kill it).
+          if (logSource) {
+            try { logSource.close(); } catch (_) {}
+            logSource = null;
+          }
+          if (!pollTimer) pollTimer = setInterval(pollJob, 1200);
+        };
+        return;
+      } catch (_) {}
+    }
+    pollTimer = setInterval(pollJob, 1200);
+    pollJob();
   }
 
   async function callPhone() {
     showErr('syncErr', '');
     downloadBtn.hidden = true;
     didAutoDownload = false;
+    resetLog();
     stopPoll();
     if (!selectedApp) {
       showErr('syncErr', 'Pick an app first');
@@ -867,6 +990,7 @@ function render() {
     saveCode(code);
     $('dockDownload').disabled = true;
     $('dockDecrypt').disabled = true;
+    appendLogLines([{ at: new Date().toISOString(), message: 'Queuing decrypt on ' + code }]);
     setStatus('Queuing decrypt on ' + code + '…');
     try {
       const body = {
@@ -883,16 +1007,20 @@ function render() {
         body: JSON.stringify(body)
       });
       jobId = data.job && data.job.id;
+      appendLogLines([{
+        at: new Date().toISOString(),
+        message: 'Queued · ' + jobId + ' — waiting for AirShare to claim'
+      }]);
       setStatus([
         'Queued · ' + jobId,
-        'Waiting for AirShare on this license to claim the job…',
-        'Keep the app open and signed into the App Store.'
+        'Streaming decrypt logs…',
+        'Keep AirShare open and signed into the App Store.'
       ]);
-      pollTimer = setInterval(pollJob, 2500);
-      pollJob();
+      startLogStream(jobId);
     } catch (err) {
       showErr('syncErr', err.message || 'Could not queue decrypt');
       statusEl.hidden = true;
+      appendLogLines([{ at: new Date().toISOString(), message: err.message || 'Could not queue decrypt' }]);
     } finally {
       $('dockDownload').disabled = false;
       $('dockDecrypt').disabled = false;
