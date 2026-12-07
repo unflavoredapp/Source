@@ -13,6 +13,10 @@ final class AirMailStore: ObservableObject {
         var createdAt: String?
         var from: String?
         var mine: Bool?
+        var admin: Bool?
+
+        var isMine: Bool { mine == true }
+        var isAdmin: Bool { admin == true }
     }
 
     struct Message: Codable, Identifiable, Equatable {
