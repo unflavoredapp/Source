@@ -8,7 +8,7 @@ body {
   place-items: stretch;
   align-items: start;
   padding: 0;
-  padding-bottom: 96px;
+  padding-bottom: 110px;
 }
 main.decrypt {
   width: min(720px, 100%);
@@ -93,6 +93,10 @@ main.decrypt {
   justify-content: center;
   gap: 8px;
 }
+.decrypt .btn[hidden],
+.decrypt [hidden] {
+  display: none !important;
+}
 .decrypt .btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -158,83 +162,106 @@ main.decrypt {
   color: var(--accent);
 }
 
-/* ── Detail ───────────────────────────────────────── */
-.decrypt .detail-hero {
+/* ── Detail (matches iOS RepoAppDetailSheet info card) ─ */
+.decrypt .detail-card {
   display: grid;
-  grid-template-columns: 88px 1fr;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  gap: 12px;
   align-items: start;
   margin-bottom: 18px;
 }
+.decrypt .detail-main { min-width: 0; }
+.decrypt .detail-hero {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 14px;
+}
 .decrypt .detail-hero img.icon {
-  width: 88px;
-  height: 88px;
-  border-radius: 20px;
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
   object-fit: cover;
   background: #1a1a1c;
-  box-shadow: 0 12px 28px rgba(0,0,0,0.35);
+  box-shadow: 0 10px 24px rgba(0,0,0,0.35);
 }
 .decrypt .detail-title {
   margin: 0;
   font-size: 1.15rem;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 .decrypt .detail-seller {
-  margin: 6px 0 0;
-  color: var(--accent);
-  font-size: 0.92rem;
-  font-weight: 600;
-}
-.decrypt .detail-bundle {
   margin: 4px 0 0;
   color: var(--accent);
   font-size: 0.78rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  word-break: break-all;
-  opacity: 0.9;
+  font-weight: 600;
+}
+.decrypt .detail-bundle {
+  margin: 3px 0 0;
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .decrypt .stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin: 14px 0 18px;
+  gap: 2px;
+  width: 76px;
 }
 .decrypt .stat {
   text-align: center;
-  padding: 10px 6px;
-  border-radius: 14px;
-  background: rgba(255,255,255,0.03);
-  border: 1px solid var(--line);
+  padding: 8px 2px;
 }
 .decrypt .stat .v {
   color: var(--accent);
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.8rem;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .decrypt .stat .k {
-  margin-top: 4px;
+  margin-top: 3px;
   color: var(--muted);
-  font-size: 0.68rem;
-  letter-spacing: 0.04em;
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .decrypt .edition {
   margin: 0 0 8px;
   color: var(--accent);
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 .decrypt .bullets {
-  margin: 0 0 20px;
-  padding: 0 0 0 1.1rem;
-  color: #ddd8cf;
-  font-size: 0.92rem;
-  line-height: 1.55;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #f0ebe3;
+  font-size: 0.86rem;
+  line-height: 1.45;
 }
-.decrypt .bullets li { margin: 0 0 6px; }
+.decrypt .bullets li {
+  display: grid;
+  grid-template-columns: 12px 1fr;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.decrypt .bullets li::before {
+  content: "•";
+  color: var(--accent);
+  font-weight: 700;
+}
 .decrypt .section-label {
   margin: 0 0 10px;
   color: var(--muted);
@@ -320,46 +347,52 @@ main.decrypt {
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 40;
-  background: rgba(8,8,10,0.94);
+  z-index: 50;
+  background: #000;
   border-top: 1px solid var(--line);
-  backdrop-filter: blur(14px);
-  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
 }
 .decrypt .dock-inner {
   width: min(720px, 100%);
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 56px 1fr 56px;
-  gap: 10px;
+  grid-template-columns: 100px minmax(0, 1fr) 100px;
+  gap: 8px;
   align-items: center;
 }
 .decrypt .dock-btn {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  border: 1.5px solid var(--accent);
+  width: 100px;
+  border: 0;
   background: transparent;
   color: var(--accent);
   display: grid;
-  place-items: center;
+  justify-items: center;
+  gap: 4px;
   cursor: pointer;
   text-decoration: none;
-  padding: 0;
+  padding: 4px 0;
+  font: inherit;
 }
 .decrypt .dock-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.decrypt .dock-btn svg { width: 22px; height: 22px; }
+.decrypt .dock-btn svg { width: 26px; height: 26px; }
+.decrypt .dock-btn .cap {
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
 .decrypt .dock-center {
   text-align: center;
   min-width: 0;
+  padding: 0 4px;
 }
 .decrypt .dock-center .made {
-  color: var(--ink);
-  font-size: 0.78rem;
-  font-weight: 600;
+  color: #ff7a28;
+  font-size: 0.82rem;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -367,7 +400,8 @@ main.decrypt {
 .decrypt .dock-center .powered {
   margin-top: 2px;
   color: var(--accent);
-  font-size: 0.72rem;
+  font-size: 0.68rem;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -376,9 +410,11 @@ main.decrypt {
 @media (max-width: 640px) {
   .decrypt .app { grid-template-columns: 56px 1fr; }
   .decrypt .app .pill { display: none; }
-  .decrypt .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .decrypt .detail-hero { grid-template-columns: 76px 1fr; }
-  .decrypt .detail-hero img.icon { width: 76px; height: 76px; border-radius: 18px; }
+  .decrypt .detail-card { grid-template-columns: minmax(0, 1fr) 70px; gap: 8px; }
+  .decrypt .stats { width: 70px; }
+  .decrypt .detail-hero { grid-template-columns: 56px minmax(0, 1fr); gap: 10px; }
+  .decrypt .detail-hero img.icon { width: 56px; height: 56px; border-radius: 12px; }
+  .decrypt .detail-title { font-size: 1.02rem; }
 }
 `;
 
@@ -397,11 +433,11 @@ const ICON_DOWNLOAD = `
   <path d="M5 20h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
 </svg>`.trim();
 
-const ICON_SIGN = `
+const ICON_DECRYPT = `
 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-  <path d="M4 17c2.5-1 4.5-4.5 6-4.5S13 16 15.5 16 20 12 20 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  <path d="M14 7l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  <path d="M16.5 5.5l2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8 11V8a4 4 0 0 1 8 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="12" cy="16" r="1.5" fill="currentColor"/>
 </svg>`.trim();
 
 function render() {
@@ -440,22 +476,26 @@ function render() {
 
     <section id="detailView" class="hidden">
       <button type="button" class="back" id="backBtn">← Apps</button>
-      <div class="detail-hero">
-        <img class="icon" id="detailIcon" alt="" />
-        <div>
-          <h1 class="detail-title" id="detailTitle"></h1>
-          <p class="detail-seller" id="detailSeller"></p>
-          <p class="detail-bundle" id="detailBundle"></p>
+      <div class="detail-card">
+        <div class="detail-main">
+          <div class="detail-hero">
+            <img class="icon" id="detailIcon" alt="" />
+            <div>
+              <h1 class="detail-title" id="detailTitle"></h1>
+              <p class="detail-seller" id="detailSeller"></p>
+              <p class="detail-bundle" id="detailBundle"></p>
+            </div>
+          </div>
+          <div class="edition">AirShare edition</div>
+          <ul class="bullets" id="detailBullets"></ul>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="statVersion">—</div><div class="k">Version</div></div>
+          <div class="stat"><div class="v" id="statSize">—</div><div class="k">Size</div></div>
+          <div class="stat"><div class="v" id="statUpdated">—</div><div class="k">Updated</div></div>
+          <div class="stat"><div class="v" id="statDownloads">—</div><div class="k">Downloads</div></div>
         </div>
       </div>
-      <div class="stats">
-        <div class="stat"><div class="v" id="statVersion">—</div><div class="k">Version</div></div>
-        <div class="stat"><div class="v" id="statSize">—</div><div class="k">Size</div></div>
-        <div class="stat"><div class="v" id="statUpdated">—</div><div class="k">Updated</div></div>
-        <div class="stat"><div class="v" id="statRatings">—</div><div class="k">Ratings</div></div>
-      </div>
-      <div class="edition">AirShare decrypt</div>
-      <ul class="bullets" id="detailBullets"></ul>
       <div id="shotsBlock">
         <div class="section-label">Screenshots</div>
         <div class="shots" id="detailShots"></div>
@@ -468,24 +508,28 @@ function render() {
         <div class="row">
           <input id="code" type="text" placeholder="AS-XXXXX-XXX-XX" autocomplete="off" spellcheck="false" />
         </div>
-        <p class="hint">Keep AirShare open and signed into the App Store. Download queues decrypt on that phone.</p>
+        <p class="hint">Keep AirShare open and signed into the App Store. Tap the download button below to decrypt on that phone.</p>
         <div id="syncErr" class="err" hidden></div>
         <pre id="status" class="status" hidden></pre>
-        <div class="row" style="margin-top:12px">
-          <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
-        </div>
+        <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
       </div>
     </section>
   </main>
 
   <div class="dock" id="dock" hidden>
     <div class="dock-inner">
-      <button type="button" class="dock-btn" id="dockDownload" title="Download / decrypt" aria-label="Download">${ICON_DOWNLOAD}</button>
+      <button type="button" class="dock-btn" id="dockDownload" title="Download">
+        ${ICON_DOWNLOAD}
+        <span class="cap">Download</span>
+      </button>
       <div class="dock-center">
-        <div class="made">AirShare.lol · Made by ᴍƦᴢᴇꜰΛ</div>
+        <div class="made">AirShare.lol Made by ᴍƦᴢᴇꜰΛ</div>
         <div class="powered" id="dockPowered">Powered by your AS License</div>
       </div>
-      <button type="button" class="dock-btn" id="dockSign" title="Sign IPA in AirShare" aria-label="Sign IPA">${ICON_SIGN}</button>
+      <button type="button" class="dock-btn" id="dockDecrypt" title="Decrypt">
+        ${ICON_DECRYPT}
+        <span class="cap">Decrypt</span>
+      </button>
     </div>
   </div>
 
@@ -640,9 +684,10 @@ function render() {
     $('statVersion').textContent = app.version ? ('v' + app.version) : '—';
     $('statSize').textContent = formatBytes(app.fileSizeBytes);
     $('statUpdated').textContent = formatUpdated(app.currentVersionReleaseDate);
-    $('statRatings').textContent = app.userRatingCount != null
+    // Store apps have no download counter — show rating count as activity signal.
+    $('statDownloads').textContent = app.userRatingCount != null
       ? Number(app.userRatingCount).toLocaleString()
-      : '—';
+      : '0';
 
     const bullets = $('detailBullets');
     bullets.innerHTML = '';
@@ -683,31 +728,28 @@ function render() {
       }
       const data = await api('/v1/store/versions?id=' + encodeURIComponent(app.trackId));
       versionsCache = data.versions || [];
-      $('versionsLabel').textContent = versionsCache.length
-        ? (versionsCache.length + ' Versions Available')
-        : 'Versions';
       if (!versionsCache.length) {
-        versionsEl.innerHTML = '<p class="hint">No history found — current App Store build will be used.</p>';
-        selectedVersion = {
+        versionsCache = [{
           versionString: app.version || 'current',
           versionId: null,
+          releaseDate: app.currentVersionReleaseDate || null,
           isCurrent: true
-        };
-        return;
+        }];
       }
       versionsEl.innerHTML = '';
+      $('versionsLabel').textContent = versionsCache.length + ' Versions Available';
       versionsCache.forEach((v, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'ver' + (idx === 0 ? ' active' : '');
         btn.innerHTML = '<span class="dot" aria-hidden="true"></span>'
           + '<div><div class="name"></div><div class="meta"></div></div>'
-          + '<span class="pill">' + (v.isCurrent ? 'Current' : 'Pick') + '</span>';
+          + '<span class="pill">' + (v.isCurrent || idx === 0 ? 'Current' : 'Pick') + '</span>';
         btn.querySelector('.name').textContent = 'v' + (v.versionString || (v.versionId || ''));
         btn.querySelector('.meta').textContent = [
           v.releaseDate ? formatUpdated(v.releaseDate) : null,
           v.versionId ? ('evid ' + v.versionId) : null
-        ].filter(Boolean).join(' · ');
+        ].filter(Boolean).join(' · ') || 'App Store build';
         btn.addEventListener('click', () => {
           selectedVersion = v;
           Array.from(versionsEl.querySelectorAll('.ver')).forEach((el) => el.classList.remove('active'));
@@ -824,6 +866,7 @@ function render() {
     }
     saveCode(code);
     $('dockDownload').disabled = true;
+    $('dockDecrypt').disabled = true;
     setStatus('Queuing decrypt on ' + code + '…');
     try {
       const body = {
@@ -852,6 +895,7 @@ function render() {
       statusEl.hidden = true;
     } finally {
       $('dockDownload').disabled = false;
+      $('dockDecrypt').disabled = false;
     }
   }
 
@@ -863,16 +907,15 @@ function render() {
     showBrowse();
     if (appsEl.children.length) appsEl.hidden = false;
   });
-  $('dockDownload').addEventListener('click', () => {
+  function dockAction() {
     if (!downloadBtn.hidden && downloadBtn.href && downloadBtn.href !== '#') {
       downloadBtn.click();
       return;
     }
     callPhone();
-  });
-  $('dockSign').addEventListener('click', () => {
-    showErr('syncErr', 'Sign the IPA in AirShare → Signing after it downloads here.');
-  });
+  }
+  $('dockDownload').addEventListener('click', dockAction);
+  $('dockDecrypt').addEventListener('click', dockAction);
 })();
   </script>
 </body>
