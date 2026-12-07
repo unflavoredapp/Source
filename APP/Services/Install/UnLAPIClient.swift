@@ -854,6 +854,7 @@ enum UnLAPIClient {
             ok: true,
             code: nil,
             role: nil,
+            staff: nil,
             premium: nil,
             premiumLifetime: nil,
             premiumExpiresAt: nil,
