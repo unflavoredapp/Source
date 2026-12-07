@@ -102,21 +102,35 @@ final class RemoteDecryptWorker: ObservableObject {
             let output = try await StoreFetchDecryptJobs.fetchAndDecrypt(
                 target,
                 deviceFamily: .phone,
-                versionId: versionId
-            ) { message, percent in
-                self.lastStatus = message
-                var checkpoint: [String: Any] = ["message": message]
-                if let percent { checkpoint["percent"] = percent }
-                var meta: [String: Any] = ["progressMessage": message]
-                if let percent { meta["progressPercent"] = percent }
-                _ = await UnLAPIClient.patchJob(
-                    id: jobId,
-                    phase: "decrypting",
-                    status: "running",
-                    checkpoint: checkpoint,
-                    meta: meta
-                )
-            }
+                versionId: versionId,
+                onProgress: { message, percent in
+                    self.lastStatus = message
+                    var checkpoint: [String: Any] = ["message": message]
+                    if let percent { checkpoint["percent"] = percent }
+                    var meta: [String: Any] = ["progressMessage": message]
+                    if let percent { meta["progressPercent"] = percent }
+                    _ = await UnLAPIClient.patchJob(
+                        id: jobId,
+                        phase: "decrypting",
+                        status: "running",
+                        checkpoint: checkpoint,
+                        meta: meta
+                    )
+                },
+                onLog: { lines in
+                    let trimmed = lines
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    guard !trimmed.isEmpty else { return }
+                    // Stream the same FairPlay console lines the in-app decrypt log shows.
+                    _ = await UnLAPIClient.patchJob(
+                        id: jobId,
+                        phase: "decrypting",
+                        status: "running",
+                        meta: ["logLines": Array(trimmed.suffix(80))]
+                    )
+                }
+            )
 
             lastStatus = "Uploading \(output.lastPathComponent)…"
             _ = await UnLAPIClient.patchJob(

@@ -65,6 +65,8 @@ enum StoreFetchDecryptJobs {
     }
 
     typealias ProgressHandler = (_ message: String, _ percent: Int?) async -> Void
+    /// Raw FairPlay / decrypt console lines (same text the in-app Decrypt log shows).
+    typealias LogHandler = (_ lines: [String]) async -> Void
     typealias TransferHandler = (_ runtime: DownloadRuntime) async -> Void
 
     static func fetch(
@@ -175,7 +177,11 @@ enum StoreFetchDecryptJobs {
         throw JobError.timeout("download")
     }
 
-    static func decrypt(ipaURL: URL, onProgress: @escaping ProgressHandler) async throws -> URL {
+    static func decrypt(
+        ipaURL: URL,
+        onProgress: @escaping ProgressHandler,
+        onLog: LogHandler? = nil
+    ) async throws -> URL {
         let meta = IPAMetadata.read(at: ipaURL)
         DecryptInboxStore.shared.reload()
 
@@ -192,12 +198,13 @@ enum StoreFetchDecryptJobs {
 
         if let existing = matchingJob() {
             if existing.state == .completed, let out = existing.outputURL {
+                await emitExistingDecryptLog(job: existing, onLog: onLog)
                 await onProgress("Decrypt already done", 98)
                 return out
             }
             await onProgress("Decrypting \(existing.displayName)…", 72)
             DecryptInboxStore.shared.start(existing)
-            return try await waitForDecrypt(job: existing, onProgress: onProgress)
+            return try await waitForDecrypt(job: existing, onProgress: onProgress, onLog: onLog)
         }
 
         await onProgress("Importing for decrypt…", 71)
@@ -211,20 +218,34 @@ enum StoreFetchDecryptJobs {
         }
 
         if job.state == .completed, let out = job.outputURL {
+            await emitExistingDecryptLog(job: job, onLog: onLog)
             await onProgress("Decrypt already done", 98)
             return out
         }
 
         await onProgress("Decrypting \(job.displayName)…", 72)
         DecryptInboxStore.shared.start(job)
-        return try await waitForDecrypt(job: job, onProgress: onProgress)
+        return try await waitForDecrypt(job: job, onProgress: onProgress, onLog: onLog)
     }
 
-    private static func waitForDecrypt(job: DecryptJob, onProgress: @escaping ProgressHandler) async throws -> URL {
+    private static func waitForDecrypt(
+        job: DecryptJob,
+        onProgress: @escaping ProgressHandler,
+        onLog: LogHandler?
+    ) async throws -> URL {
         var lastReported = -1
+        var sentLines = 0
         let deadline = Date().addingTimeInterval(60 * 45)
         while Date() < deadline {
             try Task.checkCancellation()
+            if let onLog {
+                let all = job.log.lines
+                if all.count > sentLines {
+                    let chunk = all[sentLines..<all.count].map(\.text)
+                    sentLines = all.count
+                    await onLog(Array(chunk))
+                }
+            }
             let fraction = job.log.fraction
             let raw = max(0, min(100, Int((fraction * 100).rounded())))
             let mapped = 72 + Int((Double(raw) / 100.0 * 26.0).rounded())
@@ -235,6 +256,14 @@ enum StoreFetchDecryptJobs {
             }
             switch job.state {
             case .completed:
+                if let onLog {
+                    let all = job.log.lines
+                    if all.count > sentLines {
+                        let chunk = all[sentLines..<all.count].map(\.text)
+                        sentLines = all.count
+                        await onLog(Array(chunk))
+                    }
+                }
                 await onProgress("Decrypt 100%", 98)
                 if let out = job.outputURL { return out }
                 throw JobError.decryptFailed("completed without output")
@@ -243,16 +272,41 @@ enum StoreFetchDecryptJobs {
             case .running, .ready, .importing:
                 break
             }
-            try await Task.sleep(nanoseconds: 500_000_000)
+            try await Task.sleep(nanoseconds: 350_000_000)
         }
         throw JobError.timeout("decrypt")
+    }
+
+    /// Push whatever FairPlay transcript we still have (in-memory or last-decrypt.log).
+    private static func emitExistingDecryptLog(job: DecryptJob, onLog: LogHandler?) async {
+        guard let onLog else { return }
+        let live = job.log.lines.map(\.text).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !live.isEmpty {
+            await onLog(live)
+            return
+        }
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Decrypted", isDirectory: true)
+            .appendingPathComponent("last-decrypt.log")
+        guard
+            let text = try? String(contentsOf: url, encoding: .utf8),
+            !text.isEmpty
+        else { return }
+        let lines = text
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return }
+        await onLog(Array(lines.suffix(250)))
     }
 
     static func fetchAndDecrypt(
         _ target: String,
         deviceFamily: DeviceFamily = .phone,
         versionId: String? = nil,
-        onProgress: @escaping ProgressHandler
+        onProgress: @escaping ProgressHandler,
+        onLog: LogHandler? = nil
     ) async throws -> URL {
         let app = try await resolveApp(target, deviceFamily: deviceFamily)
         await onProgress(
@@ -271,6 +325,6 @@ enum StoreFetchDecryptJobs {
             return package
         }
         await onProgress("Downloaded — starting decrypt", 70)
-        return try await decrypt(ipaURL: package, onProgress: onProgress)
+        return try await decrypt(ipaURL: package, onProgress: onProgress, onLog: onLog)
     }
 }

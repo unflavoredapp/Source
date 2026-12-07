@@ -394,12 +394,12 @@ main.decrypt {
 }
 .decrypt .log {
   margin: 0;
-  max-height: 220px;
+  max-height: min(48vh, 420px);
   overflow: auto;
   padding: 10px 12px 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.78rem;
-  line-height: 1.45;
+  font-size: 0.72rem;
+  line-height: 1.4;
   color: #d7d2c8;
   white-space: pre-wrap;
   word-break: break-word;
@@ -716,7 +716,12 @@ function render() {
       if (seenLogKeys.has(key)) return;
       seenLogKeys.add(key);
       const time = row.at ? String(row.at).slice(11, 19) : '';
-      const pct = row.percent != null ? (' · ' + Math.round(Number(row.percent)) + '%') : '';
+      // Keep coarse progress %; FairPlay slice lines already carry their own detail.
+      // Double-escaped: this script lives inside a Node template string.
+      const looksDetailed = /slice\\[|\\[DECRYPTED\\]|Frameworks\\/|cryptoff=|entropy /i.test(msg);
+      const pct = (!looksDetailed && row.percent != null)
+        ? (' · ' + Math.round(Number(row.percent)) + '%')
+        : '';
       const line = (time ? ('[' + time + '] ') : '') + msg + pct;
       decryptLog.textContent += (decryptLog.textContent ? '\\n' : '') + line;
       added = true;

@@ -4438,7 +4438,7 @@ function artifactPathFor(jobId) {
 
 function publicJobLogs(job) {
   const history = Array.isArray(job && job.history) ? job.history : [];
-  return history.slice(-80).map((row) => {
+  return history.slice(-300).map((row) => {
     const at = row && row.at ? String(row.at) : null;
     const phase = row && row.phase != null ? String(row.phase) : null;
     const status = row && row.status != null ? String(row.status) : null;
@@ -4450,6 +4450,35 @@ function publicJobLogs(job) {
       : null;
     return { at, phase, status, message, percent };
   });
+}
+
+function appendHistoryMessages(job, now, messages, opts = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length) return 0;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  let added = 0;
+  for (const raw of list) {
+    const message = String(raw == null ? '' : raw).trim();
+    if (!message) continue;
+    const prev = job.history[job.history.length - 1];
+    if (prev && prev.message === message && prev.phase === (opts.phase || job.phase)) {
+      prev.at = now;
+      continue;
+    }
+    job.history.push({
+      at: now,
+      phase: opts.phase || job.phase || null,
+      status: opts.status || job.status || null,
+      message,
+      percent: opts.percent != null && Number.isFinite(Number(opts.percent))
+        ? Number(opts.percent)
+        : null,
+      error: opts.error != null ? String(opts.error) : null
+    });
+    added += 1;
+  }
+  if (job.history.length > 500) job.history = job.history.slice(-500);
+  return added;
 }
 
 function publicJobView(job) {
@@ -4952,10 +4981,23 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   }
   if (body.meta && typeof body.meta === 'object') {
     job.meta = { ...(job.meta || {}), ...body.meta };
+    // logLines are streamed into history — don't keep the batch on meta forever.
+    if (job.meta && Object.prototype.hasOwnProperty.call(job.meta, 'logLines')) {
+      delete job.meta.logLines;
+    }
   }
   if (body.error != null) job.error = String(body.error);
   job.updatedAt = now;
   job.history = Array.isArray(job.history) ? job.history : [];
+
+  const rawLogLines = []
+    .concat(Array.isArray(body.logLines) ? body.logLines : [])
+    .concat(body.meta && Array.isArray(body.meta.logLines) ? body.meta.logLines : []);
+  const appendedLogs = appendHistoryMessages(job, now, rawLogLines, {
+    phase: job.phase,
+    status: job.status
+  });
+
   const progressMessage = (body.meta && body.meta.progressMessage != null)
     ? String(body.meta.progressMessage)
     : (body.checkpoint && body.checkpoint.message != null
@@ -4966,28 +5008,19 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
     : (body.checkpoint && body.checkpoint.percent != null
       ? Number(body.checkpoint.percent)
       : null);
-  const logMessage = progressMessage
-    || (body.error != null ? String(body.error) : null)
-    || `${job.phase || 'update'} · ${job.status || 'running'}`;
-  const prev = job.history[job.history.length - 1];
-  const sameAsPrev = prev
-    && prev.message === logMessage
-    && prev.phase === job.phase
-    && prev.status === job.status;
-  if (!sameAsPrev) {
-    job.history.push({
-      at: now,
-      phase: job.phase,
-      status: job.status,
-      message: logMessage,
-      percent: Number.isFinite(progressPercent) ? progressPercent : null,
-      error: job.error || null
-    });
-  } else {
-    prev.at = now;
-    if (Number.isFinite(progressPercent)) prev.percent = progressPercent;
+  if (progressMessage || body.error != null || !appendedLogs) {
+    const logMessage = progressMessage
+      || (body.error != null ? String(body.error) : null)
+      || (!appendedLogs ? `${job.phase || 'update'} · ${job.status || 'running'}` : null);
+    if (logMessage) {
+      appendHistoryMessages(job, now, [logMessage], {
+        phase: job.phase,
+        status: job.status,
+        percent: Number.isFinite(progressPercent) ? progressPercent : null,
+        error: job.error || null
+      });
+    }
   }
-  if (job.history.length > 100) job.history = job.history.slice(-100);
   db.jobs[id] = job;
   if (['failed', 'completed', 'cancelled'].includes(job.status)) {
     appendEvent(db, job.code, {
