@@ -23,6 +23,7 @@ set -euo pipefail
 
 BASE="${UNL_API_BASE:-https://decrypt.team}"
 BASE="${BASE%/}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 load_admin_token() {
   if [[ -n "${UNL_ADMIN_TOKEN:-}" ]]; then
@@ -74,35 +75,33 @@ curl_json() {
 }
 
 usage() {
+  local color=false
+  if [[ -t 1 ]]; then color=true; fi
+  # Shared snail banner + command sheet (same text as curl https://decrypt.team/cli).
+  (
+    cd "$ROOT" && UNL_API_BASE="$BASE" node -e "
+      const b = require('./workerCliBanner.js');
+      process.stdout.write(b.helpText(process.env.UNL_API_BASE || 'https://decrypt.team', {
+        color: process.argv[1] === 'true'
+      }));
+    " "$color"
+  ) 2>/dev/null || {
+    # Fallback if node/module missing on a stripped host.
+    cat <<EOF
+DECRYPT.TEAM — phone worker api
+Base  ${BASE}
+
+  online | stats | list | status <code> | beat <code> …
+  pending | queue | job | claim | listen | download | watch
+
+  curl -sS ${BASE}/cli
+EOF
+  }
   cat <<EOF
-Phone worker CLI — ${BASE}
-
-Capacity / presence:
-  online                         Public capacity (online / busy / armed / idle)
-  stats                          Platform stats (+ phoneWorkersOnline / Busy)
-  list                           Admin list of installs with worker beats
-  status <code>                  Worker status + pending count for one AS License
-  beat <code> [options]          POST a heartbeat (smoke / force presence)
-  watch [seconds] [--workers]    Poll online (or admin list) every N seconds
-
-Jobs:
-  pending <code>                 Pending web-decrypt jobs for that phone
-  queue <code> --adam ID --version-id EVID [--name] [--version] [--bundle] [--artwork URL]
-  job <id>                       Poll web decrypt / job status (+ download path)
-  claim <code> <id>              Phone claims a pending job
-  listen <code>                  SSE wake stream for pending jobs (Ctrl-C to stop)
-  download <id> [file.ipa]       Download completed IPA artifact
 
 Beat options:
-  --armed / --disarmed           Worker armed flag (default --armed)
-  --busy / --idle                Busy flag (default --idle)
-  --status TEXT                  Free-form status string
-  --job ID                       Active job id
-  --link TEXT                    Link hint (wifi / cellular / other)
-  --system VERSION               iOS version string
-  --version VER / --build N      App version / build
-
-Env: UNL_API_BASE  UNL_ADMIN_TOKEN  UNL_ENV_FILE
+  --armed / --disarmed   --busy / --idle   --status TEXT   --job ID
+  --link TEXT   --system VERSION   --version VER   --build N
 EOF
 }
 
