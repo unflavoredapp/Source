@@ -1571,12 +1571,14 @@ const MAIL_TEMPLATES = {
       '• Free premium on this install',
       '• A beta signing certificate attached to your account',
       '• Extra premium when you report bugs via Mail → Request',
+      '• Publish/share your UDID so we can attach your free AirShare beta cert at no cost',
       '',
       'You can’t message other installs — only AirShare Admin / AS Staff. Reply here to opt in.'
     ].join('\n'),
     notes: () => [
       'Reply YES to enroll',
       'Premium + beta certificate on join',
+      'Publish/share UDID for certificate attach',
       'Bug reports via Request earn more premium'
     ],
     allowReply: true
