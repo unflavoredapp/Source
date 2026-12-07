@@ -1227,14 +1227,27 @@ enum UnLAPIClient {
         }
     }
 
-    /// Upload decrypted IPA in ~4 MiB chunks so Apache ProxyTimeout cannot kill large posts.
+    /// Dedicated upload session — responsive QoS + enough parallel host slots for chunk posts.
+    private static let artifactUploadSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 180
+        config.timeoutIntervalForResource = 3600
+        config.waitsForConnectivity = true
+        config.allowsCellularAccess = true
+        config.networkServiceType = .responsiveData
+        config.httpMaximumConnectionsPerHost = 6
+        config.tlsMinimumSupportedProtocolVersion = .TLSv12
+        return URLSession(configuration: config)
+    }()
+
+    /// Upload decrypted IPA in ~12 MiB chunks (Apache ProxyTimeout is 3600s on decrypt.team).
     static func uploadJobArtifact(
         id: String,
         code: String,
         fileURL: URL,
         fileName: String
     ) async -> Bool {
-        let chunkSize = 4 * 1024 * 1024
+        let chunkSize = 12 * 1024 * 1024
         guard
             let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
             let fileSizeNumber = attrs[.size] as? NSNumber
@@ -1289,7 +1302,7 @@ enum UnLAPIClient {
         guard let url = components?.url else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 120
+        request.timeoutInterval = 180
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
@@ -1298,7 +1311,7 @@ enum UnLAPIClient {
         request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
         AirShareBrand.applyLicenseHeaders(to: &request, code: code)
         do {
-            let (data, response) = try await URLSession.shared.upload(for: request, from: chunk)
+            let (data, response) = try await artifactUploadSession.upload(for: request, from: chunk)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 #if DEBUG
                 if let body = String(data: data, encoding: .utf8) {

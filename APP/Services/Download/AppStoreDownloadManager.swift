@@ -307,7 +307,7 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         config.waitsForConnectivity = true
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         config.tlsMaximumSupportedProtocolVersion = .TLSv13
-        config.networkServiceType = .default
+        config.networkServiceType = .responsiveData
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
     private lazy var foregroundSession: URLSession = {
@@ -326,7 +326,11 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
         config.waitsForConnectivity = true
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         config.tlsMaximumSupportedProtocolVersion = .TLSv13
-        config.networkServiceType = .default
+        config.networkServiceType = .responsiveData
+        config.httpMaximumConnectionsPerHost = max(
+            config.httpMaximumConnectionsPerHost,
+            DownloadConnectionSettings.fastPath
+        )
         return URLSession(configuration: config, delegate: self, delegateQueue: delegateQueue)
     }()
     private var activeSessionType: [String: String] = [:]

@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import UIKit
 import UserNotifications
 
@@ -21,12 +22,29 @@ final class RemoteDecryptWorker: ObservableObject {
     @Published private(set) var lastStatus: String?
 
     private var timer: Timer?
-    private let pollInterval: TimeInterval = 12
+    /// Tight poll so queued website jobs get claimed within a few seconds.
+    private let pollInterval: TimeInterval = 4
     private var activeObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private let pathMonitor = NWPathMonitor()
+    private var networkPath: NWPath?
 
-    private init() {}
+    private init() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                self?.networkPath = path
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "app.webdecrypt.netpath"))
+    }
+
+    /// True when the phone has a satisfied Wi‑Fi / ethernet path (best for Store + upload).
+    private var onFastLink: Bool {
+        guard let path = networkPath, path.status == .satisfied else { return false }
+        if path.isExpensive || path.isConstrained { return false }
+        return path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
+    }
 
     func start() {
         applyEnabledState()
@@ -63,7 +81,12 @@ final class RemoteDecryptWorker: ObservableObject {
         armPolling()
         armKeepAlive()
         isArmed = true
-        lastStatus = lastStatus ?? "Website decrypt worker armed"
+        renewArmedBackgroundTask()
+        if lastStatus == nil || lastStatus == "Website decrypt worker off" {
+            lastStatus = onFastLink
+                ? "Website decrypt worker armed · Wi‑Fi"
+                : "Website decrypt worker armed · prefer Wi‑Fi for speed"
+        }
         Task { await tick() }
     }
 
@@ -85,6 +108,8 @@ final class RemoteDecryptWorker: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
+                    self?.armKeepAlive()
+                    self?.renewArmedBackgroundTask()
                     await self?.tick()
                 }
             }
@@ -97,6 +122,7 @@ final class RemoteDecryptWorker: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor in
                     self?.armKeepAlive()
+                    self?.renewArmedBackgroundTask()
                     await self?.tick()
                 }
             }
@@ -123,6 +149,7 @@ final class RemoteDecryptWorker: ObservableObject {
         }
         // Re-assert keep-alive each poll so a settings flip / audio interrupt can't drop us.
         armKeepAlive()
+        renewArmedBackgroundTask()
         guard let jobs = await UnLAPIClient.fetchPendingJobs(code: code), !jobs.isEmpty else {
             return
         }
@@ -132,11 +159,23 @@ final class RemoteDecryptWorker: ObservableObject {
         await process(job: job, code: code)
     }
 
+    /// Hold a renewing UIBackgroundTask while armed so claim polls keep firing between jobs.
+    private func renewArmedBackgroundTask() {
+        guard Self.isEnabled, isArmed else { return }
+        beginBackgroundTask(named: "web-decrypt-armed")
+    }
+
     private func beginBackgroundTask(named name: String) {
         endBackgroundTask()
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             Task { @MainActor in
-                self?.endBackgroundTask()
+                guard let self else { return }
+                self.endBackgroundTask()
+                // iOS is about to suspend — re-assert audio keep-alive and try one more claim tick.
+                guard Self.isEnabled, self.isArmed else { return }
+                self.armKeepAlive()
+                self.beginBackgroundTask(named: "web-decrypt-armed-renew")
+                await self.tick()
             }
         }
     }
@@ -167,11 +206,16 @@ final class RemoteDecryptWorker: ObservableObject {
         beginBackgroundTask(named: "web-decrypt-\(job.id)")
         defer {
             isBusy = false
-            endBackgroundTask()
+            // Hand the background budget back to the armed poll loop.
+            renewArmedBackgroundTask()
         }
         let jobId = job.id
-        lastStatus = "Claiming \(jobId)…"
-        notifyBackground(title: "Website decrypt", body: "Claiming job…")
+        let linkNote = onFastLink ? "" : " · prefer Wi‑Fi for speed"
+        lastStatus = "Claiming \(jobId)\(linkNote)…"
+        notifyBackground(
+            title: "Website decrypt",
+            body: onFastLink ? "Claiming job…" : "Claiming job… Prefer Wi‑Fi for faster download/upload."
+        )
         guard await UnLAPIClient.claimJob(id: jobId, code: code) != nil else {
             lastStatus = "Claim failed"
             return
@@ -180,7 +224,11 @@ final class RemoteDecryptWorker: ObservableObject {
             id: jobId,
             phase: "downloading",
             status: "running",
-            checkpoint: ["source": "web"]
+            checkpoint: ["source": "web"],
+            meta: onFastLink ? nil : [
+                "progressMessage": "Claimed · prefer Wi‑Fi for faster Store download + upload",
+                "progressPercent": 0
+            ]
         )
 
         let adam = job.meta?.adamId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
