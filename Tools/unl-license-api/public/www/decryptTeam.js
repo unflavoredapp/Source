@@ -47,6 +47,7 @@ body {
   gap: 10px;
   padding: 6px 0 2px;
   background: transparent;
+  transition: gap 180ms ease, padding 180ms ease;
 }
 .brand-hero img {
   width: min(220px, 56vw);
@@ -54,6 +55,7 @@ body {
   display: block;
   background: transparent;
   filter: none;
+  transition: width 180ms ease;
 }
 .brand-hero p {
   margin: 0;
@@ -63,6 +65,17 @@ body {
   max-width: 36ch;
   line-height: 1.45;
 }
+/* Keep home logo visible (compact) while search results are open */
+.shell.has-results .brand-hero {
+  gap: 0;
+  padding: 0;
+}
+.shell.has-results .brand-hero img {
+  width: 72px;
+}
+.shell.has-results .brand-hero p {
+  display: none;
+}
 .search-stack {
   display: grid;
   justify-items: center;
@@ -71,14 +84,17 @@ body {
 .search-wrap {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   background: var(--panel);
   border: 1px solid var(--line);
   border-bottom: 0;
   border-radius: 18px 18px 0 0;
-  padding: 10px 12px 10px 18px;
+  padding: 10px 12px 10px 16px;
   box-shadow: none;
+  box-sizing: border-box;
 }
 .search-wrap svg.mag {
   width: 20px; height: 20px; flex: 0 0 auto; color: var(--muted);
@@ -106,6 +122,7 @@ body {
   padding: 10px 14px;
   cursor: pointer;
   flex: 0 0 auto;
+  white-space: nowrap;
   transition: color 160ms ease, border-color 160ms ease, background 160ms ease;
 }
 .search-go:hover {
@@ -142,6 +159,10 @@ body {
   border-radius: 22px;
   padding: 14px;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .results.show { display: grid; }
 .results .meta {
@@ -152,12 +173,19 @@ body {
   color: var(--muted);
   font-size: 0.82rem;
   padding: 2px 4px 8px;
+  min-width: 0;
+}
+.results .meta a {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .app {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   text-align: left;
   border: 1px solid var(--line);
   background: rgba(255,255,255,0.025);
@@ -166,6 +194,8 @@ body {
   color: inherit;
   font: inherit;
   cursor: pointer;
+  box-sizing: border-box;
+  overflow: hidden;
   transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
 }
 .app:hover {
@@ -174,16 +204,16 @@ body {
   transform: translateY(-1px);
 }
 .app img {
-  width: 48px; height: 48px;
+  width: 44px; height: 44px;
   border-radius: 12px;
   object-fit: cover;
   background: #222;
   flex: 0 0 auto;
 }
-.app .t { flex: 1 1 auto; min-width: 0; }
+.app .t { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .app .t strong {
   display: block;
-  font-size: 0.98rem;
+  font-size: 0.95rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -192,7 +222,7 @@ body {
   display: block;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -200,8 +230,10 @@ body {
 .app .go {
   color: var(--accent);
   font-weight: 650;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   flex: 0 0 auto;
+  white-space: nowrap;
+  padding-left: 4px;
 }
 .pager {
   display: flex;
@@ -340,8 +372,8 @@ function render() {
   <title>Decrypt.team</title>
   <meta name="description" content="Decrypt.team — FairPlay App Store decrypt from the web. Powered by AirShare." />
   <meta name="theme-color" content="#000000" />
-  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=7" />
-  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png?v=7" />
+  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=8" />
+  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png?v=8" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
@@ -350,7 +382,7 @@ function render() {
 <body>
   <div class="shell">
     <header class="brand-hero">
-      <img src="/assets/decrypt-team-logo.png?v=7" width="320" height="320" alt="Decrypt.team" />
+      <img src="/assets/decrypt-team-logo.png?v=8" width="320" height="320" alt="Decrypt.team" />
       <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
     </header>
 
@@ -387,7 +419,7 @@ function render() {
 
     <footer class="foot">
       <div class="brand-lock" title="Decrypt.team">
-        <img src="/assets/decrypt-team-logo.png?v=7" width="64" height="64" alt="" />
+        <img src="/assets/decrypt-team-logo.png?v=8" width="64" height="64" alt="" />
       </div>
       <div class="built-by">
         <div class="eyebrow">BUILT BY</div>
@@ -515,6 +547,7 @@ function render() {
     $('nextPage').disabled = page >= pages;
     pagerEl.hidden = allItems.length <= PAGE_SIZE;
     resultsEl.classList.toggle('show', allItems.length > 0);
+    document.querySelector('.shell')?.classList.toggle('has-results', allItems.length > 0);
   }
 
   async function doSearch(ev) {
@@ -529,6 +562,7 @@ function render() {
       page = 1;
       if (!allItems.length) {
         resultsEl.classList.remove('show');
+        document.querySelector('.shell')?.classList.remove('has-results');
         appsEl.innerHTML = '';
         pagerEl.hidden = true;
         showErr('No apps found');
