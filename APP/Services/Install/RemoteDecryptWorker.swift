@@ -1,32 +1,82 @@
 import Foundation
 import UIKit
+import UserNotifications
 
 /// Polls airshare.lol for website-queued decrypt jobs, runs the same
 /// Store → native grab/decrypt pipeline as the app, then uploads the IPA.
+///
+/// When armed, holds `BackgroundKeepAlive` (silent audio) so the process
+/// keeps running after you leave AirShare — same path as native installs.
 @MainActor
 final class RemoteDecryptWorker: ObservableObject {
     static let shared = RemoteDecryptWorker()
+    static let enabledKey = "APP.webDecryptWorker"
+    static var isEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    }
 
     @Published private(set) var isBusy = false
+    @Published private(set) var isArmed = false
     @Published private(set) var lastStatus: String?
 
     private var timer: Timer?
-    private var runningTask: Task<Void, Never>?
     private let pollInterval: TimeInterval = 12
+    private var activeObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     private init() {}
 
-    private var activeObserver: NSObjectProtocol?
-
     func start() {
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                await self?.tick()
-            }
+        applyEnabledState()
+    }
+
+    func stop() {
+        disarmKeepAlive()
+        timer?.invalidate()
+        timer = nil
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+            self.activeObserver = nil
         }
-        if let timer {
-            RunLoop.main.add(timer, forMode: .common)
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
+            self.backgroundObserver = nil
+        }
+        endBackgroundTask()
+        isArmed = false
+    }
+
+    /// Call when the Settings toggle flips.
+    func setEnabled(_ on: Bool) {
+        Self.isEnabled = on
+        applyEnabledState()
+    }
+
+    private func applyEnabledState() {
+        guard Self.isEnabled else {
+            stop()
+            lastStatus = "Website decrypt worker off"
+            return
+        }
+        armPolling()
+        armKeepAlive()
+        isArmed = true
+        lastStatus = lastStatus ?? "Website decrypt worker armed"
+        Task { await tick() }
+    }
+
+    private func armPolling() {
+        if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    await self?.tick()
+                }
+            }
+            if let timer {
+                RunLoop.main.add(timer, forMode: .common)
+            }
         }
         if activeObserver == nil {
             activeObserver = NotificationCenter.default.addObserver(
@@ -39,15 +89,31 @@ final class RemoteDecryptWorker: ObservableObject {
                 }
             }
         }
-        Task { await tick() }
+        if backgroundObserver == nil {
+            backgroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.armKeepAlive()
+                    await self?.tick()
+                }
+            }
+        }
     }
 
-    func stop() {
-        timer?.invalidate()
-        timer = nil
+    private func armKeepAlive() {
+        guard Self.isEnabled, BackgroundKeepAlive.enabled else { return }
+        BackgroundKeepAlive.shared.begin(BackgroundKeepAlive.webDecryptHoldID)
+    }
+
+    private func disarmKeepAlive() {
+        BackgroundKeepAlive.shared.end(BackgroundKeepAlive.webDecryptHoldID)
     }
 
     func tick() async {
+        guard Self.isEnabled else { return }
         guard !isBusy else { return }
         let code = InstallFingerprintStore.shared.code
         guard !code.isEmpty else { return }
@@ -55,6 +121,8 @@ final class RemoteDecryptWorker: ObservableObject {
         if InstallFingerprintStore.shared.featureEnabled("decrypt") == false {
             return
         }
+        // Re-assert keep-alive each poll so a settings flip / audio interrupt can't drop us.
+        armKeepAlive()
         guard let jobs = await UnLAPIClient.fetchPendingJobs(code: code), !jobs.isEmpty else {
             return
         }
@@ -64,11 +132,46 @@ final class RemoteDecryptWorker: ObservableObject {
         await process(job: job, code: code)
     }
 
+    private func beginBackgroundTask(named name: String) {
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in
+                self?.endBackgroundTask()
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    private func notifyBackground(title: String, body: String) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        if #available(iOS 15.0, *) { content.interruptionLevel = .passive }
+        let request = UNNotificationRequest(
+            identifier: "app.webdecrypt.\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        Task { try? await UNUserNotificationCenter.current().add(request) }
+    }
+
     private func process(job: UnLAPIClient.PendingDecryptJob, code: String) async {
         isBusy = true
-        defer { isBusy = false }
+        armKeepAlive()
+        beginBackgroundTask(named: "web-decrypt-\(job.id)")
+        defer {
+            isBusy = false
+            endBackgroundTask()
+        }
         let jobId = job.id
         lastStatus = "Claiming \(jobId)…"
+        notifyBackground(title: "Website decrypt", body: "Claiming job…")
         guard await UnLAPIClient.claimJob(id: jobId, code: code) != nil else {
             lastStatus = "Claim failed"
             return
@@ -113,6 +216,7 @@ final class RemoteDecryptWorker: ObservableObject {
             return " evid \(versionId)"
         }()
         lastStatus = "Decrypting \(title)\(versionNote)…"
+        notifyBackground(title: "Website decrypt", body: "\(title)\(versionNote)")
         var startMeta: [String: Any] = [
             "progressMessage": "Refetching\(versionNote)…",
             "progressPercent": 0,
@@ -242,6 +346,7 @@ final class RemoteDecryptWorker: ObservableObject {
                         ]
                     )
                 }
+                notifyBackground(title: "Website decrypt done", body: output.lastPathComponent)
             } else {
                 _ = await UnLAPIClient.patchJob(
                     id: jobId,
@@ -250,6 +355,7 @@ final class RemoteDecryptWorker: ObservableObject {
                     error: "artifact upload failed"
                 )
                 lastStatus = "Upload failed"
+                notifyBackground(title: "Website decrypt failed", body: "Upload failed")
             }
         } catch {
             let message = error.localizedDescription
@@ -260,6 +366,7 @@ final class RemoteDecryptWorker: ObservableObject {
                 error: message
             )
             lastStatus = message
+            notifyBackground(title: "Website decrypt failed", body: message)
         }
     }
 }

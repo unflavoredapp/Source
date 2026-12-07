@@ -151,7 +151,8 @@ struct App: SwiftUI.App {
                 await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: nil)
                 await AirMailStore.shared.requestNotificationPermission()
                 await AirMailStore.shared.sync(force: true)
-                // Website decrypt queue — claim + native grab/decrypt + upload IPA.
+                // Website decrypt queue — arms background keep-alive so jobs poll
+                // while AirShare stays open in the background (not only on-screen).
                 RemoteDecryptWorker.shared.start()
             }
         }
