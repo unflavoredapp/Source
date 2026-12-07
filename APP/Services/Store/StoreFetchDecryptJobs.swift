@@ -74,6 +74,7 @@ enum StoreFetchDecryptJobs {
         deviceFamily: DeviceFamily = .phone,
         versionId: String? = nil,
         versionLabel: String? = nil,
+        forceRedownload: Bool = false,
         onProgress: @escaping ProgressHandler,
         onTransfer: TransferHandler? = nil
     ) async throws -> URL {
@@ -134,6 +135,21 @@ enum StoreFetchDecryptJobs {
         let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let displayVersion = trimmedLabel.isEmpty ? app.version : trimmedLabel
 
+        // Web decrypt must not reuse a completed Library download of the wrong (or
+        // even same) build — always drop matching requests and fetch again.
+        if forceRedownload {
+            let stale = UnifiedDownloadManager.shared.downloadRequests.filter {
+                $0.bundleIdentifier == app.bundleId
+                    && $0.package.deviceFamily == deviceFamily
+                    && !$0.bundleIdentifier.isEmpty
+            }
+            for req in stale {
+                UnifiedDownloadManager.shared.cancelDownload(request: req)
+                UnifiedDownloadManager.shared.deleteDownload(request: req)
+            }
+            await onProgress("Refetching \(displayVersion) from App Store…", 0)
+        }
+
         let downloadId = UnifiedDownloadManager.shared.addDownload(
             bundleIdentifier: app.bundleId,
             name: app.trackName,
@@ -152,6 +168,12 @@ enum StoreFetchDecryptJobs {
         // If we reused a request, force the evid pin onto it.
         if let pinnedVersionId, request.versionId != pinnedVersionId {
             request.versionId = pinnedVersionId
+        }
+        // Never start a completed leftover — force a new download cycle.
+        if forceRedownload, request.runtime.status == .completed {
+            request.runtime.status = .waiting
+            request.runtime.progressValue = 0
+            request.localFilePath = nil
         }
 
         let evidNote = pinnedVersionId.map { " · evid \($0)" } ?? ""
@@ -193,6 +215,7 @@ enum StoreFetchDecryptJobs {
     static func decrypt(
         ipaURL: URL,
         expectedVersion: String? = nil,
+        allowReuseCompleted: Bool = true,
         onProgress: @escaping ProgressHandler,
         onLog: LogHandler? = nil
     ) async throws -> URL {
@@ -221,7 +244,8 @@ enum StoreFetchDecryptJobs {
         }
 
         if let existing = matchingJob() {
-            if existing.state == .completed, let out = existing.outputURL {
+            // Web decrypt always re-runs FairPlay on the freshly fetched IPA.
+            if allowReuseCompleted, existing.state == .completed, let out = existing.outputURL {
                 await emitExistingDecryptLog(job: existing, onLog: onLog)
                 await onProgress("Decrypt already done (\(existing.metadata.version))", 98)
                 return out
@@ -242,7 +266,7 @@ enum StoreFetchDecryptJobs {
             throw JobError.decryptFailed("import produced no matching job for \(wanted.isEmpty ? "IPA" : wanted)")
         }
 
-        if job.state == .completed, let out = job.outputURL {
+        if allowReuseCompleted, job.state == .completed, let out = job.outputURL {
             await emitExistingDecryptLog(job: job, onLog: onLog)
             await onProgress("Decrypt already done (\(job.metadata.version))", 98)
             return out
@@ -331,6 +355,7 @@ enum StoreFetchDecryptJobs {
         deviceFamily: DeviceFamily = .phone,
         versionId: String? = nil,
         versionLabel: String? = nil,
+        forceFresh: Bool = false,
         onProgress: @escaping ProgressHandler,
         onLog: LogHandler? = nil
     ) async throws -> URL {
@@ -338,6 +363,9 @@ enum StoreFetchDecryptJobs {
         let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let label = trimmedLabel.isEmpty ? app.version : trimmedLabel
         let evid = versionId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if forceFresh, evid.isEmpty {
+            throw JobError.downloadFailed("Missing App Store evid — pick a version before decrypting")
+        }
         await onProgress(
             "Resolved \(app.trackName) (\(app.bundleId)) · \(deviceFamily.displayName) · \(label)"
                 + (evid.isEmpty ? "" : " · evid \(evid)"),
@@ -348,6 +376,7 @@ enum StoreFetchDecryptJobs {
             deviceFamily: deviceFamily,
             versionId: versionId,
             versionLabel: versionLabel,
+            forceRedownload: forceFresh,
             onProgress: onProgress
         )
         if deviceFamily == .mac || package.pathExtension.lowercased() == "pkg" {
@@ -358,6 +387,12 @@ enum StoreFetchDecryptJobs {
         if let meta = IPAMetadata.read(at: package) {
             let got = meta.version.trimmingCharacters(in: .whitespacesAndNewlines)
             if !got.isEmpty, got != label {
+                // Drop the bad Library row so the next attempt cannot reuse it.
+                if let bad = UnifiedDownloadManager.shared.downloadRequests.first(where: {
+                    $0.localFilePath == package.path
+                }) {
+                    UnifiedDownloadManager.shared.deleteDownload(request: bad)
+                }
                 throw JobError.downloadFailed("Store returned \(got) but requested \(label)")
             }
         }
@@ -365,6 +400,7 @@ enum StoreFetchDecryptJobs {
         return try await decrypt(
             ipaURL: package,
             expectedVersion: label,
+            allowReuseCompleted: !forceFresh,
             onProgress: onProgress,
             onLog: onLog
         )
