@@ -69,60 +69,50 @@ body {
   gap: 0;
 }
 .search-wrap {
-  display: grid;
-  gap: 10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   width: 100%;
   background: var(--panel);
   border: 1px solid var(--line);
   border-bottom: 0;
   border-radius: 18px 18px 0 0;
-  padding: 14px 14px 12px;
+  padding: 10px 12px 10px 18px;
   box-shadow: none;
 }
-.search-wrap .search-label {
-  margin: 0;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.search-wrap .search-row {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-  min-width: 0;
+.search-wrap svg.mag {
+  width: 20px; height: 20px; flex: 0 0 auto; color: var(--muted);
 }
 .search-wrap input {
   flex: 1 1 auto;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #0a0a0c;
+  border: 0;
+  background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 0.98rem;
-  padding: 12px 14px;
+  font-size: 1.02rem;
+  padding: 10px 4px;
   outline: none;
-}
-.search-wrap input:focus {
-  border-color: rgba(255,122,40,0.45);
 }
 .search-wrap input::placeholder { color: #6d6962; }
 .search-go {
-  border: 0;
-  border-radius: 12px;
-  background: var(--accent);
-  color: #fff;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
   font: inherit;
-  font-size: 0.92rem;
-  font-weight: 700;
-  padding: 0 18px;
+  font-size: 0.86rem;
+  font-weight: 650;
+  padding: 10px 14px;
   cursor: pointer;
   flex: 0 0 auto;
-  transition: filter 160ms ease;
+  transition: color 160ms ease, border-color 160ms ease, background 160ms ease;
 }
-.search-go:hover { filter: brightness(1.06); }
+.search-go:hover {
+  color: var(--ink);
+  border-color: rgba(255,255,255,0.18);
+  background: rgba(255,255,255,0.04);
+}
 .search-go:disabled { opacity: 0.55; cursor: wait; }
 
 .stats-sliver {
@@ -366,12 +356,13 @@ function render() {
 
     <div class="search-stack">
       <form class="search-wrap" id="searchForm" role="search">
-        <p class="search-label" id="searchLabel">Find an app</p>
-        <div class="search-row">
-          <label class="sr-only" for="query">App name or App Store URL</label>
-          <input id="query" type="search" placeholder="App name or App Store URL" autocomplete="off" enterkeyhint="search" aria-labelledby="searchLabel" />
-          <button class="search-go" id="searchBtn" type="submit">Search</button>
-        </div>
+        <svg class="mag" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
+          <path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <label class="sr-only" for="query">Search App Store apps</label>
+        <input id="query" type="search" placeholder="Search App Store apps" autocomplete="off" enterkeyhint="search" />
+        <button class="search-go" id="searchBtn" type="submit">Search</button>
       </form>
       <p class="stats-sliver" id="statsSliver" aria-label="Totals">
         <strong id="statHits">0</strong> hits
