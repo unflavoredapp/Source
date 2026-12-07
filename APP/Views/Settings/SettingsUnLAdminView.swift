@@ -1163,7 +1163,7 @@ private struct UnLAdminUserCard: View {
 
             HStack {
                 Menu {
-                    ForEach(["standard", "vip", "licensed", "operator"], id: \.self) { role in
+                    ForEach(["standard", "vip", "licensed", "administrator"], id: \.self) { role in
                         Button(role) { onSetRole(role) }
                     }
                 } label: {

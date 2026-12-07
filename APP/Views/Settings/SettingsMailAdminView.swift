@@ -720,7 +720,7 @@ struct SettingsMailAdminView: View {
     private func normalizeRoleInput(_ value: String) -> String {
         switch value {
         case "administrator", "administration", "admin", "ops":
-            return "operator"
+            return "admin"
         default:
             return value
         }

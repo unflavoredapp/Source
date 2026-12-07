@@ -89,10 +89,18 @@ const ALLOWED = new Set([
 ]);
 
 function canonicalizeRole(role) {
-  if (role === 'administration' || role === 'administrator' || role === 'admin') {
-    return 'operator';
+  const r = String(role || '').toLowerCase();
+  // Internal role key: admin (no `operator` role in API responses).
+  if (
+    r === 'administration'
+    || r === 'administrator'
+    || r === 'admin'
+    || r === 'operator'
+    || r === 'ops'
+  ) {
+    return 'admin';
   }
-  return role;
+  return r;
 }
 
 function emptyDb() {
@@ -197,7 +205,9 @@ function authAdmin(req) {
 
 function roleOf(db, code) {
   const row = db.licenses[code];
-  return row && row.role ? row.role : 'standard';
+  const raw = row && row.role ? row.role : 'standard';
+  // Ensure we never expose legacy `operator` as an internal role key.
+  return canonicalizeRole(raw);
 }
 
 /** AS Staff is a stackable flag on the license — independent of VIP / premium / role. */
@@ -206,13 +216,13 @@ function isStaff(db, code) {
   return Boolean(row && row.staff === true);
 }
 
-/** Administration (operator role) or AS Staff flag may respond on user threads. */
+/** Administration (admin role) or AS Staff flag may respond on user threads. */
 function isMailStaff(db, code) {
-  return roleOf(db, code) === 'operator' || isStaff(db, code);
+  return roleOf(db, code) === 'admin' || isStaff(db, code);
 }
 
 function mailStaffLabel(db, code) {
-  if (roleOf(db, code) === 'operator') return 'AirShare Admin';
+  if (roleOf(db, code) === 'admin') return 'AirShare Admin';
   if (isStaff(db, code)) return 'AS Staff';
   return 'AirShare';
 }
@@ -433,7 +443,7 @@ const DEFAULT_FEATURES_BY_ROLE = Object.freeze({
     updates: true,
     admin: false
   }),
-  operator: Object.freeze({
+  admin: Object.freeze({
     decrypt: true,
     sign: true,
     inject: true,
@@ -853,7 +863,7 @@ function sanitizePolicyBody(body = {}, existing = null) {
 function premiumInfo(db, code, now = new Date()) {
   const row = db.licenses[code] || {};
   const role = roleOf(db, code);
-  const rolePremium = role === 'vip' || role === 'licensed' || role === 'operator';
+  const rolePremium = role === 'vip' || role === 'licensed' || role === 'admin';
   const banned = isBanned(db, code);
 
   let timedActive = false;
@@ -1610,7 +1620,7 @@ const BETA_BUG_PREMIUM_DAYS = Math.max(1, Number(process.env.UNL_BETA_BUG_REPORT
 
 function roleLabel(role) {
   const r = String(role || '').toLowerCase();
-  if (r === 'operator') return 'Operator';
+  if (r === 'admin' || r === 'operator') return 'Administrator';
   if (r === 'vip') return 'VIP';
   if (r === 'licensed') return 'Licensed';
   if (r === 'standard') return 'Standard';
@@ -2088,7 +2098,7 @@ app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
     allowReply: true,
     audience: 'targeted',
     codes: [code],
-    roles: ['operator'],
+    roles: ['admin'],
     staffAudience: true,
     kind: 'request',
     trigger: 'user_request',
@@ -2627,7 +2637,7 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
   if (!entitlements.features.certificates || !premiumOf(db, code)) {
     return res.status(403).json({
       error: 'premium_required',
-      message: 'Certificates sync requires vip, licensed, operator, an active premium grant, or certificates feature flag',
+      message: 'Certificates sync requires vip, licensed, admin, an active premium grant, or certificates feature flag',
       role: roleOf(db, code),
       ...entitlementBundle(db, code)
     });
@@ -3730,18 +3740,18 @@ function applyBootstrapOperators(db) {
   let changed = 0;
   for (const code of codes) {
     const prev = db.licenses[code] || { role: 'standard', note: null };
-    if (canonicalizeRole(String(prev.role || 'standard').toLowerCase()) === 'operator') {
+    if (canonicalizeRole(String(prev.role || 'standard').toLowerCase()) === 'admin') {
       continue;
     }
     db.licenses[code] = {
       ...prev,
-      role: 'operator',
+      role: 'admin',
       note: prev.note || 'Bootstrap Administration',
       updatedAt: new Date().toISOString()
     };
     appendEvent(db, code, {
       kind: 'role',
-      message: 'Role → operator (bootstrap)',
+      message: 'Role → admin (bootstrap)',
       meta: { source: 'bootstrap' }
     });
     changed += 1;
@@ -3757,7 +3767,7 @@ if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
   const promoted = applyBootstrapOperators(db);
   if (promoted > 0) {
     saveDb(db);
-    console.log(`unl-license-api: bootstrapped ${promoted} operator license(s)`);
+    console.log(`unl-license-api: bootstrapped ${promoted} admin license(s)`);
   }
 }
 
