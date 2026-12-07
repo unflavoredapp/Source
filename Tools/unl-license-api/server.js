@@ -227,6 +227,13 @@ function mailStaffLabel(db, code) {
   return 'AirShare';
 }
 
+function sanitizeStaffUsername(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const cleaned = raw.replace(/\s+/g, ' ').slice(0, 48);
+  return cleaned || null;
+}
+
 const DURATION_ALIASES = {
   m: 'minutes',
   min: 'minutes',
@@ -2174,15 +2181,20 @@ app.post(['/v1/mail/:id/staff-reply', '/mail/:id/staff-reply'], (req, res) => {
   if (!target && message.kind === 'request' && message.meta && message.meta.requester) {
     target = normalizeCode(message.meta.requester);
   }
+  const staffUsername = sanitizeStaffUsername(
+    req.body && (req.body.staffUsername || req.body.username || req.body.name || req.body.staffName)
+  );
+  const staffLabel = mailStaffLabel(db, code);
   const reply = {
     id: `reply-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
     code: target || null,
     body: text,
     createdAt: new Date().toISOString(),
     vendorID: null,
-    from: mailStaffLabel(db, code),
+    from: staffUsername ? `${staffLabel} · ${staffUsername}` : staffLabel,
     admin: true,
     staffCode: code,
+    staffUsername: staffUsername || null,
     staffRole: roleOf(db, code),
     staff: isStaff(db, code)
   };

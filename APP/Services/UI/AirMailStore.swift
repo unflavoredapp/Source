@@ -390,6 +390,9 @@ final class AirMailStore: ObservableObject {
             var payload: [String: Any] = ["body": text]
             if asStaff {
                 payload["staffCode"] = code
+                if let staffUsername = staffReplyUsername(), !staffUsername.isEmpty {
+                    payload["staffUsername"] = staffUsername
+                }
                 if message.isRequest, let requester = message.from, !requester.isEmpty {
                     payload["targetCode"] = requester
                 }
@@ -420,6 +423,15 @@ final class AirMailStore: ObservableObject {
             lastError = error.localizedDescription
             return nil
         }
+    }
+
+    private func staffReplyUsername() -> String? {
+        let account = AppStore.this.selectedAccount
+        let full = account?.fullName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !full.isEmpty { return full }
+        let name = account?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty { return name }
+        return nil
     }
 
     private func notifyNewMessages(previousIDs: Set<String>, inbox: Inbox) async {
