@@ -18,6 +18,9 @@ final class BackgroundKeepAlive: ObservableObject {
     static let shared = BackgroundKeepAlive()
     static let enabledKey = "APP.keepAlive"
     static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    /// Persistent service holds (e.g. website decrypt worker) — never idle-teardown these.
+    static let webDecryptHoldID = "web-decrypt"
+    private static let persistentHoldIDs: Set<String> = [webDecryptHoldID]
     private static let bannerID = "app.install.progress"
     static let songKey = "APP.installSongFile"
     static let songTitleKey = "APP.installSongTitle"
@@ -131,7 +134,19 @@ final class BackgroundKeepAlive: ObservableObject {
     func end(_ id: String) { stop(id) }
 
     private func teardown(announceFinish: Bool) {
-        holds.removeAll()
+        // Keep persistent service holds (website decrypt worker) armed across install idle.
+        let persistent = holds.intersection(Self.persistentHoldIDs)
+        holds = persistent
+        if !holds.isEmpty {
+            // Still holding web-decrypt (etc.) — keep the audio session alive.
+            idleSince = nil
+            guard announceFinish, UIApplication.shared.applicationState != .active else { return }
+            let installer = NativeInstaller.shared
+            if installer.stage == .done {
+                post(id: "app.install.done", title: "Installed", body: "It's on your Home Screen.", quiet: false)
+            }
+            return
+        }
         ticker = nil
         endAudio()
         isHolding = false
@@ -283,7 +298,9 @@ final class BackgroundKeepAlive: ObservableObject {
             recoverAudio()
         }
 
-        if working {
+        let hasPersistent = !holds.isDisjoint(with: Self.persistentHoldIDs)
+        if working || hasPersistent {
+            // Website decrypt worker (and similar) stay armed until explicitly stopped.
             idleSince = nil
         } else if let t = idleSince, Date().timeIntervalSince(t) > 120 {
             teardown(announceFinish: false)
