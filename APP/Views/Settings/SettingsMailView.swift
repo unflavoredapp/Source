@@ -9,6 +9,7 @@ struct SettingsMailView: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
     @State private var selected: AirMailStore.Message?
     @State private var appear = false
+    @State private var showCompose = false
 
     private var accent: Color { themeManager.accentColor }
     private var isOperator: Bool { fingerprint.privilege == .operatorRole }
@@ -24,40 +25,8 @@ struct SettingsMailView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 20) {
                 hero
-                if isOperator {
-                    NavigationLink {
-                        SettingsMailAdminView()
-                            .environmentObject(themeManager)
-                            .environmentObject(tabBarStyleManager)
-                    } label: {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(accent.opacity(0.16))
-                                    .frame(width: 40, height: 40)
-                                Image(systemName: "paperplane.fill")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(accent)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("mail_admin_title".localized)
-                                    .font(contentLook.look.bodyFont(size: 15, weight: .semibold))
-                                    .foregroundStyle(titleColor)
-                                Text("mail_admin_entry_hint".localized)
-                                    .font(contentLook.look.bodyFont(size: 12))
-                                    .foregroundStyle(metaColor)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(metaColor)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .buttonStyle(.plain)
-                }
                 controls
                 inbox
                 if let err = mail.lastError, !err.isEmpty {
@@ -83,8 +52,21 @@ struct SettingsMailView: View {
         }
         .navigationTitle("mail_title".localized)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestinationCompat(isPresented: $showCompose) {
+            SettingsMailAdminView()
+                .environmentObject(themeManager)
+                .environmentObject(tabBarStyleManager)
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if isOperator {
+                    Button {
+                        showCompose = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("mail_admin_title".localized)
+                }
                 Button {
                     Task { await mail.sync(force: true) }
                 } label: {
@@ -160,19 +142,14 @@ struct SettingsMailView: View {
     }
 
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: Binding(
                 get: { mail.notificationsEnabled },
                 set: { mail.setNotificationsEnabled($0) }
             )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("mail_notifications".localized)
-                        .font(contentLook.look.bodyFont(size: 15, weight: .medium))
-                        .foregroundStyle(titleColor)
-                    Text("mail_notifications_hint".localized)
-                        .font(contentLook.look.bodyFont(size: 12))
-                        .foregroundStyle(metaColor)
-                }
+                Text("mail_notifications".localized)
+                    .font(contentLook.look.bodyFont(size: 15, weight: .medium))
+                    .foregroundStyle(titleColor)
             }
             .tint(accent)
 
@@ -180,27 +157,20 @@ struct SettingsMailView: View {
                 Button {
                     Task { await mail.markAllRead() }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "envelope.open")
-                        Text("mail_mark_all_read".localized)
-                            .font(contentLook.look.bodyFont(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(accent)
+                    Text("mail_mark_all_read".localized)
+                        .font(contentLook.look.bodyFont(size: 13, weight: .semibold))
+                        .foregroundStyle(accent)
                 }
                 .buttonStyle(.plain)
             }
-
-            Text("mail_inbox_footer".localized)
-                .font(contentLook.look.bodyFont(size: 11))
-                .foregroundStyle(metaColor.opacity(0.85))
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
                 .frame(height: 1)
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
     }
 
     private var inbox: some View {
@@ -377,8 +347,14 @@ struct MailMessageSheet: View {
                         incomingBubble
                         if !threadReplies.isEmpty {
                             ForEach(threadReplies) { reply in
-                                outgoingBubble(reply)
-                                    .id(reply.id)
+                                Group {
+                                    if reply.isAdmin {
+                                        adminBubble(reply)
+                                    } else {
+                                        outgoingBubble(reply)
+                                    }
+                                }
+                                .id(reply.id)
                             }
                         }
                         if justSent {
@@ -517,6 +493,40 @@ struct MailMessageSheet: View {
         )
         .frame(maxWidth: .infinity, alignment: .leading)
         .matchedGeometryEffect(id: "incoming", in: threadNS)
+    }
+
+    private func adminBubble(_ reply: AirMailStore.Reply) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(accent.opacity(0.25))
+                    .frame(width: 28, height: 28)
+                    .overlay(
+                        Image(systemName: "airplane")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(accent)
+                    )
+                Text(reply.from?.isEmpty == false ? reply.from! : AirShareBrand.displayName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            Text(reply.body)
+                .font(.system(size: 15))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineSpacing(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let created = reply.createdAt {
+                Text(SettingsMailView.shortDate(created))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.07))
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func outgoingBubble(_ reply: AirMailStore.Reply) -> some View {

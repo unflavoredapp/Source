@@ -316,8 +316,8 @@
 "mail_row_replied" = "{count} replies";
 "mail_admin_title" = "Send Mail";
 "mail_admin_hero" = "Send to devices";
-"mail_admin_entry_hint" = "Admin only — message devices & read replies";
-"mail_admin_blurb" = "Only admins can send. Recipients reply from their inbox.";
+"mail_admin_entry_hint" = "Compose and review replies";
+"mail_admin_blurb" = "Message devices and review replies.";
 "mail_admin_token_needed" = "Paste your AS Admin token in AS Admin first.";
 "mail_admin_token_path" = "Settings → AS Admin → paste token, then come back here.";
 "mail_admin_compose" = "Compose";
