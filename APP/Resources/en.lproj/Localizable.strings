@@ -286,6 +286,14 @@
 "mail_settings_hint" = "Inbox from AirShare · alerts on new mail";
 "mail_unread_count" = "{count} unread";
 "mail_hero_blurb" = "Messages from AirShare land here — certs, updates, and anything we need you to see.";
+"mail_request_title" = "Request";
+"mail_request_blurb" = "Send a request to AirShare. You can’t message other installs — only Administration and AS Staff can respond.";
+"mail_request_subject_placeholder" = "What’s the issue?";
+"mail_request_body_placeholder" = "Tell us what you need help with…";
+"mail_request_send" = "Send request";
+"mail_request_failed" = "Couldn’t send request";
+"mail_reply_as_staff" = "Reply as AS Staff";
+"mail_staff_reply_placeholder" = "Write a staff reply…";
 "mail_notifications" = "Mail notifications";
 "mail_notifications_hint" = "Alert when AirShare sends you a message";
 "mail_mark_all_read" = "Mark all as read";

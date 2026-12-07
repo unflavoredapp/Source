@@ -9,10 +9,15 @@ struct SettingsMailView: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
     @State private var selected: AirMailStore.Message?
     @State private var appear = false
-    @State private var showCompose = false
+    @State private var showAdminCompose = false
+    @State private var showRequest = false
 
     private var accent: Color { themeManager.accentColor }
     private var isOperator: Bool { fingerprint.privilege == .operatorRole }
+    /// Administration + AS Staff (VIP) can respond as staff.
+    private var isMailStaff: Bool {
+        fingerprint.privilege == .operatorRole || fingerprint.privilege == .vip
+    }
     private var titleColor: Color { contentLook.look.titleColor(accent: accent, fallback: .primary) }
     private var metaColor: Color { contentLook.look.metadataColor(accent: accent) }
 
@@ -52,18 +57,29 @@ struct SettingsMailView: View {
         }
         .navigationTitle("mail_title".localized)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestinationCompat(isPresented: $showCompose) {
+        .navigationDestinationCompat(isPresented: $showAdminCompose) {
             SettingsMailAdminView()
                 .environmentObject(themeManager)
                 .environmentObject(tabBarStyleManager)
         }
+        .sheet(isPresented: $showRequest) {
+            MailRequestSheet { showRequest = false }
+                .environmentObject(themeManager)
+        }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showRequest = true
+                } label: {
+                    Image(systemName: "plus.message")
+                }
+                .accessibilityLabel("mail_request_title".localized)
+
                 if isOperator {
                     Button {
-                        showCompose = true
+                        showAdminCompose = true
                     } label: {
-                        Image(systemName: "square.and.pencil")
+                        Image(systemName: "megaphone")
                     }
                     .accessibilityLabel("mail_admin_title".localized)
                 }
@@ -92,7 +108,7 @@ struct SettingsMailView: View {
             withAnimation(.easeOut(duration: 0.35)) { appear = true }
         }
         .sheet(item: $selected) { message in
-            MailMessageSheet(message: message) { selected = nil }
+            MailMessageSheet(message: message, isMailStaff: isMailStaff) { selected = nil }
                 .environmentObject(themeManager)
         }
     }
@@ -317,6 +333,7 @@ struct MailMessageSheet: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var mail = AirMailStore.shared
     let message: AirMailStore.Message
+    var isMailStaff: Bool = false
     var onDismiss: () -> Void
 
     @State private var reveal = false
@@ -334,8 +351,16 @@ struct MailMessageSheet: View {
     private var threadReplies: [AirMailStore.Reply] {
         localReplies.isEmpty ? (liveMessage.replies ?? []) : localReplies
     }
+    private var replyAsStaff: Bool {
+        isMailStaff && (liveMessage.isRequest || liveMessage.from != InstallFingerprintStore.shared.code)
+    }
+    private var canComposeReply: Bool {
+        liveMessage.canReply || replyAsStaff
+    }
     private var canSend: Bool {
-        !mail.isReplying && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canComposeReply
+            && !mail.isReplying
+            && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -373,7 +398,7 @@ struct MailMessageSheet: View {
                     .offset(y: reveal ? 0 : 10)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if liveMessage.canReply {
+                    if canComposeReply {
                         replyDock
                     } else {
                         disabledDock
@@ -564,13 +589,21 @@ struct MailMessageSheet: View {
                 .fill(Color.white.opacity(0.08))
                 .frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
-                Text("mail_reply_to_airshare".localized)
+                Text(replyAsStaff
+                     ? "mail_reply_as_staff".localized
+                     : "mail_reply_to_airshare".localized)
                     .font(.system(size: 11, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(.white.opacity(0.4))
 
                 HStack(alignment: .bottom, spacing: 10) {
-                    TextField("mail_reply_placeholder".localized, text: $replyText, axis: .vertical)
+                    TextField(
+                        replyAsStaff
+                            ? "mail_staff_reply_placeholder".localized
+                            : "mail_reply_placeholder".localized,
+                        text: $replyText,
+                        axis: .vertical
+                    )
                         .lineLimit(1...5)
                         .focused($replyFocused)
                         .padding(.horizontal, 14)
@@ -626,7 +659,7 @@ struct MailMessageSheet: View {
     private func sendReply() async {
         let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if let reply = await mail.reply(to: liveMessage, body: text) {
+        if let reply = await mail.reply(to: liveMessage, body: text, asStaff: replyAsStaff) {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                 localReplies.append(reply)
                 justSent = true
@@ -639,6 +672,116 @@ struct MailMessageSheet: View {
             }
         } else {
             replyError = mail.lastError ?? "mail_reply_failed".localized
+        }
+    }
+}
+
+/// User → AirShare support request (never peer-to-peer).
+struct MailRequestSheet: View {
+    @EnvironmentObject private var themeManager: ThemeManager
+    @ObservedObject private var mail = AirMailStore.shared
+    var onDismiss: () -> Void
+
+    @State private var subject = ""
+    @State private var bodyText = ""
+    @State private var busy = false
+    @State private var errorText: String?
+    @FocusState private var focused: Field?
+
+    private enum Field { case subject, body }
+    private var accent: Color { themeManager.accentColor }
+    private var canSend: Bool {
+        !busy
+            && !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("mail_request_blurb".localized)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.55))
+
+                    TextField("mail_request_subject_placeholder".localized, text: $subject)
+                        .focused($focused, equals: .subject)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(.white)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                        )
+
+                    TextField("mail_request_body_placeholder".localized, text: $bodyText, axis: .vertical)
+                        .lineLimit(5...12)
+                        .focused($focused, equals: .body)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(.white)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                        )
+
+                    if let errorText {
+                        Text(errorText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.orange)
+                    }
+
+                    Button {
+                        focused = nil
+                        Task { await send() }
+                    } label: {
+                        HStack {
+                            if busy { ProgressView().tint(.black) }
+                            Text("mail_request_send".localized)
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Capsule().fill(canSend ? accent : accent.opacity(0.35)))
+                    }
+                    .disabled(!canSend)
+                    .buttonStyle(.plain)
+                }
+                .padding(20)
+            }
+            .background {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.04, green: 0.07, blue: 0.14),
+                        Color.black
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("mail_request_title".localized)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("cancel".localized, action: onDismiss)
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func send() async {
+        guard canSend else { return }
+        busy = true
+        defer { busy = false }
+        if await mail.submitRequest(subject: subject, body: bodyText) != nil {
+            onDismiss()
+        } else {
+            errorText = mail.lastError ?? "mail_request_failed".localized
         }
     }
 }

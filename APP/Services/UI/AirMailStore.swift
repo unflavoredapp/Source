@@ -43,9 +43,12 @@ final class AirMailStore: ObservableObject {
             case "premium": return "Premium"
             case "role": return "Role"
             case "system": return "System"
+            case "request": return "Request"
             default: return "Mail"
             }
         }
+
+        var isRequest: Bool { (kind ?? "").lowercased() == "request" }
 
         enum CodingKeys: String, CodingKey {
             case id, subject, body, from, createdAt, priority, url
@@ -314,9 +317,52 @@ final class AirMailStore: ObservableObject {
     }
 
     @discardableResult
-    func reply(to message: Message, body: String) async -> Reply? {
+    func submitRequest(subject: String, body: String) async -> Message? {
+        let sub = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, message.canReply else { return nil }
+        guard !sub.isEmpty, !text.isEmpty else { return nil }
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else {
+            lastError = "AS License not ready"
+            return nil
+        }
+        isReplying = true
+        defer { isReplying = false }
+        do {
+            let url = AirShareBrand.mailURL.appendingPathComponent("request")
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 20
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "code": code,
+                "subject": sub,
+                "body": text
+            ])
+            let (data, response) = try await Self.fetch(request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            struct RequestEnvelope: Codable {
+                var ok: Bool?
+                var message: Message?
+            }
+            let envelope = try JSONDecoder().decode(RequestEnvelope.self, from: data)
+            lastError = nil
+            await sync(force: true)
+            return envelope.message
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    func reply(to message: Message, body: String, asStaff: Bool = false) async -> Reply? {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, message.canReply || asStaff else { return nil }
         let code = InstallFingerprintStore.shared.code
         guard !code.isEmpty else {
             lastError = "AS License not ready"
@@ -326,9 +372,10 @@ final class AirMailStore: ObservableObject {
         defer { isReplying = false }
 
         do {
+            let path = asStaff ? "staff-reply" : "reply"
             let url = AirShareBrand.mailURL
                 .appendingPathComponent(message.id)
-                .appendingPathComponent("reply")
+                .appendingPathComponent(path)
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.timeoutInterval = 20
@@ -339,10 +386,16 @@ final class AirMailStore: ObservableObject {
             if !vendor.isEmpty, vendor != "unknown" {
                 request.setValue(vendor, forHTTPHeaderField: "X-AirShare-Vendor")
             }
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
-                "code": code,
-                "body": text
-            ])
+            var payload: [String: Any] = ["body": text]
+            if asStaff {
+                payload["staffCode"] = code
+                if message.isRequest, let requester = message.from, !requester.isEmpty {
+                    payload["targetCode"] = requester
+                }
+            } else {
+                payload["code"] = code
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let (data, response) = try await Self.fetch(request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
