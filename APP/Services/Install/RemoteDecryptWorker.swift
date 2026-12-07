@@ -94,15 +94,37 @@ final class RemoteDecryptWorker: ObservableObject {
             return
         }
 
-        let versionId = job.meta?.versionId
+        let versionId = job.meta?.versionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let versionLabel = job.meta?.versionString?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = job.meta?.trackName ?? target
-        lastStatus = "Decrypting \(title)…"
+        let versionNote: String = {
+            let label = (versionLabel?.isEmpty == false) ? (versionLabel ?? "") : ""
+            let evid = (versionId?.isEmpty == false) ? (versionId ?? "") : ""
+            if !label.isEmpty, !evid.isEmpty { return " \(label) (evid \(evid))" }
+            if !label.isEmpty { return " \(label)" }
+            if !evid.isEmpty { return " evid \(evid)" }
+            return ""
+        }()
+        lastStatus = "Decrypting \(title)\(versionNote)…"
+        var startMeta: [String: Any] = [
+            "progressMessage": "Fetching\(versionNote.isEmpty ? "" : versionNote)…",
+            "progressPercent": 0
+        ]
+        if let versionId, !versionId.isEmpty { startMeta["versionId"] = versionId }
+        if let versionLabel, !versionLabel.isEmpty { startMeta["versionString"] = versionLabel }
+        _ = await UnLAPIClient.patchJob(
+            id: jobId,
+            phase: "downloading",
+            status: "running",
+            meta: startMeta
+        )
 
         do {
             let output = try await StoreFetchDecryptJobs.fetchAndDecrypt(
                 target,
                 deviceFamily: .phone,
-                versionId: versionId,
+                versionId: (versionId?.isEmpty == false) ? versionId : nil,
+                versionLabel: (versionLabel?.isEmpty == false) ? versionLabel : nil,
                 onProgress: { message, percent in
                     self.lastStatus = message
                     var checkpoint: [String: Any] = ["message": message]
