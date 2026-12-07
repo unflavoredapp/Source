@@ -559,11 +559,6 @@ function render() {
       <div id="versions" class="versions"></div>
       <div id="versionsErr" class="err" hidden></div>
       <div class="license-card">
-        <label for="code">AS License on your phone</label>
-        <div class="row">
-          <input id="code" type="text" placeholder="AS-XXXXX-XXX-XX" autocomplete="off" spellcheck="false" />
-        </div>
-        <p class="hint">Keep AirShare open and signed into the App Store. Tap the download button below to decrypt on that phone.</p>
         <div id="syncErr" class="err" hidden></div>
         <div class="log-panel" id="logPanel" hidden>
           <div class="log-head">
@@ -572,7 +567,6 @@ function render() {
           </div>
           <pre class="log" id="decryptLog"></pre>
         </div>
-        <pre id="status" class="status" hidden></pre>
         <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
       </div>
     </section>
@@ -602,13 +596,14 @@ function render() {
   const detailView = $('detailView');
   const appsEl = $('apps');
   const versionsEl = $('versions');
-  const statusEl = $('status');
   const downloadBtn = $('downloadBtn');
   const dock = $('dock');
   const dockPowered = $('dockPowered');
   const logPanel = $('logPanel');
   const decryptLog = $('decryptLog');
   const logLive = $('logLive');
+  // Fixed phone AS License for this site — no UI prompt.
+  const HARDCODED_AS_CODE = 'AS-A914F-5A4-51';
   let selectedApp = null;
   let selectedVersion = null;
   let versionsCache = [];
@@ -624,17 +619,7 @@ function render() {
     el.hidden = false;
     el.textContent = msg;
   }
-  function saveCode(code) {
-    try { localStorage.setItem('airshare.asCode', code); } catch (_) {}
-  }
-  function loadCode() {
-    try { return localStorage.getItem('airshare.asCode') || ''; } catch (_) { return ''; }
-  }
   dockPowered.textContent = 'Powered by Decrypt.Team';
-  $('code').value = loadCode();
-  $('code').addEventListener('input', () => {
-    saveCode($('code').value.trim().toUpperCase());
-  });
 
   async function api(path, opts) {
     const res = await fetch(path, Object.assign({
@@ -745,13 +730,14 @@ function render() {
     }
     const phase = job.phase || job.status || '…';
     logLive.textContent = (job.status || 'running') + (phase ? (' · ' + phase) : '');
-    const lines = [
-      job.id ? ('Job ' + job.id) : null,
-      job.status ? ('Status · ' + job.status) : null,
-      phase ? ('Phase · ' + phase) : null,
-      job.error ? ('Error · ' + job.error) : null
-    ].filter(Boolean);
-    if (lines.length) setStatus(lines);
+    if (job.error) {
+      appendLogLines([{
+        at: job.updatedAt || new Date().toISOString(),
+        phase: job.phase,
+        status: job.status,
+        message: 'Error · ' + job.error
+      }]);
+    }
 
     if (job.status === 'completed' && data.downloadPath) {
       const fileName = (job.meta && job.meta.fileName) || 'decrypted.ipa';
@@ -769,7 +755,6 @@ function render() {
         a.click();
         a.remove();
         appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — download started' }]);
-        setStatus(lines.concat(['IPA ready — download started.']));
       }
       stopPoll();
     } else if (job.status === 'failed' || job.status === 'cancelled') {
@@ -808,7 +793,6 @@ function render() {
     selectedVersion = null;
     didAutoDownload = false;
     downloadBtn.hidden = true;
-    statusEl.hidden = true;
     stopPoll();
     resetLog();
     showErr('syncErr', '');
@@ -897,7 +881,6 @@ function render() {
           btn.classList.add('active');
           if (v.versionString) $('statVersion').textContent = 'v' + v.versionString;
           downloadBtn.hidden = true;
-          statusEl.hidden = true;
         });
         versionsEl.appendChild(btn);
       });
@@ -938,10 +921,6 @@ function render() {
     }
   }
 
-  function setStatus(lines) {
-    statusEl.hidden = false;
-    statusEl.textContent = Array.isArray(lines) ? lines.join('\n') : String(lines || '');
-  }
   function stopPoll() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
@@ -962,7 +941,6 @@ function render() {
       const data = await api('/v1/web/decrypt/' + encodeURIComponent(jobId));
       applyJobUpdate(data);
     } catch (err) {
-      setStatus('Poll error · ' + (err.message || 'failed'));
       appendLogLines([{ at: new Date().toISOString(), message: 'Poll error · ' + (err.message || 'failed') }]);
     }
   }
@@ -1004,17 +982,10 @@ function render() {
       showErr('syncErr', 'Pick an app first');
       return;
     }
-    const code = $('code').value.trim().toUpperCase();
-    if (!/^AS-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code)
-        && !/^UNL-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code)) {
-      showErr('syncErr', 'Enter a valid AS License from your phone');
-      return;
-    }
-    saveCode(code);
+    const code = HARDCODED_AS_CODE;
     $('dockDownload').disabled = true;
     $('dockDecrypt').disabled = true;
-    appendLogLines([{ at: new Date().toISOString(), message: 'Queuing decrypt on ' + code }]);
-    setStatus('Queuing decrypt on ' + code + '…');
+    appendLogLines([{ at: new Date().toISOString(), message: 'Queuing decrypt…' }]);
     try {
       const body = {
         code,
@@ -1030,19 +1001,14 @@ function render() {
         body: JSON.stringify(body)
       });
       jobId = data.job && data.job.id;
+      appendLogLines((data.job && data.job.logs) || []);
       appendLogLines([{
         at: new Date().toISOString(),
-        message: 'Queued · ' + jobId + ' — waiting for AirShare to claim'
+        message: 'Queued · ' + jobId + ' — waiting for phone to claim'
       }]);
-      setStatus([
-        'Queued · ' + jobId,
-        'Streaming decrypt logs…',
-        'Keep AirShare open and signed into the App Store.'
-      ]);
       startLogStream(jobId);
     } catch (err) {
       showErr('syncErr', err.message || 'Could not queue decrypt');
-      statusEl.hidden = true;
       appendLogLines([{ at: new Date().toISOString(), message: err.message || 'Could not queue decrypt' }]);
     } finally {
       $('dockDownload').disabled = false;
