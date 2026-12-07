@@ -46,9 +46,9 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/register` | AS License | First launch — also sends Welcome + Beta invite mail once |
 | `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); beta testers earn extra premium |
 | `PUT` | `/admin/beta-certificate` | bearer | Shared beta `.p12` template copied to installs that reply YES |
-| `POST` | `/v1/mail/:id/staff-reply` | AS License | Administration / AS Staff (VIP) reply on a thread |
+| `POST` | `/v1/mail/:id/staff-reply` | AS License | Administration / AS Staff reply on a thread |
 | `POST` | `/admin/mail/:id/reply` | bearer | Admin reply on a thread (`{ "body", "code?" }` — omit code for all recipients) |
-| `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |
+| `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role?", "staff?", "note?", …premium duration fields }` — `staff` stacks on the current role |
 | `PUT` | `/admin/licenses/:code/premium` | bearer | Grant / extend / revoke timed premium |
 | `PUT` | `/admin/licenses/:code/ban` | bearer | Ban / unban (`{ "banned": true, "reason" }` — no device limits) |
 | `PUT` | `/admin/licenses/:code/features` | bearer | Merge per-code feature overrides (`{ "features": { "decrypt": false } }` or `{ "reset": true }`) |
@@ -61,6 +61,8 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/sightings` | no | Lightweight sighting ping |
 
 Roles: `standard` | `vip` | `operator` (aliases: `administration` / `admin`) | `licensed`
+
+**AS Staff** is a separate stackable boolean (`staff: true` on the license). It is **not** VIP or premium — enable it alongside any role so that install can see/respond to user Mail requests. Administration (`operator`) can always staff-reply without the flag.
 
 Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `operator`, and the code is **not banned**.
 

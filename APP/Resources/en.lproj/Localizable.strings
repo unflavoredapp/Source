@@ -336,7 +336,7 @@
 "mail_admin_codes" = "AS codes";
 "mail_admin_codes_placeholder" = "AS-1EE37-12B-CF, AS-…";
 "mail_admin_roles" = "Roles";
-"mail_admin_roles_placeholder" = "vip, licensed, operator";
+"mail_admin_roles_placeholder" = "vip, licensed, administrator";
 "mail_admin_allow_reply" = "Allow replies";
 "mail_admin_allow_reply_hint" = "Recipients can respond from the message sheet";
 "mail_admin_send" = "Send";
@@ -1880,6 +1880,12 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin_grant" = "Grant premium";
 "settings_unl_admin_search" = "Search installs";
 "settings_unl_admin_set_role" = "Set role";
+"settings_unl_admin_make_staff" = "Make staff";
+"settings_unl_admin_remove_staff" = "Remove staff";
+"settings_unl_admin_staff_badge" = "STAFF";
+"settings_unl_admin_staff_enabled" = "AS Staff enabled";
+"settings_unl_admin_staff_removed" = "AS Staff removed";
+"settings_unl_admin_log_filter_staff" = "Staff";
 "settings_unl_admin_grant_3d" = "3 days";
 "settings_unl_admin_revoke" = "Revoke";
 "settings_unl_admin_refreshed" = "Census refreshed";

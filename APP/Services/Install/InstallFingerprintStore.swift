@@ -125,6 +125,8 @@ final class InstallFingerprintStore: ObservableObject {
     @Published private(set) var premiumEnabled: Bool
     /// ISO-8601 expiry from the API when premium is timed (nil = lifetime / role / none).
     @Published private(set) var premiumExpiresAt: Date?
+    /// Stackable AS Staff flag from the API — not VIP / premium; sits on top of the current role.
+    @Published private(set) var isStaff: Bool
     /// Server-side ban — kills premium and feature entitlements for this install.
     @Published private(set) var isBanned: Bool
     @Published private(set) var banReason: String?
@@ -137,6 +139,7 @@ final class InstallFingerprintStore: ObservableObject {
     private let privilegeNoteKey = "UnL.privilege.note.v1"
     private let premiumKey = "UnL.premium.v1"
     private let premiumExpiresKey = "UnL.premiumExpiresAt.v1"
+    private let staffKey = "UnL.staff.v1"
     private let bannedKey = "UnL.banned.v1"
     private let banReasonKey = "UnL.banReason.v1"
     private let featuresKey = "UnL.features.v1"
@@ -187,6 +190,7 @@ final class InstallFingerprintStore: ObservableObject {
         self.premiumExpiresAt = expiresAt
         let storedPremium = UserDefaults.standard.bool(forKey: premiumKey)
         // Use locals — Swift forbids reading `self` until every stored property is initialized.
+        self.isStaff = UserDefaults.standard.bool(forKey: staffKey)
         let bannedValue = UserDefaults.standard.bool(forKey: bannedKey)
         self.isBanned = bannedValue
         self.banReason = UserDefaults.standard.string(forKey: banReasonKey)
@@ -256,7 +260,7 @@ final class InstallFingerprintStore: ObservableObject {
     }
 
     /// Ask the AS License API to map this code → role / timed premium / ban / features.
-    /// Expected JSON: `{ "role": "vip", "note": "...", "premium": true, "banned": false, "features": {…} }`.
+    /// Expected JSON: `{ "role": "vip", "note": "...", "premium": true, "staff": true, "banned": false, "features": {…} }`.
     func refreshPrivilegeFromServer() async {
         struct Payload: Decodable {
             let role: String?
@@ -265,6 +269,7 @@ final class InstallFingerprintStore: ObservableObject {
             let premium: Bool?
             let premiumLifetime: Bool?
             let premiumExpiresAt: String?
+            let staff: Bool?
             let banned: Bool?
             let banReason: String?
             let features: UnLAPIClient.FeatureFlags?
@@ -302,6 +307,7 @@ final class InstallFingerprintStore: ObservableObject {
                 premium: payload.premium,
                 premiumLifetime: payload.premiumLifetime,
                 premiumExpiresAt: payload.premiumExpiresAt,
+                staff: payload.staff,
                 banned: payload.banned,
                 banReason: payload.banReason,
                 features: payload.features?.asDictionary,
@@ -325,6 +331,7 @@ final class InstallFingerprintStore: ObservableObject {
             premium: response.premium,
             premiumLifetime: response.premiumLifetime,
             premiumExpiresAt: response.premiumExpiresAt,
+            staff: response.staff,
             banned: response.banned,
             banReason: response.banReason,
             features: response.features?.asDictionary,
@@ -350,6 +357,7 @@ final class InstallFingerprintStore: ObservableObject {
             premium: response.premium,
             premiumLifetime: response.premiumLifetime,
             premiumExpiresAt: response.premiumExpiresAt,
+            staff: response.staff,
             banned: response.banned,
             banReason: response.banReason,
             features: response.features?.asDictionary,
@@ -390,6 +398,7 @@ final class InstallFingerprintStore: ObservableObject {
             premium: response.premium,
             premiumLifetime: response.premiumLifetime,
             premiumExpiresAt: response.premiumExpiresAt,
+            staff: response.staff,
             banned: response.banned,
             banReason: response.banReason,
             features: response.features?.asDictionary,
@@ -490,11 +499,16 @@ final class InstallFingerprintStore: ObservableObject {
         premium: Bool?,
         premiumLifetime: Bool? = nil,
         premiumExpiresAt: String? = nil,
+        staff: Bool? = nil,
         banned: Bool? = nil,
         banReason: String? = nil,
         features: [String: Bool]? = nil,
         policyLocks locksFromServer: [String: Bool]? = nil
     ) {
+        if let staff {
+            isStaff = staff
+            UserDefaults.standard.set(staff, forKey: staffKey)
+        }
         if let banned {
             isBanned = banned
             UserDefaults.standard.set(banned, forKey: bannedKey)

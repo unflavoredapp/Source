@@ -14,9 +14,9 @@ struct SettingsMailView: View {
 
     private var accent: Color { themeManager.accentColor }
     private var isOperator: Bool { fingerprint.privilege == .operatorRole }
-    /// Administration + AS Staff (VIP) can respond as staff.
+    /// Administration + AS Staff (stackable flag) can respond as staff — not VIP/premium.
     private var isMailStaff: Bool {
-        fingerprint.privilege == .operatorRole || fingerprint.privilege == .vip
+        fingerprint.privilege == .operatorRole || fingerprint.isStaff
     }
     private var titleColor: Color { contentLook.look.titleColor(accent: accent, fallback: .primary) }
     private var metaColor: Color { contentLook.look.metadataColor(accent: accent) }

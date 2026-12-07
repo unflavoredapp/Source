@@ -80,7 +80,7 @@ struct SettingsMailAdminView: View {
     private var parsedRoles: [String] {
         targetRoles
             .split(whereSeparator: { ",;\n".contains($0) })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .map { normalizeRoleInput($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
             .filter { !$0.isEmpty }
     }
 
@@ -439,7 +439,7 @@ struct SettingsMailAdminView: View {
     private func accountMenuTitle(_ user: UnLAPIClient.AdminUser) -> String {
         let apple = user.appleIds?.compactMap(\.email).first
             ?? user.install?.lastAppleID
-        let role = (user.role ?? "standard").uppercased()
+        let role = displayRoleLabel(user.role ?? "standard")
         if let apple, !apple.isEmpty {
             return "\(user.code) · \(apple) · \(role)"
         }
@@ -712,9 +712,31 @@ struct SettingsMailAdminView: View {
             return codes.joined(separator: ", ")
         }
         if let roles = message.roles, !roles.isEmpty {
-            return "roles: " + roles.joined(separator: ", ")
+            return "roles: " + roles.map(displayRoleLabel).joined(separator: ", ")
         }
         return "mail_admin_audience_all".localized
+    }
+
+    private func normalizeRoleInput(_ value: String) -> String {
+        switch value {
+        case "administrator", "administration", "admin", "ops":
+            return "operator"
+        default:
+            return value
+        }
+    }
+
+    private func displayRoleLabel(_ value: String) -> String {
+        switch value.lowercased() {
+        case "operator", "administrator", "administration", "admin", "ops":
+            return "ADMINISTRATOR"
+        case "vip":
+            return "VIP"
+        case "licensed":
+            return "LICENSED"
+        default:
+            return "STANDARD"
+        }
     }
 
     private func refresh() async {

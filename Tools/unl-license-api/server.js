@@ -200,16 +200,20 @@ function roleOf(db, code) {
   return row && row.role ? row.role : 'standard';
 }
 
-/** Administration + AS Staff may respond on user request threads. */
-function isMailStaffRole(role) {
-  const r = String(role || '').toLowerCase();
-  return r === 'operator' || r === 'vip';
+/** AS Staff is a stackable flag on the license — independent of VIP / premium / role. */
+function isStaff(db, code) {
+  const row = db.licenses[code];
+  return Boolean(row && row.staff === true);
 }
 
-function mailStaffLabel(role) {
-  const r = String(role || '').toLowerCase();
-  if (r === 'operator') return 'AirShare Admin';
-  if (r === 'vip') return 'AS Staff';
+/** Administration (operator role) or AS Staff flag may respond on user threads. */
+function isMailStaff(db, code) {
+  return roleOf(db, code) === 'operator' || isStaff(db, code);
+}
+
+function mailStaffLabel(db, code) {
+  if (roleOf(db, code) === 'operator') return 'AirShare Admin';
+  if (isStaff(db, code)) return 'AS Staff';
   return 'AirShare';
 }
 
@@ -910,7 +914,8 @@ function premiumPayload(db, code) {
 function entitlementBundle(db, code) {
   return {
     ...premiumPayload(db, code),
-    ...entitlementsPayload(db, code)
+    ...entitlementsPayload(db, code),
+    staff: isStaff(db, code)
   };
 }
 
@@ -1420,16 +1425,21 @@ function mailAudience(message) {
     .map((v) => v.toLowerCase());
   const roles = asStringList(message.roles || message.privileges)
     .map((r) => r.toLowerCase());
+  const staffAudience = message.staffAudience === true
+    || message.audience === 'staff'
+    || roles.includes('staff');
   const explicit = String(message.audience || message.target || '').toLowerCase();
   const targeted = explicit === 'targeted'
     || explicit === 'codes'
+    || explicit === 'staff'
     || codes.length > 0
     || vendorIDs.length > 0
-    || roles.length > 0;
-  return { codes, vendorIDs, roles, targeted };
+    || roles.length > 0
+    || staffAudience;
+  return { codes, vendorIDs, roles, staffAudience, targeted };
 }
 
-function mailMatchesDevice(message, { code, vendorID, role }) {
+function mailMatchesDevice(message, { code, vendorID, role, staff }) {
   const audience = mailAudience(message);
   if (!audience.targeted) return true;
   const normalizedCode = isLicenseCode(code) ? normalizeCode(code) : '';
@@ -1438,6 +1448,8 @@ function mailMatchesDevice(message, { code, vendorID, role }) {
   if (audience.codes.length && normalizedCode && audience.codes.includes(normalizedCode)) return true;
   if (audience.vendorIDs.length && vendor && audience.vendorIDs.includes(vendor)) return true;
   if (audience.roles.length && audience.roles.includes(roleName)) return true;
+  // Stackable AS Staff flag (not VIP / premium).
+  if (audience.staffAudience && staff) return true;
   return false;
 }
 
@@ -1518,6 +1530,24 @@ const MAIL_TEMPLATES = {
       ctx.note ? String(ctx.note) : 'Privileges updated remotely',
       'Reply here if you need anything'
     ],
+    allowReply: true
+  },
+  staff_enabled: {
+    id: 'staff_enabled',
+    kind: 'staff',
+    subject: 'AS Staff',
+    heading: 'You’re AS Staff',
+    body: () => 'AS Staff is enabled on this install. Your current role stays the same — Staff stacks on top so you can respond to user requests in Mail.',
+    notes: () => ['AS Staff flag enabled', 'Role unchanged', 'Reply to requests from Mail'],
+    allowReply: true
+  },
+  staff_removed: {
+    id: 'staff_removed',
+    kind: 'staff',
+    subject: 'AS Staff removed',
+    heading: 'Staff access ended',
+    body: () => 'AS Staff was removed from this AS License. Your role and premium are unchanged — you just no longer get staff request mail or staff replies.',
+    notes: () => ['AS Staff flag removed', 'Role unchanged', 'Reply if this was unexpected'],
     allowReply: true
   },
   welcome: {
@@ -1879,11 +1909,12 @@ function notifyEntitlementChange(db, code, body, event) {
 function serializeMailForDevice(db, code, vendorID) {
   const mail = ensureMail(db);
   const role = isLicenseCode(code) ? roleOf(db, code) : 'standard';
+  const staff = isLicenseCode(code) ? isStaff(db, code) : false;
   const receipts = (mail.receipts && mail.receipts[code]) || {};
   const now = Date.now();
   const messages = (mail.messages || [])
     .filter((m) => m && m.id && mailNotExpired(m, now))
-    .filter((m) => mailMatchesDevice(m, { code, vendorID, role }))
+    .filter((m) => mailMatchesDevice(m, { code, vendorID, role, staff }))
     .map((m) => {
       const receipt = receipts[m.id] || {};
       const replies = messageReplies(m)
@@ -1999,7 +2030,7 @@ app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
     return res.status(403).json({ error: 'replies_disabled', message: 'This message does not accept replies' });
   }
   const role = roleOf(db, code);
-  if (!mailMatchesDevice(message, { code, vendorID, role }) || !mailNotExpired(message)) {
+  if (!mailMatchesDevice(message, { code, vendorID, role, staff: isStaff(db, code) }) || !mailNotExpired(message)) {
     return res.status(404).json({ error: 'not_found' });
   }
   if (!Array.isArray(message.replies)) message.replies = [];
@@ -2055,7 +2086,8 @@ app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
     allowReply: true,
     audience: 'targeted',
     codes: [code],
-    roles: ['operator', 'vip'],
+    roles: ['operator'],
+    staffAudience: true,
     kind: 'request',
     trigger: 'user_request',
     meta: { requester: code, peerMessaging: false, bugReport: true }
@@ -2106,8 +2138,7 @@ app.post(['/v1/mail/:id/staff-reply', '/mail/:id/staff-reply'], (req, res) => {
     return res.status(400).json({ error: 'invalid_reply', message: 'reply body required (max 4000 chars)' });
   }
   const db = loadDb();
-  const role = roleOf(db, code);
-  if (!isMailStaffRole(role)) {
+  if (!isMailStaff(db, code)) {
     return res.status(403).json({
       error: 'staff_only',
       message: 'Only Administration and AS Staff can reply as staff'
@@ -2137,10 +2168,11 @@ app.post(['/v1/mail/:id/staff-reply', '/mail/:id/staff-reply'], (req, res) => {
     body: text,
     createdAt: new Date().toISOString(),
     vendorID: null,
-    from: mailStaffLabel(role),
+    from: mailStaffLabel(db, code),
     admin: true,
     staffCode: code,
-    staffRole: role
+    staffRole: roleOf(db, code),
+    staff: isStaff(db, code)
   };
   message.replies.push(reply);
   saveDb(db);
@@ -2748,43 +2780,65 @@ app.put('/admin/licenses/:code', (req, res) => {
   if (!isLicenseCode(code)) {
     return res.status(400).json({ error: 'invalid_code' });
   }
-  const rawRole = String(req.body?.role || req.body?.privilege || '').toLowerCase();
-  if (!ALLOWED.has(rawRole)) {
+  const body = req.body || {};
+  const rawRole = String(body.role || body.privilege || '').toLowerCase();
+  const staffTouched = body.staff != null;
+  const roleTouched = Boolean(rawRole);
+  if (!roleTouched && !staffTouched
+      && body.premium == null && body.lifetime == null && body.amount == null
+      && body.unit == null && body.duration == null && body.expiresAt == null
+      && body.days == null && body.hours == null && body.minutes == null
+      && body.weeks == null && body.months == null && body.years == null
+      && body.note == null) {
+    return res.status(400).json({
+      error: 'invalid_update',
+      message: 'Provide role, staff, note, and/or premium fields'
+    });
+  }
+  if (roleTouched && !ALLOWED.has(rawRole)) {
     return res.status(400).json({
       error: 'invalid_role',
       allowed: Array.from(ALLOWED)
     });
   }
-  const role = canonicalizeRole(rawRole);
-  const note = req.body?.note != null
-    ? String(req.body.note)
-    : (rawRole === 'administration' || rawRole === 'administrator' ? 'Administration' : null);
   const db = loadDb();
   const prev = db.licenses[code] || {};
+  const role = roleTouched ? canonicalizeRole(rawRole) : (prev.role || 'standard');
+  const note = body.note != null
+    ? String(body.note)
+    : (rawRole === 'administration' || rawRole === 'administrator' ? 'Administration' : (prev.note || null));
   let next = {
     ...prev,
     role,
     note,
     updatedAt: new Date().toISOString()
   };
+  // AS Staff stacks on whatever role is current — not VIP / premium.
+  if (staffTouched) {
+    next.staff = body.staff === true || body.staff === 'true' || body.staff === 1;
+  } else if (prev.staff != null) {
+    next.staff = prev.staff === true;
+  }
   // Optional timed / lifetime premium in the same call.
-  const wantsPremiumGrant = req.body?.premium != null
-    || req.body?.lifetime != null
-    || req.body?.amount != null
-    || req.body?.unit != null
-    || req.body?.duration != null
-    || req.body?.expiresAt != null
-    || req.body?.days != null
-    || req.body?.hours != null
-    || req.body?.minutes != null
-    || req.body?.weeks != null
-    || req.body?.months != null
-    || req.body?.years != null;
+  const wantsPremiumGrant = body.premium != null
+    || body.lifetime != null
+    || body.amount != null
+    || body.unit != null
+    || body.duration != null
+    || body.expiresAt != null
+    || body.days != null
+    || body.hours != null
+    || body.minutes != null
+    || body.weeks != null
+    || body.months != null
+    || body.years != null;
   if (wantsPremiumGrant) {
     try {
-      next = applyPremiumGrant(next, parsePremiumGrant(req.body));
+      next = applyPremiumGrant(next, parsePremiumGrant(body));
       next.role = role;
       next.note = note;
+      if (staffTouched) next.staff = body.staff === true || body.staff === 'true' || body.staff === 1;
+      else if (prev.staff != null) next.staff = prev.staff === true;
       next.updatedAt = new Date().toISOString();
     } catch (err) {
       return res.status(400).json({
@@ -2796,16 +2850,22 @@ app.put('/admin/licenses/:code', (req, res) => {
     next.premium = prev.premium;
   }
   db.licenses[code] = next;
-  appendEvent(db, code, {
-    kind: 'role',
-    message: `Role set to ${role}${note ? ` · ${note}` : ''}`,
-    ip: clientIP(req),
-    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-    meta: { role, note, premiumTouched: wantsPremiumGrant }
-  });
+  if (roleTouched || staffTouched) {
+    appendEvent(db, code, {
+      kind: roleTouched ? 'role' : 'staff',
+      message: [
+        roleTouched ? `Role set to ${role}` : null,
+        staffTouched ? (next.staff ? 'AS Staff enabled' : 'AS Staff removed') : null,
+        note && roleTouched ? `· ${note}` : null
+      ].filter(Boolean).join(' '),
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: { role, note, staff: next.staff === true, premiumTouched: wantsPremiumGrant }
+    });
+  }
   const notifications = [];
-  if (prev.role !== role) {
-    notifications.push(notifyEntitlementChange(db, code, req.body || {}, {
+  if (roleTouched && prev.role !== role) {
+    notifications.push(notifyEntitlementChange(db, code, body, {
       templateId: 'role_changed',
       trigger: 'role',
       role,
@@ -2825,13 +2885,22 @@ app.put('/admin/licenses/:code', (req, res) => {
       deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
       meta: premium
     });
-    notifications.push(notifyEntitlementChange(db, code, req.body || {}, {
+    notifications.push(notifyEntitlementChange(db, code, body, {
       templateId: premium.premium ? 'premium_granted' : 'premium_revoked',
       trigger: 'grant',
       role,
       lifetime: premium.premiumLifetime,
       summary: formatPremiumSummary(premium),
       premium
+    }));
+  }
+  if (staffTouched && Boolean(prev.staff) !== Boolean(next.staff)) {
+    notifications.push(notifyEntitlementChange(db, code, body, {
+      templateId: next.staff ? 'staff_enabled' : 'staff_removed',
+      trigger: 'staff',
+      role,
+      note,
+      staff: next.staff === true
     }));
   }
   saveDb(db);
@@ -2841,6 +2910,7 @@ app.put('/admin/licenses/:code', (req, res) => {
     role,
     note,
     privilege: role,
+    staff: next.staff === true,
     notifications: notifications.filter((n) => n && (n.mail || n.popup)),
     ...entitlementBundle(db, code)
   });

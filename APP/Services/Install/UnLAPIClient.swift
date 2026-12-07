@@ -47,6 +47,8 @@ enum UnLAPIClient {
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
         let note: String?
+        /// Stackable AS Staff flag — independent of VIP / premium / role.
+        let staff: Bool?
         let uniqueInstalls: Int?
         let registered: Bool?
         let firstRegistration: Bool?
@@ -69,6 +71,7 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        let staff: Bool?
         let banned: Bool?
         let banReason: String?
         let features: FeatureFlags?
@@ -111,6 +114,8 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        /// Stackable AS Staff — not a role; can sit on standard/VIP/licensed/etc.
+        let staff: Bool?
         let banned: Bool?
         let banReason: String?
         let bannedAt: String?
@@ -122,6 +127,8 @@ enum UnLAPIClient {
         let activity: AdminActivity?
         let events: [AdminEvent]?
         let logs: [AdminEvent]?
+
+        var isStaff: Bool { staff == true }
 
         /// Prefer `events`, fall back to `logs`.
         var timeline: [AdminEvent] {
@@ -269,6 +276,7 @@ enum UnLAPIClient {
         let ok: Bool?
         let code: String?
         let role: String?
+        let staff: Bool?
         let premium: Bool?
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
@@ -463,6 +471,39 @@ enum UnLAPIClient {
             "notify": notifyMail || notifyPopup
         ]
         if let note { body["note"] = note }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
+    /// Toggle stackable AS Staff flag without changing role / premium.
+    @discardableResult
+    static func adminSetStaff(
+        token: String,
+        code: String,
+        staff: Bool,
+        notifyMail: Bool = true,
+        notifyPopup: Bool = true
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = [
+            "staff": staff,
+            "notifyMail": notifyMail,
+            "notifyPopup": notifyPopup,
+            "notify": notifyMail || notifyPopup
+        ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await URLSession.shared.data(for: request)

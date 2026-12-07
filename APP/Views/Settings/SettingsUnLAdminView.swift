@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Administration — operator-only convenience console for airshare.lol AS Admin.
+/// Settings › Administration — administrator-only convenience console for airshare.lol AS Admin.
 struct SettingsUnLAdminView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
@@ -50,6 +50,7 @@ struct SettingsUnLAdminView: View {
             let hay = [
                 user.code,
                 user.role,
+                user.isStaff ? "staff" : nil,
                 user.note,
                 emails,
                 appleNames,
@@ -112,6 +113,7 @@ struct SettingsUnLAdminView: View {
                             user: user,
                             accent: accent,
                             onSetRole: { role in Task { await setRole(user.code, role: role) } },
+                            onToggleStaff: { Task { await setStaff(user.code, staff: !user.isStaff) } },
                             onGrant3Days: { Task { await grant(code: user.code, amount: 3, unit: "days") } },
                             onRevoke: { Task { await revoke(user.code) } },
                             onToggleBan: { Task { await setBan(user.code, banned: !(user.banned == true)) } },
@@ -723,6 +725,29 @@ struct SettingsUnLAdminView: View {
     }
 
     @MainActor
+    private func setStaff(_ code: String, staff: Bool) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminSetStaff(
+                token: token,
+                code: code,
+                staff: staff,
+                notifyMail: notifyMailOnGrant,
+                notifyPopup: notifyPopupOnGrant
+            )
+            banner = staff
+                ? "settings_unl_admin_staff_enabled".localized
+                : "settings_unl_admin_staff_removed".localized
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
     private func setBan(_ code: String, banned: Bool) async {
         let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { return }
@@ -842,9 +867,23 @@ struct SettingsUnLAdminView: View {
 
 /// One install/code card with expandable terminal activity log + kind filter.
 private struct UnLAdminUserCard: View {
+    private var roleBadgeLabel: String {
+        switch (user.role ?? "standard").lowercased() {
+        case "operator", "admin", "administration", "administrator":
+            return "ADMINISTRATOR"
+        case "licensed":
+            return "LICENSED"
+        case "vip":
+            return "VIP"
+        default:
+            return "STANDARD"
+        }
+    }
+
     let user: UnLAPIClient.AdminUser
     let accent: Color
     let onSetRole: (String) -> Void
+    let onToggleStaff: () -> Void
     let onGrant3Days: () -> Void
     let onRevoke: () -> Void
     let onToggleBan: () -> Void
@@ -857,7 +896,7 @@ private struct UnLAdminUserCard: View {
     private static let featureKeys = ["decrypt", "sign", "inject", "certificates", "updates", "admin"]
 
     private enum LogFilter: String, CaseIterable, Identifiable {
-        case all, mint, register, heartbeat, appleid, role, premium, ban, features, ip
+        case all, mint, register, heartbeat, appleid, role, staff, premium, ban, features, ip
         var id: String { rawValue }
 
         var title: String {
@@ -868,6 +907,7 @@ private struct UnLAdminUserCard: View {
             case .heartbeat: return "settings_unl_admin_log_filter_heartbeat".localized
             case .appleid: return "settings_unl_admin_log_filter_appleid".localized
             case .role: return "settings_unl_admin_log_filter_role".localized
+            case .staff: return "settings_unl_admin_log_filter_staff".localized
             case .premium: return "settings_unl_admin_log_filter_premium".localized
             case .ban: return "settings_unl_admin_log_filter_ban".localized
             case .features: return "settings_unl_admin_log_filter_features".localized
@@ -1029,7 +1069,15 @@ private struct UnLAdminUserCard: View {
                                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.primary)
                             Spacer(minLength: 8)
-                            Text((user.role ?? "standard").uppercased())
+                            if user.isStaff {
+                                Text("settings_unl_admin_staff_badge".localized)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.blue.opacity(0.9)))
+                            }
+                            Text(roleBadgeLabel)
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(accent)
                         }
@@ -1121,6 +1169,12 @@ private struct UnLAdminUserCard: View {
                 } label: {
                     Label("settings_unl_admin_set_role".localized, systemImage: "person.badge.key")
                 }
+                Button(
+                    user.isStaff
+                        ? "settings_unl_admin_remove_staff".localized
+                        : "settings_unl_admin_make_staff".localized,
+                    action: onToggleStaff
+                )
                 Button("settings_unl_admin_grant_3d".localized, action: onGrant3Days)
                 Button("settings_unl_admin_revoke".localized, role: .destructive, action: onRevoke)
                 Button(
