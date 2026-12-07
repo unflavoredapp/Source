@@ -43,7 +43,9 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/grants/redeem` | AS License code | Redeem a gift token onto a code |
 | `POST`/`GET`/`PATCH` | `/v1/jobs` | AS License code | Durable decrypt/sign/install jobs + resume |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
-| `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer) |
+| `POST` | `/v1/register` | AS License | First launch — also sends Welcome + Beta invite mail once |
+| `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); beta testers earn extra premium |
+| `PUT` | `/admin/beta-certificate` | bearer | Shared beta `.p12` template copied to installs that reply YES |
 | `POST` | `/v1/mail/:id/staff-reply` | AS License | Administration / AS Staff (VIP) reply on a thread |
 | `POST` | `/admin/mail/:id/reply` | bearer | Admin reply on a thread (`{ "body", "code?" }` — omit code for all recipients) |
 | `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |

@@ -44,6 +44,7 @@ final class AirMailStore: ObservableObject {
             case "role": return "Role"
             case "system": return "System"
             case "request": return "Request"
+            case "beta": return "Beta"
             default: return "Mail"
             }
         }
