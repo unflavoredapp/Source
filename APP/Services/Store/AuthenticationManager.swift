@@ -211,14 +211,19 @@ class AuthenticationManager: @unchecked Sendable {
 
     func validateAccount(_ account: Account) async -> Bool {
         hydrateCookies(for: account)
-        if let cookies = HTTPCookieStorage.shared.cookies {
-            for cookie in cookies where cookie.domain.contains("apple.com") {
-                if let expires = cookie.expiresDate, expires.timeIntervalSinceNow <= 0 { continue }
-                return true
-            }
-        }
+        if hasLiveAppleCookies() { return true }
         // Password token still present — session is usable; fetch will silent-reauth if Apple rejects.
         return !account.passwordToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// True when the shared jar still has a non-expired apple.com cookie (warm Store session).
+    func hasLiveAppleCookies() -> Bool {
+        guard let cookies = HTTPCookieStorage.shared.cookies else { return false }
+        return cookies.contains { cookie in
+            guard cookie.domain.contains("apple.com") else { return false }
+            if let expires = cookie.expiresDate, expires.timeIntervalSinceNow <= 0 { return false }
+            return true
+        }
     }
 
     func refreshCookies(for account: Account) -> Account {

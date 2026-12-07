@@ -81,12 +81,17 @@ enum StoreFetchDecryptJobs {
         guard AppStore.this.selectedAccount != nil else { throw JobError.noAccount }
 
         do {
+            let freshness: (account: Account, didReauthenticate: Bool)
             do {
-                _ = try await AppStore.this.ensureFreshStoreSession(force: false)
+                freshness = try await AppStore.this.ensureFreshStoreSessionResult(force: false)
             } catch {
-                _ = try await AppStore.this.ensureFreshStoreSession(force: true)
+                freshness = try await AppStore.this.ensureFreshStoreSessionResult(force: true)
             }
-            await onProgress("Store session refreshed", 0)
+            if freshness.didReauthenticate {
+                await onProgress("Store session refreshed", 0)
+            } else {
+                await onProgress("Store session ready", 0)
+            }
         } catch {
             throw JobError.downloadFailed(error.localizedDescription)
         }
@@ -168,6 +173,12 @@ enum StoreFetchDecryptJobs {
         // If we reused a request, force the evid pin onto it.
         if let pinnedVersionId, request.versionId != pinnedVersionId {
             request.versionId = pinnedVersionId
+        }
+        // Web / forced refetch — open more parallel Store CDN segments on good links.
+        if forceRedownload {
+            request.maxConnections = DownloadConnectionSettings.clamp(
+                max(request.maxConnections, DownloadConnectionSettings.fastPath)
+            )
         }
         // Never start a completed leftover — force a new download cycle.
         if forceRedownload, request.runtime.status == .completed {
