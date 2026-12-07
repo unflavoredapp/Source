@@ -23,6 +23,9 @@ main.decrypt {
   text-align: left;
   padding: 20px 16px 28px;
   box-sizing: border-box;
+  /* Landing main rise animation leaves a transform and breaks fixed dock. */
+  animation: none !important;
+  transform: none !important;
 }
 .decrypt .top {
   display: flex;
@@ -107,6 +110,16 @@ main.decrypt {
   border-radius: 14px;
   padding: 13px 18px;
   white-space: nowrap;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.decrypt #downloadBtn {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: center;
+  margin-top: 12px;
 }
 .decrypt .btn[hidden],
 .decrypt [hidden] {
@@ -719,6 +732,7 @@ function render() {
         <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
       </div>
     </section>
+  </main>
 
     <div class="dock dock-decrypt-only" id="dock" hidden>
       <div class="dock-inner">
@@ -736,7 +750,6 @@ function render() {
         </button>
       </div>
     </div>
-  </main>
 
   <script>
 (function () {
