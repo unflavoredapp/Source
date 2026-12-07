@@ -204,7 +204,15 @@ struct SettingsUnLAdminView: View {
             }
             HStack {
                 Button("settings_unl_admin_save_token".localized) {
-                    adminToken = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    // Match API cleanSecret — paste from `grep` often includes wrapping quotes.
+                    var cleaned = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if (cleaned.hasPrefix("\"") && cleaned.hasSuffix("\"") && cleaned.count >= 2)
+                        || (cleaned.hasPrefix("'") && cleaned.hasSuffix("'") && cleaned.count >= 2) {
+                        cleaned = String(cleaned.dropFirst().dropLast())
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    adminToken = cleaned
+                    tokenDraft = cleaned
                     Task { await refresh() }
                 }
                 .buttonStyle(.borderedProminent)

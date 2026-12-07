@@ -859,6 +859,8 @@ enum UnLAPIClient {
         var createdAt: String?
         var vendorID: String?
         var from: String?
+        var admin: Bool?
+        var isAdmin: Bool { admin == true }
     }
 
     struct AdminMailMessage: Codable, Identifiable {
@@ -892,6 +894,38 @@ enum UnLAPIClient {
 
     static func adminListMail(token: String) async throws -> AdminMailListResponse {
         try await adminGET("admin/mail", token: token, as: AdminMailListResponse.self)
+    }
+
+    @discardableResult
+    static func adminReplyMail(
+        token: String,
+        messageId: String,
+        body: String,
+        code: String? = nil,
+        from: String = "AirShare"
+    ) async throws -> AdminMailSendResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/mail/\(messageId)/reply"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var payload: [String: Any] = [
+            "body": body,
+            "from": from
+        ]
+        if let code, !code.isEmpty {
+            payload["code"] = code.uppercased()
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let decoded = try JSONDecoder().decode(AdminMailSendResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(decoded.error ?? "HTTP \(http.statusCode)")
+        }
+        return decoded
     }
 
     @discardableResult

@@ -43,6 +43,7 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/grants/redeem` | AS License code | Redeem a gift token onto a code |
 | `POST`/`GET`/`PATCH` | `/v1/jobs` | AS License code | Durable decrypt/sign/install jobs + resume |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
+| `POST` | `/admin/mail/:id/reply` | bearer | Admin reply on a thread (`{ "body", "code?" }` — omit code for all recipients) |
 | `PUT` | `/admin/licenses/:code` | bearer | Set `{ "role", "note", …premium duration fields }` |
 | `PUT` | `/admin/licenses/:code/premium` | bearer | Grant / extend / revoke timed premium |
 | `PUT` | `/admin/licenses/:code/ban` | bearer | Ban / unban (`{ "banned": true, "reason" }` — no device limits) |
@@ -73,7 +74,8 @@ In the app, `operator` displays as **Administration** in red.
 ## Publish an app update
 
 ```bash
-export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
+# Strip wrapping quotes — .env often has UNL_ADMIN_TOKEN="…"
+export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
 
 curl -sS -X PUT "https://airshare.lol/admin/updates" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
@@ -130,7 +132,8 @@ Web panel: [https://airshare.lol/panel/](https://airshare.lol/panel/) — paste 
 ## Admin: census + premium certificates
 
 ```bash
-export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2-)
+# Strip wrapping quotes — .env often has UNL_ADMIN_TOKEN="…"
+export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
 
 # Who is running the app (installs + Apple IDs + roles)
 curl -sS "https://airshare.lol/admin/users" \

@@ -21,7 +21,19 @@ const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
 const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
 const POPUPS_DATA_PATH = path.join(DATA_DIR, 'popups.json');
-const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
+/** Strip wrapping quotes / whitespace — PM2 env_file and naive `cut` often keep `"…"`. */
+function cleanSecret(value) {
+  let s = String(value || '').trim();
+  if (
+    (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
+    (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+const ADMIN_TOKEN = cleanSecret(process.env.UNL_ADMIN_TOKEN);
 /** Comma/space-separated AS codes promoted to Administration on boot. */
 const BOOTSTRAP_OPERATORS = String(process.env.UNL_BOOTSTRAP_OPERATORS || '')
   .split(/[,\s]+/)
@@ -175,10 +187,10 @@ function authAdmin(req) {
   if (!ADMIN_TOKEN) return false;
   const hdr = req.get('authorization') || '';
   const bearer = hdr.toLowerCase().startsWith('bearer ')
-    ? hdr.slice(7).trim()
+    ? cleanSecret(hdr.slice(7))
     : '';
-  const x = req.get('x-as-admin-token') || req.get('x-unl-admin-token') || '';
-  return bearer === ADMIN_TOKEN || x === ADMIN_TOKEN;
+  const x = cleanSecret(req.get('x-as-admin-token') || req.get('x-unl-admin-token') || '');
+  return Boolean(bearer && bearer === ADMIN_TOKEN) || Boolean(x && x === ADMIN_TOKEN);
 }
 
 function roleOf(db, code) {
@@ -1426,6 +1438,16 @@ function messageReplies(message) {
 }
 
 function serializeReplyForDevice(reply, viewerCode) {
+  if (reply && reply.admin === true) {
+    return {
+      id: reply.id,
+      body: reply.body || '',
+      createdAt: reply.createdAt || null,
+      from: reply.from || 'AirShare',
+      mine: false,
+      admin: true
+    };
+  }
   const code = normalizeCode(reply && reply.code);
   const mine = code && viewerCode && code === viewerCode;
   return {
@@ -1433,7 +1455,8 @@ function serializeReplyForDevice(reply, viewerCode) {
     body: reply.body || '',
     createdAt: reply.createdAt || null,
     from: mine ? 'You' : (reply.from || code || 'User'),
-    mine: Boolean(mine)
+    mine: Boolean(mine),
+    admin: false
   };
 }
 
@@ -1660,8 +1683,15 @@ function serializeMailForDevice(db, code, vendorID) {
       const receipt = receipts[m.id] || {};
       const replies = messageReplies(m)
         .filter((r) => r && r.id)
-        // Recipients only see their own replies on the thread (admins see all via /admin/mail).
-        .filter((r) => normalizeCode(r.code) === code)
+        .filter((r) => {
+          // Admin replies: visible to all recipients, or only the targeted AS code.
+          if (r.admin === true) {
+            const target = normalizeCode(r.code);
+            return !target || target === code;
+          }
+          // Recipients only see their own replies (admins see all via /admin/mail).
+          return normalizeCode(r.code) === code;
+        })
         .map((r) => serializeReplyForDevice(r, code));
       return {
         id: m.id,
@@ -1838,6 +1868,52 @@ app.get('/admin/mail/:id', (req, res) => {
       replyCount: messageReplies(message).length,
       replies: messageReplies(message)
     }
+  });
+});
+
+/**
+ * Admin reply on a thread. Optional `code` targets one AS License install;
+ * omit `code` to show the reply to every recipient of the original mail.
+ */
+app.post('/admin/mail/:id/reply', (req, res) => {
+  if (!authAdmin(req)) {
+    return res.status(401).json({
+      error: 'unauthorized',
+      message: 'Admin token required — only admins can reply on mail threads'
+    });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const text = String((req.body && (req.body.body || req.body.reply || req.body.text)) || '').trim();
+  if (!text || text.length > 4000) {
+    return res.status(400).json({ error: 'invalid_reply', message: 'reply body required (max 4000 chars)' });
+  }
+  const targetRaw = String((req.body && (req.body.code || req.body.targetCode || '')) || '').trim();
+  const target = targetRaw ? normalizeCode(targetRaw) : '';
+  if (targetRaw && !isLicenseCode(target)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'target code must be a valid AS License' });
+  }
+  const db = loadDb();
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  if (!Array.isArray(message.replies)) message.replies = [];
+  const reply = {
+    id: `reply-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    code: target || null,
+    body: text,
+    createdAt: new Date().toISOString(),
+    vendorID: null,
+    from: String((req.body && req.body.from) || 'AirShare').trim() || 'AirShare',
+    admin: true
+  };
+  message.replies.push(reply);
+  saveDb(db);
+  res.json({
+    ok: true,
+    reply,
+    messageId: id,
+    replyCount: messageReplies(message).length
   });
 });
 
