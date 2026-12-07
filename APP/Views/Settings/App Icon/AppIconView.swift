@@ -126,7 +126,7 @@ struct AppIconView: View {
 		.onAppear {
 			var selected = AppIconManager.shared.currentAlternateIconName
 			// Retired Unlicense / kana icons — fall back to default.
-			if let selected, !Self.knownAlternateKeys.contains(selected) {
+			if let name = selected, !Self.knownAlternateKeys.contains(name) {
 				AppIconManager.shared.setAlternateIconName(nil) { _, _ in }
 				selected = nil
 			}
