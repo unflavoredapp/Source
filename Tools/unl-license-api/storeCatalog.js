@@ -46,21 +46,42 @@ async function fetchJSON(url, { headers = {}, timeoutMs = 15000 } = {}) {
   }
 }
 
+function asStringList(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map((v) => String(v || '').trim()).filter(Boolean);
+}
+
 function mapItunesResult(row) {
   if (!row || typeof row !== 'object') return null;
   const trackId = Number(row.trackId || row.adamId || 0);
   if (!trackId) return null;
+  const screenshots = [
+    ...asStringList(row.screenshotUrls),
+    ...asStringList(row.ipadScreenshotUrls)
+  ];
+  const fileSizeBytes = row.fileSizeBytes != null ? Number(row.fileSizeBytes) : null;
   return {
     trackId,
     trackName: String(row.trackName || row.name || 'App'),
     bundleId: String(row.bundleId || row.bundleID || ''),
     version: String(row.version || ''),
     artistName: String(row.artistName || row.sellerName || ''),
+    sellerName: String(row.sellerName || row.artistName || ''),
     artworkUrl512: String(row.artworkUrl512 || row.artworkUrl100 || row.artworkUrl60 || ''),
     price: row.price != null ? Number(row.price) : null,
     currency: row.currency ? String(row.currency) : null,
     country: row.country ? String(row.country) : null,
-    description: row.description ? String(row.description).slice(0, 400) : null
+    description: row.description ? String(row.description) : null,
+    releaseNotes: row.releaseNotes ? String(row.releaseNotes) : null,
+    fileSizeBytes: Number.isFinite(fileSizeBytes) ? fileSizeBytes : null,
+    currentVersionReleaseDate: row.currentVersionReleaseDate
+      ? String(row.currentVersionReleaseDate)
+      : (row.releaseDate ? String(row.releaseDate) : null),
+    contentAdvisoryRating: row.contentAdvisoryRating ? String(row.contentAdvisoryRating) : null,
+    averageUserRating: row.averageUserRating != null ? Number(row.averageUserRating) : null,
+    userRatingCount: row.userRatingCount != null ? Number(row.userRatingCount) : null,
+    screenshotUrls: screenshots.slice(0, 12),
+    genres: asStringList(row.genres).slice(0, 6)
   };
 }
 
