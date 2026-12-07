@@ -1179,6 +1179,73 @@ enum UnLAPIClient {
         }
     }
 
+    /// Long-lived SSE wake channel for pending website decrypt jobs.
+    /// Calls `onWake` whenever the server pushes a pending snapshot (or keepalive reconnect).
+    /// Returns when the stream ends or throws — caller should reconnect.
+    static func listenPendingJobWake(
+        code: String,
+        onWake: @escaping @MainActor (_ items: [PendingDecryptJob]) async -> Void
+    ) async {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/pending/stream"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        // Stay open for hours; URLSession still renews TCP with idle pings from the server.
+        request.timeoutInterval = 60 * 60 * 6
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60 * 60 * 6
+        config.timeoutIntervalForResource = 60 * 60 * 12
+        config.waitsForConnectivity = true
+        config.networkServiceType = .responsiveData
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return }
+            var dataBuf = ""
+            for try await line in bytes.lines {
+                if Task.isCancelled { return }
+                if line.hasPrefix(":") {
+                    // comment / keepalive
+                    continue
+                }
+                if line.hasPrefix("data:") {
+                    let raw = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    dataBuf = raw
+                    // SSE events end at blank line; many servers send one-line events — flush now.
+                    if let payload = dataBuf.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+                       obj["ok"] as? Bool == true {
+                        let count = (obj["count"] as? Int) ?? 0
+                        let wake = (obj["wake"] as? Bool) ?? (count > 0)
+                        if wake || count > 0 {
+                            // Prefer decoding items when present; otherwise just signal a tick.
+                            var items: [PendingDecryptJob] = []
+                            if let arr = obj["items"],
+                               let itemData = try? JSONSerialization.data(withJSONObject: arr),
+                               let decoded = try? JSONDecoder().decode([PendingDecryptJob].self, from: itemData) {
+                                items = decoded
+                            }
+                            await onWake(items)
+                        }
+                    }
+                    dataBuf = ""
+                }
+            }
+        } catch {
+            // Caller reconnects.
+        }
+    }
+
     @discardableResult
     static func claimJob(id: String, code: String) async -> JobRecord? {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/claim"))
