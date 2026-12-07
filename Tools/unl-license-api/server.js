@@ -2096,6 +2096,12 @@ app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
   if (subject.length > 200 || text.length > 4000) {
     return res.status(400).json({ error: 'invalid_request', message: 'subject/body too long' });
   }
+  const requestedRoles = asStringList(
+    req.body && (req.body.roles || req.body.targetRoles || req.body.privileges)
+  )
+    .map((r) => canonicalizeRole(String(r || '').toLowerCase()))
+    .filter((r) => ['standard', 'vip', 'licensed', 'admin'].includes(r));
+  const roleAudience = requestedRoles.length ? Array.from(new Set(requestedRoles)) : ['admin'];
   // Ignore any attempted peer targeting — requests only go to AirShare staff.
   const db = loadDb();
   const message = enqueueMail(db, {
@@ -2105,11 +2111,11 @@ app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
     allowReply: true,
     audience: 'targeted',
     codes: [code],
-    roles: ['admin'],
+    roles: roleAudience,
     staffAudience: true,
     kind: 'request',
     trigger: 'user_request',
-    meta: { requester: code, peerMessaging: false, bugReport: true }
+    meta: { requester: code, peerMessaging: false, bugReport: true, requestedRoles: roleAudience }
   });
   const bugPremium = grantBetaBugReportPremium(db, code);
   saveDb(db);
@@ -2124,7 +2130,8 @@ app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
       kind: message.kind,
       allowReply: true,
       codes: message.codes,
-      roles: message.roles
+      roles: message.roles,
+      staffAudience: message.staffAudience === true
     },
     betaBugPremium: bugPremium || undefined
   });
