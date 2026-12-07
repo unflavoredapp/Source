@@ -606,7 +606,7 @@ struct InstallMethodSettingsView: View {
             }
             Spacer(minLength: 4)
             Toggle("", isOn: $keepAlive).labelsHidden().tint(accent)
-                .onChange(of: keepAlive) { _, on in
+                .onChange(of: keepAlive) { on in
                     if on, webDecryptWorker {
                         RemoteDecryptWorker.shared.setEnabled(true)
                     } else if !on {
@@ -632,7 +632,7 @@ struct InstallMethodSettingsView: View {
                 }
                 Spacer(minLength: 4)
                 Toggle("", isOn: $webDecryptWorker).labelsHidden().tint(accent)
-                    .onChange(of: webDecryptWorker) { _, on in
+                    .onChange(of: webDecryptWorker) { on in
                         RemoteDecryptWorker.shared.setEnabled(on)
                     }
             }
