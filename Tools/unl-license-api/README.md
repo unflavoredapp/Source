@@ -6,6 +6,15 @@ Live on the VPS at `127.0.0.1:3010`, proxied as `https://airshare.lol/...`.
 
 Homepage is Node-rendered: `public/www/site.js` + `public/www/css.js`, served by Express at `GET /`. Apache must proxy `/` to `127.0.0.1:3010` (see `apache-airshare.lol.conf.example`). After pulling, `pm2 restart unl-license-api`.
 
+**Mail:** in-app inbox is `GET /v1/mail` (plus read / reply / notify). If the app shows `NSURLErrorDomain -1011` or “Cannot GET /v1/mail”, the VPS is still on an older build — rsync this folder and `pm2 restart unl-license-api`.
+
+**Bootstrap Administration:** codes in `UNL_BOOTSTRAP_OPERATORS` (and seeded owner codes in `server.js`) are promoted to `operator` on boot. Or:
+
+```bash
+export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
+./scripts/grant-operator.sh AS-A914F-5A4-51
+```
+
 ## Endpoints
 
 | Method | Path | Auth | Notes |

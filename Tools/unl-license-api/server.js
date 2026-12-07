@@ -22,6 +22,13 @@ const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
 const POPUPS_DATA_PATH = path.join(DATA_DIR, 'popups.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
+/** Comma/space-separated AS codes promoted to Administration on boot. */
+const BOOTSTRAP_OPERATORS = String(process.env.UNL_BOOTSTRAP_OPERATORS || '')
+  .split(/[,\s]+/)
+  .map((s) => String(s || '').trim())
+  .filter(Boolean);
+/** Owner installs that should always hold Administration after deploy. */
+const SEEDED_OPERATORS = ['AS-A914F-5A4-51'];
 
 function defaultUpdates() {
   const version = process.env.UNL_APP_VERSION || '0.1.0';
@@ -3187,9 +3194,47 @@ app.get('/admin/jobs', (req, res) => {
   res.json({ ok: true, count: items.length, items });
 });
 
+function applyBootstrapOperators(db) {
+  const codes = [...new Set(
+    [...BOOTSTRAP_OPERATORS, ...SEEDED_OPERATORS]
+      .map(normalizeCode)
+      .filter(isLicenseCode)
+  )];
+  let changed = 0;
+  for (const code of codes) {
+    const prev = db.licenses[code] || { role: 'standard', note: null };
+    if (canonicalizeRole(String(prev.role || 'standard').toLowerCase()) === 'operator') {
+      continue;
+    }
+    db.licenses[code] = {
+      ...prev,
+      role: 'operator',
+      note: prev.note || 'Bootstrap Administration',
+      updatedAt: new Date().toISOString()
+    };
+    appendEvent(db, code, {
+      kind: 'role',
+      message: 'Role → operator (bootstrap)',
+      meta: { source: 'bootstrap' }
+    });
+    changed += 1;
+  }
+  return changed;
+}
+
 fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
 
+{
+  const db = loadDb();
+  const promoted = applyBootstrapOperators(db);
+  if (promoted > 0) {
+    saveDb(db);
+    console.log(`unl-license-api: bootstrapped ${promoted} operator license(s)`);
+  }
+}
+
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`unl-license-api listening on 127.0.0.1:${PORT}`);
+  console.log('unl-license-api: mail routes ready at GET /v1/mail');
 });

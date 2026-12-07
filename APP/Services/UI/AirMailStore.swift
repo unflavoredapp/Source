@@ -189,8 +189,19 @@ final class AirMailStore: ObservableObject {
             // Hop off the main actor for the network round-trip so a stalled
             // session can never pin the UI thread while Mail is opening.
             let (data, response) = try await Self.fetch(request)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            guard let http = response as? HTTPURLResponse else {
                 throw URLError(.badServerResponse)
+            }
+            // Older API builds lacked /v1/mail — treat as empty inbox, not NSURLError -1011.
+            if http.statusCode == 404 {
+                messages = []
+                unreadCount = 0
+                lastError = "mail_err_unavailable".localized
+                await updateAppBadge()
+                return
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw MailAPIError.http(http.statusCode, Self.serverMessage(from: data))
             }
             let inbox = try JSONDecoder().decode(Inbox.self, from: data)
             let previousIDs = Set(messages.map(\.id))
@@ -202,9 +213,55 @@ final class AirMailStore: ObservableObject {
             await notifyNewMessages(previousIDs: previousIDs, inbox: inbox)
         } catch is CancellationError {
             // View disappeared mid-sync — keep cache, no error banner.
-        } catch {
+        } catch let error as MailAPIError {
             lastError = error.localizedDescription
+        } catch let error as DecodingError {
+            lastError = "mail_err_decode".localized
+            #if DEBUG
+            print("AirMail decode failed: \(error)")
+            #endif
+        } catch {
+            lastError = Self.friendlyNetworkError(error)
         }
+    }
+
+    private enum MailAPIError: LocalizedError {
+        case http(Int, String?)
+
+        var errorDescription: String? {
+            switch self {
+            case .http(let code, let message):
+                if let message, !message.isEmpty { return message }
+                return "mail_err_http".localized(arguments: ["code": "\(code)"])
+            }
+        }
+    }
+
+    private static func serverMessage(from data: Data) -> String? {
+        guard
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        for key in ["message", "error", "detail"] {
+            if let value = obj[key] as? String, !value.isEmpty { return value }
+        }
+        return nil
+    }
+
+    private static func friendlyNetworkError(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorBadServerResponse:
+                return "mail_err_bad_response".localized
+            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
+                return "mail_err_offline".localized
+            case NSURLErrorTimedOut:
+                return "mail_err_timeout".localized
+            default:
+                break
+            }
+        }
+        return error.localizedDescription
     }
 
     nonisolated private static func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
