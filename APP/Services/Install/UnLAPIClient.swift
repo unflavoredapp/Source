@@ -1294,69 +1294,245 @@ enum UnLAPIClient {
         }
     }
 
-    /// Dedicated upload session — responsive QoS + enough parallel host slots for chunk posts.
+    /// Dedicated upload session — responsive QoS + parallel host slots for chunk / S3 PUTs.
     private static let artifactUploadSession: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 180
+        config.timeoutIntervalForRequest = 300
         config.timeoutIntervalForResource = 3600
         config.waitsForConnectivity = true
         config.allowsCellularAccess = true
         config.networkServiceType = .responsiveData
-        config.httpMaximumConnectionsPerHost = 6
+        config.httpMaximumConnectionsPerHost = 8
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         return URLSession(configuration: config)
     }()
 
-    /// Upload decrypted IPA in ~12 MiB chunks (Apache ProxyTimeout is 3600s on decrypt.team).
+    private static let artifactOneshotMax = 80 * 1024 * 1024
+    private static let artifactChunkBytes = 32 * 1024 * 1024
+    private static let artifactParallel = 4
+
+    private struct ArtifactPresignResponse: Decodable {
+        var ok: Bool?
+        var direct: Bool?
+        var uploadUrl: String?
+        var method: String?
+        var storageKey: String?
+        var oneshotMaxBytes: Int?
+        var chunkBytes: Int?
+        var parallel: Int?
+        var s3: Bool?
+        var headers: [String: String]?
+    }
+
+    /// Upload decrypted IPA: prefer S3/R2 presign when configured, else one-shot (<80 MiB)
+    /// or parallel ~32 MiB chunks through the VPS.
     static func uploadJobArtifact(
         id: String,
         code: String,
         fileURL: URL,
         fileName: String
     ) async -> Bool {
-        let chunkSize = 12 * 1024 * 1024
         guard
             let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
             let fileSizeNumber = attrs[.size] as? NSNumber
         else { return false }
         let fileSize = fileSizeNumber.intValue
         guard fileSize >= 0 else { return false }
-        let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
 
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
-        defer { try? handle.close() }
-
-        for index in 0..<totalChunks {
-            let data = handle.readData(ofLength: chunkSize)
-            if data.isEmpty && !(fileSize == 0 && index == 0) {
-                return false
-            }
-            var ok = false
-            for attempt in 0..<4 {
-                ok = await uploadJobArtifactChunk(
-                    id: id,
-                    code: code,
-                    fileName: fileName,
-                    chunk: data,
-                    index: index,
-                    total: totalChunks
-                )
-                if ok { break }
-                let delay = UInt64((attempt + 1) * 800_000_000)
-                try? await Task.sleep(nanoseconds: delay)
-            }
-            if !ok { return false }
+        if await uploadJobArtifactViaS3(
+            id: id,
+            code: code,
+            fileURL: fileURL,
+            fileName: fileName,
+            fileSize: fileSize
+        ) {
+            return true
         }
-        return true
+
+        if fileSize <= artifactOneshotMax {
+            return await uploadJobArtifactDirect(
+                id: id,
+                code: code,
+                fileURL: fileURL,
+                fileName: fileName,
+                chunk: nil,
+                index: nil,
+                total: nil
+            )
+        }
+
+        let chunkSize = artifactChunkBytes
+        let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
+        let parallel = max(1, min(artifactParallel, totalChunks))
+        guard let reader = FileChunkReader(url: fileURL, chunkSize: chunkSize, fileSize: fileSize) else {
+            return false
+        }
+
+        var nextIndex = 0
+        var failures = 0
+        await withTaskGroup(of: Bool.self) { group in
+            func enqueue(_ index: Int) {
+                group.addTask {
+                    guard let slice = reader.chunk(at: index) else { return false }
+                    for attempt in 0..<4 {
+                        let ok = await uploadJobArtifactDirect(
+                            id: id,
+                            code: code,
+                            fileURL: nil,
+                            fileName: fileName,
+                            chunk: slice,
+                            index: index,
+                            total: totalChunks
+                        )
+                        if ok { return true }
+                        let delay = UInt64((attempt + 1) * 800_000_000)
+                        try? await Task.sleep(nanoseconds: delay)
+                    }
+                    return false
+                }
+            }
+
+            while nextIndex < totalChunks && nextIndex < parallel {
+                enqueue(nextIndex)
+                nextIndex += 1
+            }
+            while let ok = await group.next() {
+                if !ok {
+                    failures += 1
+                    group.cancelAll()
+                    break
+                }
+                if failures == 0, nextIndex < totalChunks {
+                    enqueue(nextIndex)
+                    nextIndex += 1
+                }
+            }
+        }
+        return failures == 0
     }
 
-    private static func uploadJobArtifactChunk(
+    /// Thread-safe random-access reader for parallel chunk uploads.
+    private final class FileChunkReader: @unchecked Sendable {
+        private let handle: FileHandle
+        private let chunkSize: Int
+        private let fileSize: Int
+        private let lock = NSLock()
+
+        init?(url: URL, chunkSize: Int, fileSize: Int) {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            self.handle = handle
+            self.chunkSize = max(1, chunkSize)
+            self.fileSize = max(0, fileSize)
+        }
+
+        deinit {
+            try? handle.close()
+        }
+
+        func chunk(at index: Int) -> Data? {
+            lock.lock()
+            defer { lock.unlock() }
+            let start = UInt64(index) * UInt64(chunkSize)
+            if fileSize == 0 {
+                return index == 0 ? Data() : nil
+            }
+            guard start < UInt64(fileSize) else { return nil }
+            do {
+                try handle.seek(toOffset: start)
+                let data = try handle.read(upToCount: chunkSize) ?? Data()
+                return data
+            } catch {
+                return nil
+            }
+        }
+    }
+
+    /// Returns true when S3 upload + complete succeeded; false to fall back to direct.
+    private static func uploadJobArtifactViaS3(
         id: String,
         code: String,
+        fileURL: URL,
         fileName: String,
-        chunk: Data,
-        index: Int,
-        total: Int
+        fileSize: Int
+    ) async -> Bool {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact/presign"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "code": code,
+            "fileName": fileName,
+            "fileBytes": fileSize
+        ])
+        let presign: ArtifactPresignResponse
+        do {
+            let (data, response) = try await artifactUploadSession.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return false
+            }
+            presign = try JSONDecoder().decode(ArtifactPresignResponse.self, from: data)
+        } catch {
+            return false
+        }
+        guard presign.direct != true,
+              let uploadUrl = presign.uploadUrl.flatMap(URL.init(string:)),
+              let storageKey = presign.storageKey,
+              !storageKey.isEmpty
+        else {
+            return false
+        }
+
+        var put = URLRequest(url: uploadUrl)
+        put.httpMethod = (presign.method ?? "PUT").uppercased()
+        put.timeoutInterval = 3600
+        put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        if let headers = presign.headers {
+            for (k, v) in headers where k.lowercased() != "content-type" {
+                put.setValue(v, forHTTPHeaderField: k)
+            }
+        }
+        do {
+            let (_, putResponse) = try await artifactUploadSession.upload(for: put, fromFile: fileURL)
+            guard let http = putResponse as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return false
+            }
+        } catch {
+            return false
+        }
+
+        var complete = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact/complete"))
+        complete.httpMethod = "POST"
+        complete.timeoutInterval = 60
+        complete.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        complete.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &complete, code: code)
+        complete.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "code": code,
+            "storageKey": storageKey,
+            "fileName": fileName,
+            "fileBytes": fileSize
+        ])
+        do {
+            let (_, response) = try await artifactUploadSession.data(for: complete)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return false
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func uploadJobArtifactDirect(
+        id: String,
+        code: String,
+        fileURL: URL?,
+        fileName: String,
+        chunk: Data?,
+        index: Int?,
+        total: Int?
     ) async -> Bool {
         var components = URLComponents(
             url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
@@ -1369,20 +1545,30 @@ enum UnLAPIClient {
         guard let url = components?.url else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 180
+        request.timeoutInterval = 300
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
-        request.setValue(String(index), forHTTPHeaderField: "X-AS-Chunk-Index")
-        request.setValue(String(total), forHTTPHeaderField: "X-AS-Chunk-Total")
-        request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
+        if let index, let total {
+            request.setValue(String(index), forHTTPHeaderField: "X-AS-Chunk-Index")
+            request.setValue(String(total), forHTTPHeaderField: "X-AS-Chunk-Total")
+        }
         AirShareBrand.applyLicenseHeaders(to: &request, code: code)
         do {
-            let (data, response) = try await artifactUploadSession.upload(for: request, from: chunk)
+            let data: Data
+            let response: URLResponse
+            if let chunk {
+                request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
+                (data, response) = try await artifactUploadSession.upload(for: request, from: chunk)
+            } else if let fileURL {
+                (data, response) = try await artifactUploadSession.upload(for: request, fromFile: fileURL)
+            } else {
+                return false
+            }
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 #if DEBUG
                 if let body = String(data: data, encoding: .utf8) {
-                    print("artifact chunk \(index)/\(total) failed: \(body)")
+                    print("artifact upload failed: \(body)")
                 }
                 #endif
                 return false

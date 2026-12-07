@@ -19,10 +19,83 @@ const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
 const ARTIFACTS_DIR = path.join(DATA_DIR, 'artifacts');
 const storeCatalog = require('./storeCatalog');
+const s3Artifact = require('./s3Artifact');
 const MAX_ARTIFACT_BYTES = Math.max(
   50 * 1024 * 1024,
   Number(process.env.UNL_MAX_ARTIFACT_BYTES || 1800 * 1024 * 1024) || (1800 * 1024 * 1024)
 );
+/** Prefer one-shot POST under this size (phone + server). */
+const ARTIFACT_ONESHOT_MAX = Math.max(
+  8 * 1024 * 1024,
+  Number(process.env.UNL_ARTIFACT_ONESHOT_MAX || 80 * 1024 * 1024) || (80 * 1024 * 1024)
+);
+/** Hint for phone chunk size when not using S3. */
+const ARTIFACT_CHUNK_BYTES = Math.max(
+  4 * 1024 * 1024,
+  Number(process.env.UNL_ARTIFACT_CHUNK_BYTES || 32 * 1024 * 1024) || (32 * 1024 * 1024)
+);
+const ARTIFACT_PARALLEL = Math.max(
+  1,
+  Math.min(8, Number(process.env.UNL_ARTIFACT_PARALLEL || 4) || 4)
+);
+
+/** Serialize job.meta / assemble for parallel chunk finishes. */
+const artifactJobLocks = new Map();
+function withArtifactLock(jobId, fn) {
+  const key = String(jobId || '');
+  const prev = artifactJobLocks.get(key) || Promise.resolve();
+  let release;
+  const done = new Promise((resolve) => { release = resolve; });
+  artifactJobLocks.set(
+    key,
+    prev.catch(() => {}).then(() => done)
+  );
+  return prev.catch(() => {}).then(fn).finally(() => {
+    release();
+  });
+}
+
+function artifactPartsDir(dest) {
+  return `${dest}.parts`;
+}
+
+function clearArtifactParts(dest) {
+  const dir = artifactPartsDir(dest);
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  try { fs.unlinkSync(`${dest}.part`); } catch (_) {}
+  try { fs.unlinkSync(`${dest}.assembling`); } catch (_) {}
+}
+
+function assembleArtifactParts(dest, chunkTotal) {
+  const dir = artifactPartsDir(dest);
+  const tmp = `${dest}.assembling`;
+  const out = fs.openSync(tmp, 'w');
+  let totalBytes = 0;
+  try {
+    for (let i = 0; i < chunkTotal; i++) {
+      const part = path.join(dir, String(i));
+      if (!fs.existsSync(part)) {
+        throw new Error(`missing_part_${i}`);
+      }
+      const buf = fs.readFileSync(part);
+      fs.writeSync(out, buf);
+      totalBytes += buf.length;
+    }
+  } finally {
+    fs.closeSync(out);
+  }
+  fs.renameSync(tmp, dest);
+  clearArtifactParts(dest);
+  return totalBytes;
+}
+
+function artifactIsReady(job, id) {
+  if (job && job.meta && job.meta.artifactReady) {
+    if (job.meta.s3Key) return true;
+    if (fs.existsSync(artifactPathFor(id))) return true;
+  }
+  return fs.existsSync(artifactPathFor(id));
+}
 const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
 const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
@@ -4781,13 +4854,19 @@ app.get(['/v1/web/decrypt/:id', '/web/decrypt/:id'], (req, res) => {
   const db = loadDb();
   const job = db.jobs[id];
   if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
-  const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
+  const hasArtifact = artifactIsReady(job, id);
   res.json({
     ok: true,
     job: publicJobView(job),
     downloadPath: hasArtifact && job.status === 'completed'
       ? `/v1/web/decrypt/${id}/download`
-      : null
+      : null,
+    uploadHints: {
+      oneshotMaxBytes: ARTIFACT_ONESHOT_MAX,
+      chunkBytes: ARTIFACT_CHUNK_BYTES,
+      parallel: ARTIFACT_PARALLEL,
+      s3: s3Artifact.isConfigured()
+    }
   });
 });
 
@@ -4825,7 +4904,7 @@ app.get(['/v1/web/decrypt/:id/stream', '/web/decrypt/:id/stream'], (req, res) =>
     const stamp = `${job.updatedAt || ''}|${(view.logs || []).length}|${job.status}|${job.phase}`;
     if (stamp !== lastStamp) {
       lastStamp = stamp;
-      const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
+      const hasArtifact = artifactIsReady(job, id);
       write({
         ok: true,
         job: view,
@@ -4856,11 +4935,19 @@ app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res
   if (job.status !== 'completed') {
     return res.status(409).json({ error: 'not_ready', status: job.status, phase: job.phase });
   }
-  const file = artifactPathFor(id);
-  if (!fs.existsSync(file)) return res.status(404).json({ error: 'artifact_missing' });
   const name = (job.meta && job.meta.fileName)
     ? String(job.meta.fileName).replace(/[^\w.\-]+/g, '_')
     : `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
+  const s3Key = job.meta && job.meta.s3Key ? String(job.meta.s3Key) : '';
+  if (s3Key && s3Artifact.isConfigured()) {
+    const signed = s3Artifact.presignGet(s3Key, 3600);
+    if (signed && signed.url) {
+      res.setHeader('X-AS-Storage', 's3');
+      return res.redirect(302, signed.url);
+    }
+  }
+  const file = artifactPathFor(id);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'artifact_missing' });
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.download(file, name);
@@ -5013,13 +5100,16 @@ app.post(['/v1/jobs/:id/claim', '/jobs/:id/claim'], (req, res) => {
   res.json({ ok: true, job });
 });
 
-function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, req) {
-  try {
-    fs.renameSync(tmp, dest);
-  } catch (err) {
-    try { fs.unlinkSync(tmp); } catch (_) {}
-    return { error: 'write_failed', message: String(err && err.message || err), status: 500 };
+function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, req, extraMeta) {
+  if (tmp && tmp !== dest) {
+    try {
+      fs.renameSync(tmp, dest);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      return { error: 'write_failed', message: String(err && err.message || err), status: 500 };
+    }
   }
+  clearArtifactParts(dest);
   const now = new Date().toISOString();
   const safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_');
   job.meta = {
@@ -5029,9 +5119,12 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
     fileBytes: bytes,
     uploadedAt: now,
     uploadChunkNext: null,
+    uploadChunkTotal: null,
+    uploadPartsReceived: null,
     uploadPercent: 100,
     progressPercent: 100,
-    progressMessage: `IPA ready · ${safeName}`
+    progressMessage: `IPA ready · ${safeName}`,
+    ...(extraMeta && typeof extraMeta === 'object' ? extraMeta : {})
   };
   job.status = 'completed';
   job.phase = 'uploaded';
@@ -5053,7 +5146,13 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
     message: `Web decrypt uploaded · ${safeName} · ${bytes} bytes`,
     ip: clientIP(req),
     deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-    meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web' }
+    meta: {
+      jobId: id,
+      fileName: safeName,
+      fileBytes: bytes,
+      source: 'web',
+      storage: (extraMeta && extraMeta.s3Key) ? 's3' : 'local'
+    }
   });
   saveDb(db);
   return {
@@ -5065,9 +5164,132 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
 }
 
 /**
+ * Optional S3/R2: mint a presigned PUT so the phone uploads off-VPS.
+ * Returns { direct: true, ...hints } when S3 is not configured.
+ */
+app.post(['/v1/jobs/:id/artifact/presign', '/jobs/:id/artifact/presign'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+  const body = req.body || {};
+  const fileName = String(
+    body.fileName
+    || (job.meta && job.meta.bundleId)
+    || 'decrypted.ipa'
+  ).replace(/[^\w.\-]+/g, '_');
+  const fileBytes = Number(body.fileBytes || body.bytes || 0);
+  const hints = {
+    oneshotMaxBytes: ARTIFACT_ONESHOT_MAX,
+    chunkBytes: ARTIFACT_CHUNK_BYTES,
+    parallel: ARTIFACT_PARALLEL,
+    s3: s3Artifact.isConfigured()
+  };
+  if (!s3Artifact.isConfigured()) {
+    return res.json({ ok: true, direct: true, ...hints });
+  }
+  if (fileBytes > MAX_ARTIFACT_BYTES) {
+    return res.status(413).json({ error: 'too_large', message: `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes` });
+  }
+  const key = s3Artifact.artifactKey(id, fileName);
+  const signed = s3Artifact.presignPut(key, 'application/octet-stream', 3600);
+  if (!signed) return res.json({ ok: true, direct: true, ...hints });
+  job.meta = {
+    ...(job.meta || {}),
+    fileName,
+    pendingS3Key: key,
+    pendingS3Bytes: fileBytes || null
+  };
+  job.updatedAt = new Date().toISOString();
+  db.jobs[id] = job;
+  saveDb(db);
+  return res.json({
+    ok: true,
+    direct: false,
+    uploadUrl: signed.url,
+    method: signed.method,
+    headers: signed.headers || {},
+    storageKey: key,
+    ...hints
+  });
+});
+
+/** Finalize after a successful S3/R2 PUT. */
+app.post(['/v1/jobs/:id/artifact/complete', '/jobs/:id/artifact/complete'], async (req, res) => {
+  const code = licenseCodeFrom(req, req.body || req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const body = req.body || {};
+  const storageKey = String(body.storageKey || body.key || '').trim();
+  if (!storageKey) return res.status(400).json({ error: 'missing_key' });
+  if (!s3Artifact.isConfigured()) {
+    return res.status(503).json({ error: 's3_not_configured' });
+  }
+
+  try {
+    const result = await withArtifactLock(id, async () => {
+      const db = loadDb();
+      const job = db.jobs[id];
+      if (!job) return { status: 404, body: { error: 'job_not_found' } };
+      if (job.code !== code) return { status: 403, body: { error: 'forbidden' } };
+      if (job.status === 'completed' && job.meta && job.meta.artifactReady && job.meta.s3Key === storageKey) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            already: true,
+            job: publicJobView(job),
+            downloadPath: `/v1/web/decrypt/${id}/download`,
+            bytes: job.meta.fileBytes || 0
+          }
+        };
+      }
+      const pending = job.meta && job.meta.pendingS3Key ? String(job.meta.pendingS3Key) : '';
+      if (pending && pending !== storageKey) {
+        return { status: 409, body: { error: 'key_mismatch', expected: pending } };
+      }
+      const head = await s3Artifact.headObject(storageKey);
+      if (!head || !head.ok) {
+        return { status: 409, body: { error: 'object_missing', status: head && head.status } };
+      }
+      const fileName = String(
+        body.fileName
+        || (job.meta && job.meta.fileName)
+        || 'decrypted.ipa'
+      ).replace(/[^\w.\-]+/g, '_');
+      const dest = artifactPathFor(id);
+      const done = finalizeArtifactUpload(
+        db,
+        job,
+        id,
+        code,
+        dest,
+        null,
+        head.bytes || Number(body.fileBytes || 0) || 0,
+        fileName,
+        req,
+        { s3Key: storageKey, pendingS3Key: null, pendingS3Bytes: null }
+      );
+      if (done.error) return { status: done.status || 500, body: done };
+      return { status: 200, body: done };
+    });
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    return res.status(500).json({ error: 'complete_failed', message: String(err && err.message || err) });
+  }
+});
+
+/**
  * Phone uploads decrypted IPA bytes (raw body).
- * Supports one-shot uploads and chunked uploads (X-AS-Chunk-Index / X-AS-Chunk-Total)
- * so large IPAs survive Apache's short ProxyTimeout.
+ * Supports one-shot uploads and parallel chunked uploads
+ * (X-AS-Chunk-Index / X-AS-Chunk-Total) writing per-part files then assembling.
  */
 app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   const code = licenseCodeFrom(req, req.query || {});
@@ -5084,7 +5306,7 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   if (!['pending', 'claimed', 'running', 'failed'].includes(status) && status !== 'completed') {
     return res.status(409).json({ error: 'not_uploadable', status });
   }
-  if (status === 'completed' && job.meta && job.meta.artifactReady && fs.existsSync(artifactPathFor(id))) {
+  if (status === 'completed' && artifactIsReady(job, id)) {
     return res.json({
       ok: true,
       job: publicJobView(job),
@@ -5112,43 +5334,38 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     || req.query.fileName
     || `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`
   ).replace(/[^\w.\-]+/g, '_');
-  const tmp = chunked ? `${dest}.part` : `${dest}.tmp-${process.pid}-${Date.now()}`;
+
+  // Parallel-safe path: each chunk lands in dest.parts/<index>.
+  // Write to `<index>.tmp` then rename so in-flight files are never assembled.
+  const partsDir = artifactPartsDir(dest);
+  const partFinal = chunked ? path.join(partsDir, String(chunkIndex)) : null;
+  const tmp = chunked
+    ? path.join(partsDir, `${chunkIndex}.tmp`)
+    : `${dest}.tmp-${process.pid}-${Date.now()}`;
 
   if (chunked) {
-    const expected = (job.meta && job.meta.uploadChunkNext != null)
-      ? Number(job.meta.uploadChunkNext)
-      : 0;
-    if (chunkIndex === 0) {
-      try { fs.unlinkSync(tmp); } catch (_) {}
-    } else if (chunkIndex !== expected) {
-      return res.status(409).json({
-        error: 'chunk_out_of_order',
-        message: `Expected chunk ${expected}, got ${chunkIndex}`,
-        expected
-      });
-    } else if (!fs.existsSync(tmp)) {
-      return res.status(409).json({ error: 'chunk_missing_base', message: 'Start again from chunk 0' });
+    if (!fs.existsSync(partsDir)) fs.mkdirSync(partsDir, { recursive: true });
+    const prevTotal = job.meta && job.meta.uploadChunkTotal != null
+      ? Number(job.meta.uploadChunkTotal)
+      : null;
+    if (prevTotal != null && prevTotal !== chunkTotal) {
+      clearArtifactParts(dest);
+      fs.mkdirSync(partsDir, { recursive: true });
     }
   }
 
   let bytes = 0;
   let settled = false;
-  let baseBytes = 0;
-  if (chunked && chunkIndex > 0 && fs.existsSync(tmp)) {
-    try { baseBytes = fs.statSync(tmp).size; } catch (_) { baseBytes = 0; }
-  }
   const fail = (statusCode, error, message) => {
     if (settled) return;
     settled = true;
-    if (!chunked) {
-      try { fs.unlinkSync(tmp); } catch (_) {}
-    }
+    try { fs.unlinkSync(tmp); } catch (_) {}
     if (!res.headersSent) res.status(statusCode).json({ error, message });
   };
-  const out = fs.createWriteStream(tmp, chunked && chunkIndex > 0 ? { flags: 'a' } : { flags: 'w' });
+  const out = fs.createWriteStream(tmp, { flags: 'w' });
   req.on('data', (chunk) => {
     bytes += chunk.length;
-    if (baseBytes + bytes > MAX_ARTIFACT_BYTES) {
+    if (bytes > MAX_ARTIFACT_BYTES) {
       req.destroy();
       out.destroy();
       fail(413, 'too_large', `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`);
@@ -5159,33 +5376,82 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   out.on('finish', () => {
     if (settled) return;
     settled = true;
-    let totalBytes = bytes;
-    if (chunked) {
-      try { totalBytes = fs.statSync(tmp).size; } catch (_) {}
-      // Chunk fill is the upload indicator; overall job % stays >= 99 so it never
-      // jumps backward after decrypt finished at 98.
+    if (chunked && partFinal) {
+      try {
+        fs.renameSync(tmp, partFinal);
+      } catch (err) {
+        fail(500, 'write_failed', String(err && err.message || err));
+        return;
+      }
+    }
+    withArtifactLock(id, async () => {
+      const liveDb = loadDb();
+      const live = liveDb.jobs[id];
+      if (!live) {
+        res.status(404).json({ error: 'job_not_found' });
+        return;
+      }
+      // A sibling parallel chunk may have already finalized while we waited on the lock.
+      if (live.status === 'completed' && artifactIsReady(live, id)) {
+        res.json({
+          ok: true,
+          already: true,
+          job: publicJobView(live),
+          downloadPath: `/v1/web/decrypt/${id}/download`,
+          bytes: (live.meta && live.meta.fileBytes) || bytes
+        });
+        return;
+      }
+      if (!chunked) {
+        const done = finalizeArtifactUpload(
+          liveDb, live, id, code, dest, tmp, bytes, fileName, req
+        );
+        if (done.error) {
+          res.status(done.status || 500).json(done);
+          return;
+        }
+        res.json(done);
+        return;
+      }
+
+      const received = new Set(
+        Array.isArray(live.meta && live.meta.uploadPartsReceived)
+          ? live.meta.uploadPartsReceived.map(Number).filter((n) => Number.isInteger(n))
+          : []
+      );
+      // Only count fully renamed parts (never `*.tmp` in-flight writes).
+      try {
+        for (const name of fs.readdirSync(partsDir)) {
+          if (!/^\d+$/.test(name)) continue;
+          const n = Number(name);
+          if (Number.isInteger(n) && n >= 0 && n < chunkTotal) received.add(n);
+        }
+      } catch (_) {}
+      received.add(chunkIndex);
+
       const uploadFill = Math.max(
         1,
-        Math.min(100, Math.round(((chunkIndex + 1) / chunkTotal) * 100))
+        Math.min(100, Math.round((received.size / chunkTotal) * 100))
       );
-      const prevPct = Number(job.meta && job.meta.progressPercent);
+      const prevPct = Number(live.meta && live.meta.progressPercent);
       const overallPct = Math.max(Number.isFinite(prevPct) ? prevPct : 0, 99);
-      const uploadMsg = `Uploading chunk ${chunkIndex + 1}/${chunkTotal} · upload ${uploadFill}%`;
+      const uploadMsg = `Uploading chunk ${received.size}/${chunkTotal} · upload ${uploadFill}%`;
       const nowUpload = new Date().toISOString();
-      job.meta = {
-        ...(job.meta || {}),
+      live.meta = {
+        ...(live.meta || {}),
         fileName,
-        uploadChunkNext: chunkIndex + 1,
+        uploadChunkTotal: chunkTotal,
+        uploadPartsReceived: [...received].sort((a, b) => a - b),
         uploadPercent: uploadFill,
         progressMessage: `${uploadMsg} · ${overallPct}%`,
         progressPercent: overallPct
       };
-      job.status = 'running';
-      job.phase = 'uploading';
-      job.error = null;
-      job.updatedAt = nowUpload;
-      job.history = Array.isArray(job.history) ? job.history : [];
-      job.history.push({
+      live.status = 'running';
+      live.phase = 'uploading';
+      live.error = null;
+      live.updatedAt = nowUpload;
+      live.history = Array.isArray(live.history) ? live.history : [];
+      live.history.push({
         at: nowUpload,
         phase: 'uploading',
         status: 'running',
@@ -5193,25 +5459,45 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
         percent: overallPct,
         uploadPercent: uploadFill
       });
-      if (job.history.length > 500) job.history = job.history.slice(-500);
-      db.jobs[id] = job;
-      if (chunkIndex + 1 < chunkTotal) {
-        saveDb(db);
-        return res.json({
+      if (live.history.length > 500) live.history = live.history.slice(-500);
+      liveDb.jobs[id] = live;
+
+      if (received.size < chunkTotal) {
+        saveDb(liveDb);
+        res.json({
           ok: true,
           chunk: chunkIndex,
-          next: chunkIndex + 1,
+          received: received.size,
           total: chunkTotal,
-          bytes: totalBytes
+          bytes
         });
+        return;
       }
-      const done = finalizeArtifactUpload(db, job, id, code, dest, tmp, totalBytes, fileName, req);
-      if (done.error) return res.status(done.status || 500).json(done);
-      return res.json(done);
-    }
-    const done = finalizeArtifactUpload(db, job, id, code, dest, tmp, totalBytes, fileName, req);
-    if (done.error) return res.status(done.status || 500).json(done);
-    return res.json(done);
+
+      let totalBytes = 0;
+      try {
+        totalBytes = assembleArtifactParts(dest, chunkTotal);
+      } catch (err) {
+        saveDb(liveDb);
+        res.status(500).json({
+          error: 'assemble_failed',
+          message: String(err && err.message || err)
+        });
+        return;
+      }
+      const done = finalizeArtifactUpload(
+        liveDb, live, id, code, dest, null, totalBytes, fileName, req
+      );
+      if (done.error) {
+        res.status(done.status || 500).json(done);
+        return;
+      }
+      res.json(done);
+    }).catch((err) => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'upload_failed', message: String(err && err.message || err) });
+      }
+    });
   });
   req.pipe(out);
 });
