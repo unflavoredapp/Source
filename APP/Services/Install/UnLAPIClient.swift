@@ -1179,6 +1179,69 @@ enum UnLAPIClient {
         }
     }
 
+    // MARK: - Phone worker API
+
+    struct WorkerState: Decodable {
+        var online: Bool?
+        var armed: Bool?
+        var busy: Bool?
+        var status: String?
+        var link: String?
+        var jobId: String?
+        var lastBeatAt: String?
+        var systemVersion: String?
+        var version: String?
+        var build: String?
+        var beatCount: Int?
+    }
+
+    struct WorkerHeartbeatResponse: Decodable {
+        var ok: Bool?
+        var worker: WorkerState?
+        var pendingCount: Int?
+        var nextJobId: String?
+        var pollHintMs: Int?
+        var onlineWindowMs: Int?
+    }
+
+    /// Keep the website decrypt worker visible to decrypt.team / admin capacity APIs.
+    @discardableResult
+    static func workerHeartbeat(
+        code: String,
+        armed: Bool,
+        busy: Bool,
+        status: String? = nil,
+        link: String? = nil,
+        jobId: String? = nil
+    ) async -> WorkerHeartbeatResponse? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/worker/heartbeat"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        let info = Bundle.main.infoDictionary
+        var body: [String: Any] = [
+            "code": code,
+            "armed": armed,
+            "busy": busy,
+            "systemVersion": UIDevice.current.systemVersion,
+            "version": info?["CFBundleShortVersionString"] as? String ?? "",
+            "build": info?["CFBundleVersion"] as? String ?? ""
+        ]
+        if let status { body["status"] = status }
+        if let link { body["link"] = link }
+        if let jobId { body["jobId"] = jobId }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(WorkerHeartbeatResponse.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
     /// Long-lived SSE wake channel for pending website decrypt jobs.
     /// Calls `onWake` whenever the server pushes a pending snapshot (or keepalive reconnect).
     /// Returns when the stream ends or throws — caller should reconnect.
