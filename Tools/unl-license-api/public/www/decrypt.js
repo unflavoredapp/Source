@@ -856,6 +856,8 @@ function render(opts = {}) {
   let seenLogKeys = new Set();
   let lastShownPercent = -1;
   let lastUploadPercent = -1;
+  let decryptStartedAt = 0;
+  let didLogTotalTime = false;
 
   function showErr(id, msg) {
     const el = $(id);
@@ -1023,9 +1025,36 @@ function render(opts = {}) {
   function resetLog() {
     seenLogKeys = new Set();
     lastShownPercent = -1;
+    decryptStartedAt = 0;
+    didLogTotalTime = false;
     decryptLog.textContent = '';
     logPanel.hidden = true;
     logLive.textContent = 'idle';
+  }
+
+  function formatDuration(ms) {
+    const total = Math.max(0, Math.round(Number(ms) || 0));
+    const sec = Math.floor(total / 1000);
+    if (sec < 60) {
+      const tenths = Math.floor((total % 1000) / 100);
+      return tenths ? (sec + '.' + tenths + 's') : (sec + 's');
+    }
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m < 60) return m + 'm ' + String(s).padStart(2, '0') + 's';
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return h + 'h ' + String(rm).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
+  }
+
+  function logTotalTime(suffix) {
+    if (didLogTotalTime || !decryptStartedAt) return;
+    didLogTotalTime = true;
+    const elapsed = Date.now() - decryptStartedAt;
+    appendLogLines([{
+      at: new Date().toISOString(),
+      message: 'Total time · ' + formatDuration(elapsed) + (suffix ? (' · ' + suffix) : '')
+    }]);
   }
 
   function monotonicPercent(raw) {
@@ -1119,11 +1148,13 @@ function render(opts = {}) {
         a.remove();
         appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — download started' }]);
       }
+      logTotalTime('done');
       stopPoll();
     } else if (job.status === 'failed' || job.status === 'cancelled') {
       if ((job.phase || '') === 'upload_failed' || /upload/i.test(job.error || '')) {
         showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Decrypt again.');
       }
+      logTotalTime(job.status === 'cancelled' ? 'cancelled' : 'failed');
       jobReady = false;
       updateDock();
       stopPoll();
@@ -1383,6 +1414,8 @@ function render(opts = {}) {
     dockDecrypt.disabled = true;
     dockDownload.disabled = true;
     updateDock();
+    decryptStartedAt = Date.now();
+    didLogTotalTime = false;
     appendLogLines([{
       at: new Date().toISOString(),
       message: 'Queuing decrypt · v' + (versionString || '?') + ' · evid ' + versionId
@@ -1413,6 +1446,7 @@ function render(opts = {}) {
       jobId = null;
       showErr('syncErr', err.message || 'Could not queue decrypt');
       appendLogLines([{ at: new Date().toISOString(), message: err.message || 'Could not queue decrypt' }]);
+      logTotalTime('failed');
       updateDock();
     }
   }
