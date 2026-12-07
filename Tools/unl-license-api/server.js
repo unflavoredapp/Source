@@ -111,7 +111,9 @@ function emptyDb() {
     // Durable decrypt/sign/install jobs (client-driven checkpoints).
     jobs: {},
     // In-app mail: messages[] + receipts[code][messageId]
-    mail: { messages: [], receipts: {} }
+    mail: { messages: [], receipts: {} },
+    // Shared beta signing cert template (copied on YES reply to beta invite).
+    betaCertificate: null
   };
 }
 
@@ -1526,8 +1528,53 @@ const MAIL_TEMPLATES = {
     body: () => 'Thanks for installing AirShare. Mail from us lands here — roles, premium, certs, and heads-ups.',
     notes: () => ['Inbox is tied to your AS License', 'Admins can message this device', 'You can reply from the message sheet'],
     allowReply: true
+  },
+  beta_invite: {
+    id: 'beta_invite',
+    kind: 'beta',
+    subject: 'Beta test AirShare?',
+    heading: 'Join the beta',
+    body: () => [
+      'Want early access and help shape AirShare?',
+      '',
+      'Reply YES to join the beta. You’ll get:',
+      '• Free premium on this install',
+      '• A beta signing certificate attached to your account',
+      '• Extra premium when you report bugs via Mail → Request',
+      '',
+      'You can’t message other installs — only AirShare Admin / AS Staff. Reply here to opt in.'
+    ].join('\n'),
+    notes: () => [
+      'Reply YES to enroll',
+      'Premium + beta certificate on join',
+      'Bug reports via Request earn more premium'
+    ],
+    allowReply: true
+  },
+  beta_enrolled: {
+    id: 'beta_enrolled',
+    kind: 'beta',
+    subject: 'You’re on the AirShare beta',
+    heading: 'Beta unlocked',
+    body: (ctx) => [
+      'Welcome to the beta — thanks for opting in.',
+      '',
+      ctx.summary
+        ? `Premium is active on this install (${ctx.summary}).`
+        : 'Premium is active on this install.',
+      ctx.certAttached
+        ? 'A beta signing certificate was attached — pull it from Settings when ready.'
+        : 'A beta certificate will appear here once staff publish the shared beta cert.',
+      '',
+      'Report bugs anytime with Mail → Request to earn more premium time.'
+    ].join('\n'),
+    notes: () => ['Beta tester', 'Pull certificates when premium is active', 'Request = bug report'],
+    allowReply: true
   }
 };
+
+const BETA_PREMIUM_DAYS = Math.max(1, Number(process.env.UNL_BETA_PREMIUM_DAYS || 14));
+const BETA_BUG_PREMIUM_DAYS = Math.max(1, Number(process.env.UNL_BETA_BUG_REPORT_DAYS || 3));
 
 function roleLabel(role) {
   const r = String(role || '').toLowerCase();
@@ -1597,6 +1644,151 @@ function enqueueMail(db, opts) {
   }
   mail.messages.unshift(message);
   return message;
+}
+
+function enqueueTemplateMail(db, code, templateId, extraMeta = {}) {
+  const template = MAIL_TEMPLATES[templateId];
+  if (!template || !isLicenseCode(code)) return null;
+  const ctx = {
+    code,
+    role: roleOf(db, code),
+    roleLabel: roleLabel(roleOf(db, code)),
+    summary: extraMeta.summary || null,
+    certAttached: Boolean(extraMeta.certAttached),
+    note: extraMeta.note || null,
+    lifetime: Boolean(extraMeta.lifetime)
+  };
+  return enqueueMail(db, {
+    subject: String(renderTemplateField(template.subject, ctx) || 'AirShare'),
+    body: String(renderTemplateField(template.body, ctx) || ''),
+    codes: [code],
+    from: 'AirShare',
+    allowReply: template.allowReply !== false,
+    kind: template.kind || 'system',
+    templateId: template.id,
+    trigger: extraMeta.trigger || 'onboarding',
+    meta: {
+      code,
+      ...extraMeta
+    }
+  });
+}
+
+/** Welcome + beta invite on first registration (idempotent per install). */
+function sendOnboardingMails(db, code) {
+  if (!isLicenseCode(code) || !db.installs[code]) return [];
+  if (db.installs[code].onboardingMailSent) return [];
+  const sent = [];
+  const welcome = enqueueTemplateMail(db, code, 'welcome', {
+    trigger: 'onboarding',
+    onboarding: true
+  });
+  if (welcome) sent.push(welcome);
+  const beta = enqueueTemplateMail(db, code, 'beta_invite', {
+    trigger: 'onboarding',
+    betaInvite: true
+  });
+  if (beta) sent.push(beta);
+  db.installs[code].onboardingMailSent = true;
+  db.installs[code].onboardingMailSentAt = new Date().toISOString();
+  return sent;
+}
+
+function isAffirmativeReply(text) {
+  const t = String(text || '').trim().toLowerCase();
+  if (!t) return false;
+  if (/^(y|yes|yeah|yep|sure|ok|okay|bet|down|join|beta)\b/.test(t)) return true;
+  return /\b(yes|i'?m in|sign me up|join the beta|count me in)\b/.test(t);
+}
+
+function attachBetaCertificate(db, code) {
+  const template = db.betaCertificate;
+  if (!template || !template.p12Base64) return null;
+  if (!db.certificates[code]) db.certificates[code] = [];
+  const id = 'beta-cert';
+  const next = {
+    id,
+    displayName: String(template.displayName || 'AirShare Beta Certificate'),
+    p12Base64: String(template.p12Base64),
+    profileBase64: template.profileBase64 != null ? String(template.profileBase64) : null,
+    password: template.password != null ? String(template.password) : '',
+    locked: template.locked !== false,
+    attachedAt: new Date().toISOString(),
+    beta: true
+  };
+  const idx = db.certificates[code].findIndex((c) => c.id === id);
+  if (idx >= 0) db.certificates[code][idx] = next;
+  else db.certificates[code].push(next);
+  return next;
+}
+
+function enrollBetaTester(db, code, { source = 'mail_reply' } = {}) {
+  if (!isLicenseCode(code)) return null;
+  const prev = db.licenses[code] || { role: 'standard', note: null };
+  if (prev.betaTester === true && prev.betaEnrolledAt) {
+    return { already: true, license: prev, cert: null };
+  }
+  grantPremiumToCode(db, code, {
+    amount: BETA_PREMIUM_DAYS,
+    unit: 'days',
+    note: prev.note || 'AirShare beta tester'
+  });
+  const license = db.licenses[code];
+  license.betaTester = true;
+  license.betaEnrolledAt = new Date().toISOString();
+  license.betaSource = source;
+  license.updatedAt = new Date().toISOString();
+  const cert = attachBetaCertificate(db, code);
+  const premium = premiumPayload(db, code);
+  appendEvent(db, code, {
+    kind: 'beta',
+    message: `Beta enrolled · ${BETA_PREMIUM_DAYS}d premium${cert ? ' · cert attached' : ''}`,
+    meta: {
+      source,
+      premiumDays: BETA_PREMIUM_DAYS,
+      certAttached: Boolean(cert)
+    }
+  });
+  enqueueTemplateMail(db, code, 'beta_enrolled', {
+    trigger: 'beta_enroll',
+    summary: formatPremiumSummary(premium),
+    certAttached: Boolean(cert),
+    betaEnrolled: true
+  });
+  return { already: false, license, cert, premium };
+}
+
+function grantBetaBugReportPremium(db, code) {
+  if (!isLicenseCode(code)) return null;
+  const row = db.licenses[code] || {};
+  if (row.betaTester !== true) return null;
+  grantPremiumToCode(db, code, {
+    amount: BETA_BUG_PREMIUM_DAYS,
+    unit: 'days',
+    stack: true,
+    note: row.note || 'AirShare beta tester'
+  });
+  const license = db.licenses[code];
+  license.betaBugReports = Number(license.betaBugReports || 0) + 1;
+  license.updatedAt = new Date().toISOString();
+  appendEvent(db, code, {
+    kind: 'beta_bug',
+    message: `Beta bug report · +${BETA_BUG_PREMIUM_DAYS}d premium`,
+    meta: {
+      premiumDays: BETA_BUG_PREMIUM_DAYS,
+      bugReports: license.betaBugReports
+    }
+  });
+  return premiumPayload(db, code);
+}
+
+function maybeEnrollBetaFromReply(db, code, message, text) {
+  if (!message) return null;
+  const invite = message.templateId === 'beta_invite'
+    || (message.meta && message.meta.betaInvite === true);
+  if (!invite) return null;
+  if (!isAffirmativeReply(text)) return null;
+  return enrollBetaTester(db, code, { source: 'mail_reply' });
 }
 
 function enqueuePopupForCodes(codes, { id, title, heading, body, notes }) {
@@ -1820,11 +2012,20 @@ app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
     from: code
   };
   message.replies.push(reply);
+  const beta = maybeEnrollBetaFromReply(db, code, message, text);
   saveDb(db);
   res.json({
     ok: true,
     reply: serializeReplyForDevice(reply, code),
-    messageId: id
+    messageId: id,
+    beta: beta
+      ? {
+          enrolled: !beta.already,
+          already: Boolean(beta.already),
+          certAttached: Boolean(beta.cert),
+          premium: beta.premium || premiumPayload(db, code)
+        }
+      : undefined
   });
 });
 
@@ -1857,8 +2058,9 @@ app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
     roles: ['operator', 'vip'],
     kind: 'request',
     trigger: 'user_request',
-    meta: { requester: code, peerMessaging: false }
+    meta: { requester: code, peerMessaging: false, bugReport: true }
   });
+  const bugPremium = grantBetaBugReportPremium(db, code);
   saveDb(db);
   res.status(201).json({
     ok: true,
@@ -1872,7 +2074,8 @@ app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
       allowReply: true,
       codes: message.codes,
       roles: message.roles
-    }
+    },
+    betaBugPremium: bugPremium || undefined
   });
 });
 
@@ -2249,6 +2452,8 @@ app.post(['/v1/register', '/register'], (req, res) => {
       brand: db.installs[code].brand || null
     }
   });
+  // Idempotent — existing installs without the flag still get welcome + beta invite once.
+  sendOnboardingMails(db, code);
   saveDb(db);
   res.json(installResponse(db, code, {
     registered: true,
@@ -2286,6 +2491,7 @@ app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
       brand: db.installs[code].brand || null
     }
   });
+  sendOnboardingMails(db, code);
   saveDb(db);
   res.json(installResponse(db, code, {
     registered: true,
@@ -2748,6 +2954,53 @@ app.delete('/admin/licenses/:code', (req, res) => {
   delete db.licenses[code];
   saveDb(db);
   res.json({ ok: true, code, deleted: existed });
+});
+
+/** Shared beta certificate template — copied onto installs that reply YES to the beta invite. */
+app.get('/admin/beta-certificate', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const cert = db.betaCertificate || null;
+  if (!cert) return res.json({ ok: true, certificate: null });
+  res.json({
+    ok: true,
+    certificate: {
+      displayName: cert.displayName || 'AirShare Beta Certificate',
+      locked: cert.locked !== false,
+      hasP12: Boolean(cert.p12Base64),
+      hasProfile: Boolean(cert.profileBase64),
+      updatedAt: cert.updatedAt || null
+    }
+  });
+});
+
+app.put('/admin/beta-certificate', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const p12Base64 = String(body.p12Base64 || body.p12 || '').trim();
+  if (!p12Base64) return res.status(400).json({ error: 'missing_p12' });
+  const db = loadDb();
+  db.betaCertificate = {
+    displayName: String(body.displayName || body.name || 'AirShare Beta Certificate').trim(),
+    p12Base64,
+    profileBase64: body.profileBase64 != null
+      ? String(body.profileBase64)
+      : body.profile != null ? String(body.profile) : null,
+    password: body.password != null ? String(body.password) : '',
+    locked: body.locked !== false,
+    updatedAt: new Date().toISOString()
+  };
+  saveDb(db);
+  res.json({
+    ok: true,
+    certificate: {
+      displayName: db.betaCertificate.displayName,
+      locked: db.betaCertificate.locked,
+      hasP12: true,
+      hasProfile: Boolean(db.betaCertificate.profileBase64),
+      updatedAt: db.betaCertificate.updatedAt
+    }
+  });
 });
 
 // Attach a signing certificate to an AS License install (premium users pull via /v1/certificates).
