@@ -309,14 +309,14 @@ body {
   overflow: hidden;
 }
 .avatar.a {
-  background: #0a1220;
-  border: 1px solid rgba(90,160,255,0.35);
-  padding: 4px;
+  background: transparent;
+  border: 0;
+  padding: 0;
 }
 .avatar.a img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   display: block;
   background: transparent;
 }
@@ -338,8 +338,8 @@ function render() {
   <title>Decrypt.team</title>
   <meta name="description" content="Decrypt.team — FairPlay App Store decrypt from the web. Powered by AirShare." />
   <meta name="theme-color" content="#0c0c0e" />
-  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=2" />
-  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png?v=2" />
+  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=3" />
+  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png?v=3" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
@@ -348,7 +348,7 @@ function render() {
 <body>
   <div class="shell">
     <header class="brand-hero">
-      <img src="/assets/decrypt-team-logo.png?v=2" width="320" height="320" alt="Decrypt.team" />
+      <img src="/assets/decrypt-team-logo.png?v=3" width="320" height="320" alt="Decrypt.team" />
       <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
     </header>
 
@@ -393,7 +393,7 @@ function render() {
 
     <footer class="foot">
       <div class="brand-lock" title="Decrypt.team">
-        <img src="/assets/decrypt-team-logo.png?v=2" width="64" height="64" alt="" />
+        <img src="/assets/decrypt-team-logo.png?v=3" width="64" height="64" alt="" />
       </div>
       <div class="built-by">
         <div class="eyebrow">BUILT BY</div>
@@ -405,7 +405,7 @@ function render() {
         <div class="team-row">
           <div class="person">
             <div class="avatar a" aria-hidden="true">
-              <img src="/assets/airshare-mark-blue.png?v=1" width="32" height="32" alt="" />
+              <img src="/assets/airshare-mark-blue.png?v=2" width="40" height="40" alt="" />
             </div>
             <div>
               <div class="name">MRZEFA</div>
