@@ -44,6 +44,8 @@
     ProxyPassReverse /mail         http://127.0.0.1:3010/mail
     ProxyPass        /panel        http://127.0.0.1:3010/panel
     ProxyPassReverse /panel        http://127.0.0.1:3010/panel
+    ProxyPass        /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPassReverse /decrypt      http://127.0.0.1:3010/decrypt
     ProxyPass        /heartbeat    http://127.0.0.1:3010/heartbeat
     ProxyPassReverse /heartbeat    http://127.0.0.1:3010/heartbeat
     ProxyPass        /appleid      http://127.0.0.1:3010/appleid

@@ -3233,7 +3233,15 @@ app.use((req, _res, next) => {
 app.get(['/', '/index', '/index.html'], (_req, res) => {
   res.type('html').send(airshareSite.render());
 });
-app.get(['/decrypt', '/decrypt/', '/decrypt/index.html'], (_req, res) => {
+app.get([
+  '/decrypt',
+  '/decrypt/',
+  '/decrypt/index.html',
+  // Already proxied by Apache (/v1) — works before /decrypt ProxyPass is added on the VPS.
+  '/v1/decrypt',
+  '/v1/decrypt/',
+  '/v1/decrypt/index.html'
+], (_req, res) => {
   res.type('html').send(airshareDecrypt.render());
 });
 
