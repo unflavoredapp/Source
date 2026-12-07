@@ -111,9 +111,6 @@ struct BrowseView: View {
                             SettingsAccountChip()
                                 .environmentObject(themeManager)
                         },
-                        leadingAccessory: {
-                            browseEllipsisButton(accented: true)
-                        },
                         attachedFooter: {
                             if showSearch {
                                 ChromeConnectedSearchField(
@@ -148,9 +145,6 @@ struct BrowseView: View {
             }
             .toolbar {
                 if !floatingTop, path.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) {
-                        browseEllipsisButton(accented: false)
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         browseTrailingActions(accented: false)
                     }
@@ -190,24 +184,7 @@ struct BrowseView: View {
         }
     }
 
-    /// Vertical ⋮ sits on the left with the theme icon.
-    private func browseEllipsisButton(accented: Bool) -> some View {
-        Button {
-            withAnimation { isEditing.toggle() }
-        } label: {
-            if isEditing {
-                Text("done".localized)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(accented ? accent : .secondary)
-            } else {
-                ChromeEllipsisIcon(accented: accented)
-                    .environmentObject(themeManager)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isEditing ? "done".localized : "edit".localized)
-    }
-
+    /// Trailing cluster: search · plus · ⋮ (ellipsis at the far right).
     private func browseTrailingActions(accented: Bool) -> some View {
         HStack(spacing: 14) {
             Button {
@@ -242,6 +219,21 @@ struct BrowseView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("sources_add".localized)
+
+            Button {
+                withAnimation { isEditing.toggle() }
+            } label: {
+                if isEditing {
+                    Text("done".localized)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accented ? accent : .secondary)
+                } else {
+                    ChromeEllipsisIcon(accented: accented)
+                        .environmentObject(themeManager)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isEditing ? "done".localized : "edit".localized)
         }
     }
 
