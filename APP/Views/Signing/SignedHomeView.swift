@@ -85,16 +85,9 @@ struct SignedHomeView: View {
             }
 
             if floatingTop {
-                VStack(spacing: 0) {
-                    signedChrome
-                    if showSearch {
-                        signedSearchField
-                            .padding(.horizontal, 16)
-                            .padding(.top, 8)
-                    }
-                }
-                .padding(.top, 4)
-                .padding(.bottom, 8)
+                signedChrome
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
             }
         }
         .navigationTitle(floatingTop ? "" : "tab_signed".localized)
@@ -176,7 +169,7 @@ struct SignedHomeView: View {
                         .buttonStyle(.plain)
                     }
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                             showSearch.toggle()
                             if !showSearch { search = "" }
                         }
@@ -192,24 +185,18 @@ struct SignedHomeView: View {
             accountAccessory: {
                 SettingsAccountChip()
                     .environmentObject(themeManager)
+            },
+            attachedFooter: {
+                if showSearch {
+                    ChromeConnectedSearchField(text: $search, placeholder: "Search")
+                        .padding(.horizontal, 12)
+                        .padding(.top, 2)
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
         )
         .environmentObject(themeManager)
-    }
-
-    private var signedSearchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("Search", text: $search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .foregroundStyle(.white)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(Color.white.opacity(0.06))
-        .clipShape(Capsule())
     }
 
     private var emptyCard: some View {

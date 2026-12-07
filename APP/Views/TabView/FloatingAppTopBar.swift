@@ -170,36 +170,12 @@ struct FloatingAppTopBar: View {
             .padding(.vertical, floating ? 6 : 10)
 
             if isSearchExpanded {
-                HStack(spacing: 10) {
-                    Image(systemName: FlatChrome.symbol(.search))
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
-
-                    TextField("search_placeholder".localized, text: $searchText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($fieldFocused)
-                        .foregroundStyle(.primary)
-                        .submitLabel(.search)
-                        .onSubmit(onSubmitSearch)
-
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 15))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(FlatChrome.elevated)
+                ChromeConnectedSearchField(
+                    text: $searchText,
+                    placeholder: "search_placeholder".localized,
+                    onSubmit: onSubmitSearch
                 )
+                .focused($fieldFocused)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -213,9 +189,61 @@ struct FloatingAppTopBar: View {
     }
 }
 
+/// Search field that sits inside floating top chrome — no separate pill fill.
+struct ChromeConnectedSearchField: View {
+    @Binding var text: String
+    var placeholder: String = "Search"
+    var onSubmit: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            TextField(placeholder, text: $text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(size: 15))
+                .foregroundStyle(.primary)
+                .submitLabel(.search)
+                .onSubmit { onSubmit?() }
+
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+    }
+}
+
+/// Vertical ⋮ used for overflow / Edit on chrome trailing clusters.
+struct ChromeEllipsisIcon: View {
+    var accented: Bool = true
+    @EnvironmentObject private var themeManager: ThemeManager
+
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(accented ? themeManager.accentColor : Color.secondary)
+            .rotationEffect(.degrees(90))
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+    }
+}
+
 /// AirShare `TabTitleBar` — palette · centered title (+ optional icon) · trailing;
 /// optional account chip under leading, optional caption under title.
-struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitle: View, LeadingAccessory: View>: View {
+/// Optional `attachedFooter` (e.g. connected search) stays inside the glass pill.
+struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitle: View, LeadingAccessory: View, AttachedFooter: View>: View {
     let title: String
     var leadingSystemImage: String? = nil
     var leadingAction: (() -> Void)? = nil
@@ -232,6 +260,8 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     @ViewBuilder var underTitle: () -> UnderTitle
     /// Optional control(s) immediately after the leading icon (e.g. device picker on Decrypt).
     @ViewBuilder var leadingAccessory: () -> LeadingAccessory
+    /// Connected footer inside the glass (search field) — DELvEKBot-style.
+    @ViewBuilder var attachedFooter: () -> AttachedFooter
     /// When false, caller wraps this bar (+ optional attached footer) in floating chrome itself.
     var appliesFloatingChrome: Bool = true
 
@@ -325,6 +355,9 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
                 .padding(.vertical, 6)
                 .background(Color.white.opacity(0.04))
             }
+
+            // Connected search / footer — same glass as the title row (not a detached pill).
+            attachedFooter()
         }
         .modifier(TopBarFloatingChrome(enabled: appliesFloatingChrome))
     }
@@ -360,7 +393,7 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     }
 }
 
-extension ChromeTopBar where Account == EmptyView, TitleLeading == EmptyView, UnderTitle == EmptyView, LeadingAccessory == EmptyView {
+extension ChromeTopBar where Account == EmptyView, TitleLeading == EmptyView, UnderTitle == EmptyView, LeadingAccessory == EmptyView, AttachedFooter == EmptyView {
     init(
         title: String,
         leadingSystemImage: String? = nil,
@@ -382,11 +415,12 @@ extension ChromeTopBar where Account == EmptyView, TitleLeading == EmptyView, Un
         self.titleLeading = { EmptyView() }
         self.underTitle = { EmptyView() }
         self.leadingAccessory = { EmptyView() }
+        self.attachedFooter = { EmptyView() }
         self.appliesFloatingChrome = true
     }
 }
 
-extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView, LeadingAccessory == EmptyView {
+extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView, LeadingAccessory == EmptyView, AttachedFooter == EmptyView {
     init(
         title: String,
         leadingSystemImage: String? = nil,
@@ -410,12 +444,13 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView,
         self.titleLeading = { EmptyView() }
         self.underTitle = { EmptyView() }
         self.leadingAccessory = { EmptyView() }
+        self.attachedFooter = { EmptyView() }
         self.appliesFloatingChrome = true
     }
 }
 
-extension ChromeTopBar where LeadingAccessory == EmptyView {
-    /// Convenience when callers omit `leadingAccessory` (memberwise still covers the full form).
+extension ChromeTopBar where LeadingAccessory == EmptyView, AttachedFooter == EmptyView {
+    /// Convenience when callers omit `leadingAccessory` / `attachedFooter` (memberwise still covers the full form).
     init(
         title: String,
         leadingSystemImage: String? = nil,
@@ -441,7 +476,74 @@ extension ChromeTopBar where LeadingAccessory == EmptyView {
         self.titleLeading = titleLeading
         self.underTitle = underTitle
         self.leadingAccessory = { EmptyView() }
+        self.attachedFooter = { EmptyView() }
         self.appliesFloatingChrome = true
+    }
+}
+
+extension ChromeTopBar where LeadingAccessory == EmptyView {
+    /// Convenience with connected `attachedFooter` (search) but no leading accessory.
+    init(
+        title: String,
+        leadingSystemImage: String? = nil,
+        leadingAction: (() -> Void)? = nil,
+        centerCaption: String? = nil,
+        accountRowCaption: String? = nil,
+        showsAccountRow: Bool = false,
+        centersTitleInZStack: Bool = false,
+        appliesFloatingChrome: Bool = true,
+        @ViewBuilder trailing: @escaping () -> Trailing,
+        @ViewBuilder accountAccessory: @escaping () -> Account,
+        @ViewBuilder titleLeading: @escaping () -> TitleLeading,
+        @ViewBuilder underTitle: @escaping () -> UnderTitle,
+        @ViewBuilder attachedFooter: @escaping () -> AttachedFooter
+    ) {
+        self.title = title
+        self.leadingSystemImage = leadingSystemImage
+        self.leadingAction = leadingAction
+        self.centerCaption = centerCaption
+        self.accountRowCaption = accountRowCaption
+        self.showsAccountRow = showsAccountRow
+        self.centersTitleInZStack = centersTitleInZStack
+        self.trailing = trailing
+        self.accountAccessory = accountAccessory
+        self.titleLeading = titleLeading
+        self.underTitle = underTitle
+        self.leadingAccessory = { EmptyView() }
+        self.attachedFooter = attachedFooter
+        self.appliesFloatingChrome = appliesFloatingChrome
+    }
+}
+
+extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView, LeadingAccessory == EmptyView {
+    /// Account-row chrome with connected search footer.
+    init(
+        title: String,
+        leadingSystemImage: String? = nil,
+        leadingAction: (() -> Void)? = nil,
+        centerCaption: String? = nil,
+        accountRowCaption: String? = nil,
+        showsAccountRow: Bool = false,
+        centersTitleInZStack: Bool = false,
+        appliesFloatingChrome: Bool = true,
+        @ViewBuilder trailing: @escaping () -> Trailing,
+        @ViewBuilder accountAccessory: @escaping () -> Account,
+        @ViewBuilder attachedFooter: @escaping () -> AttachedFooter
+    ) {
+        self.title = title
+        self.leadingSystemImage = leadingSystemImage
+        self.leadingAction = leadingAction
+        self.centerCaption = centerCaption
+        self.accountRowCaption = accountRowCaption
+        self.showsAccountRow = showsAccountRow
+        self.centersTitleInZStack = centersTitleInZStack
+        self.trailing = trailing
+        self.accountAccessory = accountAccessory
+        self.titleLeading = { EmptyView() }
+        self.underTitle = { EmptyView() }
+        self.leadingAccessory = { EmptyView() }
+        self.attachedFooter = attachedFooter
+        self.appliesFloatingChrome = appliesFloatingChrome
     }
 }
 

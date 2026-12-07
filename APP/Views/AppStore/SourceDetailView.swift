@@ -163,17 +163,9 @@ struct SourceDetailView: View {
 
             // Float over content like the bottom tab pill (glass reads over list, not solid black).
             if floatingTop {
-                VStack(spacing: 0) {
-                    sourceChrome
-                    if showSearch {
-                        sourceSearchField
-                            .padding(.horizontal, 16)
-                            .padding(.top, 8)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
-                .padding(.top, 6)
-                .padding(.bottom, 8)
+                sourceChrome
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -206,9 +198,12 @@ struct SourceDetailView: View {
                 VStack(spacing: 0) {
                     countBar
                     if showSearch {
-                        sourceSearchField
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
+                        ChromeConnectedSearchField(
+                            text: $search,
+                            placeholder: "Search \(current.name)"
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                     }
                 }
                 .background(FlatChrome.canvas.opacity(0.96))
@@ -270,6 +265,18 @@ struct SourceDetailView: View {
             },
             underTitle: {
                 EmptyView()
+            },
+            attachedFooter: {
+                if showSearch {
+                    ChromeConnectedSearchField(
+                        text: $search,
+                        placeholder: "Search \(current.name)"
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 2)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
         )
         .environmentObject(themeManager)
@@ -278,7 +285,7 @@ struct SourceDetailView: View {
     private var sourceTrailingActions: some View {
         HStack(spacing: 14) {
             Button {
-                withAnimation(.easeInOut(duration: 0.16)) { showSearch.toggle() }
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { showSearch.toggle() }
             } label: {
                 Image(systemName: showSearch ? "xmark" : "magnifyingglass")
                     .font(.system(size: 16, weight: .semibold))
@@ -317,20 +324,6 @@ struct SourceDetailView: View {
                     .foregroundStyle(accent)
             }
         }
-    }
-
-    private var sourceSearchField: some View {
-        TextField("Search \(current.name)", text: $search)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .padding(10)
-            .background(FlatChrome.row)
-            .foregroundStyle(.white)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(FlatChrome.hairline, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     @ViewBuilder

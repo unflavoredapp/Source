@@ -936,13 +936,6 @@ struct DownloadView: SwiftUI.View {
     // Qualify SwiftUI.View — this file also imports Vapor, which defines View.
     private var libraryTrailingActions: some SwiftUI.View {
         HStack(spacing: 14) {
-            Button(isEditing ? "done".localized : "edit".localized) {
-                SoundEffects.play(.tap)
-                withAnimation { isEditing.toggle() }
-            }
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(accent)
-
             Menu {
                 Button {
                     SoundEffects.play(.tap)
@@ -962,6 +955,7 @@ struct DownloadView: SwiftUI.View {
                 Image(systemName: "plus")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(accent)
+                    .frame(width: 28, height: 28)
             }
             .accessibilityLabel("library_import_ipa".localized)
 
@@ -992,6 +986,23 @@ struct DownloadView: SwiftUI.View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("decrypted_files_title".localized)
+
+            // Edit → vertical ⋮ at the end of the trailing cluster.
+            Button {
+                SoundEffects.play(.tap)
+                withAnimation { isEditing.toggle() }
+            } label: {
+                if isEditing {
+                    Text("done".localized)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accent)
+                } else {
+                    ChromeEllipsisIcon(accented: true)
+                        .environmentObject(themeManager)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isEditing ? "done".localized : "edit".localized)
         }
     }
 
