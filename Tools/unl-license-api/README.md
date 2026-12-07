@@ -49,6 +49,8 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); optional `roles` audience filter; optional `groupId` for role-group join; beta testers earn extra premium on bug reports |
 | `GET` | `/v1/role-groups` | AS License | List joinable custom role groups + membership |
 | `GET` | `/decrypt` or `/v1/decrypt` | no | Public website: App Store URL/name → versions → call phone to decrypt |
+| `GET` | `/` on `decrypt.team` (or `/team`) | no | Decrypt.team landing (search 5/page + changelog + live stats) |
+| `GET`/`POST` | `/v1/platform/stats` | no | Live platform counters for the Decrypt.team landing |
 | `GET` | `/v1/store/search` | no | App Store search / URL resolve |
 | `GET` | `/v1/store/versions` | no | Version history (same sources as the app) |
 | `POST` | `/v1/web/decrypt` | AS License in body | Queue a decrypt job for that phone |
@@ -144,6 +146,19 @@ sudo systemctl reload apache2
 sudo certbot --apache -d airshare.lol -d www.airshare.lol \
   --non-interactive --agree-tos --email admin@airshare.lol --redirect
 ```
+
+**Decrypt.team:** point DNS for `decrypt.team` (+ `www`) at the same VPS, then:
+
+```bash
+sudo mkdir -p /var/www/decrypt.team
+sudo cp apache-decrypt.team.conf.example /etc/apache2/sites-available/decrypt.team.conf
+sudo a2ensite decrypt.team
+sudo systemctl reload apache2
+sudo certbot --apache -d decrypt.team -d www.decrypt.team \
+  --non-interactive --agree-tos --email admin@decrypt.team --redirect
+```
+
+Express serves the Decrypt.team landing when `Host` is `decrypt.team` (FairPlay UI stays at `/decrypt`, same `/v1/web/decrypt` jobs as airshare.lol). Preview the landing on airshare before DNS lands: `https://airshare.lol/team`.
 
 Until that vhost + cert exist, `airshare.lol` may hit another site on the same IP (e.g. DELvEK panel). Confirm with:
 

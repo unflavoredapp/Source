@@ -1434,6 +1434,24 @@ function render() {
     downloadBtn.click();
   });
   updateDock();
+
+  // Deep-link from Decrypt.team landing: /decrypt?id=<adamId> or ?q=<name>
+  (async function bootFromQuery() {
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      const id = (params.get('id') || params.get('adamId') || '').trim();
+      const q = (params.get('q') || params.get('query') || '').trim();
+      if (id) {
+        $('query').value = id;
+        await openApp({ trackId: id, trackName: 'App', artworkUrl512: '', version: '' });
+        return;
+      }
+      if (q) {
+        $('query').value = q;
+        await doSearch();
+      }
+    } catch (_) {}
+  })();
 })();
   </script>
 </body>
