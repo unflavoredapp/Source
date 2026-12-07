@@ -7,59 +7,57 @@ ${landingStyles}
 body {
   place-items: stretch;
   align-items: start;
-  padding: 28px 16px 56px;
+  padding: 0;
+  padding-bottom: 96px;
 }
 main.decrypt {
-  width: min(920px, 100%);
+  width: min(720px, 100%);
   margin: 0 auto;
   text-align: left;
+  padding: 20px 16px 28px;
 }
 .decrypt .top {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 28px;
+  gap: 12px;
+  margin-bottom: 18px;
 }
 .decrypt .top .mark {
-  width: 48px;
-  height: 48px;
+  width: 42px;
+  height: 42px;
   margin: 0;
-  border-radius: 14px;
+  border-radius: 12px;
   animation: none;
 }
-.decrypt .top .mark svg { width: 26px; height: 26px; }
+.decrypt .top .mark svg { width: 22px; height: 22px; }
 .decrypt .brand {
   font-family: "Bebas Neue", Impact, sans-serif;
-  font-size: 1.7rem;
+  font-size: 1.55rem;
   letter-spacing: 0.05em;
   line-height: 1;
 }
 .decrypt .brand span { color: var(--accent); }
-.decrypt h2 {
-  margin: 0 0 8px;
-  font-family: "Bebas Neue", Impact, sans-serif;
-  font-size: clamp(2.2rem, 7vw, 3.4rem);
-  letter-spacing: 0.03em;
-  line-height: 0.95;
-  font-weight: 400;
+.decrypt .back {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.92rem;
+  padding: 0;
+  cursor: pointer;
+  margin-bottom: 14px;
 }
-.decrypt .lede {
-  margin: 0 0 22px;
-  color: var(--muted);
-  font-size: 1rem;
-  max-width: 42rem;
-  line-height: 1.5;
-}
-.decrypt .panel {
+.decrypt .search-panel {
   border: 1px solid var(--line);
-  border-radius: 22px;
+  border-radius: 18px;
   background: rgba(255,255,255,0.03);
-  padding: 18px;
-  margin-bottom: 18px;
+  padding: 14px;
+  margin-bottom: 14px;
 }
 .decrypt label {
   display: block;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -71,18 +69,18 @@ main.decrypt {
   gap: 10px;
   flex-wrap: wrap;
 }
-.decrypt input, .decrypt select {
-  flex: 1 1 220px;
+.decrypt input {
+  flex: 1 1 200px;
   min-width: 0;
   border: 1px solid var(--line);
   background: rgba(0,0,0,0.35);
   color: var(--ink);
   border-radius: 14px;
-  padding: 14px 16px;
+  padding: 13px 14px;
   font: inherit;
-  font-size: 0.98rem;
+  font-size: 0.96rem;
 }
-.decrypt input:focus, .decrypt select:focus {
+.decrypt input:focus {
   outline: 2px solid rgba(255,122,40,0.45);
   outline-offset: 1px;
 }
@@ -90,6 +88,10 @@ main.decrypt {
   border: 0;
   cursor: pointer;
   text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 .decrypt .btn:disabled {
   opacity: 0.45;
@@ -98,7 +100,7 @@ main.decrypt {
 .decrypt .hint {
   margin: 10px 0 0;
   color: var(--muted);
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   line-height: 1.4;
 }
 .decrypt .err {
@@ -106,19 +108,18 @@ main.decrypt {
   font-size: 0.9rem;
   margin-top: 10px;
 }
-.decrypt .apps, .decrypt .versions {
+.decrypt .apps {
   display: grid;
   gap: 10px;
-  margin-top: 14px;
 }
-.decrypt .app, .decrypt .ver {
+.decrypt .app {
   display: grid;
-  grid-template-columns: 56px 1fr auto;
+  grid-template-columns: 64px 1fr auto;
   gap: 12px;
   align-items: center;
   padding: 12px;
-  border-radius: 16px;
-  border: 1px solid transparent;
+  border-radius: 18px;
+  border: 1px solid var(--line);
   background: rgba(0,0,0,0.28);
   cursor: pointer;
   text-align: left;
@@ -126,24 +127,22 @@ main.decrypt {
   font: inherit;
   width: 100%;
 }
-.decrypt .ver { grid-template-columns: 1fr auto; }
-.decrypt .app:hover, .decrypt .ver:hover,
-.decrypt .app.active, .decrypt .ver.active {
+.decrypt .app:hover {
   border-color: rgba(255,122,40,0.55);
   background: rgba(255,122,40,0.08);
 }
 .decrypt .app img {
-  width: 56px;
-  height: 56px;
-  border-radius: 12px;
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
   object-fit: cover;
   background: #222;
 }
-.decrypt .app .name, .decrypt .ver .name {
+.decrypt .app .name {
   font-weight: 600;
-  font-size: 0.98rem;
+  font-size: 1rem;
 }
-.decrypt .app .meta, .decrypt .ver .meta {
+.decrypt .app .meta {
   color: var(--muted);
   font-size: 0.82rem;
   margin-top: 3px;
@@ -153,27 +152,233 @@ main.decrypt {
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border-radius: 999px;
   background: rgba(255,122,40,0.18);
   color: var(--accent);
 }
+
+/* ── Detail ───────────────────────────────────────── */
+.decrypt .detail-hero {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 18px;
+}
+.decrypt .detail-hero img.icon {
+  width: 88px;
+  height: 88px;
+  border-radius: 20px;
+  object-fit: cover;
+  background: #1a1a1c;
+  box-shadow: 0 12px 28px rgba(0,0,0,0.35);
+}
+.decrypt .detail-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.decrypt .detail-seller {
+  margin: 6px 0 0;
+  color: var(--accent);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.decrypt .detail-bundle {
+  margin: 4px 0 0;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  word-break: break-all;
+  opacity: 0.9;
+}
+.decrypt .stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+.decrypt .stat {
+  text-align: center;
+  padding: 10px 6px;
+  border-radius: 14px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--line);
+}
+.decrypt .stat .v {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+.decrypt .stat .k {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.decrypt .edition {
+  margin: 0 0 8px;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.decrypt .bullets {
+  margin: 0 0 20px;
+  padding: 0 0 0 1.1rem;
+  color: #ddd8cf;
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+.decrypt .bullets li { margin: 0 0 6px; }
+.decrypt .section-label {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.decrypt .shots {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 22px;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+}
+.decrypt .shots img {
+  flex: 0 0 auto;
+  width: min(42vw, 180px);
+  height: auto;
+  aspect-ratio: 9 / 19.5;
+  object-fit: cover;
+  border-radius: 16px;
+  background: #151518;
+  border: 1px solid var(--line);
+  scroll-snap-align: start;
+}
+.decrypt .versions {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.decrypt .ver {
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(0,0,0,0.28);
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  width: 100%;
+}
+.decrypt .ver:hover, .decrypt .ver.active {
+  border-color: rgba(255,122,40,0.55);
+  background: rgba(255,122,40,0.08);
+}
+.decrypt .ver .dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  box-shadow: inset 0 0 0 3px transparent;
+}
+.decrypt .ver.active .dot {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 3px rgba(10,10,11,0.85);
+}
+.decrypt .ver .name { font-weight: 700; font-size: 0.95rem; }
+.decrypt .ver .meta { color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
+.decrypt .license-card {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255,255,255,0.03);
+  padding: 14px;
+  margin-bottom: 14px;
+}
 .decrypt .status {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.86rem;
-  line-height: 1.55;
+  font-size: 0.82rem;
+  line-height: 1.5;
   white-space: pre-wrap;
   color: #d7d2c8;
+  margin-top: 10px;
 }
-.decrypt .footer-nav {
-  margin-top: 28px;
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
+.decrypt .dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: rgba(8,8,10,0.94);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(14px);
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
 }
+.decrypt .dock-inner {
+  width: min(720px, 100%);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 56px 1fr 56px;
+  gap: 10px;
+  align-items: center;
+}
+.decrypt .dock-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  text-decoration: none;
+  padding: 0;
+}
+.decrypt .dock-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.decrypt .dock-btn svg { width: 22px; height: 22px; }
+.decrypt .dock-center {
+  text-align: center;
+  min-width: 0;
+}
+.decrypt .dock-center .made {
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.decrypt .dock-center .powered {
+  margin-top: 2px;
+  color: var(--accent);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.decrypt .hidden { display: none !important; }
 @media (max-width: 640px) {
-  .decrypt .app { grid-template-columns: 48px 1fr; }
-  .decrypt .app .pill { grid-column: 2; justify-self: start; }
+  .decrypt .app { grid-template-columns: 56px 1fr; }
+  .decrypt .app .pill { display: none; }
+  .decrypt .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .decrypt .detail-hero { grid-template-columns: 76px 1fr; }
+  .decrypt .detail-hero img.icon { width: 76px; height: 76px; border-radius: 18px; }
 }
 `;
 
@@ -185,18 +390,32 @@ const MARK_SVG = `
   </svg>
 `.trim();
 
+const ICON_DOWNLOAD = `
+<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <path d="M12 3v12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <path d="M7 11l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5 20h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+</svg>`.trim();
+
+const ICON_SIGN = `
+<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <path d="M4 17c2.5-1 4.5-4.5 6-4.5S13 16 15.5 16 20 12 20 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <path d="M14 7l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <path d="M16.5 5.5l2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+</svg>`.trim();
+
 function render() {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Decrypt · AirShare.lol</title>
-  <meta name="description" content="Look up any App Store URL or app name, list versions, and decrypt on your AirShare phone." />
+  <meta name="description" content="Search any App Store app, open its detail page, decrypt on your phone, and download the IPA." />
   <meta name="theme-color" content="#0a0a0b" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
   <style>${pageStyles}</style>
 </head>
 <body>
@@ -205,57 +424,85 @@ function render() {
       <div class="mark">${MARK_SVG}</div>
       <div class="brand">Air<span>Share</span>.lol</div>
     </div>
-    <h2>Decrypt</h2>
-    <p class="lede">Paste an App Store URL or app name, pick a version, then sync to your phone. AirShare grabs it natively, decrypts on-device, and posts the IPA back here.</p>
 
-    <section class="panel">
-      <label for="query">App Store URL or name</label>
-      <div class="row">
-        <input id="query" type="search" placeholder="https://apps.apple.com/…/id389801252 or Instagram" autocomplete="off" />
-        <button class="btn" id="searchBtn" type="button">Look up</button>
+    <section id="browseView">
+      <div class="search-panel">
+        <label for="query">Find an app</label>
+        <div class="row">
+          <input id="query" type="search" placeholder="App name or App Store URL" autocomplete="off" />
+          <button class="btn" id="searchBtn" type="button">Search</button>
+        </div>
+        <p class="hint">Shows matching apps — tap one for the full detail page, versions, and decrypt.</p>
+        <div id="searchErr" class="err" hidden></div>
       </div>
-      <p class="hint">Same catalog sources as the app — iTunes search plus version history.</p>
-      <div id="searchErr" class="err" hidden></div>
       <div id="apps" class="apps" hidden></div>
     </section>
 
-    <section class="panel" id="versionsPanel" hidden>
-      <label>Versions</label>
+    <section id="detailView" class="hidden">
+      <button type="button" class="back" id="backBtn">← Apps</button>
+      <div class="detail-hero">
+        <img class="icon" id="detailIcon" alt="" />
+        <div>
+          <h1 class="detail-title" id="detailTitle"></h1>
+          <p class="detail-seller" id="detailSeller"></p>
+          <p class="detail-bundle" id="detailBundle"></p>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="v" id="statVersion">—</div><div class="k">Version</div></div>
+        <div class="stat"><div class="v" id="statSize">—</div><div class="k">Size</div></div>
+        <div class="stat"><div class="v" id="statUpdated">—</div><div class="k">Updated</div></div>
+        <div class="stat"><div class="v" id="statRatings">—</div><div class="k">Ratings</div></div>
+      </div>
+      <div class="edition">AirShare decrypt</div>
+      <ul class="bullets" id="detailBullets"></ul>
+      <div id="shotsBlock">
+        <div class="section-label">Screenshots</div>
+        <div class="shots" id="detailShots"></div>
+      </div>
+      <div class="section-label" id="versionsLabel">Versions</div>
       <div id="versions" class="versions"></div>
       <div id="versionsErr" class="err" hidden></div>
-    </section>
-
-    <section class="panel" id="syncPanel" hidden>
-      <label for="code">AS License on your phone</label>
-      <div class="row">
-        <input id="code" type="text" placeholder="AS-XXXXX-XXX-XX" autocomplete="off" spellcheck="false" />
-        <button class="btn" id="decryptBtn" type="button">Call phone</button>
-      </div>
-      <p class="hint">Copy your AS License from AirShare → Settings. Keep the app open (signed into App Store). Prefer AppStoreCTL if you use native install+export.</p>
-      <div id="syncErr" class="err" hidden></div>
-      <pre id="status" class="status" hidden></pre>
-      <div class="row" style="margin-top:14px">
-        <a class="btn" id="downloadBtn" hidden href="#">Download decrypted IPA</a>
+      <div class="license-card">
+        <label for="code">AS License on your phone</label>
+        <div class="row">
+          <input id="code" type="text" placeholder="AS-XXXXX-XXX-XX" autocomplete="off" spellcheck="false" />
+        </div>
+        <p class="hint">Keep AirShare open and signed into the App Store. Download queues decrypt on that phone.</p>
+        <div id="syncErr" class="err" hidden></div>
+        <pre id="status" class="status" hidden></pre>
+        <div class="row" style="margin-top:12px">
+          <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
+        </div>
       </div>
     </section>
-
-    <div class="footer-nav">
-      <a class="btn ghost" href="/">Home</a>
-      <a class="btn ghost" href="/panel/">AS Admin</a>
-    </div>
   </main>
+
+  <div class="dock" id="dock" hidden>
+    <div class="dock-inner">
+      <button type="button" class="dock-btn" id="dockDownload" title="Download / decrypt" aria-label="Download">${ICON_DOWNLOAD}</button>
+      <div class="dock-center">
+        <div class="made">AirShare.lol · Made by ᴍƦᴢᴇꜰΛ</div>
+        <div class="powered" id="dockPowered">Powered by your AS License</div>
+      </div>
+      <button type="button" class="dock-btn" id="dockSign" title="Sign IPA in AirShare" aria-label="Sign IPA">${ICON_SIGN}</button>
+    </div>
+  </div>
+
   <script>
 (function () {
   const $ = (id) => document.getElementById(id);
-  const queryEl = $('query');
+  const browseView = $('browseView');
+  const detailView = $('detailView');
   const appsEl = $('apps');
   const versionsEl = $('versions');
-  const versionsPanel = $('versionsPanel');
-  const syncPanel = $('syncPanel');
   const statusEl = $('status');
   const downloadBtn = $('downloadBtn');
+  const dock = $('dock');
+  const dockPowered = $('dockPowered');
   let selectedApp = null;
   let selectedVersion = null;
+  let versionsCache = [];
   let pollTimer = null;
   let jobId = null;
   let didAutoDownload = false;
@@ -266,14 +513,24 @@ function render() {
     el.hidden = false;
     el.textContent = msg;
   }
-
   function saveCode(code) {
     try { localStorage.setItem('airshare.asCode', code); } catch (_) {}
+    updateDockPowered();
   }
   function loadCode() {
     try { return localStorage.getItem('airshare.asCode') || ''; } catch (_) { return ''; }
   }
+  function updateDockPowered() {
+    const code = ($('code').value || '').trim().toUpperCase();
+    dockPowered.textContent = code
+      ? ('Powered by ' + code)
+      : 'Powered by your AS License';
+  }
   $('code').value = loadCode();
+  updateDockPowered();
+  $('code').addEventListener('input', () => {
+    saveCode($('code').value.trim().toUpperCase());
+  });
 
   async function api(path, opts) {
     const res = await fetch(path, Object.assign({
@@ -288,81 +545,194 @@ function render() {
     return data;
   }
 
+  function formatBytes(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num) || num <= 0) return '—';
+    if (num < 1024) return num + ' B';
+    if (num < 1024 * 1024) return (num / 1024).toFixed(1) + ' KB';
+    if (num < 1024 * 1024 * 1024) return (num / (1024 * 1024)).toFixed(1) + ' MB';
+    return (num / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  }
+
+  function formatUpdated(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+    const days = Math.round((Date.now() - d.getTime()) / 86400000);
+    if (days <= 0) return 'today';
+    if (days === 1) return '1 day ago';
+    if (days < 30) return days + ' days ago';
+    if (days < 365) return Math.max(1, Math.round(days / 30)) + ' mo ago';
+    return Math.max(1, Math.round(days / 365)) + ' yr ago';
+  }
+
+  function descriptionBullets(app) {
+    const text = String(app.description || '').trim();
+    if (!text) {
+      return [
+        'Decrypt on your AirShare phone',
+        'Pick any listed version',
+        'IPA uploads back here when finished'
+      ];
+    }
+    const parts = text
+      .split(/\\r?\\n|[•●▪︎]|\\.\\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 12)
+      .slice(0, 4);
+    return parts.length ? parts : [text.slice(0, 180)];
+  }
+
+  function showBrowse() {
+    selectedApp = null;
+    selectedVersion = null;
+    versionsCache = [];
+    stopPoll();
+    browseView.classList.remove('hidden');
+    detailView.classList.add('hidden');
+    dock.hidden = true;
+  }
+
+  function showDetail() {
+    browseView.classList.add('hidden');
+    detailView.classList.remove('hidden');
+    dock.hidden = false;
+    updateDockPowered();
+  }
+
   function renderApps(items) {
     appsEl.hidden = !items.length;
-    appsEl.innerHTML = items.map((app) => {
+    appsEl.innerHTML = '';
+    items.forEach((app) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'app';
       const art = app.artworkUrl512
-        ? '<img src="' + app.artworkUrl512.replace(/"/g, '') + '" alt="" />'
-        : '<div style="width:56px;height:56px;border-radius:12px;background:#222"></div>';
-      return '<button type="button" class="app" data-id="' + app.trackId + '">'
-        + art
+        ? '<img src="' + String(app.artworkUrl512).replace(/"/g, '') + '" alt="" />'
+        : '<div style="width:64px;height:64px;border-radius:14px;background:#222"></div>';
+      btn.innerHTML = art
         + '<div><div class="name"></div><div class="meta"></div></div>'
-        + '<span class="pill">Select</span></button>';
-    }).join('');
-    Array.from(appsEl.children).forEach((btn, i) => {
-      const app = items[i];
-      btn.querySelector('.name').textContent = app.trackName;
-      btn.querySelector('.meta').textContent = (app.artistName || '') + (app.bundleId ? ' · ' + app.bundleId : '');
-      btn.addEventListener('click', () => selectApp(app, btn));
+        + '<span class="pill">Open</span>';
+      btn.querySelector('.name').textContent = app.trackName || 'App';
+      btn.querySelector('.meta').textContent = [
+        app.artistName || app.sellerName || null,
+        app.version ? ('v' + app.version) : null
+      ].filter(Boolean).join(' · ');
+      btn.addEventListener('click', () => openApp(app));
+      appsEl.appendChild(btn);
     });
   }
 
-  async function selectApp(app, btn) {
+  async function openApp(app) {
     selectedApp = app;
     selectedVersion = null;
-    Array.from(appsEl.querySelectorAll('.app')).forEach((el) => el.classList.remove('active'));
-    if (btn) btn.classList.add('active');
-    versionsPanel.hidden = false;
-    syncPanel.hidden = true;
-    versionsEl.innerHTML = '<p class="hint">Loading versions…</p>';
+    didAutoDownload = false;
+    downloadBtn.hidden = true;
+    statusEl.hidden = true;
+    showErr('syncErr', '');
     showErr('versionsErr', '');
+    showDetail();
+
+    $('detailIcon').src = app.artworkUrl512 || '';
+    $('detailTitle').textContent = app.trackName || 'App';
+    $('detailSeller').textContent = app.sellerName || app.artistName || 'App Store';
+    $('detailBundle').textContent = app.bundleId || '';
+    $('statVersion').textContent = app.version ? ('v' + app.version) : '—';
+    $('statSize').textContent = formatBytes(app.fileSizeBytes);
+    $('statUpdated').textContent = formatUpdated(app.currentVersionReleaseDate);
+    $('statRatings').textContent = app.userRatingCount != null
+      ? Number(app.userRatingCount).toLocaleString()
+      : '—';
+
+    const bullets = $('detailBullets');
+    bullets.innerHTML = '';
+    descriptionBullets(app).forEach((line) => {
+      const li = document.createElement('li');
+      li.textContent = line;
+      bullets.appendChild(li);
+    });
+
+    const shots = Array.isArray(app.screenshotUrls) ? app.screenshotUrls : [];
+    const shotsEl = $('detailShots');
+    shotsEl.innerHTML = '';
+    if (shots.length) {
+      $('shotsBlock').classList.remove('hidden');
+      shots.forEach((url) => {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        img.loading = 'lazy';
+        shotsEl.appendChild(img);
+      });
+    } else {
+      $('shotsBlock').classList.add('hidden');
+    }
+
+    versionsEl.innerHTML = '<p class="hint">Loading versions…</p>';
+    $('versionsLabel').textContent = 'Versions';
     try {
+      // Prefer a full lookup so screenshots/size land even if search was thin.
+      if ((!shots.length || !app.fileSizeBytes) && !app._enriched) {
+        try {
+          const looked = await api('/v1/store/lookup?id=' + encodeURIComponent(app.trackId));
+          if (looked && looked.app) {
+            selectedApp = Object.assign({}, app, looked.app, { _enriched: true });
+            return openApp(selectedApp);
+          }
+        } catch (_) {}
+      }
       const data = await api('/v1/store/versions?id=' + encodeURIComponent(app.trackId));
-      const versions = data.versions || [];
-      if (!versions.length) {
-        versionsEl.innerHTML = '<p class="hint">No version history found — you can still call the current build.</p>';
+      versionsCache = data.versions || [];
+      $('versionsLabel').textContent = versionsCache.length
+        ? (versionsCache.length + ' Versions Available')
+        : 'Versions';
+      if (!versionsCache.length) {
+        versionsEl.innerHTML = '<p class="hint">No history found — current App Store build will be used.</p>';
         selectedVersion = {
           versionString: app.version || 'current',
           versionId: null,
           isCurrent: true
         };
-        syncPanel.hidden = false;
         return;
       }
-      versionsEl.innerHTML = versions.map((v, idx) => {
-        return '<button type="button" class="ver" data-idx="' + idx + '">'
+      versionsEl.innerHTML = '';
+      versionsCache.forEach((v, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ver' + (idx === 0 ? ' active' : '');
+        btn.innerHTML = '<span class="dot" aria-hidden="true"></span>'
           + '<div><div class="name"></div><div class="meta"></div></div>'
-          + '<span class="pill">' + (v.isCurrent ? 'Current' : 'Pick') + '</span></button>';
-      }).join('');
-      Array.from(versionsEl.children).forEach((btn2, i) => {
-        const v = versions[i];
-        btn2.querySelector('.name').textContent = v.versionString || ('build ' + (v.versionId || ''));
-        btn2.querySelector('.meta').textContent = [
-          v.versionId ? ('evid ' + v.versionId) : null,
-          v.releaseDate ? String(v.releaseDate).slice(0, 10) : null
+          + '<span class="pill">' + (v.isCurrent ? 'Current' : 'Pick') + '</span>';
+        btn.querySelector('.name').textContent = 'v' + (v.versionString || (v.versionId || ''));
+        btn.querySelector('.meta').textContent = [
+          v.releaseDate ? formatUpdated(v.releaseDate) : null,
+          v.versionId ? ('evid ' + v.versionId) : null
         ].filter(Boolean).join(' · ');
-        btn2.addEventListener('click', () => {
+        btn.addEventListener('click', () => {
           selectedVersion = v;
           Array.from(versionsEl.querySelectorAll('.ver')).forEach((el) => el.classList.remove('active'));
-          btn2.classList.add('active');
-          syncPanel.hidden = false;
+          btn.classList.add('active');
+          if (v.versionString) $('statVersion').textContent = 'v' + v.versionString;
           downloadBtn.hidden = true;
           statusEl.hidden = true;
         });
+        versionsEl.appendChild(btn);
       });
+      selectedVersion = versionsCache[0];
+      if (selectedVersion && selectedVersion.versionString) {
+        $('statVersion').textContent = 'v' + selectedVersion.versionString;
+      }
     } catch (err) {
       showErr('versionsErr', err.message || 'Could not load versions');
+      versionsEl.innerHTML = '';
     }
   }
 
   async function doSearch() {
-    const q = queryEl.value.trim();
+    const q = $('query').value.trim();
     showErr('searchErr', '');
     appsEl.hidden = true;
-    versionsPanel.hidden = true;
-    syncPanel.hidden = true;
-    selectedApp = null;
-    selectedVersion = null;
+    appsEl.innerHTML = '';
     if (!q) return;
     $('searchBtn').disabled = true;
     try {
@@ -372,9 +742,11 @@ function render() {
         showErr('searchErr', 'No apps found');
         return;
       }
+      showBrowse();
       renderApps(items);
+      // Direct URL / single hit → open detail immediately.
       if (data.resolved || items.length === 1) {
-        await selectApp(items[0], appsEl.children[0]);
+        await openApp(items[0]);
       }
     } catch (err) {
       showErr('searchErr', err.message || 'Lookup failed');
@@ -387,7 +759,6 @@ function render() {
     statusEl.hidden = false;
     statusEl.textContent = Array.isArray(lines) ? lines.join('\\n') : String(lines || '');
   }
-
   function stopPoll() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
@@ -412,10 +783,9 @@ function render() {
         downloadBtn.hidden = false;
         downloadBtn.href = data.downloadPath;
         downloadBtn.setAttribute('download', fileName);
-        downloadBtn.textContent = 'Download decrypted IPA · ' + fileName;
+        downloadBtn.textContent = 'Save IPA · ' + fileName;
         if (!didAutoDownload) {
           didAutoDownload = true;
-          // Kick the IPA download as soon as the phone finishes uploading.
           const a = document.createElement('a');
           a.href = data.downloadPath;
           a.setAttribute('download', fileName);
@@ -428,7 +798,7 @@ function render() {
         stopPoll();
       } else if (job.status === 'failed' || job.status === 'cancelled') {
         if ((job.phase || '') === 'upload_failed' || /upload/i.test(job.error || '')) {
-          showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Call phone again.');
+          showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Download again.');
         }
         stopPoll();
       }
@@ -453,7 +823,7 @@ function render() {
       return;
     }
     saveCode(code);
-    $('decryptBtn').disabled = true;
+    $('dockDownload').disabled = true;
     setStatus('Queuing decrypt on ' + code + '…');
     try {
       const body = {
@@ -481,15 +851,28 @@ function render() {
       showErr('syncErr', err.message || 'Could not queue decrypt');
       statusEl.hidden = true;
     } finally {
-      $('decryptBtn').disabled = false;
+      $('dockDownload').disabled = false;
     }
   }
 
   $('searchBtn').addEventListener('click', doSearch);
-  queryEl.addEventListener('keydown', (e) => {
+  $('query').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') doSearch();
   });
-  $('decryptBtn').addEventListener('click', callPhone);
+  $('backBtn').addEventListener('click', () => {
+    showBrowse();
+    if (appsEl.children.length) appsEl.hidden = false;
+  });
+  $('dockDownload').addEventListener('click', () => {
+    if (!downloadBtn.hidden && downloadBtn.href && downloadBtn.href !== '#') {
+      downloadBtn.click();
+      return;
+    }
+    callPhone();
+  });
+  $('dockSign').addEventListener('click', () => {
+    showErr('syncErr', 'Sign the IPA in AirShare → Signing after it downloads here.');
+  });
 })();
   </script>
 </body>
