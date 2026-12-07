@@ -73,6 +73,7 @@ enum StoreFetchDecryptJobs {
         app: iTunesSearchResult,
         deviceFamily: DeviceFamily = .phone,
         versionId: String? = nil,
+        versionLabel: String? = nil,
         onProgress: @escaping ProgressHandler,
         onTransfer: TransferHandler? = nil
     ) async throws -> URL {
@@ -91,7 +92,8 @@ enum StoreFetchDecryptJobs {
 
         // Pin platform evid for Mac/TV/Watch/Vision so we don't fetch the iOS IPA.
         // Fail closed on pin miss (except TV catalog miss, matching UnifiedDownloadManager).
-        var pinnedVersionId = versionId
+        var pinnedVersionId = versionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if pinnedVersionId?.isEmpty == true { pinnedVersionId = nil }
         if pinnedVersionId == nil, deviceFamily.requiresPlatformVersionPin, app.trackId > 0 {
             let country = AppStore.this.sessionStorefrontCountry
             do {
@@ -127,10 +129,15 @@ enum StoreFetchDecryptJobs {
             )
         }
 
+        // Use the selected marketing version for the request identity/file name —
+        // never the live iTunes "current" version when an older evid was pinned.
+        let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let displayVersion = trimmedLabel.isEmpty ? app.version : trimmedLabel
+
         let downloadId = UnifiedDownloadManager.shared.addDownload(
             bundleIdentifier: app.bundleId,
             name: app.trackName,
-            version: app.version,
+            version: displayVersion,
             identifier: app.trackId,
             iconURL: app.artworkUrl512,
             versionId: pinnedVersionId,
@@ -142,8 +149,13 @@ enum StoreFetchDecryptJobs {
         guard let request = UnifiedDownloadManager.shared.downloadRequests.first(where: { $0.id == downloadId }) else {
             throw JobError.downloadFailed("could not create download request")
         }
+        // If we reused a request, force the evid pin onto it.
+        if let pinnedVersionId, request.versionId != pinnedVersionId {
+            request.versionId = pinnedVersionId
+        }
 
-        await onProgress("Downloading \(app.trackName) \(app.version)…", 1)
+        let evidNote = pinnedVersionId.map { " · evid \($0)" } ?? ""
+        await onProgress("Downloading \(app.trackName) \(displayVersion)\(evidNote)…", 1)
         await onTransfer?(request.runtime)
         UnifiedDownloadManager.shared.startDownload(for: request)
 
@@ -305,18 +317,24 @@ enum StoreFetchDecryptJobs {
         _ target: String,
         deviceFamily: DeviceFamily = .phone,
         versionId: String? = nil,
+        versionLabel: String? = nil,
         onProgress: @escaping ProgressHandler,
         onLog: LogHandler? = nil
     ) async throws -> URL {
         let app = try await resolveApp(target, deviceFamily: deviceFamily)
+        let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let label = trimmedLabel.isEmpty ? app.version : trimmedLabel
+        let evid = versionId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         await onProgress(
-            "Resolved \(app.trackName) (\(app.bundleId)) · \(deviceFamily.displayName)",
+            "Resolved \(app.trackName) (\(app.bundleId)) · \(deviceFamily.displayName) · \(label)"
+                + (evid.isEmpty ? "" : " · evid \(evid)"),
             0
         )
         let package = try await fetch(
             app: app,
             deviceFamily: deviceFamily,
             versionId: versionId,
+            versionLabel: versionLabel,
             onProgress: onProgress
         )
         if deviceFamily == .mac || package.pathExtension.lowercased() == "pkg" {
@@ -324,7 +342,7 @@ enum StoreFetchDecryptJobs {
             await onProgress("Mac package unwrapped", 98)
             return package
         }
-        await onProgress("Downloaded — starting decrypt", 70)
+        await onProgress("Downloaded — starting decrypt (\(label))", 70)
         return try await decrypt(ipaURL: package, onProgress: onProgress, onLog: onLog)
     }
 }

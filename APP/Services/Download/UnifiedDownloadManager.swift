@@ -373,12 +373,17 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         deviceFamily: DeviceFamily = .phone
     ) -> UUID {
 
+        // Include evid in the match key so picking an older App Store build does not
+        // reuse a "current version" download request (same marketing version string /
+        // different externalVersionId used to return the wrong IPA).
+        let wantedEvid = normalizedVersionId(versionId)
         if let existing = downloadRequests.first(where: {
             $0.bundleIdentifier == bundleIdentifier
                 && $0.version == version
                 && $0.package.isTestFlight == isTestFlight
                 && $0.package.deviceFamily == deviceFamily
                 && (bundleIdentifier.isEmpty ? $0.name == name : true)
+                && normalizedVersionId($0.versionId) == wantedEvid
         }) {
             return existing.id
         }
@@ -801,6 +806,10 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
             idmsToken: account.idmsToken,
             kbsync: account.kbsync
         )
+    }
+
+    private func normalizedVersionId(_ value: String?) -> String {
+        (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func songVersionId(fromRawMetadata metadata: Any?) -> String? {

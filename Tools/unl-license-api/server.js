@@ -4542,9 +4542,17 @@ app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
   const id = newJobId();
   const now = new Date().toISOString();
   const trackName = body.trackName != null ? String(body.trackName) : null;
-  const versionString = body.versionString != null ? String(body.versionString) : null;
-  const versionId = body.versionId != null ? String(body.versionId) : null;
-  const queueLabel = `Queued · ${trackName || adamId}${versionString ? ` · ${versionString}` : ''}`;
+  const versionString = body.versionString != null ? String(body.versionString).trim() : null;
+  const versionId = body.versionId != null ? String(body.versionId).trim() : null;
+  if (!versionId) {
+    return res.status(400).json({
+      error: 'missing_version_id',
+      message: 'Pick a specific App Store version (evid) before decrypting'
+    });
+  }
+  const queueLabel = `Queued · ${trackName || adamId}`
+    + (versionString ? ` · ${versionString}` : '')
+    + ` · evid ${versionId}`;
   const job = {
     id,
     code,

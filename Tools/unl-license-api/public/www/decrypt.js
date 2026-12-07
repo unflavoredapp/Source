@@ -996,9 +996,23 @@ function render() {
       return;
     }
     const code = HARDCODED_AS_CODE;
+    const versionString = (selectedVersion && selectedVersion.versionString)
+      || selectedApp.version
+      || null;
+    const versionId = (selectedVersion && selectedVersion.versionId)
+      ? String(selectedVersion.versionId)
+      : null;
+    if (!versionId) {
+      showErr('syncErr', 'Pick a version with an App Store evid before decrypting');
+      appendLogLines([{ at: new Date().toISOString(), message: 'Missing version evid — pick a version row first' }]);
+      return;
+    }
     $('dockDownload').disabled = true;
     $('dockDecrypt').disabled = true;
-    appendLogLines([{ at: new Date().toISOString(), message: 'Queuing decrypt…' }]);
+    appendLogLines([{
+      at: new Date().toISOString(),
+      message: 'Queuing decrypt · v' + (versionString || '?') + ' · evid ' + versionId
+    }]);
     try {
       const body = {
         code,
@@ -1006,8 +1020,8 @@ function render() {
         bundleId: selectedApp.bundleId,
         trackName: selectedApp.trackName,
         artworkUrl: selectedApp.artworkUrl512,
-        versionString: (selectedVersion && selectedVersion.versionString) || selectedApp.version || null,
-        versionId: (selectedVersion && selectedVersion.versionId) || null
+        versionString,
+        versionId
       };
       const data = await api('/v1/web/decrypt', {
         method: 'POST',
@@ -1017,7 +1031,7 @@ function render() {
       appendLogLines((data.job && data.job.logs) || []);
       appendLogLines([{
         at: new Date().toISOString(),
-        message: 'Queued · ' + jobId + ' — waiting for phone to claim'
+        message: 'Queued · ' + jobId + ' · v' + (versionString || '?') + ' · evid ' + versionId + ' — waiting for phone to claim'
       }]);
       startLogStream(jobId);
     } catch (err) {
