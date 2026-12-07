@@ -53,7 +53,7 @@ body {
   height: auto;
   display: block;
   background: transparent;
-  filter: drop-shadow(0 18px 40px rgba(255,122,40,0.22));
+  filter: none;
 }
 .brand-hero p {
   margin: 0;
@@ -338,8 +338,8 @@ function render() {
   <title>Decrypt.team</title>
   <meta name="description" content="Decrypt.team — FairPlay App Store decrypt from the web. Powered by AirShare." />
   <meta name="theme-color" content="#000000" />
-  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=6" />
-  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png?v=6" />
+  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=7" />
+  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png?v=7" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
@@ -348,7 +348,7 @@ function render() {
 <body>
   <div class="shell">
     <header class="brand-hero">
-      <img src="/assets/decrypt-team-logo.png?v=6" width="320" height="320" alt="Decrypt.team" />
+      <img src="/assets/decrypt-team-logo.png?v=7" width="320" height="320" alt="Decrypt.team" />
       <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
     </header>
 
@@ -393,7 +393,7 @@ function render() {
 
     <footer class="foot">
       <div class="brand-lock" title="Decrypt.team">
-        <img src="/assets/decrypt-team-logo.png?v=6" width="64" height="64" alt="" />
+        <img src="/assets/decrypt-team-logo.png?v=7" width="64" height="64" alt="" />
       </div>
       <div class="built-by">
         <div class="eyebrow">BUILT BY</div>
