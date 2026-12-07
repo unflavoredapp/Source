@@ -154,14 +154,15 @@ final class RemoteDecryptWorker: ObservableObject {
                 }
             )
 
+            // Upload stays in the 99% band so overall progress never jumps backward from 98.
             lastStatus = "Uploading \(output.lastPathComponent)…"
             _ = await UnLAPIClient.patchJob(
                 id: jobId,
                 phase: "uploading",
                 status: "running",
                 meta: [
-                    "progressMessage": "Uploading \(output.lastPathComponent)",
-                    "progressPercent": 90
+                    "progressMessage": "Uploading \(output.lastPathComponent)… 99%",
+                    "progressPercent": 99
                 ]
             )
             var ok = false
@@ -173,8 +174,8 @@ final class RemoteDecryptWorker: ObservableObject {
                         phase: "uploading",
                         status: "running",
                         meta: [
-                            "progressMessage": "Retrying upload \(attempt)/3 · \(output.lastPathComponent)",
-                            "progressPercent": 90
+                            "progressMessage": "Retrying upload \(attempt)/3 · \(output.lastPathComponent)… 99%",
+                            "progressPercent": 99
                         ]
                     )
                 }
