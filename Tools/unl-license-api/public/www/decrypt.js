@@ -12,8 +12,12 @@ body {
   max-width: 100%;
   overflow-x: hidden;
   padding: 0;
-  /* Keep page content (incl. wrapped Save IPA) clear of the fixed dock. */
-  padding-bottom: calc(168px + env(safe-area-inset-bottom, 0px));
+  /* Clear the fixed Decrypt/Download dock + iOS Safari chrome. */
+  padding-bottom: calc(220px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(220px + env(safe-area-inset-bottom, 0px));
+}
+html {
+  scroll-padding-bottom: calc(220px + env(safe-area-inset-bottom, 0px));
 }
 main.decrypt {
   width: min(720px, 100%);
@@ -301,7 +305,9 @@ main.decrypt {
 .decrypt .shots {
   display: flex;
   gap: 10px;
+  align-items: flex-start;
   overflow-x: auto;
+  overflow-y: visible;
   max-width: 100%;
   min-width: 0;
   padding-bottom: 8px;
@@ -311,10 +317,12 @@ main.decrypt {
 }
 .decrypt .shots img {
   flex: 0 0 auto;
-  width: min(42vw, 180px);
+  width: min(46vw, 200px);
   height: auto;
-  aspect-ratio: 9 / 19.5;
-  object-fit: cover;
+  max-height: min(70vh, 560px);
+  /* Show the full App Store shot — never crop with cover/forced aspect. */
+  object-fit: contain;
+  object-position: top center;
   border-radius: 16px;
   background: #151518;
   border: 1px solid var(--line);
@@ -386,15 +394,28 @@ main.decrypt {
   border-radius: 14px;
   border: 1px solid rgba(255,122,40,0.45);
   background: rgba(255,122,40,0.08);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.decrypt .picked-version > div:first-child {
+  min-width: 0;
+  overflow: hidden;
 }
 .decrypt .picked-version .label {
   font-weight: 700;
   font-size: 0.95rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .decrypt .picked-version .meta {
   color: var(--muted);
   font-size: 0.76rem;
   margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .decrypt .picked-version .change {
   border: 1px solid var(--line);
@@ -443,7 +464,8 @@ main.decrypt {
   border-radius: 16px;
   background: rgba(255,255,255,0.03);
   padding: 14px;
-  margin-bottom: 14px;
+  /* Extra space so the fixed dock never covers the last log lines. */
+  margin-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
 }
 .decrypt .license-card:not(:has(:not([hidden]))),
 .decrypt .license-card.is-empty {
@@ -463,10 +485,11 @@ main.decrypt {
 }
 .decrypt .log-panel {
   margin-top: 12px;
+  margin-bottom: 8px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: #070708;
-  overflow: hidden;
+  overflow: visible;
 }
 .decrypt .log-panel .log-head {
   display: flex;
@@ -475,6 +498,7 @@ main.decrypt {
   align-items: center;
   padding: 8px 12px;
   border-bottom: 1px solid var(--line);
+  border-radius: 14px 14px 0 0;
   color: var(--muted);
   font-size: 0.68rem;
   font-weight: 700;
@@ -483,17 +507,27 @@ main.decrypt {
 }
 .decrypt .log-panel .log-head .live {
   color: var(--accent);
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .decrypt .log {
   margin: 0;
-  max-height: min(48vh, 420px);
+  min-height: 4.5em;
+  max-height: min(52vh, 480px);
   overflow: auto;
-  padding: 10px 12px 12px;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 12px 16px;
+  border-radius: 0 0 14px 14px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.72rem;
-  line-height: 1.4;
+  line-height: 1.45;
   color: #d7d2c8;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 /* Fixed bottom bar — keep both #dock and .decrypt .dock so it cannot miss. */
