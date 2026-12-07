@@ -705,6 +705,10 @@ html, body { background: #000 !important; }
 body {
   background: #000 !important;
 }
+.mark {
+  box-shadow: none !important;
+  filter: none !important;
+}
 `
     : '';
   return `<!doctype html>
