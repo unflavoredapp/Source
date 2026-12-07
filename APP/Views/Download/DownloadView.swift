@@ -934,6 +934,25 @@ struct DownloadView: SwiftUI.View {
     }
 
     // Qualify SwiftUI.View — this file also imports Vapor, which defines View.
+    /// Vertical ⋮ sits on the left with the theme icon.
+    private var libraryEllipsisButton: some SwiftUI.View {
+        Button {
+            SoundEffects.play(.tap)
+            withAnimation { isEditing.toggle() }
+        } label: {
+            if isEditing {
+                Text("done".localized)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+            } else {
+                ChromeEllipsisIcon(accented: true)
+                    .environmentObject(themeManager)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isEditing ? "done".localized : "edit".localized)
+    }
+
     private var libraryTrailingActions: some SwiftUI.View {
         HStack(spacing: 14) {
             Menu {
@@ -986,23 +1005,6 @@ struct DownloadView: SwiftUI.View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("decrypted_files_title".localized)
-
-            // Edit → vertical ⋮ at the end of the trailing cluster.
-            Button {
-                SoundEffects.play(.tap)
-                withAnimation { isEditing.toggle() }
-            } label: {
-                if isEditing {
-                    Text("done".localized)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(accent)
-                } else {
-                    ChromeEllipsisIcon(accented: true)
-                        .environmentObject(themeManager)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isEditing ? "done".localized : "edit".localized)
         }
     }
 
@@ -1055,6 +1057,9 @@ struct DownloadView: SwiftUI.View {
                     accountAccessory: {
                         SettingsAccountChip()
                             .environmentObject(themeManager)
+                    },
+                    leadingAccessory: {
+                        libraryEllipsisButton
                     }
                 )
                 .environmentObject(themeManager)
@@ -1072,6 +1077,9 @@ struct DownloadView: SwiftUI.View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             if !floatingTop {
+                ToolbarItem(placement: .topBarLeading) {
+                    libraryEllipsisButton
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     libraryToolbarTrailing
                 }

@@ -449,6 +449,37 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView,
     }
 }
 
+extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView, AttachedFooter == EmptyView {
+    /// Account-row chrome with a leading accessory (e.g. ⋮ next to the theme icon).
+    init(
+        title: String,
+        leadingSystemImage: String? = nil,
+        leadingAction: (() -> Void)? = nil,
+        centerCaption: String? = nil,
+        accountRowCaption: String? = nil,
+        showsAccountRow: Bool = false,
+        centersTitleInZStack: Bool = false,
+        @ViewBuilder trailing: @escaping () -> Trailing,
+        @ViewBuilder accountAccessory: @escaping () -> Account,
+        @ViewBuilder leadingAccessory: @escaping () -> LeadingAccessory
+    ) {
+        self.title = title
+        self.leadingSystemImage = leadingSystemImage
+        self.leadingAction = leadingAction
+        self.centerCaption = centerCaption
+        self.accountRowCaption = accountRowCaption
+        self.showsAccountRow = showsAccountRow
+        self.centersTitleInZStack = centersTitleInZStack
+        self.trailing = trailing
+        self.accountAccessory = accountAccessory
+        self.titleLeading = { EmptyView() }
+        self.underTitle = { EmptyView() }
+        self.leadingAccessory = leadingAccessory
+        self.attachedFooter = { EmptyView() }
+        self.appliesFloatingChrome = true
+    }
+}
+
 extension ChromeTopBar where LeadingAccessory == EmptyView, AttachedFooter == EmptyView {
     /// Convenience when callers omit `leadingAccessory` / `attachedFooter` (memberwise still covers the full form).
     init(
@@ -542,6 +573,39 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView,
         self.titleLeading = { EmptyView() }
         self.underTitle = { EmptyView() }
         self.leadingAccessory = { EmptyView() }
+        self.attachedFooter = attachedFooter
+        self.appliesFloatingChrome = appliesFloatingChrome
+    }
+}
+
+extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView {
+    /// Account-row chrome with a leading accessory (e.g. ⋮) + connected search footer.
+    init(
+        title: String,
+        leadingSystemImage: String? = nil,
+        leadingAction: (() -> Void)? = nil,
+        centerCaption: String? = nil,
+        accountRowCaption: String? = nil,
+        showsAccountRow: Bool = false,
+        centersTitleInZStack: Bool = false,
+        appliesFloatingChrome: Bool = true,
+        @ViewBuilder trailing: @escaping () -> Trailing,
+        @ViewBuilder accountAccessory: @escaping () -> Account,
+        @ViewBuilder leadingAccessory: @escaping () -> LeadingAccessory,
+        @ViewBuilder attachedFooter: @escaping () -> AttachedFooter
+    ) {
+        self.title = title
+        self.leadingSystemImage = leadingSystemImage
+        self.leadingAction = leadingAction
+        self.centerCaption = centerCaption
+        self.accountRowCaption = accountRowCaption
+        self.showsAccountRow = showsAccountRow
+        self.centersTitleInZStack = centersTitleInZStack
+        self.trailing = trailing
+        self.accountAccessory = accountAccessory
+        self.titleLeading = { EmptyView() }
+        self.underTitle = { EmptyView() }
+        self.leadingAccessory = leadingAccessory
         self.attachedFooter = attachedFooter
         self.appliesFloatingChrome = appliesFloatingChrome
     }
