@@ -258,7 +258,9 @@
 "settings_support_delvek_title" = "Delvek.net";
 "settings_support_delvek_subtitle" = "delvek.net · Repo and support";
 "settings_support_create_account" = "Create an AirShare account";
-"settings_support_signed_in" = "Apple ID connected";
+"settings_support_manage_account" = "Manage AirShare account";
+"settings_support_adid_prefix" = "ADID";
+"settings_support_role_member" = "MEMBER";
 "settings_support_refresh_license" = "Refresh AS License";
 "settings_section_app_icon" = "App Icon";
 "settings_app_icon_present" = "Currently on Home Screen";

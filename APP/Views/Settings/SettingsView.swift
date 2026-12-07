@@ -149,6 +149,8 @@ struct SettingsView: View {
                             )
                         }
 
+                        supportAccountFooter
+
                         if installFingerprint.privilege == .operatorRole {
                             settingsSection(header: "settings_section_administration".localized) {
                                 settingsLink(
@@ -161,8 +163,6 @@ struct SettingsView: View {
                                 )
                             }
                         }
-
-                        supportAccountFooter
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -565,50 +565,68 @@ struct SettingsView: View {
         .buttonStyle(PlainButtonStyle(), sound: .tick)
     }
 
-    /// Settings scroll footer — account CTA + AS License chip / role, above the tab dock.
+    /// Support footer — Create AirShare account + ADID chip + role badge + refresh.
     private var supportAccountFooter: some View {
         let look = contentLook.look
         let accent = themeManager.accentColor
         let signedIn = appStore.selectedAccount != nil
         let role = installFingerprint.privilege
-        return VStack(alignment: .leading, spacing: 12) {
+        let adidLabel = "\("settings_support_adid_prefix".localized) \(installFingerprint.code)"
+        return VStack(alignment: .leading, spacing: 10) {
             Button {
                 UISelectionFeedbackGenerator().selectionChanged()
                 ThemePaletteController.shared.panelShown = false
                 AccountChromeController.shared.panelShown = true
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: signedIn ? "person.crop.circle.badge.checkmark" : "person.badge.plus")
-                        .font(.system(size: 14, weight: .semibold))
+                    Image(systemName: signedIn ? "person.crop.circle" : "person.badge.plus")
+                        .font(.system(size: 15, weight: .semibold))
                     Text(signedIn
-                         ? "settings_support_signed_in".localized
+                         ? (appStore.selectedAccount?.email
+                            ?? "settings_support_manage_account".localized)
                          : "settings_support_create_account".localized)
-                        .font(look.bodyFont(size: 14, weight: .semibold))
-                        .underline(signedIn == false, color: accent)
+                        .font(look.bodyFont(size: 15, weight: .semibold))
+                        .underline(!signedIn, color: accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .foregroundStyle(accent)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(
+                signedIn
+                    ? "settings_support_manage_account".localized
+                    : "settings_support_create_account".localized
+            )
 
             HStack(spacing: 8) {
-                Text(installFingerprint.code)
+                Text(adidLabel)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(accent.opacity(0.95))
+                    .foregroundStyle(Color(red: 0.55, green: 0.78, blue: 1.0))
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 7)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.primary.opacity(0.08))
+                            .fill(Color.white.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
                     )
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.65)
+                    .onTapGesture {
+                        installFingerprint.copyCode()
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    }
+                    .accessibilityLabel(adidLabel)
 
-                Text(role.title.uppercased())
+                Text(roleBadgeTitle(role))
                     .font(.system(size: 10, weight: .bold))
-                    .tracking(0.6)
+                    .tracking(0.7)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 7)
                     .background(Capsule().fill(roleBadgeColor(role)))
 
                 Button {
@@ -616,11 +634,12 @@ struct SettingsView: View {
                         await installFingerprint.syncWithServer(
                             appleIDEmail: appStore.selectedAccount?.email
                         )
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     }
                 } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
+                    Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.55))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
@@ -630,14 +649,23 @@ struct SettingsView: View {
             }
         }
         .padding(.horizontal, 4)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
+    }
+
+    private func roleBadgeTitle(_ role: UnLPrivilege) -> String {
+        switch role {
+        case .standard:
+            return "settings_support_role_member".localized
+        case .vip, .licensed, .operatorRole:
+            return role.title.uppercased()
+        }
     }
 
     private func roleBadgeColor(_ role: UnLPrivilege) -> Color {
         switch role {
         case .operatorRole: return .red
-        case .vip: return Color(red: 0.12, green: 0.72, blue: 0.38)
+        case .vip: return Color(red: 1.0, green: 0.72, blue: 0.12)
         case .licensed: return Color(red: 0.15, green: 0.55, blue: 0.95)
         case .standard: return Color(red: 0.18, green: 0.72, blue: 0.40)
         }
