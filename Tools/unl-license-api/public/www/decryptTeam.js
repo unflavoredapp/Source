@@ -47,11 +47,13 @@ body {
   justify-items: center;
   gap: 10px;
   padding: 6px 0 2px;
+  background: transparent;
 }
 .brand-hero img {
   width: min(220px, 56vw);
   height: auto;
   display: block;
+  background: transparent;
   filter: drop-shadow(0 18px 40px rgba(255,122,40,0.22));
 }
 .brand-hero p {
@@ -253,14 +255,16 @@ body {
 .brand-lock {
   width: 64px; height: 64px;
   border-radius: 16px;
-  overflow: hidden;
+  overflow: visible;
   flex: 0 0 auto;
-  box-shadow: 0 10px 28px rgba(255,122,40,0.18);
+  background: transparent;
+  box-shadow: none;
 }
 .brand-lock img {
   width: 64px; height: 64px;
   display: block;
   object-fit: contain;
+  background: transparent;
 }
 .built-by .eyebrow {
   font-size: 0.72rem;
