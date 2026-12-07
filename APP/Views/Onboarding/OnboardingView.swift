@@ -5,6 +5,7 @@ import UIKit
 struct OnboardingView: View {
     var onContinue: () -> Void
 
+    @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
 
     @State private var phase: Phase = .detecting
@@ -18,8 +19,10 @@ struct OnboardingView: View {
     @State private var buttonOpacity = 0.0
     @State private var confettiPieces: [AirshareConfettiPiece] = []
 
-    private let accent = Color(red: 1.0, green: 0.60, blue: 0.12)
-    private let passBG = Color(red: 0.027, green: 0.035, blue: 0.039)
+    /// Match the main app: theme accent + navy Content Look canvas base.
+    private var accent: Color { themeManager.accentColor }
+    private var passBG: Color { FlatChrome.canvas }
+    private var cardFill: Color { FlatChrome.elevated }
 
     private enum Phase: Equatable {
         case detecting
@@ -40,7 +43,8 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.027, green: 0.035, blue: 0.039).ignoresSafeArea()
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
 
             Group {
                 switch phase {
@@ -54,6 +58,10 @@ struct OnboardingView: View {
                     successScreen
                 }
             }
+            // Parent WindowGroup uses `.ignoresSafeArea()` for full-bleed chrome —
+            // re-apply insets so the header/logo aren't clipped under the status bar.
+            .padding(.top, ScreenSafeArea.top)
+            .padding(.bottom, max(ScreenSafeArea.bottom, 12))
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
             .animation(.spring(response: 0.5, dampingFraction: 0.82), value: phase)
         }
@@ -105,7 +113,7 @@ struct OnboardingView: View {
             Text("onboarding_detecting_footer".localized)
                 .font(.system(size: 12))
                 .foregroundStyle(.gray.opacity(0.55))
-                .padding(.bottom, 38)
+                .padding(.bottom, 16)
         }
     }
 
@@ -130,7 +138,7 @@ struct OnboardingView: View {
                             .foregroundStyle(.white.opacity(0.55))
                     }
                     .opacity(logoOpacity)
-                    .padding(.top, 8)
+                    .padding(.top, 12)
 
                     (Text("onboarding_headline_sign".localized).foregroundColor(.white)
                      + Text("onboarding_headline_local".localized).foregroundColor(accent))
@@ -157,14 +165,14 @@ struct OnboardingView: View {
                             icon: "clock.arrow.circlepath",
                             title: "onboarding_feature_history_title".localized,
                             text: "onboarding_feature_history_detail".localized,
-                            tint: Color(red: 1, green: 0.84, blue: 0.62)
+                            tint: accent.opacity(0.9)
                         )
                         Divider().overlay(Color.white.opacity(0.14))
                         infoRow(
                             icon: "bolt.fill",
                             title: "onboarding_feature_engine_title".localized,
                             text: "onboarding_feature_engine_detail".localized,
-                            tint: Color(red: 1, green: 0.84, blue: 0.62)
+                            tint: accent
                         )
                         Divider().overlay(Color.white.opacity(0.14))
                         infoRow(
@@ -222,26 +230,12 @@ struct OnboardingView: View {
                     .opacity(featuresOpacity)
 
                     Spacer(minLength: 8)
-                    Color.clear.frame(height: 8)
+                    Color.clear.frame(height: 16)
                 }
                 .padding(.horizontal, 22)
                 .frame(minHeight: geo.size.height)
             }
         }
-        .background(
-            ZStack {
-                RadialGradient(
-                    colors: [accent.opacity(0.22), .clear],
-                    center: .topLeading, startRadius: 0, endRadius: 320
-                )
-                RadialGradient(
-                    colors: [Color.orange.opacity(0.14), .clear],
-                    center: UnitPoint(x: 1.0, y: 0.25), startRadius: 0, endRadius: 200
-                )
-            }
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-        )
     }
 
     // MARK: Loading / Success
@@ -280,72 +274,78 @@ struct OnboardingView: View {
                     .position(x: piece.x, y: piece.y)
             }
 
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Text("STEP 2 / 2")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .kerning(1.4)
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                .padding(.top, 26)
+            GeometryReader { geo in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Spacer()
+                            Text("STEP 2 / 2")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .kerning(1.4)
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                        .padding(.top, 12)
 
-                ZStack {
-                    Circle().strokeBorder(accent.opacity(0.18), lineWidth: 1).frame(width: 200, height: 200)
-                    Circle().strokeBorder(accent.opacity(0.34), lineWidth: 1).frame(width: 156, height: 156)
-                    Image("airshare_mark")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 124, height: 124)
-                        .shadow(color: accent.opacity(0.55), radius: 26)
-                }
-                .padding(.top, 36)
+                        ZStack {
+                            Circle().strokeBorder(accent.opacity(0.18), lineWidth: 1).frame(width: 200, height: 200)
+                            Circle().strokeBorder(accent.opacity(0.34), lineWidth: 1).frame(width: 156, height: 156)
+                            Image("airshare_mark")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 124, height: 124)
+                                .shadow(color: accent.opacity(0.55), radius: 26)
+                        }
+                        .padding(.top, 28)
 
-                Text("onboarding_success_title".localized)
-                    .font(.system(size: 40, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.top, 26)
+                        Text("onboarding_success_title".localized)
+                            .font(.system(size: 40, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.top, 26)
 
-                Text("onboarding_success_detail".localized)
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 12)
+                        Text("onboarding_success_detail".localized)
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                            .padding(.top, 12)
 
-                devicePassCard(phoneHeight: 58, compact: true)
-                    .padding(.top, 30)
+                        devicePassCard(phoneHeight: 58, compact: true)
+                            .padding(.top, 30)
 
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text("onboarding_made_by".localized).foregroundStyle(.white.opacity(0.5))
-                        Text(AirShareBrand.maker).foregroundStyle(.white)
+                        VStack(spacing: 4) {
+                            HStack(spacing: 4) {
+                                Text("onboarding_made_by".localized).foregroundStyle(.white.opacity(0.5))
+                                Text(AirShareBrand.maker).foregroundStyle(.white)
+                            }
+                            .font(.system(size: 13))
+
+                            HStack(spacing: 6) {
+                                Text("onboarding_powered_by".localized).foregroundStyle(.white.opacity(0.5))
+                                Text("DELvEK.net")
+                                    .fontWeight(.bold)
+                                    .foregroundStyle(accent)
+                            }
+                            .font(.system(size: 13))
+                        }
+                        .padding(.top, 26)
+
+                        Spacer(minLength: 20)
+
+                        Button(action: finish) {
+                            Text("onboarding_continue_app".localized)
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 58)
+                                .background(accent, in: Capsule())
+                                .shadow(color: accent.opacity(0.35), radius: 17, y: 10)
+                        }
+                        .padding(.bottom, 8)
                     }
-                    .font(.system(size: 13))
-
-                    HStack(spacing: 6) {
-                        Text("onboarding_powered_by".localized).foregroundStyle(.white.opacity(0.5))
-                        Text("DELvEK.net")
-                            .fontWeight(.bold)
-                            .foregroundStyle(accent)
-                    }
-                    .font(.system(size: 13))
-                }
-                .padding(.top, 26)
-
-                Spacer(minLength: 20)
-
-                Button(action: finish) {
-                    Text("onboarding_continue_app".localized)
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(Color(red: 0.10, green: 0.04, blue: 0.0))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 58)
-                        .background(accent, in: Capsule())
-                        .shadow(color: accent.opacity(0.35), radius: 17, y: 10)
+                    .padding(.horizontal, 22)
+                    .frame(minHeight: geo.size.height)
                 }
             }
-            .padding(.horizontal, 22)
         }
     }
 
@@ -359,14 +359,14 @@ struct OnboardingView: View {
             .frame(width: side, height: side)
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color(white: 0.06))
+                    .fill(cardFill)
             )
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.55), lineWidth: 1)
+                    .strokeBorder(accent.opacity(0.55), lineWidth: 1)
             )
-            .shadow(color: Color.orange.opacity(0.35), radius: 12)
+            .shadow(color: accent.opacity(0.35), radius: 12)
     }
 
     private func devicePassCard(phoneHeight: CGFloat, compact: Bool = false) -> some View {
@@ -391,7 +391,7 @@ struct OnboardingView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 16)
                 .background(
-                    Color(red: 0.05, green: 0.067, blue: 0.063),
+                    cardFill,
                     in: RoundedRectangle(cornerRadius: 20, style: .continuous)
                 )
                 .overlay(
@@ -452,8 +452,8 @@ struct OnboardingView: View {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    Color(red: 0.063, green: 0.09, blue: 0.082),
-                                    Color(red: 0.039, green: 0.055, blue: 0.05)
+                                    FlatChrome.elevated,
+                                    FlatChrome.row
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
