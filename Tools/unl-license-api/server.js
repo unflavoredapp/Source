@@ -17,6 +17,12 @@ const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
+const ARTIFACTS_DIR = path.join(DATA_DIR, 'artifacts');
+const storeCatalog = require('./storeCatalog');
+const MAX_ARTIFACT_BYTES = Math.max(
+  50 * 1024 * 1024,
+  Number(process.env.UNL_MAX_ARTIFACT_BYTES || 1800 * 1024 * 1024) || (1800 * 1024 * 1024)
+);
 const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
 const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
@@ -3216,6 +3222,7 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
 
 // AirShare.lol homepage — Node-rendered from public/www/{site,css}.js (no static .html).
 const airshareSite = require('./public/www/site');
+const airshareDecrypt = require('./public/www/decrypt');
 // Collapse Apache ProxyPassMatch oddities like "//" before routing.
 app.use((req, _res, next) => {
   if (typeof req.url === 'string' && req.url.startsWith('//')) {
@@ -3225,6 +3232,9 @@ app.use((req, _res, next) => {
 });
 app.get(['/', '/index', '/index.html'], (_req, res) => {
   res.type('html').send(airshareSite.render());
+});
+app.get(['/decrypt', '/decrypt/', '/decrypt/index.html'], (_req, res) => {
+  res.type('html').send(airshareDecrypt.render());
 });
 
 // Web admin panel — must be registered before the bare `/:code` license catch-all.
@@ -4292,6 +4302,316 @@ app.post(['/v1/grants/redeem', '/grants/redeem'], (req, res) => {
   });
 });
 
+
+// ─── Public App Store catalog (website decrypt) ─────────────────────────────
+app.get(['/v1/store/search', '/store/search'], async (req, res) => {
+  const q = String(req.query.q || req.query.term || req.query.url || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  if (!q) return res.status(400).json({ error: 'missing_query' });
+  try {
+    if (storeCatalog.extractAdamID(q) || storeCatalog.looksLikeStoreURL(q)) {
+      const app = await storeCatalog.resolveApp(q, { country });
+      if (!app) return res.json({ ok: true, items: [], resolved: false });
+      return res.json({ ok: true, items: [app], app, resolved: true });
+    }
+    const items = await storeCatalog.searchCatalog(q, { country, limit: 12 });
+    res.json({ ok: true, items, resolved: items.length === 1 });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
+app.get(['/v1/store/lookup', '/store/lookup'], async (req, res) => {
+  const raw = String(req.query.id || req.query.url || req.query.q || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  if (!raw) return res.status(400).json({ error: 'missing_id' });
+  try {
+    const app = await storeCatalog.resolveApp(raw, { country });
+    if (!app) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true, app });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
+app.get(['/v1/store/versions', '/store/versions'], async (req, res) => {
+  const id = String(req.query.id || req.query.adamId || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  if (!id) return res.status(400).json({ error: 'missing_id' });
+  try {
+    const versions = await storeCatalog.getAppVersions(id, { country });
+    res.json({ ok: true, adamId: storeCatalog.extractAdamID(id) || id, count: versions.length, versions });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
+function artifactPathFor(jobId) {
+  const safe = String(jobId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  return path.join(ARTIFACTS_DIR, `${safe}.ipa`);
+}
+
+function publicJobView(job) {
+  if (!job) return null;
+  const meta = job.meta && typeof job.meta === 'object' ? job.meta : {};
+  return {
+    id: job.id,
+    type: job.type,
+    status: job.status,
+    phase: job.phase,
+    error: job.error || null,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    source: job.source || null,
+    meta: {
+      adamId: meta.adamId || null,
+      bundleId: meta.bundleId || null,
+      trackName: meta.trackName || null,
+      versionString: meta.versionString || null,
+      versionId: meta.versionId || null,
+      progressMessage: meta.progressMessage || null,
+      progressPercent: meta.progressPercent != null ? meta.progressPercent : null,
+      fileName: meta.fileName || null,
+      fileBytes: meta.fileBytes != null ? meta.fileBytes : null,
+      artworkUrl: meta.artworkUrl || null
+    }
+  };
+}
+
+/** Website → queue decrypt for a phone AS License. */
+app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
+  const body = req.body || {};
+  const code = normalizeCode(body.code || body.license || '');
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({
+      error: 'invalid_code',
+      message: 'Provide the AS License from AirShare Settings on your phone'
+    });
+  }
+  const adamId = storeCatalog.extractAdamID(body.adamId || body.id || body.url || '')
+    || String(body.adamId || body.id || '').trim();
+  if (!adamId) {
+    return res.status(400).json({ error: 'missing_adam_id', message: 'Pick an App Store app first' });
+  }
+  const db = loadDb();
+  // Require a known install so we don't queue into the void.
+  if (!db.installs[code] && !db.licenses[code]) {
+    return res.status(404).json({
+      error: 'install_not_found',
+      message: 'That AS License has not checked in yet — open AirShare on the phone first'
+    });
+  }
+  if (isBanned(db, code)) {
+    return res.status(403).json({ error: 'banned', message: 'This AS License is banned' });
+  }
+  const features = resolveFeatures(db, code, premiumOf(db, code));
+  if (features.decrypt === false) {
+    return res.status(403).json({ error: 'decrypt_disabled', message: 'Decrypt is disabled for this license' });
+  }
+  const id = newJobId();
+  const now = new Date().toISOString();
+  const job = {
+    id,
+    code,
+    type: 'decrypt',
+    status: 'pending',
+    phase: 'queued',
+    source: 'web',
+    checkpoint: {},
+    meta: {
+      adamId: String(adamId),
+      bundleId: body.bundleId != null ? String(body.bundleId) : null,
+      trackName: body.trackName != null ? String(body.trackName) : null,
+      versionString: body.versionString != null ? String(body.versionString) : null,
+      versionId: body.versionId != null ? String(body.versionId) : null,
+      artworkUrl: body.artworkUrl != null ? String(body.artworkUrl) : null,
+      web: true
+    },
+    history: [{ at: now, phase: 'queued', status: 'pending' }],
+    createdAt: now,
+    updatedAt: now
+  };
+  db.jobs[id] = job;
+  appendEvent(db, code, {
+    kind: 'decrypt',
+    message: `Web decrypt queued · ${job.meta.trackName || adamId}${job.meta.versionString ? ` · ${job.meta.versionString}` : ''}`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { jobId: id, adamId, versionId: job.meta.versionId, source: 'web' }
+  });
+  saveDb(db);
+  res.status(201).json({
+    ok: true,
+    job: publicJobView(job),
+    pollPath: `/v1/web/decrypt/${id}`,
+    downloadPath: `/v1/web/decrypt/${id}/download`
+  });
+});
+
+app.get(['/v1/web/decrypt/:id', '/web/decrypt/:id'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+  const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
+  res.json({
+    ok: true,
+    job: publicJobView(job),
+    downloadPath: hasArtifact && job.status === 'completed'
+      ? `/v1/web/decrypt/${id}/download`
+      : null
+  });
+});
+
+app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+  if (job.status !== 'completed') {
+    return res.status(409).json({ error: 'not_ready', status: job.status, phase: job.phase });
+  }
+  const file = artifactPathFor(id);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'artifact_missing' });
+  const name = (job.meta && job.meta.fileName)
+    ? String(job.meta.fileName).replace(/[^\w.\-]+/g, '_')
+    : `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
+  res.download(file, name);
+});
+
+/** Phone worker: list pending web decrypt jobs for this AS License. */
+app.get(['/v1/jobs/pending', '/jobs/pending'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const db = loadDb();
+  const items = Object.values(db.jobs || {})
+    .filter((j) => j
+      && j.code === code
+      && j.type === 'decrypt'
+      && (j.status === 'pending' || (j.status === 'claimed' && j.claimedBy === code)))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+    .slice(0, 10)
+    .map((j) => ({
+      id: j.id,
+      type: j.type,
+      status: j.status,
+      phase: j.phase,
+      source: j.source || null,
+      meta: j.meta || {},
+      createdAt: j.createdAt,
+      updatedAt: j.updatedAt
+    }));
+  res.json({ ok: true, count: items.length, items });
+});
+
+app.post(['/v1/jobs/:id/claim', '/jobs/:id/claim'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+  if (!['pending', 'claimed'].includes(job.status)) {
+    return res.status(409).json({ error: 'not_claimable', status: job.status });
+  }
+  const now = new Date().toISOString();
+  job.status = 'claimed';
+  job.phase = 'claimed';
+  job.claimedBy = code;
+  job.claimedAt = now;
+  job.updatedAt = now;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  job.history.push({ at: now, phase: 'claimed', status: 'claimed' });
+  db.jobs[id] = job;
+  saveDb(db);
+  res.json({ ok: true, job });
+});
+
+/** Phone uploads decrypted IPA bytes (raw body). */
+app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+  if (!fs.existsSync(ARTIFACTS_DIR)) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+  const dest = artifactPathFor(id);
+  const tmp = `${dest}.tmp-${process.pid}-${Date.now()}`;
+  let bytes = 0;
+  let settled = false;
+  const fail = (status, error, message) => {
+    if (settled) return;
+    settled = true;
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    if (!res.headersSent) res.status(status).json({ error, message });
+  };
+  const out = fs.createWriteStream(tmp);
+  req.on('data', (chunk) => {
+    bytes += chunk.length;
+    if (bytes > MAX_ARTIFACT_BYTES) {
+      req.destroy();
+      out.destroy();
+      fail(413, 'too_large', `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`);
+    }
+  });
+  req.on('error', () => fail(400, 'upload_failed', 'Request stream error'));
+  out.on('error', () => fail(500, 'write_failed', 'Could not write artifact'));
+  out.on('finish', () => {
+    if (settled) return;
+    settled = true;
+    try {
+      fs.renameSync(tmp, dest);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      return res.status(500).json({ error: 'write_failed', message: String(err && err.message || err) });
+    }
+    const now = new Date().toISOString();
+    const fileName = String(
+      req.get('x-as-filename')
+      || req.query.fileName
+      || `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`
+    ).replace(/[^\w.\-]+/g, '_');
+    job.meta = {
+      ...(job.meta || {}),
+      artifactReady: true,
+      fileName,
+      fileBytes: bytes,
+      uploadedAt: now
+    };
+    job.status = 'completed';
+    job.phase = 'uploaded';
+    job.error = null;
+    job.updatedAt = now;
+    job.history = Array.isArray(job.history) ? job.history : [];
+    job.history.push({ at: now, phase: 'uploaded', status: 'completed', bytes });
+    db.jobs[id] = job;
+    appendEvent(db, code, {
+      kind: 'decrypt',
+      message: `Web decrypt uploaded · ${fileName} · ${bytes} bytes`,
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: { jobId: id, fileName, fileBytes: bytes, source: 'web' }
+    });
+    saveDb(db);
+    res.json({
+      ok: true,
+      job: publicJobView(job),
+      downloadPath: `/v1/web/decrypt/${id}/download`,
+      bytes
+    });
+  });
+  req.pipe(out);
+});
+
 // Durable jobs — client reports decrypt/sign/install checkpoints for resume.
 // POST /v1/jobs  { code, type, phase?, checkpoint?, meta? }
 app.post(['/v1/jobs', '/jobs'], (req, res) => {
@@ -4439,6 +4759,8 @@ function applyBootstrapOperators(db) {
 }
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!fs.existsSync(ARTIFACTS_DIR)) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
 if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
 
 {

@@ -48,6 +48,14 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/register` | AS License | First launch — also sends Welcome + Beta invite mail once |
 | `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); optional `roles` audience filter; optional `groupId` for role-group join; beta testers earn extra premium on bug reports |
 | `GET` | `/v1/role-groups` | AS License | List joinable custom role groups + membership |
+| `GET` | `/decrypt` | no | Public website: App Store URL/name → versions → call phone to decrypt |
+| `GET` | `/v1/store/search` | no | App Store search / URL resolve |
+| `GET` | `/v1/store/versions` | no | Version history (same sources as the app) |
+| `POST` | `/v1/web/decrypt` | AS License in body | Queue a decrypt job for that phone |
+| `GET` | `/v1/web/decrypt/:id` | no | Poll job status / download path |
+| `GET` | `/v1/jobs/pending` | AS License | Phone worker: pending web decrypt jobs |
+| `POST` | `/v1/jobs/:id/claim` | AS License | Phone claims a pending job |
+| `POST` | `/v1/jobs/:id/artifact` | AS License | Phone uploads decrypted IPA (raw body) |
 | `POST` | `/v1/mail/:id/accept-group` | AS License | Administration / AS Staff accept a `group_join` request (attaches group + feature unlocks) |
 | `POST` | `/admin/mail/:id/accept-group` | bearer | Same accept via admin token |
 | `PUT` | `/admin/beta-certificate` | bearer | Shared beta `.p12` template copied to installs that reply YES |
@@ -74,6 +82,8 @@ Roles: `standard` | `vip` | `admin` (aliases: `administration` / `administrator`
 Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `admin`, and the code is **not banned**.
 
 Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → **custom role-group membership unlocks** → per-code overrides → **active kill-switch packs**. Pack locks (`features: { inject: false }`) are **server-authoritative**: they always force the feature off, cannot be re-enabled by per-code overrides or client-side flags, and `PUT …/features` returns `409 feature_locked_by_policy` if you try. Packs support optional `startsAt` / `expiresAt` (or `durationHours`); expired packs stop matching automatically. Clients keep locks sticky until a fresh entitlement snapshot (`features` + `policyLocks` + `entitlementsAt`) authorizes the unlock — stale heartbeats / offline cache cannot re-enable a previously locked feature. A ban forces every flag off. There are **no device/seat limits** — each AS License code is one sideloaded install on the user’s own device.
+
+**Website decrypt:** `/decrypt` lets anyone paste an App Store URL or app name, list versions, then queue a job against an AS License. The phone running AirShare claims the job, uses the same native grab/decrypt path as the app, and uploads the IPA for download.
 
 **Activity terminal:** feature override writes log diff-only rows (`Features · admin on`) and skip no-ops; heartbeats only append when IP/version/device changes or after a quiet interval (default 6h).
 
@@ -122,7 +132,7 @@ pm2 start start.sh --name unl-license-api
 pm2 save
 ```
 
-Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `airshare.lol` to `127.0.0.1:3010`.
+Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/decrypt`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `airshare.lol` to `127.0.0.1:3010`.
 
 Use `apache-airshare.lol.conf.example` as the vhost template, then issue TLS:
 

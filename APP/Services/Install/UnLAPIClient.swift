@@ -1092,13 +1092,78 @@ enum UnLAPIClient {
         }
     }
 
+    struct PendingDecryptMeta: Decodable {
+        var adamId: String?
+        var bundleId: String?
+        var trackName: String?
+        var versionString: String?
+        var versionId: String?
+        var artworkUrl: String?
+    }
+
+    struct PendingDecryptJob: Decodable, Identifiable {
+        var id: String
+        var type: String?
+        var status: String?
+        var phase: String?
+        var source: String?
+        var meta: PendingDecryptMeta?
+        var createdAt: String?
+        var updatedAt: String?
+    }
+
+    struct PendingJobsResponse: Decodable {
+        var ok: Bool?
+        var items: [PendingDecryptJob]?
+    }
+
+    static func fetchPendingJobs(code: String) async -> [PendingDecryptJob]? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/pending"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(PendingJobsResponse.self, from: data).items
+        } catch {
+            return nil
+        }
+    }
+
+    @discardableResult
+    static func claimJob(id: String, code: String) async -> JobRecord? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/claim"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["code": code])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(JobResponse.self, from: data).job
+        } catch {
+            return nil
+        }
+    }
+
     @discardableResult
     static func patchJob(
         id: String,
         phase: String? = nil,
         status: String? = nil,
         checkpoint: [String: Any]? = nil,
-        error: String? = nil
+        error: String? = nil,
+        meta: [String: Any]? = nil
     ) async -> JobRecord? {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)"))
         request.httpMethod = "PATCH"
@@ -1110,6 +1175,7 @@ enum UnLAPIClient {
         if let status { body["status"] = status }
         if let checkpoint { body["checkpoint"] = checkpoint }
         if let error { body["error"] = error }
+        if let meta { body["meta"] = meta }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -1117,6 +1183,44 @@ enum UnLAPIClient {
             return try JSONDecoder().decode(JobResponse.self, from: data).job
         } catch {
             return nil
+        }
+    }
+
+    static func uploadJobArtifact(
+        id: String,
+        code: String,
+        fileURL: URL,
+        fileName: String
+    ) async -> Bool {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "code", value: code),
+            URLQueryItem(name: "fileName", value: fileName)
+        ]
+        guard let url = components?.url else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60 * 30
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await URLSession.shared.upload(for: request, fromFile: fileURL)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                #if DEBUG
+                if let body = String(data: data, encoding: .utf8) {
+                    print("artifact upload failed: \(body)")
+                }
+                #endif
+                return false
+            }
+            return true
+        } catch {
+            return false
         }
     }
 
