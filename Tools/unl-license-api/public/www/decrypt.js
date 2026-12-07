@@ -55,8 +55,20 @@ main.decrypt {
   margin: 0;
   border-radius: 12px;
   animation: none;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+  display: grid;
+  place-items: center;
 }
 .decrypt .top .mark svg { width: 22px; height: 22px; }
+.decrypt .top .mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: transparent;
+}
 .decrypt .brand {
   font-family: "Bebas Neue", Impact, sans-serif;
   font-size: 1.55rem;
@@ -708,9 +720,13 @@ body {
 .mark {
   box-shadow: none !important;
   filter: none !important;
+  background: transparent !important;
 }
 `
     : '';
+  const markHtml = decryptTeam
+    ? '<img src="/assets/decrypt-team-logo.png?v=8" width="42" height="42" alt="Decrypt.team" />'
+    : MARK_SVG;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -719,6 +735,7 @@ body {
   <title>${pageTitle}</title>
   <meta name="description" content="Search any App Store app, open its detail page, decrypt on your phone, and download the IPA." />
   <meta name="theme-color" content="${themeColor}" />
+  ${decryptTeam ? '<link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=8" />' : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
@@ -727,7 +744,7 @@ body {
 <body>
   <main class="decrypt">
     <div class="top">
-      <div class="mark">${MARK_SVG}</div>
+      <div class="mark">${markHtml}</div>
       <div class="brand">${brandHtml}</div>
     </div>
 
