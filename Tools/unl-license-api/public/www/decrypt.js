@@ -8,7 +8,7 @@ body {
   place-items: stretch;
   align-items: start;
   padding: 0;
-  padding-bottom: 96px;
+  padding-bottom: 110px;
 }
 main.decrypt {
   width: min(720px, 100%);
@@ -347,46 +347,52 @@ main.decrypt {
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 40;
-  background: rgba(8,8,10,0.94);
+  z-index: 50;
+  background: #000;
   border-top: 1px solid var(--line);
-  backdrop-filter: blur(14px);
-  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
 }
 .decrypt .dock-inner {
   width: min(720px, 100%);
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 56px 1fr 56px;
-  gap: 10px;
+  grid-template-columns: 100px minmax(0, 1fr) 100px;
+  gap: 8px;
   align-items: center;
 }
 .decrypt .dock-btn {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  border: 1.5px solid var(--accent);
+  width: 100px;
+  border: 0;
   background: transparent;
   color: var(--accent);
   display: grid;
-  place-items: center;
+  justify-items: center;
+  gap: 4px;
   cursor: pointer;
   text-decoration: none;
-  padding: 0;
+  padding: 4px 0;
+  font: inherit;
 }
 .decrypt .dock-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.decrypt .dock-btn svg { width: 22px; height: 22px; }
+.decrypt .dock-btn svg { width: 26px; height: 26px; }
+.decrypt .dock-btn .cap {
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
 .decrypt .dock-center {
   text-align: center;
   min-width: 0;
+  padding: 0 4px;
 }
 .decrypt .dock-center .made {
-  color: var(--ink);
-  font-size: 0.78rem;
-  font-weight: 600;
+  color: #ff7a28;
+  font-size: 0.82rem;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -394,7 +400,8 @@ main.decrypt {
 .decrypt .dock-center .powered {
   margin-top: 2px;
   color: var(--accent);
-  font-size: 0.72rem;
+  font-size: 0.68rem;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -426,11 +433,11 @@ const ICON_DOWNLOAD = `
   <path d="M5 20h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
 </svg>`.trim();
 
-const ICON_SIGN = `
+const ICON_DECRYPT = `
 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-  <path d="M4 17c2.5-1 4.5-4.5 6-4.5S13 16 15.5 16 20 12 20 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  <path d="M14 7l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  <path d="M16.5 5.5l2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8 11V8a4 4 0 0 1 8 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="12" cy="16" r="1.5" fill="currentColor"/>
 </svg>`.trim();
 
 function render() {
@@ -511,12 +518,18 @@ function render() {
 
   <div class="dock" id="dock" hidden>
     <div class="dock-inner">
-      <button type="button" class="dock-btn" id="dockDownload" title="Download / decrypt" aria-label="Download">${ICON_DOWNLOAD}</button>
+      <button type="button" class="dock-btn" id="dockDownload" title="Download">
+        ${ICON_DOWNLOAD}
+        <span class="cap">Download</span>
+      </button>
       <div class="dock-center">
-        <div class="made">AirShare.lol · Made by ᴍƦᴢᴇꜰΛ</div>
+        <div class="made">AirShare.lol Made by ᴍƦᴢᴇꜰΛ</div>
         <div class="powered" id="dockPowered">Powered by your AS License</div>
       </div>
-      <button type="button" class="dock-btn" id="dockSign" title="Sign IPA in AirShare" aria-label="Sign IPA">${ICON_SIGN}</button>
+      <button type="button" class="dock-btn" id="dockDecrypt" title="Decrypt">
+        ${ICON_DECRYPT}
+        <span class="cap">Decrypt</span>
+      </button>
     </div>
   </div>
 
@@ -853,6 +866,7 @@ function render() {
     }
     saveCode(code);
     $('dockDownload').disabled = true;
+    $('dockDecrypt').disabled = true;
     setStatus('Queuing decrypt on ' + code + '…');
     try {
       const body = {
@@ -881,6 +895,7 @@ function render() {
       statusEl.hidden = true;
     } finally {
       $('dockDownload').disabled = false;
+      $('dockDecrypt').disabled = false;
     }
   }
 
@@ -892,16 +907,15 @@ function render() {
     showBrowse();
     if (appsEl.children.length) appsEl.hidden = false;
   });
-  $('dockDownload').addEventListener('click', () => {
+  function dockAction() {
     if (!downloadBtn.hidden && downloadBtn.href && downloadBtn.href !== '#') {
       downloadBtn.click();
       return;
     }
     callPhone();
-  });
-  $('dockSign').addEventListener('click', () => {
-    showErr('syncErr', 'Sign the IPA in AirShare → Signing after it downloads here.');
-  });
+  }
+  $('dockDownload').addEventListener('click', dockAction);
+  $('dockDecrypt').addEventListener('click', dockAction);
 })();
   </script>
 </body>
