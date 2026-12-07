@@ -38,13 +38,18 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `GET` | `/admin/metrics/funnel` | bearer | Mint → register → Apple → premium → cert → signed funnel |
 | `GET` | `/admin/people` | bearer | Cluster installs by Apple ID / shared IP |
 | `GET`/`PUT`/`DELETE` | `/admin/policies` | bearer | Named kill-switch / feature packs |
+| `GET`/`PUT`/`DELETE` | `/admin/role-groups` | bearer | Custom role groups (`features` unlock on membership; `joinable`) |
+| `PUT` | `/admin/licenses/:code/role-groups` | bearer | Attach/detach role groups (`add`/`remove` or replace via `roleGroups`) |
 | `PUT` | `/admin/features/bulk` | bearer | Bulk feature toggles for the matrix |
 | `GET`/`POST` | `/admin/grants` | bearer | Create redeemable premium gift tokens |
 | `POST` | `/v1/grants/redeem` | AS License code | Redeem a gift token onto a code |
 | `POST`/`GET`/`PATCH` | `/v1/jobs` | AS License code | Durable decrypt/sign/install jobs + resume |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
 | `POST` | `/v1/register` | AS License | First launch — also sends Welcome + Beta invite mail once |
-| `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); optional `roles` audience filter; beta testers earn extra premium |
+| `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); optional `roles` audience filter; optional `groupId` for role-group join; beta testers earn extra premium on bug reports |
+| `GET` | `/v1/role-groups` | AS License | List joinable custom role groups + membership |
+| `POST` | `/v1/mail/:id/accept-group` | AS License | Administration / AS Staff accept a `group_join` request (attaches group + feature unlocks) |
+| `POST` | `/admin/mail/:id/accept-group` | bearer | Same accept via admin token |
 | `PUT` | `/admin/beta-certificate` | bearer | Shared beta `.p12` template copied to installs that reply YES |
 | `POST` | `/v1/mail/:id/staff-reply` | AS License | Administration / AS Staff reply on a thread |
 | `POST` | `/admin/mail/:id/reply` | bearer | Admin reply on a thread (`{ "body", "code?" }` — omit code for all recipients) |
@@ -64,9 +69,11 @@ Roles: `standard` | `vip` | `admin` (aliases: `administration` / `administrator`
 
 **AS Staff** is a separate stackable boolean (`staff: true` on the license). It is **not** VIP or premium — enable it alongside any role so that install can see/respond to user Mail requests. Administration (`admin`) can always staff-reply without the flag.
 
+**Custom role groups** are named membership packs (`PUT /admin/role-groups`) with their own `features` map. Users ask to join via `POST /v1/mail/request` with `{ "groupId", "subject", "body" }` (kind `group_join`). Staff accept with `POST /v1/mail/:id/accept-group` (or the admin bearer twin) — that attaches the group to the license, stamps `rg:<id>` into tags, unlocks the group’s features on the next entitlement snapshot, and mails the requester. Membership is dynamic: removing the group drops its unlocks (per-code overrides and kill-switch packs still apply).
+
 Premium (can pull attached certs) when `premium: true` **or** role is `vip` / `licensed` / `admin`, and the code is **not banned**.
 
-Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → per-code overrides → **active kill-switch packs**. Pack locks (`features: { inject: false }`) are **server-authoritative**: they always force the feature off, cannot be re-enabled by per-code overrides or client-side flags, and `PUT …/features` returns `409 feature_locked_by_policy` if you try. Packs support optional `startsAt` / `expiresAt` (or `durationHours`); expired packs stop matching automatically. Clients keep locks sticky until a fresh entitlement snapshot (`features` + `policyLocks` + `entitlementsAt`) authorizes the unlock — stale heartbeats / offline cache cannot re-enable a previously locked feature. A ban forces every flag off. There are **no device/seat limits** — each AS License code is one sideloaded install on the user’s own device.
+Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) resolve from role defaults → premium unlock for `certificates` → **custom role-group membership unlocks** → per-code overrides → **active kill-switch packs**. Pack locks (`features: { inject: false }`) are **server-authoritative**: they always force the feature off, cannot be re-enabled by per-code overrides or client-side flags, and `PUT …/features` returns `409 feature_locked_by_policy` if you try. Packs support optional `startsAt` / `expiresAt` (or `durationHours`); expired packs stop matching automatically. Clients keep locks sticky until a fresh entitlement snapshot (`features` + `policyLocks` + `entitlementsAt`) authorizes the unlock — stale heartbeats / offline cache cannot re-enable a previously locked feature. A ban forces every flag off. There are **no device/seat limits** — each AS License code is one sideloaded install on the user’s own device.
 
 In the app, **Administrator** displays as **Administration** in red.
 
