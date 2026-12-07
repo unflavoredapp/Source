@@ -4,6 +4,10 @@ const { styles: landingStyles } = require('./css');
 
 const pageStyles = `
 ${landingStyles}
+html, body {
+  height: auto;
+  min-height: 100%;
+}
 body {
   place-items: stretch;
   align-items: start;
