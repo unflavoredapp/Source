@@ -9,7 +9,7 @@ const PAGE_SIZE = 5;
 
 const styles = `
 :root {
-  --bg: #0c0c0e;
+  --bg: #000000;
   --panel: #161618;
   --panel-2: #1c1c1f;
   --ink: #f3f1ec;
@@ -19,13 +19,12 @@ const styles = `
 }
 * { box-sizing: border-box; }
 html, body { min-height: 100%; }
+html { background: #000; }
 body {
   margin: 0;
   color: var(--ink);
   font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  background:
-    radial-gradient(900px 420px at 50% -10%, rgba(255,122,40,0.10), transparent 55%),
-    linear-gradient(180deg, #121214 0%, var(--bg) 42%, #080809 100%);
+  background: #000;
   padding: 28px 18px 48px;
   overflow-x: hidden;
 }
@@ -338,9 +337,9 @@ function render() {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Decrypt.team</title>
   <meta name="description" content="Decrypt.team — FairPlay App Store decrypt from the web. Powered by AirShare." />
-  <meta name="theme-color" content="#0c0c0e" />
-  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=5" />
-  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png?v=5" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=6" />
+  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png?v=6" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
@@ -349,7 +348,7 @@ function render() {
 <body>
   <div class="shell">
     <header class="brand-hero">
-      <img src="/assets/decrypt-team-logo.png?v=5" width="320" height="320" alt="Decrypt.team" />
+      <img src="/assets/decrypt-team-logo.png?v=6" width="320" height="320" alt="Decrypt.team" />
       <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
     </header>
 
@@ -394,7 +393,7 @@ function render() {
 
     <footer class="foot">
       <div class="brand-lock" title="Decrypt.team">
-        <img src="/assets/decrypt-team-logo.png?v=5" width="64" height="64" alt="" />
+        <img src="/assets/decrypt-team-logo.png?v=6" width="64" height="64" alt="" />
       </div>
       <div class="built-by">
         <div class="eyebrow">BUILT BY</div>

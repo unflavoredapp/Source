@@ -698,6 +698,15 @@ function render(opts = {}) {
     ? 'Decrypt<span>.team</span>'
     : 'Air<span>Share</span>.lol';
   const editionLabel = decryptTeam ? 'Decrypt.team edition' : 'AirShare edition';
+  const themeColor = decryptTeam ? '#000000' : '#0a0a0b';
+  const teamBlack = decryptTeam
+    ? `
+html, body { background: #000 !important; }
+body {
+  background: #000 !important;
+}
+`
+    : '';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -705,11 +714,11 @@ function render(opts = {}) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>${pageTitle}</title>
   <meta name="description" content="Search any App Store app, open its detail page, decrypt on your phone, and download the IPA." />
-  <meta name="theme-color" content="#0a0a0b" />
+  <meta name="theme-color" content="${themeColor}" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
-  <style>${pageStyles}</style>
+  <style>${pageStyles}${teamBlack}</style>
 </head>
 <body>
   <main class="decrypt">
