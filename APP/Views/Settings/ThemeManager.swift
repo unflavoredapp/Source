@@ -266,12 +266,13 @@ class ThemeManager: ObservableObject, @unchecked Sendable {
 }
 
 public struct ModernDarkColors {
-    static let backgroundPrimary = Color(red: 0.07, green: 0.07, blue: 0.09)
-    static let backgroundSecondary = Color(red: 0.11, green: 0.11, blue: 0.13)
-    static let backgroundTertiary = Color(red: 0.15, green: 0.15, blue: 0.17)
+    /// Navy app base (~#081428) — aligned with Content Look canvas / chrome glass.
+    static let backgroundPrimary = Color(red: 0.031, green: 0.078, blue: 0.157)
+    static let backgroundSecondary = Color(red: 0.055, green: 0.12, blue: 0.22)
+    static let backgroundTertiary = Color(red: 0.08, green: 0.16, blue: 0.28)
 
-    static let surfacePrimary = Color(red: 0.12, green: 0.12, blue: 0.14)
-    static let surfaceSecondary = Color(red: 0.18, green: 0.18, blue: 0.20)
+    static let surfacePrimary = Color(red: 0.07, green: 0.14, blue: 0.25)
+    static let surfaceSecondary = Color(red: 0.10, green: 0.18, blue: 0.32)
 
     static let borderPrimary = Color(red: 0.24, green: 0.24, blue: 0.26)
     static let borderSecondary = Color(red: 0.32, green: 0.32, blue: 0.34)

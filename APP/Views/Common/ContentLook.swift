@@ -312,11 +312,17 @@ struct ContentLook: Equatable {
     static let minTypeScale: CGFloat = 0.85
     static let maxTypeScale: CGFloat = 1.25
 
-    var canvasColor: Color { Color(white: Double(clamped(canvasBrightness))) }
+    /// Deep navy app base — matches floating chrome glass (~#0E2B5A family).
+    /// Slightly darker than the bar so glass still reads as elevated.
+    static let canvasBaseRed: CGFloat = 0.031   // ~#081428
+    static let canvasBaseGreen: CGFloat = 0.078
+    static let canvasBaseBlue: CGFloat = 0.157
+
+    var canvasColor: Color { navySurface(brightness: canvasBrightness) }
     var rowColor: Color { tintedSurface(brightness: rowBrightness) }
     var elevatedColor: Color { tintedSurface(brightness: elevatedBrightness) }
     var hairlineColor: Color { Color.white.opacity(Double(max(0, min(1, hairlineOpacity)))) }
-    var tabBarColor: Color { Color(white: Double(clamped(max(0, canvasBrightness + 0.07)))) }
+    var tabBarColor: Color { navySurface(brightness: max(0, canvasBrightness + 0.07)) }
 
     var effectiveRowPaddingScale: CGFloat {
         max(Self.minRowPadding, min(Self.maxRowPadding, rowPaddingScale * layout.density.rowPaddingScale))
@@ -358,28 +364,44 @@ struct ContentLook: Equatable {
         max(Self.minBrightness, min(Self.maxBrightness, value))
     }
 
-    private func tintedSurface(brightness: CGFloat) -> Color {
-        let b = Double(clamped(brightness))
-        let tint = Double(max(0, min(Self.maxSurfaceTint, surfaceTint)))
-        guard tint > 0.001 else { return Color(white: b) }
+    /// Lift the navy canvas base toward lighter blue-grey as brightness rises.
+    private func navySurface(brightness: CGFloat) -> Color {
+        let lift = Double(clamped(brightness))
         return Color(
-            red: b + (0.12 * tint),
-            green: b + (0.04 * tint),
-            blue: b + (0.18 * tint)
+            red: min(1, Double(Self.canvasBaseRed) + lift * 0.65),
+            green: min(1, Double(Self.canvasBaseGreen) + lift * 0.65),
+            blue: min(1, Double(Self.canvasBaseBlue) + lift * 0.65)
+        )
+    }
+
+    private func tintedSurface(brightness: CGFloat) -> Color {
+        let tint = Double(max(0, min(Self.maxSurfaceTint, surfaceTint)))
+        let base = navySurface(brightness: brightness)
+        guard tint > 0.001 else { return base }
+        let ui = UIColor(base)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return Color(
+            red: min(1, Double(r) + (0.12 * tint)),
+            green: min(1, Double(g) + (0.04 * tint)),
+            blue: min(1, Double(b) + (0.18 * tint))
         )
     }
 
     private func blend(baseBrightness: CGFloat, accent: Color) -> Color {
-        let b = Double(clamped(baseBrightness))
         let tint = Double(max(0, min(Self.maxSurfaceTint, surfaceTint)))
-        guard tint > 0.001 else { return Color(white: b) }
+        let base = navySurface(brightness: baseBrightness)
+        guard tint > 0.001 else { return base }
+        let baseUI = UIColor(base)
+        var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
+        baseUI.getRed(&br, green: &bg, blue: &bb, alpha: &ba)
         let ui = UIColor(accent)
         var r: CGFloat = 0, g: CGFloat = 0, bl: CGFloat = 0, a: CGFloat = 0
         ui.getRed(&r, green: &g, blue: &bl, alpha: &a)
         return Color(
-            red: b * (1 - tint) + Double(r) * tint,
-            green: b * (1 - tint) + Double(g) * tint,
-            blue: b * (1 - tint) + Double(bl) * tint
+            red: Double(br) * (1 - tint) + Double(r) * tint,
+            green: Double(bg) * (1 - tint) + Double(g) * tint,
+            blue: Double(bb) * (1 - tint) + Double(bl) * tint
         )
     }
 }
