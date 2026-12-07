@@ -40,6 +40,8 @@
     ProxyPassReverse /health       http://127.0.0.1:3010/health
     ProxyPass        /v1           http://127.0.0.1:3010/v1
     ProxyPassReverse /v1           http://127.0.0.1:3010/v1
+    ProxyPass        /mail         http://127.0.0.1:3010/mail
+    ProxyPassReverse /mail         http://127.0.0.1:3010/mail
     ProxyPass        /panel        http://127.0.0.1:3010/panel
     ProxyPassReverse /panel        http://127.0.0.1:3010/panel
     ProxyPass        /heartbeat    http://127.0.0.1:3010/heartbeat

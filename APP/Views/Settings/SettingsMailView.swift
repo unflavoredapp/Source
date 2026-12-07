@@ -100,8 +100,11 @@ struct SettingsMailView: View {
         }
         .refreshable { await mail.sync(force: true) }
         .task {
-            await mail.requestNotificationPermission()
+            // Sync first so the inbox paints immediately. Permission prompts during
+            // the NavigationLink push can freeze the UI on the main actor.
             await mail.sync(force: false)
+            await Task.yield()
+            await mail.requestNotificationPermission()
         }
         .onAppear {
             withAnimation(.easeOut(duration: 0.35)) { appear = true }
@@ -315,18 +318,27 @@ struct SettingsMailView: View {
         .opacity(message.read ? 0.78 : 1)
     }
 
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoBasic: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private static let displayDate: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+
     static func shortDate(_ raw: String) -> String {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = iso.date(from: raw) ?? {
-            iso.formatOptions = [.withInternetDateTime]
-            return iso.date(from: raw)
-        }()
+        let date = isoFractional.date(from: raw) ?? isoBasic.date(from: raw)
         guard let date else { return raw }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        return displayDate.string(from: date)
     }
 }
 

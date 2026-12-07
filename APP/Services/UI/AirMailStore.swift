@@ -42,6 +42,56 @@ final class AirMailStore: ObservableObject {
             default: return "Mail"
             }
         }
+
+        enum CodingKeys: String, CodingKey {
+            case id, subject, body, from, createdAt, priority, url
+            case allowReply, kind, templateId, trigger, read, readAt, notified, replies
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            subject = try c.decodeIfPresent(String.self, forKey: .subject) ?? ""
+            body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+            from = try c.decodeIfPresent(String.self, forKey: .from)
+            createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+            priority = try c.decodeIfPresent(Int.self, forKey: .priority)
+            // Empty / invalid URL strings must not fail the whole inbox decode.
+            if let raw = try c.decodeIfPresent(String.self, forKey: .url)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !raw.isEmpty {
+                url = URL(string: raw)
+            } else {
+                url = nil
+            }
+            allowReply = try c.decodeIfPresent(Bool.self, forKey: .allowReply)
+            kind = try c.decodeIfPresent(String.self, forKey: .kind)
+            templateId = try c.decodeIfPresent(String.self, forKey: .templateId)
+            trigger = try c.decodeIfPresent(String.self, forKey: .trigger)
+            read = try c.decodeIfPresent(Bool.self, forKey: .read) ?? false
+            readAt = try c.decodeIfPresent(String.self, forKey: .readAt)
+            notified = try c.decodeIfPresent(Bool.self, forKey: .notified)
+            replies = try c.decodeIfPresent([Reply].self, forKey: .replies)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(body, forKey: .body)
+            try c.encodeIfPresent(from, forKey: .from)
+            try c.encodeIfPresent(createdAt, forKey: .createdAt)
+            try c.encodeIfPresent(priority, forKey: .priority)
+            try c.encodeIfPresent(url?.absoluteString, forKey: .url)
+            try c.encodeIfPresent(allowReply, forKey: .allowReply)
+            try c.encodeIfPresent(kind, forKey: .kind)
+            try c.encodeIfPresent(templateId, forKey: .templateId)
+            try c.encodeIfPresent(trigger, forKey: .trigger)
+            try c.encode(read, forKey: .read)
+            try c.encodeIfPresent(readAt, forKey: .readAt)
+            try c.encodeIfPresent(notified, forKey: .notified)
+            try c.encodeIfPresent(replies, forKey: .replies)
+        }
     }
 
     struct Inbox: Codable {
@@ -81,21 +131,41 @@ final class AirMailStore: ObservableObject {
         }
     }
 
+    /// Ask for alert permission only when still undetermined.
+    /// Never call this from a push/navigation critical path without yielding first —
+    /// awaiting the system prompt on the main actor during a transition freezes UI.
     func requestNotificationPermission() async {
         let center = UNUserNotificationCenter.current()
-        _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-        await MainActor.run {
-            UIApplication.shared.registerForRemoteNotifications()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .notDetermined:
+            // Yield so navigation/push can finish before the system alert appears.
+            await Task.yield()
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        case .authorized, .provisional, .ephemeral:
+            break
+        default:
+            return
         }
+
+        let refreshed = await center.notificationSettings()
+        guard refreshed.authorizationStatus == .authorized
+            || refreshed.authorizationStatus == .provisional
+            || refreshed.authorizationStatus == .ephemeral
+        else { return }
+
+        UIApplication.shared.registerForRemoteNotifications()
     }
 
     func sync(force: Bool = false) async {
         guard !syncing || force else { return }
         syncing = true
-        isLoading = true
+        // Keep the inbox interactive on background refresh; show spinner for empty/forced pulls.
+        let showSpinner = force || messages.isEmpty
+        if showSpinner { isLoading = true }
         defer {
             syncing = false
-            isLoading = false
+            if showSpinner { isLoading = false }
         }
 
         let code = InstallFingerprintStore.shared.code
@@ -116,9 +186,22 @@ final class AirMailStore: ObservableObject {
                 request.setValue(vendor, forHTTPHeaderField: "X-AirShare-Vendor")
             }
 
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            // Hop off the main actor for the network round-trip so a stalled
+            // session can never pin the UI thread while Mail is opening.
+            let (data, response) = try await Self.fetch(request)
+            guard let http = response as? HTTPURLResponse else {
                 throw URLError(.badServerResponse)
+            }
+            // Older API builds lacked /v1/mail — treat as empty inbox, not NSURLError -1011.
+            if http.statusCode == 404 {
+                messages = []
+                unreadCount = 0
+                lastError = "mail_err_unavailable".localized
+                await updateAppBadge()
+                return
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw MailAPIError.http(http.statusCode, Self.serverMessage(from: data))
             }
             let inbox = try JSONDecoder().decode(Inbox.self, from: data)
             let previousIDs = Set(messages.map(\.id))
@@ -128,9 +211,61 @@ final class AirMailStore: ObservableObject {
             UserDefaults.standard.set(data, forKey: Self.cachedKey)
             await updateAppBadge()
             await notifyNewMessages(previousIDs: previousIDs, inbox: inbox)
-        } catch {
+        } catch is CancellationError {
+            // View disappeared mid-sync — keep cache, no error banner.
+        } catch let error as MailAPIError {
             lastError = error.localizedDescription
+        } catch let error as DecodingError {
+            lastError = "mail_err_decode".localized
+            #if DEBUG
+            print("AirMail decode failed: \(error)")
+            #endif
+        } catch {
+            lastError = Self.friendlyNetworkError(error)
         }
+    }
+
+    private enum MailAPIError: LocalizedError {
+        case http(Int, String?)
+
+        var errorDescription: String? {
+            switch self {
+            case .http(let code, let message):
+                if let message, !message.isEmpty { return message }
+                return "mail_err_http".localized(arguments: ["code": "\(code)"])
+            }
+        }
+    }
+
+    private static func serverMessage(from data: Data) -> String? {
+        guard
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        for key in ["message", "error", "detail"] {
+            if let value = obj[key] as? String, !value.isEmpty { return value }
+        }
+        return nil
+    }
+
+    private static func friendlyNetworkError(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorBadServerResponse:
+                return "mail_err_bad_response".localized
+            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
+                return "mail_err_offline".localized
+            case NSURLErrorTimedOut:
+                return "mail_err_timeout".localized
+            default:
+                break
+            }
+        }
+        return error.localizedDescription
+    }
+
+    nonisolated private static func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await URLSession.shared.data(for: request)
     }
 
     func markRead(_ message: Message) async {
@@ -155,7 +290,7 @@ final class AirMailStore: ObservableObject {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             AirShareBrand.applyLicenseHeaders(to: &request, code: code)
             request.httpBody = try JSONSerialization.data(withJSONObject: ["code": code])
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await Self.fetch(request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
             }
@@ -204,7 +339,7 @@ final class AirMailStore: ObservableObject {
                 "code": code,
                 "body": text
             ])
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await Self.fetch(request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
             }
@@ -281,17 +416,21 @@ final class AirMailStore: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         AirShareBrand.applyLicenseHeaders(to: &request, code: code)
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["code": code])
-        _ = try? await URLSession.shared.data(for: request)
+        _ = try? await Self.fetch(request)
     }
 
     private func updateAppBadge() async {
         let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized
+            || settings.authorizationStatus == .provisional
+            || settings.authorizationStatus == .ephemeral
+        else { return }
+
         if #available(iOS 16.0, *) {
             try? await center.setBadgeCount(unreadCount)
         } else {
-            await MainActor.run {
-                UIApplication.shared.applicationIconBadgeNumber = unreadCount
-            }
+            UIApplication.shared.applicationIconBadgeNumber = unreadCount
         }
     }
 }

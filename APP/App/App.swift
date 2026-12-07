@@ -162,8 +162,8 @@ struct LaunchScreenView: View {
 
     var body: some View {
         ZStack {
-            themeManager.backgroundColor
-                .ignoresSafeArea()
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
 
             Image("AppLogo")
                 .resizable()
