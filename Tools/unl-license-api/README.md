@@ -94,6 +94,17 @@ Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) 
 
 **Phone worker API:** while the website decrypt worker is armed, AirShare POSTs `/v1/worker/heartbeat` every ~15s (`armed`, `busy`, `status`, `link`, optional `jobId`). Use `GET /v1/worker/online` for public capacity (`online` / `busy` / `armed` / `idle`) and `GET /admin/workers` for the full list. A beat older than 45s drops the phone from “online”. Job control stays on `/v1/jobs/pending` (+ SSE stream), `/claim`, `PATCH /v1/jobs/:id`, and `/artifact`.
 
+```bash
+# CLI (jq optional). Defaults to https://airshare.lol; override with UNL_API_BASE.
+export UNL_ADMIN_TOKEN=…   # or leave unset to read /opt/unl-license-api/.env
+./scripts/phone-worker.sh online
+./scripts/phone-worker.sh list
+./scripts/phone-worker.sh status AS-XXXXX-XXX-XX
+./scripts/phone-worker.sh beat AS-XXXXX-XXX-XX --armed --idle --status idle --link wifi
+./scripts/phone-worker.sh pending AS-XXXXX-XXX-XX
+./scripts/phone-worker.sh watch 5
+```
+
 **Activity terminal:** feature override writes log diff-only rows (`Features · admin on`) and skip no-ops; heartbeats only append when IP/version/device changes or after a quiet interval (default 6h).
 
 In the app, **Administrator** displays as **Administration** in red.
