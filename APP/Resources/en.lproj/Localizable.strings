@@ -294,6 +294,12 @@
 "mail_loading" = "Loading inbox…";
 "mail_empty" = "Inbox is clear";
 "mail_empty_hint" = "When we send something, it shows up here with a notification.";
+"mail_err_unavailable" = "Mail API isn’t on this server build yet — redeploy unl-license-api, then refresh.";
+"mail_err_bad_response" = "Mail server returned an unexpected response. Pull to refresh.";
+"mail_err_offline" = "You’re offline — Mail will sync when you’re back.";
+"mail_err_timeout" = "Mail timed out. Pull to refresh.";
+"mail_err_decode" = "Mail payload couldn’t be read. Pull to refresh.";
+"mail_err_http" = "Mail server error ({code}).";
 "mail_refresh" = "Refresh mail";
 "mail_reply_title" = "Reply";
 "mail_reply_placeholder" = "Reply to AirShare…";
