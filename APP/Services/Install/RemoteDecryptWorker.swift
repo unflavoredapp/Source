@@ -123,14 +123,33 @@ final class RemoteDecryptWorker: ObservableObject {
                 id: jobId,
                 phase: "uploading",
                 status: "running",
-                meta: ["progressMessage": "Uploading \(output.lastPathComponent)"]
+                meta: [
+                    "progressMessage": "Uploading \(output.lastPathComponent)",
+                    "progressPercent": 90
+                ]
             )
-            let ok = await UnLAPIClient.uploadJobArtifact(
-                id: jobId,
-                code: code,
-                fileURL: output,
-                fileName: output.lastPathComponent
-            )
+            var ok = false
+            for attempt in 1...3 {
+                if attempt > 1 {
+                    lastStatus = "Retrying upload (\(attempt)/3)…"
+                    _ = await UnLAPIClient.patchJob(
+                        id: jobId,
+                        phase: "uploading",
+                        status: "running",
+                        meta: [
+                            "progressMessage": "Retrying upload \(attempt)/3 · \(output.lastPathComponent)",
+                            "progressPercent": 90
+                        ]
+                    )
+                }
+                ok = await UnLAPIClient.uploadJobArtifact(
+                    id: jobId,
+                    code: code,
+                    fileURL: output,
+                    fileName: output.lastPathComponent
+                )
+                if ok { break }
+            }
             if ok {
                 lastStatus = "Uploaded \(output.lastPathComponent)"
                 ActivityLogStore.shared.record(

@@ -20,6 +20,9 @@
 
     ProxyPreserveHost On
     ProxyRequests Off
+    # Large IPA uploads from phone (web decrypt) need long proxy timeouts.
+    Timeout 3600
+    ProxyTimeout 3600
     RequestHeader set X-Forwarded-Proto "http" early
 
     ProxyPass        /license      http://127.0.0.1:3010/license
