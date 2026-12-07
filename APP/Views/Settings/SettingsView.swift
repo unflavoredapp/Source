@@ -133,6 +133,20 @@ struct SettingsView: View {
                                     .environmentObject(themeManager)
                                     .environmentObject(tabBarStyleManager)
                             )
+                            divider
+                            supportExternalRow(
+                                title: "settings_support_site_title".localized,
+                                subtitle: "settings_support_site_subtitle".localized,
+                                assetImage: "AppLogo",
+                                url: AirShareBrand.siteURL
+                            )
+                            divider
+                            supportExternalRow(
+                                title: "settings_support_delvek_title".localized,
+                                subtitle: "settings_support_delvek_subtitle".localized,
+                                assetImage: "DelvekIcon",
+                                url: AirShareBrand.delvekURL
+                            )
                         }
 
                         if installFingerprint.privilege == .operatorRole {
@@ -147,6 +161,8 @@ struct SettingsView: View {
                                 )
                             }
                         }
+
+                        supportAccountFooter
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -507,6 +523,123 @@ struct SettingsView: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.orange)
+        }
+    }
+
+    /// Official site / Delvek rows — compass trailing matches the Support footer reference.
+    private func supportExternalRow(
+        title: String,
+        subtitle: String,
+        assetImage: String,
+        url: URL
+    ) -> some View {
+        let look = contentLook.look
+        let accent = themeManager.accentColor
+        let showSubtitle = !look.layout.hideSecondaryCaptions
+        return Link(destination: url) {
+            HStack(alignment: .center, spacing: 12) {
+                settingsAssetGlyph(assetImage)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(look.bodyFont(size: 16, weight: .medium))
+                        .foregroundStyle(look.titleColor(accent: accent, fallback: .primary))
+                    if showSubtitle {
+                        Text(subtitle)
+                            .font(look.bodyFont(size: 12))
+                            .foregroundStyle(look.metadataColor(accent: accent))
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "safari")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 12 * look.effectiveRowPaddingScale)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle(), sound: .tick)
+    }
+
+    /// Settings scroll footer — account CTA + AS License chip / role, above the tab dock.
+    private var supportAccountFooter: some View {
+        let look = contentLook.look
+        let accent = themeManager.accentColor
+        let signedIn = appStore.selectedAccount != nil
+        let role = installFingerprint.privilege
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                ThemePaletteController.shared.panelShown = false
+                AccountChromeController.shared.panelShown = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: signedIn ? "person.crop.circle.badge.checkmark" : "person.badge.plus")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(signedIn
+                         ? "settings_support_signed_in".localized
+                         : "settings_support_create_account".localized)
+                        .font(look.bodyFont(size: 14, weight: .semibold))
+                        .underline(signedIn == false, color: accent)
+                }
+                .foregroundStyle(accent)
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: 8) {
+                Text(installFingerprint.code)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(accent.opacity(0.95))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                    )
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+
+                Text(role.title.uppercased())
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(roleBadgeColor(role)))
+
+                Button {
+                    Task {
+                        await installFingerprint.syncWithServer(
+                            appleIDEmail: appStore.selectedAccount?.email
+                        )
+                    }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("settings_support_refresh_license".localized)
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
+    private func roleBadgeColor(_ role: UnLPrivilege) -> Color {
+        switch role {
+        case .operatorRole: return .red
+        case .vip: return Color(red: 0.12, green: 0.72, blue: 0.38)
+        case .licensed: return Color(red: 0.15, green: 0.55, blue: 0.95)
+        case .standard: return Color(red: 0.18, green: 0.72, blue: 0.40)
         }
     }
 }

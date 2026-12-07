@@ -253,6 +253,13 @@
 "settings_section_install" = "Install";
 "settings_section_display" = "Display";
 "settings_section_support" = "Support";
+"settings_support_site_title" = "AirShare";
+"settings_support_site_subtitle" = "airshare.lol · Official site";
+"settings_support_delvek_title" = "Delvek.net";
+"settings_support_delvek_subtitle" = "delvek.net · Repo and support";
+"settings_support_create_account" = "Create an AirShare account";
+"settings_support_signed_in" = "Apple ID connected";
+"settings_support_refresh_license" = "Refresh AS License";
 "settings_section_app_icon" = "App Icon";
 "settings_app_icon_present" = "Currently on Home Screen";
 "settings_app_icon_present_hint" = "This is the icon AirShare is using right now — not a placeholder logo.";
