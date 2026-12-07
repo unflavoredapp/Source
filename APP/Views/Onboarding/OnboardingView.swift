@@ -22,6 +22,7 @@ struct OnboardingView: View {
     @State private var buttonOpacity = 0.0
     @State private var successMarkScale: CGFloat = 0.82
     @State private var successContentOpacity = 0.0
+    @State private var licenseAcknowledged = false
     @State private var confettiPieces: [AirshareConfettiPiece] = []
 
     /// Match the main app: theme accent + navy Content Look canvas base.
@@ -392,7 +393,12 @@ struct OnboardingView: View {
                             .opacity(successContentOpacity)
 
                         devicePassCard(phoneHeight: 58, compact: true)
-                            .padding(.top, 28)
+                            .padding(.top, 24)
+                            .offset(y: featuresOffset)
+                            .opacity(featuresOpacity)
+
+                        licenseExplainer
+                            .padding(.top, 18)
                             .offset(y: featuresOffset)
                             .opacity(featuresOpacity)
 
@@ -411,20 +417,31 @@ struct OnboardingView: View {
                             }
                             .font(.system(size: 13))
                         }
-                        .padding(.top, 24)
+                        .padding(.top, 22)
                         .opacity(successContentOpacity)
 
-                        Spacer(minLength: 20)
+                        Spacer(minLength: 16)
 
-                        Button(action: finish) {
+                        Button {
+                            guard licenseAcknowledged else { return }
+                            finish()
+                        } label: {
                             Text("onboarding_continue_app".localized)
                                 .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(licenseAcknowledged ? .white : .white.opacity(0.45))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 58)
-                                .background(accent, in: Capsule())
-                                .shadow(color: accent.opacity(0.4), radius: 18, y: 10)
+                                .background(
+                                    (licenseAcknowledged ? accent : Color.white.opacity(0.14)),
+                                    in: Capsule()
+                                )
+                                .shadow(
+                                    color: licenseAcknowledged ? accent.opacity(0.4) : .clear,
+                                    radius: 18,
+                                    y: 10
+                                )
                         }
+                        .disabled(!licenseAcknowledged)
                         .scaleEffect(buttonScale)
                         .opacity(buttonOpacity)
                         .padding(.bottom, 8)
@@ -433,6 +450,100 @@ struct OnboardingView: View {
                     .frame(minHeight: geo.size.height)
                 }
             }
+        }
+    }
+
+    private var licenseExplainer: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("onboarding_license_title".localized)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(accent)
+                    .textCase(.uppercase)
+                    .tracking(0.8)
+                Text("onboarding_license_blurb".localized)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("onboarding_license_unlock_title".localized)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .textCase(.uppercase)
+                    .tracking(0.7)
+
+                unlockRow(icon: "signature", text: "onboarding_license_unlock_sign".localized)
+                unlockRow(icon: "arrow.down.app.fill", text: "onboarding_license_unlock_install".localized)
+                unlockRow(icon: "envelope.fill", text: "onboarding_license_unlock_mail".localized)
+                unlockRow(icon: "person.badge.shield.checkmark.fill", text: "onboarding_license_unlock_roles".localized)
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("onboarding_license_logs_title".localized)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("onboarding_license_logs_detail".localized)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 2)
+
+            Button {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    licenseAcknowledged.toggle()
+                }
+                if licenseAcknowledged {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: licenseAcknowledged ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(licenseAcknowledged ? accent : .white.opacity(0.35))
+                    Text("onboarding_license_ack".localized)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+            .accessibilityAddTraits(licenseAcknowledged ? [.isSelected] : [])
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func unlockRow(icon: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 18)
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.78))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
     }
 
@@ -722,6 +833,7 @@ struct OnboardingView: View {
         featuresOpacity = 0
         buttonScale = 0.92
         buttonOpacity = 0
+        licenseAcknowledged = false
 
         withAnimation(.spring(response: 0.72, dampingFraction: 0.72).delay(0.04)) {
             successMarkScale = 1
