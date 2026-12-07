@@ -8,7 +8,8 @@ body {
   place-items: stretch;
   align-items: start;
   padding: 0;
-  padding-bottom: 110px;
+  /* Keep page content clear of the fixed Download / Decrypt dock. */
+  padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
 }
 main.decrypt {
   width: min(720px, 100%);
@@ -291,16 +292,35 @@ main.decrypt {
   scroll-snap-align: start;
 }
 .decrypt .versions {
+  --ver-row: 58px;
   display: grid;
   gap: 8px;
   margin-bottom: 18px;
+  /* Show ~5 version rows; scroll the rest so Download/Decrypt stay on-screen. */
+  max-height: calc((var(--ver-row) * 5) + (8px * 4));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,122,40,0.45) transparent;
+}
+.decrypt .versions::-webkit-scrollbar {
+  width: 6px;
+}
+.decrypt .versions::-webkit-scrollbar-thumb {
+  background: rgba(255,122,40,0.45);
+  border-radius: 999px;
 }
 .decrypt .ver {
   display: grid;
   grid-template-columns: 28px 1fr auto;
   gap: 10px;
   align-items: center;
-  padding: 12px 14px;
+  min-height: var(--ver-row);
+  box-sizing: border-box;
+  padding: 10px 14px;
   border-radius: 14px;
   border: 1px solid var(--line);
   background: rgba(0,0,0,0.28);
@@ -832,6 +852,7 @@ function render() {
     }
 
     versionsEl.innerHTML = '<p class="hint">Loading versions…</p>';
+    versionsEl.classList.remove('many');
     $('versionsLabel').textContent = 'Versions';
     try {
       // Prefer a full lookup so screenshots/size land even if search was thin.
@@ -855,7 +876,9 @@ function render() {
         }];
       }
       versionsEl.innerHTML = '';
-      $('versionsLabel').textContent = versionsCache.length + ' Versions Available';
+      versionsEl.classList.toggle('many', versionsCache.length > 5);
+      $('versionsLabel').textContent = versionsCache.length + ' Versions Available'
+        + (versionsCache.length > 5 ? ' · scroll for more' : '');
       versionsCache.forEach((v, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
