@@ -43,6 +43,7 @@ body {
     radial-gradient(900px 420px at 50% -10%, rgba(255,122,40,0.10), transparent 55%),
     linear-gradient(180deg, #121214 0%, var(--bg) 42%, #080809 100%);
   padding: 28px 18px 48px;
+  overflow-x: hidden;
 }
 .shell {
   width: min(980px, 100%);
@@ -50,6 +51,8 @@ body {
   display: grid;
   gap: 22px;
   animation: rise 620ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  max-width: 100%;
+  overflow-x: clip;
 }
 @keyframes rise {
   from { opacity: 0; transform: translateY(12px); }
@@ -175,6 +178,8 @@ body {
   align-items: center;
   gap: 12px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   text-align: left;
   border: 1px solid transparent;
   background: rgba(255,255,255,0.025);
@@ -183,6 +188,7 @@ body {
   color: inherit;
   font: inherit;
   cursor: default;
+  overflow: hidden;
   transition: background 160ms ease, border-color 160ms ease;
 }
 .cl-item:hover {

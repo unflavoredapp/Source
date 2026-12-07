@@ -691,13 +691,19 @@ const ICON_DECRYPT = `
   <circle cx="12" cy="16" r="1.5" fill="currentColor"/>
 </svg>`.trim();
 
-function render() {
+function render(opts = {}) {
+  const decryptTeam = opts.decryptTeam === true;
+  const pageTitle = decryptTeam ? 'Decrypt · Decrypt.team' : 'Decrypt · AirShare.lol';
+  const brandHtml = decryptTeam
+    ? 'Decrypt<span>.team</span>'
+    : 'Air<span>Share</span>.lol';
+  const editionLabel = decryptTeam ? 'Decrypt.team edition' : 'AirShare edition';
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-  <title>Decrypt · AirShare.lol</title>
+  <title>${pageTitle}</title>
   <meta name="description" content="Search any App Store app, open its detail page, decrypt on your phone, and download the IPA." />
   <meta name="theme-color" content="#0a0a0b" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -709,7 +715,7 @@ function render() {
   <main class="decrypt">
     <div class="top">
       <div class="mark">${MARK_SVG}</div>
-      <div class="brand">Air<span>Share</span>.lol</div>
+      <div class="brand">${brandHtml}</div>
     </div>
 
     <section id="browseView">
@@ -737,7 +743,7 @@ function render() {
               <p class="detail-bundle" id="detailBundle"></p>
             </div>
           </div>
-          <div class="edition">AirShare edition</div>
+          <div class="edition">${editionLabel}</div>
           <ul class="bullets" id="detailBullets"></ul>
         </div>
         <div class="stats">

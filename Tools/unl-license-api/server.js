@@ -3285,8 +3285,8 @@ app.get([
   '/panel/decrypt',
   '/panel/decrypt/',
   '/panel/decrypt/index.html'
-], (_req, res) => {
-  res.type('html').send(airshareDecrypt.render());
+], (req, res) => {
+  res.type('html').send(airshareDecrypt.render({ decryptTeam: isDecryptTeamHost(req) }));
 });
 
 // Web admin panel — must be registered before the bare `/:code` license catch-all.
