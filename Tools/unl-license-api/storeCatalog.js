@@ -234,20 +234,28 @@ async function versionsFromAmp(adamId, { country = DEFAULT_COUNTRY } = {}) {
 async function versionsFromBilin(adamId) {
   const id = extractAdamID(adamId) || String(adamId || '').trim();
   if (!id) return [];
-  try {
-    const data = await fetchJSON(
-      `https://api.bilin.eu.org/getAppVersions?id=${encodeURIComponent(id)}`,
-      { timeoutMs: 12000 }
-    );
-    const list = Array.isArray(data && data.data) ? data.data : [];
-    return list.map((info) => ({
-      versionString: String(info.bundle_version || info.version || ''),
-      versionId: info.external_identifier != null ? String(info.external_identifier) : null,
-      releaseDate: parseLooseDate(info.created_at)
-    }));
-  } catch (_) {
-    return [];
+  // Match iOS StoreClient: apis.bilin.eu.org/history/:id (api.bilin.eu.org/getAppVersions often stalls).
+  const urls = [
+    `https://apis.bilin.eu.org/history/${encodeURIComponent(id)}`,
+    `https://api.bilin.eu.org/getAppVersions?id=${encodeURIComponent(id)}`
+  ];
+  for (const url of urls) {
+    try {
+      const data = await fetchJSON(url, { timeoutMs: 10000 });
+      const list = Array.isArray(data && data.data) ? data.data : [];
+      if (!list.length) continue;
+      return list.map((info) => ({
+        versionString: String(info.bundle_version || info.version || ''),
+        versionId: info.external_identifier != null
+          ? String(info.external_identifier)
+          : (info.externalId != null ? String(info.externalId) : null),
+        releaseDate: parseLooseDate(info.created_at || info.createdAt)
+      }));
+    } catch (_) {
+      // try next mirror
+    }
   }
+  return [];
 }
 
 async function versionsFromAgzy(adamId) {
@@ -269,6 +277,13 @@ async function versionsFromAgzy(adamId) {
   }
 }
 
+function versionListScore(list) {
+  const rows = Array.isArray(list) ? list : [];
+  const withEvid = rows.filter((v) => v && v.versionId).length;
+  // Prefer evid-backed history over longer empty shells (iTunes history has no evid).
+  return (withEvid * 1000) + rows.length;
+}
+
 async function getAppVersions(adamId, { country = DEFAULT_COUNTRY } = {}) {
   const tasks = [
     versionsFromAmp(adamId, { country }),
@@ -277,10 +292,15 @@ async function getAppVersions(adamId, { country = DEFAULT_COUNTRY } = {}) {
   ];
   const settled = await Promise.allSettled(tasks);
   let best = [];
+  let bestScore = -1;
   for (const result of settled) {
     if (result.status !== 'fulfilled') continue;
     const list = normalizeVersions(result.value);
-    if (list.length > best.length) best = list;
+    const score = versionListScore(list);
+    if (score > bestScore) {
+      best = list;
+      bestScore = score;
+    }
   }
   return best;
 }

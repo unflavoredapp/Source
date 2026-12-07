@@ -1225,14 +1225,15 @@ function render(opts = {}) {
         } catch (_) {}
       }
       const data = await api('/v1/store/versions?id=' + encodeURIComponent(app.trackId));
-      versionsCache = data.versions || [];
+      versionsCache = (data.versions || []).filter((v) => v && (v.versionId || v.versionString));
+      // Only keep rows we can actually decrypt (need App Store evid).
+      const withEvid = versionsCache.filter((v) => v.versionId);
+      if (withEvid.length) versionsCache = withEvid;
       if (!versionsCache.length) {
-        versionsCache = [{
-          versionString: app.version || 'current',
-          versionId: null,
-          releaseDate: app.currentVersionReleaseDate || null,
-          isCurrent: true
-        }];
+        showErr('versionsErr', 'No App Store evid found for this app — try again in a moment');
+        versionsEl.innerHTML = '<p class="hint">Version history returned no evid — cannot decrypt yet.</p>';
+        updateDock();
+        return;
       }
       versionsEl.innerHTML = '';
       versionsEl.classList.toggle('many', versionsCache.length > 5);
@@ -1249,11 +1250,17 @@ function render(opts = {}) {
         btn.querySelector('.name').textContent = 'v' + (v.versionString || (v.versionId || ''));
         btn.querySelector('.meta').textContent = [
           v.releaseDate ? formatUpdated(v.releaseDate) : null,
-          v.versionId ? ('evid ' + v.versionId) : null
+          v.versionId ? ('evid ' + v.versionId) : 'no evid'
         ].filter(Boolean).join(' · ') || 'App Store build';
         btn.addEventListener('click', () => pickVersion(v, btn));
         versionsEl.appendChild(btn);
       });
+      // Auto-lock the current/first evid-backed version so Decrypt is one tap.
+      const auto = versionsCache.find((v) => v.isCurrent && v.versionId) || versionsCache[0];
+      if (auto && auto.versionId) {
+        const firstBtn = versionsEl.querySelector('button.ver');
+        if (firstBtn) pickVersion(auto, firstBtn);
+      }
       updateDock();
     } catch (err) {
       showErr('versionsErr', err.message || 'Could not load versions');
