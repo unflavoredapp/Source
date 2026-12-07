@@ -293,7 +293,6 @@ struct SearchView: SwiftUI.View {
     /// App waiting to start CTL after the version sheet dismisses (fullScreenCover can't stack on sheet).
     @State private var pendingAppStoreCtlApp: iTunesSearchResult?
     @ObservedObject private var appStoreCtl = AppStoreCtl.shared
-    @ObservedObject private var barGiphy = ChromeBarGiphyStore.shared
     @AppStorage(AppStoreCtl.preferredKey) private var preferAppStoreCtl = false
 
     @State var isDownloading = false
@@ -386,66 +385,56 @@ struct SearchView: SwiftUI.View {
                 }
                 .overlay(alignment: .top) {
                     if floatingTop {
-                        let topConfig = tabBarStyleManager.topBarConfig
-                        VStack(spacing: 0) {
-                            ChromeTopBar(
-                                title: "tab_decrypt".localized,
-                                leadingSystemImage: FlatChrome.symbol(.theme),
-                                leadingAction: {
-                                    UISelectionFeedbackGenerator().selectionChanged()
-                                    AccountChromeController.shared.panelShown = false
-                                    ThemePaletteController.shared.panelShown.toggle()
-                                },
-                                showsAccountRow: true,
-                                centersTitleInZStack: true,
-                                trailing: {
-                                    searchChromeTrailing
-                                },
-                                accountAccessory: {
-                                    decryptChromeAccountStrip
-                                },
-                                titleLeading: {
-                                    Image("DelvekIcon")
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 26, height: 26)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                },
-                                underTitle: {
-                                    Button {
-                                        showDirectSheet = true
-                                    } label: {
-                                        Text("delisted_apps_short".localized)
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(themeManager.accentColor)
-                                            .lineLimit(1)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("legacy_apps_delisted".localized)
-                                },
-                                leadingAccessory: {
-                                    searchChromeLeadingCluster
-                                },
-                                appliesFloatingChrome: false
-                            )
-                            .environmentObject(themeManager)
-
-                            if storeTopSearchExpanded {
-                                decryptSearchField
-                                    .padding(.horizontal, 12)
-                                    .padding(.top, 2)
-                                    .padding(.bottom, 8)
-                                    .transition(.move(edge: .top).combined(with: .opacity))
-                            }
-                        }
-                        .floatingGlassBar(
-                            edge: .top,
-                            cornerRadius: topConfig.cornerRadius,
-                            horizontalPadding: topConfig.horizontalPadding,
-                            outerPadding: max(4, topConfig.topOffset),
-                            appearance: topConfig.appearance,
-                            gifMedia: barGiphy.top
+                        ChromeTopBar(
+                            title: "tab_decrypt".localized,
+                            leadingSystemImage: FlatChrome.symbol(.theme),
+                            leadingAction: {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                AccountChromeController.shared.panelShown = false
+                                ThemePaletteController.shared.panelShown.toggle()
+                            },
+                            showsAccountRow: true,
+                            centersTitleInZStack: true,
+                            trailing: {
+                                searchChromeTrailing
+                            },
+                            accountAccessory: {
+                                decryptChromeAccountStrip
+                            },
+                            titleLeading: {
+                                Image("DelvekIcon")
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 26, height: 26)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            },
+                            underTitle: {
+                                Button {
+                                    showDirectSheet = true
+                                } label: {
+                                    Text("delisted_apps_short".localized)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(themeManager.accentColor)
+                                        .lineLimit(1)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("legacy_apps_delisted".localized)
+                            },
+                            leadingAccessory: {
+                                searchChromeLeadingCluster
+                            },
+                            attachedFooter: {
+                                if storeTopSearchExpanded {
+                                    decryptSearchField
+                                        .padding(.horizontal, 12)
+                                        .padding(.top, 2)
+                                        .padding(.bottom, 8)
+                                        .transition(.move(edge: .top).combined(with: .opacity))
+                                }
+                            },
+                            appliesFloatingChrome: true
                         )
+                        .environmentObject(themeManager)
                     }
                 }
             }
@@ -689,36 +678,14 @@ struct SearchView: SwiftUI.View {
     }
 
     private var decryptSearchField: some SwiftUI.View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            TextField("search_placeholder".localized, text: $searchKey)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($searchKeyFocused)
-                .font(.system(size: 15))
-                .foregroundStyle(.primary)
-                .submitLabel(.search)
-                .onSubmit {
-                    Task { await performSearch() }
-                }
-
-            if !searchKey.isEmpty {
-                Button {
-                    searchKey = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
+        ChromeConnectedSearchField(
+            text: $searchKey,
+            placeholder: "search_placeholder".localized,
+            onSubmit: {
+                Task { await performSearch() }
             }
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 6)
-        // No pill fill — sits on the top chrome glass.
+        )
+        .focused($searchKeyFocused)
     }
 
     private var decryptPromoCard: some SwiftUI.View {

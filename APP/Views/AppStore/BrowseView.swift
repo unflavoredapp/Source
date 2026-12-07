@@ -13,9 +13,28 @@ struct BrowseView: View {
     @State private var addError: String?
     @State private var path = NavigationPath()
     @State private var showAppearance = false
+    @State private var showSearch = false
+    @State private var search = ""
+    @FocusState private var searchFocused: Bool
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
     private var accent: Color { themeManager.accentColor }
+
+    private var visibleSources: [RepoSource] {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return store.sources }
+        return store.sources.filter {
+            $0.name.lowercased().contains(q)
+                || $0.description.lowercased().contains(q)
+                || ($0.url.host?.lowercased().contains(q) ?? false)
+        }
+    }
+
+    private var topChromeReserve: CGFloat {
+        var h: CGFloat = 108
+        if showSearch { h += 44 }
+        return h
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -26,9 +45,11 @@ struct BrowseView: View {
                 Group {
                     if store.sources.isEmpty {
                         emptyState
+                    } else if visibleSources.isEmpty {
+                        filteredEmptyState
                     } else {
                         List {
-                            ForEach(store.sources) { source in
+                            ForEach(visibleSources) { source in
                                 Button {
                                     path.append(source)
                                 } label: {
@@ -51,11 +72,15 @@ struct BrowseView: View {
                                 .moveDisabled(source.isLocked)
                             }
                             .onDelete { idx in
-                                idx.map { store.sources[$0] }
+                                idx.map { visibleSources[$0] }
                                     .filter { !$0.isLocked }
                                     .forEach(store.remove)
                             }
-                            .onMove { store.move(from: $0, to: $1) }
+                            .onMove { indices, destination in
+                                // Reorder only against the unfiltered store list.
+                                guard search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                                store.move(from: indices, to: destination)
+                            }
                         }
                         .listStyle(.plain)
                         .scrollContentBackground(.hidden)
@@ -64,7 +89,7 @@ struct BrowseView: View {
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if floatingTop && path.isEmpty {
-                        Color.clear.frame(height: 108)
+                        Color.clear.frame(height: topChromeReserve)
                     }
                 }
 
@@ -85,6 +110,22 @@ struct BrowseView: View {
                         accountAccessory: {
                             SettingsAccountChip()
                                 .environmentObject(themeManager)
+                        },
+                        attachedFooter: {
+                            if showSearch {
+                                ChromeConnectedSearchField(
+                                    text: $search,
+                                    placeholder: "Search sources",
+                                    onSubmit: {
+                                        submitBrowseSearch()
+                                    }
+                                )
+                                .focused($searchFocused)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 2)
+                                .padding(.bottom, 8)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                            }
                         }
                     )
                     .environmentObject(themeManager)
@@ -107,6 +148,19 @@ struct BrowseView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         browseTrailingActions(accented: false)
                     }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !floatingTop, path.isEmpty, showSearch {
+                    ChromeConnectedSearchField(
+                        text: $search,
+                        placeholder: "Search sources",
+                        onSubmit: { submitBrowseSearch() }
+                    )
+                    .focused($searchFocused)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(FlatChrome.canvas.opacity(0.96))
                 }
             }
             .alert("Add source", isPresented: $showAddSource) {
@@ -133,18 +187,26 @@ struct BrowseView: View {
     private func browseTrailingActions(accented: Bool) -> some View {
         HStack(spacing: 14) {
             Button {
-                TabRouter.shared.select(.decrypt)
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    showSearch.toggle()
+                    if !showSearch {
+                        search = ""
+                        searchFocused = false
+                    }
+                }
+                if showSearch {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        searchFocused = true
+                    }
+                }
             } label: {
-                Image(systemName: "magnifyingglass")
+                Image(systemName: showSearch ? "xmark" : "magnifyingglass")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(accented ? accent : .secondary)
+                    .frame(width: 28, height: 28)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("tab_search".localized)
-
-            Button(isEditing ? "done".localized : "edit".localized) {
-                withAnimation { isEditing.toggle() }
-            }
-            .foregroundStyle(accented ? accent : .secondary)
 
             Button {
                 showAddSource = true
@@ -152,8 +214,26 @@ struct BrowseView: View {
                 Image(systemName: "plus")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(accented ? accent : .secondary)
+                    .frame(width: 28, height: 28)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("sources_add".localized)
+
+            // Edit → vertical ⋮ at the end of the trailing cluster.
+            Button {
+                withAnimation { isEditing.toggle() }
+            } label: {
+                if isEditing {
+                    Text("done".localized)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accented ? accent : .secondary)
+                } else {
+                    ChromeEllipsisIcon(accented: accented)
+                        .environmentObject(themeManager)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isEditing ? "done".localized : "edit".localized)
         }
     }
 
@@ -172,6 +252,32 @@ struct BrowseView: View {
             .foregroundStyle(accent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var filteredEmptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("no_results".localized)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func submitBrowseSearch() {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        // No local source match → hand the query to App Store search (DELvEKBot).
+        if visibleSources.isEmpty {
+            NotificationCenter.default.post(
+                name: Notification.Name("BrowseOpenAppStoreSearch"),
+                object: nil,
+                userInfo: ["term": q]
+            )
+            TabRouter.shared.select(.decrypt)
+        }
     }
 
     private func addSource() {
