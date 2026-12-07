@@ -3239,6 +3239,15 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
 const airshareSite = require('./public/www/site');
 const airshareDecrypt = require('./public/www/decrypt');
 const decryptTeamSite = require('./public/www/decryptTeam');
+const WWW_DIR = path.join(__dirname, 'public', 'www');
+// Logo / favicon for Decrypt.team (and shared assets).
+app.use('/assets', express.static(WWW_DIR, {
+  index: false,
+  maxAge: '7d',
+  setHeaders(res, filePath) {
+    if (/\.png$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=604800');
+  }
+}));
 
 function requestHost(req) {
   const raw = String(req.headers['x-forwarded-host'] || req.headers.host || '')
