@@ -144,25 +144,9 @@ struct SettingsMailAdminView: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(accent.opacity(0.16))
-                        .frame(width: 48, height: 48)
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(accent)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("mail_admin_hero".localized)
-                        .font(contentLook.look.titleFont(size: 24))
-                        .foregroundStyle(titleColor)
-                    Text("mail_admin_blurb".localized)
-                        .font(contentLook.look.bodyFont(size: 13))
-                        .foregroundStyle(metaColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            Text("mail_admin_compose".localized)
+                .font(contentLook.look.titleFont(size: 26))
+                .foregroundStyle(titleColor)
             if !messages.isEmpty {
                 HStack(spacing: 16) {
                     metric(value: "\(messages.count)", label: "mail_admin_metric_sent".localized)
@@ -197,11 +181,6 @@ struct SettingsMailAdminView: View {
 
     private var compose: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("mail_admin_compose".localized.uppercased())
-                .font(.system(size: 11, weight: .bold))
-                .tracking(1.2)
-                .foregroundStyle(metaColor)
-
             audiencePicker
 
             fieldLabel("mail_admin_subject".localized)
