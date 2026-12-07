@@ -251,6 +251,7 @@ enum StoreFetchDecryptJobs {
     static func fetchAndDecrypt(
         _ target: String,
         deviceFamily: DeviceFamily = .phone,
+        versionId: String? = nil,
         onProgress: @escaping ProgressHandler
     ) async throws -> URL {
         let app = try await resolveApp(target, deviceFamily: deviceFamily)
@@ -261,6 +262,7 @@ enum StoreFetchDecryptJobs {
         let package = try await fetch(
             app: app,
             deviceFamily: deviceFamily,
+            versionId: versionId,
             onProgress: onProgress
         )
         if deviceFamily == .mac || package.pathExtension.lowercased() == "pkg" {
