@@ -20,26 +20,34 @@ extension Image {
     func appIconStyle() -> some View {
         self
             .resizable()
-            .aspectRatio(contentMode: .fit)
-            .frame(width: 64, height: 64)
-            .background(Color.white)
-            .cornerRadius(13)
-            .shadow(radius: 3)
+            .aspectRatio(contentMode: .fill)
+            .frame(width: 72, height: 72)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
             .padding(8)
     }
 }
 
 extension AppIconView {
 
+	/// Default + the six neon AirShare marks only.
 	private static let iconCatalog: [(key: String?, displayNameKey: String, authorKey: String)] = [
 		(nil, "icon_default", "icon_author"),
-		("unlicense_dark", "icon_dark", "icon_author"),
-		("unlicense_gta", "icon_gta", "icon_author"),
-		("unlicense_diddy", "icon_diddy", "icon_author"),
-		("unlicense_tcap", "icon_tcap", "icon_author"),
-		("kana_love", "icon_love", "icon_author"),
-		("kana_peek", "icon_peek", "icon_author")
+		("airshare_neon_blue", "icon_neon_blue", "icon_hex_blue"),
+		("airshare_neon_purple", "icon_neon_purple", "icon_hex_purple"),
+		("airshare_neon_pink", "icon_neon_pink", "icon_hex_pink"),
+		("airshare_neon_green", "icon_neon_green", "icon_hex_green"),
+		("airshare_neon_yellow", "icon_neon_yellow", "icon_hex_yellow"),
+		("airshare_neon_red", "icon_neon_red", "icon_hex_red"),
 	]
+
+	static var knownAlternateKeys: Set<String> {
+		Set(iconCatalog.compactMap(\.key))
+	}
 
 	static func loadIcon(_ name: String?) -> UIImage {
 		guard let iconName = name else {
@@ -116,7 +124,13 @@ struct AppIconView: View {
 		}
 		.navigationTitle("app_icon".localized)
 		.onAppear {
-			currentIcon = AppIconManager.shared.currentAlternateIconName
+			var selected = AppIconManager.shared.currentAlternateIconName
+			// Retired Unlicense / kana icons — fall back to default.
+			if let selected, !Self.knownAlternateKeys.contains(selected) {
+				AppIconManager.shared.setAlternateIconName(nil) { _, _ in }
+				selected = nil
+			}
+			currentIcon = selected
 		}
 	}
 
@@ -187,7 +201,7 @@ extension AppIconView {
 				}
 			}
 		} label: {
-			VStack(alignment: .center, spacing: 10) {
+			VStack(alignment: .center, spacing: 8) {
 				ZStack {
 					if icon.image.size.width > 0 && icon.image.size.height > 0 {
 						Image(uiImage: icon.image)
@@ -220,6 +234,16 @@ extension AppIconView {
 					}
 				}
 
+				Text(icon.displayName)
+					.font(.system(size: 13, weight: .semibold))
+					.foregroundStyle(.primary)
+					.lineLimit(1)
+				if icon.key != nil {
+					Text(icon.author)
+						.font(.system(size: 11, weight: .medium, design: .monospaced))
+						.foregroundStyle(.secondary)
+						.lineLimit(1)
+				}
 			}
 		}
 		.buttonStyle(.plain)
