@@ -292,6 +292,13 @@
 "mail_request_body_placeholder" = "Tell us what you need help with…";
 "mail_request_send" = "Send request";
 "mail_request_failed" = "Couldn’t send request";
+"mail_accept_group_failed" = "Couldn’t accept join request";
+"mail_accept_group_done" = "Accepted";
+"mail_accept_group" = "Accept into group";
+"mail_request_send_join" = "Request to join";
+"mail_request_group_blurb" = "Ask to join a custom role group. Include why you should be accepted — staff will review and unlock that group’s features if approved.";
+"mail_request_group_none" = "Support request (no group)";
+"mail_request_group_label" = "Join a role group";
 "mail_reply_as_staff" = "Reply as AS Staff";
 "mail_staff_reply_placeholder" = "Write a staff reply…";
 "mail_notifications" = "Mail notifications";
@@ -1922,6 +1929,8 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin_log_filter_premium" = "Premium";
 "settings_unl_admin_log_filter_ban" = "Ban";
 "settings_unl_admin_log_filter_features" = "Features";
+"settings_unl_admin_log_filter_role_group" = "Role group";
+"settings_unl_admin_log_filter_notable" = "Notable";
 "settings_unl_admin_log_filter_ip" = "IP";
 "settings_unl_admin_retention_title" = "Retention";
 "settings_unl_admin_stat_active" = "Active 24h";

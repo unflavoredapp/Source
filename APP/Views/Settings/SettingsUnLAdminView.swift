@@ -891,16 +891,17 @@ private struct UnLAdminUserCard: View {
     let onResetFeatures: () -> Void
 
     @State private var expanded = false
-    @State private var logFilter: LogFilter = .all
+    @State private var logFilter: LogFilter = .notable
 
     private static let featureKeys = ["decrypt", "sign", "inject", "certificates", "updates", "admin"]
 
     private enum LogFilter: String, CaseIterable, Identifiable {
-        case all, mint, register, heartbeat, appleid, role, staff, premium, ban, features, ip
+        case notable, all, mint, register, heartbeat, appleid, role, staff, roleGroup = "role_group", premium, ban, features, ip
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .notable: return "settings_unl_admin_log_filter_notable".localized
             case .all: return "settings_unl_admin_log_filter_all".localized
             case .mint: return "settings_unl_admin_log_filter_mint".localized
             case .register: return "settings_unl_admin_log_filter_register".localized
@@ -908,6 +909,7 @@ private struct UnLAdminUserCard: View {
             case .appleid: return "settings_unl_admin_log_filter_appleid".localized
             case .role: return "settings_unl_admin_log_filter_role".localized
             case .staff: return "settings_unl_admin_log_filter_staff".localized
+            case .roleGroup: return "settings_unl_admin_log_filter_role_group".localized
             case .premium: return "settings_unl_admin_log_filter_premium".localized
             case .ban: return "settings_unl_admin_log_filter_ban".localized
             case .features: return "settings_unl_admin_log_filter_features".localized
@@ -1045,6 +1047,12 @@ private struct UnLAdminUserCard: View {
     private var filteredEvents: [UnLAPIClient.AdminEvent] {
         let events = user.timeline
         switch logFilter {
+        case .notable:
+            // Hide routine heartbeats — IP/version changes still show under Heartbeat filter.
+            return events.filter { event in
+                let kind = (event.kind ?? "").lowercased()
+                return kind != "heartbeat"
+            }
         case .all:
             return events
         case .ip:
@@ -1299,13 +1307,27 @@ private struct UnLAdminUserCard: View {
     }
 
     private func terminalLine(_ event: UnLAPIClient.AdminEvent) -> some View {
-        let kind = (event.kind ?? "info").uppercased()
+        let kindRaw = (event.kind ?? "info").lowercased()
+        let kind = kindRaw.uppercased()
         let stamp = shortStamp(event.at)
-        let detail = [
-            event.message,
-            event.ip.map { "ip=\($0)" },
-            event.deviceModel.map { "device=\($0)" }
-        ].compactMap { $0 }.joined(separator: " · ")
+        // Card header already shows device + last IP — only repeat them when
+        // the event is about connectivity / identity changes.
+        let showNetwork = ["ip", "heartbeat", "register", "mint", "appleid"].contains(kindRaw)
+        var parts: [String] = []
+        if let message = event.message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            parts.append(message)
+        }
+        if showNetwork {
+            if let ip = event.ip?.trimmingCharacters(in: .whitespacesAndNewlines), !ip.isEmpty {
+                parts.append(ip)
+            }
+            if let device = event.deviceModel?.trimmingCharacters(in: .whitespacesAndNewlines), !device.isEmpty {
+                // Avoid "Heartbeat · iPhone · iPhone" style duplication.
+                let already = parts.contains(where: { $0.localizedCaseInsensitiveContains(device) })
+                if !already { parts.append(device) }
+            }
+        }
+        let detail = parts.joined(separator: " · ")
 
         return Text("\(stamp) [\(kind)] \(detail)")
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -1384,10 +1406,11 @@ private struct UnLAdminUserCard: View {
         case "mint", "register": return Color(red: 0.45, green: 0.85, blue: 1.0)
         case "heartbeat": return Color.white.opacity(0.55)
         case "appleid": return Color(red: 0.55, green: 0.95, blue: 0.65)
-        case "role": return accent
+        case "role", "role_group": return accent
+        case "staff": return Color(red: 0.45, green: 0.75, blue: 1.0)
         case "premium": return Color(red: 1.0, green: 0.78, blue: 0.35)
         case "ban", "revoke": return Color(red: 1.0, green: 0.45, blue: 0.45)
-        case "features": return Color(red: 0.75, green: 0.65, blue: 1.0)
+        case "features", "policy": return Color(red: 0.75, green: 0.65, blue: 1.0)
         default: return Color.white.opacity(0.82)
         }
     }

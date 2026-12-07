@@ -19,6 +19,30 @@ final class AirMailStore: ObservableObject {
         var isAdmin: Bool { admin == true }
     }
 
+    struct MessageMeta: Codable, Equatable {
+        var requester: String?
+        var roleGroupId: String?
+        var roleGroupName: String?
+        var joinRequest: Bool?
+        var accepted: Bool?
+        var acceptedAt: String?
+        var acceptedBy: String?
+    }
+
+    struct RoleGroup: Codable, Identifiable, Equatable {
+        var id: String
+        var name: String?
+        var description: String?
+        var features: [String: Bool]?
+        var joinable: Bool?
+        var member: Bool?
+
+        var displayName: String {
+            let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return n.isEmpty ? id : n
+        }
+    }
+
     struct Message: Codable, Identifiable, Equatable {
         var id: String
         var subject: String
@@ -31,6 +55,7 @@ final class AirMailStore: ObservableObject {
         var kind: String?
         var templateId: String?
         var trigger: String?
+        var meta: MessageMeta?
         var read: Bool
         var readAt: String?
         var notified: Bool?
@@ -44,16 +69,27 @@ final class AirMailStore: ObservableObject {
             case "role": return "Role"
             case "system": return "System"
             case "request": return "Request"
+            case "group_join": return "Group"
             case "beta": return "Beta"
+            case "staff": return "Staff"
             default: return "Mail"
             }
         }
 
-        var isRequest: Bool { (kind ?? "").lowercased() == "request" }
+        var isRequest: Bool {
+            let k = (kind ?? "").lowercased()
+            return k == "request" || k == "group_join"
+        }
+
+        var isGroupJoin: Bool { (kind ?? "").lowercased() == "group_join" }
+
+        var canAcceptGroup: Bool {
+            isGroupJoin && meta?.accepted != true && !(meta?.roleGroupId ?? "").isEmpty
+        }
 
         enum CodingKeys: String, CodingKey {
             case id, subject, body, from, createdAt, priority, url
-            case allowReply, kind, templateId, trigger, read, readAt, notified, replies
+            case allowReply, kind, templateId, trigger, meta, read, readAt, notified, replies
         }
 
         init(from decoder: Decoder) throws {
@@ -76,6 +112,7 @@ final class AirMailStore: ObservableObject {
             kind = try c.decodeIfPresent(String.self, forKey: .kind)
             templateId = try c.decodeIfPresent(String.self, forKey: .templateId)
             trigger = try c.decodeIfPresent(String.self, forKey: .trigger)
+            meta = try c.decodeIfPresent(MessageMeta.self, forKey: .meta)
             read = try c.decodeIfPresent(Bool.self, forKey: .read) ?? false
             readAt = try c.decodeIfPresent(String.self, forKey: .readAt)
             notified = try c.decodeIfPresent(Bool.self, forKey: .notified)
@@ -95,6 +132,7 @@ final class AirMailStore: ObservableObject {
             try c.encodeIfPresent(kind, forKey: .kind)
             try c.encodeIfPresent(templateId, forKey: .templateId)
             try c.encodeIfPresent(trigger, forKey: .trigger)
+            try c.encodeIfPresent(meta, forKey: .meta)
             try c.encode(read, forKey: .read)
             try c.encodeIfPresent(readAt, forKey: .readAt)
             try c.encodeIfPresent(notified, forKey: .notified)
@@ -318,9 +356,10 @@ final class AirMailStore: ObservableObject {
     }
 
     @discardableResult
-    func submitRequest(subject: String, body: String) async -> Message? {
+    func submitRequest(subject: String, body: String, groupId: String? = nil) async -> Message? {
         let sub = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let group = groupId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !sub.isEmpty, !text.isEmpty else { return nil }
         let code = InstallFingerprintStore.shared.code
         guard !code.isEmpty else {
@@ -337,11 +376,13 @@ final class AirMailStore: ObservableObject {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             AirShareBrand.applyLicenseHeaders(to: &request, code: code)
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
+            var payload: [String: Any] = [
                 "code": code,
                 "subject": sub,
                 "body": text
-            ])
+            ]
+            if !group.isEmpty { payload["groupId"] = group }
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let (data, response) = try await Self.fetch(request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
@@ -357,6 +398,70 @@ final class AirMailStore: ObservableObject {
         } catch {
             lastError = error.localizedDescription
             return nil
+        }
+    }
+
+    func fetchRoleGroups() async -> [RoleGroup] {
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else { return [] }
+        do {
+            let url = AirShareBrand.apiBaseURL.appendingPathComponent("v1/role-groups")
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 15
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+            let (data, response) = try await Self.fetch(request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return []
+            }
+            struct Envelope: Codable {
+                var items: [RoleGroup]?
+            }
+            return try JSONDecoder().decode(Envelope.self, from: data).items ?? []
+        } catch {
+            return []
+        }
+    }
+
+    @discardableResult
+    func acceptGroupJoin(message: Message, note: String? = nil) async -> Bool {
+        guard message.canAcceptGroup else { return false }
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else {
+            lastError = "AS License not ready"
+            return false
+        }
+        isReplying = true
+        defer { isReplying = false }
+        do {
+            let url = AirShareBrand.mailURL
+                .appendingPathComponent(message.id)
+                .appendingPathComponent("accept-group")
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 20
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+            var payload: [String: Any] = ["staffCode": code]
+            if let staffUsername = staffReplyUsername(), !staffUsername.isEmpty {
+                payload["staffUsername"] = staffUsername
+            }
+            if let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                payload["body"] = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            let (_, response) = try await Self.fetch(request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            lastError = nil
+            await sync(force: true)
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            return false
         }
     }
 
@@ -390,6 +495,9 @@ final class AirMailStore: ObservableObject {
             var payload: [String: Any] = ["body": text]
             if asStaff {
                 payload["staffCode"] = code
+                if let staffUsername = staffReplyUsername(), !staffUsername.isEmpty {
+                    payload["staffUsername"] = staffUsername
+                }
                 if message.isRequest, let requester = message.from, !requester.isEmpty {
                     payload["targetCode"] = requester
                 }
@@ -420,6 +528,15 @@ final class AirMailStore: ObservableObject {
             lastError = error.localizedDescription
             return nil
         }
+    }
+
+    private func staffReplyUsername() -> String? {
+        let account = AppStore.this.selectedAccount
+        let full = account?.fullName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !full.isEmpty { return full }
+        let name = account?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty { return name }
+        return nil
     }
 
     private func notifyNewMessages(previousIDs: Set<String>, inbox: Inbox) async {

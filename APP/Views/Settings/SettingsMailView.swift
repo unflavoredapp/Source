@@ -341,6 +341,8 @@ struct MailMessageSheet: View {
     @State private var localReplies: [AirMailStore.Reply] = []
     @State private var replyError: String?
     @State private var justSent = false
+    @State private var acceptingGroup = false
+    @State private var acceptError: String?
     @FocusState private var replyFocused: Bool
     @Namespace private var threadNS
 
@@ -351,8 +353,12 @@ struct MailMessageSheet: View {
     private var threadReplies: [AirMailStore.Reply] {
         localReplies.isEmpty ? (liveMessage.replies ?? []) : localReplies
     }
+
     private var replyAsStaff: Bool {
         isMailStaff && (liveMessage.isRequest || liveMessage.from != InstallFingerprintStore.shared.code)
+    }
+    private var canAcceptGroup: Bool {
+        isMailStaff && liveMessage.canAcceptGroup
     }
     private var canComposeReply: Bool {
         liveMessage.canReply || replyAsStaff
@@ -370,6 +376,13 @@ struct MailMessageSheet: View {
                     VStack(alignment: .leading, spacing: 16) {
                         header
                         incomingBubble
+                        if canAcceptGroup {
+                            acceptGroupButton
+                        } else if liveMessage.isGroupJoin, liveMessage.meta?.accepted == true {
+                            Text("mail_accept_group_done".localized)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(accent.opacity(0.85))
+                        }
                         if !threadReplies.isEmpty {
                             ForEach(threadReplies) { reply in
                                 Group {
@@ -656,6 +669,46 @@ struct MailMessageSheet: View {
             .background(Color.black.opacity(0.9))
     }
 
+    private var acceptGroupButton: some View {
+        Button {
+            Task { await acceptGroup() }
+        } label: {
+            HStack(spacing: 8) {
+                if acceptingGroup || mail.isReplying {
+                    ProgressView().tint(.black)
+                }
+                Image(systemName: "person.badge.plus")
+                    .font(.system(size: 13, weight: .bold))
+                Text("mail_accept_group".localized)
+                    .font(.system(size: 14, weight: .semibold))
+                if let name = liveMessage.meta?.roleGroupName, !name.isEmpty {
+                    Text("· \(name)")
+                        .font(.system(size: 13, weight: .medium))
+                        .opacity(0.8)
+                }
+            }
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Capsule().fill(accent))
+        }
+        .disabled(acceptingGroup || mail.isReplying)
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+    }
+
+    private func acceptGroup() async {
+        acceptingGroup = true
+        defer { acceptingGroup = false }
+        if await mail.acceptGroupJoin(message: liveMessage) {
+            acceptError = nil
+            localReplies = mail.messages.first(where: { $0.id == liveMessage.id })?.replies ?? localReplies
+        } else {
+            acceptError = mail.lastError ?? "mail_accept_group_failed".localized
+            replyError = acceptError
+        }
+    }
+
     private func sendReply() async {
         let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -676,7 +729,7 @@ struct MailMessageSheet: View {
     }
 }
 
-/// User → AirShare support request (never peer-to-peer).
+/// User → AirShare support / role-group join request (never peer-to-peer).
 struct MailRequestSheet: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var mail = AirMailStore.shared
@@ -686,10 +739,15 @@ struct MailRequestSheet: View {
     @State private var bodyText = ""
     @State private var busy = false
     @State private var errorText: String?
+    @State private var groups: [AirMailStore.RoleGroup] = []
+    @State private var selectedGroupId: String = ""
     @FocusState private var focused: Field?
 
     private enum Field { case subject, body }
     private var accent: Color { themeManager.accentColor }
+    private var selectedGroup: AirMailStore.RoleGroup? {
+        groups.first(where: { $0.id == selectedGroupId })
+    }
     private var canSend: Bool {
         !busy
             && !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -700,9 +758,44 @@ struct MailRequestSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("mail_request_blurb".localized)
+                    Text(
+                        selectedGroup == nil
+                            ? "mail_request_blurb".localized
+                            : "mail_request_group_blurb".localized
+                    )
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.55))
+
+                    if !groups.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("mail_request_group_label".localized)
+                                .font(.system(size: 11, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(.white.opacity(0.4))
+                            Picker("", selection: $selectedGroupId) {
+                                Text("mail_request_group_none".localized).tag("")
+                                ForEach(groups) { group in
+                                    Text(group.member == true
+                                         ? "\(group.displayName) · joined"
+                                         : group.displayName)
+                                        .tag(group.member == true ? "" : group.id)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Color.white.opacity(0.08))
+                            )
+                            if let group = selectedGroup, let desc = group.description, !desc.isEmpty {
+                                Text(desc)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.white.opacity(0.45))
+                            }
+                        }
+                    }
 
                     TextField("mail_request_subject_placeholder".localized, text: $subject)
                         .focused($focused, equals: .subject)
@@ -737,7 +830,11 @@ struct MailRequestSheet: View {
                     } label: {
                         HStack {
                             if busy { ProgressView().tint(.black) }
-                            Text("mail_request_send".localized)
+                            Text(
+                                selectedGroup == nil
+                                    ? "mail_request_send".localized
+                                    : "mail_request_send_join".localized
+                            )
                                 .font(.system(size: 15, weight: .semibold))
                         }
                         .foregroundStyle(.black)
@@ -769,6 +866,20 @@ struct MailRequestSheet: View {
                         .foregroundStyle(.white)
                 }
             }
+            .task {
+                let items = await mail.fetchRoleGroups()
+                groups = items.filter { $0.member != true }
+                if let group = selectedGroup, subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    subject = "Join · \(group.displayName)"
+                }
+            }
+            .onChangeCompat(of: selectedGroupId) { newId in
+                guard let group = groups.first(where: { $0.id == newId }) else { return }
+                let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty || trimmed.hasPrefix("Join ·") {
+                    subject = "Join · \(group.displayName)"
+                }
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -778,7 +889,8 @@ struct MailRequestSheet: View {
         guard canSend else { return }
         busy = true
         defer { busy = false }
-        if await mail.submitRequest(subject: subject, body: bodyText) != nil {
+        let groupId = selectedGroupId.isEmpty ? nil : selectedGroupId
+        if await mail.submitRequest(subject: subject, body: bodyText, groupId: groupId) != nil {
             onDismiss()
         } else {
             errorText = mail.lastError ?? "mail_request_failed".localized
