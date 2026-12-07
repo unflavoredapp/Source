@@ -33,7 +33,8 @@ enum PaletteChrome {
     }
 
     static var accent: Color { Color(hex: accentHex) }
-    static var bg: Color { Color(white: 0.11).opacity(0.96) }
+    /// Navy app base (~#0E2B5A) — matches Content Look canvas / floating chrome.
+    static var bg: Color { Color(red: 14.0 / 255.0, green: 43.0 / 255.0, blue: 90.0 / 255.0).opacity(0.96) }
     static var stroke: Color { Color.white.opacity(0.15) }
     static var text: Color { .white }
     static var subtle: Color { Color.white.opacity(0.55) }

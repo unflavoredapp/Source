@@ -34,14 +34,15 @@ struct FloatingChromeAppearance: Equatable {
     var shadowOpacity: CGFloat
     var shadowRadius: CGFloat
 
+    /// Default chrome fill — deep navy (~#0E2B5A) so top/bottom bars match the app base.
     static let `default` = FloatingChromeAppearance(
         useMaterial: true,
-        fillBrightness: 0.08,
-        fillOpacity: 0.35,
-        tintRed: 0,
-        tintGreen: 0,
-        tintBlue: 0,
-        tintOpacity: 0,
+        fillBrightness: 0.06,
+        fillOpacity: 0.22,
+        tintRed: 14.0 / 255.0,
+        tintGreen: 43.0 / 255.0,
+        tintBlue: 90.0 / 255.0,
+        tintOpacity: 0.42,
         borderOpacity: 0.32,
         shadowOpacity: 0.45,
         shadowRadius: 14
@@ -322,10 +323,39 @@ final class TabBarStyleManager: ObservableObject {
         UserDefaults.standard.set(false, forKey: "TabBarStyle.userChoseSystem")
         UserDefaults.standard.set(true, forKey: "APP.tabChrome.v5")
 
-        self.floatingConfig = Self.loadTabConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
-        self.topBarConfig = Self.loadTopConfig(prefix: "FloatingTopBar", fallback: .default)
+        var tab = Self.loadTabConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
+        var top = Self.loadTopConfig(prefix: "FloatingTopBar", fallback: .default)
+        var migratedNavy = false
+        // One-shot: adopt navy chrome base when the user still has the old untinted black fill.
+        if UserDefaults.standard.object(forKey: "APP.chromeNavyBase.v1") == nil {
+            if Self.isLegacyUntintedChrome(tab.appearance) {
+                tab.appearance = .default
+                migratedNavy = true
+            }
+            if Self.isLegacyUntintedChrome(top.appearance) {
+                top.appearance = .default
+                migratedNavy = true
+            }
+            UserDefaults.standard.set(true, forKey: "APP.chromeNavyBase.v1")
+        }
+
+        self.floatingConfig = tab
+        self.topBarConfig = top
         self.accountDropdownConfig = Self.loadAccountDropdownConfig(prefix: "AccountDropdown", fallback: .default)
         self.themePanelConfig = Self.loadThemePanelConfig(prefix: "ThemePanel", fallback: .default)
+
+        if migratedNavy {
+            saveTabConfig(floatingConfig, prefix: "FloatingTabBar")
+            saveTopConfig(topBarConfig, prefix: "FloatingTopBar")
+        }
+    }
+
+    /// Old default: no tint, near-black fill — safe to replace with navy base.
+    private static func isLegacyUntintedChrome(_ appearance: FloatingChromeAppearance) -> Bool {
+        appearance.tintOpacity < 0.05
+            && appearance.tintRed < 0.02
+            && appearance.tintGreen < 0.02
+            && appearance.tintBlue < 0.02
     }
 
     func resetActiveConfig() {
