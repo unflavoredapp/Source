@@ -449,8 +449,8 @@
 "onboarding_step_repo_detail" = "Grab from Sources, sign, deliver OTA or native.";
 "onboarding_minting" = "Decrypting install license";
 "onboarding_continue" = "Continue";
-"onboarding_scanning_title" = "Scanning your device";
-"onboarding_scanning_detail" = "Preparing your local AirShare identity…";
+"onboarding_scanning_title" = "Detecting your device";
+"onboarding_scanning_detail" = "Building your local AirShare identity…";
 "onboarding_detecting_footer" = "AirShare.lol · Made by ᴍƦᴢᴇꜰΛ · DELvEK.net";
 "onboarding_headline_sign" = "Sign anything.\n";
 "onboarding_headline_local" = "Keep it local.";
@@ -463,9 +463,9 @@
 "onboarding_feature_certs_detail" = "Certificates remain protected by the existing certificate store.";
 "onboarding_even_more" = "& even more…";
 "onboarding_no_account" = "No account required to start signing.";
-"onboarding_preparing" = "Preparing AirShare…";
+"onboarding_preparing" = "Locking in your Device Pass…";
 "onboarding_success_title" = "You're all set.";
-"onboarding_success_detail" = "AirShare is ready to sign, package and install apps locally.";
+"onboarding_success_detail" = "AirShare is ready to sign, package, and install apps on this device.";
 "onboarding_continue_app" = "Continue to app";
 "onboarding_identity_detected" = "Identity detected";
 "onboarding_made_by" = "Made by";
