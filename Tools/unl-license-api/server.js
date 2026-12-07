@@ -4766,6 +4766,8 @@ app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
     meta: { jobId: id, adamId, versionId, source: 'web' }
   });
   saveDb(db);
+  // Nudge any phone SSE wake listeners so claim is near-instant.
+  wakePendingJobListeners(code, { jobId: id, reason: 'queued' });
   res.status(201).json({
     ok: true,
     job: publicJobView(job),
@@ -4864,14 +4866,11 @@ app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res
   res.download(file, name);
 });
 
-/** Phone worker: list pending web decrypt jobs for this AS License. */
-app.get(['/v1/jobs/pending', '/jobs/pending'], (req, res) => {
-  const code = licenseCodeFrom(req, req.query || {});
-  if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
-  }
-  const db = loadDb();
-  const items = Object.values(db.jobs || {})
+/** In-memory SSE listeners keyed by AS License — wake phones when a web job is queued. */
+const pendingJobWakeListeners = new Map(); // code -> Set<res>
+
+function pendingDecryptItemsForCode(db, code) {
+  return Object.values(db.jobs || {})
     .filter((j) => j
       && j.code === code
       && j.type === 'decrypt'
@@ -4888,7 +4887,104 @@ app.get(['/v1/jobs/pending', '/jobs/pending'], (req, res) => {
       createdAt: j.createdAt,
       updatedAt: j.updatedAt
     }));
+}
+
+function wakePendingJobListeners(code, extra) {
+  const key = normalizeCode(code || '');
+  if (!key) return;
+  const set = pendingJobWakeListeners.get(key);
+  if (!set || set.size === 0) return;
+  const db = loadDb();
+  const items = pendingDecryptItemsForCode(db, key);
+  const payload = JSON.stringify({
+    ok: true,
+    wake: true,
+    count: items.length,
+    items,
+    ...(extra && typeof extra === 'object' ? extra : {})
+  });
+  for (const res of set) {
+    try {
+      res.write(`data: ${payload}\n\n`);
+    } catch (_) {
+      set.delete(res);
+    }
+  }
+  if (set.size === 0) pendingJobWakeListeners.delete(key);
+}
+
+/** Phone worker: list pending web decrypt jobs for this AS License. */
+app.get(['/v1/jobs/pending', '/jobs/pending'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const db = loadDb();
+  const items = pendingDecryptItemsForCode(db, code);
   res.json({ ok: true, count: items.length, items });
+});
+
+/**
+ * Phone worker wake channel (SSE).
+ * Stays open while the website decrypt worker is armed; server pushes when a job is queued.
+ * Polling remains as a fallback on the client.
+ */
+app.get(['/v1/jobs/pending/stream', '/jobs/pending/stream'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const key = normalizeCode(code);
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  let closed = false;
+  let lastStamp = '';
+  const write = (payload) => {
+    if (closed) return;
+    try {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    } catch (_) {
+      closed = true;
+    }
+  };
+  const snapshot = () => {
+    if (closed) return;
+    const db = loadDb();
+    const items = pendingDecryptItemsForCode(db, key);
+    const stamp = items.map((j) => `${j.id}:${j.status}:${j.updatedAt || ''}`).join('|');
+    if (stamp !== lastStamp) {
+      lastStamp = stamp;
+      write({ ok: true, wake: items.length > 0, count: items.length, items });
+    } else {
+      // Comment keepalive so proxies don't idle-drop the socket.
+      try { res.write(`: ping\n\n`); } catch (_) { closed = true; }
+    }
+  };
+
+  if (!pendingJobWakeListeners.has(key)) pendingJobWakeListeners.set(key, new Set());
+  pendingJobWakeListeners.get(key).add(res);
+
+  const timer = setInterval(snapshot, 15000);
+  snapshot();
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(timer);
+    const set = pendingJobWakeListeners.get(key);
+    if (set) {
+      set.delete(res);
+      if (set.size === 0) pendingJobWakeListeners.delete(key);
+    }
+  };
+  req.on('close', cleanup);
+  req.on('error', cleanup);
 });
 
 app.post(['/v1/jobs/:id/claim', '/jobs/:id/claim'], (req, res) => {

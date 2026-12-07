@@ -8,6 +8,7 @@ import UserNotifications
 ///
 /// When armed, holds `BackgroundKeepAlive` (silent audio) so the process
 /// keeps running after you leave AirShare — same path as native installs.
+/// Also keeps an SSE wake channel open so queued jobs are claimed near-instantly.
 @MainActor
 final class RemoteDecryptWorker: ObservableObject {
     static let shared = RemoteDecryptWorker()
@@ -22,13 +23,22 @@ final class RemoteDecryptWorker: ObservableObject {
     @Published private(set) var lastStatus: String?
 
     private var timer: Timer?
-    /// Tight poll so queued website jobs get claimed within a few seconds.
+    /// Fallback poll — SSE wake is primary; this covers dropped streams.
     private let pollInterval: TimeInterval = 4
     private var activeObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private let pathMonitor = NWPathMonitor()
     private var networkPath: NWPath?
+    private var wakeTask: Task<Void, Never>?
+
+    /// Coalesce noisy progress / log patches so decrypt isn't stalled on VPS round-trips.
+    private let patchMinInterval: TimeInterval = 1.5
+    private var lastProgressFlushAt: Date = .distantPast
+    private var pendingProgressMessage: String?
+    private var pendingProgressPercent: Int?
+    private var pendingLogLines: [String] = []
+    private var progressFlushTask: Task<Void, Never>?
 
     private init() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -51,6 +61,7 @@ final class RemoteDecryptWorker: ObservableObject {
     }
 
     func stop() {
+        stopWakeStream()
         disarmKeepAlive()
         timer?.invalidate()
         timer = nil
@@ -62,6 +73,8 @@ final class RemoteDecryptWorker: ObservableObject {
             NotificationCenter.default.removeObserver(backgroundObserver)
             self.backgroundObserver = nil
         }
+        progressFlushTask?.cancel()
+        progressFlushTask = nil
         endBackgroundTask()
         isArmed = false
     }
@@ -82,6 +95,7 @@ final class RemoteDecryptWorker: ObservableObject {
         armKeepAlive()
         isArmed = true
         renewArmedBackgroundTask()
+        startWakeStream()
         if lastStatus == nil || lastStatus == "Website decrypt worker off" {
             lastStatus = onFastLink
                 ? "Website decrypt worker armed · Wi‑Fi"
@@ -110,6 +124,7 @@ final class RemoteDecryptWorker: ObservableObject {
                 Task { @MainActor in
                     self?.armKeepAlive()
                     self?.renewArmedBackgroundTask()
+                    self?.startWakeStream()
                     await self?.tick()
                 }
             }
@@ -136,6 +151,41 @@ final class RemoteDecryptWorker: ObservableObject {
 
     private func disarmKeepAlive() {
         BackgroundKeepAlive.shared.end(BackgroundKeepAlive.webDecryptHoldID)
+    }
+
+    private func startWakeStream() {
+        guard Self.isEnabled else { return }
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else { return }
+        if wakeTask != nil { return }
+        wakeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, Self.isEnabled else { break }
+                await UnLAPIClient.listenPendingJobWake(code: code) { [weak self] items in
+                    // Don't await process here — keep the SSE read loop draining.
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if let job = items.first(where: {
+                            ($0.status ?? "") == "pending" || ($0.status ?? "") == "claimed"
+                        }) {
+                            await self.process(job: job, code: code)
+                        } else {
+                            await self.tick()
+                        }
+                    }
+                }
+                // Stream dropped — brief backoff then reconnect.
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+            await MainActor.run { [weak self] in
+                self?.wakeTask = nil
+            }
+        }
+    }
+
+    private func stopWakeStream() {
+        wakeTask?.cancel()
+        wakeTask = nil
     }
 
     func tick() async {
@@ -200,12 +250,92 @@ final class RemoteDecryptWorker: ObservableObject {
         Task { try? await UNUserNotificationCenter.current().add(request) }
     }
 
+    // MARK: - Progress patch throttle
+
+    private func resetProgressGate() {
+        progressFlushTask?.cancel()
+        progressFlushTask = nil
+        lastProgressFlushAt = .distantPast
+        pendingProgressMessage = nil
+        pendingProgressPercent = nil
+        pendingLogLines = []
+    }
+
+    private func enqueueProgress(
+        jobId: String,
+        message: String,
+        percent: Int?,
+        force: Bool = false
+    ) {
+        lastStatus = message
+        pendingProgressMessage = message
+        if let percent { pendingProgressPercent = percent }
+        scheduleProgressFlush(jobId: jobId, force: force)
+    }
+
+    private func enqueueLogs(jobId: String, lines: [String]) {
+        pendingLogLines.append(contentsOf: lines)
+        if pendingLogLines.count > 80 {
+            pendingLogLines = Array(pendingLogLines.suffix(80))
+        }
+        scheduleProgressFlush(jobId: jobId, force: false)
+    }
+
+    private func scheduleProgressFlush(jobId: String, force: Bool) {
+        let due = force || Date().timeIntervalSince(lastProgressFlushAt) >= patchMinInterval
+        if due {
+            progressFlushTask?.cancel()
+            progressFlushTask = nil
+            Task { await flushProgress(jobId: jobId) }
+            return
+        }
+        guard progressFlushTask == nil else { return }
+        let delay = max(0.05, patchMinInterval - Date().timeIntervalSince(lastProgressFlushAt))
+        progressFlushTask = Task { [weak self] in
+            let ns = UInt64(delay * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled else { return }
+            await self?.flushProgress(jobId: jobId)
+        }
+    }
+
+    private func flushProgress(jobId: String) async {
+        progressFlushTask = nil
+        let message = pendingProgressMessage
+        let percent = pendingProgressPercent
+        let logs = pendingLogLines
+        pendingProgressMessage = nil
+        pendingProgressPercent = nil
+        pendingLogLines = []
+        guard message != nil || !logs.isEmpty else { return }
+        lastProgressFlushAt = Date()
+        var meta: [String: Any] = [:]
+        if let message { meta["progressMessage"] = message }
+        if let percent { meta["progressPercent"] = percent }
+        if !logs.isEmpty { meta["logLines"] = logs }
+        var checkpoint: [String: Any]? = nil
+        if let message {
+            checkpoint = ["message": message]
+            if let percent { checkpoint?["percent"] = percent }
+        }
+        _ = await UnLAPIClient.patchJob(
+            id: jobId,
+            phase: "decrypting",
+            status: "running",
+            checkpoint: checkpoint,
+            meta: meta.isEmpty ? nil : meta
+        )
+    }
+
     private func process(job: UnLAPIClient.PendingDecryptJob, code: String) async {
+        guard !isBusy else { return }
         isBusy = true
+        resetProgressGate()
         armKeepAlive()
         beginBackgroundTask(named: "web-decrypt-\(job.id)")
         defer {
             isBusy = false
+            resetProgressGate()
             // Hand the background budget back to the armed poll loop.
             renewArmedBackgroundTask()
         }
@@ -266,7 +396,7 @@ final class RemoteDecryptWorker: ObservableObject {
         lastStatus = "Decrypting \(title)\(versionNote)…"
         notifyBackground(title: "Website decrypt", body: "\(title)\(versionNote)")
         var startMeta: [String: Any] = [
-            "progressMessage": "Refetching\(versionNote)…",
+            "progressMessage": "Fetching\(versionNote)…",
             "progressPercent": 0,
             "versionId": versionId
         ]
@@ -286,33 +416,19 @@ final class RemoteDecryptWorker: ObservableObject {
                 versionLabel: (versionLabel?.isEmpty == false) ? versionLabel : nil,
                 forceFresh: true,
                 onProgress: { message, percent in
-                    self.lastStatus = message
-                    var checkpoint: [String: Any] = ["message": message]
-                    if let percent { checkpoint["percent"] = percent }
-                    var meta: [String: Any] = ["progressMessage": message]
-                    if let percent { meta["progressPercent"] = percent }
-                    _ = await UnLAPIClient.patchJob(
-                        id: jobId,
-                        phase: "decrypting",
-                        status: "running",
-                        checkpoint: checkpoint,
-                        meta: meta
-                    )
+                    self.enqueueProgress(jobId: jobId, message: message, percent: percent)
                 },
                 onLog: { lines in
                     let trimmed = lines
                         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .filter { !$0.isEmpty }
                     guard !trimmed.isEmpty else { return }
-                    // Stream the same FairPlay console lines the in-app decrypt log shows.
-                    _ = await UnLAPIClient.patchJob(
-                        id: jobId,
-                        phase: "decrypting",
-                        status: "running",
-                        meta: ["logLines": Array(trimmed.suffix(80))]
-                    )
+                    self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
                 }
             )
+
+            // Flush any coalesced progress before switching to upload.
+            await flushProgress(jobId: jobId)
 
             // Upload stays in the 99% band so overall progress never jumps backward from 98.
             lastStatus = "Uploading \(output.lastPathComponent)…"
@@ -348,6 +464,8 @@ final class RemoteDecryptWorker: ObservableObject {
                 if ok { break }
             }
             if ok {
+                // Server finalize already marks artifactReady + completed — don't block the
+                // website download on phone Home Screen cleanup.
                 lastStatus = "Uploaded \(output.lastPathComponent)"
                 ActivityLogStore.shared.record(
                     kind: .decrypt,
@@ -359,7 +477,8 @@ final class RemoteDecryptWorker: ObservableObject {
                         "file": output.lastPathComponent
                     ]
                 )
-                // Clear the Home Screen / store copy after a successful upload.
+                notifyBackground(title: "Website decrypt done", body: output.lastPathComponent)
+
                 let removeBid = {
                     let fromJob = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !fromJob.isEmpty { return fromJob }
@@ -367,34 +486,19 @@ final class RemoteDecryptWorker: ObservableObject {
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 }()
                 if !removeBid.isEmpty {
-                    lastStatus = "Removing \(title) from phone…"
-                    _ = await UnLAPIClient.patchJob(
-                        id: jobId,
-                        phase: "cleanup",
-                        status: "completed",
-                        meta: [
-                            "progressMessage": "Removing \(title) from phone…",
-                            "progressPercent": 100
-                        ]
-                    )
-                    await PostDecryptStoreCleanup.removeStoreApp(
-                        bundleID: removeBid,
-                        displayName: title,
-                        via: "web",
-                        force: true
-                    )
-                    lastStatus = "Uploaded + removed \(title)"
-                    _ = await UnLAPIClient.patchJob(
-                        id: jobId,
-                        phase: "uploaded",
-                        status: "completed",
-                        meta: [
-                            "progressMessage": "IPA ready · \(output.lastPathComponent)",
-                            "progressPercent": 100
-                        ]
-                    )
+                    let cleanupTitle = title
+                    Task { @MainActor in
+                        await PostDecryptStoreCleanup.removeStoreApp(
+                            bundleID: removeBid,
+                            displayName: cleanupTitle,
+                            via: "web",
+                            force: true
+                        )
+                        if !self.isBusy {
+                            self.lastStatus = "Uploaded + removed \(cleanupTitle)"
+                        }
+                    }
                 }
-                notifyBackground(title: "Website decrypt done", body: output.lastPathComponent)
             } else {
                 _ = await UnLAPIClient.patchJob(
                     id: jobId,

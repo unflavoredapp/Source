@@ -140,9 +140,31 @@ enum StoreFetchDecryptJobs {
         let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let displayVersion = trimmedLabel.isEmpty ? app.version : trimmedLabel
 
-        // Web decrypt must not reuse a completed Library download of the wrong (or
-        // even same) build — always drop matching requests and fetch again.
+        // Forced / web refetch: reuse a completed Library IPA only when evid (+ version) match.
+        // Otherwise drop stale rows and pull again so we never decrypt the wrong build.
+        let wantedEvid = (pinnedVersionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if forceRedownload {
+            if !wantedEvid.isEmpty,
+               let hit = UnifiedDownloadManager.shared.downloadRequests.first(where: {
+                   $0.bundleIdentifier == app.bundleId
+                       && $0.package.deviceFamily == deviceFamily
+                       && !$0.bundleIdentifier.isEmpty
+                       && ($0.versionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == wantedEvid
+                       && $0.runtime.status == .completed
+                       && FileManager.default.fileExists(atPath: $0.localFilePath ?? "")
+               }),
+               let path = hit.localFilePath {
+                let url = URL(fileURLWithPath: path)
+                let versionOK: Bool = {
+                    guard let meta = IPAMetadata.read(at: url) else { return true }
+                    let got = meta.version.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return got.isEmpty || got == displayVersion
+                }()
+                if versionOK {
+                    await onProgress("Reusing local \(displayVersion) · evid \(wantedEvid)", 70)
+                    return url
+                }
+            }
             let stale = UnifiedDownloadManager.shared.downloadRequests.filter {
                 $0.bundleIdentifier == app.bundleId
                     && $0.package.deviceFamily == deviceFamily
