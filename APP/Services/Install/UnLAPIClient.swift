@@ -1227,11 +1227,56 @@ enum UnLAPIClient {
         }
     }
 
+    /// Upload decrypted IPA in ~4 MiB chunks so Apache ProxyTimeout cannot kill large posts.
     static func uploadJobArtifact(
         id: String,
         code: String,
         fileURL: URL,
         fileName: String
+    ) async -> Bool {
+        let chunkSize = 4 * 1024 * 1024
+        guard
+            let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+            let fileSizeNumber = attrs[.size] as? NSNumber
+        else { return false }
+        let fileSize = fileSizeNumber.intValue
+        guard fileSize >= 0 else { return false }
+        let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
+
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
+        defer { try? handle.close() }
+
+        for index in 0..<totalChunks {
+            let data = handle.readData(ofLength: chunkSize)
+            if data.isEmpty && !(fileSize == 0 && index == 0) {
+                return false
+            }
+            var ok = false
+            for attempt in 0..<4 {
+                ok = await uploadJobArtifactChunk(
+                    id: id,
+                    code: code,
+                    fileName: fileName,
+                    chunk: data,
+                    index: index,
+                    total: totalChunks
+                )
+                if ok { break }
+                let delay = UInt64((attempt + 1) * 800_000_000)
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            if !ok { return false }
+        }
+        return true
+    }
+
+    private static func uploadJobArtifactChunk(
+        id: String,
+        code: String,
+        fileName: String,
+        chunk: Data,
+        index: Int,
+        total: Int
     ) async -> Bool {
         var components = URLComponents(
             url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
@@ -1244,17 +1289,20 @@ enum UnLAPIClient {
         guard let url = components?.url else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 60 * 30
+        request.timeoutInterval = 120
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
+        request.setValue(String(index), forHTTPHeaderField: "X-AS-Chunk-Index")
+        request.setValue(String(total), forHTTPHeaderField: "X-AS-Chunk-Total")
+        request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
         AirShareBrand.applyLicenseHeaders(to: &request, code: code)
         do {
-            let (data, response) = try await URLSession.shared.upload(for: request, fromFile: fileURL)
+            let (data, response) = try await URLSession.shared.upload(for: request, from: chunk)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 #if DEBUG
                 if let body = String(data: data, encoding: .utf8) {
-                    print("artifact upload failed: \(body)")
+                    print("artifact chunk \(index)/\(total) failed: \(body)")
                 }
                 #endif
                 return false

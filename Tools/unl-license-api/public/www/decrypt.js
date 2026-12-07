@@ -258,6 +258,7 @@ function render() {
   let selectedVersion = null;
   let pollTimer = null;
   let jobId = null;
+  let didAutoDownload = false;
 
   function showErr(id, msg) {
     const el = $(id);
@@ -407,12 +408,28 @@ function render() {
       ].filter(Boolean);
       setStatus(lines);
       if (job.status === 'completed' && data.downloadPath) {
+        const fileName = (job.meta && job.meta.fileName) || 'decrypted.ipa';
         downloadBtn.hidden = false;
         downloadBtn.href = data.downloadPath;
-        downloadBtn.textContent = 'Download decrypted IPA'
-          + (job.meta && job.meta.fileName ? (' · ' + job.meta.fileName) : '');
+        downloadBtn.setAttribute('download', fileName);
+        downloadBtn.textContent = 'Download decrypted IPA · ' + fileName;
+        if (!didAutoDownload) {
+          didAutoDownload = true;
+          // Kick the IPA download as soon as the phone finishes uploading.
+          const a = document.createElement('a');
+          a.href = data.downloadPath;
+          a.setAttribute('download', fileName);
+          a.rel = 'noopener';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setStatus(lines.concat(['IPA ready — download started.']));
+        }
         stopPoll();
       } else if (job.status === 'failed' || job.status === 'cancelled') {
+        if ((job.phase || '') === 'upload_failed' || /upload/i.test(job.error || '')) {
+          showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Call phone again.');
+        }
         stopPoll();
       }
     } catch (err) {
@@ -423,6 +440,7 @@ function render() {
   async function callPhone() {
     showErr('syncErr', '');
     downloadBtn.hidden = true;
+    didAutoDownload = false;
     stopPoll();
     if (!selectedApp) {
       showErr('syncErr', 'Pick an app first');

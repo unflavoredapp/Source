@@ -4561,6 +4561,8 @@ app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res
   const name = (job.meta && job.meta.fileName)
     ? String(job.meta.fileName).replace(/[^\w.\-]+/g, '_')
     : `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.download(file, name);
 });
 
@@ -4617,7 +4619,51 @@ app.post(['/v1/jobs/:id/claim', '/jobs/:id/claim'], (req, res) => {
   res.json({ ok: true, job });
 });
 
-/** Phone uploads decrypted IPA bytes (raw body). */
+function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, req) {
+  try {
+    fs.renameSync(tmp, dest);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    return { error: 'write_failed', message: String(err && err.message || err), status: 500 };
+  }
+  const now = new Date().toISOString();
+  const safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_');
+  job.meta = {
+    ...(job.meta || {}),
+    artifactReady: true,
+    fileName: safeName,
+    fileBytes: bytes,
+    uploadedAt: now,
+    uploadChunkNext: null
+  };
+  job.status = 'completed';
+  job.phase = 'uploaded';
+  job.error = null;
+  job.updatedAt = now;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  job.history.push({ at: now, phase: 'uploaded', status: 'completed', bytes });
+  db.jobs[id] = job;
+  appendEvent(db, code, {
+    kind: 'decrypt',
+    message: `Web decrypt uploaded · ${safeName} · ${bytes} bytes`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web' }
+  });
+  saveDb(db);
+  return {
+    ok: true,
+    job: publicJobView(job),
+    downloadPath: `/v1/web/decrypt/${id}/download`,
+    bytes
+  };
+}
+
+/**
+ * Phone uploads decrypted IPA bytes (raw body).
+ * Supports one-shot uploads and chunked uploads (X-AS-Chunk-Index / X-AS-Chunk-Total)
+ * so large IPAs survive Apache's short ProxyTimeout.
+ */
 app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   const code = licenseCodeFrom(req, req.query || {});
   if (!isLicenseCode(code)) {
@@ -4628,21 +4674,76 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   const job = db.jobs[id];
   if (!job) return res.status(404).json({ error: 'job_not_found' });
   if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+  // Allow retry after a timed-out / failed upload attempt.
+  const status = String(job.status || '');
+  if (!['pending', 'claimed', 'running', 'failed'].includes(status) && status !== 'completed') {
+    return res.status(409).json({ error: 'not_uploadable', status });
+  }
+  if (status === 'completed' && job.meta && job.meta.artifactReady && fs.existsSync(artifactPathFor(id))) {
+    return res.json({
+      ok: true,
+      job: publicJobView(job),
+      downloadPath: `/v1/web/decrypt/${id}/download`,
+      bytes: job.meta.fileBytes || 0,
+      already: true
+    });
+  }
+
   if (!fs.existsSync(ARTIFACTS_DIR)) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
   const dest = artifactPathFor(id);
-  const tmp = `${dest}.tmp-${process.pid}-${Date.now()}`;
+  const chunkIndexRaw = req.get('x-as-chunk-index');
+  const chunkTotalRaw = req.get('x-as-chunk-total');
+  const chunked = chunkIndexRaw != null && String(chunkIndexRaw).trim() !== ''
+    && chunkTotalRaw != null && String(chunkTotalRaw).trim() !== '';
+  const chunkIndex = chunked ? Number(chunkIndexRaw) : 0;
+  const chunkTotal = chunked ? Number(chunkTotalRaw) : 1;
+  if (chunked && (!Number.isInteger(chunkIndex) || !Number.isInteger(chunkTotal)
+      || chunkTotal < 1 || chunkIndex < 0 || chunkIndex >= chunkTotal)) {
+    return res.status(400).json({ error: 'invalid_chunk', message: 'Bad X-AS-Chunk-Index / X-AS-Chunk-Total' });
+  }
+
+  const fileName = String(
+    req.get('x-as-filename')
+    || req.query.fileName
+    || `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`
+  ).replace(/[^\w.\-]+/g, '_');
+  const tmp = chunked ? `${dest}.part` : `${dest}.tmp-${process.pid}-${Date.now()}`;
+
+  if (chunked) {
+    const expected = (job.meta && job.meta.uploadChunkNext != null)
+      ? Number(job.meta.uploadChunkNext)
+      : 0;
+    if (chunkIndex === 0) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+    } else if (chunkIndex !== expected) {
+      return res.status(409).json({
+        error: 'chunk_out_of_order',
+        message: `Expected chunk ${expected}, got ${chunkIndex}`,
+        expected
+      });
+    } else if (!fs.existsSync(tmp)) {
+      return res.status(409).json({ error: 'chunk_missing_base', message: 'Start again from chunk 0' });
+    }
+  }
+
   let bytes = 0;
   let settled = false;
-  const fail = (status, error, message) => {
+  let baseBytes = 0;
+  if (chunked && chunkIndex > 0 && fs.existsSync(tmp)) {
+    try { baseBytes = fs.statSync(tmp).size; } catch (_) { baseBytes = 0; }
+  }
+  const fail = (statusCode, error, message) => {
     if (settled) return;
     settled = true;
-    try { fs.unlinkSync(tmp); } catch (_) {}
-    if (!res.headersSent) res.status(status).json({ error, message });
+    if (!chunked) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+    }
+    if (!res.headersSent) res.status(statusCode).json({ error, message });
   };
-  const out = fs.createWriteStream(tmp);
+  const out = fs.createWriteStream(tmp, chunked && chunkIndex > 0 ? { flags: 'a' } : { flags: 'w' });
   req.on('data', (chunk) => {
     bytes += chunk.length;
-    if (bytes > MAX_ARTIFACT_BYTES) {
+    if (baseBytes + bytes > MAX_ARTIFACT_BYTES) {
       req.destroy();
       out.destroy();
       fail(413, 'too_large', `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`);
@@ -4653,46 +4754,38 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   out.on('finish', () => {
     if (settled) return;
     settled = true;
-    try {
-      fs.renameSync(tmp, dest);
-    } catch (err) {
-      try { fs.unlinkSync(tmp); } catch (_) {}
-      return res.status(500).json({ error: 'write_failed', message: String(err && err.message || err) });
+    let totalBytes = bytes;
+    if (chunked) {
+      try { totalBytes = fs.statSync(tmp).size; } catch (_) {}
+      job.meta = {
+        ...(job.meta || {}),
+        fileName,
+        uploadChunkNext: chunkIndex + 1,
+        progressMessage: `Uploading chunk ${chunkIndex + 1}/${chunkTotal}`,
+        progressPercent: Math.min(99, Math.round(((chunkIndex + 1) / chunkTotal) * 100))
+      };
+      job.status = 'running';
+      job.phase = 'uploading';
+      job.error = null;
+      job.updatedAt = new Date().toISOString();
+      db.jobs[id] = job;
+      if (chunkIndex + 1 < chunkTotal) {
+        saveDb(db);
+        return res.json({
+          ok: true,
+          chunk: chunkIndex,
+          next: chunkIndex + 1,
+          total: chunkTotal,
+          bytes: totalBytes
+        });
+      }
+      const done = finalizeArtifactUpload(db, job, id, code, dest, tmp, totalBytes, fileName, req);
+      if (done.error) return res.status(done.status || 500).json(done);
+      return res.json(done);
     }
-    const now = new Date().toISOString();
-    const fileName = String(
-      req.get('x-as-filename')
-      || req.query.fileName
-      || `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`
-    ).replace(/[^\w.\-]+/g, '_');
-    job.meta = {
-      ...(job.meta || {}),
-      artifactReady: true,
-      fileName,
-      fileBytes: bytes,
-      uploadedAt: now
-    };
-    job.status = 'completed';
-    job.phase = 'uploaded';
-    job.error = null;
-    job.updatedAt = now;
-    job.history = Array.isArray(job.history) ? job.history : [];
-    job.history.push({ at: now, phase: 'uploaded', status: 'completed', bytes });
-    db.jobs[id] = job;
-    appendEvent(db, code, {
-      kind: 'decrypt',
-      message: `Web decrypt uploaded · ${fileName} · ${bytes} bytes`,
-      ip: clientIP(req),
-      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-      meta: { jobId: id, fileName, fileBytes: bytes, source: 'web' }
-    });
-    saveDb(db);
-    res.json({
-      ok: true,
-      job: publicJobView(job),
-      downloadPath: `/v1/web/decrypt/${id}/download`,
-      bytes
-    });
+    const done = finalizeArtifactUpload(db, job, id, code, dest, tmp, totalBytes, fileName, req);
+    if (done.error) return res.status(done.status || 500).json(done);
+    return res.json(done);
   });
   req.pipe(out);
 });
