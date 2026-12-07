@@ -7,15 +7,22 @@ ${landingStyles}
 body {
   place-items: stretch;
   align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   padding: 0;
   /* Keep page content clear of the fixed Download / Decrypt dock. */
   padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
 }
 main.decrypt {
   width: min(720px, 100%);
+  max-width: 100%;
+  min-width: 0;
   margin: 0 auto;
   text-align: left;
   padding: 20px 16px 28px;
+  box-sizing: border-box;
 }
 .decrypt .top {
   display: flex;
@@ -282,6 +289,8 @@ main.decrypt {
   display: flex;
   gap: 10px;
   overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
   padding-bottom: 8px;
   margin-bottom: 22px;
   scroll-snap-type: x mandatory;
@@ -361,6 +370,9 @@ main.decrypt {
   padding: 14px;
   margin-bottom: 14px;
 }
+.decrypt .license-card:not(:has(:not([hidden]))) {
+  display: none;
+}
 .decrypt .status {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.82rem;
@@ -404,26 +416,36 @@ main.decrypt {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* Fixed bottom bar — keep both #dock and .decrypt .dock so it cannot miss. */
+#dock.dock,
 .decrypt .dock {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 50;
+  width: 100%;
+  max-width: 100vw;
+  box-sizing: border-box;
   background: #000;
   border-top: 1px solid var(--line);
   padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
 }
+#dock .dock-inner,
 .decrypt .dock-inner {
   width: min(720px, 100%);
+  max-width: 100%;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 100px minmax(0, 1fr) 100px;
+  grid-template-columns: 72px minmax(0, 1fr) 72px;
   gap: 8px;
   align-items: center;
+  box-sizing: border-box;
 }
+#dock .dock-btn,
 .decrypt .dock-btn {
-  width: 100px;
+  width: 72px;
+  max-width: 100%;
   border: 0;
   background: transparent;
   color: var(--accent);
@@ -434,42 +456,68 @@ main.decrypt {
   text-decoration: none;
   padding: 4px 0;
   font: inherit;
+  appearance: none;
+  -webkit-appearance: none;
 }
+#dock .dock-btn:disabled,
 .decrypt .dock-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.decrypt .dock-btn svg { width: 26px; height: 26px; }
+#dock .dock-btn svg,
+.decrypt .dock-btn svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+#dock .dock-btn .cap,
 .decrypt .dock-btn .cap {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
+  color: var(--accent);
 }
+#dock .dock-center,
 .decrypt .dock-center {
   text-align: center;
   min-width: 0;
-  padding: 0 4px;
+  padding: 0 2px;
 }
+#dock .dock-center .made,
 .decrypt .dock-center .made {
   color: #ff7a28;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#dock .dock-center .powered,
 .decrypt .dock-center .powered {
   margin-top: 2px;
   color: var(--accent);
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+@media (min-width: 420px) {
+  #dock .dock-inner,
+  .decrypt .dock-inner {
+    grid-template-columns: 100px minmax(0, 1fr) 100px;
+  }
+  #dock .dock-btn,
+  .decrypt .dock-btn { width: 100px; }
+  #dock .dock-center .made,
+  .decrypt .dock-center .made { font-size: 0.82rem; }
+  #dock .dock-center .powered,
+  .decrypt .dock-center .powered { font-size: 0.68rem; }
+}
 .decrypt .hidden { display: none !important; }
 @media (max-width: 640px) {
+  main.decrypt { padding: 16px 14px 24px; }
   .decrypt .app { grid-template-columns: 56px 1fr; }
   .decrypt .app .pill { display: none; }
   .decrypt .detail-card { grid-template-columns: minmax(0, 1fr) 70px; gap: 8px; }
@@ -477,6 +525,8 @@ main.decrypt {
   .decrypt .detail-hero { grid-template-columns: 56px minmax(0, 1fr); gap: 10px; }
   .decrypt .detail-hero img.icon { width: 56px; height: 56px; border-radius: 12px; }
   .decrypt .detail-title { font-size: 1.02rem; }
+  .decrypt .versions { max-width: 100%; }
+  .decrypt .ver { min-width: 0; }
 }
 `;
 
@@ -577,24 +627,24 @@ function render() {
         <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
       </div>
     </section>
-  </main>
 
-  <div class="dock" id="dock" hidden>
-    <div class="dock-inner">
-      <button type="button" class="dock-btn" id="dockDownload" title="Download">
-        ${ICON_DOWNLOAD}
-        <span class="cap">Download</span>
-      </button>
-      <div class="dock-center">
-        <div class="made">AirShare.lol Made by ᴍƦᴢᴇꜰΛ</div>
-        <div class="powered" id="dockPowered">Powered by Decrypt.Team</div>
+    <div class="dock" id="dock" hidden>
+      <div class="dock-inner">
+        <button type="button" class="dock-btn" id="dockDownload" title="Download">
+          ${ICON_DOWNLOAD}
+          <span class="cap">Download</span>
+        </button>
+        <div class="dock-center">
+          <div class="made">AirShare.lol Made by ᴍƦᴢᴇꜰΛ</div>
+          <div class="powered" id="dockPowered">Powered by Decrypt.Team</div>
+        </div>
+        <button type="button" class="dock-btn" id="dockDecrypt" title="Decrypt">
+          ${ICON_DECRYPT}
+          <span class="cap">Decrypt</span>
+        </button>
       </div>
-      <button type="button" class="dock-btn" id="dockDecrypt" title="Decrypt">
-        ${ICON_DECRYPT}
-        <span class="cap">Decrypt</span>
-      </button>
     </div>
-  </div>
+  </main>
 
   <script>
 (function () {
