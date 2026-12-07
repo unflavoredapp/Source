@@ -12,8 +12,8 @@ body {
   max-width: 100%;
   overflow-x: hidden;
   padding: 0;
-  /* Keep page content clear of the fixed Download / Decrypt dock. */
-  padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+  /* Keep page content (incl. wrapped Save IPA) clear of the fixed dock. */
+  padding-bottom: calc(168px + env(safe-area-inset-bottom, 0px));
 }
 main.decrypt {
   width: min(720px, 100%);
@@ -445,8 +445,13 @@ main.decrypt {
   padding: 14px;
   margin-bottom: 14px;
 }
-.decrypt .license-card:not(:has(:not([hidden]))) {
-  display: none;
+.decrypt .license-card:not(:has(:not([hidden]))),
+.decrypt .license-card.is-empty {
+  display: none !important;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
 }
 .decrypt .status {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -816,6 +821,13 @@ function render() {
     uploadMeterPct.textContent = '0%';
   }
 
+  function syncLicenseCardEmpty() {
+    const card = document.querySelector('.license-card');
+    if (!card) return;
+    const visible = Array.from(card.children).some((el) => !el.hidden);
+    card.classList.toggle('is-empty', !visible);
+  }
+
   function updateDock() {
     const ready = jobReady && !downloadBtn.hidden && downloadBtn.href && downloadBtn.href !== '#';
     dock.classList.toggle('dock-decrypt-only', !ready);
@@ -829,6 +841,7 @@ function render() {
       && live !== 'idle';
     // Decrypt stays on the left; disabled until a version is locked, and while running.
     dockDecrypt.disabled = running || !selectedVersion || !versionLocked;
+    syncLicenseCardEmpty();
   }
 
   function hideVersionsList() {
