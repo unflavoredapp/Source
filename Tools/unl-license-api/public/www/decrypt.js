@@ -363,6 +363,68 @@ main.decrypt {
 }
 .decrypt .ver .name { font-weight: 700; font-size: 0.95rem; }
 .decrypt .ver .meta { color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
+.decrypt .picked-version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255,122,40,0.45);
+  background: rgba(255,122,40,0.08);
+}
+.decrypt .picked-version .label {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+.decrypt .picked-version .meta {
+  color: var(--muted);
+  font-size: 0.76rem;
+  margin-top: 2px;
+}
+.decrypt .picked-version .change {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.decrypt .upload-meter {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(0,0,0,0.35);
+}
+.decrypt .upload-meter .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+.decrypt .upload-meter .track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+  overflow: hidden;
+}
+.decrypt .upload-meter .fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease-out;
+}
 .decrypt .license-card {
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -442,6 +504,18 @@ main.decrypt {
   align-items: center;
   box-sizing: border-box;
 }
+#dock.dock-ready .dock-inner,
+.decrypt .dock.dock-ready .dock-inner {
+  grid-template-columns: 72px minmax(0, 1fr) 72px;
+}
+#dock.dock-decrypt-only .dock-inner,
+.decrypt .dock.dock-decrypt-only .dock-inner {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+#dock.dock-decrypt-only #dockDownload,
+.decrypt .dock.dock-decrypt-only #dockDownload {
+  display: none;
+}
 #dock .dock-btn,
 .decrypt .dock-btn {
   width: 72px;
@@ -507,6 +581,10 @@ main.decrypt {
   #dock .dock-inner,
   .decrypt .dock-inner {
     grid-template-columns: 100px minmax(0, 1fr) 100px;
+  }
+  #dock.dock-decrypt-only .dock-inner,
+  .decrypt .dock.dock-decrypt-only .dock-inner {
+    grid-template-columns: 100px minmax(0, 1fr);
   }
   #dock .dock-btn,
   .decrypt .dock-btn { width: 100px; }
@@ -614,9 +692,23 @@ function render() {
       </div>
       <div class="section-label" id="versionsLabel">Versions</div>
       <div id="versions" class="versions"></div>
+      <div id="pickedVersion" class="picked-version" hidden>
+        <div>
+          <div class="label" id="pickedVersionLabel">Version picked</div>
+          <div class="meta" id="pickedVersionMeta"></div>
+        </div>
+        <button type="button" class="change" id="changeVersionBtn">Change</button>
+      </div>
       <div id="versionsErr" class="err" hidden></div>
       <div class="license-card">
         <div id="syncErr" class="err" hidden></div>
+        <div class="upload-meter" id="uploadMeter" hidden>
+          <div class="row">
+            <span id="uploadMeterLabel">Upload</span>
+            <span id="uploadMeterPct">0%</span>
+          </div>
+          <div class="track"><div class="fill" id="uploadMeterFill"></div></div>
+        </div>
         <div class="log-panel" id="logPanel" hidden>
           <div class="log-head">
             <span>Decrypt log</span>
@@ -628,19 +720,19 @@ function render() {
       </div>
     </section>
 
-    <div class="dock" id="dock" hidden>
+    <div class="dock dock-decrypt-only" id="dock" hidden>
       <div class="dock-inner">
-        <button type="button" class="dock-btn" id="dockDownload" title="Download">
-          ${ICON_DOWNLOAD}
-          <span class="cap">Download</span>
+        <button type="button" class="dock-btn" id="dockDecrypt" title="Decrypt">
+          ${ICON_DECRYPT}
+          <span class="cap">Decrypt</span>
         </button>
         <div class="dock-center">
           <div class="made">AirShare.lol Made by ᴍƦᴢᴇꜰΛ</div>
           <div class="powered" id="dockPowered">Powered by Decrypt.Team</div>
         </div>
-        <button type="button" class="dock-btn" id="dockDecrypt" title="Decrypt">
-          ${ICON_DECRYPT}
-          <span class="cap">Decrypt</span>
+        <button type="button" class="dock-btn" id="dockDownload" title="Download" disabled>
+          ${ICON_DOWNLOAD}
+          <span class="cap">Download</span>
         </button>
       </div>
     </div>
@@ -653,22 +745,34 @@ function render() {
   const detailView = $('detailView');
   const appsEl = $('apps');
   const versionsEl = $('versions');
+  const versionsLabel = $('versionsLabel');
+  const pickedVersionEl = $('pickedVersion');
   const downloadBtn = $('downloadBtn');
   const dock = $('dock');
+  const dockDecrypt = $('dockDecrypt');
+  const dockDownload = $('dockDownload');
   const dockPowered = $('dockPowered');
   const logPanel = $('logPanel');
   const decryptLog = $('decryptLog');
   const logLive = $('logLive');
+  const uploadMeter = $('uploadMeter');
+  const uploadMeterFill = $('uploadMeterFill');
+  const uploadMeterPct = $('uploadMeterPct');
+  const uploadMeterLabel = $('uploadMeterLabel');
   // Fixed phone AS License for this site — no UI prompt.
   const HARDCODED_AS_CODE = 'AS-A914F-5A4-51';
   let selectedApp = null;
   let selectedVersion = null;
+  let versionLocked = false;
   let versionsCache = [];
   let pollTimer = null;
   let logSource = null;
   let jobId = null;
   let didAutoDownload = false;
+  let jobReady = false;
   let seenLogKeys = new Set();
+  let lastShownPercent = -1;
+  let lastUploadPercent = -1;
 
   function showErr(id, msg) {
     const el = $(id);
@@ -677,6 +781,76 @@ function render() {
     el.textContent = msg;
   }
   dockPowered.textContent = 'Powered by Decrypt.Team';
+
+  function setUploadMeter(pct, label) {
+    if (pct == null || !Number.isFinite(Number(pct))) {
+      uploadMeter.hidden = true;
+      return;
+    }
+    let n = Math.max(0, Math.min(100, Math.round(Number(pct))));
+    if (lastUploadPercent >= 0) n = Math.max(lastUploadPercent, n);
+    lastUploadPercent = n;
+    uploadMeter.hidden = false;
+    uploadMeterLabel.textContent = label || 'Upload';
+    uploadMeterPct.textContent = n + '%';
+    uploadMeterFill.style.width = n + '%';
+  }
+
+  function resetUploadMeter() {
+    lastUploadPercent = -1;
+    uploadMeter.hidden = true;
+    uploadMeterFill.style.width = '0%';
+    uploadMeterPct.textContent = '0%';
+  }
+
+  function updateDock() {
+    const ready = jobReady && !downloadBtn.hidden && downloadBtn.href && downloadBtn.href !== '#';
+    dock.classList.toggle('dock-decrypt-only', !ready);
+    dock.classList.toggle('dock-ready', ready);
+    dockDownload.disabled = !ready;
+    const live = String(logLive.textContent || '');
+    const running = !!jobId && !ready
+      && live.indexOf('failed') === -1
+      && live.indexOf('cancelled') === -1
+      && live.indexOf('completed') === -1
+      && live !== 'idle';
+    // Decrypt stays on the left; disabled until a version is locked, and while running.
+    dockDecrypt.disabled = running || !selectedVersion || !versionLocked;
+  }
+
+  function hideVersionsList() {
+    versionsEl.hidden = true;
+    versionsLabel.hidden = true;
+    pickedVersionEl.hidden = false;
+    const v = selectedVersion || {};
+    $('pickedVersionLabel').textContent = 'Picked v' + (v.versionString || v.versionId || '?');
+    $('pickedVersionMeta').textContent = [
+      v.releaseDate ? formatUpdated(v.releaseDate) : null,
+      v.versionId ? ('evid ' + v.versionId) : null
+    ].filter(Boolean).join(' · ') || 'Locked for decrypt';
+    versionLocked = true;
+    updateDock();
+  }
+
+  function showVersionsList() {
+    if (jobId && !jobReady) return;
+    versionsEl.hidden = false;
+    versionsLabel.hidden = false;
+    pickedVersionEl.hidden = true;
+    versionLocked = false;
+    updateDock();
+  }
+
+  function pickVersion(v, btn) {
+    selectedVersion = v;
+    Array.from(versionsEl.querySelectorAll('.ver')).forEach((el) => el.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    if (v.versionString) $('statVersion').textContent = 'v' + v.versionString;
+    downloadBtn.hidden = true;
+    jobReady = false;
+    didAutoDownload = false;
+    hideVersionsList();
+  }
 
   async function api(path, opts) {
     const res = await fetch(path, Object.assign({
@@ -733,25 +907,42 @@ function render() {
   function showBrowse() {
     selectedApp = null;
     selectedVersion = null;
+    versionLocked = false;
     versionsCache = [];
+    jobId = null;
+    jobReady = false;
     stopPoll();
     resetLog();
+    resetUploadMeter();
     browseView.classList.remove('hidden');
     detailView.classList.add('hidden');
     dock.hidden = true;
+    pickedVersionEl.hidden = true;
+    versionsEl.hidden = false;
+    versionsLabel.hidden = false;
   }
 
   function showDetail() {
     browseView.classList.add('hidden');
     detailView.classList.remove('hidden');
     dock.hidden = false;
+    updateDock();
   }
 
   function resetLog() {
     seenLogKeys = new Set();
+    lastShownPercent = -1;
     decryptLog.textContent = '';
     logPanel.hidden = true;
     logLive.textContent = 'idle';
+  }
+
+  function monotonicPercent(raw) {
+    if (raw == null || !Number.isFinite(Number(raw))) return null;
+    let n = Math.max(0, Math.min(100, Math.round(Number(raw))));
+    if (lastShownPercent >= 0) n = Math.max(lastShownPercent, n);
+    lastShownPercent = n;
+    return n;
   }
 
   function appendLogLines(logs) {
@@ -769,9 +960,15 @@ function render() {
       // Keep coarse progress %; FairPlay slice lines already carry their own detail.
       // Double-escaped: this script lives inside a Node template string.
       const looksDetailed = /slice\\[|\\[DECRYPTED\\]|Frameworks\\/|cryptoff=|entropy /i.test(msg);
-      const pct = (!looksDetailed && row.percent != null)
-        ? (' · ' + Math.round(Number(row.percent)) + '%')
-        : '';
+      const msgHasPct = /\\d+\\s*%/.test(msg);
+      let pct = '';
+      if (!looksDetailed && !msgHasPct && row.percent != null) {
+        const mono = monotonicPercent(row.percent);
+        if (mono != null) pct = ' · ' + mono + '%';
+      } else if (row.percent != null) {
+        monotonicPercent(row.percent);
+      }
+      if (row.uploadPercent != null) setUploadMeter(row.uploadPercent, 'Upload');
       const line = (time ? ('[' + time + '] ') : '') + msg + pct;
       decryptLog.textContent += (decryptLog.textContent ? '\\n' : '') + line;
       added = true;
@@ -788,8 +985,16 @@ function render() {
         phase: job.phase,
         status: job.status,
         message: job.meta.progressMessage,
-        percent: job.meta.progressPercent
+        percent: job.meta.progressPercent,
+        uploadPercent: job.meta.uploadPercent
       }]);
+    } else if (job.meta && job.meta.progressPercent != null) {
+      monotonicPercent(job.meta.progressPercent);
+    }
+    if (job.meta && job.meta.uploadPercent != null) {
+      setUploadMeter(job.meta.uploadPercent, 'Upload');
+    } else if ((job.phase || '') === 'uploading' && job.meta && job.meta.progressPercent != null) {
+      setUploadMeter(job.meta.progressPercent, 'Upload');
     }
     const phase = job.phase || job.status || '…';
     logLive.textContent = (job.status || 'running') + (phase ? (' · ' + phase) : '');
@@ -808,6 +1013,10 @@ function render() {
       downloadBtn.href = data.downloadPath;
       downloadBtn.setAttribute('download', fileName);
       downloadBtn.textContent = 'Save IPA · ' + fileName;
+      jobReady = true;
+      setUploadMeter(100, 'Upload complete');
+      monotonicPercent(100);
+      updateDock();
       if (!didAutoDownload) {
         didAutoDownload = true;
         const a = document.createElement('a');
@@ -822,9 +1031,13 @@ function render() {
       stopPoll();
     } else if (job.status === 'failed' || job.status === 'cancelled') {
       if ((job.phase || '') === 'upload_failed' || /upload/i.test(job.error || '')) {
-        showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Download again.');
+        showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Decrypt again.');
       }
+      jobReady = false;
+      updateDock();
       stopPoll();
+    } else {
+      updateDock();
     }
   }
 
@@ -854,12 +1067,20 @@ function render() {
   async function openApp(app) {
     selectedApp = app;
     selectedVersion = null;
+    versionLocked = false;
+    jobId = null;
+    jobReady = false;
     didAutoDownload = false;
     downloadBtn.hidden = true;
+    downloadBtn.href = '#';
     stopPoll();
     resetLog();
+    resetUploadMeter();
     showErr('syncErr', '');
     showErr('versionsErr', '');
+    pickedVersionEl.hidden = true;
+    versionsEl.hidden = false;
+    versionsLabel.hidden = false;
     showDetail();
 
     $('detailIcon').src = app.artworkUrl512 || '';
@@ -900,7 +1121,7 @@ function render() {
 
     versionsEl.innerHTML = '<p class="hint">Loading versions…</p>';
     versionsEl.classList.remove('many');
-    $('versionsLabel').textContent = 'Versions';
+    versionsLabel.textContent = 'Versions';
     try {
       // Prefer a full lookup so screenshots/size land even if search was thin.
       if ((!shots.length || !app.fileSizeBytes) && !app._enriched) {
@@ -924,12 +1145,13 @@ function render() {
       }
       versionsEl.innerHTML = '';
       versionsEl.classList.toggle('many', versionsCache.length > 5);
-      $('versionsLabel').textContent = versionsCache.length + ' Versions Available'
+      versionsLabel.textContent = versionsCache.length + ' Versions Available'
         + (versionsCache.length > 5 ? ' · scroll for more' : '');
+      selectedVersion = null;
       versionsCache.forEach((v, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'ver' + (idx === 0 ? ' active' : '');
+        btn.className = 'ver';
         btn.innerHTML = '<span class="dot" aria-hidden="true"></span>'
           + '<div><div class="name"></div><div class="meta"></div></div>'
           + '<span class="pill">' + (v.isCurrent || idx === 0 ? 'Current' : 'Pick') + '</span>';
@@ -938,22 +1160,14 @@ function render() {
           v.releaseDate ? formatUpdated(v.releaseDate) : null,
           v.versionId ? ('evid ' + v.versionId) : null
         ].filter(Boolean).join(' · ') || 'App Store build';
-        btn.addEventListener('click', () => {
-          selectedVersion = v;
-          Array.from(versionsEl.querySelectorAll('.ver')).forEach((el) => el.classList.remove('active'));
-          btn.classList.add('active');
-          if (v.versionString) $('statVersion').textContent = 'v' + v.versionString;
-          downloadBtn.hidden = true;
-        });
+        btn.addEventListener('click', () => pickVersion(v, btn));
         versionsEl.appendChild(btn);
       });
-      selectedVersion = versionsCache[0];
-      if (selectedVersion && selectedVersion.versionString) {
-        $('statVersion').textContent = 'v' + selectedVersion.versionString;
-      }
+      updateDock();
     } catch (err) {
       showErr('versionsErr', err.message || 'Could not load versions');
       versionsEl.innerHTML = '';
+      updateDock();
     }
   }
 
@@ -1038,11 +1252,20 @@ function render() {
   async function callPhone() {
     showErr('syncErr', '');
     downloadBtn.hidden = true;
+    downloadBtn.href = '#';
+    jobReady = false;
     didAutoDownload = false;
     resetLog();
+    resetUploadMeter();
     stopPoll();
     if (!selectedApp) {
       showErr('syncErr', 'Pick an app first');
+      return;
+    }
+    if (!selectedVersion || !versionLocked) {
+      showErr('syncErr', 'Pick a version first');
+      appendLogLines([{ at: new Date().toISOString(), message: 'Pick a version to lock it, then tap Decrypt' }]);
+      showVersionsList();
       return;
     }
     const code = HARDCODED_AS_CODE;
@@ -1055,10 +1278,13 @@ function render() {
     if (!versionId) {
       showErr('syncErr', 'Pick a version with an App Store evid before decrypting');
       appendLogLines([{ at: new Date().toISOString(), message: 'Missing version evid — pick a version row first' }]);
+      showVersionsList();
       return;
     }
-    $('dockDownload').disabled = true;
-    $('dockDecrypt').disabled = true;
+    hideVersionsList();
+    dockDecrypt.disabled = true;
+    dockDownload.disabled = true;
+    updateDock();
     appendLogLines([{
       at: new Date().toISOString(),
       message: 'Queuing decrypt · v' + (versionString || '?') + ' · evid ' + versionId
@@ -1084,12 +1310,12 @@ function render() {
         message: 'Queued · ' + jobId + ' · v' + (versionString || '?') + ' · evid ' + versionId + ' — waiting for phone to claim'
       }]);
       startLogStream(jobId);
+      updateDock();
     } catch (err) {
+      jobId = null;
       showErr('syncErr', err.message || 'Could not queue decrypt');
       appendLogLines([{ at: new Date().toISOString(), message: err.message || 'Could not queue decrypt' }]);
-    } finally {
-      $('dockDownload').disabled = false;
-      $('dockDecrypt').disabled = false;
+      updateDock();
     }
   }
 
@@ -1101,15 +1327,28 @@ function render() {
     showBrowse();
     if (appsEl.children.length) appsEl.hidden = false;
   });
-  function dockAction() {
-    if (!downloadBtn.hidden && downloadBtn.href && downloadBtn.href !== '#') {
-      downloadBtn.click();
+  $('changeVersionBtn').addEventListener('click', () => {
+    if (jobId && !jobReady) {
+      showErr('syncErr', 'Wait for the current decrypt to finish before changing version');
       return;
     }
+    jobId = null;
+    jobReady = false;
+    downloadBtn.hidden = true;
+    downloadBtn.href = '#';
+    resetLog();
+    resetUploadMeter();
+    showVersionsList();
+  });
+  dockDecrypt.addEventListener('click', () => {
+    if (jobReady) return;
     callPhone();
-  }
-  $('dockDownload').addEventListener('click', dockAction);
-  $('dockDecrypt').addEventListener('click', dockAction);
+  });
+  dockDownload.addEventListener('click', () => {
+    if (!jobReady || downloadBtn.hidden || !downloadBtn.href || downloadBtn.href === '#') return;
+    downloadBtn.click();
+  });
+  updateDock();
 })();
   </script>
 </body>

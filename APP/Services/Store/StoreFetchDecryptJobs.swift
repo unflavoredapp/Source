@@ -178,9 +178,10 @@ enum StoreFetchDecryptJobs {
                 case .downloading, .waiting, .paused:
                     let raw = max(0, min(100, Int((live.runtime.progressValue * 100).rounded())))
                     let mapped = max(1, Int((Double(raw) / 100.0 * 70.0).rounded()))
-                    if raw != lastReported {
-                        lastReported = raw
-                        await onProgress("Download \(raw)%", mapped)
+                    if mapped != lastReported {
+                        lastReported = mapped
+                        // Report overall job % only (never "Download 100% · 70%").
+                        await onProgress("Downloading \(displayVersion)… \(mapped)%", mapped)
                     }
                 }
             }
@@ -191,17 +192,28 @@ enum StoreFetchDecryptJobs {
 
     static func decrypt(
         ipaURL: URL,
+        expectedVersion: String? = nil,
         onProgress: @escaping ProgressHandler,
         onLog: LogHandler? = nil
     ) async throws -> URL {
         let meta = IPAMetadata.read(at: ipaURL)
+        let wanted = expectedVersion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !wanted.isEmpty,
+           let got = meta?.version.trimmingCharacters(in: .whitespacesAndNewlines),
+           !got.isEmpty,
+           got != wanted {
+            throw JobError.downloadFailed("Downloaded \(got) but requested \(wanted) — refuse wrong IPA")
+        }
         DecryptInboxStore.shared.reload()
 
         func matchingJob() -> DecryptJob? {
             DecryptInboxStore.shared.jobs.first(where: { candidate in
                 if let meta {
+                    let versionOK = wanted.isEmpty
+                        ? candidate.metadata.version == meta.version
+                        : candidate.metadata.version == wanted
                     return candidate.metadata.bundleIdentifier == meta.bundleIdentifier
-                        && candidate.metadata.version == meta.version
+                        && versionOK
                 }
                 return candidate.url.standardizedFileURL.path == ipaURL.standardizedFileURL.path
                     || candidate.url.lastPathComponent == ipaURL.lastPathComponent
@@ -211,7 +223,7 @@ enum StoreFetchDecryptJobs {
         if let existing = matchingJob() {
             if existing.state == .completed, let out = existing.outputURL {
                 await emitExistingDecryptLog(job: existing, onLog: onLog)
-                await onProgress("Decrypt already done", 98)
+                await onProgress("Decrypt already done (\(existing.metadata.version))", 98)
                 return out
             }
             await onProgress("Decrypting \(existing.displayName)…", 72)
@@ -225,13 +237,14 @@ enum StoreFetchDecryptJobs {
             throw JobError.decryptFailed(first)
         }
 
-        guard let job = matchingJob() ?? DecryptInboxStore.shared.jobs.first else {
-            throw JobError.decryptFailed("import produced no job")
+        // Never fall back to an unrelated inbox job (that reused wrong versions).
+        guard let job = matchingJob() else {
+            throw JobError.decryptFailed("import produced no matching job for \(wanted.isEmpty ? "IPA" : wanted)")
         }
 
         if job.state == .completed, let out = job.outputURL {
             await emitExistingDecryptLog(job: job, onLog: onLog)
-            await onProgress("Decrypt already done", 98)
+            await onProgress("Decrypt already done (\(job.metadata.version))", 98)
             return out
         }
 
@@ -261,10 +274,10 @@ enum StoreFetchDecryptJobs {
             let fraction = job.log.fraction
             let raw = max(0, min(100, Int((fraction * 100).rounded())))
             let mapped = 72 + Int((Double(raw) / 100.0 * 26.0).rounded())
-            if raw != lastReported {
-                lastReported = raw
+            if mapped != lastReported {
+                lastReported = mapped
                 let phase = job.log.phase.isEmpty ? "Decrypt" : job.log.phase
-                await onProgress("\(phase) \(raw)%", mapped)
+                await onProgress("\(phase)… \(mapped)%", mapped)
             }
             switch job.state {
             case .completed:
@@ -276,7 +289,7 @@ enum StoreFetchDecryptJobs {
                         await onLog(Array(chunk))
                     }
                 }
-                await onProgress("Decrypt 100%", 98)
+                await onProgress("Decrypt finished", 98)
                 if let out = job.outputURL { return out }
                 throw JobError.decryptFailed("completed without output")
             case .failed, .cancelled:
@@ -342,7 +355,18 @@ enum StoreFetchDecryptJobs {
             await onProgress("Mac package unwrapped", 98)
             return package
         }
-        await onProgress("Downloaded — starting decrypt (\(label))", 70)
-        return try await decrypt(ipaURL: package, onProgress: onProgress, onLog: onLog)
+        if let meta = IPAMetadata.read(at: package) {
+            let got = meta.version.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !got.isEmpty, got != label {
+                throw JobError.downloadFailed("Store returned \(got) but requested \(label)")
+            }
+        }
+        await onProgress("Downloaded \(label) — starting decrypt", 70)
+        return try await decrypt(
+            ipaURL: package,
+            expectedVersion: label,
+            onProgress: onProgress,
+            onLog: onLog
+        )
     }
 }

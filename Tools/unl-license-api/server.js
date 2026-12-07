@@ -4448,7 +4448,10 @@ function publicJobLogs(job) {
     const percent = row && row.percent != null && Number.isFinite(Number(row.percent))
       ? Number(row.percent)
       : null;
-    return { at, phase, status, message, percent };
+    const uploadPercent = row && row.uploadPercent != null && Number.isFinite(Number(row.uploadPercent))
+      ? Number(row.uploadPercent)
+      : null;
+    return { at, phase, status, message, percent, uploadPercent };
   });
 }
 
@@ -4502,6 +4505,7 @@ function publicJobView(job) {
       versionId: meta.versionId || null,
       progressMessage: meta.progressMessage || null,
       progressPercent: meta.progressPercent != null ? meta.progressPercent : null,
+      uploadPercent: meta.uploadPercent != null ? meta.uploadPercent : null,
       fileName: meta.fileName || null,
       fileBytes: meta.fileBytes != null ? meta.fileBytes : null,
       artworkUrl: meta.artworkUrl || null
@@ -4754,7 +4758,10 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
     fileName: safeName,
     fileBytes: bytes,
     uploadedAt: now,
-    uploadChunkNext: null
+    uploadChunkNext: null,
+    uploadPercent: 100,
+    progressPercent: 100,
+    progressMessage: `IPA ready · ${safeName}`
   };
   job.status = 'completed';
   job.phase = 'uploaded';
@@ -4767,6 +4774,7 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
     status: 'completed',
     message: `IPA ready · ${safeName} · ${bytes} bytes`,
     percent: 100,
+    uploadPercent: 100,
     bytes
   });
   db.jobs[id] = job;
@@ -4884,15 +4892,23 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     let totalBytes = bytes;
     if (chunked) {
       try { totalBytes = fs.statSync(tmp).size; } catch (_) {}
-      const uploadMsg = `Uploading chunk ${chunkIndex + 1}/${chunkTotal}`;
-      const uploadPct = Math.min(99, Math.round(((chunkIndex + 1) / chunkTotal) * 100));
+      // Chunk fill is the upload indicator; overall job % stays >= 99 so it never
+      // jumps backward after decrypt finished at 98.
+      const uploadFill = Math.max(
+        1,
+        Math.min(100, Math.round(((chunkIndex + 1) / chunkTotal) * 100))
+      );
+      const prevPct = Number(job.meta && job.meta.progressPercent);
+      const overallPct = Math.max(Number.isFinite(prevPct) ? prevPct : 0, 99);
+      const uploadMsg = `Uploading chunk ${chunkIndex + 1}/${chunkTotal} · upload ${uploadFill}%`;
       const nowUpload = new Date().toISOString();
       job.meta = {
         ...(job.meta || {}),
         fileName,
         uploadChunkNext: chunkIndex + 1,
-        progressMessage: uploadMsg,
-        progressPercent: uploadPct
+        uploadPercent: uploadFill,
+        progressMessage: `${uploadMsg} · ${overallPct}%`,
+        progressPercent: overallPct
       };
       job.status = 'running';
       job.phase = 'uploading';
@@ -4904,9 +4920,10 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
         phase: 'uploading',
         status: 'running',
         message: uploadMsg,
-        percent: uploadPct
+        percent: overallPct,
+        uploadPercent: uploadFill
       });
-      if (job.history.length > 100) job.history = job.history.slice(-100);
+      if (job.history.length > 500) job.history = job.history.slice(-500);
       db.jobs[id] = job;
       if (chunkIndex + 1 < chunkTotal) {
         saveDb(db);
@@ -4982,6 +4999,8 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   if (!job) return res.status(404).json({ error: 'job_not_found' });
   const body = req.body || {};
   const now = new Date().toISOString();
+  // Capture before meta merge — otherwise a backward client % overwrites and can't clamp.
+  const prevProgress = Number(job.meta && job.meta.progressPercent);
   if (body.phase != null) job.phase = String(body.phase);
   if (body.status != null) job.status = String(body.status);
   if (body.checkpoint && typeof body.checkpoint === 'object') {
@@ -5011,11 +5030,18 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
     : (body.checkpoint && body.checkpoint.message != null
       ? String(body.checkpoint.message)
       : null);
-  const progressPercent = (body.meta && body.meta.progressPercent != null)
+  let progressPercent = (body.meta && body.meta.progressPercent != null)
     ? Number(body.meta.progressPercent)
     : (body.checkpoint && body.checkpoint.percent != null
       ? Number(body.checkpoint.percent)
       : null);
+  // Progress only moves forward — never jump backward (upload used to reset 98 → 90).
+  if (Number.isFinite(progressPercent) && Number.isFinite(prevProgress) && progressPercent < prevProgress) {
+    progressPercent = prevProgress;
+  }
+  if (Number.isFinite(progressPercent)) {
+    job.meta = { ...(job.meta || {}), progressPercent };
+  }
   if (progressMessage || body.error != null || !appendedLogs) {
     const logMessage = progressMessage
       || (body.error != null ? String(body.error) : null)
