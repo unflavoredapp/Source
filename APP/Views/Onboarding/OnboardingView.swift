@@ -58,6 +58,10 @@ struct OnboardingView: View {
                     successScreen
                 }
             }
+            // Parent WindowGroup uses `.ignoresSafeArea()` for full-bleed chrome —
+            // re-apply insets so the header/logo aren't clipped under the status bar.
+            .padding(.top, ScreenSafeArea.top)
+            .padding(.bottom, max(ScreenSafeArea.bottom, 12))
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
             .animation(.spring(response: 0.5, dampingFraction: 0.82), value: phase)
         }
@@ -109,7 +113,7 @@ struct OnboardingView: View {
             Text("onboarding_detecting_footer".localized)
                 .font(.system(size: 12))
                 .foregroundStyle(.gray.opacity(0.55))
-                .padding(.bottom, 38)
+                .padding(.bottom, 16)
         }
     }
 
@@ -134,7 +138,7 @@ struct OnboardingView: View {
                             .foregroundStyle(.white.opacity(0.55))
                     }
                     .opacity(logoOpacity)
-                    .padding(.top, 8)
+                    .padding(.top, 12)
 
                     (Text("onboarding_headline_sign".localized).foregroundColor(.white)
                      + Text("onboarding_headline_local".localized).foregroundColor(accent))
@@ -226,13 +230,12 @@ struct OnboardingView: View {
                     .opacity(featuresOpacity)
 
                     Spacer(minLength: 8)
-                    Color.clear.frame(height: 8)
+                    Color.clear.frame(height: 16)
                 }
                 .padding(.horizontal, 22)
                 .frame(minHeight: geo.size.height)
             }
         }
-        // Accent wash lives on ContentCanvasBackground — keep welcome chrome clear.
     }
 
     // MARK: Loading / Success
@@ -271,72 +274,78 @@ struct OnboardingView: View {
                     .position(x: piece.x, y: piece.y)
             }
 
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Text("STEP 2 / 2")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .kerning(1.4)
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                .padding(.top, 26)
+            GeometryReader { geo in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Spacer()
+                            Text("STEP 2 / 2")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .kerning(1.4)
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                        .padding(.top, 12)
 
-                ZStack {
-                    Circle().strokeBorder(accent.opacity(0.18), lineWidth: 1).frame(width: 200, height: 200)
-                    Circle().strokeBorder(accent.opacity(0.34), lineWidth: 1).frame(width: 156, height: 156)
-                    Image("airshare_mark")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 124, height: 124)
-                        .shadow(color: accent.opacity(0.55), radius: 26)
-                }
-                .padding(.top, 36)
+                        ZStack {
+                            Circle().strokeBorder(accent.opacity(0.18), lineWidth: 1).frame(width: 200, height: 200)
+                            Circle().strokeBorder(accent.opacity(0.34), lineWidth: 1).frame(width: 156, height: 156)
+                            Image("airshare_mark")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 124, height: 124)
+                                .shadow(color: accent.opacity(0.55), radius: 26)
+                        }
+                        .padding(.top, 28)
 
-                Text("onboarding_success_title".localized)
-                    .font(.system(size: 40, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.top, 26)
+                        Text("onboarding_success_title".localized)
+                            .font(.system(size: 40, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.top, 26)
 
-                Text("onboarding_success_detail".localized)
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 12)
+                        Text("onboarding_success_detail".localized)
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                            .padding(.top, 12)
 
-                devicePassCard(phoneHeight: 58, compact: true)
-                    .padding(.top, 30)
+                        devicePassCard(phoneHeight: 58, compact: true)
+                            .padding(.top, 30)
 
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text("onboarding_made_by".localized).foregroundStyle(.white.opacity(0.5))
-                        Text(AirShareBrand.maker).foregroundStyle(.white)
+                        VStack(spacing: 4) {
+                            HStack(spacing: 4) {
+                                Text("onboarding_made_by".localized).foregroundStyle(.white.opacity(0.5))
+                                Text(AirShareBrand.maker).foregroundStyle(.white)
+                            }
+                            .font(.system(size: 13))
+
+                            HStack(spacing: 6) {
+                                Text("onboarding_powered_by".localized).foregroundStyle(.white.opacity(0.5))
+                                Text("DELvEK.net")
+                                    .fontWeight(.bold)
+                                    .foregroundStyle(accent)
+                            }
+                            .font(.system(size: 13))
+                        }
+                        .padding(.top, 26)
+
+                        Spacer(minLength: 20)
+
+                        Button(action: finish) {
+                            Text("onboarding_continue_app".localized)
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 58)
+                                .background(accent, in: Capsule())
+                                .shadow(color: accent.opacity(0.35), radius: 17, y: 10)
+                        }
+                        .padding(.bottom, 8)
                     }
-                    .font(.system(size: 13))
-
-                    HStack(spacing: 6) {
-                        Text("onboarding_powered_by".localized).foregroundStyle(.white.opacity(0.5))
-                        Text("DELvEK.net")
-                            .fontWeight(.bold)
-                            .foregroundStyle(accent)
-                    }
-                    .font(.system(size: 13))
-                }
-                .padding(.top, 26)
-
-                Spacer(minLength: 20)
-
-                Button(action: finish) {
-                    Text("onboarding_continue_app".localized)
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 58)
-                        .background(accent, in: Capsule())
-                        .shadow(color: accent.opacity(0.35), radius: 17, y: 10)
+                    .padding(.horizontal, 22)
+                    .frame(minHeight: geo.size.height)
                 }
             }
-            .padding(.horizontal, 22)
         }
     }
 
