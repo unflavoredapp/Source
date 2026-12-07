@@ -97,20 +97,27 @@ final class RemoteDecryptWorker: ObservableObject {
         let versionId = job.meta?.versionId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let versionLabel = job.meta?.versionString?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = job.meta?.trackName ?? target
+        guard let versionId, !versionId.isEmpty else {
+            _ = await UnLAPIClient.patchJob(
+                id: jobId,
+                phase: "failed",
+                status: "failed",
+                error: "missing version evid — pick a version on the website"
+            )
+            lastStatus = "Missing version evid"
+            return
+        }
         let versionNote: String = {
             let label = (versionLabel?.isEmpty == false) ? (versionLabel ?? "") : ""
-            let evid = (versionId?.isEmpty == false) ? (versionId ?? "") : ""
-            if !label.isEmpty, !evid.isEmpty { return " \(label) (evid \(evid))" }
-            if !label.isEmpty { return " \(label)" }
-            if !evid.isEmpty { return " evid \(evid)" }
-            return ""
+            if !label.isEmpty { return " \(label) (evid \(versionId))" }
+            return " evid \(versionId)"
         }()
         lastStatus = "Decrypting \(title)\(versionNote)…"
         var startMeta: [String: Any] = [
-            "progressMessage": "Fetching\(versionNote.isEmpty ? "" : versionNote)…",
-            "progressPercent": 0
+            "progressMessage": "Refetching\(versionNote)…",
+            "progressPercent": 0,
+            "versionId": versionId
         ]
-        if let versionId, !versionId.isEmpty { startMeta["versionId"] = versionId }
         if let versionLabel, !versionLabel.isEmpty { startMeta["versionString"] = versionLabel }
         _ = await UnLAPIClient.patchJob(
             id: jobId,
@@ -123,8 +130,9 @@ final class RemoteDecryptWorker: ObservableObject {
             let output = try await StoreFetchDecryptJobs.fetchAndDecrypt(
                 target,
                 deviceFamily: .phone,
-                versionId: (versionId?.isEmpty == false) ? versionId : nil,
+                versionId: versionId,
                 versionLabel: (versionLabel?.isEmpty == false) ? versionLabel : nil,
+                forceFresh: true,
                 onProgress: { message, percent in
                     self.lastStatus = message
                     var checkpoint: [String: Any] = ["message": message]
@@ -199,6 +207,41 @@ final class RemoteDecryptWorker: ObservableObject {
                         "file": output.lastPathComponent
                     ]
                 )
+                // Clear the Home Screen / store copy after a successful upload.
+                let removeBid = {
+                    let fromJob = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !fromJob.isEmpty { return fromJob }
+                    return IPAMetadata.read(at: output)?.bundleIdentifier
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                }()
+                if !removeBid.isEmpty {
+                    lastStatus = "Removing \(title) from phone…"
+                    _ = await UnLAPIClient.patchJob(
+                        id: jobId,
+                        phase: "cleanup",
+                        status: "completed",
+                        meta: [
+                            "progressMessage": "Removing \(title) from phone…",
+                            "progressPercent": 100
+                        ]
+                    )
+                    await PostDecryptStoreCleanup.removeStoreApp(
+                        bundleID: removeBid,
+                        displayName: title,
+                        via: "web",
+                        force: true
+                    )
+                    lastStatus = "Uploaded + removed \(title)"
+                    _ = await UnLAPIClient.patchJob(
+                        id: jobId,
+                        phase: "uploaded",
+                        status: "completed",
+                        meta: [
+                            "progressMessage": "IPA ready · \(output.lastPathComponent)",
+                            "progressPercent": 100
+                        ]
+                    )
+                }
             } else {
                 _ = await UnLAPIClient.patchJob(
                     id: jobId,
