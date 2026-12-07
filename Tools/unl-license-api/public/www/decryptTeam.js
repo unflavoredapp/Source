@@ -308,7 +308,18 @@ body {
   background: #333;
   overflow: hidden;
 }
-.avatar.a { background: linear-gradient(145deg, #ff7a28, #d45510); }
+.avatar.a {
+  background: #0a1220;
+  border: 1px solid rgba(90,160,255,0.35);
+  padding: 4px;
+}
+.avatar.a img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: transparent;
+}
 .avatar.c { background: #111; border: 1px solid #444; }
 .person .name { font-weight: 700; font-size: 0.9rem; line-height: 1.1; }
 .person .role { color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
@@ -393,10 +404,12 @@ function render() {
         <div class="eyebrow">TEAM</div>
         <div class="team-row">
           <div class="person">
-            <div class="avatar a" aria-hidden="true">Λ</div>
+            <div class="avatar a" aria-hidden="true">
+              <img src="/assets/airshare-mark-blue.png?v=1" width="32" height="32" alt="" />
+            </div>
             <div>
               <div class="name">MRZEFA</div>
-              <div class="role">Developer</div>
+              <div class="role">AirShare</div>
             </div>
           </div>
           <div class="person">
