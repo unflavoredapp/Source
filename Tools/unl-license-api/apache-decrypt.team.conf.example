@@ -37,6 +37,8 @@
     ProxyPassReverse /v1           http://127.0.0.1:3010/v1
     ProxyPass        /panel        http://127.0.0.1:3010/panel
     ProxyPassReverse /panel        http://127.0.0.1:3010/panel
+    ProxyPass        /assets       http://127.0.0.1:3010/assets
+    ProxyPassReverse /assets       http://127.0.0.1:3010/assets
     ProxyPass        /decrypt      http://127.0.0.1:3010/decrypt
     ProxyPassReverse /decrypt      http://127.0.0.1:3010/decrypt
     ProxyPass        /team         http://127.0.0.1:3010/team

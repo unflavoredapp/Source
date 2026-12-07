@@ -7,18 +7,6 @@
 
 const PAGE_SIZE = 5;
 
-const LOCK_SVG = `
-<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1a1a1c"/>
-  <path d="M8 12h6M8 20h4M52 12h4M48 20h8M8 44h5M8 52h8M50 48h6M44 52h12" stroke="#2e2e32" stroke-width="1.4" stroke-linecap="round"/>
-  <path d="M22 30v-5.5a10 10 0 0 1 20 0V30" stroke="#ff7a28" stroke-width="3.2" stroke-linecap="round"/>
-  <rect x="18" y="30" width="28" height="22" rx="6" fill="#ff7a28"/>
-  <circle cx="32" cy="40" r="3.2" fill="#1a1a1c"/>
-  <path d="M32 43v4" stroke="#1a1a1c" stroke-width="2.4" stroke-linecap="round"/>
-  <path d="M40 24l6-6M43 27l5-2" stroke="#ff7a28" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
-</svg>
-`.trim();
-
 const styles = `
 :root {
   --bg: #0c0c0e;
@@ -28,10 +16,6 @@ const styles = `
   --muted: #8f8a82;
   --accent: #ff7a28;
   --line: rgba(255,255,255,0.08);
-  --live: #3dd68c;
-  --green: #34c759;
-  --purple: #a78bfa;
-  --blue: #5ac8fa;
 }
 * { box-sizing: border-box; }
 html, body { min-height: 100%; }
@@ -57,6 +41,26 @@ body {
 @keyframes rise {
   from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: none; }
+}
+.brand-hero {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 6px 0 2px;
+}
+.brand-hero img {
+  width: min(220px, 56vw);
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 18px 40px rgba(255,122,40,0.22));
+}
+.brand-hero p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  text-align: center;
+  max-width: 36ch;
+  line-height: 1.45;
 }
 .search-wrap {
   display: flex;
@@ -99,195 +103,34 @@ body {
 .search-go:disabled { opacity: 0.55; cursor: wait; transform: none; }
 .search-go svg { width: 20px; height: 20px; }
 
-.grid {
+.hits {
   display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
-  gap: 18px;
-  align-items: start;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
 }
-@media (max-width: 820px) {
-  .grid { grid-template-columns: 1fr; }
+@media (max-width: 560px) {
+  .hits { grid-template-columns: 1fr; }
 }
-
-.card {
+.hit {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 22px;
-  padding: 18px 18px 14px;
-  min-width: 0;
-}
-.card-h {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.card-h .ico {
-  width: 34px; height: 34px;
-  border-radius: 10px;
+  border-radius: 18px;
+  padding: 16px 18px;
   display: grid;
-  place-items: center;
-  background: rgba(255,255,255,0.05);
-  color: var(--accent);
+  gap: 4px;
 }
-.card-h .ico svg { width: 18px; height: 18px; }
-.card-h h2 {
-  margin: 0;
-  font-size: 1.12rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-.live {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.72rem;
+.hit .num {
+  font-size: 1.55rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--live);
-  border: 1px solid rgba(61,214,140,0.35);
-  background: rgba(61,214,140,0.08);
-  border-radius: 999px;
-  padding: 4px 9px;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--ink);
 }
-.live i {
-  width: 7px; height: 7px;
-  border-radius: 50%;
-  background: var(--live);
-  box-shadow: 0 0 0 3px rgba(61,214,140,0.18);
-}
-
-.date-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.78rem;
-  color: var(--muted);
-  background: rgba(255,255,255,0.04);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 5px 10px;
-  margin: 0 0 12px;
-}
-.date-pill svg { width: 13px; height: 13px; }
-
-.cl-list { display: grid; gap: 8px; }
-.cl-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  text-align: left;
-  border: 1px solid transparent;
-  background: rgba(255,255,255,0.025);
-  border-radius: 14px;
-  padding: 11px 12px;
-  color: inherit;
-  font: inherit;
-  cursor: default;
-  overflow: hidden;
-  transition: background 160ms ease, border-color 160ms ease;
-}
-.cl-item:hover {
-  background: rgba(255,255,255,0.045);
-  border-color: var(--line);
-}
-.cl-dot {
-  width: 34px; height: 34px;
-  border-radius: 999px;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  color: #fff;
-}
-.cl-dot svg { width: 16px; height: 16px; }
-.cl-dot.g { background: #2f9e44; }
-.cl-dot.p { background: #7c5cff; }
-.cl-dot.b { background: #3b82f6; }
-.cl-dot.o { background: var(--accent); }
-.cl-dot.k { background: #5c5a55; }
-.cl-copy { flex: 1 1 auto; min-width: 0; }
-.cl-copy strong {
-  display: block;
-  font-size: 0.92rem;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cl-copy span {
-  display: block;
-  margin-top: 2px;
-  font-size: 0.78rem;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cl-chev { color: #5c5953; flex: 0 0 auto; }
-.cl-chev svg { width: 16px; height: 16px; }
-.cl-more {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 12px;
-  color: var(--accent);
-  font-weight: 650;
-  font-size: 0.92rem;
-  text-decoration: none;
-}
-.cl-more svg { width: 16px; height: 16px; }
-
-.stats { display: grid; gap: 8px; }
-.stat {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 12px 14px;
-}
-.stat.hot {
-  border-color: rgba(61,214,140,0.45);
-  box-shadow: 0 0 0 1px rgba(61,214,140,0.08);
-}
-.stat .si {
-  width: 34px; height: 34px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: rgba(255,255,255,0.05);
-  color: var(--muted);
-  flex: 0 0 auto;
-}
-.stat.hot .si { color: var(--live); }
-.stat .si svg { width: 17px; height: 17px; }
-.stat .num {
-  font-size: 1.28rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1;
-  min-width: 2.4ch;
-}
-.stat .lbl {
+.hit .lbl {
   color: var(--muted);
   font-size: 0.9rem;
-  margin-left: 2px;
-}
-.members-h {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 16px 0 8px;
-  color: var(--muted);
-  font-size: 0.92rem;
   font-weight: 600;
 }
-.members-h svg { width: 16px; height: 16px; color: var(--accent); }
 
 .results {
   display: none;
@@ -414,7 +257,11 @@ body {
   flex: 0 0 auto;
   box-shadow: 0 10px 28px rgba(255,122,40,0.18);
 }
-.brand-lock svg { width: 64px; height: 64px; display: block; }
+.brand-lock img {
+  width: 64px; height: 64px;
+  display: block;
+  object-fit: contain;
+}
 .built-by .eyebrow {
   font-size: 0.72rem;
   letter-spacing: 0.14em;
@@ -458,7 +305,6 @@ body {
   overflow: hidden;
 }
 .avatar.a { background: linear-gradient(145deg, #ff7a28, #d45510); }
-.avatar.b { background: linear-gradient(145deg, #c0392b, #7a1f18); font-size: 0.72rem; }
 .avatar.c { background: #111; border: 1px solid #444; }
 .person .name { font-weight: 700; font-size: 0.9rem; line-height: 1.1; }
 .person .role { color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
@@ -477,6 +323,8 @@ function render() {
   <title>Decrypt.team</title>
   <meta name="description" content="Decrypt.team — FairPlay App Store decrypt from the web. Powered by AirShare." />
   <meta name="theme-color" content="#0c0c0e" />
+  <link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png" />
+  <link rel="apple-touch-icon" href="/assets/decrypt-team-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
@@ -484,6 +332,11 @@ function render() {
 </head>
 <body>
   <div class="shell">
+    <header class="brand-hero">
+      <img src="/assets/decrypt-team-logo.png" width="320" height="320" alt="Decrypt.team" />
+      <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
+    </header>
+
     <form class="search-wrap" id="searchForm" role="search">
       <svg class="mag" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
@@ -499,6 +352,17 @@ function render() {
     </form>
     <div id="searchErr" class="err" role="alert"></div>
 
+    <section class="hits" aria-label="Totals">
+      <div class="hit">
+        <span class="num" id="statHits">0</span>
+        <span class="lbl">Total Hits</span>
+      </div>
+      <div class="hit">
+        <span class="num" id="statDecrypts">0</span>
+        <span class="lbl">Total Decrypts</span>
+      </div>
+    </section>
+
     <section class="results" id="results" aria-live="polite">
       <div class="meta">
         <span id="resultsMeta">Results</span>
@@ -512,94 +376,10 @@ function render() {
       </div>
     </section>
 
-    <div class="grid">
-      <section class="card" aria-labelledby="changelogTitle">
-        <div class="card-h">
-          <div class="ico" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M7 3h8l4 4v14H7V3z" stroke="currentColor" stroke-width="1.8"/><path d="M15 3v4h4M9 12h6M9 16h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          </div>
-          <h2 id="changelogTitle">Changelog</h2>
-        </div>
-        <div class="date-pill">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18M8 3v4M16 3v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          Dec 7, 2026
-        </div>
-        <div class="cl-list">
-          <div class="cl-item">
-            <span class="cl-dot g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 8h16M4 12h16M4 16h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M8 6v12M16 6v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.55"/></svg></span>
-            <div class="cl-copy"><strong>Website FairPlay decrypt is live</strong><span>Search → pick version → phone decrypts → IPA download</span></div>
-            <span class="cl-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          </div>
-          <div class="cl-item">
-            <span class="cl-dot p" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 20l4.5-1.2L19 8.3a2.2 2.2 0 0 0-3.1-3.1L5.4 15.7 4 20z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
-            <div class="cl-copy"><strong>Pin any App Store evid</strong><span>Force-refetch the exact build — no stale IPA reuse</span></div>
-            <span class="cl-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          </div>
-          <div class="cl-item">
-            <span class="cl-dot b" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
-            <div class="cl-copy"><strong>Background worker keep-alive</strong><span>AirShare polls decrypt.team jobs without staying on-screen</span></div>
-            <span class="cl-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          </div>
-          <div class="cl-item">
-            <span class="cl-dot o" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <div class="cl-copy"><strong>Chunked IPA upload</strong><span>Large apps stream back in 4 MiB chunks — no proxy kills</span></div>
-            <span class="cl-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          </div>
-          <div class="cl-item">
-            <span class="cl-dot k" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 7h10v10H7z" stroke="currentColor" stroke-width="1.8"/><path d="M9 12h6M12 9v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <div class="cl-copy"><strong>Post-decrypt store cleanup</strong><span>Store app is removed from the phone after upload</span></div>
-            <span class="cl-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          </div>
-        </div>
-        <a class="cl-more" href="/decrypt">Open FairPlay decrypt
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h12M13 6l6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </a>
-      </section>
-
-      <section class="card" aria-labelledby="statsTitle">
-        <div class="card-h">
-          <div class="ico" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M4 19V5M4 19h16M8 16V9M12 16V7M16 16v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          </div>
-          <h2 id="statsTitle">Platform Stats</h2>
-          <span class="live"><i></i>LIVE</span>
-        </div>
-        <div class="stats">
-          <div class="stat">
-            <span class="si" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.8"/></svg></span>
-            <span class="num" id="statDecrypts">0</span>
-            <span class="lbl">Total Decrypts</span>
-          </div>
-          <div class="stat">
-            <span class="si" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 8h16M4 12h16M4 16h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <span class="num" id="statInjects">0</span>
-            <span class="lbl">Dylib Injections</span>
-          </div>
-          <div class="stat">
-            <span class="si" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="9" r="3" stroke="currentColor" stroke-width="1.8"/><circle cx="16" cy="10" r="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 18c.8-2.4 2.7-3.6 5.5-3.6s4.7 1.2 5.5 3.6M14 14.5c1.7-.3 3.1.3 3.9 1.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <span class="num" id="statVisitors">0</span>
-            <span class="lbl">Total Visitors</span>
-          </div>
-          <div class="stat">
-            <span class="si" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="16" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18M8 3v4M16 3v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <span class="num" id="statVisitors24">0</span>
-            <span class="lbl">Visitors (24h)</span>
-          </div>
-          <div class="stat hot">
-            <span class="si" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.2" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 19c1.2-3 3.5-4.5 6.5-4.5S17.8 16 19 19M17 7h4M19 5v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <span class="num" id="statOnline">0</span>
-            <span class="lbl">Online Now</span>
-          </div>
-        </div>
-        <div class="members-h">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="3" stroke="currentColor" stroke-width="1.8"/><circle cx="16" cy="10" r="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 18c.8-2.4 2.7-3.6 5.5-3.6s4.7 1.2 5.5 3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          Members
-        </div>
-      </section>
-    </div>
-
     <footer class="foot">
-      <div class="brand-lock" title="Decrypt.team">${LOCK_SVG}</div>
+      <div class="brand-lock" title="Decrypt.team">
+        <img src="/assets/decrypt-team-logo.png" width="64" height="64" alt="" />
+      </div>
       <div class="built-by">
         <div class="eyebrow">BUILT BY</div>
         <strong>The Decrypt.team</strong>
@@ -612,13 +392,6 @@ function render() {
             <div class="avatar a" aria-hidden="true">Λ</div>
             <div>
               <div class="name">MRZEFA</div>
-              <div class="role">Developer</div>
-            </div>
-          </div>
-          <div class="person">
-            <div class="avatar b" aria-hidden="true">×</div>
-            <div>
-              <div class="name">0xcffaedfe</div>
               <div class="role">Developer</div>
             </div>
           </div>
@@ -768,11 +541,8 @@ function render() {
         method: 'POST',
         body: JSON.stringify({ session: sessionId, source: 'decrypt.team' })
       });
+      $('statHits').textContent = fmt(data.totalVisitors);
       $('statDecrypts').textContent = fmt(data.totalDecrypts);
-      $('statInjects').textContent = fmt(data.dylibInjections);
-      $('statVisitors').textContent = fmt(data.totalVisitors);
-      $('statVisitors24').textContent = fmt(data.visitors24h);
-      $('statOnline').textContent = fmt(data.onlineNow);
     } catch (_) {}
   }
 

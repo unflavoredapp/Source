@@ -49,7 +49,7 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); optional `roles` audience filter; optional `groupId` for role-group join; beta testers earn extra premium on bug reports |
 | `GET` | `/v1/role-groups` | AS License | List joinable custom role groups + membership |
 | `GET` | `/decrypt` or `/v1/decrypt` | no | Public website: App Store URL/name → versions → call phone to decrypt |
-| `GET` | `/` on `decrypt.team` (or `/team`) | no | Decrypt.team landing (search 5/page + changelog + live stats) |
+| `GET` | `/` on `decrypt.team` (or `/team`) | no | Decrypt.team landing (search 5/page + total hits / decrypts) |
 | `GET`/`POST` | `/v1/platform/stats` | no | Live platform counters for the Decrypt.team landing |
 | `GET` | `/v1/store/search` | no | App Store search / URL resolve |
 | `GET` | `/v1/store/versions` | no | Version history (same sources as the app) |
