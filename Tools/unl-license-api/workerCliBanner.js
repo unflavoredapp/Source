@@ -1,0 +1,100 @@
+'use strict';
+
+/**
+ * Shared Decrypt.team phone-worker CLI / curl banner.
+ * Used by scripts/phone-worker.sh (via node -e) and Express GET /cli.
+ */
+
+// Plain strings only (avoid template literals — ASCII may include backticks).
+const SNAIL_LINES = [
+  '                 ____',
+  '              .-\'    \'-.',
+  '             /  .--.    \\___',
+  '            |  ( oo )       \\',
+  "            |   '--'   .--.  |",
+  "             \\        /  ..\\ /",
+  "              '-.__.-' \\__._/"
+];
+
+const WORDMARK = 'DECRYPT.TEAM';
+const TAGLINE = 'phone worker api · fairplay from the web';
+
+function snailArt({ color = false } = {}) {
+  const orange = color ? '\u001b[38;2;255;122;40m' : '';
+  const dim = color ? '\u001b[38;2;143;138;130m' : '';
+  const bold = color ? '\u001b[1m' : '';
+  const reset = color ? '\u001b[0m' : '';
+  return [
+    '',
+    orange + SNAIL_LINES.join('\n') + reset,
+    `        ${bold}${orange}${WORDMARK}${reset}`,
+    `     ${dim}${TAGLINE}${reset}`,
+    ''
+  ].join('\n');
+}
+
+function cliCommands(base = 'https://decrypt.team') {
+  const b = String(base || 'https://decrypt.team').replace(/\/$/, '');
+  return [
+    `Base  ${b}`,
+    '',
+    'CLI   ./scripts/phone-worker.sh <cmd>',
+    '      ./scripts/decrypt <cmd>          (branded alias)',
+    '',
+    'Commands',
+    '  online                         Public capacity (online / busy / armed / idle)',
+    '  stats                          Platform stats (+ phone worker counts)',
+    '  list                           Admin list of installs with worker beats',
+    '  status <code>                  Worker status + pending count',
+    '  beat <code> [options]          Heartbeat (armed / busy / status / job)',
+    '  pending <code>                 Pending web-decrypt jobs',
+    '  queue <code> --adam ID --version-id EVID [--name] [--version]',
+    '  job <id>                       Poll job / download path',
+    '  claim <code> <id>              Claim a pending job',
+    '  listen <code>                  SSE wake stream',
+    '  download <id> [file.ipa]       Download completed IPA',
+    '  watch [seconds] [--workers|--stats]',
+    '',
+    'HTTP (same host)',
+    '  GET  /cli  or  /v1/worker/help     this banner (text/plain)',
+    '  GET  /v1/worker/online             capacity JSON',
+    '  GET  /v1/platform/stats            landing counters JSON',
+    '  POST /v1/worker/heartbeat          phone keep-alive',
+    '  GET  /v1/worker?code=AS-…          this phone’s status',
+    '  GET  /v1/jobs/pending?code=AS-…    pending jobs',
+    '  GET  /v1/jobs/pending/stream       SSE wake',
+    '  POST /v1/web/decrypt               queue a decrypt',
+    '  GET  /v1/web/decrypt/:id           poll / download path',
+    '  GET  /admin/workers                admin list (bearer)',
+    '',
+    'Env   UNL_API_BASE  UNL_ADMIN_TOKEN  UNL_ENV_FILE',
+    `Tip   curl -sS ${b}/cli`,
+    ''
+  ].join('\n');
+}
+
+function helpText(base, { color = false } = {}) {
+  return snailArt({ color }) + '\n' + cliCommands(base);
+}
+
+function wantsPlainText(req) {
+  const accept = String((req && req.get && req.get('accept')) || '').toLowerCase();
+  if (!accept || accept === '*/*') return true;
+  if (accept.includes('text/plain')) return true;
+  if (accept.includes('text/html') && !accept.includes('application/json')) return true;
+  const ua = String((req && req.get && req.get('user-agent')) || '').toLowerCase();
+  if (/\bcurl\b|\bwget\b|\bhttpie\b/.test(ua) && !accept.includes('application/json')) {
+    return true;
+  }
+  return false;
+}
+
+module.exports = {
+  SNAIL_LINES,
+  WORDMARK,
+  TAGLINE,
+  snailArt,
+  cliCommands,
+  helpText,
+  wantsPlainText
+};

@@ -4985,6 +4985,37 @@ app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res
 // ─── Phone worker API (website decrypt / FairPlay job runners) ──────────────
 // Phones armed for decrypt.team report here so the site + admin can see capacity.
 
+const workerCliBanner = require('./workerCliBanner');
+
+function publicApiBase(req) {
+  const host = String(req.get('x-forwarded-host') || req.get('host') || 'decrypt.team')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (host.includes('decrypt.team')) return `${proto}://decrypt.team`;
+  if (host) return `${proto}://${host}`;
+  return 'https://decrypt.team';
+}
+
+function sendWorkerCliHelp(req, res, { status = 200 } = {}) {
+  const base = publicApiBase(req);
+  const color = String(req.query.color || '') === '1' || String(req.query.color || '') === 'true';
+  const body = workerCliBanner.helpText(base, { color });
+  res.status(status);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.send(body);
+}
+
+/** Branded CLI / curl splash — snail ASCII + command sheet. */
+app.get(['/cli', '/v1/cli', '/v1/worker/help', '/worker/help'], (req, res) => {
+  sendWorkerCliHelp(req, res);
+});
+
 /** Phone worker heartbeat — keep-alive while the website decrypt worker is armed. */
 app.post(['/v1/worker/heartbeat', '/worker/heartbeat'], (req, res) => {
   const body = req.body || {};
@@ -5006,11 +5037,19 @@ app.post(['/v1/worker/heartbeat', '/worker/heartbeat'], (req, res) => {
   });
 });
 
-/** Phone worker self-status (same AS License). */
+/** Phone worker self-status (same AS License). Bare GET → branded CLI help for curl. */
 app.get(['/v1/worker', '/worker', '/v1/worker/status', '/worker/status'], (req, res) => {
   const code = licenseCodeFrom(req, req.query || {});
   if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    // curl https://decrypt.team/v1/worker  → snail + commands
+    const accept = String(req.get('accept') || '').toLowerCase();
+    if (accept.includes('application/json') && !accept.includes('text/plain')) {
+      return res.status(400).json({
+        error: 'invalid_code',
+        message: 'X-AS-Code required — or GET /cli for the branded help sheet'
+      });
+    }
+    return sendWorkerCliHelp(req, res);
   }
   const db = loadDb();
   const key = normalizeCode(code);

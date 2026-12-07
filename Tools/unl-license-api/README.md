@@ -51,8 +51,9 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `GET` | `/decrypt` or `/v1/decrypt` | no | Public website: App Store URL/name → versions → call phone to decrypt |
 | `GET` | `/` on `decrypt.team` (or `/team`) | no | Decrypt.team landing (search 5/page + total hits / decrypts) |
 | `GET`/`POST` | `/v1/platform/stats` | no | Live platform counters for the Decrypt.team landing (`phoneWorkersOnline` / `phoneWorkersBusy`) |
+| `GET` | `/cli` or `/v1/worker/help` | no | Branded snail ASCII + CLI/API command sheet (`text/plain`) |
 | `POST` | `/v1/worker/heartbeat` | AS License | Phone worker keep-alive (`armed`, `busy`, `status`, `link`, `jobId`) |
-| `GET` | `/v1/worker` | AS License | This phone’s worker status + pending count |
+| `GET` | `/v1/worker` | AS License | This phone’s worker status + pending count (bare curl → `/cli` splash) |
 | `GET` | `/v1/worker/online` | no | Public capacity: online / busy / armed phone workers |
 | `GET` | `/admin/workers` | bearer | Admin list of installs with worker beats |
 | `GET` | `/v1/store/search` | no | App Store search / URL resolve |
@@ -95,14 +96,27 @@ Feature flags (`decrypt`, `sign`, `inject`, `certificates`, `updates`, `admin`) 
 **Phone worker API:** while the website decrypt worker is armed, AirShare POSTs `/v1/worker/heartbeat` every ~15s (`armed`, `busy`, `status`, `link`, optional `jobId`). Use `GET /v1/worker/online` for public capacity (`online` / `busy` / `armed` / `idle`) and `GET /admin/workers` for the full list. A beat older than 45s drops the phone from “online”. Job control stays on `/v1/jobs/pending` (+ SSE stream), `/claim`, `PATCH /v1/jobs/:id`, and `/artifact`.
 
 ```bash
-# CLI (jq optional). Defaults to https://airshare.lol; override with UNL_API_BASE.
+# Branded CLI (jq optional). Defaults to https://decrypt.team; override with UNL_API_BASE.
+# Bare invoke / --help prints the snail ASCII banner + command sheet (same as curl /cli).
 export UNL_ADMIN_TOKEN=…   # or leave unset to read /opt/unl-license-api/.env
+./scripts/decrypt                 # alias → phone-worker.sh (shows banner)
 ./scripts/phone-worker.sh online
+./scripts/phone-worker.sh stats
 ./scripts/phone-worker.sh list
 ./scripts/phone-worker.sh status AS-XXXXX-XXX-XX
 ./scripts/phone-worker.sh beat AS-XXXXX-XXX-XX --armed --idle --status idle --link wifi
 ./scripts/phone-worker.sh pending AS-XXXXX-XXX-XX
+./scripts/phone-worker.sh queue AS-XXXXX-XXX-XX --adam 389801252 --version-id EVID --name Instagram
+./scripts/phone-worker.sh job job_…
+./scripts/phone-worker.sh claim AS-XXXXX-XXX-XX job_…
+./scripts/phone-worker.sh listen AS-XXXXX-XXX-XX
+./scripts/phone-worker.sh download job_… out.ipa
 ./scripts/phone-worker.sh watch 5
+./scripts/phone-worker.sh watch 5 --workers
+
+# Curl the API for the same splash + endpoint list:
+curl -sS https://decrypt.team/cli
+curl -sS https://decrypt.team/v1/worker
 ```
 
 **Activity terminal:** feature override writes log diff-only rows (`Features · admin on`) and skip no-ops; heartbeats only append when IP/version/device changes or after a quiet interval (default 6h).
