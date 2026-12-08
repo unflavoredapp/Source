@@ -6,31 +6,48 @@
  */
 
 // Plain strings only (avoid template literals — ASCII may include backticks).
-// Keep columns aligned in a monospace font; backslashes are intentional shell edges.
-const SNAIL_LINES = [
-  '                 ____',
-  "              .-'    '-.",
-  '             /  .--.    \\___',
-  '            |  ( oo )       \\',
-  "            |   '--'   .--.  |",
-  '             \\        /  ..\\/',
-  "              '-.__.-' \\__._/"
-];
-
+const HANDLE = 'Mrzefv';
 const WORDMARK = 'DECRYPT.TEAM';
-const TAGLINE = 'phone worker api · fairplay from the web';
+const TAGLINE = 'fairplay from the web';
+
+// Big monospace “Mrzefv” wordmark (# only — survives curl / log panels).
+const HANDLE_ART = [
+  '#   # ####  ##### ##### ##### #   #',
+  '## ## #   #    #  #     #     #   #',
+  '# # # ####    #   ####  ####  #   #',
+  '#   # #  #   #    #     #      # # ',
+  '#   # #   # ##### ##### #       #  '
+];
+// Back-compat aliases for older “snail” / lock helpers.
+const LOCK_LINES = HANDLE_ART;
+const SNAIL_LINES = HANDLE_ART;
+
+function padCenter(text, width) {
+  const s = String(text || '');
+  const w = Math.max(width || 0, s.length);
+  const left = Math.floor((w - s.length) / 2);
+  return ' '.repeat(left) + s;
+}
+
+function brandWidth() {
+  return HANDLE_ART.reduce((n, line) => Math.max(n, line.length), Math.max(WORDMARK.length, TAGLINE.length));
+}
 
 function snailBrandHtml() {
   const esc = (s) => String(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+  const width = brandWidth();
+  const rule = '─'.repeat(Math.max(20, width));
+  const markPad = ' '.repeat(Math.max(0, Math.floor((width - WORDMARK.length) / 2)));
+  const tagPad = ' '.repeat(Math.max(0, Math.floor((width - TAGLINE.length) / 2)));
   return [
-    SNAIL_LINES.map(esc).join('\n'),
+    '<span class="art">' + HANDLE_ART.map(esc).join('\n') + '</span>',
     '',
-    '        <span class="wordmark">' + esc(WORDMARK) + '</span>',
-    '     <span class="tag">' + esc(TAGLINE) + '</span>',
-    '<span class="rule">────────────────────────────────────</span>'
+    markPad + '<span class="wordmark">' + esc(WORDMARK) + '</span>',
+    tagPad + '<span class="tag">' + esc(TAGLINE) + '</span>',
+    '<span class="rule">' + rule + '</span>'
   ].join('\n');
 }
 
@@ -39,11 +56,12 @@ function snailArt({ color = false } = {}) {
   const dim = color ? '\u001b[38;2;143;138;130m' : '';
   const bold = color ? '\u001b[1m' : '';
   const reset = color ? '\u001b[0m' : '';
+  const width = brandWidth();
   return [
     '',
-    orange + SNAIL_LINES.join('\n') + reset,
-    `        ${bold}${orange}${WORDMARK}${reset}`,
-    `     ${dim}${TAGLINE}${reset}`,
+    orange + HANDLE_ART.join('\n') + reset,
+    `${bold}${orange}${padCenter(WORDMARK, width)}${reset}`,
+    `${dim}${padCenter(TAGLINE, width)}${reset}`,
     ''
   ].join('\n');
 }
@@ -105,6 +123,9 @@ function wantsPlainText(req) {
 }
 
 module.exports = {
+  HANDLE,
+  HANDLE_ART,
+  LOCK_LINES,
   SNAIL_LINES,
   WORDMARK,
   TAGLINE,
