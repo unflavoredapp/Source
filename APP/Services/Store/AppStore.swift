@@ -255,25 +255,39 @@ class AppStore: ObservableObject {
 
     /// Re-login with the saved password (no 2FA when this device is still trusted).
     /// Call before each App Store fetch so passwordToken / cookies stay fresh.
+    /// When `force` is false and live apple.com cookies remain, skips password reauth.
     @discardableResult
     func ensureFreshStoreSession(force: Bool = false) async throws -> Account {
+        try await ensureFreshStoreSessionResult(force: force).account
+    }
+
+    /// Same as `ensureFreshStoreSession`, plus whether a password reauth actually ran.
+    func ensureFreshStoreSessionResult(force: Bool = false) async throws -> (account: Account, didReauthenticate: Bool) {
         guard let account = selectedAccount else {
             throw StoreError.authenticationFailedWithDetails("session_err_no_account".localized)
         }
+        let email = account.email
+        let tokenOK = !account.passwordToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        // Warm path — reuse live cookies / recent reauth instead of hitting Apple every fetch.
+        if !force {
+            AuthenticationManager.shared.hydrateCookies(for: account)
+            if tokenOK, AuthenticationManager.shared.hasLiveAppleCookies() {
+                return (account, false)
+            }
+            if let last = lastSilentReauthAt[email],
+               Date().timeIntervalSince(last) < silentReauthCooldown {
+                AuthenticationManager.shared.hydrateCookies(for: account)
+                return (account, false)
+            }
+        }
+
         guard let password = StoreRequest.shared.storedPassword(for: account.email), !password.isEmpty else {
             AuthenticationManager.shared.hydrateCookies(for: account)
             if await AuthenticationManager.shared.validateAccount(account) {
-                return account
+                return (account, false)
             }
             throw StoreError.authenticationFailedWithDetails("session_err_expired".localized)
-        }
-
-        let email = account.email
-        if !force,
-           let last = lastSilentReauthAt[email],
-           Date().timeIntervalSince(last) < silentReauthCooldown {
-            AuthenticationManager.shared.hydrateCookies(for: account)
-            return account
         }
 
         do {
@@ -285,7 +299,7 @@ class AppStore: ObservableObject {
             selectedAccount = fresh
             lastSilentReauthAt[email] = Date()
             NotificationCenter.default.post(name: .accountStoreTokensRefreshed, object: fresh)
-            return fresh
+            return (fresh, true)
         } catch let error as StoreError {
             // codeRequired means Apple wants a new 2FA — cannot silent-refresh.
             throw error

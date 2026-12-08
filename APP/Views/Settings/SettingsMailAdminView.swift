@@ -16,6 +16,8 @@ struct SettingsMailAdminView: View {
     @State private var bodyText = ""
     @State private var targetCodes = ""
     @State private var targetRoles = ""
+    @State private var selectedAccountCodes: [String] = []
+    @State private var accounts: [UnLAPIClient.AdminUser] = []
     @State private var audience: Audience = .everyone
     @State private var allowReply = true
     @State private var withPopup = true
@@ -27,9 +29,12 @@ struct SettingsMailAdminView: View {
     @State private var expandedID: String?
     @State private var showPreview = false
     @State private var selectedTemplate: String?
+    @State private var replyDrafts: [String: String] = [:]
+    @State private var replyTargets: [String: String] = [:]
+    @State private var replySendingID: String?
     @FocusState private var focusedField: Field?
 
-    private enum Field { case subject, body, codes, roles }
+    private enum Field { case subject, body, codes, roles, reply }
 
     private var accent: Color { themeManager.accentColor }
     private var titleColor: Color { contentLook.look.titleColor(accent: accent, fallback: .primary) }
@@ -53,16 +58,29 @@ struct SettingsMailAdminView: View {
     }
 
     private var parsedCodes: [String] {
-        targetCodes
+        let typed = targetCodes
             .split(whereSeparator: { ",;\n".contains($0) })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
             .filter { !$0.isEmpty }
+        var seen = Set<String>()
+        var out: [String] = []
+        for code in selectedAccountCodes + typed {
+            let c = code.uppercased()
+            if seen.insert(c).inserted { out.append(c) }
+        }
+        return out
+    }
+
+    private var accountOptions: [UnLAPIClient.AdminUser] {
+        accounts.sorted {
+            ($0.code).localizedCaseInsensitiveCompare($1.code) == .orderedAscending
+        }
     }
 
     private var parsedRoles: [String] {
         targetRoles
             .split(whereSeparator: { ",;\n".contains($0) })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .map { normalizeRoleInput($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
             .filter { !$0.isEmpty }
     }
 
@@ -126,25 +144,9 @@ struct SettingsMailAdminView: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(accent.opacity(0.16))
-                        .frame(width: 48, height: 48)
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(accent)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("mail_admin_hero".localized)
-                        .font(contentLook.look.titleFont(size: 24))
-                        .foregroundStyle(titleColor)
-                    Text("mail_admin_blurb".localized)
-                        .font(contentLook.look.bodyFont(size: 13))
-                        .foregroundStyle(metaColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            Text("mail_admin_compose".localized)
+                .font(contentLook.look.titleFont(size: 26))
+                .foregroundStyle(titleColor)
             if !messages.isEmpty {
                 HStack(spacing: 16) {
                     metric(value: "\(messages.count)", label: "mail_admin_metric_sent".localized)
@@ -179,11 +181,6 @@ struct SettingsMailAdminView: View {
 
     private var compose: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("mail_admin_compose".localized.uppercased())
-                .font(.system(size: 11, weight: .bold))
-                .tracking(1.2)
-                .foregroundStyle(metaColor)
-
             audiencePicker
 
             fieldLabel("mail_admin_subject".localized)
@@ -203,15 +200,7 @@ struct SettingsMailAdminView: View {
                 .background(fieldChrome)
 
             if audience == .codes {
-                fieldLabel("mail_admin_codes".localized)
-                TextField("mail_admin_codes_placeholder".localized, text: $targetCodes, axis: .vertical)
-                    .lineLimit(2...4)
-                    .focused($focusedField, equals: .codes)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(fieldChrome)
+                accountPicker
             }
 
             if audience == .roles {
@@ -377,6 +366,86 @@ struct SettingsMailAdminView: View {
         }
     }
 
+    private var accountPicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            fieldLabel("mail_admin_accounts".localized)
+            Menu {
+                if accountOptions.isEmpty {
+                    Text("mail_admin_accounts_empty".localized)
+                } else {
+                    ForEach(accountOptions) { user in
+                        Button {
+                            let code = user.code.uppercased()
+                            if !selectedAccountCodes.contains(code) {
+                                selectedAccountCodes.append(code)
+                            }
+                        } label: {
+                            Label(accountMenuTitle(user), systemImage: selectedAccountCodes.contains(user.code.uppercased()) ? "checkmark" : "person.crop.circle")
+                        }
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(selectedAccountCodes.isEmpty
+                         ? "mail_admin_accounts_pick".localized
+                         : "mail_admin_accounts_selected".localized + " · \(selectedAccountCodes.count)")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(titleColor)
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(metaColor)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(fieldChrome)
+            }
+
+            if !selectedAccountCodes.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(selectedAccountCodes, id: \.self) { code in
+                            Button {
+                                selectedAccountCodes.removeAll { $0 == code }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(code)
+                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                }
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(accent))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            TextField("mail_admin_codes_placeholder".localized, text: $targetCodes, axis: .vertical)
+                .lineLimit(1...3)
+                .focused($focusedField, equals: .codes)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(fieldChrome)
+        }
+    }
+
+    private func accountMenuTitle(_ user: UnLAPIClient.AdminUser) -> String {
+        let apple = user.appleIds?.compactMap(\.email).first
+            ?? user.install?.lastAppleID
+        let role = displayRoleLabel(user.role ?? "standard")
+        if let apple, !apple.isEmpty {
+            return "\(user.code) · \(apple) · \(role)"
+        }
+        return "\(user.code) · \(role)"
+    }
+
     private var preview: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("mail_admin_preview".localized.uppercased())
@@ -479,49 +548,152 @@ struct SettingsMailAdminView: View {
             }
             .buttonStyle(.plain)
 
-            if open && !replies.isEmpty {
+            if open {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("mail_admin_replies_header".localized.uppercased())
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(1.1)
-                        .foregroundStyle(metaColor)
-                    ForEach(replies) { reply in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(reply.code ?? reply.from ?? "—")
-                                    .font(.system(.caption, design: .monospaced).weight(.bold))
-                                    .foregroundStyle(accent)
-                                Spacer()
-                                if let created = reply.createdAt {
-                                    Text(SettingsMailView.shortDate(created))
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(metaColor)
-                                }
-                            }
-                            Text(reply.body ?? "")
-                                .font(.system(size: 14))
-                                .foregroundStyle(titleColor)
+                    if replies.isEmpty {
+                        Text("mail_admin_no_replies".localized)
+                            .font(.system(size: 13))
+                            .foregroundStyle(metaColor)
+                    } else {
+                        Text("mail_admin_replies_header".localized.uppercased())
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(1.1)
+                            .foregroundStyle(metaColor)
+                        ForEach(replies) { reply in
+                            replyBubble(reply, messageID: message.id)
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.primary.opacity(0.05))
-                        )
                     }
+                    adminReplyComposer(for: message, replies: replies)
                 }
                 .padding(.leading, 15)
-            } else if open && replies.isEmpty {
-                Text("mail_admin_no_replies".localized)
-                    .font(.system(size: 13))
-                    .foregroundStyle(metaColor)
-                    .padding(.leading, 15)
             }
         }
         .padding(.vertical, 8)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
         }
+    }
+
+    private func replyBubble(_ reply: UnLAPIClient.AdminMailReply, messageID: String) -> some View {
+        let isAdmin = reply.isAdmin
+        let label = isAdmin
+            ? (reply.from ?? "AirShare")
+            : (reply.code ?? reply.from ?? "—")
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(label)
+                    .font(.system(.caption, design: .monospaced).weight(.bold))
+                    .foregroundStyle(isAdmin ? titleColor : accent)
+                if isAdmin {
+                    Text("ADMIN")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(accent))
+                }
+                Spacer()
+                if let created = reply.createdAt {
+                    Text(SettingsMailView.shortDate(created))
+                        .font(.system(size: 10))
+                        .foregroundStyle(metaColor)
+                }
+            }
+            Text(reply.body ?? "")
+                .font(.system(size: 14))
+                .foregroundStyle(titleColor)
+            if !isAdmin, let code = reply.code, !code.isEmpty {
+                Button {
+                    replyTargets[messageID] = code.uppercased()
+                    if replyDrafts[messageID] == nil { replyDrafts[messageID] = "" }
+                } label: {
+                    Text("mail_admin_reply_to_user".localized(arguments: ["code": code.uppercased()]))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(isAdmin ? accent.opacity(0.12) : Color.primary.opacity(0.05))
+        )
+    }
+
+    private func adminReplyComposer(
+        for message: UnLAPIClient.AdminMailMessage,
+        replies: [UnLAPIClient.AdminMailReply]
+    ) -> some View {
+        let draft = Binding(
+            get: { replyDrafts[message.id] ?? "" },
+            set: { replyDrafts[message.id] = $0 }
+        )
+        let target = replyTargets[message.id] ?? ""
+        let userCodes = Array(Set(replies.compactMap { reply -> String? in
+            guard !reply.isAdmin else { return nil }
+            return reply.code?.uppercased()
+        })).sorted()
+        return VStack(alignment: .leading, spacing: 8) {
+            Menu {
+                Button("mail_admin_reply_to_all".localized) {
+                    replyTargets[message.id] = ""
+                }
+                ForEach(userCodes, id: \.self) { code in
+                    Button(code) { replyTargets[message.id] = code }
+                }
+                ForEach(Array(accountOptions.filter { !userCodes.contains($0.code.uppercased()) }.prefix(40))) { user in
+                    Button(accountMenuTitle(user)) {
+                        replyTargets[message.id] = user.code.uppercased()
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(target.isEmpty
+                         ? "mail_admin_reply_to_all".localized
+                         : "mail_admin_reply_to_user".localized(arguments: ["code": target]))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(metaColor)
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("mail_admin_reply_placeholder".localized, text: draft, axis: .vertical)
+                    .lineLimit(2...5)
+                    .focused($focusedField, equals: .reply)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(fieldChrome)
+
+                Button {
+                    focusedField = nil
+                    Task { await sendReply(messageID: message.id) }
+                } label: {
+                    if replySendingID == message.id {
+                        ProgressView().tint(.black)
+                            .frame(width: 44, height: 44)
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 28))
+                            .foregroundStyle(canSendReply(message.id) ? accent : accent.opacity(0.35))
+                    }
+                }
+                .disabled(!canSendReply(message.id) || replySendingID != nil)
+                .buttonStyle(.plain)
+                .accessibilityLabel("mail_admin_reply_send".localized)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func canSendReply(_ messageID: String) -> Bool {
+        !adminToken.isEmpty
+            && !(replyDrafts[messageID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && replySendingID == nil
     }
 
     private var fieldChrome: some View {
@@ -540,9 +712,31 @@ struct SettingsMailAdminView: View {
             return codes.joined(separator: ", ")
         }
         if let roles = message.roles, !roles.isEmpty {
-            return "roles: " + roles.joined(separator: ", ")
+            return "roles: " + roles.map(displayRoleLabel).joined(separator: ", ")
         }
         return "mail_admin_audience_all".localized
+    }
+
+    private func normalizeRoleInput(_ value: String) -> String {
+        switch value {
+        case "administrator", "administration", "admin", "ops":
+            return "admin"
+        default:
+            return value
+        }
+    }
+
+    private func displayRoleLabel(_ value: String) -> String {
+        switch value.lowercased() {
+        case "operator", "administrator", "administration", "admin", "ops":
+            return "ADMINISTRATOR"
+        case "vip":
+            return "VIP"
+        case "licensed":
+            return "LICENSED"
+        default:
+            return "STANDARD"
+        }
     }
 
     private func refresh() async {
@@ -550,8 +744,13 @@ struct SettingsMailAdminView: View {
         busy = true
         defer { busy = false }
         do {
-            let list = try await UnLAPIClient.adminListMail(token: adminToken)
+            async let mailList = UnLAPIClient.adminListMail(token: adminToken)
+            async let usersList = UnLAPIClient.adminUsers(token: adminToken)
+            let list = try await mailList
             messages = list.messages ?? []
+            if let users = try? await usersList {
+                accounts = users.items ?? []
+            }
             errorText = nil
         } catch {
             errorText = error.localizedDescription
@@ -581,9 +780,33 @@ struct SettingsMailAdminView: View {
             bodyText = ""
             targetCodes = ""
             targetRoles = ""
+            selectedAccountCodes = []
             selectedTemplate = nil
             showPreview = false
             banner = withPopup ? "mail_admin_sent_popup_ok".localized : "mail_admin_sent_ok".localized
+            errorText = nil
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+            banner = nil
+        }
+    }
+
+    private func sendReply(messageID: String) async {
+        let body = (replyDrafts[messageID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSendReply(messageID) else { return }
+        replySendingID = messageID
+        defer { replySendingID = nil }
+        do {
+            let target = (replyTargets[messageID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try await UnLAPIClient.adminReplyMail(
+                token: adminToken,
+                messageId: messageID,
+                body: body,
+                code: target.isEmpty ? nil : target
+            )
+            replyDrafts[messageID] = ""
+            banner = "mail_admin_reply_ok".localized
             errorText = nil
             await refresh()
         } catch {

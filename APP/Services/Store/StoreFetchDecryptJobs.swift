@@ -65,31 +65,61 @@ enum StoreFetchDecryptJobs {
     }
 
     typealias ProgressHandler = (_ message: String, _ percent: Int?) async -> Void
+    /// Raw FairPlay / decrypt console lines (same text the in-app Decrypt log shows).
+    typealias LogHandler = (_ lines: [String]) async -> Void
     typealias TransferHandler = (_ runtime: DownloadRuntime) async -> Void
+
+    /// History/UI labels are often truncated (`9.49`) while the IPA’s
+    /// `CFBundleShortVersionString` is the full store build (`9.49.2`) for the same evid.
+    static func versionsCompatible(_ got: String, _ wanted: String) -> Bool {
+        let a = got.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = wanted.trimmingCharacters(in: .whitespacesAndNewlines)
+        if a.isEmpty || b.isEmpty { return true }
+        if a == b { return true }
+        if a.hasPrefix(b + ".") || b.hasPrefix(a + ".") { return true }
+        let ac = a.split(separator: ".").map(String.init)
+        let bc = b.split(separator: ".").map(String.init)
+        let n = min(ac.count, bc.count)
+        guard n > 0 else { return false }
+        for i in 0..<n {
+            if ac[i] == bc[i] { continue }
+            if let ai = Int(ac[i]), let bi = Int(bc[i]), ai == bi { continue }
+            return false
+        }
+        return true
+    }
 
     static func fetch(
         app: iTunesSearchResult,
         deviceFamily: DeviceFamily = .phone,
         versionId: String? = nil,
+        versionLabel: String? = nil,
+        forceRedownload: Bool = false,
         onProgress: @escaping ProgressHandler,
         onTransfer: TransferHandler? = nil
     ) async throws -> URL {
         guard AppStore.this.selectedAccount != nil else { throw JobError.noAccount }
 
         do {
+            let freshness: (account: Account, didReauthenticate: Bool)
             do {
-                _ = try await AppStore.this.ensureFreshStoreSession(force: false)
+                freshness = try await AppStore.this.ensureFreshStoreSessionResult(force: false)
             } catch {
-                _ = try await AppStore.this.ensureFreshStoreSession(force: true)
+                freshness = try await AppStore.this.ensureFreshStoreSessionResult(force: true)
             }
-            await onProgress("Store session refreshed", 0)
+            if freshness.didReauthenticate {
+                await onProgress("Store session refreshed", 0)
+            } else {
+                await onProgress("Store session ready", 0)
+            }
         } catch {
             throw JobError.downloadFailed(error.localizedDescription)
         }
 
         // Pin platform evid for Mac/TV/Watch/Vision so we don't fetch the iOS IPA.
         // Fail closed on pin miss (except TV catalog miss, matching UnifiedDownloadManager).
-        var pinnedVersionId = versionId
+        var pinnedVersionId = versionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if pinnedVersionId?.isEmpty == true { pinnedVersionId = nil }
         if pinnedVersionId == nil, deviceFamily.requiresPlatformVersionPin, app.trackId > 0 {
             let country = AppStore.this.sessionStorefrontCountry
             do {
@@ -125,10 +155,52 @@ enum StoreFetchDecryptJobs {
             )
         }
 
+        // Use the selected marketing version for the request identity/file name —
+        // never the live iTunes "current" version when an older evid was pinned.
+        let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let displayVersion = trimmedLabel.isEmpty ? app.version : trimmedLabel
+
+        // Forced / web refetch: reuse a completed Library IPA only when evid (+ version) match.
+        // Otherwise drop stale rows and pull again so we never decrypt the wrong build.
+        let wantedEvid = (pinnedVersionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if forceRedownload {
+            if !wantedEvid.isEmpty,
+               let hit = UnifiedDownloadManager.shared.downloadRequests.first(where: {
+                   $0.bundleIdentifier == app.bundleId
+                       && $0.package.deviceFamily == deviceFamily
+                       && !$0.bundleIdentifier.isEmpty
+                       && ($0.versionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == wantedEvid
+                       && $0.runtime.status == .completed
+                       && FileManager.default.fileExists(atPath: $0.localFilePath ?? "")
+               }),
+               let path = hit.localFilePath {
+                let url = URL(fileURLWithPath: path)
+                let versionOK: Bool = {
+                    guard let meta = IPAMetadata.read(at: url) else { return true }
+                    let got = meta.version.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return got.isEmpty || got == displayVersion
+                }()
+                if versionOK {
+                    await onProgress("Reusing local \(displayVersion) · evid \(wantedEvid)", 70)
+                    return url
+                }
+            }
+            let stale = UnifiedDownloadManager.shared.downloadRequests.filter {
+                $0.bundleIdentifier == app.bundleId
+                    && $0.package.deviceFamily == deviceFamily
+                    && !$0.bundleIdentifier.isEmpty
+            }
+            for req in stale {
+                UnifiedDownloadManager.shared.cancelDownload(request: req)
+                UnifiedDownloadManager.shared.deleteDownload(request: req)
+            }
+            await onProgress("Refetching \(displayVersion) from App Store…", 0)
+        }
+
         let downloadId = UnifiedDownloadManager.shared.addDownload(
             bundleIdentifier: app.bundleId,
             name: app.trackName,
-            version: app.version,
+            version: displayVersion,
             identifier: app.trackId,
             iconURL: app.artworkUrl512,
             versionId: pinnedVersionId,
@@ -140,8 +212,25 @@ enum StoreFetchDecryptJobs {
         guard let request = UnifiedDownloadManager.shared.downloadRequests.first(where: { $0.id == downloadId }) else {
             throw JobError.downloadFailed("could not create download request")
         }
+        // If we reused a request, force the evid pin onto it.
+        if let pinnedVersionId, request.versionId != pinnedVersionId {
+            request.versionId = pinnedVersionId
+        }
+        // Web / forced refetch — open more parallel Store CDN segments on good links.
+        if forceRedownload {
+            request.maxConnections = DownloadConnectionSettings.clamp(
+                max(request.maxConnections, DownloadConnectionSettings.fastPath)
+            )
+        }
+        // Never start a completed leftover — force a new download cycle.
+        if forceRedownload, request.runtime.status == .completed {
+            request.runtime.status = .waiting
+            request.runtime.progressValue = 0
+            request.localFilePath = nil
+        }
 
-        await onProgress("Downloading \(app.trackName) \(app.version)…", 1)
+        let evidNote = pinnedVersionId.map { " · evid \($0)" } ?? ""
+        await onProgress("Downloading \(app.trackName) \(displayVersion)\(evidNote)…", 1)
         await onTransfer?(request.runtime)
         UnifiedDownloadManager.shared.startDownload(for: request)
 
@@ -164,9 +253,10 @@ enum StoreFetchDecryptJobs {
                 case .downloading, .waiting, .paused:
                     let raw = max(0, min(100, Int((live.runtime.progressValue * 100).rounded())))
                     let mapped = max(1, Int((Double(raw) / 100.0 * 70.0).rounded()))
-                    if raw != lastReported {
-                        lastReported = raw
-                        await onProgress("Download \(raw)%", mapped)
+                    if mapped != lastReported {
+                        lastReported = mapped
+                        // Report overall job % only (never "Download 100% · 70%").
+                        await onProgress("Downloading \(displayVersion)… \(mapped)%", mapped)
                     }
                 }
             }
@@ -175,15 +265,32 @@ enum StoreFetchDecryptJobs {
         throw JobError.timeout("download")
     }
 
-    static func decrypt(ipaURL: URL, onProgress: @escaping ProgressHandler) async throws -> URL {
+    static func decrypt(
+        ipaURL: URL,
+        expectedVersion: String? = nil,
+        allowReuseCompleted: Bool = true,
+        onProgress: @escaping ProgressHandler,
+        onLog: LogHandler? = nil
+    ) async throws -> URL {
         let meta = IPAMetadata.read(at: ipaURL)
+        let wanted = expectedVersion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !wanted.isEmpty,
+           let got = meta?.version.trimmingCharacters(in: .whitespacesAndNewlines),
+           !got.isEmpty,
+           !versionsCompatible(got, wanted) {
+            throw JobError.downloadFailed("Downloaded \(got) but requested \(wanted) — refuse wrong IPA")
+        }
         DecryptInboxStore.shared.reload()
 
         func matchingJob() -> DecryptJob? {
             DecryptInboxStore.shared.jobs.first(where: { candidate in
                 if let meta {
+                    let versionOK = wanted.isEmpty
+                        ? candidate.metadata.version == meta.version
+                        : versionsCompatible(candidate.metadata.version, wanted)
+                            || versionsCompatible(candidate.metadata.version, meta.version)
                     return candidate.metadata.bundleIdentifier == meta.bundleIdentifier
-                        && candidate.metadata.version == meta.version
+                        && versionOK
                 }
                 return candidate.url.standardizedFileURL.path == ipaURL.standardizedFileURL.path
                     || candidate.url.lastPathComponent == ipaURL.lastPathComponent
@@ -191,13 +298,15 @@ enum StoreFetchDecryptJobs {
         }
 
         if let existing = matchingJob() {
-            if existing.state == .completed, let out = existing.outputURL {
-                await onProgress("Decrypt already done", 98)
+            // Web decrypt always re-runs FairPlay on the freshly fetched IPA.
+            if allowReuseCompleted, existing.state == .completed, let out = existing.outputURL {
+                await emitExistingDecryptLog(job: existing, onLog: onLog)
+                await onProgress("Decrypt already done (\(existing.metadata.version))", 98)
                 return out
             }
             await onProgress("Decrypting \(existing.displayName)…", 72)
             DecryptInboxStore.shared.start(existing)
-            return try await waitForDecrypt(job: existing, onProgress: onProgress)
+            return try await waitForDecrypt(job: existing, onProgress: onProgress, onLog: onLog)
         }
 
         await onProgress("Importing for decrypt…", 71)
@@ -206,36 +315,59 @@ enum StoreFetchDecryptJobs {
             throw JobError.decryptFailed(first)
         }
 
-        guard let job = matchingJob() ?? DecryptInboxStore.shared.jobs.first else {
-            throw JobError.decryptFailed("import produced no job")
+        // Never fall back to an unrelated inbox job (that reused wrong versions).
+        guard let job = matchingJob() else {
+            throw JobError.decryptFailed("import produced no matching job for \(wanted.isEmpty ? "IPA" : wanted)")
         }
 
-        if job.state == .completed, let out = job.outputURL {
-            await onProgress("Decrypt already done", 98)
+        if allowReuseCompleted, job.state == .completed, let out = job.outputURL {
+            await emitExistingDecryptLog(job: job, onLog: onLog)
+            await onProgress("Decrypt already done (\(job.metadata.version))", 98)
             return out
         }
 
         await onProgress("Decrypting \(job.displayName)…", 72)
         DecryptInboxStore.shared.start(job)
-        return try await waitForDecrypt(job: job, onProgress: onProgress)
+        return try await waitForDecrypt(job: job, onProgress: onProgress, onLog: onLog)
     }
 
-    private static func waitForDecrypt(job: DecryptJob, onProgress: @escaping ProgressHandler) async throws -> URL {
+    private static func waitForDecrypt(
+        job: DecryptJob,
+        onProgress: @escaping ProgressHandler,
+        onLog: LogHandler?
+    ) async throws -> URL {
         var lastReported = -1
+        var sentLines = 0
         let deadline = Date().addingTimeInterval(60 * 45)
         while Date() < deadline {
             try Task.checkCancellation()
+            if let onLog {
+                let all = job.log.lines
+                if all.count > sentLines {
+                    let chunk = all[sentLines..<all.count].map(\.text)
+                    sentLines = all.count
+                    await onLog(Array(chunk))
+                }
+            }
             let fraction = job.log.fraction
             let raw = max(0, min(100, Int((fraction * 100).rounded())))
             let mapped = 72 + Int((Double(raw) / 100.0 * 26.0).rounded())
-            if raw != lastReported {
-                lastReported = raw
+            if mapped != lastReported {
+                lastReported = mapped
                 let phase = job.log.phase.isEmpty ? "Decrypt" : job.log.phase
-                await onProgress("\(phase) \(raw)%", mapped)
+                await onProgress("\(phase)… \(mapped)%", mapped)
             }
             switch job.state {
             case .completed:
-                await onProgress("Decrypt 100%", 98)
+                if let onLog {
+                    let all = job.log.lines
+                    if all.count > sentLines {
+                        let chunk = all[sentLines..<all.count].map(\.text)
+                        sentLines = all.count
+                        await onLog(Array(chunk))
+                    }
+                }
+                await onProgress("Decrypt finished", 98)
                 if let out = job.outputURL { return out }
                 throw JobError.decryptFailed("completed without output")
             case .failed, .cancelled:
@@ -243,24 +375,62 @@ enum StoreFetchDecryptJobs {
             case .running, .ready, .importing:
                 break
             }
-            try await Task.sleep(nanoseconds: 500_000_000)
+            try await Task.sleep(nanoseconds: 350_000_000)
         }
         throw JobError.timeout("decrypt")
+    }
+
+    /// Push whatever FairPlay transcript we still have (in-memory or last-decrypt.log).
+    private static func emitExistingDecryptLog(job: DecryptJob, onLog: LogHandler?) async {
+        guard let onLog else { return }
+        let live = job.log.lines.map(\.text).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !live.isEmpty {
+            await onLog(live)
+            return
+        }
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Decrypted", isDirectory: true)
+            .appendingPathComponent("last-decrypt.log")
+        guard
+            let text = try? String(contentsOf: url, encoding: .utf8),
+            !text.isEmpty
+        else { return }
+        let lines = text
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return }
+        await onLog(Array(lines.suffix(250)))
     }
 
     static func fetchAndDecrypt(
         _ target: String,
         deviceFamily: DeviceFamily = .phone,
-        onProgress: @escaping ProgressHandler
+        versionId: String? = nil,
+        versionLabel: String? = nil,
+        forceFresh: Bool = false,
+        onProgress: @escaping ProgressHandler,
+        onLog: LogHandler? = nil
     ) async throws -> URL {
         let app = try await resolveApp(target, deviceFamily: deviceFamily)
+        let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let label = trimmedLabel.isEmpty ? app.version : trimmedLabel
+        let evid = versionId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if forceFresh, evid.isEmpty {
+            throw JobError.downloadFailed("Missing App Store evid — pick a version before decrypting")
+        }
         await onProgress(
-            "Resolved \(app.trackName) (\(app.bundleId)) · \(deviceFamily.displayName)",
+            "Resolved \(app.trackName) (\(app.bundleId)) · \(deviceFamily.displayName) · \(label)"
+                + (evid.isEmpty ? "" : " · evid \(evid)"),
             0
         )
         let package = try await fetch(
             app: app,
             deviceFamily: deviceFamily,
+            versionId: versionId,
+            versionLabel: versionLabel,
+            forceRedownload: forceFresh,
             onProgress: onProgress
         )
         if deviceFamily == .mac || package.pathExtension.lowercased() == "pkg" {
@@ -268,7 +438,30 @@ enum StoreFetchDecryptJobs {
             await onProgress("Mac package unwrapped", 98)
             return package
         }
-        await onProgress("Downloaded — starting decrypt", 70)
-        return try await decrypt(ipaURL: package, onProgress: onProgress)
+        let packageVersion = IPAMetadata.read(at: package)?
+            .version
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !packageVersion.isEmpty, !versionsCompatible(packageVersion, label) {
+            if evid.isEmpty {
+                // Drop the bad Library row so the next attempt cannot reuse it.
+                if let bad = UnifiedDownloadManager.shared.downloadRequests.first(where: {
+                    $0.localFilePath == package.path
+                }) {
+                    UnifiedDownloadManager.shared.deleteDownload(request: bad)
+                }
+                throw JobError.downloadFailed("Store returned \(packageVersion) but requested \(label)")
+            }
+            // evid pin is authoritative — history labels are often truncated (9.49 vs 9.49.2).
+            await onProgress("Store IPA \(packageVersion) · requested label \(label) · evid \(evid)", 70)
+        }
+        let decryptVersion = packageVersion.isEmpty ? label : packageVersion
+        await onProgress("Downloaded \(decryptVersion) — starting decrypt", 70)
+        return try await decrypt(
+            ipaURL: package,
+            expectedVersion: decryptVersion,
+            allowReuseCompleted: !forceFresh,
+            onProgress: onProgress,
+            onLog: onLog
+        )
     }
 }

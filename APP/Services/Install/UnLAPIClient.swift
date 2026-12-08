@@ -47,6 +47,8 @@ enum UnLAPIClient {
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
         let note: String?
+        /// Stackable AS Staff flag — independent of VIP / premium / role.
+        let staff: Bool?
         let uniqueInstalls: Int?
         let registered: Bool?
         let firstRegistration: Bool?
@@ -69,6 +71,7 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        let staff: Bool?
         let banned: Bool?
         let banReason: String?
         let features: FeatureFlags?
@@ -111,6 +114,8 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        /// Stackable AS Staff — not a role; can sit on standard/VIP/licensed/etc.
+        let staff: Bool?
         let banned: Bool?
         let banReason: String?
         let bannedAt: String?
@@ -122,6 +127,8 @@ enum UnLAPIClient {
         let activity: AdminActivity?
         let events: [AdminEvent]?
         let logs: [AdminEvent]?
+
+        var isStaff: Bool { staff == true }
 
         /// Prefer `events`, fall back to `logs`.
         var timeline: [AdminEvent] {
@@ -269,6 +276,7 @@ enum UnLAPIClient {
         let ok: Bool?
         let code: String?
         let role: String?
+        let staff: Bool?
         let premium: Bool?
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
@@ -475,6 +483,39 @@ enum UnLAPIClient {
         return payload
     }
 
+    /// Toggle stackable AS Staff flag without changing role / premium.
+    @discardableResult
+    static func adminSetStaff(
+        token: String,
+        code: String,
+        staff: Bool,
+        notifyMail: Bool = true,
+        notifyPopup: Bool = true
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = [
+            "staff": staff,
+            "notifyMail": notifyMail,
+            "notifyPopup": notifyPopup,
+            "notify": notifyMail || notifyPopup
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
     /// Grant timed / lifetime premium by AS License code or bound Apple ID email.
     @discardableResult
     static func adminGrantPremium(
@@ -545,6 +586,46 @@ enum UnLAPIClient {
         let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
         guard (200...299).contains(http.statusCode) else {
             throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
+    /// Permanently remove an AS License install from the census (install + role + Apple IDs + certs).
+    @discardableResult
+    static func adminDeleteAccount(
+        token: String,
+        code: String
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/users/\(code)"))
+        request.httpMethod = "DELETE"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = (try? JSONDecoder().decode(AdminPremiumResponse.self, from: data))
+            ?? AdminPremiumResponse(
+                ok: (200...299).contains(http.statusCode),
+                code: code,
+                role: nil,
+                staff: nil,
+                premium: nil,
+                premiumLifetime: nil,
+                premiumExpiresAt: nil,
+                remainingSeconds: nil,
+                banned: nil,
+                banReason: nil,
+                features: nil,
+                featureOverrides: nil,
+                error: nil
+            )
+        guard (200...299).contains(http.statusCode) else {
+            let message = payload.error
+                ?? (try? JSONSerialization.jsonObject(with: data) as? [String: Any]).flatMap { $0["message"] as? String }
+                ?? "HTTP \(http.statusCode)"
+            throw AdminAPIError.server(message)
         }
         return payload
     }
@@ -813,6 +894,7 @@ enum UnLAPIClient {
             ok: true,
             code: nil,
             role: nil,
+            staff: nil,
             premium: nil,
             premiumLifetime: nil,
             premiumExpiresAt: nil,
@@ -859,6 +941,8 @@ enum UnLAPIClient {
         var createdAt: String?
         var vendorID: String?
         var from: String?
+        var admin: Bool?
+        var isAdmin: Bool { admin == true }
     }
 
     struct AdminMailMessage: Codable, Identifiable {
@@ -892,6 +976,38 @@ enum UnLAPIClient {
 
     static func adminListMail(token: String) async throws -> AdminMailListResponse {
         try await adminGET("admin/mail", token: token, as: AdminMailListResponse.self)
+    }
+
+    @discardableResult
+    static func adminReplyMail(
+        token: String,
+        messageId: String,
+        body: String,
+        code: String? = nil,
+        from: String = "AirShare"
+    ) async throws -> AdminMailSendResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/mail/\(messageId)/reply"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var payload: [String: Any] = [
+            "body": body,
+            "from": from
+        ]
+        if let code, !code.isEmpty {
+            payload["code"] = code.uppercased()
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let decoded = try JSONDecoder().decode(AdminMailSendResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(decoded.error ?? "HTTP \(http.statusCode)")
+        }
+        return decoded
     }
 
     @discardableResult
@@ -1017,13 +1133,208 @@ enum UnLAPIClient {
         }
     }
 
+    struct PendingDecryptMeta: Decodable {
+        var adamId: String?
+        var bundleId: String?
+        var trackName: String?
+        var versionString: String?
+        var versionId: String?
+        var artworkUrl: String?
+    }
+
+    struct PendingDecryptJob: Decodable, Identifiable {
+        var id: String
+        var type: String?
+        var status: String?
+        var phase: String?
+        var source: String?
+        var meta: PendingDecryptMeta?
+        var createdAt: String?
+        var updatedAt: String?
+    }
+
+    struct PendingJobsResponse: Decodable {
+        var ok: Bool?
+        var items: [PendingDecryptJob]?
+    }
+
+    static func fetchPendingJobs(code: String) async -> [PendingDecryptJob]? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/pending"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(PendingJobsResponse.self, from: data).items
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - Phone worker API
+
+    struct WorkerState: Decodable {
+        var online: Bool?
+        var armed: Bool?
+        var busy: Bool?
+        var status: String?
+        var link: String?
+        var jobId: String?
+        var lastBeatAt: String?
+        var systemVersion: String?
+        var version: String?
+        var build: String?
+        var beatCount: Int?
+    }
+
+    struct WorkerHeartbeatResponse: Decodable {
+        var ok: Bool?
+        var worker: WorkerState?
+        var pendingCount: Int?
+        var nextJobId: String?
+        var pollHintMs: Int?
+        var onlineWindowMs: Int?
+    }
+
+    /// Keep the website decrypt worker visible to decrypt.team / admin capacity APIs.
+    @discardableResult
+    static func workerHeartbeat(
+        code: String,
+        armed: Bool,
+        busy: Bool,
+        status: String? = nil,
+        link: String? = nil,
+        jobId: String? = nil
+    ) async -> WorkerHeartbeatResponse? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/worker/heartbeat"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        let info = Bundle.main.infoDictionary
+        var body: [String: Any] = [
+            "code": code,
+            "armed": armed,
+            "busy": busy,
+            "systemVersion": UIDevice.current.systemVersion,
+            "version": info?["CFBundleShortVersionString"] as? String ?? "",
+            "build": info?["CFBundleVersion"] as? String ?? ""
+        ]
+        if let status { body["status"] = status }
+        if let link { body["link"] = link }
+        if let jobId { body["jobId"] = jobId }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(WorkerHeartbeatResponse.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Long-lived SSE wake channel for pending website decrypt jobs.
+    /// Calls `onWake` whenever the server pushes a pending snapshot (or keepalive reconnect).
+    /// Returns when the stream ends or throws — caller should reconnect.
+    static func listenPendingJobWake(
+        code: String,
+        onWake: @escaping @MainActor (_ items: [PendingDecryptJob]) async -> Void
+    ) async {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/pending/stream"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        // Stay open for hours; URLSession still renews TCP with idle pings from the server.
+        request.timeoutInterval = 60 * 60 * 6
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60 * 60 * 6
+        config.timeoutIntervalForResource = 60 * 60 * 12
+        config.waitsForConnectivity = true
+        config.networkServiceType = .responsiveData
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return }
+            var dataBuf = ""
+            for try await line in bytes.lines {
+                if Task.isCancelled { return }
+                if line.hasPrefix(":") {
+                    // comment / keepalive
+                    continue
+                }
+                if line.hasPrefix("data:") {
+                    let raw = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    dataBuf = raw
+                    // SSE events end at blank line; many servers send one-line events — flush now.
+                    if let payload = dataBuf.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+                       obj["ok"] as? Bool == true {
+                        let count = (obj["count"] as? Int) ?? 0
+                        let wake = (obj["wake"] as? Bool) ?? (count > 0)
+                        if wake || count > 0 {
+                            // Prefer decoding items when present; otherwise just signal a tick.
+                            var items: [PendingDecryptJob] = []
+                            if let arr = obj["items"],
+                               let itemData = try? JSONSerialization.data(withJSONObject: arr),
+                               let decoded = try? JSONDecoder().decode([PendingDecryptJob].self, from: itemData) {
+                                items = decoded
+                            }
+                            await onWake(items)
+                        }
+                    }
+                    dataBuf = ""
+                }
+            }
+        } catch {
+            // Caller reconnects.
+        }
+    }
+
+    @discardableResult
+    static func claimJob(id: String, code: String) async -> JobRecord? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/claim"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["code": code])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(JobResponse.self, from: data).job
+        } catch {
+            return nil
+        }
+    }
+
     @discardableResult
     static func patchJob(
         id: String,
         phase: String? = nil,
         status: String? = nil,
         checkpoint: [String: Any]? = nil,
-        error: String? = nil
+        error: String? = nil,
+        meta: [String: Any]? = nil
     ) async -> JobRecord? {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)"))
         request.httpMethod = "PATCH"
@@ -1035,6 +1346,7 @@ enum UnLAPIClient {
         if let status { body["status"] = status }
         if let checkpoint { body["checkpoint"] = checkpoint }
         if let error { body["error"] = error }
+        if let meta { body["meta"] = meta }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -1042,6 +1354,105 @@ enum UnLAPIClient {
             return try JSONDecoder().decode(JobResponse.self, from: data).job
         } catch {
             return nil
+        }
+    }
+
+    /// Dedicated upload session — responsive QoS + enough parallel host slots for chunk posts.
+    private static let artifactUploadSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 180
+        config.timeoutIntervalForResource = 3600
+        config.waitsForConnectivity = true
+        config.allowsCellularAccess = true
+        config.networkServiceType = .responsiveData
+        config.httpMaximumConnectionsPerHost = 6
+        config.tlsMinimumSupportedProtocolVersion = .TLSv12
+        return URLSession(configuration: config)
+    }()
+
+    /// Upload decrypted IPA in ~12 MiB chunks (Apache ProxyTimeout is 3600s on decrypt.team).
+    static func uploadJobArtifact(
+        id: String,
+        code: String,
+        fileURL: URL,
+        fileName: String
+    ) async -> Bool {
+        let chunkSize = 12 * 1024 * 1024
+        guard
+            let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+            let fileSizeNumber = attrs[.size] as? NSNumber
+        else { return false }
+        let fileSize = fileSizeNumber.intValue
+        guard fileSize >= 0 else { return false }
+        let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
+
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
+        defer { try? handle.close() }
+
+        for index in 0..<totalChunks {
+            let data = handle.readData(ofLength: chunkSize)
+            if data.isEmpty && !(fileSize == 0 && index == 0) {
+                return false
+            }
+            var ok = false
+            for attempt in 0..<4 {
+                ok = await uploadJobArtifactChunk(
+                    id: id,
+                    code: code,
+                    fileName: fileName,
+                    chunk: data,
+                    index: index,
+                    total: totalChunks
+                )
+                if ok { break }
+                let delay = UInt64((attempt + 1) * 800_000_000)
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            if !ok { return false }
+        }
+        return true
+    }
+
+    private static func uploadJobArtifactChunk(
+        id: String,
+        code: String,
+        fileName: String,
+        chunk: Data,
+        index: Int,
+        total: Int
+    ) async -> Bool {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "code", value: code),
+            URLQueryItem(name: "fileName", value: fileName)
+        ]
+        guard let url = components?.url else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 180
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
+        request.setValue(String(index), forHTTPHeaderField: "X-AS-Chunk-Index")
+        request.setValue(String(total), forHTTPHeaderField: "X-AS-Chunk-Total")
+        request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await artifactUploadSession.upload(for: request, from: chunk)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                #if DEBUG
+                if let body = String(data: data, encoding: .utf8) {
+                    print("artifact chunk \(index)/\(total) failed: \(body)")
+                }
+                #endif
+                return false
+            }
+            return true
+        } catch {
+            return false
         }
     }
 

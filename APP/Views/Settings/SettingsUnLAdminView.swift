@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Administration — operator-only convenience console for airshare.lol AS Admin.
+/// Settings › Administration — administrator-only convenience console for airshare.lol AS Admin.
 struct SettingsUnLAdminView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
@@ -50,6 +50,7 @@ struct SettingsUnLAdminView: View {
             let hay = [
                 user.code,
                 user.role,
+                user.isStaff ? "staff" : nil,
                 user.note,
                 emails,
                 appleNames,
@@ -112,9 +113,11 @@ struct SettingsUnLAdminView: View {
                             user: user,
                             accent: accent,
                             onSetRole: { role in Task { await setRole(user.code, role: role) } },
+                            onToggleStaff: { Task { await setStaff(user.code, staff: !user.isStaff) } },
                             onGrant3Days: { Task { await grant(code: user.code, amount: 3, unit: "days") } },
                             onRevoke: { Task { await revoke(user.code) } },
                             onToggleBan: { Task { await setBan(user.code, banned: !(user.banned == true)) } },
+                            onDeleteAccount: { Task { await deleteAccount(user.code) } },
                             onToggleFeature: { key, enabled in
                                 Task { await setFeature(user.code, key: key, enabled: enabled) }
                             },
@@ -204,7 +207,15 @@ struct SettingsUnLAdminView: View {
             }
             HStack {
                 Button("settings_unl_admin_save_token".localized) {
-                    adminToken = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    // Match API cleanSecret — paste from `grep` often includes wrapping quotes.
+                    var cleaned = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if (cleaned.hasPrefix("\"") && cleaned.hasSuffix("\"") && cleaned.count >= 2)
+                        || (cleaned.hasPrefix("'") && cleaned.hasSuffix("'") && cleaned.count >= 2) {
+                        cleaned = String(cleaned.dropFirst().dropLast())
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    adminToken = cleaned
+                    tokenDraft = cleaned
                     Task { await refresh() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -715,6 +726,29 @@ struct SettingsUnLAdminView: View {
     }
 
     @MainActor
+    private func setStaff(_ code: String, staff: Bool) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminSetStaff(
+                token: token,
+                code: code,
+                staff: staff,
+                notifyMail: notifyMailOnGrant,
+                notifyPopup: notifyPopupOnGrant
+            )
+            banner = staff
+                ? "settings_unl_admin_staff_enabled".localized
+                : "settings_unl_admin_staff_removed".localized
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
     private func setBan(_ code: String, banned: Bool) async {
         let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { return }
@@ -725,6 +759,21 @@ struct SettingsUnLAdminView: View {
             banner = banned
                 ? "settings_unl_admin_banned".localized
                 : "settings_unl_admin_unbanned".localized
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func deleteAccount(_ code: String) async {
+        let token = adminToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await UnLAPIClient.adminDeleteAccount(token: token, code: code)
+            banner = String(format: "settings_unl_admin_deleted_fmt".localized, code)
             await refresh()
         } catch {
             errorText = error.localizedDescription
@@ -834,32 +883,51 @@ struct SettingsUnLAdminView: View {
 
 /// One install/code card with expandable terminal activity log + kind filter.
 private struct UnLAdminUserCard: View {
+    private var roleBadgeLabel: String {
+        switch (user.role ?? "standard").lowercased() {
+        case "operator", "admin", "administration", "administrator":
+            return "ADMINISTRATOR"
+        case "licensed":
+            return "LICENSED"
+        case "vip":
+            return "VIP"
+        default:
+            return "STANDARD"
+        }
+    }
+
     let user: UnLAPIClient.AdminUser
     let accent: Color
     let onSetRole: (String) -> Void
+    let onToggleStaff: () -> Void
     let onGrant3Days: () -> Void
     let onRevoke: () -> Void
     let onToggleBan: () -> Void
+    let onDeleteAccount: () -> Void
     let onToggleFeature: (String, Bool) -> Void
     let onResetFeatures: () -> Void
 
     @State private var expanded = false
-    @State private var logFilter: LogFilter = .all
+    @State private var confirmDelete = false
+    @State private var logFilter: LogFilter = .notable
 
     private static let featureKeys = ["decrypt", "sign", "inject", "certificates", "updates", "admin"]
 
     private enum LogFilter: String, CaseIterable, Identifiable {
-        case all, mint, register, heartbeat, appleid, role, premium, ban, features, ip
+        case notable, all, mint, register, heartbeat, appleid, role, staff, roleGroup = "role_group", premium, ban, features, ip
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .notable: return "settings_unl_admin_log_filter_notable".localized
             case .all: return "settings_unl_admin_log_filter_all".localized
             case .mint: return "settings_unl_admin_log_filter_mint".localized
             case .register: return "settings_unl_admin_log_filter_register".localized
             case .heartbeat: return "settings_unl_admin_log_filter_heartbeat".localized
             case .appleid: return "settings_unl_admin_log_filter_appleid".localized
             case .role: return "settings_unl_admin_log_filter_role".localized
+            case .staff: return "settings_unl_admin_log_filter_staff".localized
+            case .roleGroup: return "settings_unl_admin_log_filter_role_group".localized
             case .premium: return "settings_unl_admin_log_filter_premium".localized
             case .ban: return "settings_unl_admin_log_filter_ban".localized
             case .features: return "settings_unl_admin_log_filter_features".localized
@@ -997,6 +1065,12 @@ private struct UnLAdminUserCard: View {
     private var filteredEvents: [UnLAPIClient.AdminEvent] {
         let events = user.timeline
         switch logFilter {
+        case .notable:
+            // Hide routine heartbeats — IP/version changes still show under Heartbeat filter.
+            return events.filter { event in
+                let kind = (event.kind ?? "").lowercased()
+                return kind != "heartbeat"
+            }
         case .all:
             return events
         case .ip:
@@ -1021,7 +1095,15 @@ private struct UnLAdminUserCard: View {
                                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.primary)
                             Spacer(minLength: 8)
-                            Text((user.role ?? "standard").uppercased())
+                            if user.isStaff {
+                                Text("settings_unl_admin_staff_badge".localized)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.blue.opacity(0.9)))
+                            }
+                            Text(roleBadgeLabel)
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(accent)
                         }
@@ -1107,12 +1189,18 @@ private struct UnLAdminUserCard: View {
 
             HStack {
                 Menu {
-                    ForEach(["standard", "vip", "licensed", "operator"], id: \.self) { role in
+                    ForEach(["standard", "vip", "licensed", "administrator"], id: \.self) { role in
                         Button(role) { onSetRole(role) }
                     }
                 } label: {
                     Label("settings_unl_admin_set_role".localized, systemImage: "person.badge.key")
                 }
+                Button(
+                    user.isStaff
+                        ? "settings_unl_admin_remove_staff".localized
+                        : "settings_unl_admin_make_staff".localized,
+                    action: onToggleStaff
+                )
                 Button("settings_unl_admin_grant_3d".localized, action: onGrant3Days)
                 Button("settings_unl_admin_revoke".localized, role: .destructive, action: onRevoke)
                 Button(
@@ -1122,8 +1210,21 @@ private struct UnLAdminUserCard: View {
                     role: user.isBanned ? nil : .destructive,
                     action: onToggleBan
                 )
+                Button("settings_unl_admin_delete".localized, role: .destructive) {
+                    confirmDelete = true
+                }
             }
             .font(.caption)
+            .confirmationDialog(
+                "settings_unl_admin_delete_title".localized,
+                isPresented: $confirmDelete,
+                titleVisibility: .visible
+            ) {
+                Button("settings_unl_admin_delete_confirm".localized, role: .destructive, action: onDeleteAccount)
+                Button("cancel".localized, role: .cancel) {}
+            } message: {
+                Text(String(format: "settings_unl_admin_delete_message_fmt".localized, user.code))
+            }
 
             if expanded {
                 featuresSection
@@ -1237,13 +1338,27 @@ private struct UnLAdminUserCard: View {
     }
 
     private func terminalLine(_ event: UnLAPIClient.AdminEvent) -> some View {
-        let kind = (event.kind ?? "info").uppercased()
+        let kindRaw = (event.kind ?? "info").lowercased()
+        let kind = kindRaw.uppercased()
         let stamp = shortStamp(event.at)
-        let detail = [
-            event.message,
-            event.ip.map { "ip=\($0)" },
-            event.deviceModel.map { "device=\($0)" }
-        ].compactMap { $0 }.joined(separator: " · ")
+        // Card header already shows device + last IP — only repeat them when
+        // the event is about connectivity / identity changes.
+        let showNetwork = ["ip", "heartbeat", "register", "mint", "appleid"].contains(kindRaw)
+        var parts: [String] = []
+        if let message = event.message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            parts.append(message)
+        }
+        if showNetwork {
+            if let ip = event.ip?.trimmingCharacters(in: .whitespacesAndNewlines), !ip.isEmpty {
+                parts.append(ip)
+            }
+            if let device = event.deviceModel?.trimmingCharacters(in: .whitespacesAndNewlines), !device.isEmpty {
+                // Avoid "Heartbeat · iPhone · iPhone" style duplication.
+                let already = parts.contains(where: { $0.localizedCaseInsensitiveContains(device) })
+                if !already { parts.append(device) }
+            }
+        }
+        let detail = parts.joined(separator: " · ")
 
         return Text("\(stamp) [\(kind)] \(detail)")
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -1322,10 +1437,11 @@ private struct UnLAdminUserCard: View {
         case "mint", "register": return Color(red: 0.45, green: 0.85, blue: 1.0)
         case "heartbeat": return Color.white.opacity(0.55)
         case "appleid": return Color(red: 0.55, green: 0.95, blue: 0.65)
-        case "role": return accent
+        case "role", "role_group": return accent
+        case "staff": return Color(red: 0.45, green: 0.75, blue: 1.0)
         case "premium": return Color(red: 1.0, green: 0.78, blue: 0.35)
         case "ban", "revoke": return Color(red: 1.0, green: 0.45, blue: 0.45)
-        case "features": return Color(red: 0.75, green: 0.65, blue: 1.0)
+        case "features", "policy": return Color(red: 0.75, green: 0.65, blue: 1.0)
         default: return Color.white.opacity(0.82)
         }
     }

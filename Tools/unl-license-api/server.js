@@ -17,11 +17,36 @@ const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
+const ARTIFACTS_DIR = path.join(DATA_DIR, 'artifacts');
+const storeCatalog = require('./storeCatalog');
+const MAX_ARTIFACT_BYTES = Math.max(
+  50 * 1024 * 1024,
+  Number(process.env.UNL_MAX_ARTIFACT_BYTES || 1800 * 1024 * 1024) || (1800 * 1024 * 1024)
+);
 const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
 const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
 const POPUPS_DATA_PATH = path.join(DATA_DIR, 'popups.json');
-const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
+/** Strip wrapping quotes / whitespace — PM2 env_file and naive `cut` often keep `"…"`. */
+function cleanSecret(value) {
+  let s = String(value || '').trim();
+  if (
+    (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
+    (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+const ADMIN_TOKEN = cleanSecret(process.env.UNL_ADMIN_TOKEN);
+/** Comma/space-separated AS codes promoted to Administration on boot. */
+const BOOTSTRAP_OPERATORS = String(process.env.UNL_BOOTSTRAP_OPERATORS || '')
+  .split(/[,\s]+/)
+  .map((s) => String(s || '').trim())
+  .filter(Boolean);
+/** Owner installs that should always hold Administration after deploy. */
+const SEEDED_OPERATORS = ['AS-A914F-5A4-51'];
 
 function defaultUpdates() {
   const version = process.env.UNL_APP_VERSION || '0.1.0';
@@ -70,10 +95,18 @@ const ALLOWED = new Set([
 ]);
 
 function canonicalizeRole(role) {
-  if (role === 'administration' || role === 'administrator' || role === 'admin') {
-    return 'operator';
+  const r = String(role || '').toLowerCase();
+  // Internal role key: admin (no `operator` role in API responses).
+  if (
+    r === 'administration'
+    || r === 'administrator'
+    || r === 'admin'
+    || r === 'operator'
+    || r === 'ops'
+  ) {
+    return 'admin';
   }
-  return role;
+  return r;
 }
 
 function emptyDb() {
@@ -91,8 +124,19 @@ function emptyDb() {
     grants: {},
     // Durable decrypt/sign/install jobs (client-driven checkpoints).
     jobs: {},
+    // Decrypt.team landing counters (visitors / online presence).
+    platform: {
+      totalVisitors: 0,
+      dayCounts: {},
+      online: {},
+      dylibInjections: 0
+    },
     // In-app mail: messages[] + receipts[code][messageId]
-    mail: { messages: [], receipts: {} }
+    mail: { messages: [], receipts: {} },
+    // Custom role groups — join via mail request; membership unlocks features.
+    roleGroups: {},
+    // Shared beta signing cert template (copied on YES reply to beta invite).
+    betaCertificate: null
   };
 }
 
@@ -121,6 +165,17 @@ function loadDb() {
         policies: parsed.policies || {},
         grants: parsed.grants || {},
         jobs: parsed.jobs || {},
+        platform: parsed.platform && typeof parsed.platform === 'object' && !Array.isArray(parsed.platform)
+          ? parsed.platform
+          : {
+              totalVisitors: 0,
+              dayCounts: {},
+              online: {},
+              dylibInjections: 0
+            },
+        roleGroups: parsed.roleGroups && typeof parsed.roleGroups === 'object' && !Array.isArray(parsed.roleGroups)
+          ? parsed.roleGroups
+          : {},
         mail
       };
     }
@@ -168,15 +223,41 @@ function authAdmin(req) {
   if (!ADMIN_TOKEN) return false;
   const hdr = req.get('authorization') || '';
   const bearer = hdr.toLowerCase().startsWith('bearer ')
-    ? hdr.slice(7).trim()
+    ? cleanSecret(hdr.slice(7))
     : '';
-  const x = req.get('x-as-admin-token') || req.get('x-unl-admin-token') || '';
-  return bearer === ADMIN_TOKEN || x === ADMIN_TOKEN;
+  const x = cleanSecret(req.get('x-as-admin-token') || req.get('x-unl-admin-token') || '');
+  return Boolean(bearer && bearer === ADMIN_TOKEN) || Boolean(x && x === ADMIN_TOKEN);
 }
 
 function roleOf(db, code) {
   const row = db.licenses[code];
-  return row && row.role ? row.role : 'standard';
+  const raw = row && row.role ? row.role : 'standard';
+  // Ensure we never expose legacy `operator` as an internal role key.
+  return canonicalizeRole(raw);
+}
+
+/** AS Staff is a stackable flag on the license — independent of VIP / premium / role. */
+function isStaff(db, code) {
+  const row = db.licenses[code];
+  return Boolean(row && row.staff === true);
+}
+
+/** Administration (admin role) or AS Staff flag may respond on user threads. */
+function isMailStaff(db, code) {
+  return roleOf(db, code) === 'admin' || isStaff(db, code);
+}
+
+function mailStaffLabel(db, code) {
+  if (roleOf(db, code) === 'admin') return 'AirShare Admin';
+  if (isStaff(db, code)) return 'AS Staff';
+  return 'AirShare';
+}
+
+function sanitizeStaffUsername(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const cleaned = raw.replace(/\s+/g, ' ').slice(0, 48);
+  return cleaned || null;
 }
 
 const DURATION_ALIASES = {
@@ -395,7 +476,7 @@ const DEFAULT_FEATURES_BY_ROLE = Object.freeze({
     updates: true,
     admin: false
   }),
-  operator: Object.freeze({
+  admin: Object.freeze({
     decrypt: true,
     sign: true,
     inject: true,
@@ -426,6 +507,174 @@ function tagsOf(db, code) {
   const row = db.licenses[code];
   const tags = row && Array.isArray(row.tags) ? row.tags : [];
   return tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean);
+}
+
+/** Stable id for custom role groups (`beta-testers`, `mod-crew`, …). */
+function sanitizeRoleGroupId(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
+
+function roleGroupTag(id) {
+  const gid = sanitizeRoleGroupId(id);
+  return gid ? `rg:${gid}` : null;
+}
+
+function roleGroupsCatalog(db) {
+  return (db && db.roleGroups && typeof db.roleGroups === 'object' && !Array.isArray(db.roleGroups))
+    ? db.roleGroups
+    : {};
+}
+
+function roleGroupOf(db, id) {
+  const gid = sanitizeRoleGroupId(id);
+  if (!gid) return null;
+  const row = roleGroupsCatalog(db)[gid];
+  return row && typeof row === 'object' ? row : null;
+}
+
+/** Role-group ids attached to a license (membership). */
+function roleGroupsOf(db, code) {
+  const row = db.licenses[code];
+  const fromField = Array.isArray(row && row.roleGroups) ? row.roleGroups : [];
+  const fromTags = tagsOf(db, code)
+    .filter((t) => t.startsWith('rg:'))
+    .map((t) => t.slice(3));
+  const ids = Array.from(new Set([
+    ...fromField.map((g) => sanitizeRoleGroupId(g)).filter(Boolean),
+    ...fromTags.map((g) => sanitizeRoleGroupId(g)).filter(Boolean)
+  ]));
+  return ids.filter((id) => Boolean(roleGroupOf(db, id)) || fromField.includes(id) || fromTags.includes(id));
+}
+
+function roleGroupFeatureUnlocks(db, code) {
+  const unlocks = {};
+  for (const id of roleGroupsOf(db, code)) {
+    const group = roleGroupOf(db, id);
+    if (!group) continue;
+    const feats = (group.features && typeof group.features === 'object' && !Array.isArray(group.features))
+      ? group.features
+      : {};
+    for (const key of FEATURE_KEYS) {
+      if (feats[key] === true) unlocks[key] = true;
+    }
+  }
+  return unlocks;
+}
+
+function ensureLicenseTags(row) {
+  const tags = Array.isArray(row.tags) ? row.tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean) : [];
+  return Array.from(new Set(tags));
+}
+
+function attachRoleGroup(db, code, groupId, { acceptedBy = null, source = 'accept' } = {}) {
+  const gid = sanitizeRoleGroupId(groupId);
+  const group = roleGroupOf(db, gid);
+  if (!group) throw new Error('role_group_not_found');
+  if (!isLicenseCode(code)) throw new Error('invalid_code');
+  const prev = db.licenses[code] || { role: 'standard', note: null };
+  const existing = Array.isArray(prev.roleGroups)
+    ? prev.roleGroups.map((g) => sanitizeRoleGroupId(g)).filter(Boolean)
+    : [];
+  if (existing.includes(gid)) {
+    return { already: true, license: prev, group };
+  }
+  const tag = roleGroupTag(gid);
+  const tags = ensureLicenseTags(prev);
+  if (tag && !tags.includes(tag)) tags.push(tag);
+  const next = {
+    ...prev,
+    roleGroups: Array.from(new Set([...existing, gid])),
+    tags,
+    updatedAt: new Date().toISOString()
+  };
+  db.licenses[code] = next;
+  appendEvent(db, code, {
+    kind: 'role_group',
+    message: `Joined role group · ${group.name || gid}`,
+    meta: {
+      roleGroupId: gid,
+      roleGroupName: group.name || gid,
+      source,
+      acceptedBy: acceptedBy || null,
+      features: group.features || {}
+    }
+  });
+  return { already: false, license: next, group };
+}
+
+function detachRoleGroup(db, code, groupId) {
+  const gid = sanitizeRoleGroupId(groupId);
+  if (!gid || !isLicenseCode(code)) return null;
+  const prev = db.licenses[code];
+  if (!prev) return null;
+  const existing = Array.isArray(prev.roleGroups)
+    ? prev.roleGroups.map((g) => sanitizeRoleGroupId(g)).filter(Boolean)
+    : [];
+  const tag = roleGroupTag(gid);
+  const tags = ensureLicenseTags(prev).filter((t) => t !== tag);
+  const nextGroups = existing.filter((g) => g !== gid);
+  if (nextGroups.length === existing.length && (!tag || ensureLicenseTags(prev).length === tags.length)) {
+    return { removed: false, license: prev };
+  }
+  const next = {
+    ...prev,
+    roleGroups: nextGroups,
+    tags,
+    updatedAt: new Date().toISOString()
+  };
+  db.licenses[code] = next;
+  appendEvent(db, code, {
+    kind: 'role_group',
+    message: `Left role group · ${gid}`,
+    meta: { roleGroupId: gid, removed: true }
+  });
+  return { removed: true, license: next };
+}
+
+function sanitizeRoleGroupBody(body = {}, existing = null) {
+  const id = sanitizeRoleGroupId(body.id || (existing && existing.id) || '');
+  if (!id) throw new Error('missing_role_group_id');
+  const features = sanitizeFeaturePatch(body.features || body);
+  const approvalRoles = asStringList(body.approvalRoles || body.roles || (existing && existing.approvalRoles))
+    .map((r) => canonicalizeRole(String(r || '').toLowerCase()))
+    .filter((r) => ['standard', 'vip', 'licensed', 'admin'].includes(r));
+  return {
+    id,
+    name: String(body.name || (existing && existing.name) || id).trim() || id,
+    description: body.description != null
+      ? String(body.description).trim()
+      : ((existing && existing.description) || ''),
+    features: Object.keys(features).length
+      ? features
+      : ((existing && existing.features) || {}),
+    joinable: body.joinable === undefined
+      ? (existing ? existing.joinable !== false : true)
+      : body.joinable === true || body.joinable === 'true' || body.joinable === 1,
+    approvalRoles: approvalRoles.length ? Array.from(new Set(approvalRoles)) : ['admin'],
+    staffAudience: body.staffAudience === undefined
+      ? (existing ? existing.staffAudience !== false : true)
+      : body.staffAudience === true || body.staffAudience === 'true' || body.staffAudience === 1,
+    note: body.note != null ? String(body.note) : ((existing && existing.note) || null),
+    updatedAt: new Date().toISOString(),
+    createdAt: (existing && existing.createdAt) || new Date().toISOString()
+  };
+}
+
+function publicRoleGroup(group, { member = false } = {}) {
+  if (!group) return null;
+  return {
+    id: group.id,
+    name: group.name || group.id,
+    description: group.description || '',
+    features: group.features || {},
+    joinable: group.joinable !== false,
+    member: member === true
+  };
 }
 
 function policyMatches(policy, code, role, tags) {
@@ -502,6 +751,11 @@ function resolveFeatures(db, code, premiumActive = false) {
   }
   // Timed / lifetime premium unlocks certificate pull unless explicitly overridden.
   if (premiumActive) base.certificates = true;
+  // Custom role-group membership unlocks (true only) — stack on top of role/premium.
+  const groupUnlocks = roleGroupFeatureUnlocks(db, code);
+  for (const key of FEATURE_KEYS) {
+    if (groupUnlocks[key] === true) base[key] = true;
+  }
   const overrides = featureOverridesOf(db, code);
   for (const key of FEATURE_KEYS) {
     if (overrides[key] === true || overrides[key] === false) base[key] = overrides[key];
@@ -534,7 +788,8 @@ function entitlementsPayload(db, code) {
     policies,
     // Wall-clock of this entitlement snapshot — clients must treat unlocks as stale until refreshed.
     entitlementsAt: new Date().toISOString(),
-    tags: tagsOf(db, code)
+    tags: tagsOf(db, code),
+    roleGroups: roleGroupsOf(db, code)
   };
 }
 
@@ -815,7 +1070,7 @@ function sanitizePolicyBody(body = {}, existing = null) {
 function premiumInfo(db, code, now = new Date()) {
   const row = db.licenses[code] || {};
   const role = roleOf(db, code);
-  const rolePremium = role === 'vip' || role === 'licensed' || role === 'operator';
+  const rolePremium = role === 'vip' || role === 'licensed' || role === 'admin';
   const banned = isBanned(db, code);
 
   let timedActive = false;
@@ -876,7 +1131,8 @@ function premiumPayload(db, code) {
 function entitlementBundle(db, code) {
   return {
     ...premiumPayload(db, code),
-    ...entitlementsPayload(db, code)
+    ...entitlementsPayload(db, code),
+    staff: isStaff(db, code)
   };
 }
 
@@ -953,6 +1209,71 @@ function appendEvent(db, code, event) {
   return row;
 }
 
+/** Human feature change bits: `admin on`, `inject off`. */
+function formatFeatureBits(patch = {}) {
+  return Object.entries(patch)
+    .filter(([, v]) => v === true || v === false)
+    .map(([k, v]) => `${k} ${v ? 'on' : 'off'}`);
+}
+
+/** Only keys whose override value actually changed. */
+function featureOverrideDiff(prevOverrides = {}, nextOverrides = {}) {
+  const diff = {};
+  const keys = new Set([...Object.keys(prevOverrides || {}), ...Object.keys(nextOverrides || {})]);
+  for (const key of keys) {
+    if (!FEATURE_KEYS.includes(key)) continue;
+    const before = prevOverrides[key];
+    const after = nextOverrides[key];
+    const beforeSet = before === true || before === false;
+    const afterSet = after === true || after === false;
+    if (!beforeSet && !afterSet) continue;
+    if (before === after) continue;
+    if (!afterSet) diff[key] = null; // cleared back to role default
+    else diff[key] = after;
+  }
+  return diff;
+}
+
+function formatFeatureDiffMessage(diff, { bulk = false, reset = false } = {}) {
+  if (reset) return 'Features · overrides cleared';
+  const bits = [];
+  for (const [key, value] of Object.entries(diff || {})) {
+    if (value === null) bits.push(`${key} reset`);
+    else if (value === true || value === false) bits.push(`${key} ${value ? 'on' : 'off'}`);
+  }
+  if (!bits.length) return null;
+  return `${bulk ? 'Features · bulk' : 'Features'} · ${bits.join(' · ')}`;
+}
+
+/**
+ * Heartbeats are frequent — only write a timeline row when something notable
+ * changed (IP / version / device) or the last heartbeat log is stale.
+ */
+const HEARTBEAT_LOG_MIN_MS = Math.max(
+  5 * 60 * 1000,
+  Number(process.env.UNL_HEARTBEAT_LOG_MIN_MS || 6 * 60 * 60 * 1000) || (6 * 60 * 60 * 1000)
+);
+
+function shouldLogHeartbeat(db, code, { ip, deviceModel, version } = {}) {
+  const list = (db.events && Array.isArray(db.events[code])) ? db.events[code] : [];
+  const last = list.find((e) => e && e.kind === 'heartbeat');
+  if (!last) return { log: true, reason: 'first' };
+  const lastMeta = (last.meta && typeof last.meta === 'object') ? last.meta : {};
+  if (ip && last.ip && ip !== last.ip) return { log: true, reason: 'ip' };
+  if (deviceModel && last.deviceModel && deviceModel !== last.deviceModel) {
+    return { log: true, reason: 'device' };
+  }
+  const prevVersion = lastMeta.version || null;
+  if (version && prevVersion && String(version) !== String(prevVersion)) {
+    return { log: true, reason: 'version' };
+  }
+  const lastAt = last.at ? Date.parse(last.at) : NaN;
+  if (Number.isNaN(lastAt) || (Date.now() - lastAt) >= HEARTBEAT_LOG_MIN_MS) {
+    return { log: true, reason: 'interval' };
+  }
+  return { log: false, reason: 'throttled' };
+}
+
 function normalizeIntegrityHash(value) {
   const raw = String(value || '').trim().toLowerCase();
   if (!/^[a-f0-9]{16,128}$/.test(raw)) return null;
@@ -999,6 +1320,10 @@ function upsertInstall(db, code, body, req) {
     registeredAt: prev.registeredAt || null,
     mintedAt: prev.mintedAt || null,
     status: prev.status || null,
+    // Preserve phone-worker state + onboarding mail flags across census upserts.
+    worker: prev.worker && typeof prev.worker === 'object' ? prev.worker : undefined,
+    onboardingMailSent: prev.onboardingMailSent,
+    onboardingMailSentAt: prev.onboardingMailSentAt,
     ips: Array.isArray(prev.ips) ? prev.ips : [],
     ipHistory: Array.isArray(prev.ipHistory) ? prev.ipHistory : (Array.isArray(prev.ips) ? prev.ips : []),
     lastIP: prev.lastIP || prev.ip || null,
@@ -1006,6 +1331,7 @@ function upsertInstall(db, code, body, req) {
     ipAddress: prev.ipAddress || prev.lastIPAddress || prev.ip || null,
     lastIPAddress: prev.lastIPAddress || prev.lastIP || prev.ip || null
   };
+  if (db.installs[code].worker === undefined) delete db.installs[code].worker;
   rememberIP(db.installs[code], ip);
   if (tampered) {
     appendEvent(db, code, {
@@ -1386,16 +1712,21 @@ function mailAudience(message) {
     .map((v) => v.toLowerCase());
   const roles = asStringList(message.roles || message.privileges)
     .map((r) => r.toLowerCase());
+  const staffAudience = message.staffAudience === true
+    || message.audience === 'staff'
+    || roles.includes('staff');
   const explicit = String(message.audience || message.target || '').toLowerCase();
   const targeted = explicit === 'targeted'
     || explicit === 'codes'
+    || explicit === 'staff'
     || codes.length > 0
     || vendorIDs.length > 0
-    || roles.length > 0;
-  return { codes, vendorIDs, roles, targeted };
+    || roles.length > 0
+    || staffAudience;
+  return { codes, vendorIDs, roles, staffAudience, targeted };
 }
 
-function mailMatchesDevice(message, { code, vendorID, role }) {
+function mailMatchesDevice(message, { code, vendorID, role, staff }) {
   const audience = mailAudience(message);
   if (!audience.targeted) return true;
   const normalizedCode = isLicenseCode(code) ? normalizeCode(code) : '';
@@ -1404,6 +1735,8 @@ function mailMatchesDevice(message, { code, vendorID, role }) {
   if (audience.codes.length && normalizedCode && audience.codes.includes(normalizedCode)) return true;
   if (audience.vendorIDs.length && vendor && audience.vendorIDs.includes(vendor)) return true;
   if (audience.roles.length && audience.roles.includes(roleName)) return true;
+  // Stackable AS Staff flag (not VIP / premium).
+  if (audience.staffAudience && staff) return true;
   return false;
 }
 
@@ -1419,6 +1752,16 @@ function messageReplies(message) {
 }
 
 function serializeReplyForDevice(reply, viewerCode) {
+  if (reply && reply.admin === true) {
+    return {
+      id: reply.id,
+      body: reply.body || '',
+      createdAt: reply.createdAt || null,
+      from: reply.from || 'AirShare',
+      mine: false,
+      admin: true
+    };
+  }
   const code = normalizeCode(reply && reply.code);
   const mine = code && viewerCode && code === viewerCode;
   return {
@@ -1426,7 +1769,8 @@ function serializeReplyForDevice(reply, viewerCode) {
     body: reply.body || '',
     createdAt: reply.createdAt || null,
     from: mine ? 'You' : (reply.from || code || 'User'),
-    mine: Boolean(mine)
+    mine: Boolean(mine),
+    admin: false
   };
 }
 
@@ -1475,6 +1819,45 @@ const MAIL_TEMPLATES = {
     ],
     allowReply: true
   },
+  staff_enabled: {
+    id: 'staff_enabled',
+    kind: 'staff',
+    subject: 'AS Staff',
+    heading: 'You’re AS Staff',
+    body: () => 'AS Staff is enabled on this install. Your current role stays the same — Staff stacks on top so you can respond to user requests in Mail.',
+    notes: () => ['AS Staff flag enabled', 'Role unchanged', 'Reply to requests from Mail'],
+    allowReply: true
+  },
+  staff_removed: {
+    id: 'staff_removed',
+    kind: 'staff',
+    subject: 'AS Staff removed',
+    heading: 'Staff access ended',
+    body: () => 'AS Staff was removed from this AS License. Your role and premium are unchanged — you just no longer get staff request mail or staff replies.',
+    notes: () => ['AS Staff flag removed', 'Role unchanged', 'Reply if this was unexpected'],
+    allowReply: true
+  },
+  role_group_accepted: {
+    id: 'role_group_accepted',
+    kind: 'role',
+    subject: (ctx) => `Group · ${ctx.groupName || ctx.groupId || 'accepted'}`,
+    heading: (ctx) => `You’re in ${ctx.groupName || ctx.groupId || 'the group'}`,
+    body: (ctx) => {
+      const name = ctx.groupName || ctx.groupId || 'the group';
+      const feats = Array.isArray(ctx.featureList) && ctx.featureList.length
+        ? ` Unlocked: ${ctx.featureList.join(', ')}.`
+        : '';
+      return `You were accepted into ${name}.${feats} Features from this role group are live on this install.`;
+    },
+    notes: (ctx) => [
+      `Group: ${ctx.groupName || ctx.groupId || 'accepted'}`,
+      Array.isArray(ctx.featureList) && ctx.featureList.length
+        ? `Features: ${ctx.featureList.join(', ')}`
+        : 'Role group attached',
+      'Reply here if you need anything'
+    ],
+    allowReply: true
+  },
   welcome: {
     id: 'welcome',
     kind: 'system',
@@ -1483,12 +1866,59 @@ const MAIL_TEMPLATES = {
     body: () => 'Thanks for installing AirShare. Mail from us lands here — roles, premium, certs, and heads-ups.',
     notes: () => ['Inbox is tied to your AS License', 'Admins can message this device', 'You can reply from the message sheet'],
     allowReply: true
+  },
+  beta_invite: {
+    id: 'beta_invite',
+    kind: 'beta',
+    subject: 'Beta test AirShare?',
+    heading: 'Join the beta',
+    body: () => [
+      'Want early access and help shape AirShare?',
+      '',
+      'Reply YES to join the beta. You’ll get:',
+      '• Free premium on this install',
+      '• A beta signing certificate attached to your account',
+      '• Extra premium when you report bugs via Mail → Request',
+      '• Publish/share your UDID so we can attach your free AirShare beta cert at no cost',
+      '',
+      'You can’t message other installs — only AirShare Admin / AS Staff. Reply here to opt in.'
+    ].join('\n'),
+    notes: () => [
+      'Reply YES to enroll',
+      'Premium + beta certificate on join',
+      'Publish/share UDID for certificate attach',
+      'Bug reports via Request earn more premium'
+    ],
+    allowReply: true
+  },
+  beta_enrolled: {
+    id: 'beta_enrolled',
+    kind: 'beta',
+    subject: 'You’re on the AirShare beta',
+    heading: 'Beta unlocked',
+    body: (ctx) => [
+      'Welcome to the beta — thanks for opting in.',
+      '',
+      ctx.summary
+        ? `Premium is active on this install (${ctx.summary}).`
+        : 'Premium is active on this install.',
+      ctx.certAttached
+        ? 'A beta signing certificate was attached — pull it from Settings when ready.'
+        : 'A beta certificate will appear here once staff publish the shared beta cert.',
+      '',
+      'Report bugs anytime with Mail → Request to earn more premium time.'
+    ].join('\n'),
+    notes: () => ['Beta tester', 'Pull certificates when premium is active', 'Request = bug report'],
+    allowReply: true
   }
 };
 
+const BETA_PREMIUM_DAYS = Math.max(1, Number(process.env.UNL_BETA_PREMIUM_DAYS || 14));
+const BETA_BUG_PREMIUM_DAYS = Math.max(1, Number(process.env.UNL_BETA_BUG_REPORT_DAYS || 3));
+
 function roleLabel(role) {
   const r = String(role || '').toLowerCase();
-  if (r === 'operator') return 'Operator';
+  if (r === 'admin' || r === 'operator') return 'Administrator';
   if (r === 'vip') return 'VIP';
   if (r === 'licensed') return 'Licensed';
   if (r === 'standard') return 'Standard';
@@ -1518,6 +1948,9 @@ function createMailMessage(opts) {
   const codes = asStringList(opts.codes).map(normalizeCode).filter(isLicenseCode);
   const vendorIDs = asStringList(opts.vendorIDs || opts.vendors);
   const roles = asStringList(opts.roles).map((r) => r.toLowerCase());
+  const staffAudience = opts.staffAudience === true
+    || opts.audience === 'staff'
+    || roles.includes('staff');
   const message = {
     id: String(opts.id || `mail-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`).trim(),
     subject: String(opts.subject || '(no subject)').trim(),
@@ -1528,10 +1961,11 @@ function createMailMessage(opts) {
     url: opts.url || null,
     expiresAt: opts.expiresAt || null,
     allowReply: opts.allowReply !== false,
-    audience: opts.audience || (codes.length || vendorIDs.length || roles.length ? 'targeted' : 'all'),
+    audience: opts.audience || (codes.length || vendorIDs.length || roles.length || staffAudience ? 'targeted' : 'all'),
     codes,
     vendorIDs,
     roles,
+    staffAudience: staffAudience || undefined,
     kind: opts.kind || 'custom',
     templateId: opts.templateId || null,
     trigger: opts.trigger || 'admin',
@@ -1541,6 +1975,7 @@ function createMailMessage(opts) {
   if (!message.codes.length) delete message.codes;
   if (!message.vendorIDs.length) delete message.vendorIDs;
   if (!message.roles.length) delete message.roles;
+  if (!message.staffAudience) delete message.staffAudience;
   if (!message.meta) delete message.meta;
   if (!message.templateId) delete message.templateId;
   return message;
@@ -1554,6 +1989,154 @@ function enqueueMail(db, opts) {
   }
   mail.messages.unshift(message);
   return message;
+}
+
+function enqueueTemplateMail(db, code, templateId, extraMeta = {}) {
+  const template = MAIL_TEMPLATES[templateId];
+  if (!template || !isLicenseCode(code)) return null;
+  const ctx = {
+    code,
+    role: roleOf(db, code),
+    roleLabel: roleLabel(roleOf(db, code)),
+    summary: extraMeta.summary || null,
+    certAttached: Boolean(extraMeta.certAttached),
+    note: extraMeta.note || null,
+    lifetime: Boolean(extraMeta.lifetime),
+    groupId: extraMeta.groupId || null,
+    groupName: extraMeta.groupName || null,
+    featureList: Array.isArray(extraMeta.featureList) ? extraMeta.featureList : []
+  };
+  return enqueueMail(db, {
+    subject: String(renderTemplateField(template.subject, ctx) || 'AirShare'),
+    body: String(renderTemplateField(template.body, ctx) || ''),
+    codes: [code],
+    from: 'AirShare',
+    allowReply: template.allowReply !== false,
+    kind: template.kind || 'system',
+    templateId: template.id,
+    trigger: extraMeta.trigger || 'onboarding',
+    meta: {
+      code,
+      ...extraMeta
+    }
+  });
+}
+
+/** Welcome + beta invite on first registration (idempotent per install). */
+function sendOnboardingMails(db, code) {
+  if (!isLicenseCode(code) || !db.installs[code]) return [];
+  if (db.installs[code].onboardingMailSent) return [];
+  const sent = [];
+  const welcome = enqueueTemplateMail(db, code, 'welcome', {
+    trigger: 'onboarding',
+    onboarding: true
+  });
+  if (welcome) sent.push(welcome);
+  const beta = enqueueTemplateMail(db, code, 'beta_invite', {
+    trigger: 'onboarding',
+    betaInvite: true
+  });
+  if (beta) sent.push(beta);
+  db.installs[code].onboardingMailSent = true;
+  db.installs[code].onboardingMailSentAt = new Date().toISOString();
+  return sent;
+}
+
+function isAffirmativeReply(text) {
+  const t = String(text || '').trim().toLowerCase();
+  if (!t) return false;
+  if (/^(y|yes|yeah|yep|sure|ok|okay|bet|down|join|beta)\b/.test(t)) return true;
+  return /\b(yes|i'?m in|sign me up|join the beta|count me in)\b/.test(t);
+}
+
+function attachBetaCertificate(db, code) {
+  const template = db.betaCertificate;
+  if (!template || !template.p12Base64) return null;
+  if (!db.certificates[code]) db.certificates[code] = [];
+  const id = 'beta-cert';
+  const next = {
+    id,
+    displayName: String(template.displayName || 'AirShare Beta Certificate'),
+    p12Base64: String(template.p12Base64),
+    profileBase64: template.profileBase64 != null ? String(template.profileBase64) : null,
+    password: template.password != null ? String(template.password) : '',
+    locked: template.locked !== false,
+    attachedAt: new Date().toISOString(),
+    beta: true
+  };
+  const idx = db.certificates[code].findIndex((c) => c.id === id);
+  if (idx >= 0) db.certificates[code][idx] = next;
+  else db.certificates[code].push(next);
+  return next;
+}
+
+function enrollBetaTester(db, code, { source = 'mail_reply' } = {}) {
+  if (!isLicenseCode(code)) return null;
+  const prev = db.licenses[code] || { role: 'standard', note: null };
+  if (prev.betaTester === true && prev.betaEnrolledAt) {
+    return { already: true, license: prev, cert: null };
+  }
+  grantPremiumToCode(db, code, {
+    amount: BETA_PREMIUM_DAYS,
+    unit: 'days',
+    note: prev.note || 'AirShare beta tester'
+  });
+  const license = db.licenses[code];
+  license.betaTester = true;
+  license.betaEnrolledAt = new Date().toISOString();
+  license.betaSource = source;
+  license.updatedAt = new Date().toISOString();
+  const cert = attachBetaCertificate(db, code);
+  const premium = premiumPayload(db, code);
+  appendEvent(db, code, {
+    kind: 'beta',
+    message: `Beta enrolled · ${BETA_PREMIUM_DAYS}d premium${cert ? ' · cert attached' : ''}`,
+    meta: {
+      source,
+      premiumDays: BETA_PREMIUM_DAYS,
+      certAttached: Boolean(cert)
+    }
+  });
+  enqueueTemplateMail(db, code, 'beta_enrolled', {
+    trigger: 'beta_enroll',
+    summary: formatPremiumSummary(premium),
+    certAttached: Boolean(cert),
+    betaEnrolled: true
+  });
+  return { already: false, license, cert, premium };
+}
+
+function grantBetaBugReportPremium(db, code) {
+  if (!isLicenseCode(code)) return null;
+  const row = db.licenses[code] || {};
+  if (row.betaTester !== true) return null;
+  grantPremiumToCode(db, code, {
+    amount: BETA_BUG_PREMIUM_DAYS,
+    unit: 'days',
+    stack: true,
+    note: row.note || 'AirShare beta tester'
+  });
+  const license = db.licenses[code];
+  license.betaBugReports = Number(license.betaBugReports || 0) + 1;
+  license.updatedAt = new Date().toISOString();
+  appendEvent(db, code, {
+    kind: 'beta_bug',
+    message: `Beta bug report · +${BETA_BUG_PREMIUM_DAYS}d premium`,
+    meta: {
+      premiumDays: BETA_BUG_PREMIUM_DAYS,
+      bugReports: license.betaBugReports
+    }
+  });
+  return premiumPayload(db, code);
+}
+
+function maybeEnrollBetaFromReply(db, code, message, text) {
+  if (!message) return null;
+  const invite = message.templateId === 'beta_invite'
+    || (message.meta && message.meta.betaInvite === true);
+  if (!invite) return null;
+  if (!isAffirmativeReply(text)) return null;
+  return enrollBetaTester(db, code, { source: 'mail_reply' });
 }
 
 function enqueuePopupForCodes(codes, { id, title, heading, body, notes }) {
@@ -1597,7 +2180,10 @@ function notifyEntitlementChange(db, code, body, event) {
     note: event.note || null,
     lifetime: Boolean(event.lifetime),
     summary: event.summary || null,
-    premium: event.premium || null
+    premium: event.premium || null,
+    groupId: event.groupId || null,
+    groupName: event.groupName || null,
+    featureList: Array.isArray(event.featureList) ? event.featureList : []
   };
   const subject = String(renderTemplateField(template.subject, ctx) || 'AirShare');
   const heading = String(renderTemplateField(template.heading, ctx) || subject);
@@ -1644,17 +2230,25 @@ function notifyEntitlementChange(db, code, body, event) {
 function serializeMailForDevice(db, code, vendorID) {
   const mail = ensureMail(db);
   const role = isLicenseCode(code) ? roleOf(db, code) : 'standard';
+  const staff = isLicenseCode(code) ? isStaff(db, code) : false;
   const receipts = (mail.receipts && mail.receipts[code]) || {};
   const now = Date.now();
   const messages = (mail.messages || [])
     .filter((m) => m && m.id && mailNotExpired(m, now))
-    .filter((m) => mailMatchesDevice(m, { code, vendorID, role }))
+    .filter((m) => mailMatchesDevice(m, { code, vendorID, role, staff }))
     .map((m) => {
       const receipt = receipts[m.id] || {};
       const replies = messageReplies(m)
         .filter((r) => r && r.id)
-        // Recipients only see their own replies on the thread (admins see all via /admin/mail).
-        .filter((r) => normalizeCode(r.code) === code)
+        .filter((r) => {
+          // Admin replies: visible to all recipients, or only the targeted AS code.
+          if (r.admin === true) {
+            const target = normalizeCode(r.code);
+            return !target || target === code;
+          }
+          // Recipients only see their own replies (admins see all via /admin/mail).
+          return normalizeCode(r.code) === code;
+        })
         .map((r) => serializeReplyForDevice(r, code));
       return {
         id: m.id,
@@ -1681,6 +2275,27 @@ function serializeMailForDevice(db, code, vendorID) {
 }
 
 // In-app mail inbox for an AS License install
+// Joinable custom role groups for the signed-in AS License.
+// GET /v1/role-groups
+app.get(['/v1/role-groups', '/role-groups'], (req, res) => {
+  const code = licenseCodeFrom(req);
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const db = loadDb();
+  const mine = new Set(roleGroupsOf(db, code));
+  const items = Object.values(roleGroupsCatalog(db))
+    .filter((g) => g && g.joinable !== false)
+    .map((g) => publicRoleGroup(g, { member: mine.has(g.id) }))
+    .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
+  res.json({
+    ok: true,
+    count: items.length,
+    items,
+    memberOf: Array.from(mine)
+  });
+});
+
 app.get(['/v1/mail', '/mail'], (req, res) => {
   const code = licenseCodeFrom(req);
   if (!isLicenseCode(code)) {
@@ -1757,7 +2372,7 @@ app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
     return res.status(403).json({ error: 'replies_disabled', message: 'This message does not accept replies' });
   }
   const role = roleOf(db, code);
-  if (!mailMatchesDevice(message, { code, vendorID, role }) || !mailNotExpired(message)) {
+  if (!mailMatchesDevice(message, { code, vendorID, role, staff: isStaff(db, code) }) || !mailNotExpired(message)) {
     return res.status(404).json({ error: 'not_found' });
   }
   if (!Array.isArray(message.replies)) message.replies = [];
@@ -1770,19 +2385,382 @@ app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
     from: code
   };
   message.replies.push(reply);
+  const beta = maybeEnrollBetaFromReply(db, code, message, text);
   saveDb(db);
   res.json({
     ok: true,
     reply: serializeReplyForDevice(reply, code),
-    messageId: id
+    messageId: id,
+    beta: beta
+      ? {
+          enrolled: !beta.already,
+          already: Boolean(beta.already),
+          certAttached: Boolean(beta.cert),
+          premium: beta.premium || premiumPayload(db, code)
+        }
+      : undefined
   });
 });
 
-/** Explicitly reject any device→device / user compose attempts. */
+/**
+ * User support request → AirShare (never another install).
+ * Visible to the requester + Administration / AS Staff inboxes.
+ */
+app.post(['/v1/mail/request', '/mail/request'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const subject = String((req.body && (req.body.subject || req.body.title)) || '').trim();
+  const textBody = String((req.body && (req.body.body || req.body.message || req.body.text)) || '').trim();
+  if (!subject || !textBody) {
+    return res.status(400).json({ error: 'invalid_request', message: 'subject and body required' });
+  }
+  if (subject.length > 200 || textBody.length > 4000) {
+    return res.status(400).json({ error: 'invalid_request', message: 'subject/body too long' });
+  }
+  const requestedRoles = asStringList(
+    req.body && (req.body.roles || req.body.targetRoles || req.body.privileges)
+  )
+    .map((r) => canonicalizeRole(String(r || '').toLowerCase()))
+    .filter((r) => ['standard', 'vip', 'licensed', 'admin'].includes(r));
+
+  const db = loadDb();
+  const groupIdRaw = req.body && (req.body.groupId || req.body.roleGroup || req.body.group || req.body.roleGroupId);
+  const groupId = groupIdRaw ? sanitizeRoleGroupId(groupIdRaw) : '';
+  let group = null;
+  if (groupId) {
+    group = roleGroupOf(db, groupId);
+    if (!group || group.joinable === false) {
+      return res.status(404).json({
+        error: 'role_group_not_found',
+        message: 'That role group is missing or not open for join requests'
+      });
+    }
+    if (roleGroupsOf(db, code).includes(groupId)) {
+      return res.status(409).json({
+        error: 'already_member',
+        message: `Already a member of ${group.name || groupId}`,
+        roleGroupId: groupId
+      });
+    }
+  }
+
+  const roleAudience = requestedRoles.length
+    ? Array.from(new Set(requestedRoles))
+    : (group && Array.isArray(group.approvalRoles) && group.approvalRoles.length
+      ? group.approvalRoles.slice()
+      : ['admin']);
+  const staffAudience = group
+    ? group.staffAudience !== false
+    : true;
+  // Ignore any attempted peer targeting — requests only go to AirShare staff.
+  const kind = group ? 'group_join' : 'request';
+  const message = enqueueMail(db, {
+    subject,
+    body: textBody,
+    from: code,
+    allowReply: true,
+    audience: 'targeted',
+    codes: [code],
+    roles: roleAudience,
+    staffAudience,
+    kind,
+    trigger: group ? 'group_join_request' : 'user_request',
+    meta: {
+      requester: code,
+      peerMessaging: false,
+      bugReport: !group,
+      joinRequest: Boolean(group),
+      roleGroupId: group ? group.id : undefined,
+      roleGroupName: group ? (group.name || group.id) : undefined,
+      requestedRoles: roleAudience,
+      accepted: false
+    }
+  });
+  const bugPremium = group ? null : grantBetaBugReportPremium(db, code);
+  saveDb(db);
+  res.status(201).json({
+    ok: true,
+    message: {
+      id: message.id,
+      subject: message.subject,
+      body: message.body,
+      from: message.from,
+      createdAt: message.createdAt,
+      kind: message.kind,
+      allowReply: true,
+      codes: message.codes,
+      roles: message.roles,
+      staffAudience: message.staffAudience === true,
+      meta: message.meta || null
+    },
+    roleGroup: group ? publicRoleGroup(group, { member: false }) : undefined,
+    betaBugPremium: bugPremium || undefined
+  });
+});
+
+/** Explicitly reject peer DMs / broadcast compose from devices. */
 app.post(['/v1/mail', '/mail', '/v1/mail/send', '/mail/send'], (req, res) => {
   return res.status(403).json({
-    error: 'admin_only',
-    message: 'Only AirShare admins can send mail to devices. Users may reply to messages they receive.'
+    error: 'peer_messaging_disabled',
+    message: 'Users cannot message other installs. Open a request to AirShare via POST /v1/mail/request, or reply on a thread you received.'
+  });
+});
+
+/**
+ * Administration / AS Staff reply on a thread using their AS License
+ * (no separate admin token required).
+ */
+app.post(['/v1/mail/:id/staff-reply', '/mail/:id/staff-reply'], (req, res) => {
+  // Prefer header for staff identity so body.code can mean the user being answered.
+  const code = normalizeCode(
+    req.get('x-as-code') || req.get('x-unl-code') || (req.body && req.body.staffCode) || ''
+  );
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const text = String((req.body && (req.body.body || req.body.reply || req.body.text)) || '').trim();
+  if (!text || text.length > 4000) {
+    return res.status(400).json({ error: 'invalid_reply', message: 'reply body required (max 4000 chars)' });
+  }
+  const db = loadDb();
+  if (!isMailStaff(db, code)) {
+    return res.status(403).json({
+      error: 'staff_only',
+      message: 'Only Administration and AS Staff can reply as staff'
+    });
+  }
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  if (!mailNotExpired(message)) return res.status(404).json({ error: 'not_found' });
+  // Staff may respond on any non-expired thread (requests + outbound mail).
+  if (!Array.isArray(message.replies)) message.replies = [];
+  const targetRaw = String(
+    (req.body && (req.body.targetCode || req.body.replyTo || req.body.code)) || ''
+  ).trim();
+  let target = targetRaw ? normalizeCode(targetRaw) : '';
+  if (target === code) target = '';
+  if (targetRaw && target && !isLicenseCode(target)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'target code must be a valid AS License' });
+  }
+  // Default request / group-join threads to the requester.
+  if (!target
+      && (message.kind === 'request' || message.kind === 'group_join')
+      && message.meta && message.meta.requester) {
+    target = normalizeCode(message.meta.requester);
+  }
+  const staffUsername = sanitizeStaffUsername(
+    req.body && (req.body.staffUsername || req.body.username || req.body.name || req.body.staffName)
+  );
+  const staffLabel = mailStaffLabel(db, code);
+  const reply = {
+    id: `reply-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    code: target || null,
+    body: text,
+    createdAt: new Date().toISOString(),
+    vendorID: null,
+    from: staffUsername ? `${staffLabel} · ${staffUsername}` : staffLabel,
+    admin: true,
+    staffCode: code,
+    staffUsername: staffUsername || null,
+    staffRole: roleOf(db, code),
+    staff: isStaff(db, code)
+  };
+  message.replies.push(reply);
+  saveDb(db);
+  res.json({
+    ok: true,
+    reply: serializeReplyForDevice(reply, code),
+    messageId: id,
+    replyCount: messageReplies(message).length
+  });
+});
+
+/**
+ * Accept a group-join mail request — attach the custom role group + feature unlocks.
+ * Administration / AS Staff (license header) or admin bearer via /admin/mail/:id/accept-group.
+ */
+function acceptGroupJoinMessage(db, message, {
+  accepterCode = null,
+  accepterLabel = 'AirShare',
+  replyBody = null,
+  notify = true
+} = {}) {
+  if (!message || message.kind !== 'group_join') {
+    const err = new Error('not_group_join');
+    err.status = 400;
+    throw err;
+  }
+  const meta = (message.meta && typeof message.meta === 'object') ? message.meta : {};
+  if (meta.accepted === true) {
+    const err = new Error('already_accepted');
+    err.status = 409;
+    throw err;
+  }
+  const groupId = sanitizeRoleGroupId(meta.roleGroupId || meta.groupId || '');
+  const group = roleGroupOf(db, groupId);
+  if (!group) {
+    const err = new Error('role_group_not_found');
+    err.status = 404;
+    throw err;
+  }
+  const requester = normalizeCode(meta.requester || (message.codes && message.codes[0]) || message.from || '');
+  if (!isLicenseCode(requester)) {
+    const err = new Error('invalid_requester');
+    err.status = 400;
+    throw err;
+  }
+  const attached = attachRoleGroup(db, requester, groupId, {
+    acceptedBy: accepterCode || null,
+    source: 'mail_accept'
+  });
+  message.meta = {
+    ...meta,
+    accepted: true,
+    acceptedAt: new Date().toISOString(),
+    acceptedBy: accepterCode || null,
+    roleGroupId: group.id,
+    roleGroupName: group.name || group.id
+  };
+  if (!Array.isArray(message.replies)) message.replies = [];
+  const featureList = Object.entries(group.features || {})
+    .filter(([, v]) => v === true)
+    .map(([k]) => k);
+  const defaultReply = `Accepted — you’re in ${group.name || group.id}`
+    + (featureList.length ? ` (${featureList.join(', ')} unlocked).` : '.');
+  const replyText = String(replyBody || defaultReply).trim().slice(0, 4000);
+  const reply = {
+    id: `reply-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    code: requester,
+    body: replyText,
+    createdAt: new Date().toISOString(),
+    vendorID: null,
+    from: accepterLabel || 'AirShare',
+    admin: true,
+    staffCode: accepterCode || null,
+    acceptGroup: true,
+    roleGroupId: group.id
+  };
+  message.replies.push(reply);
+  let notification = null;
+  if (notify !== false && !attached.already) {
+    notification = notifyEntitlementChange(db, requester, { notify: true }, {
+      templateId: 'role_group_accepted',
+      trigger: 'role_group',
+      groupId: group.id,
+      groupName: group.name || group.id,
+      featureList,
+      note: group.description || null
+    });
+  }
+  return {
+    requester,
+    group,
+    attached,
+    reply,
+    notification,
+    entitlements: entitlementBundle(db, requester)
+  };
+}
+
+app.post(['/v1/mail/:id/accept-group', '/mail/:id/accept-group'], (req, res) => {
+  const code = normalizeCode(
+    req.get('x-as-code') || req.get('x-unl-code') || (req.body && req.body.staffCode) || ''
+  );
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const db = loadDb();
+  if (!isMailStaff(db, code)) {
+    return res.status(403).json({
+      error: 'staff_only',
+      message: 'Only Administration and AS Staff can accept group join requests'
+    });
+  }
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  if (!mailNotExpired(message)) return res.status(404).json({ error: 'not_found' });
+  const staffUsername = sanitizeStaffUsername(
+    req.body && (req.body.staffUsername || req.body.username || req.body.name || req.body.staffName)
+  );
+  const staffLabel = mailStaffLabel(db, code);
+  const accepterLabel = staffUsername ? `${staffLabel} · ${staffUsername}` : staffLabel;
+  const replyBody = req.body && (req.body.body || req.body.reply || req.body.message || req.body.text);
+  let result;
+  try {
+    result = acceptGroupJoinMessage(db, message, {
+      accepterCode: code,
+      accepterLabel,
+      replyBody: replyBody != null && String(replyBody).trim() ? String(replyBody).trim() : null,
+      notify: req.body && req.body.notify === false ? false : true
+    });
+  } catch (err) {
+    const status = err.status || 400;
+    return res.status(status).json({
+      error: err.message || 'accept_failed',
+      message: err.message === 'already_accepted'
+        ? 'This join request was already accepted'
+        : err.message === 'not_group_join'
+          ? 'Not a role-group join request'
+          : err.message
+    });
+  }
+  saveDb(db);
+  res.json({
+    ok: true,
+    messageId: id,
+    roleGroupId: result.group.id,
+    roleGroupName: result.group.name || result.group.id,
+    requester: result.requester,
+    alreadyMember: Boolean(result.attached.already),
+    features: result.group.features || {},
+    reply: serializeReplyForDevice(result.reply, code),
+    notification: result.notification,
+    entitlements: result.entitlements
+  });
+});
+
+app.post('/admin/mail/:id/accept-group', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const db = loadDb();
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  if (!mailNotExpired(message)) return res.status(404).json({ error: 'not_found' });
+  const replyBody = req.body && (req.body.body || req.body.reply || req.body.message || req.body.text);
+  let result;
+  try {
+    result = acceptGroupJoinMessage(db, message, {
+      accepterCode: null,
+      accepterLabel: 'AirShare',
+      replyBody: replyBody != null && String(replyBody).trim() ? String(replyBody).trim() : null,
+      notify: req.body && req.body.notify === false ? false : true
+    });
+  } catch (err) {
+    const status = err.status || 400;
+    return res.status(status).json({ error: err.message || 'accept_failed' });
+  }
+  saveDb(db);
+  res.json({
+    ok: true,
+    messageId: id,
+    roleGroupId: result.group.id,
+    roleGroupName: result.group.name || result.group.id,
+    requester: result.requester,
+    alreadyMember: Boolean(result.attached.already),
+    features: result.group.features || {},
+    reply: result.reply,
+    notification: result.notification,
+    entitlements: result.entitlements
   });
 });
 
@@ -1831,6 +2809,52 @@ app.get('/admin/mail/:id', (req, res) => {
       replyCount: messageReplies(message).length,
       replies: messageReplies(message)
     }
+  });
+});
+
+/**
+ * Admin reply on a thread. Optional `code` targets one AS License install;
+ * omit `code` to show the reply to every recipient of the original mail.
+ */
+app.post('/admin/mail/:id/reply', (req, res) => {
+  if (!authAdmin(req)) {
+    return res.status(401).json({
+      error: 'unauthorized',
+      message: 'Admin token required — only admins can reply on mail threads'
+    });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const text = String((req.body && (req.body.body || req.body.reply || req.body.text)) || '').trim();
+  if (!text || text.length > 4000) {
+    return res.status(400).json({ error: 'invalid_reply', message: 'reply body required (max 4000 chars)' });
+  }
+  const targetRaw = String((req.body && (req.body.code || req.body.targetCode || '')) || '').trim();
+  const target = targetRaw ? normalizeCode(targetRaw) : '';
+  if (targetRaw && !isLicenseCode(target)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'target code must be a valid AS License' });
+  }
+  const db = loadDb();
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  if (!Array.isArray(message.replies)) message.replies = [];
+  const reply = {
+    id: `reply-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    code: target || null,
+    body: text,
+    createdAt: new Date().toISOString(),
+    vendorID: null,
+    from: String((req.body && req.body.from) || 'AirShare').trim() || 'AirShare',
+    admin: true
+  };
+  message.replies.push(reply);
+  saveDb(db);
+  res.json({
+    ok: true,
+    reply,
+    messageId: id,
+    replyCount: messageReplies(message).length
   });
 });
 
@@ -2040,6 +3064,8 @@ app.post(['/v1/register', '/register'], (req, res) => {
       brand: db.installs[code].brand || null
     }
   });
+  // Idempotent — existing installs without the flag still get welcome + beta invite once.
+  sendOnboardingMails(db, code);
   saveDb(db);
   res.json(installResponse(db, code, {
     registered: true,
@@ -2064,19 +3090,31 @@ app.post(['/v1/heartbeat', '/heartbeat'], (req, res) => {
     db.installs[code].status = 'registered';
   }
   if (body.mintedAt) db.installs[code].mintedAt = String(body.mintedAt);
-  appendEvent(db, code, {
-    kind: 'heartbeat',
-    message: `Heartbeat${sight.deviceModel ? ` · ${sight.deviceModel}` : ''}${body.version ? ` · v${body.version}` : ''}`,
+  const hbDecision = shouldLogHeartbeat(db, code, {
     ip: sight.ip,
     deviceModel: sight.deviceModel,
-    meta: {
-      phase: 'heartbeat',
-      version: body.version || null,
-      systemVersion: body.systemVersion || null,
-      integrityHash: db.installs[code].integrityHash || null,
-      brand: db.installs[code].brand || null
-    }
+    version: body.version || null
   });
+  if (hbDecision.log) {
+    const reasonBit = hbDecision.reason && hbDecision.reason !== 'interval' && hbDecision.reason !== 'first'
+      ? ` · ${hbDecision.reason} change`
+      : '';
+    appendEvent(db, code, {
+      kind: 'heartbeat',
+      message: `Heartbeat${body.version ? ` · v${body.version}` : ''}${reasonBit}`,
+      ip: sight.ip,
+      deviceModel: sight.deviceModel,
+      meta: {
+        phase: 'heartbeat',
+        reason: hbDecision.reason,
+        version: body.version || null,
+        systemVersion: body.systemVersion || null,
+        integrityHash: db.installs[code].integrityHash || null,
+        brand: db.installs[code].brand || null
+      }
+    });
+  }
+  sendOnboardingMails(db, code);
   saveDb(db);
   res.json(installResponse(db, code, {
     registered: true,
@@ -2178,7 +3216,7 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
   if (!entitlements.features.certificates || !premiumOf(db, code)) {
     return res.status(403).json({
       error: 'premium_required',
-      message: 'Certificates sync requires vip, licensed, operator, an active premium grant, or certificates feature flag',
+      message: 'Certificates sync requires vip, licensed, admin, an active premium grant, or certificates feature flag',
       role: roleOf(db, code),
       ...entitlementBundle(db, code)
     });
@@ -2202,8 +3240,36 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
   });
 });
 
-// AirShare.lol homepage — Node-rendered from public/www/{site,css}.js (no static .html).
+// Homepages — Node-rendered from public/www/*.js (no static .html).
 const airshareSite = require('./public/www/site');
+const airshareDecrypt = require('./public/www/decrypt');
+const decryptTeamSite = require('./public/www/decryptTeam');
+const WWW_DIR = path.join(__dirname, 'public', 'www');
+// Logo / favicon for Decrypt.team (and shared assets).
+app.use('/assets', express.static(WWW_DIR, {
+  index: false,
+  maxAge: '1h',
+  setHeaders(res, filePath) {
+    // Logo iterates often — keep cache short so transparent PNG updates show up.
+    if (/\.png$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
+  }
+}));
+
+function requestHost(req) {
+  const raw = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return raw.replace(/:\d+$/, '');
+}
+
+function isDecryptTeamHost(req) {
+  const host = requestHost(req);
+  return host === 'decrypt.team'
+    || host === 'www.decrypt.team'
+    || host.endsWith('.decrypt.team');
+}
+
 // Collapse Apache ProxyPassMatch oddities like "//" before routing.
 app.use((req, _res, next) => {
   if (typeof req.url === 'string' && req.url.startsWith('//')) {
@@ -2211,8 +3277,31 @@ app.use((req, _res, next) => {
   }
   next();
 });
-app.get(['/', '/index', '/index.html'], (_req, res) => {
+app.get(['/', '/index', '/index.html'], (req, res) => {
+  // decrypt.team → Decrypt.team landing; airshare.lol (and everything else) → AirShare.
+  if (isDecryptTeamHost(req)) {
+    return res.type('html').send(decryptTeamSite.render());
+  }
   res.type('html').send(airshareSite.render());
+});
+// Explicit Decrypt.team landing (works on airshare.lol too while DNS is settling).
+app.get(['/team', '/team/', '/decrypt-team', '/decrypt-team/'], (_req, res) => {
+  res.type('html').send(decryptTeamSite.render());
+});
+app.get([
+  '/decrypt',
+  '/decrypt/',
+  '/decrypt/index.html',
+  // Already proxied by Apache (/v1) — works before /decrypt ProxyPass is added on the VPS.
+  '/v1/decrypt',
+  '/v1/decrypt/',
+  '/v1/decrypt/index.html',
+  // /panel is already proxied on the live vhost.
+  '/panel/decrypt',
+  '/panel/decrypt/',
+  '/panel/decrypt/index.html'
+], (req, res) => {
+  res.type('html').send(airshareDecrypt.render({ decryptTeam: isDecryptTeamHost(req) }));
 });
 
 // Web admin panel — must be registered before the bare `/:code` license catch-all.
@@ -2333,43 +3422,65 @@ app.put('/admin/licenses/:code', (req, res) => {
   if (!isLicenseCode(code)) {
     return res.status(400).json({ error: 'invalid_code' });
   }
-  const rawRole = String(req.body?.role || req.body?.privilege || '').toLowerCase();
-  if (!ALLOWED.has(rawRole)) {
+  const body = req.body || {};
+  const rawRole = String(body.role || body.privilege || '').toLowerCase();
+  const staffTouched = body.staff != null;
+  const roleTouched = Boolean(rawRole);
+  if (!roleTouched && !staffTouched
+      && body.premium == null && body.lifetime == null && body.amount == null
+      && body.unit == null && body.duration == null && body.expiresAt == null
+      && body.days == null && body.hours == null && body.minutes == null
+      && body.weeks == null && body.months == null && body.years == null
+      && body.note == null) {
+    return res.status(400).json({
+      error: 'invalid_update',
+      message: 'Provide role, staff, note, and/or premium fields'
+    });
+  }
+  if (roleTouched && !ALLOWED.has(rawRole)) {
     return res.status(400).json({
       error: 'invalid_role',
       allowed: Array.from(ALLOWED)
     });
   }
-  const role = canonicalizeRole(rawRole);
-  const note = req.body?.note != null
-    ? String(req.body.note)
-    : (rawRole === 'administration' || rawRole === 'administrator' ? 'Administration' : null);
   const db = loadDb();
   const prev = db.licenses[code] || {};
+  const role = roleTouched ? canonicalizeRole(rawRole) : (prev.role || 'standard');
+  const note = body.note != null
+    ? String(body.note)
+    : (rawRole === 'administration' || rawRole === 'administrator' ? 'Administration' : (prev.note || null));
   let next = {
     ...prev,
     role,
     note,
     updatedAt: new Date().toISOString()
   };
+  // AS Staff stacks on whatever role is current — not VIP / premium.
+  if (staffTouched) {
+    next.staff = body.staff === true || body.staff === 'true' || body.staff === 1;
+  } else if (prev.staff != null) {
+    next.staff = prev.staff === true;
+  }
   // Optional timed / lifetime premium in the same call.
-  const wantsPremiumGrant = req.body?.premium != null
-    || req.body?.lifetime != null
-    || req.body?.amount != null
-    || req.body?.unit != null
-    || req.body?.duration != null
-    || req.body?.expiresAt != null
-    || req.body?.days != null
-    || req.body?.hours != null
-    || req.body?.minutes != null
-    || req.body?.weeks != null
-    || req.body?.months != null
-    || req.body?.years != null;
+  const wantsPremiumGrant = body.premium != null
+    || body.lifetime != null
+    || body.amount != null
+    || body.unit != null
+    || body.duration != null
+    || body.expiresAt != null
+    || body.days != null
+    || body.hours != null
+    || body.minutes != null
+    || body.weeks != null
+    || body.months != null
+    || body.years != null;
   if (wantsPremiumGrant) {
     try {
-      next = applyPremiumGrant(next, parsePremiumGrant(req.body));
+      next = applyPremiumGrant(next, parsePremiumGrant(body));
       next.role = role;
       next.note = note;
+      if (staffTouched) next.staff = body.staff === true || body.staff === 'true' || body.staff === 1;
+      else if (prev.staff != null) next.staff = prev.staff === true;
       next.updatedAt = new Date().toISOString();
     } catch (err) {
       return res.status(400).json({
@@ -2381,16 +3492,22 @@ app.put('/admin/licenses/:code', (req, res) => {
     next.premium = prev.premium;
   }
   db.licenses[code] = next;
-  appendEvent(db, code, {
-    kind: 'role',
-    message: `Role set to ${role}${note ? ` · ${note}` : ''}`,
-    ip: clientIP(req),
-    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-    meta: { role, note, premiumTouched: wantsPremiumGrant }
-  });
+  if (roleTouched || staffTouched) {
+    appendEvent(db, code, {
+      kind: roleTouched ? 'role' : 'staff',
+      message: [
+        roleTouched ? `Role set to ${role}` : null,
+        staffTouched ? (next.staff ? 'AS Staff enabled' : 'AS Staff removed') : null,
+        note && roleTouched ? `· ${note}` : null
+      ].filter(Boolean).join(' '),
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: { role, note, staff: next.staff === true, premiumTouched: wantsPremiumGrant }
+    });
+  }
   const notifications = [];
-  if (prev.role !== role) {
-    notifications.push(notifyEntitlementChange(db, code, req.body || {}, {
+  if (roleTouched && prev.role !== role) {
+    notifications.push(notifyEntitlementChange(db, code, body, {
       templateId: 'role_changed',
       trigger: 'role',
       role,
@@ -2410,13 +3527,22 @@ app.put('/admin/licenses/:code', (req, res) => {
       deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
       meta: premium
     });
-    notifications.push(notifyEntitlementChange(db, code, req.body || {}, {
+    notifications.push(notifyEntitlementChange(db, code, body, {
       templateId: premium.premium ? 'premium_granted' : 'premium_revoked',
       trigger: 'grant',
       role,
       lifetime: premium.premiumLifetime,
       summary: formatPremiumSummary(premium),
       premium
+    }));
+  }
+  if (staffTouched && Boolean(prev.staff) !== Boolean(next.staff)) {
+    notifications.push(notifyEntitlementChange(db, code, body, {
+      templateId: next.staff ? 'staff_enabled' : 'staff_removed',
+      trigger: 'staff',
+      role,
+      note,
+      staff: next.staff === true
     }));
   }
   saveDb(db);
@@ -2426,6 +3552,7 @@ app.put('/admin/licenses/:code', (req, res) => {
     role,
     note,
     privilege: role,
+    staff: next.staff === true,
     notifications: notifications.filter((n) => n && (n.mail || n.popup)),
     ...entitlementBundle(db, code)
   });
@@ -2531,14 +3658,134 @@ app.put('/admin/premium', (req, res) => {
   });
 });
 
-app.delete('/admin/licenses/:code', (req, res) => {
+/** Permanently wipe an AS License install (census row + role + Apple IDs + certs + jobs). */
+function deleteAccount(db, rawCode) {
+  const code = normalizeCode(rawCode);
+  if (!isLicenseCode(code)) {
+    return { ok: false, error: 'invalid_code', message: 'Expected AS-xxxxx-xxx-xx (or legacy UnL-…)' };
+  }
+  const removed = {
+    install: Boolean(db.installs && db.installs[code]),
+    license: Boolean(db.licenses && db.licenses[code]),
+    sighting: Boolean(db.sightings && db.sightings[code]),
+    certificates: Array.isArray(db.certificates && db.certificates[code])
+      ? db.certificates[code].length
+      : 0,
+    events: Array.isArray(db.events && db.events[code]) ? db.events[code].length : 0,
+    appleIds: 0,
+    jobs: 0,
+    mailReceipts: Boolean(db.mail && db.mail.receipts && db.mail.receipts[code])
+  };
+
+  if (db.installs) delete db.installs[code];
+  if (db.licenses) delete db.licenses[code];
+  if (db.sightings) delete db.sightings[code];
+  if (db.certificates) delete db.certificates[code];
+  if (db.events) delete db.events[code];
+
+  for (const [email, row] of Object.entries(db.appleIds || {})) {
+    if (row && normalizeCode(row.code) === code) {
+      delete db.appleIds[email];
+      removed.appleIds += 1;
+    }
+  }
+
+  for (const [id, job] of Object.entries(db.jobs || {})) {
+    if (job && normalizeCode(job.code) === code) {
+      delete db.jobs[id];
+      removed.jobs += 1;
+    }
+  }
+
+  const mail = ensureMail(db);
+  if (mail.receipts && mail.receipts[code]) {
+    delete mail.receipts[code];
+  }
+  // Drop 1:1 / targeted threads that only addressed this install.
+  mail.messages = (mail.messages || []).filter((msg) => {
+    if (!msg || typeof msg !== 'object') return false;
+    const from = normalizeCode(msg.fromCode || msg.from || '');
+    const to = normalizeCode(msg.toCode || msg.to || '');
+    if (from === code || to === code) return false;
+    const audience = mailAudience(msg);
+    if (audience.codes.length === 1 && audience.codes[0] === code && !audience.roles.length && !audience.staffAudience) {
+      return false;
+    }
+    if (audience.codes.includes(code)) {
+      msg.codes = audience.codes.filter((c) => c !== code);
+      msg.targetCodes = msg.codes;
+    }
+    return true;
+  });
+
+  const hadAnything = removed.install
+    || removed.license
+    || removed.sighting
+    || removed.certificates > 0
+    || removed.events > 0
+    || removed.appleIds > 0
+    || removed.jobs > 0
+    || removed.mailReceipts;
+
+  return { ok: true, code, deleted: hadAnything, removed };
+}
+
+app.delete(['/admin/licenses/:code', '/admin/users/:code'], (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
-  const code = normalizeCode(req.params.code);
   const db = loadDb();
-  const existed = Boolean(db.licenses[code]);
-  delete db.licenses[code];
+  const result = deleteAccount(db, req.params.code);
+  if (!result.ok) {
+    return res.status(400).json({ error: result.error, message: result.message });
+  }
   saveDb(db);
-  res.json({ ok: true, code, deleted: existed });
+  res.json(result);
+});
+
+/** Shared beta certificate template — copied onto installs that reply YES to the beta invite. */
+app.get('/admin/beta-certificate', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const cert = db.betaCertificate || null;
+  if (!cert) return res.json({ ok: true, certificate: null });
+  res.json({
+    ok: true,
+    certificate: {
+      displayName: cert.displayName || 'AirShare Beta Certificate',
+      locked: cert.locked !== false,
+      hasP12: Boolean(cert.p12Base64),
+      hasProfile: Boolean(cert.profileBase64),
+      updatedAt: cert.updatedAt || null
+    }
+  });
+});
+
+app.put('/admin/beta-certificate', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const p12Base64 = String(body.p12Base64 || body.p12 || '').trim();
+  if (!p12Base64) return res.status(400).json({ error: 'missing_p12' });
+  const db = loadDb();
+  db.betaCertificate = {
+    displayName: String(body.displayName || body.name || 'AirShare Beta Certificate').trim(),
+    p12Base64,
+    profileBase64: body.profileBase64 != null
+      ? String(body.profileBase64)
+      : body.profile != null ? String(body.profile) : null,
+    password: body.password != null ? String(body.password) : '',
+    locked: body.locked !== false,
+    updatedAt: new Date().toISOString()
+  };
+  saveDb(db);
+  res.json({
+    ok: true,
+    certificate: {
+      displayName: db.betaCertificate.displayName,
+      locked: db.betaCertificate.locked,
+      hasP12: true,
+      hasProfile: Boolean(db.betaCertificate.profileBase64),
+      updatedAt: db.betaCertificate.updatedAt
+    }
+  });
 });
 
 // Attach a signing certificate to an AS License install (premium users pull via /v1/certificates).
@@ -2726,11 +3973,14 @@ app.put('/admin/licenses/:code/features', (req, res) => {
   const body = req.body || {};
   const db = loadDb();
   const prev = db.licenses[code] || { role: 'standard', note: null };
+  const prevOverrides = featureOverridesOf(db, code);
+  const reset = body.reset === true || body.clear === true;
   const next = { ...prev, updatedAt: new Date().toISOString() };
-  if (body.reset === true || body.clear === true) {
+  let patch = null;
+  if (reset) {
     delete next.features;
   } else {
-    const patch = sanitizeFeaturePatch(body);
+    patch = sanitizeFeaturePatch(body);
     if (Object.keys(patch).length === 0) {
       return res.status(400).json({
         error: 'invalid_features',
@@ -2748,30 +3998,37 @@ app.put('/admin/licenses/:code/features', (req, res) => {
         ...entitlementBundle(db, code)
       });
     }
-    next.features = { ...(featureOverridesOf(db, code)), ...patch };
+    next.features = { ...prevOverrides, ...patch };
   }
   db.licenses[code] = next;
   const entitlements = entitlementsPayload(db, code);
-  appendEvent(db, code, {
-    kind: 'features',
-    message: body.reset === true || body.clear === true
-      ? 'Feature overrides cleared'
-      : `Features updated · ${Object.entries(entitlements.featureOverrides)
-        .map(([k, v]) => `${k}=${v}`)
-        .join(', ') || 'defaults'}`,
-    ip: clientIP(req),
-    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-    meta: {
-      overrides: entitlements.featureOverrides,
-      features: entitlements.features,
-      policyLocks: entitlements.policyLocks
-    }
-  });
+  const nextOverrides = entitlements.featureOverrides;
+  const diff = reset
+    ? Object.fromEntries(Object.keys(prevOverrides).map((k) => [k, null]))
+    : featureOverrideDiff(prevOverrides, nextOverrides);
+  const message = formatFeatureDiffMessage(diff, { reset });
+  // Skip no-op toggles (same value already set) so the terminal stays readable.
+  if (message) {
+    appendEvent(db, code, {
+      kind: 'features',
+      message,
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: {
+        diff,
+        patch: patch || undefined,
+        reset: reset || undefined,
+        overrides: nextOverrides,
+        policyLocks: entitlements.policyLocks
+      }
+    });
+  }
   saveDb(db);
   res.json({
     ok: true,
     code,
     role: roleOf(db, code),
+    changed: Boolean(message),
     ...entitlementBundle(db, code)
   });
 });
@@ -2860,6 +4117,115 @@ app.get('/admin/policies', (req, res) => {
   res.json({ ok: true, count: items.length, items, keys: FEATURE_KEYS.slice() });
 });
 
+
+// Custom role groups — membership unlocks features via resolveFeatures.
+// GET /admin/role-groups
+app.get('/admin/role-groups', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const items = Object.values(roleGroupsCatalog(db)).sort((a, b) =>
+    String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+  );
+  res.json({ ok: true, count: items.length, items, keys: FEATURE_KEYS.slice() });
+});
+
+// PUT /admin/role-groups  { id, name, description?, features, joinable?, approvalRoles?, staffAudience? }
+// PUT /admin/role-groups/:id
+app.put(['/admin/role-groups', '/admin/role-groups/:id'], (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const body = { ...(req.body || {}) };
+  if (req.params.id) body.id = req.params.id;
+  let group;
+  try {
+    group = sanitizeRoleGroupBody(body, roleGroupsCatalog(db)[sanitizeRoleGroupId(body.id)] || null);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'invalid_role_group', keys: FEATURE_KEYS.slice() });
+  }
+  if (!db.roleGroups || typeof db.roleGroups !== 'object') db.roleGroups = {};
+  db.roleGroups[group.id] = group;
+  saveDb(db);
+  res.json({ ok: true, roleGroup: group, count: Object.keys(db.roleGroups).length });
+});
+
+app.delete('/admin/role-groups/:id', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const id = sanitizeRoleGroupId(req.params.id);
+  const db = loadDb();
+  const existed = Boolean(roleGroupsCatalog(db)[id]);
+  if (existed) delete db.roleGroups[id];
+  saveDb(db);
+  res.json({ ok: true, id, deleted: existed });
+});
+
+// Attach / detach role groups on a license (bypasses mail accept).
+// PUT /admin/licenses/:code/role-groups
+// Body: { add?: ["id"], remove?: ["id"], roleGroups?: ["id"] } — roleGroups replaces membership.
+app.put('/admin/licenses/:code/role-groups', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const code = normalizeCode(req.params.code);
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
+  const body = req.body || {};
+  const db = loadDb();
+  const notifications = [];
+  if (Array.isArray(body.roleGroups)) {
+    const desired = body.roleGroups.map((g) => sanitizeRoleGroupId(g)).filter(Boolean);
+    const current = roleGroupsOf(db, code);
+    for (const id of current) {
+      if (!desired.includes(id)) detachRoleGroup(db, code, id);
+    }
+    for (const id of desired) {
+      if (!roleGroupOf(db, id)) {
+        return res.status(404).json({ error: 'role_group_not_found', roleGroupId: id });
+      }
+      const attached = attachRoleGroup(db, code, id, { source: 'admin' });
+      if (!attached.already && body.notify !== false) {
+        const featureList = Object.entries(attached.group.features || {})
+          .filter(([, v]) => v === true)
+          .map(([k]) => k);
+        notifications.push(notifyEntitlementChange(db, code, body, {
+          templateId: 'role_group_accepted',
+          trigger: 'role_group',
+          groupId: attached.group.id,
+          groupName: attached.group.name || attached.group.id,
+          featureList
+        }));
+      }
+    }
+  } else {
+    for (const id of asStringList(body.remove || body.detach)) {
+      detachRoleGroup(db, code, id);
+    }
+    for (const id of asStringList(body.add || body.attach || body.groups)) {
+      const gid = sanitizeRoleGroupId(id);
+      if (!roleGroupOf(db, gid)) {
+        return res.status(404).json({ error: 'role_group_not_found', roleGroupId: gid });
+      }
+      const attached = attachRoleGroup(db, code, gid, { source: 'admin' });
+      if (!attached.already && body.notify !== false) {
+        const featureList = Object.entries(attached.group.features || {})
+          .filter(([, v]) => v === true)
+          .map(([k]) => k);
+        notifications.push(notifyEntitlementChange(db, code, body, {
+          templateId: 'role_group_accepted',
+          trigger: 'role_group',
+          groupId: attached.group.id,
+          groupName: attached.group.name || attached.group.id,
+          featureList
+        }));
+      }
+    }
+  }
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    roleGroups: roleGroupsOf(db, code),
+    notifications: notifications.filter((n) => n && (n.mail || n.popup)),
+    ...entitlementBundle(db, code)
+  });
+});
+
 // PUT /admin/policies  { id, name, active, features, applyTo: { all|roles|tags|codes } }
 // PUT /admin/policies/:id — same, id from path
 app.put(['/admin/policies', '/admin/policies/:id'], (req, res) => {
@@ -2943,19 +4309,26 @@ app.put('/admin/features/bulk', (req, res) => {
   const updated = [];
   for (const code of codes) {
     const prev = db.licenses[code] || { role: 'standard', note: null };
+    const prevOverrides = featureOverridesOf(db, code);
     const next = {
       ...prev,
-      features: { ...(featureOverridesOf(db, code)), ...patch },
+      features: { ...prevOverrides, ...patch },
       updatedAt: new Date().toISOString()
     };
     db.licenses[code] = next;
-    appendEvent(db, code, {
-      kind: 'features',
-      message: `Bulk features · ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')}`,
-      ip: clientIP(req),
-      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-      meta: { bulk: true, patch, policyLocks: policyLocksOf(db, code) }
-    });
+    const nextOverrides = featureOverridesOf(db, code);
+    const diff = featureOverrideDiff(prevOverrides, nextOverrides);
+    const message = formatFeatureDiffMessage(diff, { bulk: true })
+      || `Features · bulk · ${formatFeatureBits(patch).join(' · ')}`;
+    if (Object.keys(diff).length) {
+      appendEvent(db, code, {
+        kind: 'features',
+        message,
+        ip: clientIP(req),
+        deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+        meta: { bulk: true, diff, patch, policyLocks: policyLocksOf(db, code) }
+      });
+    }
     updated.push(code);
   }
   saveDb(db);
@@ -3069,6 +4442,1022 @@ app.post(['/v1/grants/redeem', '/grants/redeem'], (req, res) => {
   });
 });
 
+
+// ─── Public App Store catalog (website decrypt) ─────────────────────────────
+app.get(['/v1/store/search', '/store/search'], async (req, res) => {
+  const q = String(req.query.q || req.query.term || req.query.url || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  const pageSizeRaw = Number(req.query.pageSize || req.query.perPage || 0);
+  const pageRaw = Number(req.query.page || 1);
+  const limitRaw = Number(req.query.limit || 0);
+  // Fetch enough from iTunes for client/server pagination (landing uses 5 / page).
+  const fetchLimit = Math.max(1, Math.min(25, limitRaw || (pageSizeRaw > 0 ? 25 : 12)));
+  if (!q) return res.status(400).json({ error: 'missing_query' });
+  try {
+    if (storeCatalog.extractAdamID(q) || storeCatalog.looksLikeStoreURL(q)) {
+      const app = await storeCatalog.resolveApp(q, { country });
+      if (!app) {
+        return res.json({
+          ok: true, items: [], resolved: false, page: 1, pageSize: 5, total: 0, totalPages: 0
+        });
+      }
+      return res.json({
+        ok: true,
+        items: [app],
+        app,
+        resolved: true,
+        page: 1,
+        pageSize: 1,
+        total: 1,
+        totalPages: 1
+      });
+    }
+    const items = await storeCatalog.searchCatalog(q, { country, limit: fetchLimit });
+    const pageSize = pageSizeRaw > 0
+      ? Math.max(1, Math.min(25, pageSizeRaw))
+      : items.length;
+    const total = items.length;
+    const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+    const page = Math.max(1, Math.min(totalPages, Number.isFinite(pageRaw) ? pageRaw : 1));
+    const start = (page - 1) * pageSize;
+    const pageItems = pageSizeRaw > 0 ? items.slice(start, start + pageSize) : items;
+    res.json({
+      ok: true,
+      items: pageItems,
+      resolved: items.length === 1,
+      page,
+      pageSize: pageSizeRaw > 0 ? pageSize : items.length,
+      total,
+      totalPages: pageSizeRaw > 0 ? totalPages : 1
+    });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
+function ensurePlatform(db) {
+  if (!db.platform || typeof db.platform !== 'object' || Array.isArray(db.platform)) {
+    db.platform = {
+      totalVisitors: 0,
+      dayCounts: {},
+      online: {},
+      dylibInjections: 0
+    };
+  }
+  if (!db.platform.dayCounts || typeof db.platform.dayCounts !== 'object') db.platform.dayCounts = {};
+  if (!db.platform.online || typeof db.platform.online !== 'object') db.platform.online = {};
+  if (db.platform.dylibInjections == null) db.platform.dylibInjections = 0;
+  if (db.platform.totalVisitors == null) db.platform.totalVisitors = 0;
+  return db.platform;
+}
+
+function dayKey(d = new Date()) {
+  return d.toISOString().slice(0, 10);
+}
+
+function publicPlatformStats(db, { session = '', touch = false } = {}) {
+  const platform = ensurePlatform(db);
+  const now = Date.now();
+  const ONLINE_MS = 2 * 60 * 1000;
+  const sid = String(session || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+  if (touch && sid) {
+    const prev = platform.online[sid];
+    const isNew = !prev;
+    platform.online[sid] = now;
+    if (isNew) {
+      platform.totalVisitors = Number(platform.totalVisitors || 0) + 1;
+      const key = dayKey();
+      platform.dayCounts[key] = Number(platform.dayCounts[key] || 0) + 1;
+    }
+  }
+
+  // Prune stale online sessions + old day buckets.
+  for (const [id, seen] of Object.entries(platform.online)) {
+    if (!Number.isFinite(Number(seen)) || now - Number(seen) > ONLINE_MS * 3) {
+      delete platform.online[id];
+    }
+  }
+  const keys = Object.keys(platform.dayCounts).sort();
+  while (keys.length > 40) {
+    delete platform.dayCounts[keys.shift()];
+  }
+
+  let visitors24h = 0;
+  for (let i = 0; i < 2; i += 1) {
+    const d = new Date(now - i * 86400000);
+    visitors24h += Number(platform.dayCounts[dayKey(d)] || 0);
+  }
+
+  let totalDecrypts = 0;
+  for (const job of Object.values(db.jobs || {})) {
+    if (job && job.type === 'decrypt' && job.status === 'completed') totalDecrypts += 1;
+  }
+
+  const onlineNow = Object.values(platform.online)
+    .filter((seen) => Number.isFinite(Number(seen)) && now - Number(seen) <= ONLINE_MS)
+    .length;
+
+  const phoneWorkers = summarizePhoneWorkers(db, now);
+
+  return {
+    ok: true,
+    totalDecrypts,
+    dylibInjections: Number(platform.dylibInjections || 0),
+    totalVisitors: Number(platform.totalVisitors || 0),
+    visitors24h,
+    onlineNow,
+    phoneWorkersOnline: phoneWorkers.online,
+    phoneWorkersBusy: phoneWorkers.busy,
+    live: true
+  };
+}
+
+/** How long a phone worker heartbeat stays "online" without a refresh. */
+const WORKER_ONLINE_MS = 45 * 1000;
+
+function ensureWorkerState(install) {
+  if (!install.worker || typeof install.worker !== 'object' || Array.isArray(install.worker)) {
+    install.worker = {
+      lastBeatAt: null,
+      armed: false,
+      busy: false,
+      status: null,
+      link: null,
+      jobId: null,
+      systemVersion: null,
+      version: null,
+      build: null,
+      beatCount: 0
+    };
+  }
+  return install.worker;
+}
+
+function workerIsOnline(worker, now = Date.now()) {
+  if (!worker || !worker.lastBeatAt) return false;
+  const t = Date.parse(String(worker.lastBeatAt));
+  return Number.isFinite(t) && (now - t) <= WORKER_ONLINE_MS;
+}
+
+function publicWorkerView(worker, now = Date.now()) {
+  if (!worker) {
+    return {
+      online: false,
+      armed: false,
+      busy: false,
+      status: null,
+      link: null,
+      jobId: null,
+      lastBeatAt: null,
+      systemVersion: null,
+      version: null,
+      build: null,
+      beatCount: 0
+    };
+  }
+  const online = workerIsOnline(worker, now);
+  return {
+    online,
+    armed: online && worker.armed === true,
+    busy: online && worker.busy === true,
+    status: worker.status != null ? String(worker.status) : null,
+    link: worker.link != null ? String(worker.link) : null,
+    jobId: worker.jobId != null ? String(worker.jobId) : null,
+    lastBeatAt: worker.lastBeatAt || null,
+    systemVersion: worker.systemVersion || null,
+    version: worker.version || null,
+    build: worker.build || null,
+    beatCount: Number(worker.beatCount || 0)
+  };
+}
+
+function summarizePhoneWorkers(db, now = Date.now()) {
+  let online = 0;
+  let busy = 0;
+  let armed = 0;
+  for (const install of Object.values(db.installs || {})) {
+    const worker = install && install.worker;
+    if (!workerIsOnline(worker, now)) continue;
+    online += 1;
+    if (worker.armed) armed += 1;
+    if (worker.busy) busy += 1;
+  }
+  return { online, busy, armed };
+}
+
+function touchPhoneWorker(db, code, body = {}, req) {
+  const key = normalizeCode(code);
+  if (!db.installs[key]) {
+    db.installs[key] = {
+      code: key,
+      firstSeenAt: new Date().toISOString(),
+      lastSeenAt: new Date().toISOString(),
+      heartbeatCount: 0
+    };
+  }
+  const install = db.installs[key];
+  const worker = ensureWorkerState(install);
+  const nowIso = new Date().toISOString();
+  worker.lastBeatAt = nowIso;
+  worker.beatCount = Number(worker.beatCount || 0) + 1;
+  if (body.armed != null) worker.armed = Boolean(body.armed);
+  if (body.busy != null) worker.busy = Boolean(body.busy);
+  if (body.status != null) worker.status = String(body.status).slice(0, 240);
+  if (body.link != null) worker.link = String(body.link).slice(0, 40);
+  if (body.jobId != null) {
+    const jid = String(body.jobId || '').trim();
+    worker.jobId = jid || null;
+  }
+  if (body.systemVersion != null) worker.systemVersion = String(body.systemVersion).slice(0, 32);
+  if (body.version != null) worker.version = String(body.version).slice(0, 32);
+  if (body.build != null) worker.build = String(body.build).slice(0, 32);
+  install.lastSeenAt = nowIso;
+  // Soft census touch so admin "last seen" stays fresh while the worker is armed.
+  if (req) {
+    try { upsertInstall(db, key, body, req); } catch (_) {}
+  }
+  return publicWorkerView(worker);
+}
+
+app.get(['/v1/platform/stats', '/platform/stats'], (req, res) => {
+  const db = loadDb();
+  const session = String(req.query.session || '');
+  const stats = publicPlatformStats(db, { session, touch: false });
+  res.json(stats);
+});
+
+app.post(['/v1/platform/stats', '/platform/stats'], (req, res) => {
+  const db = loadDb();
+  const body = req.body || {};
+  const session = String(body.session || req.query.session || '');
+  const stats = publicPlatformStats(db, { session, touch: true });
+  saveDb(db);
+  res.json(stats);
+});
+
+app.get(['/v1/store/lookup', '/store/lookup'], async (req, res) => {
+  const raw = String(req.query.id || req.query.url || req.query.q || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  if (!raw) return res.status(400).json({ error: 'missing_id' });
+  try {
+    const app = await storeCatalog.resolveApp(raw, { country });
+    if (!app) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true, app });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
+app.get(['/v1/store/versions', '/store/versions'], async (req, res) => {
+  const id = String(req.query.id || req.query.adamId || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  if (!id) return res.status(400).json({ error: 'missing_id' });
+  try {
+    const versions = await storeCatalog.getAppVersions(id, { country });
+    res.json({ ok: true, adamId: storeCatalog.extractAdamID(id) || id, count: versions.length, versions });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
+function artifactPathFor(jobId) {
+  const safe = String(jobId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  return path.join(ARTIFACTS_DIR, `${safe}.ipa`);
+}
+
+function publicJobLogs(job) {
+  const history = Array.isArray(job && job.history) ? job.history : [];
+  return history.slice(-300).map((row) => {
+    const at = row && row.at ? String(row.at) : null;
+    const phase = row && row.phase != null ? String(row.phase) : null;
+    const status = row && row.status != null ? String(row.status) : null;
+    const message = row && row.message != null
+      ? String(row.message)
+      : (row && row.error ? String(row.error) : null);
+    const percent = row && row.percent != null && Number.isFinite(Number(row.percent))
+      ? Number(row.percent)
+      : null;
+    const uploadPercent = row && row.uploadPercent != null && Number.isFinite(Number(row.uploadPercent))
+      ? Number(row.uploadPercent)
+      : null;
+    return { at, phase, status, message, percent, uploadPercent };
+  });
+}
+
+function appendHistoryMessages(job, now, messages, opts = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length) return 0;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  let added = 0;
+  for (const raw of list) {
+    const message = String(raw == null ? '' : raw).trim();
+    if (!message) continue;
+    const prev = job.history[job.history.length - 1];
+    if (prev && prev.message === message && prev.phase === (opts.phase || job.phase)) {
+      prev.at = now;
+      continue;
+    }
+    job.history.push({
+      at: now,
+      phase: opts.phase || job.phase || null,
+      status: opts.status || job.status || null,
+      message,
+      percent: opts.percent != null && Number.isFinite(Number(opts.percent))
+        ? Number(opts.percent)
+        : null,
+      error: opts.error != null ? String(opts.error) : null
+    });
+    added += 1;
+  }
+  if (job.history.length > 500) job.history = job.history.slice(-500);
+  return added;
+}
+
+function publicJobView(job) {
+  if (!job) return null;
+  const meta = job.meta && typeof job.meta === 'object' ? job.meta : {};
+  return {
+    id: job.id,
+    type: job.type,
+    status: job.status,
+    phase: job.phase,
+    error: job.error || null,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    source: job.source || null,
+    logs: publicJobLogs(job),
+    meta: {
+      adamId: meta.adamId || null,
+      bundleId: meta.bundleId || null,
+      trackName: meta.trackName || null,
+      versionString: meta.versionString || null,
+      versionId: meta.versionId || null,
+      progressMessage: meta.progressMessage || null,
+      progressPercent: meta.progressPercent != null ? meta.progressPercent : null,
+      uploadPercent: meta.uploadPercent != null ? meta.uploadPercent : null,
+      fileName: meta.fileName || null,
+      fileBytes: meta.fileBytes != null ? meta.fileBytes : null,
+      artworkUrl: meta.artworkUrl || null
+    }
+  };
+}
+
+/** Website → queue decrypt for a phone AS License. */
+app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
+  const body = req.body || {};
+  const code = normalizeCode(body.code || body.license || '');
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({
+      error: 'invalid_code',
+      message: 'Provide the AS License from AirShare Settings on your phone'
+    });
+  }
+  const adamId = storeCatalog.extractAdamID(body.adamId || body.id || body.url || '')
+    || String(body.adamId || body.id || '').trim();
+  if (!adamId) {
+    return res.status(400).json({ error: 'missing_adam_id', message: 'Pick an App Store app first' });
+  }
+  const db = loadDb();
+  // Require a known install so we don't queue into the void.
+  if (!db.installs[code] && !db.licenses[code]) {
+    return res.status(404).json({
+      error: 'install_not_found',
+      message: 'That AS License has not checked in yet — open AirShare on the phone first'
+    });
+  }
+  if (isBanned(db, code)) {
+    return res.status(403).json({ error: 'banned', message: 'This AS License is banned' });
+  }
+  const features = resolveFeatures(db, code, premiumOf(db, code));
+  if (features.decrypt === false) {
+    return res.status(403).json({ error: 'decrypt_disabled', message: 'Decrypt is disabled for this license' });
+  }
+  const id = newJobId();
+  const now = new Date().toISOString();
+  const trackName = body.trackName != null ? String(body.trackName) : null;
+  const versionString = body.versionString != null ? String(body.versionString).trim() : null;
+  const versionId = body.versionId != null ? String(body.versionId).trim() : null;
+  if (!versionId) {
+    return res.status(400).json({
+      error: 'missing_version_id',
+      message: 'Pick a specific App Store version (evid) before decrypting'
+    });
+  }
+  const queueLabel = `Queued · ${trackName || adamId}`
+    + (versionString ? ` · ${versionString}` : '')
+    + ` · evid ${versionId}`;
+  const job = {
+    id,
+    code,
+    type: 'decrypt',
+    status: 'pending',
+    phase: 'queued',
+    source: 'web',
+    checkpoint: {},
+    meta: {
+      adamId: String(adamId),
+      bundleId: body.bundleId != null ? String(body.bundleId) : null,
+      trackName,
+      versionString,
+      versionId,
+      artworkUrl: body.artworkUrl != null ? String(body.artworkUrl) : null,
+      web: true
+    },
+    history: [{
+      at: now,
+      phase: 'queued',
+      status: 'pending',
+      message: queueLabel
+    }],
+    createdAt: now,
+    updatedAt: now
+  };
+  db.jobs[id] = job;
+  appendEvent(db, code, {
+    kind: 'decrypt',
+    message: `Web decrypt queued · ${trackName || adamId}${versionString ? ` · ${versionString}` : ''}`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { jobId: id, adamId, versionId, source: 'web' }
+  });
+  saveDb(db);
+  // Nudge any phone SSE wake listeners so claim is near-instant.
+  wakePendingJobListeners(code, { jobId: id, reason: 'queued' });
+  res.status(201).json({
+    ok: true,
+    job: publicJobView(job),
+    pollPath: `/v1/web/decrypt/${id}`,
+    downloadPath: `/v1/web/decrypt/${id}/download`
+  });
+});
+
+app.get(['/v1/web/decrypt/:id', '/web/decrypt/:id'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+  const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
+  res.json({
+    ok: true,
+    job: publicJobView(job),
+    downloadPath: hasArtifact && job.status === 'completed'
+      ? `/v1/web/decrypt/${id}/download`
+      : null
+  });
+});
+
+/** Live decrypt log stream (SSE) — phone progress patches appear as they land. */
+app.get(['/v1/web/decrypt/:id/stream', '/web/decrypt/:id/stream'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db0 = loadDb();
+  const job0 = db0.jobs[id];
+  if (!job0 || job0.source !== 'web') return res.status(404).json({ error: 'not_found' });
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  let closed = false;
+  let lastStamp = '';
+  const write = (payload) => {
+    if (closed) return;
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+  const tick = () => {
+    if (closed) return;
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job || job.source !== 'web') {
+      write({ ok: false, error: 'not_found' });
+      closed = true;
+      clearInterval(timer);
+      return res.end();
+    }
+    const view = publicJobView(job);
+    const stamp = `${job.updatedAt || ''}|${(view.logs || []).length}|${job.status}|${job.phase}`;
+    if (stamp !== lastStamp) {
+      lastStamp = stamp;
+      const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
+      write({
+        ok: true,
+        job: view,
+        downloadPath: hasArtifact && job.status === 'completed'
+          ? `/v1/web/decrypt/${id}/download`
+          : null
+      });
+    }
+    if (['completed', 'failed', 'cancelled'].includes(String(job.status || ''))) {
+      closed = true;
+      clearInterval(timer);
+      return res.end();
+    }
+  };
+  const timer = setInterval(tick, 700);
+  tick();
+  req.on('close', () => {
+    closed = true;
+    clearInterval(timer);
+  });
+});
+
+app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+  if (job.status !== 'completed') {
+    return res.status(409).json({ error: 'not_ready', status: job.status, phase: job.phase });
+  }
+  const file = artifactPathFor(id);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'artifact_missing' });
+  const name = (job.meta && job.meta.fileName)
+    ? String(job.meta.fileName).replace(/[^\w.\-]+/g, '_')
+    : `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.download(file, name);
+});
+
+// ─── Phone worker API (website decrypt / FairPlay job runners) ──────────────
+// Phones armed for decrypt.team report here so the site + admin can see capacity.
+
+const workerCliBanner = require('./workerCliBanner');
+
+function publicApiBase(req) {
+  const host = String(req.get('x-forwarded-host') || req.get('host') || 'decrypt.team')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (host.includes('decrypt.team')) return `${proto}://decrypt.team`;
+  if (host) return `${proto}://${host}`;
+  return 'https://decrypt.team';
+}
+
+function sendWorkerCliHelp(req, res, { status = 200 } = {}) {
+  const base = publicApiBase(req);
+  const color = String(req.query.color || '') === '1' || String(req.query.color || '') === 'true';
+  const body = workerCliBanner.helpText(base, { color });
+  res.status(status);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.send(body);
+}
+
+/** Branded CLI / curl splash — snail ASCII + command sheet. */
+app.get(['/cli', '/v1/cli', '/v1/worker/help', '/worker/help'], (req, res) => {
+  sendWorkerCliHelp(req, res);
+});
+
+/** Phone worker heartbeat — keep-alive while the website decrypt worker is armed. */
+app.post(['/v1/worker/heartbeat', '/worker/heartbeat'], (req, res) => {
+  const body = req.body || {};
+  const code = licenseCodeFrom(req, body);
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code or body.code required' });
+  }
+  const db = loadDb();
+  const worker = touchPhoneWorker(db, code, body, req);
+  const pending = pendingDecryptItemsForCode(db, normalizeCode(code));
+  saveDb(db);
+  res.json({
+    ok: true,
+    worker,
+    pendingCount: pending.length,
+    nextJobId: pending[0] ? pending[0].id : null,
+    pollHintMs: 4000,
+    onlineWindowMs: WORKER_ONLINE_MS
+  });
+});
+
+/** Phone worker self-status (same AS License). Bare GET → branded CLI help for curl. */
+app.get(['/v1/worker', '/worker', '/v1/worker/status', '/worker/status'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    // curl https://decrypt.team/v1/worker  → snail + commands
+    const accept = String(req.get('accept') || '').toLowerCase();
+    if (accept.includes('application/json') && !accept.includes('text/plain')) {
+      return res.status(400).json({
+        error: 'invalid_code',
+        message: 'X-AS-Code required — or GET /cli for the branded help sheet'
+      });
+    }
+    return sendWorkerCliHelp(req, res);
+  }
+  const db = loadDb();
+  const key = normalizeCode(code);
+  const install = db.installs[key] || null;
+  const worker = publicWorkerView(install && install.worker);
+  const pending = pendingDecryptItemsForCode(db, key);
+  res.json({
+    ok: true,
+    worker,
+    pendingCount: pending.length,
+    nextJobId: pending[0] ? pending[0].id : null,
+    onlineWindowMs: WORKER_ONLINE_MS
+  });
+});
+
+/** Public capacity snapshot for decrypt.team (no codes leaked). */
+app.get(['/v1/worker/online', '/worker/online'], (_req, res) => {
+  const db = loadDb();
+  const now = Date.now();
+  const summary = summarizePhoneWorkers(db, now);
+  res.json({
+    ok: true,
+    online: summary.online,
+    busy: summary.busy,
+    armed: summary.armed,
+    idle: Math.max(0, summary.armed - summary.busy),
+    onlineWindowMs: WORKER_ONLINE_MS,
+    at: new Date(now).toISOString()
+  });
+});
+
+/** Admin: every phone worker with a recent beat. */
+app.get('/admin/workers', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const db = loadDb();
+  const now = Date.now();
+  const items = Object.values(db.installs || {})
+    .map((install) => {
+      const worker = publicWorkerView(install && install.worker, now);
+      if (!worker.lastBeatAt) return null;
+      return {
+        code: install.code,
+        deviceModel: install.deviceModel || null,
+        systemVersion: install.systemVersion || worker.systemVersion || null,
+        lastSeenAt: install.lastSeenAt || null,
+        worker
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => String(b.worker.lastBeatAt || '').localeCompare(String(a.worker.lastBeatAt || '')));
+  res.json({
+    ok: true,
+    count: items.length,
+    online: items.filter((row) => row.worker.online).length,
+    items
+  });
+});
+
+/** In-memory SSE listeners keyed by AS License — wake phones when a web job is queued. */
+const pendingJobWakeListeners = new Map(); // code -> Set<res>
+
+function pendingDecryptItemsForCode(db, code) {
+  return Object.values(db.jobs || {})
+    .filter((j) => j
+      && j.code === code
+      && j.type === 'decrypt'
+      && (j.status === 'pending' || (j.status === 'claimed' && j.claimedBy === code)))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+    .slice(0, 10)
+    .map((j) => ({
+      id: j.id,
+      type: j.type,
+      status: j.status,
+      phase: j.phase,
+      source: j.source || null,
+      meta: j.meta || {},
+      createdAt: j.createdAt,
+      updatedAt: j.updatedAt
+    }));
+}
+
+function wakePendingJobListeners(code, extra) {
+  const key = normalizeCode(code || '');
+  if (!key) return;
+  const set = pendingJobWakeListeners.get(key);
+  if (!set || set.size === 0) return;
+  const db = loadDb();
+  const items = pendingDecryptItemsForCode(db, key);
+  const payload = JSON.stringify({
+    ok: true,
+    wake: true,
+    count: items.length,
+    items,
+    ...(extra && typeof extra === 'object' ? extra : {})
+  });
+  for (const res of set) {
+    try {
+      res.write(`data: ${payload}\n\n`);
+    } catch (_) {
+      set.delete(res);
+    }
+  }
+  if (set.size === 0) pendingJobWakeListeners.delete(key);
+}
+
+/** Phone worker: list pending web decrypt jobs for this AS License. */
+app.get(['/v1/jobs/pending', '/jobs/pending'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const db = loadDb();
+  const items = pendingDecryptItemsForCode(db, code);
+  res.json({ ok: true, count: items.length, items });
+});
+
+/**
+ * Phone worker wake channel (SSE).
+ * Stays open while the website decrypt worker is armed; server pushes when a job is queued.
+ * Polling remains as a fallback on the client.
+ */
+app.get(['/v1/jobs/pending/stream', '/jobs/pending/stream'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const key = normalizeCode(code);
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  let closed = false;
+  let lastStamp = '';
+  const write = (payload) => {
+    if (closed) return;
+    try {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    } catch (_) {
+      closed = true;
+    }
+  };
+  const snapshot = () => {
+    if (closed) return;
+    const db = loadDb();
+    const items = pendingDecryptItemsForCode(db, key);
+    const stamp = items.map((j) => `${j.id}:${j.status}:${j.updatedAt || ''}`).join('|');
+    if (stamp !== lastStamp) {
+      lastStamp = stamp;
+      write({ ok: true, wake: items.length > 0, count: items.length, items });
+    } else {
+      // Comment keepalive so proxies don't idle-drop the socket.
+      try { res.write(`: ping\n\n`); } catch (_) { closed = true; }
+    }
+  };
+
+  if (!pendingJobWakeListeners.has(key)) pendingJobWakeListeners.set(key, new Set());
+  pendingJobWakeListeners.get(key).add(res);
+
+  const timer = setInterval(snapshot, 15000);
+  snapshot();
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(timer);
+    const set = pendingJobWakeListeners.get(key);
+    if (set) {
+      set.delete(res);
+      if (set.size === 0) pendingJobWakeListeners.delete(key);
+    }
+  };
+  req.on('close', cleanup);
+  req.on('error', cleanup);
+});
+
+app.post(['/v1/jobs/:id/claim', '/jobs/:id/claim'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+  if (!['pending', 'claimed'].includes(job.status)) {
+    return res.status(409).json({ error: 'not_claimable', status: job.status });
+  }
+  const now = new Date().toISOString();
+  job.status = 'claimed';
+  job.phase = 'claimed';
+  job.claimedBy = code;
+  job.claimedAt = now;
+  job.updatedAt = now;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  job.history.push({ at: now, phase: 'claimed', status: 'claimed', message: 'Claimed by phone · ' + code });
+  db.jobs[id] = job;
+  saveDb(db);
+  res.json({ ok: true, job });
+});
+
+function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, req) {
+  try {
+    fs.renameSync(tmp, dest);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    return { error: 'write_failed', message: String(err && err.message || err), status: 500 };
+  }
+  const now = new Date().toISOString();
+  const safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_');
+  job.meta = {
+    ...(job.meta || {}),
+    artifactReady: true,
+    fileName: safeName,
+    fileBytes: bytes,
+    uploadedAt: now,
+    uploadChunkNext: null,
+    uploadPercent: 100,
+    progressPercent: 100,
+    progressMessage: `IPA ready · ${safeName}`
+  };
+  job.status = 'completed';
+  job.phase = 'uploaded';
+  job.error = null;
+  job.updatedAt = now;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  job.history.push({
+    at: now,
+    phase: 'uploaded',
+    status: 'completed',
+    message: `IPA ready · ${safeName} · ${bytes} bytes`,
+    percent: 100,
+    uploadPercent: 100,
+    bytes
+  });
+  db.jobs[id] = job;
+  appendEvent(db, code, {
+    kind: 'decrypt',
+    message: `Web decrypt uploaded · ${safeName} · ${bytes} bytes`,
+    ip: clientIP(req),
+    deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+    meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web' }
+  });
+  saveDb(db);
+  return {
+    ok: true,
+    job: publicJobView(job),
+    downloadPath: `/v1/web/decrypt/${id}/download`,
+    bytes
+  };
+}
+
+/**
+ * Phone uploads decrypted IPA bytes (raw body).
+ * Supports one-shot uploads and chunked uploads (X-AS-Chunk-Index / X-AS-Chunk-Total)
+ * so large IPAs survive Apache's short ProxyTimeout.
+ */
+app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+  // Allow retry after a timed-out / failed upload attempt.
+  const status = String(job.status || '');
+  if (!['pending', 'claimed', 'running', 'failed'].includes(status) && status !== 'completed') {
+    return res.status(409).json({ error: 'not_uploadable', status });
+  }
+  if (status === 'completed' && job.meta && job.meta.artifactReady && fs.existsSync(artifactPathFor(id))) {
+    return res.json({
+      ok: true,
+      job: publicJobView(job),
+      downloadPath: `/v1/web/decrypt/${id}/download`,
+      bytes: job.meta.fileBytes || 0,
+      already: true
+    });
+  }
+
+  if (!fs.existsSync(ARTIFACTS_DIR)) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+  const dest = artifactPathFor(id);
+  const chunkIndexRaw = req.get('x-as-chunk-index');
+  const chunkTotalRaw = req.get('x-as-chunk-total');
+  const chunked = chunkIndexRaw != null && String(chunkIndexRaw).trim() !== ''
+    && chunkTotalRaw != null && String(chunkTotalRaw).trim() !== '';
+  const chunkIndex = chunked ? Number(chunkIndexRaw) : 0;
+  const chunkTotal = chunked ? Number(chunkTotalRaw) : 1;
+  if (chunked && (!Number.isInteger(chunkIndex) || !Number.isInteger(chunkTotal)
+      || chunkTotal < 1 || chunkIndex < 0 || chunkIndex >= chunkTotal)) {
+    return res.status(400).json({ error: 'invalid_chunk', message: 'Bad X-AS-Chunk-Index / X-AS-Chunk-Total' });
+  }
+
+  const fileName = String(
+    req.get('x-as-filename')
+    || req.query.fileName
+    || `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`
+  ).replace(/[^\w.\-]+/g, '_');
+  const tmp = chunked ? `${dest}.part` : `${dest}.tmp-${process.pid}-${Date.now()}`;
+
+  if (chunked) {
+    const expected = (job.meta && job.meta.uploadChunkNext != null)
+      ? Number(job.meta.uploadChunkNext)
+      : 0;
+    if (chunkIndex === 0) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+    } else if (chunkIndex !== expected) {
+      return res.status(409).json({
+        error: 'chunk_out_of_order',
+        message: `Expected chunk ${expected}, got ${chunkIndex}`,
+        expected
+      });
+    } else if (!fs.existsSync(tmp)) {
+      return res.status(409).json({ error: 'chunk_missing_base', message: 'Start again from chunk 0' });
+    }
+  }
+
+  let bytes = 0;
+  let settled = false;
+  let baseBytes = 0;
+  if (chunked && chunkIndex > 0 && fs.existsSync(tmp)) {
+    try { baseBytes = fs.statSync(tmp).size; } catch (_) { baseBytes = 0; }
+  }
+  const fail = (statusCode, error, message) => {
+    if (settled) return;
+    settled = true;
+    if (!chunked) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+    }
+    if (!res.headersSent) res.status(statusCode).json({ error, message });
+  };
+  const out = fs.createWriteStream(tmp, chunked && chunkIndex > 0 ? { flags: 'a' } : { flags: 'w' });
+  req.on('data', (chunk) => {
+    bytes += chunk.length;
+    if (baseBytes + bytes > MAX_ARTIFACT_BYTES) {
+      req.destroy();
+      out.destroy();
+      fail(413, 'too_large', `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`);
+    }
+  });
+  req.on('error', () => fail(400, 'upload_failed', 'Request stream error'));
+  out.on('error', () => fail(500, 'write_failed', 'Could not write artifact'));
+  out.on('finish', () => {
+    if (settled) return;
+    settled = true;
+    let totalBytes = bytes;
+    if (chunked) {
+      try { totalBytes = fs.statSync(tmp).size; } catch (_) {}
+      // Chunk fill is the upload indicator; overall job % stays >= 99 so it never
+      // jumps backward after decrypt finished at 98.
+      const uploadFill = Math.max(
+        1,
+        Math.min(100, Math.round(((chunkIndex + 1) / chunkTotal) * 100))
+      );
+      const prevPct = Number(job.meta && job.meta.progressPercent);
+      const overallPct = Math.max(Number.isFinite(prevPct) ? prevPct : 0, 99);
+      const uploadMsg = `Uploading chunk ${chunkIndex + 1}/${chunkTotal} · upload ${uploadFill}%`;
+      const nowUpload = new Date().toISOString();
+      job.meta = {
+        ...(job.meta || {}),
+        fileName,
+        uploadChunkNext: chunkIndex + 1,
+        uploadPercent: uploadFill,
+        progressMessage: `${uploadMsg} · ${overallPct}%`,
+        progressPercent: overallPct
+      };
+      job.status = 'running';
+      job.phase = 'uploading';
+      job.error = null;
+      job.updatedAt = nowUpload;
+      job.history = Array.isArray(job.history) ? job.history : [];
+      job.history.push({
+        at: nowUpload,
+        phase: 'uploading',
+        status: 'running',
+        message: uploadMsg,
+        percent: overallPct,
+        uploadPercent: uploadFill
+      });
+      if (job.history.length > 500) job.history = job.history.slice(-500);
+      db.jobs[id] = job;
+      if (chunkIndex + 1 < chunkTotal) {
+        saveDb(db);
+        return res.json({
+          ok: true,
+          chunk: chunkIndex,
+          next: chunkIndex + 1,
+          total: chunkTotal,
+          bytes: totalBytes
+        });
+      }
+      const done = finalizeArtifactUpload(db, job, id, code, dest, tmp, totalBytes, fileName, req);
+      if (done.error) return res.status(done.status || 500).json(done);
+      return res.json(done);
+    }
+    const done = finalizeArtifactUpload(db, job, id, code, dest, tmp, totalBytes, fileName, req);
+    if (done.error) return res.status(done.status || 500).json(done);
+    return res.json(done);
+  });
+  req.pipe(out);
+});
+
 // Durable jobs — client reports decrypt/sign/install checkpoints for resume.
 // POST /v1/jobs  { code, type, phase?, checkpoint?, meta? }
 app.post(['/v1/jobs', '/jobs'], (req, res) => {
@@ -3122,6 +5511,8 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   if (!job) return res.status(404).json({ error: 'job_not_found' });
   const body = req.body || {};
   const now = new Date().toISOString();
+  // Capture before meta merge — otherwise a backward client % overwrites and can't clamp.
+  const prevProgress = Number(job.meta && job.meta.progressPercent);
   if (body.phase != null) job.phase = String(body.phase);
   if (body.status != null) job.status = String(body.status);
   if (body.checkpoint && typeof body.checkpoint === 'object') {
@@ -3129,17 +5520,53 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   }
   if (body.meta && typeof body.meta === 'object') {
     job.meta = { ...(job.meta || {}), ...body.meta };
+    // logLines are streamed into history — don't keep the batch on meta forever.
+    if (job.meta && Object.prototype.hasOwnProperty.call(job.meta, 'logLines')) {
+      delete job.meta.logLines;
+    }
   }
   if (body.error != null) job.error = String(body.error);
   job.updatedAt = now;
   job.history = Array.isArray(job.history) ? job.history : [];
-  job.history.push({
-    at: now,
+
+  const rawLogLines = []
+    .concat(Array.isArray(body.logLines) ? body.logLines : [])
+    .concat(body.meta && Array.isArray(body.meta.logLines) ? body.meta.logLines : []);
+  const appendedLogs = appendHistoryMessages(job, now, rawLogLines, {
     phase: job.phase,
-    status: job.status,
-    error: job.error || null
+    status: job.status
   });
-  if (job.history.length > 100) job.history = job.history.slice(-100);
+
+  const progressMessage = (body.meta && body.meta.progressMessage != null)
+    ? String(body.meta.progressMessage)
+    : (body.checkpoint && body.checkpoint.message != null
+      ? String(body.checkpoint.message)
+      : null);
+  let progressPercent = (body.meta && body.meta.progressPercent != null)
+    ? Number(body.meta.progressPercent)
+    : (body.checkpoint && body.checkpoint.percent != null
+      ? Number(body.checkpoint.percent)
+      : null);
+  // Progress only moves forward — never jump backward (upload used to reset 98 → 90).
+  if (Number.isFinite(progressPercent) && Number.isFinite(prevProgress) && progressPercent < prevProgress) {
+    progressPercent = prevProgress;
+  }
+  if (Number.isFinite(progressPercent)) {
+    job.meta = { ...(job.meta || {}), progressPercent };
+  }
+  if (progressMessage || body.error != null || !appendedLogs) {
+    const logMessage = progressMessage
+      || (body.error != null ? String(body.error) : null)
+      || (!appendedLogs ? `${job.phase || 'update'} · ${job.status || 'running'}` : null);
+    if (logMessage) {
+      appendHistoryMessages(job, now, [logMessage], {
+        phase: job.phase,
+        status: job.status,
+        percent: Number.isFinite(progressPercent) ? progressPercent : null,
+        error: job.error || null
+      });
+    }
+  }
   db.jobs[id] = job;
   if (['failed', 'completed', 'cancelled'].includes(job.status)) {
     appendEvent(db, job.code, {
@@ -3187,9 +5614,49 @@ app.get('/admin/jobs', (req, res) => {
   res.json({ ok: true, count: items.length, items });
 });
 
+function applyBootstrapOperators(db) {
+  const codes = [...new Set(
+    [...BOOTSTRAP_OPERATORS, ...SEEDED_OPERATORS]
+      .map(normalizeCode)
+      .filter(isLicenseCode)
+  )];
+  let changed = 0;
+  for (const code of codes) {
+    const prev = db.licenses[code] || { role: 'standard', note: null };
+    if (canonicalizeRole(String(prev.role || 'standard').toLowerCase()) === 'admin') {
+      continue;
+    }
+    db.licenses[code] = {
+      ...prev,
+      role: 'admin',
+      note: prev.note || 'Bootstrap Administration',
+      updatedAt: new Date().toISOString()
+    };
+    appendEvent(db, code, {
+      kind: 'role',
+      message: 'Role → admin (bootstrap)',
+      meta: { source: 'bootstrap' }
+    });
+    changed += 1;
+  }
+  return changed;
+}
+
 fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!fs.existsSync(ARTIFACTS_DIR)) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
 if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
+
+{
+  const db = loadDb();
+  const promoted = applyBootstrapOperators(db);
+  if (promoted > 0) {
+    saveDb(db);
+    console.log(`unl-license-api: bootstrapped ${promoted} admin license(s)`);
+  }
+}
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`unl-license-api listening on 127.0.0.1:${PORT}`);
+  console.log('unl-license-api: mail routes ready at GET /v1/mail');
 });

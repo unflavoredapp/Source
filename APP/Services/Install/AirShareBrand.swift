@@ -6,6 +6,8 @@ enum AirShareBrand {
     static let displayName = "AirShare"
     static let domain = "airshare.lol"
     static let siteURL = URL(string: "https://airshare.lol")!
+    static let delvekURL = URL(string: "https://delvek.net")!
+    static let delvekDomain = "delvek.net"
     /// AS License / update / admin API origin (DNS + TLS on airshare.lol).
     static let apiBaseURL = URL(string: "https://airshare.lol")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }

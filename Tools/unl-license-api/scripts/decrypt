@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Branded Decrypt.team phone-worker CLI alias.
+# Shows the snail banner + commands on bare invoke / --help.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+exec "$ROOT/scripts/phone-worker.sh" "$@"

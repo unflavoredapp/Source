@@ -24,7 +24,9 @@ struct InstallMethodSettingsView: View {
     @AppStorage("APP.uploadChunkMB") private var chunkMB = 4
     @AppStorage(BackgroundKeepAlive.enabledKey) private var keepAlive = true
     @AppStorage(BackgroundKeepAlive.songTitleKey) private var songTitle = ""
+    @AppStorage(RemoteDecryptWorker.enabledKey) private var webDecryptWorker = true
     @ObservedObject private var keepAliveEngine = BackgroundKeepAlive.shared
+    @ObservedObject private var webDecrypt = RemoteDecryptWorker.shared
     @ObservedObject private var appStoreCtl = AppStoreCtl.shared
     @AppStorage(AppStoreCtl.preferredKey) private var preferAppStoreCtl = false
     @State private var songError: String?
@@ -133,6 +135,7 @@ struct InstallMethodSettingsView: View {
                 }
                 chunkCard
                 keepAliveCard
+                webDecryptWorkerCard
                 songCard
                 StorageCleanCard()
                     .environmentObject(themeManager)
@@ -603,10 +606,65 @@ struct InstallMethodSettingsView: View {
             }
             Spacer(minLength: 4)
             Toggle("", isOn: $keepAlive).labelsHidden().tint(accent)
+                .onChange(of: keepAlive) { on in
+                    if on, webDecryptWorker {
+                        RemoteDecryptWorker.shared.setEnabled(true)
+                    } else if !on {
+                        BackgroundKeepAlive.shared.end(BackgroundKeepAlive.webDecryptHoldID)
+                    }
+                }
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(panel))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(hairline, lineWidth: 1))
+    }
+
+    private var webDecryptWorkerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: "globe").font(.system(size: 17, weight: .semibold)).foregroundStyle(accent)
+                    .frame(width: 38, height: 38)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Website decrypt worker").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                    Text("Keep AirShare open in the background so airshare.lol jobs poll without staying on-screen.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Toggle("", isOn: $webDecryptWorker).labelsHidden().tint(accent)
+                    .onChange(of: webDecryptWorker) { on in
+                        RemoteDecryptWorker.shared.setEnabled(on)
+                    }
+            }
+            if webDecryptWorker {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(webDecrypt.isBusy ? Color.orange : (webDecrypt.isArmed && keepAlive ? Color.green : Color.secondary))
+                        .frame(width: 8, height: 8)
+                    Text(webDecryptStatusLine)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .padding(.leading, 50)
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(panel))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(hairline, lineWidth: 1))
+    }
+
+    private var webDecryptStatusLine: String {
+        if !keepAlive {
+            return "Turn on “Finish installs in background” so the worker can stay alive."
+        }
+        if webDecrypt.isBusy {
+            return webDecrypt.lastStatus ?? "Working…"
+        }
+        if webDecrypt.isArmed {
+            return webDecrypt.lastStatus ?? "Armed · polling every 12s"
+        }
+        return "Off"
     }
 
     private var tipCard: some View {

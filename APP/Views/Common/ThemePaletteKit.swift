@@ -11,7 +11,7 @@ enum PaletteChrome {
     static let keyAccent = "theme_accent_hex"
     static let keyDark = "theme_dark"
     static let keyBackground = "theme_background"
-    static let defaultAccent = "64CCFF"
+    static let defaultAccent = "1C87FB"
 
     static var isDark: Bool {
         if UserDefaults.standard.object(forKey: keyDark) != nil {
@@ -159,7 +159,7 @@ final class ThemePaletteController: ObservableObject {
     var accent: Color { Color(hex: accentHex) }
     var colorScheme: ColorScheme { isDark ? .dark : .light }
 
-    static let presets: [String] = ["458FF7", "2ED9C3", "64CCFF", "B366FF", "FF9A1F", "FFA773", "FF66B2", "90EE90", "FFCC00", "FF453A", "FFFFFF"]
+    static let presets: [String] = ["1C87FB", "458FF7", "2ED9C3", "64CCFF", "B366FF", "FF9A1F", "FFA773", "FF66B2", "90EE90", "FFCC00", "FF453A", "FFFFFF"]
 }
 
 // MARK: - Palette button (top bar)

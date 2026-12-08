@@ -274,6 +274,7 @@
               </label>
               <button type="button" data-grant="${u.code}">Grant premium</button>
               <button class="ghost" type="button" data-revoke="${u.code}">Revoke premium</button>
+              <button class="ghost" type="button" data-delete="${u.code}" style="color:#f87171">Delete account</button>
             </div>
           </div>
         </details>`;
@@ -350,6 +351,14 @@
         }
         if (t.dataset.revoke) {
           await api('PUT', '/admin/licenses/' + encodeURIComponent(t.dataset.revoke) + '/premium', { premium: false });
+          await refresh();
+        }
+        if (t.dataset.delete) {
+          const code = t.dataset.delete;
+          if (!confirm('Permanently delete ' + code + '? Install, role, Apple IDs, certs, and jobs will be removed.')) {
+            return;
+          }
+          await api('DELETE', '/admin/users/' + encodeURIComponent(code));
           await refresh();
         }
       } catch (e) {

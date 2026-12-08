@@ -1,0 +1,574 @@
+import Foundation
+import Network
+import UIKit
+import UserNotifications
+
+/// Polls airshare.lol for website-queued decrypt jobs, runs the same
+/// Store → native grab/decrypt pipeline as the app, then uploads the IPA.
+///
+/// When armed, holds `BackgroundKeepAlive` (silent audio) so the process
+/// keeps running after you leave AirShare — same path as native installs.
+/// Also keeps an SSE wake channel open so queued jobs are claimed near-instantly.
+@MainActor
+final class RemoteDecryptWorker: ObservableObject {
+    static let shared = RemoteDecryptWorker()
+    static let enabledKey = "APP.webDecryptWorker"
+    static var isEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    }
+
+    @Published private(set) var isBusy = false
+    @Published private(set) var isArmed = false
+    @Published private(set) var lastStatus: String?
+
+    private var timer: Timer?
+    /// Fallback poll — SSE wake is primary; this covers dropped streams.
+    private let pollInterval: TimeInterval = 4
+    /// Capacity heartbeat so decrypt.team /admin can see this phone online.
+    private var heartbeatTimer: Timer?
+    private let heartbeatInterval: TimeInterval = 15
+    private var activeObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private let pathMonitor = NWPathMonitor()
+    private var networkPath: NWPath?
+    private var wakeTask: Task<Void, Never>?
+    private var activeJobId: String?
+
+    /// Coalesce noisy progress / log patches so decrypt isn't stalled on VPS round-trips.
+    private let patchMinInterval: TimeInterval = 1.5
+    private var lastProgressFlushAt: Date = .distantPast
+    private var pendingProgressMessage: String?
+    private var pendingProgressPercent: Int?
+    private var pendingLogLines: [String] = []
+    private var progressFlushTask: Task<Void, Never>?
+
+    private init() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                self?.networkPath = path
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "app.webdecrypt.netpath"))
+    }
+
+    /// True when the phone has a satisfied Wi‑Fi / ethernet path (best for Store + upload).
+    private var onFastLink: Bool {
+        guard let path = networkPath, path.status == .satisfied else { return false }
+        if path.isExpensive || path.isConstrained { return false }
+        return path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
+    }
+
+    func start() {
+        applyEnabledState()
+    }
+
+    func stop() {
+        stopWakeStream()
+        stopWorkerHeartbeat(final: true)
+        disarmKeepAlive()
+        timer?.invalidate()
+        timer = nil
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+            self.activeObserver = nil
+        }
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
+            self.backgroundObserver = nil
+        }
+        progressFlushTask?.cancel()
+        progressFlushTask = nil
+        endBackgroundTask()
+        isArmed = false
+        activeJobId = nil
+    }
+
+    /// Call when the Settings toggle flips.
+    func setEnabled(_ on: Bool) {
+        Self.isEnabled = on
+        applyEnabledState()
+    }
+
+    private func applyEnabledState() {
+        guard Self.isEnabled else {
+            stop()
+            lastStatus = "Website decrypt worker off"
+            return
+        }
+        armPolling()
+        armKeepAlive()
+        isArmed = true
+        renewArmedBackgroundTask()
+        startWakeStream()
+        startWorkerHeartbeat()
+        if lastStatus == nil || lastStatus == "Website decrypt worker off" {
+            lastStatus = onFastLink
+                ? "Website decrypt worker armed · Wi‑Fi"
+                : "Website decrypt worker armed · prefer Wi‑Fi for speed"
+        }
+        Task {
+            await beatWorker()
+            await tick()
+        }
+    }
+
+    private func startWorkerHeartbeat() {
+        if heartbeatTimer == nil {
+            heartbeatTimer = Timer.scheduledTimer(withTimeInterval: heartbeatInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    await self?.beatWorker()
+                }
+            }
+            if let heartbeatTimer {
+                RunLoop.main.add(heartbeatTimer, forMode: .common)
+            }
+        }
+    }
+
+    private func stopWorkerHeartbeat(final: Bool) {
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+        if final {
+            Task { await beatWorker(armedOverride: false, busyOverride: false) }
+        }
+    }
+
+    private func beatWorker(armedOverride: Bool? = nil, busyOverride: Bool? = nil) async {
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else { return }
+        let armed = armedOverride ?? (Self.isEnabled && isArmed)
+        let busy = busyOverride ?? isBusy
+        _ = await UnLAPIClient.workerHeartbeat(
+            code: code,
+            armed: armed,
+            busy: busy,
+            status: lastStatus,
+            link: onFastLink ? "wifi" : "other",
+            jobId: activeJobId
+        )
+    }
+
+    private func armPolling() {
+        if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    await self?.tick()
+                }
+            }
+            if let timer {
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        }
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.armKeepAlive()
+                    self?.renewArmedBackgroundTask()
+                    self?.startWakeStream()
+                    await self?.tick()
+                }
+            }
+        }
+        if backgroundObserver == nil {
+            backgroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.armKeepAlive()
+                    self?.renewArmedBackgroundTask()
+                    await self?.tick()
+                }
+            }
+        }
+    }
+
+    private func armKeepAlive() {
+        guard Self.isEnabled, BackgroundKeepAlive.enabled else { return }
+        BackgroundKeepAlive.shared.begin(BackgroundKeepAlive.webDecryptHoldID)
+    }
+
+    private func disarmKeepAlive() {
+        BackgroundKeepAlive.shared.end(BackgroundKeepAlive.webDecryptHoldID)
+    }
+
+    private func startWakeStream() {
+        guard Self.isEnabled else { return }
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else { return }
+        if wakeTask != nil { return }
+        wakeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, Self.isEnabled else { break }
+                await UnLAPIClient.listenPendingJobWake(code: code) { [weak self] items in
+                    // Don't await process here — keep the SSE read loop draining.
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if let job = items.first(where: {
+                            ($0.status ?? "") == "pending" || ($0.status ?? "") == "claimed"
+                        }) {
+                            await self.process(job: job, code: code)
+                        } else {
+                            await self.tick()
+                        }
+                    }
+                }
+                // Stream dropped — brief backoff then reconnect.
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+            await MainActor.run { [weak self] in
+                self?.wakeTask = nil
+            }
+        }
+    }
+
+    private func stopWakeStream() {
+        wakeTask?.cancel()
+        wakeTask = nil
+    }
+
+    func tick() async {
+        guard Self.isEnabled else { return }
+        guard !isBusy else { return }
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else { return }
+        // Feature kill-switch — honor server entitlement.
+        if InstallFingerprintStore.shared.featureEnabled("decrypt") == false {
+            return
+        }
+        // Re-assert keep-alive each poll so a settings flip / audio interrupt can't drop us.
+        armKeepAlive()
+        renewArmedBackgroundTask()
+        guard let jobs = await UnLAPIClient.fetchPendingJobs(code: code), !jobs.isEmpty else {
+            return
+        }
+        guard let job = jobs.first(where: { ($0.status ?? "") == "pending" || ($0.status ?? "") == "claimed" }) else {
+            return
+        }
+        await process(job: job, code: code)
+    }
+
+    /// Hold a renewing UIBackgroundTask while armed so claim polls keep firing between jobs.
+    private func renewArmedBackgroundTask() {
+        guard Self.isEnabled, isArmed else { return }
+        beginBackgroundTask(named: "web-decrypt-armed")
+    }
+
+    private func beginBackgroundTask(named name: String) {
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.endBackgroundTask()
+                // iOS is about to suspend — re-assert audio keep-alive and try one more claim tick.
+                guard Self.isEnabled, self.isArmed else { return }
+                self.armKeepAlive()
+                self.beginBackgroundTask(named: "web-decrypt-armed-renew")
+                await self.tick()
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    private func notifyBackground(title: String, body: String) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        if #available(iOS 15.0, *) { content.interruptionLevel = .passive }
+        let request = UNNotificationRequest(
+            identifier: "app.webdecrypt.\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        Task { try? await UNUserNotificationCenter.current().add(request) }
+    }
+
+    // MARK: - Progress patch throttle
+
+    private func resetProgressGate() {
+        progressFlushTask?.cancel()
+        progressFlushTask = nil
+        lastProgressFlushAt = .distantPast
+        pendingProgressMessage = nil
+        pendingProgressPercent = nil
+        pendingLogLines = []
+    }
+
+    private func enqueueProgress(
+        jobId: String,
+        message: String,
+        percent: Int?,
+        force: Bool = false
+    ) {
+        lastStatus = message
+        pendingProgressMessage = message
+        if let percent { pendingProgressPercent = percent }
+        scheduleProgressFlush(jobId: jobId, force: force)
+    }
+
+    private func enqueueLogs(jobId: String, lines: [String]) {
+        pendingLogLines.append(contentsOf: lines)
+        if pendingLogLines.count > 80 {
+            pendingLogLines = Array(pendingLogLines.suffix(80))
+        }
+        scheduleProgressFlush(jobId: jobId, force: false)
+    }
+
+    private func scheduleProgressFlush(jobId: String, force: Bool) {
+        let due = force || Date().timeIntervalSince(lastProgressFlushAt) >= patchMinInterval
+        if due {
+            progressFlushTask?.cancel()
+            progressFlushTask = nil
+            Task { await flushProgress(jobId: jobId) }
+            return
+        }
+        guard progressFlushTask == nil else { return }
+        let delay = max(0.05, patchMinInterval - Date().timeIntervalSince(lastProgressFlushAt))
+        progressFlushTask = Task { [weak self] in
+            let ns = UInt64(delay * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled else { return }
+            await self?.flushProgress(jobId: jobId)
+        }
+    }
+
+    private func flushProgress(jobId: String) async {
+        progressFlushTask = nil
+        let message = pendingProgressMessage
+        let percent = pendingProgressPercent
+        let logs = pendingLogLines
+        pendingProgressMessage = nil
+        pendingProgressPercent = nil
+        pendingLogLines = []
+        guard message != nil || !logs.isEmpty else { return }
+        lastProgressFlushAt = Date()
+        var meta: [String: Any] = [:]
+        if let message { meta["progressMessage"] = message }
+        if let percent { meta["progressPercent"] = percent }
+        if !logs.isEmpty { meta["logLines"] = logs }
+        var checkpoint: [String: Any]? = nil
+        if let message {
+            checkpoint = ["message": message]
+            if let percent { checkpoint?["percent"] = percent }
+        }
+        _ = await UnLAPIClient.patchJob(
+            id: jobId,
+            phase: "decrypting",
+            status: "running",
+            checkpoint: checkpoint,
+            meta: meta.isEmpty ? nil : meta
+        )
+    }
+
+    private func process(job: UnLAPIClient.PendingDecryptJob, code: String) async {
+        guard !isBusy else { return }
+        isBusy = true
+        activeJobId = job.id
+        resetProgressGate()
+        armKeepAlive()
+        beginBackgroundTask(named: "web-decrypt-\(job.id)")
+        await beatWorker()
+        defer {
+            isBusy = false
+            activeJobId = nil
+            resetProgressGate()
+            // Hand the background budget back to the armed poll loop.
+            renewArmedBackgroundTask()
+            Task { await beatWorker() }
+        }
+        let jobId = job.id
+        let linkNote = onFastLink ? "" : " · prefer Wi‑Fi for speed"
+        lastStatus = "Claiming \(jobId)\(linkNote)…"
+        notifyBackground(
+            title: "Website decrypt",
+            body: onFastLink ? "Claiming job…" : "Claiming job… Prefer Wi‑Fi for faster download/upload."
+        )
+        guard await UnLAPIClient.claimJob(id: jobId, code: code) != nil else {
+            lastStatus = "Claim failed"
+            return
+        }
+        _ = await UnLAPIClient.patchJob(
+            id: jobId,
+            phase: "downloading",
+            status: "running",
+            checkpoint: ["source": "web"],
+            meta: onFastLink ? nil : [
+                "progressMessage": "Claimed · prefer Wi‑Fi for faster Store download + upload",
+                "progressPercent": 0
+            ]
+        )
+
+        let adam = job.meta?.adamId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let bundle = job.meta?.bundleId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let target = !adam.isEmpty ? adam : bundle
+        guard !target.isEmpty else {
+            _ = await UnLAPIClient.patchJob(
+                id: jobId,
+                phase: "failed",
+                status: "failed",
+                error: "missing adamId/bundleId"
+            )
+            lastStatus = "Missing app id"
+            return
+        }
+
+        let versionId = job.meta?.versionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let versionLabel = job.meta?.versionString?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = job.meta?.trackName ?? target
+        guard let versionId, !versionId.isEmpty else {
+            _ = await UnLAPIClient.patchJob(
+                id: jobId,
+                phase: "failed",
+                status: "failed",
+                error: "missing version evid — pick a version on the website"
+            )
+            lastStatus = "Missing version evid"
+            return
+        }
+        let versionNote: String = {
+            let label = (versionLabel?.isEmpty == false) ? (versionLabel ?? "") : ""
+            if !label.isEmpty { return " \(label) (evid \(versionId))" }
+            return " evid \(versionId)"
+        }()
+        lastStatus = "Decrypting \(title)\(versionNote)…"
+        notifyBackground(title: "Website decrypt", body: "\(title)\(versionNote)")
+        var startMeta: [String: Any] = [
+            "progressMessage": "Fetching\(versionNote)…",
+            "progressPercent": 0,
+            "versionId": versionId
+        ]
+        if let versionLabel, !versionLabel.isEmpty { startMeta["versionString"] = versionLabel }
+        _ = await UnLAPIClient.patchJob(
+            id: jobId,
+            phase: "downloading",
+            status: "running",
+            meta: startMeta
+        )
+
+        do {
+            let output = try await StoreFetchDecryptJobs.fetchAndDecrypt(
+                target,
+                deviceFamily: .phone,
+                versionId: versionId,
+                versionLabel: (versionLabel?.isEmpty == false) ? versionLabel : nil,
+                forceFresh: true,
+                onProgress: { message, percent in
+                    self.enqueueProgress(jobId: jobId, message: message, percent: percent)
+                },
+                onLog: { lines in
+                    let trimmed = lines
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    guard !trimmed.isEmpty else { return }
+                    self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
+                }
+            )
+
+            // Flush any coalesced progress before switching to upload.
+            await flushProgress(jobId: jobId)
+
+            // Upload stays in the 99% band so overall progress never jumps backward from 98.
+            lastStatus = "Uploading \(output.lastPathComponent)…"
+            _ = await UnLAPIClient.patchJob(
+                id: jobId,
+                phase: "uploading",
+                status: "running",
+                meta: [
+                    "progressMessage": "Uploading \(output.lastPathComponent)… 99%",
+                    "progressPercent": 99
+                ]
+            )
+            var ok = false
+            for attempt in 1...3 {
+                if attempt > 1 {
+                    lastStatus = "Retrying upload (\(attempt)/3)…"
+                    _ = await UnLAPIClient.patchJob(
+                        id: jobId,
+                        phase: "uploading",
+                        status: "running",
+                        meta: [
+                            "progressMessage": "Retrying upload \(attempt)/3 · \(output.lastPathComponent)… 99%",
+                            "progressPercent": 99
+                        ]
+                    )
+                }
+                ok = await UnLAPIClient.uploadJobArtifact(
+                    id: jobId,
+                    code: code,
+                    fileURL: output,
+                    fileName: output.lastPathComponent
+                )
+                if ok { break }
+            }
+            if ok {
+                // Server finalize already marks artifactReady + completed — don't block the
+                // website download on phone Home Screen cleanup.
+                lastStatus = "Uploaded \(output.lastPathComponent)"
+                ActivityLogStore.shared.record(
+                    kind: .decrypt,
+                    title: "Web decrypt finished",
+                    detail: "\(title) · \(output.lastPathComponent)",
+                    meta: [
+                        "job": jobId,
+                        "app": title,
+                        "file": output.lastPathComponent
+                    ]
+                )
+                notifyBackground(title: "Website decrypt done", body: output.lastPathComponent)
+
+                let removeBid = {
+                    let fromJob = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !fromJob.isEmpty { return fromJob }
+                    return IPAMetadata.read(at: output)?.bundleIdentifier
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                }()
+                if !removeBid.isEmpty {
+                    let cleanupTitle = title
+                    Task { @MainActor in
+                        await PostDecryptStoreCleanup.removeStoreApp(
+                            bundleID: removeBid,
+                            displayName: cleanupTitle,
+                            via: "web",
+                            force: true
+                        )
+                        if !self.isBusy {
+                            self.lastStatus = "Uploaded + removed \(cleanupTitle)"
+                        }
+                    }
+                }
+            } else {
+                _ = await UnLAPIClient.patchJob(
+                    id: jobId,
+                    phase: "upload_failed",
+                    status: "failed",
+                    error: "artifact upload failed"
+                )
+                lastStatus = "Upload failed"
+                notifyBackground(title: "Website decrypt failed", body: "Upload failed")
+            }
+        } catch {
+            let message = error.localizedDescription
+            _ = await UnLAPIClient.patchJob(
+                id: jobId,
+                phase: "failed",
+                status: "failed",
+                error: message
+            )
+            lastStatus = message
+            notifyBackground(title: "Website decrypt failed", body: message)
+        }
+    }
+}
