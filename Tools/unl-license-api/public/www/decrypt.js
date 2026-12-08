@@ -1215,6 +1215,32 @@ main.decrypt {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.decrypt .log-brand {
+  margin: 0;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--line);
+  background: #050506;
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.62rem;
+  line-height: 1.2;
+  white-space: pre;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.decrypt .log-brand .wordmark {
+  color: var(--accent);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+.decrypt .log-brand .tag {
+  color: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.decrypt .log-brand .rule {
+  color: rgba(255,255,255,0.14);
+}
 .decrypt .log {
   margin: 0;
   min-height: 4.5em;
@@ -1563,6 +1589,7 @@ body {
                 <span>Live</span>
                 <span class="live" id="logLive">idle</span>
               </div>
+              <pre class="log-brand" id="logBrand" aria-hidden="true"></pre>
               <pre class="log" id="decryptLog"></pre>
             </div>
           </div>
@@ -1623,8 +1650,31 @@ body {
   const dockDownload = $('dockDownload');
   const dockPowered = $('dockPowered');
   const logPanel = $('logPanel');
+  const logBrand = $('logBrand');
   const decryptLog = $('decryptLog');
   const logLive = $('logLive');
+  // Same snail + wordmark as ./scripts/decrypt and GET /cli.
+  // \\u005c keeps a real backslash after this file’s Node template escape pass.
+  const BS = '\\u005c';
+  const LOG_BRAND_HTML = [
+    '                 ____',
+    "              .-'    '-.",
+    '             /  .--.    ' + BS + '___',
+    '            |  ( oo )       ' + BS,
+    "            |   '--'   .--.  |",
+    '             ' + BS + '        /  ..' + BS + ' /',
+    "              '-.__.-' " + BS + '__._/',
+    '',
+    '        <span class="wordmark">DECRYPT.TEAM</span>',
+    '     <span class="tag">phone worker · fairplay from the web</span>',
+    '<span class="rule">────────────────────────────────────</span>'
+  ].join('\\n');
+
+  function paintLogBrand() {
+    if (!logBrand) return;
+    logBrand.innerHTML = LOG_BRAND_HTML;
+  }
+  paintLogBrand();
   const stagesPanel = $('stagesPanel');
   const stagesList = $('stagesList');
   const stagesPct = $('stagesPct');
@@ -1989,6 +2039,7 @@ body {
     decryptStartedAt = 0;
     didLogTotalTime = false;
     stagesActive = 'prepare';
+    paintLogBrand();
     decryptLog.textContent = '';
     logPanel.hidden = true;
     logLive.textContent = 'idle';
