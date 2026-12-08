@@ -627,62 +627,90 @@ main.decrypt {
 }
 .decrypt .run-view {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   animation: rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .decrypt .run-view.hidden { display: none !important; }
+.decrypt .run-card {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #121214;
+  padding: 22px 18px 18px;
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  text-align: center;
+}
 .decrypt .run-hero {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 14px;
-  align-items: center;
-  padding: 4px 2px 2px;
+  justify-items: center;
+  gap: 10px;
+  width: 100%;
 }
 .decrypt .run-hero img {
-  width: 72px;
-  height: 72px;
-  border-radius: 16px;
+  width: 88px;
+  height: 88px;
+  border-radius: 22px;
   object-fit: cover;
-  background: #161618;
+  background: #1c1c1f;
 }
 .decrypt .run-hero h2 {
   margin: 0;
-  font-size: 1.28rem;
+  font-size: 1.18rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.2;
+  line-height: 1.25;
+  max-width: 28ch;
 }
 .decrypt .run-hero .meta {
-  margin: 4px 0 0;
+  margin: 0;
   color: var(--muted);
   font-size: 0.88rem;
   line-height: 1.35;
 }
+.decrypt .run-phase {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+.decrypt .run-phase .lock {
+  width: 28px;
+  height: 28px;
+  color: var(--ink);
+  opacity: 0.9;
+}
+.decrypt .run-phase .label {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
 .decrypt .run-progress {
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: linear-gradient(180deg, rgba(255,122,40,0.08), rgba(255,255,255,0.02));
-  padding: 18px 16px 16px;
-  text-align: center;
+  width: 100%;
+  text-align: left;
 }
-.decrypt .run-progress .big {
-  font-family: "Bebas Neue", ui-sans-serif, system-ui, sans-serif;
-  font-size: clamp(2.8rem, 12vw, 3.6rem);
-  line-height: 0.95;
-  letter-spacing: 0.02em;
-  color: var(--accent);
+.decrypt .run-progress .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  margin-bottom: 8px;
 }
-.decrypt .run-progress .label {
-  margin-top: 6px;
+.decrypt .run-progress .k {
   color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+.decrypt .run-progress .big {
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
 .decrypt .run-progress .track {
-  margin-top: 14px;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(255,255,255,0.08);
   overflow: hidden;
@@ -694,18 +722,62 @@ main.decrypt {
   background: var(--accent);
   transition: width 220ms ease;
 }
+.decrypt .run-progress .file {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  word-break: break-word;
+}
 .decrypt .run-view .stages-panel {
   margin: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
 }
-.decrypt .run-view .stages-panel .stages-head .stages-pct,
+.decrypt .run-view .stages-panel .stages-head,
 .decrypt .run-view .stages-panel .stages-track {
   display: none;
 }
-.decrypt .run-view .upload-meter {
-  margin: 0;
+.decrypt .run-view .stages-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  align-items: start;
 }
-.decrypt .run-view .log-panel {
+.decrypt .run-view .stages-list li {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 0.68rem;
+  line-height: 1.25;
+  color: var(--muted);
+  font-weight: 550;
+}
+.decrypt .run-view .stages-list li .mark {
   margin: 0;
+  width: 22px;
+  height: 22px;
+}
+.decrypt .run-view .stages-list li span:last-child {
+  max-width: 9ch;
+}
+.decrypt .run-view .stages-note {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: 0.78rem;
+}
+.decrypt .run-view .upload-meter {
+  display: none !important;
+}
+.decrypt .run-advanced {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #121214;
+  overflow: hidden;
 }
 .decrypt .run-log-toggle {
   width: 100%;
@@ -713,28 +785,51 @@ main.decrypt {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: rgba(255,255,255,0.03);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--ink);
-  padding: 12px 14px;
+  padding: 14px 16px;
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
+  text-align: left;
+}
+.decrypt .run-log-toggle .left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.decrypt .run-log-toggle .ico {
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+  flex: 0 0 auto;
 }
 .decrypt .run-log-toggle .chev {
   color: var(--muted);
   transition: transform 160ms ease;
 }
 .decrypt .run-log-toggle[aria-expanded="true"] .chev {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
+}
+.decrypt .run-view .log-panel {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: #0a0a0b;
 }
 .decrypt .run-view.is-log-open .log-panel {
   display: block;
 }
 .decrypt .run-view:not(.is-log-open) .log-panel {
   display: none !important;
+}
+.decrypt .run-view .btn {
+  width: 100%;
 }
 .decrypt .detailView-run .detail-chrome {
   display: none !important;
@@ -1037,32 +1132,42 @@ body {
       </div>
       <div class="license-card" id="licenseCard">
         <div id="runView" class="run-view hidden">
-          <div class="run-hero">
-            <img id="runIcon" alt="" />
-            <div>
+          <div class="run-card">
+            <div class="run-hero">
+              <img id="runIcon" alt="" />
               <h2 id="runTitle"></h2>
               <p class="meta" id="runMeta"></p>
             </div>
-          </div>
-          <div class="run-progress">
-            <div class="big" id="runPct">0%</div>
-            <div class="label" id="runPhaseLabel">Preparing</div>
-            <div class="track"><div class="fill" id="runFill"></div></div>
-          </div>
-          <div class="stages-panel" id="stagesPanel" hidden>
-            <div class="stages-head">
-              <span class="stages-title">Steps</span>
-              <span class="stages-pct" id="stagesPct">~0%</span>
+            <div class="run-phase">
+              <svg class="lock" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" stroke-width="2"/>
+                <path d="M8 11V8a4 4 0 0 1 8 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="12" cy="16" r="1.5" fill="currentColor"/>
+              </svg>
+              <p class="label" id="runPhaseLabel">Preparing</p>
             </div>
-            <div class="stages-track"><div class="stages-fill" id="stagesFill"></div></div>
-            <ul class="stages-list" id="stagesList">
-              <li data-stage="prepare"><span class="mark" aria-hidden="true"></span><span>Prepare package</span></li>
-              <li data-stage="download"><span class="mark" aria-hidden="true"></span><span>Download from App Store</span></li>
-              <li data-stage="decrypt"><span class="mark" aria-hidden="true"></span><span>Decrypt binary</span></li>
-              <li data-stage="pack"><span class="mark" aria-hidden="true"></span><span>Repackage &amp; upload</span></li>
-              <li data-stage="verify"><span class="mark" aria-hidden="true"></span><span>Verify &amp; ready</span></li>
-            </ul>
-            <p class="stages-note" id="stagesNote">Phone worker is handling this job.</p>
+            <div class="run-progress">
+              <div class="row">
+                <span class="k">Progress</span>
+                <span class="big" id="runPct">~0%</span>
+              </div>
+              <div class="track"><div class="fill" id="runFill"></div></div>
+              <p class="file" id="runFile"></p>
+            </div>
+            <div class="stages-panel" id="stagesPanel" hidden>
+              <div class="stages-head">
+                <span class="stages-title">Steps</span>
+                <span class="stages-pct" id="stagesPct">~0%</span>
+              </div>
+              <div class="stages-track"><div class="stages-fill" id="stagesFill"></div></div>
+              <ul class="stages-list" id="stagesList">
+                <li data-stage="prepare"><span class="mark" aria-hidden="true"></span><span>Prepare</span></li>
+                <li data-stage="decrypt"><span class="mark" aria-hidden="true"></span><span>Decrypt</span></li>
+                <li data-stage="pack"><span class="mark" aria-hidden="true"></span><span>Repackage</span></li>
+                <li data-stage="verify"><span class="mark" aria-hidden="true"></span><span>Verify</span></li>
+              </ul>
+              <p class="stages-note" id="stagesNote">You can leave this page — packaging finishes on the phone.</p>
+            </div>
           </div>
           <div class="upload-meter" id="uploadMeter" hidden>
             <div class="row">
@@ -1071,16 +1176,24 @@ body {
             </div>
             <div class="track"><div class="fill" id="uploadMeterFill"></div></div>
           </div>
-          <button type="button" class="run-log-toggle" id="logToggle" aria-expanded="false">
-            <span>Technical log</span>
-            <span class="chev" aria-hidden="true">▾</span>
-          </button>
-          <div class="log-panel" id="logPanel" hidden>
-            <div class="log-head">
-              <span>Live</span>
-              <span class="live" id="logLive">idle</span>
+          <div class="run-advanced">
+            <button type="button" class="run-log-toggle" id="logToggle" aria-expanded="false">
+              <span class="left">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M8 7h11M8 12h11M8 17h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                  <path d="M5 7h.01M5 12h.01M5 17h.01" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+                </svg>
+                <span>Technical logs &amp; details</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <div class="log-panel" id="logPanel" hidden>
+              <div class="log-head">
+                <span>Live</span>
+                <span class="live" id="logLive">idle</span>
+              </div>
+              <pre class="log" id="decryptLog"></pre>
             </div>
-            <pre class="log" id="decryptLog"></pre>
           </div>
           <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
         </div>
@@ -1151,6 +1264,7 @@ body {
   const runPct = $('runPct');
   const runFill = $('runFill');
   const runPhaseLabel = $('runPhaseLabel');
+  const runFile = $('runFile');
   const logToggle = $('logToggle');
   const backBtn = $('backBtn');
   const uploadMeter = $('uploadMeter');
@@ -1159,13 +1273,12 @@ body {
   const uploadMeterLabel = $('uploadMeterLabel');
   // Fixed phone AS License for this site — no UI prompt.
   const HARDCODED_AS_CODE = 'AS-A914F-5A4-51';
-  const STAGE_ORDER = ['prepare', 'download', 'decrypt', 'pack', 'verify'];
+  const STAGE_ORDER = ['prepare', 'decrypt', 'pack', 'verify'];
   const STAGE_LABELS = {
-    prepare: 'Preparing',
-    download: 'Downloading',
-    decrypt: 'Decrypting',
-    pack: 'Uploading',
-    verify: 'Ready'
+    prepare: 'Prepare package',
+    decrypt: 'Decrypt binary',
+    pack: 'Repackage',
+    verify: 'Verify output'
   };
   let selectedApp = null;
   let selectedVersion = null;
@@ -1242,12 +1355,17 @@ body {
     runTitle.textContent = app.trackName || $('detailTitle').textContent || 'App';
     runMeta.textContent = [
       ver.versionString ? ('v' + ver.versionString) : (app.version ? ('v' + app.version) : null),
-      app.bundleId || null,
-      ver.versionId ? ('evid ' + ver.versionId) : null
+      formatBytes(app.fileSizeBytes)
     ].filter(Boolean).join(' · ');
-    runPct.textContent = '0%';
+    runPct.textContent = '~0%';
     runFill.style.width = '0%';
-    runPhaseLabel.textContent = 'Preparing';
+    runPhaseLabel.textContent = 'Prepare package';
+    if (runFile) {
+      runFile.textContent = [
+        app.bundleId || null,
+        ver.versionId ? ('evid ' + ver.versionId) : null
+      ].filter(Boolean).join(' · ');
+    }
     backBtn.textContent = '← App';
     syncLicenseCardEmpty();
     try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) { window.scrollTo(0, 0); }
@@ -1401,9 +1519,10 @@ body {
     logPanel.hidden = true;
     logLive.textContent = 'idle';
     resetStages();
-    if (runPct) runPct.textContent = '0%';
+    if (runPct) runPct.textContent = '~0%';
     if (runFill) runFill.style.width = '0%';
-    if (runPhaseLabel) runPhaseLabel.textContent = 'Preparing';
+    if (runPhaseLabel) runPhaseLabel.textContent = 'Prepare package';
+    if (runFile) runFile.textContent = '';
   }
 
   function resetStages() {
@@ -1422,17 +1541,20 @@ body {
     const status = String((job && job.status) || '').toLowerCase();
     const phase = String((job && job.phase) || '').toLowerCase();
     const msg = String((job && job.meta && job.meta.progressMessage) || '').toLowerCase();
-    if (status === 'completed') return 4;
+    if (status === 'completed') return 3;
     if (status === 'failed' || status === 'cancelled' || phase === 'failed' || phase === 'upload_failed') {
-      if (phase === 'upload_failed' || /upload/.test(phase) || /upload/.test(msg)) return 3;
-      if (/decrypt|fairplay|binary|extract|sinf|pack/.test(phase + ' ' + msg)) return 2;
-      if (/download|fetch|store/.test(phase + ' ' + msg)) return 1;
+      if (phase === 'upload_failed' || /upload|repack|pack/.test(phase + ' ' + msg)) return 2;
+      if (/decrypt|fairplay|binary|extract|sinf/.test(phase + ' ' + msg)) return 1;
       return Math.max(0, STAGE_ORDER.indexOf(stagesActive));
     }
-    if (phase === 'uploading' || phase === 'pack' || /upload|repack|pack/.test(msg)) return 3;
-    if (phase === 'decrypting' || /decrypt|extract|sinf|fairplay|binary|\\[decrypted\\]/.test(msg)) return 2;
-    if (phase === 'downloading' || /fetch|download|store/.test(msg)) return 1;
-    if (status === 'pending' || status === 'claimed' || phase === 'queued' || phase === 'claimed') return 0;
+    if (phase === 'uploading' || phase === 'pack' || /upload|repack|pack/.test(msg)) return 2;
+    if (phase === 'decrypting' || /decrypt|extract|sinf|fairplay|binary|\\[decrypted\\]/.test(msg)) return 1;
+    // Queue + App Store download both count as prepare.
+    if (
+      status === 'pending' || status === 'claimed'
+      || phase === 'queued' || phase === 'claimed' || phase === 'downloading'
+      || /fetch|download|store|queue|claim/.test(msg)
+    ) return 0;
     return Math.max(0, STAGE_ORDER.indexOf(stagesActive));
   }
 
@@ -1449,17 +1571,26 @@ body {
     }
     if (String(job.status || '') === 'completed') pct = 100;
     else if (idx === 0) pct = Math.max(pct, 4);
-    else if (idx === 1) pct = Math.max(pct, 8);
-    else if (idx === 3) pct = Math.max(pct, 99);
+    else if (idx === 1) pct = Math.max(pct, 12);
+    else if (idx === 2) pct = Math.max(pct, 99);
     pct = Math.max(0, Math.min(100, pct));
     stagesPct.textContent = '~' + pct + '%';
     stagesFill.style.width = pct + '%';
-    if (runPct) runPct.textContent = pct + '%';
+    if (runPct) runPct.textContent = '~' + pct + '%';
     if (runFill) runFill.style.width = pct + '%';
     if (runPhaseLabel) {
       if (failed) runPhaseLabel.textContent = 'Failed';
-      else if (String(job.status || '') === 'completed') runPhaseLabel.textContent = 'Ready';
+      else if (String(job.status || '') === 'completed') runPhaseLabel.textContent = 'Verify output';
       else runPhaseLabel.textContent = STAGE_LABELS[stagesActive] || 'Working';
+    }
+    if (runFile) {
+      const bits = [];
+      if (job.id) bits.push(String(job.id));
+      if (job.meta && job.meta.fileName) bits.push(String(job.meta.fileName));
+      else if (job.meta && (job.meta.trackName || job.meta.versionString)) {
+        bits.push([job.meta.trackName, job.meta.versionString].filter(Boolean).join('_') + '.ipa');
+      }
+      if (bits.length) runFile.textContent = bits.join(' · ');
     }
 
     STAGE_ORDER.forEach((id, i) => {
