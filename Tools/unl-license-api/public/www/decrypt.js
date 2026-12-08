@@ -625,6 +625,129 @@ main.decrypt {
   0%, 100% { opacity: 0.35; transform: scale(0.85); }
   50% { opacity: 1; transform: scale(1); }
 }
+.decrypt .run-view {
+  display: grid;
+  gap: 14px;
+  animation: rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.decrypt .run-view.hidden { display: none !important; }
+.decrypt .run-hero {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  padding: 4px 2px 2px;
+}
+.decrypt .run-hero img {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+  object-fit: cover;
+  background: #161618;
+}
+.decrypt .run-hero h2 {
+  margin: 0;
+  font-size: 1.28rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.decrypt .run-hero .meta {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+.decrypt .run-progress {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255,122,40,0.08), rgba(255,255,255,0.02));
+  padding: 18px 16px 16px;
+  text-align: center;
+}
+.decrypt .run-progress .big {
+  font-family: "Bebas Neue", ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(2.8rem, 12vw, 3.6rem);
+  line-height: 0.95;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+.decrypt .run-progress .label {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.decrypt .run-progress .track {
+  margin-top: 14px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+  overflow: hidden;
+}
+.decrypt .run-progress .fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 220ms ease;
+}
+.decrypt .run-view .stages-panel {
+  margin: 0;
+}
+.decrypt .run-view .stages-panel .stages-head .stages-pct,
+.decrypt .run-view .stages-panel .stages-track {
+  display: none;
+}
+.decrypt .run-view .upload-meter {
+  margin: 0;
+}
+.decrypt .run-view .log-panel {
+  margin: 0;
+}
+.decrypt .run-log-toggle {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255,255,255,0.03);
+  color: var(--ink);
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.decrypt .run-log-toggle .chev {
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+.decrypt .run-log-toggle[aria-expanded="true"] .chev {
+  transform: rotate(180deg);
+}
+.decrypt .run-view.is-log-open .log-panel {
+  display: block;
+}
+.decrypt .run-view:not(.is-log-open) .log-panel {
+  display: none !important;
+}
+.decrypt .detailView-run .detail-chrome {
+  display: none !important;
+}
+.decrypt .detailView-run .license-card {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+}
+.decrypt .detailView-run .license-card.is-empty {
+  display: grid !important;
+}
 .decrypt .log-panel {
   margin-top: 12px;
   margin-bottom: 8px;
@@ -876,72 +999,92 @@ body {
 
     <section id="detailView" class="hidden">
       <button type="button" class="back" id="backBtn">← Apps</button>
-      <div class="detail-card">
-        <div class="detail-main">
-          <div class="detail-hero">
-            <img class="icon" id="detailIcon" alt="" />
+      <div class="detail-chrome" id="detailChrome">
+        <div class="detail-card">
+          <div class="detail-main">
+            <div class="detail-hero">
+              <img class="icon" id="detailIcon" alt="" />
+              <div>
+                <h1 class="detail-title" id="detailTitle"></h1>
+                <p class="detail-seller" id="detailSeller"></p>
+                <p class="detail-bundle" id="detailBundle"></p>
+              </div>
+            </div>
+            <div class="edition">${editionLabel}</div>
+            <ul class="bullets" id="detailBullets"></ul>
+          </div>
+          <div class="stats">
+            <div class="stat"><div class="v" id="statVersion">—</div><div class="k">Version</div></div>
+            <div class="stat"><div class="v" id="statSize">—</div><div class="k">Size</div></div>
+            <div class="stat"><div class="v" id="statUpdated">—</div><div class="k">Updated</div></div>
+            <div class="stat"><div class="v" id="statDownloads">—</div><div class="k">Downloads</div></div>
+          </div>
+        </div>
+        <div id="shotsBlock">
+          <div class="section-label">Screenshots</div>
+          <div class="shots" id="detailShots"></div>
+        </div>
+        <div class="section-label" id="versionsLabel">Versions</div>
+        <div id="versions" class="versions"></div>
+        <div id="pickedVersion" class="picked-version" hidden>
+          <div>
+            <div class="label" id="pickedVersionLabel">Version picked</div>
+            <div class="meta" id="pickedVersionMeta"></div>
+          </div>
+          <button type="button" class="change" id="changeVersionBtn">Change</button>
+        </div>
+        <div id="versionsErr" class="err" hidden></div>
+      </div>
+      <div class="license-card" id="licenseCard">
+        <div id="runView" class="run-view hidden">
+          <div class="run-hero">
+            <img id="runIcon" alt="" />
             <div>
-              <h1 class="detail-title" id="detailTitle"></h1>
-              <p class="detail-seller" id="detailSeller"></p>
-              <p class="detail-bundle" id="detailBundle"></p>
+              <h2 id="runTitle"></h2>
+              <p class="meta" id="runMeta"></p>
             </div>
           </div>
-          <div class="edition">${editionLabel}</div>
-          <ul class="bullets" id="detailBullets"></ul>
-        </div>
-        <div class="stats">
-          <div class="stat"><div class="v" id="statVersion">—</div><div class="k">Version</div></div>
-          <div class="stat"><div class="v" id="statSize">—</div><div class="k">Size</div></div>
-          <div class="stat"><div class="v" id="statUpdated">—</div><div class="k">Updated</div></div>
-          <div class="stat"><div class="v" id="statDownloads">—</div><div class="k">Downloads</div></div>
-        </div>
-      </div>
-      <div id="shotsBlock">
-        <div class="section-label">Screenshots</div>
-        <div class="shots" id="detailShots"></div>
-      </div>
-      <div class="section-label" id="versionsLabel">Versions</div>
-      <div id="versions" class="versions"></div>
-      <div id="pickedVersion" class="picked-version" hidden>
-        <div>
-          <div class="label" id="pickedVersionLabel">Version picked</div>
-          <div class="meta" id="pickedVersionMeta"></div>
-        </div>
-        <button type="button" class="change" id="changeVersionBtn">Change</button>
-      </div>
-      <div id="versionsErr" class="err" hidden></div>
-      <div class="license-card">
-        <div id="syncErr" class="err" hidden></div>
-        <div class="stages-panel" id="stagesPanel" hidden>
-          <div class="stages-head">
-            <span class="stages-title">Decrypt details</span>
-            <span class="stages-pct" id="stagesPct">~0%</span>
+          <div class="run-progress">
+            <div class="big" id="runPct">0%</div>
+            <div class="label" id="runPhaseLabel">Preparing</div>
+            <div class="track"><div class="fill" id="runFill"></div></div>
           </div>
-          <div class="stages-track"><div class="stages-fill" id="stagesFill"></div></div>
-          <ul class="stages-list" id="stagesList">
-            <li data-stage="prepare"><span class="mark" aria-hidden="true"></span><span>Prepare package</span></li>
-            <li data-stage="download"><span class="mark" aria-hidden="true"></span><span>Download from App Store</span></li>
-            <li data-stage="decrypt"><span class="mark" aria-hidden="true"></span><span>Decrypt binary</span></li>
-            <li data-stage="pack"><span class="mark" aria-hidden="true"></span><span>Repackage &amp; upload</span></li>
-            <li data-stage="verify"><span class="mark" aria-hidden="true"></span><span>Verify &amp; ready</span></li>
-          </ul>
-          <p class="stages-note" id="stagesNote">You can keep browsing — packaging finishes on the phone worker.</p>
-        </div>
-        <div class="upload-meter" id="uploadMeter" hidden>
-          <div class="row">
-            <span id="uploadMeterLabel">Upload</span>
-            <span id="uploadMeterPct">0%</span>
+          <div class="stages-panel" id="stagesPanel" hidden>
+            <div class="stages-head">
+              <span class="stages-title">Steps</span>
+              <span class="stages-pct" id="stagesPct">~0%</span>
+            </div>
+            <div class="stages-track"><div class="stages-fill" id="stagesFill"></div></div>
+            <ul class="stages-list" id="stagesList">
+              <li data-stage="prepare"><span class="mark" aria-hidden="true"></span><span>Prepare package</span></li>
+              <li data-stage="download"><span class="mark" aria-hidden="true"></span><span>Download from App Store</span></li>
+              <li data-stage="decrypt"><span class="mark" aria-hidden="true"></span><span>Decrypt binary</span></li>
+              <li data-stage="pack"><span class="mark" aria-hidden="true"></span><span>Repackage &amp; upload</span></li>
+              <li data-stage="verify"><span class="mark" aria-hidden="true"></span><span>Verify &amp; ready</span></li>
+            </ul>
+            <p class="stages-note" id="stagesNote">Phone worker is handling this job.</p>
           </div>
-          <div class="track"><div class="fill" id="uploadMeterFill"></div></div>
-        </div>
-        <div class="log-panel" id="logPanel" hidden>
-          <div class="log-head">
+          <div class="upload-meter" id="uploadMeter" hidden>
+            <div class="row">
+              <span id="uploadMeterLabel">Upload</span>
+              <span id="uploadMeterPct">0%</span>
+            </div>
+            <div class="track"><div class="fill" id="uploadMeterFill"></div></div>
+          </div>
+          <button type="button" class="run-log-toggle" id="logToggle" aria-expanded="false">
             <span>Technical log</span>
-            <span class="live" id="logLive">idle</span>
+            <span class="chev" aria-hidden="true">▾</span>
+          </button>
+          <div class="log-panel" id="logPanel" hidden>
+            <div class="log-head">
+              <span>Live</span>
+              <span class="live" id="logLive">idle</span>
+            </div>
+            <pre class="log" id="decryptLog"></pre>
           </div>
-          <pre class="log" id="decryptLog"></pre>
+          <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
         </div>
-        <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
+        <div id="syncErr" class="err" hidden></div>
       </div>
     </section>
   </main>
@@ -1001,6 +1144,15 @@ body {
   const stagesPct = $('stagesPct');
   const stagesFill = $('stagesFill');
   const stagesNote = $('stagesNote');
+  const runView = $('runView');
+  const runIcon = $('runIcon');
+  const runTitle = $('runTitle');
+  const runMeta = $('runMeta');
+  const runPct = $('runPct');
+  const runFill = $('runFill');
+  const runPhaseLabel = $('runPhaseLabel');
+  const logToggle = $('logToggle');
+  const backBtn = $('backBtn');
   const uploadMeter = $('uploadMeter');
   const uploadMeterFill = $('uploadMeterFill');
   const uploadMeterPct = $('uploadMeterPct');
@@ -1008,6 +1160,13 @@ body {
   // Fixed phone AS License for this site — no UI prompt.
   const HARDCODED_AS_CODE = 'AS-A914F-5A4-51';
   const STAGE_ORDER = ['prepare', 'download', 'decrypt', 'pack', 'verify'];
+  const STAGE_LABELS = {
+    prepare: 'Preparing',
+    download: 'Downloading',
+    decrypt: 'Decrypting',
+    pack: 'Uploading',
+    verify: 'Ready'
+  };
   let selectedApp = null;
   let selectedVersion = null;
   let versionLocked = false;
@@ -1023,6 +1182,7 @@ body {
   let decryptStartedAt = 0;
   let didLogTotalTime = false;
   let stagesActive = 'prepare';
+  let runMode = false;
 
   function showErr(id, msg) {
     const el = $(id);
@@ -1056,8 +1216,50 @@ body {
   function syncLicenseCardEmpty() {
     const card = document.querySelector('.license-card');
     if (!card) return;
+    if (runMode) {
+      card.classList.remove('is-empty');
+      return;
+    }
     const visible = Array.from(card.children).some((el) => !el.hidden);
     card.classList.toggle('is-empty', !visible);
+  }
+
+  function setLogOpen(open) {
+    if (!runView || !logToggle) return;
+    runView.classList.toggle('is-log-open', !!open);
+    logToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) logPanel.hidden = false;
+  }
+
+  function enterRunMode() {
+    runMode = true;
+    detailView.classList.add('detailView-run');
+    runView.classList.remove('hidden');
+    setLogOpen(false);
+    const app = selectedApp || {};
+    const ver = selectedVersion || {};
+    runIcon.src = app.artworkUrl512 || $('detailIcon').src || '';
+    runTitle.textContent = app.trackName || $('detailTitle').textContent || 'App';
+    runMeta.textContent = [
+      ver.versionString ? ('v' + ver.versionString) : (app.version ? ('v' + app.version) : null),
+      app.bundleId || null,
+      ver.versionId ? ('evid ' + ver.versionId) : null
+    ].filter(Boolean).join(' · ');
+    runPct.textContent = '0%';
+    runFill.style.width = '0%';
+    runPhaseLabel.textContent = 'Preparing';
+    backBtn.textContent = '← App';
+    syncLicenseCardEmpty();
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) { window.scrollTo(0, 0); }
+  }
+
+  function exitRunMode() {
+    runMode = false;
+    detailView.classList.remove('detailView-run');
+    runView.classList.add('hidden');
+    setLogOpen(false);
+    backBtn.textContent = '← Apps';
+    syncLicenseCardEmpty();
   }
 
   function updateDock() {
@@ -1172,6 +1374,7 @@ body {
     stopPoll();
     resetLog();
     resetUploadMeter();
+    exitRunMode();
     browseView.classList.remove('hidden');
     detailView.classList.add('hidden');
     dock.hidden = true;
@@ -1183,6 +1386,7 @@ body {
   function showDetail() {
     browseView.classList.add('hidden');
     detailView.classList.remove('hidden');
+    if (!jobId) exitRunMode();
     dock.hidden = false;
     updateDock();
   }
@@ -1197,13 +1401,16 @@ body {
     logPanel.hidden = true;
     logLive.textContent = 'idle';
     resetStages();
+    if (runPct) runPct.textContent = '0%';
+    if (runFill) runFill.style.width = '0%';
+    if (runPhaseLabel) runPhaseLabel.textContent = 'Preparing';
   }
 
   function resetStages() {
     stagesPanel.hidden = true;
     stagesPct.textContent = '~0%';
     stagesFill.style.width = '0%';
-    stagesNote.textContent = 'You can keep browsing — packaging finishes on the phone worker.';
+    stagesNote.textContent = 'Phone worker is handling this job.';
     stagesList.querySelectorAll('li').forEach((li) => {
       li.classList.remove('done', 'active', 'failed');
       const mark = li.querySelector('.mark');
@@ -1247,6 +1454,13 @@ body {
     pct = Math.max(0, Math.min(100, pct));
     stagesPct.textContent = '~' + pct + '%';
     stagesFill.style.width = pct + '%';
+    if (runPct) runPct.textContent = pct + '%';
+    if (runFill) runFill.style.width = pct + '%';
+    if (runPhaseLabel) {
+      if (failed) runPhaseLabel.textContent = 'Failed';
+      else if (String(job.status || '') === 'completed') runPhaseLabel.textContent = 'Ready';
+      else runPhaseLabel.textContent = STAGE_LABELS[stagesActive] || 'Working';
+    }
 
     STAGE_ORDER.forEach((id, i) => {
       const li = stagesList.querySelector('[data-stage="' + id + '"]');
@@ -1268,13 +1482,13 @@ body {
     if (failed) {
       stagesNote.textContent = job.error
         ? ('Stopped · ' + job.error)
-        : 'Stopped before this stage finished. Check the technical log.';
+        : 'Stopped before this stage finished. Open the technical log.';
     } else if (String(job.status || '') === 'completed') {
-      stagesNote.textContent = 'IPA ready — download starts automatically when the artifact is up.';
+      stagesNote.textContent = 'IPA ready — use Download in the dock.';
     } else if (idx >= 3) {
       stagesNote.textContent = 'Decrypt finished on the phone — uploading the IPA now.';
     } else {
-      stagesNote.textContent = 'You can keep browsing — packaging finishes on the phone worker.';
+      stagesNote.textContent = 'Phone worker is handling this job.';
     }
   }
 
@@ -1445,6 +1659,7 @@ body {
     stopPoll();
     resetLog();
     resetUploadMeter();
+    exitRunMode();
     showErr('syncErr', '');
     showErr('versionsErr', '');
     pickedVersionEl.hidden = true;
@@ -1660,6 +1875,7 @@ body {
     hideVersionsList();
     dockDecrypt.disabled = true;
     dockDownload.disabled = true;
+    enterRunMode();
     updateDock();
     decryptStartedAt = Date.now();
     didLogTotalTime = false;
@@ -1705,7 +1921,16 @@ body {
   $('query').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') doSearch();
   });
-  $('backBtn').addEventListener('click', () => {
+  backBtn.addEventListener('click', () => {
+    if (runMode) {
+      if (jobId && !jobReady) {
+        // Stay on the job — just reveal app detail again without cancelling.
+        exitRunMode();
+        return;
+      }
+      exitRunMode();
+      return;
+    }
     showBrowse();
     if (appsEl.children.length) appsEl.hidden = false;
   });
@@ -1720,10 +1945,19 @@ body {
     downloadBtn.href = '#';
     resetLog();
     resetUploadMeter();
+    exitRunMode();
     showVersionsList();
+  });
+  logToggle.addEventListener('click', () => {
+    const open = logToggle.getAttribute('aria-expanded') !== 'true';
+    setLogOpen(open);
   });
   dockDecrypt.addEventListener('click', () => {
     if (jobReady) return;
+    if (jobId && !jobReady) {
+      enterRunMode();
+      return;
+    }
     callPhone();
   });
   dockDownload.addEventListener('click', () => {
