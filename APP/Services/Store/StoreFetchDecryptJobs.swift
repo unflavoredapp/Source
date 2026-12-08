@@ -69,6 +69,26 @@ enum StoreFetchDecryptJobs {
     typealias LogHandler = (_ lines: [String]) async -> Void
     typealias TransferHandler = (_ runtime: DownloadRuntime) async -> Void
 
+    /// History/UI labels are often truncated (`9.49`) while the IPA’s
+    /// `CFBundleShortVersionString` is the full store build (`9.49.2`) for the same evid.
+    static func versionsCompatible(_ got: String, _ wanted: String) -> Bool {
+        let a = got.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = wanted.trimmingCharacters(in: .whitespacesAndNewlines)
+        if a.isEmpty || b.isEmpty { return true }
+        if a == b { return true }
+        if a.hasPrefix(b + ".") || b.hasPrefix(a + ".") { return true }
+        let ac = a.split(separator: ".").map(String.init)
+        let bc = b.split(separator: ".").map(String.init)
+        let n = min(ac.count, bc.count)
+        guard n > 0 else { return false }
+        for i in 0..<n {
+            if ac[i] == bc[i] { continue }
+            if let ai = Int(ac[i]), let bi = Int(bc[i]), ai == bi { continue }
+            return false
+        }
+        return true
+    }
+
     static func fetch(
         app: iTunesSearchResult,
         deviceFamily: DeviceFamily = .phone,
@@ -257,7 +277,7 @@ enum StoreFetchDecryptJobs {
         if !wanted.isEmpty,
            let got = meta?.version.trimmingCharacters(in: .whitespacesAndNewlines),
            !got.isEmpty,
-           got != wanted {
+           !versionsCompatible(got, wanted) {
             throw JobError.downloadFailed("Downloaded \(got) but requested \(wanted) — refuse wrong IPA")
         }
         DecryptInboxStore.shared.reload()
@@ -267,7 +287,8 @@ enum StoreFetchDecryptJobs {
                 if let meta {
                     let versionOK = wanted.isEmpty
                         ? candidate.metadata.version == meta.version
-                        : candidate.metadata.version == wanted
+                        : versionsCompatible(candidate.metadata.version, wanted)
+                            || versionsCompatible(candidate.metadata.version, meta.version)
                     return candidate.metadata.bundleIdentifier == meta.bundleIdentifier
                         && versionOK
                 }
@@ -417,22 +438,27 @@ enum StoreFetchDecryptJobs {
             await onProgress("Mac package unwrapped", 98)
             return package
         }
-        if let meta = IPAMetadata.read(at: package) {
-            let got = meta.version.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !got.isEmpty, got != label {
+        let packageVersion = IPAMetadata.read(at: package)?
+            .version
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !packageVersion.isEmpty, !versionsCompatible(packageVersion, label) {
+            if evid.isEmpty {
                 // Drop the bad Library row so the next attempt cannot reuse it.
                 if let bad = UnifiedDownloadManager.shared.downloadRequests.first(where: {
                     $0.localFilePath == package.path
                 }) {
                     UnifiedDownloadManager.shared.deleteDownload(request: bad)
                 }
-                throw JobError.downloadFailed("Store returned \(got) but requested \(label)")
+                throw JobError.downloadFailed("Store returned \(packageVersion) but requested \(label)")
             }
+            // evid pin is authoritative — history labels are often truncated (9.49 vs 9.49.2).
+            await onProgress("Store IPA \(packageVersion) · requested label \(label) · evid \(evid)", 70)
         }
-        await onProgress("Downloaded \(label) — starting decrypt", 70)
+        let decryptVersion = packageVersion.isEmpty ? label : packageVersion
+        await onProgress("Downloaded \(decryptVersion) — starting decrypt", 70)
         return try await decrypt(
             ipaURL: package,
-            expectedVersion: label,
+            expectedVersion: decryptVersion,
             allowReuseCompleted: !forceFresh,
             onProgress: onProgress,
             onLog: onLog
