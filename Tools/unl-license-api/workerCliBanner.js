@@ -6,13 +6,21 @@
  */
 
 // Plain strings only (avoid template literals — ASCII may include backticks).
-const HANDLE = 'MRzefV';
+const HANDLE = 'Mrzefv';
 const WORDMARK = 'DECRYPT.TEAM';
 const TAGLINE = 'fairplay from the web';
 
-// Brand block lines (handle first). Alias kept for older “snail” helpers.
-const LOCK_LINES = [HANDLE];
-const SNAIL_LINES = LOCK_LINES;
+// Big monospace “Mrzefv” wordmark (# only — survives curl / log panels).
+const HANDLE_ART = [
+  '#   # ####  ##### ##### ##### #   #',
+  '## ## #   #    #  #     #     #   #',
+  '# # # ####    #   ####  ####  #   #',
+  '#   # #  #   #    #     #      # # ',
+  '#   # #   # ##### ##### #       #  '
+];
+// Back-compat aliases for older “snail” / lock helpers.
+const LOCK_LINES = HANDLE_ART;
+const SNAIL_LINES = HANDLE_ART;
 
 function padCenter(text, width) {
   const s = String(text || '');
@@ -22,7 +30,7 @@ function padCenter(text, width) {
 }
 
 function brandWidth() {
-  return Math.max(HANDLE.length, WORDMARK.length, TAGLINE.length);
+  return HANDLE_ART.reduce((n, line) => Math.max(n, line.length), Math.max(WORDMARK.length, TAGLINE.length));
 }
 
 function snailBrandHtml() {
@@ -32,11 +40,11 @@ function snailBrandHtml() {
     .replace(/>/g, '&gt;');
   const width = brandWidth();
   const rule = '─'.repeat(Math.max(20, width));
-  const handlePad = ' '.repeat(Math.max(0, Math.floor((width - HANDLE.length) / 2)));
   const markPad = ' '.repeat(Math.max(0, Math.floor((width - WORDMARK.length) / 2)));
   const tagPad = ' '.repeat(Math.max(0, Math.floor((width - TAGLINE.length) / 2)));
   return [
-    handlePad + '<span class="wordmark">' + esc(HANDLE) + '</span>',
+    '<span class="art">' + HANDLE_ART.map(esc).join('\n') + '</span>',
+    '',
     markPad + '<span class="wordmark">' + esc(WORDMARK) + '</span>',
     tagPad + '<span class="tag">' + esc(TAGLINE) + '</span>',
     '<span class="rule">' + rule + '</span>'
@@ -51,7 +59,7 @@ function snailArt({ color = false } = {}) {
   const width = brandWidth();
   return [
     '',
-    `${bold}${orange}${padCenter(HANDLE, width)}${reset}`,
+    orange + HANDLE_ART.join('\n') + reset,
     `${bold}${orange}${padCenter(WORDMARK, width)}${reset}`,
     `${dim}${padCenter(TAGLINE, width)}${reset}`,
     ''
@@ -116,6 +124,7 @@ function wantsPlainText(req) {
 
 module.exports = {
   HANDLE,
+  HANDLE_ART,
   LOCK_LINES,
   SNAIL_LINES,
   WORDMARK,

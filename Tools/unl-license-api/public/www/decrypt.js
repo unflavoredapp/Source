@@ -1231,6 +1231,11 @@ main.decrypt {
   -webkit-overflow-scrolling: touch;
   tab-size: 2;
 }
+.decrypt .log-brand .art {
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0;
+}
 .decrypt .log-brand .wordmark {
   color: var(--accent);
   font-weight: 800;
