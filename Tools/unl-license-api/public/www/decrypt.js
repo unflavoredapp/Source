@@ -1,6 +1,7 @@
 'use strict';
 
 const { styles: landingStyles } = require('./css');
+const { snailBrandHtml } = require('../../workerCliBanner');
 
 const pageStyles = `
 ${landingStyles}
@@ -1217,16 +1218,18 @@ main.decrypt {
 }
 .decrypt .log-brand {
   margin: 0;
-  padding: 12px 12px 10px;
+  padding: 14px 14px 12px;
   border-bottom: 1px solid var(--line);
   background: #050506;
   color: var(--accent);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.62rem;
-  line-height: 1.2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.15;
+  letter-spacing: 0;
   white-space: pre;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  tab-size: 2;
 }
 .decrypt .log-brand .wordmark {
   color: var(--accent);
@@ -1425,6 +1428,8 @@ body {
   const markHtml = decryptTeam
     ? '<img src="/assets/decrypt-team-logo.png?v=8" width="42" height="42" alt="Decrypt.team" />'
     : MARK_SVG;
+  const logBrandHtml = snailBrandHtml();
+  const logBrandJson = JSON.stringify(logBrandHtml);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1589,7 +1594,7 @@ body {
                 <span>Live</span>
                 <span class="live" id="logLive">idle</span>
               </div>
-              <pre class="log-brand" id="logBrand" aria-hidden="true"></pre>
+              <pre class="log-brand" id="logBrand" aria-hidden="true">${logBrandHtml}</pre>
               <pre class="log" id="decryptLog"></pre>
             </div>
           </div>
@@ -1653,28 +1658,12 @@ body {
   const logBrand = $('logBrand');
   const decryptLog = $('decryptLog');
   const logLive = $('logLive');
-  // Same snail + wordmark as ./scripts/decrypt and GET /cli.
-  // \\u005c keeps a real backslash after this file’s Node template escape pass.
-  const BS = '\\u005c';
-  const LOG_BRAND_HTML = [
-    '                 ____',
-    "              .-'    '-.",
-    '             /  .--.    ' + BS + '___',
-    '            |  ( oo )       ' + BS,
-    "            |   '--'   .--.  |",
-    '             ' + BS + '        /  ..' + BS + ' /',
-    "              '-.__.-' " + BS + '__._/',
-    '',
-    '        <span class="wordmark">DECRYPT.TEAM</span>',
-    '     <span class="tag">phone worker · fairplay from the web</span>',
-    '<span class="rule">────────────────────────────────────</span>'
-  ].join('\\n');
-
+  // Same snail + wordmark as ./scripts/decrypt and GET /cli (injected server-side).
+  const LOG_BRAND_HTML = ${logBrandJson};
   function paintLogBrand() {
     if (!logBrand) return;
     logBrand.innerHTML = LOG_BRAND_HTML;
   }
-  paintLogBrand();
   const stagesPanel = $('stagesPanel');
   const stagesList = $('stagesList');
   const stagesPct = $('stagesPct');
