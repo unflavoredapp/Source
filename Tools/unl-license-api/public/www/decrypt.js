@@ -767,7 +767,7 @@ main.decrypt {
   width: 0%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width 220ms ease;
+  /* Width is tweened in JS so it can keep flowing between phone progress batches. */
 }
 .decrypt .run-progress .file {
   margin: 8px 0 0;
@@ -1351,6 +1351,12 @@ body {
   let didLogTotalTime = false;
   let stagesActive = 'prepare';
   let runMode = false;
+  let displayPct = 0;
+  let targetPct = 0;
+  let progressRaf = 0;
+  let progressLastTs = 0;
+  let progressCreep = true;
+  const STAGE_SOFT_CAP = { prepare: 11, decrypt: 96, pack: 99.2, verify: 100 };
 
   function showErr(id, msg) {
     const el = $(id);
@@ -1412,8 +1418,7 @@ body {
       ver.versionString ? ('v' + ver.versionString) : (app.version ? ('v' + app.version) : null),
       formatBytes(app.fileSizeBytes)
     ].filter(Boolean).join(' · ');
-    runPct.textContent = '~0%';
-    runFill.style.width = '0%';
+    resetProgressTween();
     runPhaseLabel.textContent = 'Prepare package';
     if (runFile) {
       runFile.textContent = [
@@ -1433,6 +1438,81 @@ body {
     setLogOpen(false);
     backBtn.textContent = '← Apps';
     syncLicenseCardEmpty();
+  }
+
+  function paintProgress(n) {
+    const shown = Math.max(0, Math.min(100, Number(n) || 0));
+    const label = Math.round(shown);
+    if (runPct) runPct.textContent = '~' + label + '%';
+    if (runFill) runFill.style.width = shown.toFixed(2) + '%';
+    if (stagesPct) stagesPct.textContent = '~' + label + '%';
+    if (stagesFill) stagesFill.style.width = shown.toFixed(2) + '%';
+  }
+
+  function stopProgressTween() {
+    if (progressRaf) cancelAnimationFrame(progressRaf);
+    progressRaf = 0;
+    progressLastTs = 0;
+  }
+
+  function resetProgressTween() {
+    stopProgressTween();
+    displayPct = 0;
+    targetPct = 0;
+    progressCreep = true;
+    paintProgress(0);
+  }
+
+  function setProgressTarget(raw, opts) {
+    opts = opts || {};
+    if (raw == null || !Number.isFinite(Number(raw))) return;
+    const n = Math.max(0, Math.min(100, Number(raw)));
+    targetPct = Math.max(targetPct, n);
+    lastShownPercent = Math.max(lastShownPercent, Math.round(targetPct));
+    if (opts.done) {
+      targetPct = 100;
+      progressCreep = false;
+    }
+    if (opts.stop) progressCreep = false;
+    startProgressTween();
+  }
+
+  function startProgressTween() {
+    if (progressRaf) return;
+    progressLastTs = 0;
+    const tick = (ts) => {
+      progressRaf = requestAnimationFrame(tick);
+      if (!progressLastTs) progressLastTs = ts;
+      const dt = Math.min(0.05, (ts - progressLastTs) / 1000);
+      progressLastTs = ts;
+
+      // Keep the bar moving between phone progress batches.
+      if (progressCreep && runMode && !jobReady) {
+        const cap = STAGE_SOFT_CAP[stagesActive] != null ? STAGE_SOFT_CAP[stagesActive] : 98;
+        if (targetPct < cap) {
+          const rate = stagesActive === 'decrypt' ? 2.6
+            : (stagesActive === 'pack' ? 0.55 : 1.35);
+          targetPct = Math.min(cap, targetPct + rate * dt);
+        }
+      }
+
+      const gap = targetPct - displayPct;
+      if (gap <= 0.04) {
+        displayPct = targetPct;
+        paintProgress(displayPct);
+        if (!progressCreep && displayPct >= 99.95) {
+          displayPct = 100;
+          paintProgress(100);
+          stopProgressTween();
+        }
+        return;
+      }
+      // Ease toward the latest known target so batch jumps become a smooth climb.
+      const catchUp = Math.max(4, gap * 5);
+      displayPct = Math.min(targetPct, displayPct + catchUp * dt);
+      paintProgress(displayPct);
+    };
+    progressRaf = requestAnimationFrame(tick);
   }
 
   function updateDock() {
@@ -1577,8 +1657,7 @@ body {
     logPanel.hidden = true;
     logLive.textContent = 'idle';
     resetStages();
-    if (runPct) runPct.textContent = '~0%';
-    if (runFill) runFill.style.width = '0%';
+    resetProgressTween();
     if (runPhaseLabel) runPhaseLabel.textContent = 'Prepare package';
     if (runFile) runFile.textContent = '';
   }
@@ -1632,10 +1711,10 @@ body {
     else if (idx === 1) pct = Math.max(pct, 12);
     else if (idx === 2) pct = Math.max(pct, 99);
     pct = Math.max(0, Math.min(100, pct));
-    stagesPct.textContent = '~' + pct + '%';
-    stagesFill.style.width = pct + '%';
-    if (runPct) runPct.textContent = '~' + pct + '%';
-    if (runFill) runFill.style.width = pct + '%';
+    setProgressTarget(pct, {
+      done: String(job.status || '') === 'completed',
+      stop: failed
+    });
     if (runPhaseLabel) {
       if (failed) runPhaseLabel.textContent = 'Failed';
       else if (String(job.status || '') === 'completed') runPhaseLabel.textContent = 'Verify output';
@@ -1711,6 +1790,7 @@ body {
     let n = Math.max(0, Math.min(100, Math.round(Number(raw))));
     if (lastShownPercent >= 0) n = Math.max(lastShownPercent, n);
     lastShownPercent = n;
+    setProgressTarget(n);
     return n;
   }
 
