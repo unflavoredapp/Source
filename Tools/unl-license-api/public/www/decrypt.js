@@ -94,6 +94,53 @@ main.decrypt {
   padding: 14px;
   margin-bottom: 14px;
 }
+/* Decrypt.team browse matches the landing (big logo + search), not the compact AirShare panel. */
+.decrypt.team-browse .top { display: none; }
+.decrypt .team-hero {
+  display: none;
+  justify-items: center;
+  gap: 10px;
+  padding: 6px 0 8px;
+  text-align: center;
+}
+.decrypt.team-browse .team-hero { display: grid; }
+.decrypt .team-hero img {
+  width: min(220px, 56vw);
+  height: auto;
+  display: block;
+}
+.decrypt .team-hero p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  max-width: 36ch;
+}
+.decrypt.team-browse .search-panel {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0 0 14px;
+}
+.decrypt.team-browse .search-panel label { display: none; }
+.decrypt.team-browse .search-panel .hint { text-align: center; }
+.decrypt.team-browse .search-panel .row {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #161618;
+  padding: 8px;
+  align-items: center;
+}
+.decrypt.team-browse .search-panel input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 10px 12px;
+}
+.decrypt.team-browse .search-panel .btn {
+  flex: 0 0 auto;
+  min-width: 96px;
+}
 .decrypt label {
   display: block;
   font-size: 0.7rem;
@@ -1073,20 +1120,27 @@ body {
   <style>${pageStyles}${teamBlack}</style>
 </head>
 <body>
-  <main class="decrypt">
+  <main class="decrypt${decryptTeam ? ' team-browse' : ''}" id="decryptMain">
     <div class="top">
       <div class="mark">${markHtml}</div>
       <div class="brand">${brandHtml}</div>
     </div>
 
     <section id="browseView">
+      ${decryptTeam ? `
+      <header class="team-hero">
+        <img src="/assets/decrypt-team-logo.png?v=8" width="320" height="320" alt="Decrypt.team" />
+        <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
+      </header>` : ''}
       <div class="search-panel">
         <label for="query">Find an app</label>
         <div class="row">
-          <input id="query" type="search" placeholder="App name or App Store URL" autocomplete="off" />
+          <input id="query" type="search" placeholder="${decryptTeam ? 'Search App Store apps' : 'App name or App Store URL'}" autocomplete="off" />
           <button class="btn" id="searchBtn" type="button">Search</button>
         </div>
-        <p class="hint">Shows matching apps — tap one for the full detail page, versions, and decrypt.</p>
+        <p class="hint">${decryptTeam
+    ? 'Tap an app for versions and decrypt.'
+    : 'Shows matching apps — tap one for the full detail page, versions, and decrypt.'}</p>
         <div id="searchErr" class="err" hidden></div>
       </div>
       <div id="apps" class="apps" hidden></div>
@@ -1238,6 +1292,7 @@ body {
   window.addEventListener('resize', syncViewportBottom);
 
   const $ = (id) => document.getElementById(id);
+  const isDecryptTeam = ${decryptTeam ? 'true' : 'false'};
   const browseView = $('browseView');
   const detailView = $('detailView');
   const appsEl = $('apps');
@@ -1495,6 +1550,7 @@ body {
     exitRunMode();
     browseView.classList.remove('hidden');
     detailView.classList.add('hidden');
+    if (isDecryptTeam) document.getElementById('decryptMain')?.classList.add('team-browse');
     dock.hidden = true;
     pickedVersionEl.hidden = true;
     versionsEl.hidden = false;
@@ -1504,6 +1560,8 @@ body {
   function showDetail() {
     browseView.classList.add('hidden');
     detailView.classList.remove('hidden');
+    // Detail / run screens use the compact top bar, not the landing hero.
+    document.getElementById('decryptMain')?.classList.remove('team-browse');
     if (!jobId) exitRunMode();
     dock.hidden = false;
     updateDock();
@@ -2098,6 +2156,7 @@ body {
   updateDock();
 
   // Deep-link from Decrypt.team landing: /decrypt?id=<adamId> or ?q=<name>
+  // Always resolve the app and open detail — never leave the user on the search screen with a raw id.
   (async function bootFromQuery() {
     try {
       const params = new URLSearchParams(window.location.search || '');
@@ -2105,7 +2164,23 @@ body {
       const q = (params.get('q') || params.get('query') || '').trim();
       if (id) {
         $('query').value = id;
-        await openApp({ trackId: id, trackName: 'App', artworkUrl512: '', version: '' });
+        showErr('searchErr', '');
+        $('searchBtn').disabled = true;
+        try {
+          let app = { trackId: id, trackName: 'App', artworkUrl512: '', version: '' };
+          try {
+            const looked = await api('/v1/store/lookup?id=' + encodeURIComponent(id));
+            if (looked && looked.app) app = Object.assign({}, app, looked.app, { trackId: looked.app.trackId || id });
+          } catch (_) {
+            // Fall through — openApp still loads versions for the adam id.
+          }
+          await openApp(app);
+        } catch (err) {
+          showBrowse();
+          showErr('searchErr', (err && err.message) || 'Could not open that app');
+        } finally {
+          $('searchBtn').disabled = false;
+        }
         return;
       }
       if (q) {
