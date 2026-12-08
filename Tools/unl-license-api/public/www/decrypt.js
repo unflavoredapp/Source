@@ -720,8 +720,8 @@ main.decrypt {
 }
 .decrypt .run-icon-wrap {
   position: relative;
-  width: 112px;
-  height: 112px;
+  width: 104px;
+  height: 104px;
   display: grid;
   place-items: center;
 }
@@ -751,8 +751,8 @@ main.decrypt {
 .decrypt .run-ring {
   position: absolute;
   inset: 0;
-  width: 112px;
-  height: 112px;
+  width: 104px;
+  height: 104px;
   pointer-events: none;
   z-index: 2;
   overflow: visible;
@@ -785,8 +785,9 @@ main.decrypt {
 .decrypt .run-hero img {
   position: relative;
   z-index: 1;
-  width: 84px;
-  height: 84px;
+  /* Sit flush against the inner edge of the square progress stroke. */
+  width: 92px;
+  height: 92px;
   border-radius: 22px;
   object-fit: cover;
   background: #1c1c1f;
@@ -1559,9 +1560,9 @@ body {
             <div class="run-hero">
               <div class="run-icon-wrap">
                 <svg class="run-ring" viewBox="0 0 100 100" aria-hidden="true">
-                  <!-- Tight rounded-square path hugging the app icon (reads as a square, not a circle). -->
-                  <path class="track" pathLength="100" d="M 18 10 H 82 A 8 8 0 0 1 90 18 V 82 A 8 8 0 0 1 82 90 H 18 A 8 8 0 0 1 10 82 V 18 A 8 8 0 0 1 18 10 Z"></path>
-                  <path class="fill" id="runRingFill" pathLength="100" d="M 18 10 H 82 A 8 8 0 0 1 90 18 V 82 A 8 8 0 0 1 82 90 H 18 A 8 8 0 0 1 10 82 V 18 A 8 8 0 0 1 18 10 Z"></path>
+                  <!-- Square path hugging the icon edge (icon ≈ 88% of wrap). -->
+                  <path class="track" pathLength="100" d="M 16 6 H 84 A 10 10 0 0 1 94 16 V 84 A 10 10 0 0 1 84 94 H 16 A 10 10 0 0 1 6 84 V 16 A 10 10 0 0 1 16 6 Z"></path>
+                  <path class="fill" id="runRingFill" pathLength="100" d="M 16 6 H 84 A 10 10 0 0 1 94 16 V 84 A 10 10 0 0 1 84 94 H 16 A 10 10 0 0 1 6 84 V 16 A 10 10 0 0 1 16 6 Z"></path>
                 </svg>
                 <img id="runIcon" alt="" />
                 <span class="run-badge" id="runBadge" aria-hidden="true">✓</span>
@@ -1773,7 +1774,9 @@ body {
   let progressRaf = 0;
   let progressLastTs = 0;
   let progressCreep = true;
-  const STAGE_SOFT_CAP = { prepare: 11, decrypt: 96, pack: 99.2, verify: 100 };
+  // Soft caps for creep between phone batches. Pack stays below the upload
+  // stretch so chunk uploads can visibly finish the overall bar.
+  const STAGE_SOFT_CAP = { prepare: 11, decrypt: 94, pack: 96.5, verify: 100 };
 
   function showErr(id, msg) {
     const el = $(id);
@@ -1798,7 +1801,8 @@ body {
     return { pct: pct, label: label };
   }
 
-  function setUploadMeter(pct, label) {
+  function setUploadMeter(pct, label, opts) {
+    opts = opts || {};
     if (pct == null || !Number.isFinite(Number(pct))) {
       uploadMeter.hidden = true;
       if (runChunk) runChunk.hidden = true;
@@ -1819,6 +1823,11 @@ body {
       if (runChunkLabel) runChunkLabel.textContent = text;
       if (runChunkPct) runChunkPct.textContent = n + '%';
       if (runChunkFill) runChunkFill.style.width = n + '%';
+    }
+    // Drive the overall bar through the final stretch with real upload %.
+    if (!opts.skipOverall) {
+      const overall = n >= 100 ? 99.6 : (96 + (n / 100) * 3.4);
+      setProgressTarget(overall, { force: true });
     }
   }
 
@@ -1926,8 +1935,15 @@ body {
     opts = opts || {};
     if (raw == null || !Number.isFinite(Number(raw))) return;
     const n = Math.max(0, Math.min(100, Number(raw)));
-    targetPct = Math.max(targetPct, n);
-    lastShownPercent = Math.max(lastShownPercent, Math.round(targetPct));
+    if (opts.force) {
+      // Let upload-driven overall % replace a stale soft-cap (~99) from the API.
+      targetPct = n;
+      if (displayPct > n) displayPct = n;
+      lastShownPercent = Math.round(n);
+    } else {
+      targetPct = Math.max(targetPct, n);
+      lastShownPercent = Math.max(lastShownPercent, Math.round(targetPct));
+    }
     if (opts.done) {
       targetPct = 100;
       progressCreep = false;
@@ -2170,18 +2186,33 @@ body {
       || ['failed', 'upload_failed'].includes(String(job.phase || '').toLowerCase());
     const idx = stageIndexFromJob(job);
     stagesActive = STAGE_ORDER[idx] || 'prepare';
+    let uploadPct = null;
+    if (job.meta && job.meta.uploadPercent != null && Number.isFinite(Number(job.meta.uploadPercent))) {
+      uploadPct = Math.max(0, Math.min(100, Number(job.meta.uploadPercent)));
+    } else if (job.meta && job.meta.progressMessage) {
+      const parsed = parseChunkProgress(job.meta.progressMessage);
+      if (parsed.pct != null) uploadPct = parsed.pct;
+    }
     let pct = lastShownPercent >= 0 ? lastShownPercent : 0;
-    if (job.meta && job.meta.progressPercent != null && Number.isFinite(Number(job.meta.progressPercent))) {
+    // API pins progressPercent at 99 during chunk upload — ignore it when we
+    // have a real uploadPercent so the overall bar can track chunks 96→100.
+    if (uploadPct == null && job.meta && job.meta.progressPercent != null && Number.isFinite(Number(job.meta.progressPercent))) {
       pct = Math.max(pct, Math.round(Number(job.meta.progressPercent)));
     }
+    let forcePct = false;
     if (String(job.status || '') === 'completed') pct = 100;
-    else if (idx === 0) pct = Math.max(pct, 4);
+    else if (uploadPct != null) {
+      pct = uploadPct >= 100 ? 99.6 : (96 + (uploadPct / 100) * 3.4);
+      forcePct = true;
+    } else if (idx === 0) pct = Math.max(pct, 4);
     else if (idx === 1) pct = Math.max(pct, 12);
-    else if (idx === 2) pct = Math.max(pct, 99);
+    else if (idx === 2) pct = Math.max(pct, 88);
+    else if (idx >= 3) pct = Math.max(pct, 97);
     pct = Math.max(0, Math.min(100, pct));
     setProgressTarget(pct, {
       done: String(job.status || '') === 'completed',
-      stop: failed
+      stop: failed,
+      force: forcePct
     });
     const completed = !failed && String(job.status || '') === 'completed';
     setRunCardState(failed ? 'failed' : (completed ? 'done' : 'running'));
@@ -2317,18 +2348,18 @@ body {
         phase: job.phase,
         status: job.status,
         message: job.meta.progressMessage,
-        percent: job.meta.progressPercent,
+        // Skip overall % while chunk-uploading — API reports a pinned 99.
+        percent: job.meta.uploadPercent != null ? null : job.meta.progressPercent,
         uploadPercent: job.meta.uploadPercent
       }]);
-    } else if (job.meta && job.meta.progressPercent != null) {
+    } else if (job.meta && job.meta.uploadPercent == null && job.meta.progressPercent != null) {
       monotonicPercent(job.meta.progressPercent);
     }
+    // Chunk bar must use upload/chunk % only — never the overall job percent
+    // (that was pinning both bars at ~99% while chunks were still mid-upload).
     if (job.meta && job.meta.uploadPercent != null) {
       const parsed = parseChunkProgress(job.meta.progressMessage || '');
       setUploadMeter(job.meta.uploadPercent, parsed.label || 'Upload');
-    } else if ((job.phase || '') === 'uploading' && job.meta && job.meta.progressPercent != null) {
-      const parsed = parseChunkProgress(job.meta.progressMessage || '');
-      setUploadMeter(job.meta.progressPercent, parsed.label || 'Upload');
     } else if (job.meta && job.meta.progressMessage) {
       const parsed = parseChunkProgress(job.meta.progressMessage);
       if (parsed.pct != null) setUploadMeter(parsed.pct, parsed.label || 'Upload');
