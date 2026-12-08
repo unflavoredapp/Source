@@ -18,7 +18,7 @@ const SNAIL_LINES = [
 ];
 
 const WORDMARK = 'DECRYPT.TEAM';
-const TAGLINE = 'phone worker api · fairplay from the web';
+const TAGLINE = 'fairplay from the web';
 
 function snailBrandHtml() {
   const esc = (s) => String(s)
