@@ -760,9 +760,9 @@ main.decrypt {
 .decrypt .run-ring .track,
 .decrypt .run-ring .fill {
   fill: none;
-  stroke-width: 3.25;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-width: 3.5;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
 }
 .decrypt .run-ring .track {
   stroke: rgba(255,255,255,0.14);
@@ -875,6 +875,8 @@ main.decrypt {
 .decrypt .run-progress {
   width: 100%;
   text-align: left;
+  display: grid;
+  gap: 10px;
 }
 .decrypt .run-progress .track {
   height: 8px;
@@ -896,8 +898,45 @@ main.decrypt {
   background: #ff8f8f;
   box-shadow: 0 0 12px rgba(255,143,143,0.45);
 }
+.decrypt .run-progress .chunk {
+  display: grid;
+  gap: 6px;
+}
+.decrypt .run-progress .chunk[hidden] {
+  display: none !important;
+}
+.decrypt .run-progress .chunk .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.decrypt .run-progress .chunk .k {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  min-width: 0;
+}
+.decrypt .run-progress .chunk .big {
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.decrypt .run-progress .chunk .track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+}
+.decrypt .run-progress .chunk .fill {
+  background: color-mix(in srgb, var(--accent) 82%, #fff);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent);
+}
 .decrypt .run-progress .file {
-  margin: 10px 0 0;
+  margin: 0;
   color: var(--muted);
   font-size: 0.74rem;
   line-height: 1.4;
@@ -1515,8 +1554,9 @@ body {
             <div class="run-hero">
               <div class="run-icon-wrap">
                 <svg class="run-ring" viewBox="0 0 100 100" aria-hidden="true">
-                  <path class="track" pathLength="100" d="M 22 8 H 78 Q 92 8 92 22 V 78 Q 92 92 78 92 H 22 Q 8 92 8 78 V 22 Q 8 8 22 8 Z"></path>
-                  <path class="fill" id="runRingFill" pathLength="100" d="M 22 8 H 78 Q 92 8 92 22 V 78 Q 92 92 78 92 H 22 Q 8 92 8 78 V 22 Q 8 8 22 8 Z"></path>
+                  <!-- Tight rounded-square path hugging the app icon (reads as a square, not a circle). -->
+                  <path class="track" pathLength="100" d="M 18 10 H 82 A 8 8 0 0 1 90 18 V 82 A 8 8 0 0 1 82 90 H 18 A 8 8 0 0 1 10 82 V 18 A 8 8 0 0 1 18 10 Z"></path>
+                  <path class="fill" id="runRingFill" pathLength="100" d="M 18 10 H 82 A 8 8 0 0 1 90 18 V 82 A 8 8 0 0 1 82 90 H 18 A 8 8 0 0 1 10 82 V 18 A 8 8 0 0 1 18 10 Z"></path>
                 </svg>
                 <img id="runIcon" alt="" />
                 <span class="run-badge" id="runBadge" aria-hidden="true">✓</span>
@@ -1530,6 +1570,13 @@ body {
             </div>
             <div class="run-progress">
               <div class="track"><div class="fill" id="runFill"></div></div>
+              <div class="chunk" id="runChunk" hidden>
+                <div class="row">
+                  <span class="k" id="runChunkLabel">Chunks</span>
+                  <span class="big" id="runChunkPct">0%</span>
+                </div>
+                <div class="track"><div class="fill" id="runChunkFill"></div></div>
+              </div>
               <p class="file" id="runFile"></p>
             </div>
             <div class="stages-panel" id="stagesPanel" hidden>
@@ -1680,6 +1727,10 @@ body {
   const runBadge = $('runBadge');
   const runPhaseLabel = $('runPhaseLabel');
   const runFile = $('runFile');
+  const runChunk = $('runChunk');
+  const runChunkLabel = $('runChunkLabel');
+  const runChunkPct = $('runChunkPct');
+  const runChunkFill = $('runChunkFill');
   const logToggle = $('logToggle');
   const backBtn = $('backBtn');
   const uploadMeter = $('uploadMeter');
@@ -1727,18 +1778,43 @@ body {
   }
   dockPowered.textContent = 'Powered by Decrypt.Team';
 
+  function parseChunkProgress(msg) {
+    const text = String(msg || '');
+    const chunk = text.match(/chunk\\s+(\\d+)\\s*\\/\\s*(\\d+)/i);
+    const upload = text.match(/upload\\s+(\\d+(?:\\.\\d+)?)\\s*%/i);
+    let pct = upload ? Number(upload[1]) : null;
+    let label = null;
+    if (chunk) {
+      const cur = Number(chunk[1]);
+      const total = Number(chunk[2]);
+      label = 'Chunk ' + cur + '/' + total;
+      if (pct == null && total > 0) pct = Math.round((cur / total) * 100);
+    }
+    return { pct: pct, label: label };
+  }
+
   function setUploadMeter(pct, label) {
     if (pct == null || !Number.isFinite(Number(pct))) {
       uploadMeter.hidden = true;
+      if (runChunk) runChunk.hidden = true;
       return;
     }
     let n = Math.max(0, Math.min(100, Math.round(Number(pct))));
     if (lastUploadPercent >= 0) n = Math.max(lastUploadPercent, n);
     lastUploadPercent = n;
-    uploadMeter.hidden = false;
-    uploadMeterLabel.textContent = label || 'Upload';
+    const text = label || 'Upload';
+    // Legacy meter stays available outside focused run layout.
+    uploadMeter.hidden = !!runMode;
+    uploadMeterLabel.textContent = text;
     uploadMeterPct.textContent = n + '%';
     uploadMeterFill.style.width = n + '%';
+    // Second bar inside the run card — overall bar above, chunk/upload below.
+    if (runChunk) {
+      runChunk.hidden = false;
+      if (runChunkLabel) runChunkLabel.textContent = text;
+      if (runChunkPct) runChunkPct.textContent = n + '%';
+      if (runChunkFill) runChunkFill.style.width = n + '%';
+    }
   }
 
   function resetUploadMeter() {
@@ -1746,6 +1822,10 @@ body {
     uploadMeter.hidden = true;
     uploadMeterFill.style.width = '0%';
     uploadMeterPct.textContent = '0%';
+    if (runChunk) runChunk.hidden = true;
+    if (runChunkLabel) runChunkLabel.textContent = 'Chunks';
+    if (runChunkPct) runChunkPct.textContent = '0%';
+    if (runChunkFill) runChunkFill.style.width = '0%';
   }
 
   function syncLicenseCardEmpty() {
@@ -2209,7 +2289,13 @@ body {
       } else if (row.percent != null) {
         monotonicPercent(row.percent);
       }
-      if (row.uploadPercent != null) setUploadMeter(row.uploadPercent, 'Upload');
+      if (row.uploadPercent != null) {
+        const parsed = parseChunkProgress(msg);
+        setUploadMeter(row.uploadPercent, parsed.label || 'Upload');
+      } else {
+        const parsed = parseChunkProgress(msg);
+        if (parsed.pct != null) setUploadMeter(parsed.pct, parsed.label || 'Upload');
+      }
       const line = (time ? ('[' + time + '] ') : '') + msg + pct;
       decryptLog.textContent += (decryptLog.textContent ? '\\n' : '') + line;
       added = true;
@@ -2233,9 +2319,14 @@ body {
       monotonicPercent(job.meta.progressPercent);
     }
     if (job.meta && job.meta.uploadPercent != null) {
-      setUploadMeter(job.meta.uploadPercent, 'Upload');
+      const parsed = parseChunkProgress(job.meta.progressMessage || '');
+      setUploadMeter(job.meta.uploadPercent, parsed.label || 'Upload');
     } else if ((job.phase || '') === 'uploading' && job.meta && job.meta.progressPercent != null) {
-      setUploadMeter(job.meta.progressPercent, 'Upload');
+      const parsed = parseChunkProgress(job.meta.progressMessage || '');
+      setUploadMeter(job.meta.progressPercent, parsed.label || 'Upload');
+    } else if (job.meta && job.meta.progressMessage) {
+      const parsed = parseChunkProgress(job.meta.progressMessage);
+      if (parsed.pct != null) setUploadMeter(parsed.pct, parsed.label || 'Upload');
     }
     const phase = job.phase || job.status || '…';
     logLive.textContent = (job.status || 'running') + (phase ? (' · ' + phase) : '');
