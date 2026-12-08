@@ -6,18 +6,33 @@
  */
 
 // Plain strings only (avoid template literals — ASCII may include backticks).
+// Keep columns aligned in a monospace font; backslashes are intentional shell edges.
 const SNAIL_LINES = [
   '                 ____',
-  '              .-\'    \'-.',
+  "              .-'    '-.",
   '             /  .--.    \\___',
   '            |  ( oo )       \\',
   "            |   '--'   .--.  |",
-  "             \\        /  ..\\ /",
+  '             \\        /  ..\\/',
   "              '-.__.-' \\__._/"
 ];
 
 const WORDMARK = 'DECRYPT.TEAM';
 const TAGLINE = 'phone worker api · fairplay from the web';
+
+function snailBrandHtml() {
+  const esc = (s) => String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return [
+    SNAIL_LINES.map(esc).join('\n'),
+    '',
+    '        <span class="wordmark">' + esc(WORDMARK) + '</span>',
+    '     <span class="tag">' + esc(TAGLINE) + '</span>',
+    '<span class="rule">────────────────────────────────────</span>'
+  ].join('\n');
+}
 
 function snailArt({ color = false } = {}) {
   const orange = color ? '\u001b[38;2;255;122;40m' : '';
@@ -94,6 +109,7 @@ module.exports = {
   WORDMARK,
   TAGLINE,
   snailArt,
+  snailBrandHtml,
   cliCommands,
   helpText,
   wantsPlainText

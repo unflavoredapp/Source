@@ -1,6 +1,7 @@
 'use strict';
 
 const { styles: landingStyles } = require('./css');
+const { snailBrandHtml } = require('../../workerCliBanner');
 
 const pageStyles = `
 ${landingStyles}
@@ -1215,6 +1216,34 @@ main.decrypt {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.decrypt .log-brand {
+  margin: 0;
+  padding: 14px 14px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #050506;
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.15;
+  letter-spacing: 0;
+  white-space: pre;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  tab-size: 2;
+}
+.decrypt .log-brand .wordmark {
+  color: var(--accent);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+.decrypt .log-brand .tag {
+  color: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.decrypt .log-brand .rule {
+  color: rgba(255,255,255,0.14);
+}
 .decrypt .log {
   margin: 0;
   min-height: 4.5em;
@@ -1399,6 +1428,8 @@ body {
   const markHtml = decryptTeam
     ? '<img src="/assets/decrypt-team-logo.png?v=8" width="42" height="42" alt="Decrypt.team" />'
     : MARK_SVG;
+  const logBrandHtml = snailBrandHtml();
+  const logBrandJson = JSON.stringify(logBrandHtml);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1563,6 +1594,7 @@ body {
                 <span>Live</span>
                 <span class="live" id="logLive">idle</span>
               </div>
+              <pre class="log-brand" id="logBrand" aria-hidden="true">${logBrandHtml}</pre>
               <pre class="log" id="decryptLog"></pre>
             </div>
           </div>
@@ -1623,8 +1655,15 @@ body {
   const dockDownload = $('dockDownload');
   const dockPowered = $('dockPowered');
   const logPanel = $('logPanel');
+  const logBrand = $('logBrand');
   const decryptLog = $('decryptLog');
   const logLive = $('logLive');
+  // Same snail + wordmark as ./scripts/decrypt and GET /cli (injected server-side).
+  const LOG_BRAND_HTML = ${logBrandJson};
+  function paintLogBrand() {
+    if (!logBrand) return;
+    logBrand.innerHTML = LOG_BRAND_HTML;
+  }
   const stagesPanel = $('stagesPanel');
   const stagesList = $('stagesList');
   const stagesPct = $('stagesPct');
@@ -1989,6 +2028,7 @@ body {
     decryptStartedAt = 0;
     didLogTotalTime = false;
     stagesActive = 'prepare';
+    paintLogBrand();
     decryptLog.textContent = '';
     logPanel.hidden = true;
     logLive.textContent = 'idle';
