@@ -719,53 +719,67 @@ main.decrypt {
 }
 .decrypt .run-icon-wrap {
   position: relative;
-  width: 108px;
-  height: 108px;
+  width: 112px;
+  height: 112px;
   display: grid;
   place-items: center;
 }
 .decrypt .run-icon-wrap::before {
   content: "";
   position: absolute;
-  inset: 8px;
-  border-radius: 28px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  filter: blur(18px);
-  opacity: 0.55;
+  inset: -2px;
+  border-radius: 30px;
+  background: var(--accent);
+  filter: blur(28px);
+  opacity: 0.28;
   transition: opacity 220ms ease;
+  z-index: 0;
 }
 .decrypt .run-card.is-running .run-icon-wrap::before {
-  animation: run-glow 2.4s ease-in-out infinite;
+  animation: run-glow 2s ease-in-out infinite;
 }
-.decrypt .run-card.is-done .run-icon-wrap::before,
+.decrypt .run-card.is-done .run-icon-wrap::before {
+  opacity: 0.42;
+  animation: none;
+}
 .decrypt .run-card.is-failed .run-icon-wrap::before {
-  opacity: 0.2;
+  background: #ff8f8f;
+  opacity: 0.28;
   animation: none;
 }
 .decrypt .run-ring {
   position: absolute;
   inset: 0;
-  width: 108px;
-  height: 108px;
-  transform: rotate(-90deg);
+  width: 112px;
+  height: 112px;
   pointer-events: none;
+  z-index: 2;
+  overflow: visible;
 }
-.decrypt .run-ring .track {
-  fill: none;
-  stroke: rgba(255,255,255,0.1);
-  stroke-width: 3.5;
-}
+.decrypt .run-ring .track,
 .decrypt .run-ring .fill {
   fill: none;
-  stroke: var(--accent);
-  stroke-width: 3.5;
+  stroke-width: 3.25;
   stroke-linecap: round;
-  stroke-dasharray: 301.6;
-  stroke-dashoffset: 301.6;
+  stroke-linejoin: round;
+}
+.decrypt .run-ring .track {
+  stroke: rgba(255,255,255,0.14);
+}
+.decrypt .run-ring .fill {
+  stroke: var(--accent);
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  filter:
+    drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 95%, #fff))
+    drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 70%, transparent));
   transition: stroke 180ms ease;
 }
 .decrypt .run-card.is-failed .run-ring .fill {
   stroke: #ff8f8f;
+  filter:
+    drop-shadow(0 0 4px #ff8f8f)
+    drop-shadow(0 0 12px rgba(255,143,143,0.55));
 }
 .decrypt .run-hero img {
   position: relative;
@@ -775,7 +789,15 @@ main.decrypt {
   border-radius: 22px;
   object-fit: cover;
   background: #1c1c1f;
-  box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  box-shadow:
+    0 10px 28px rgba(0,0,0,0.4),
+    0 0 0 1px rgba(255,255,255,0.04);
+}
+.decrypt .run-card.is-running .run-hero img {
+  box-shadow:
+    0 10px 28px rgba(0,0,0,0.4),
+    0 0 24px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .decrypt .run-badge {
   position: absolute;
@@ -863,13 +885,15 @@ main.decrypt {
   height: 100%;
   width: 0%;
   border-radius: inherit;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 78%, #fff), var(--accent));
-  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, #fff), var(--accent));
+  box-shadow:
+    0 0 10px color-mix(in srgb, var(--accent) 70%, transparent),
+    0 0 22px color-mix(in srgb, var(--accent) 40%, transparent);
   /* Width is tweened in JS so it can keep flowing between phone progress batches. */
 }
 .decrypt .run-card.is-failed .run-progress .fill {
   background: #ff8f8f;
-  box-shadow: none;
+  box-shadow: 0 0 12px rgba(255,143,143,0.45);
 }
 .decrypt .run-progress .file {
   margin: 10px 0 0;
@@ -944,6 +968,7 @@ main.decrypt {
   box-shadow: none;
   transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease, color 180ms ease, transform 180ms ease;
 }
+.decrypt .run-view .stages-list li .mark::before,
 .decrypt .run-view .stages-list li .mark::after {
   content: none;
   animation: none;
@@ -969,8 +994,14 @@ main.decrypt {
 .decrypt .run-view .stages-list li.active .mark {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 18%, #161618);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent),
+    0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
   color: transparent;
+  font-size: 0;
+}
+.decrypt .run-view .stages-list li.active .mark::before {
+  content: none;
 }
 .decrypt .run-view .stages-list li.active .mark::after {
   content: "";
@@ -978,6 +1009,7 @@ main.decrypt {
   height: 8px;
   border-radius: 999px;
   background: var(--accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 80%, transparent);
   animation: stage-pulse 1s ease-in-out infinite;
 }
 .decrypt .run-view .stages-list li.active .stage-sub {
@@ -990,11 +1022,20 @@ main.decrypt {
 .decrypt .run-view .stages-list li.done .mark {
   border-color: var(--accent);
   background: var(--accent);
-  color: #111;
-  box-shadow: none;
-  font-size: 0.82rem;
-  font-weight: 800;
-  line-height: 1;
+  color: transparent;
+  font-size: 0;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.decrypt .run-view .stages-list li.done .mark::before {
+  content: "";
+  width: 7px;
+  height: 12px;
+  border: solid #111;
+  border-width: 0 2.5px 2.5px 0;
+  transform: rotate(45deg) translateY(-1px);
+  box-sizing: border-box;
 }
 .decrypt .run-view .stages-list li.done .mark::after {
   content: none;
@@ -1010,13 +1051,28 @@ main.decrypt {
 .decrypt .run-view .stages-list li.failed .mark {
   border-color: #ff8f8f;
   background: color-mix(in srgb, #ff8f8f 18%, #161618);
-  color: #ff8f8f;
-  font-size: 0.9rem;
-  font-weight: 800;
+  color: transparent;
+  font-size: 0;
   box-shadow: 0 0 0 4px color-mix(in srgb, #ff8f8f 14%, transparent);
 }
+.decrypt .run-view .stages-list li.failed .mark::before {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 2.5px;
+  background: #ff8f8f;
+  border-radius: 999px;
+  transform: rotate(45deg);
+  box-shadow: none;
+}
 .decrypt .run-view .stages-list li.failed .mark::after {
-  content: none;
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 2.5px;
+  background: #ff8f8f;
+  border-radius: 999px;
+  transform: rotate(-45deg);
   animation: none;
 }
 .decrypt .run-view .stages-list li.failed .stage-sub {
@@ -1044,8 +1100,8 @@ main.decrypt {
   background: rgba(255,143,143,0.08);
 }
 @keyframes run-glow {
-  0%, 100% { opacity: 0.35; transform: scale(0.96); }
-  50% { opacity: 0.7; transform: scale(1.04); }
+  0%, 100% { opacity: 0.22; transform: scale(0.92); }
+  50% { opacity: 0.55; transform: scale(1.08); }
 }
 .decrypt .run-view .upload-meter {
   display: none !important;
@@ -1428,8 +1484,8 @@ body {
             <div class="run-hero">
               <div class="run-icon-wrap">
                 <svg class="run-ring" viewBox="0 0 100 100" aria-hidden="true">
-                  <circle class="track" cx="50" cy="50" r="48"></circle>
-                  <circle class="fill" id="runRingFill" cx="50" cy="50" r="48"></circle>
+                  <path class="track" pathLength="100" d="M 22 8 H 78 Q 92 8 92 22 V 78 Q 92 92 78 92 H 22 Q 8 92 8 78 V 22 Q 8 8 22 8 Z"></path>
+                  <path class="fill" id="runRingFill" pathLength="100" d="M 22 8 H 78 Q 92 8 92 22 V 78 Q 92 92 78 92 H 22 Q 8 92 8 78 V 22 Q 8 8 22 8 Z"></path>
                 </svg>
                 <img id="runIcon" alt="" />
                 <span class="run-badge" id="runBadge" aria-hidden="true">✓</span>
@@ -1600,7 +1656,7 @@ body {
     pack: 'Repackaging IPA',
     verify: 'Verifying output'
   };
-  const RING_CIRC = 2 * Math.PI * 48;
+  const RING_LEN = 100;
   let selectedApp = null;
   let selectedVersion = null;
   let versionLocked = false;
@@ -1720,8 +1776,8 @@ body {
     if (runPct) runPct.textContent = (label >= 100 ? '' : '~') + label + '%';
     if (runFill) runFill.style.width = shown.toFixed(2) + '%';
     if (runRingFill) {
-      const offset = RING_CIRC * (1 - (shown / 100));
-      runRingFill.style.strokeDasharray = String(RING_CIRC);
+      const offset = RING_LEN * (1 - (shown / 100));
+      runRingFill.style.strokeDasharray = String(RING_LEN);
       runRingFill.style.strokeDashoffset = offset.toFixed(2);
     }
     if (stagesPct) stagesPct.textContent = (label >= 100 ? '' : '~') + label + '%';
@@ -1963,20 +2019,22 @@ body {
     const status = String((job && job.status) || '').toLowerCase();
     const phase = String((job && job.phase) || '').toLowerCase();
     const msg = String((job && job.meta && job.meta.progressMessage) || '').toLowerCase();
+    const blob = phase + ' ' + msg;
     if (status === 'completed') return 3;
     if (status === 'failed' || status === 'cancelled' || phase === 'failed' || phase === 'upload_failed') {
-      if (phase === 'upload_failed' || /upload|repack|pack/.test(phase + ' ' + msg)) return 2;
-      if (/decrypt|fairplay|binary|extract|sinf/.test(phase + ' ' + msg)) return 1;
+      if (phase === 'upload_failed' || /upload|repack|pack/.test(blob)) return 2;
+      if (/decrypt|fairplay|binary|extract|sinf/.test(blob)) return 1;
       return Math.max(0, STAGE_ORDER.indexOf(stagesActive));
     }
     if (phase === 'uploading' || phase === 'pack' || /upload|repack|pack/.test(msg)) return 2;
-    if (phase === 'decrypting' || /decrypt|extract|sinf|fairplay|binary|\\[decrypted\\]/.test(msg)) return 1;
-    // Queue + App Store download both count as prepare.
+    // Prefer prepare while still downloading / queued — don't let "binary" in older
+    // phase labels keep the checklist on Decrypt during App Store fetch.
     if (
       status === 'pending' || status === 'claimed'
       || phase === 'queued' || phase === 'claimed' || phase === 'downloading'
       || /fetch|download|store|queue|claim/.test(msg)
     ) return 0;
+    if (phase === 'decrypting' || /decrypt|extract|sinf|fairplay|\\[decrypted\\]/.test(msg)) return 1;
     return Math.max(0, STAGE_ORDER.indexOf(stagesActive));
   }
 
@@ -2030,10 +2088,9 @@ body {
       if (failed && i === idx) {
         li.classList.add('failed');
         li.setAttribute('aria-current', 'step');
-        if (mark) mark.textContent = '×';
       } else if (i < idx || (completed && i <= idx)) {
+        // CSS draws the checkmark via ::before — more reliable than glyph text.
         li.classList.add('done');
-        if (mark) mark.textContent = '✓';
       } else if (!failed && i === idx) {
         li.classList.add('active');
         li.setAttribute('aria-current', 'step');
