@@ -512,6 +512,119 @@ main.decrypt {
   color: #d7d2c8;
   margin-top: 10px;
 }
+.decrypt .stages-panel {
+  margin-top: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255,255,255,0.03);
+  padding: 12px 14px 10px;
+}
+.decrypt .stages-panel .stages-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  margin-bottom: 10px;
+}
+.decrypt .stages-panel .stages-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.decrypt .stages-panel .stages-pct {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: var(--accent);
+}
+.decrypt .stages-panel .stages-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.decrypt .stages-panel .stages-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 220ms ease;
+}
+.decrypt .stages-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.decrypt .stages-list li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 10px;
+  align-items: start;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+.decrypt .stages-list li .mark {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255,255,255,0.18);
+  display: grid;
+  place-items: center;
+  font-size: 0.7rem;
+  line-height: 1;
+  box-sizing: border-box;
+}
+.decrypt .stages-list li.done {
+  color: var(--ink);
+}
+.decrypt .stages-list li.done .mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #111;
+  font-weight: 800;
+}
+.decrypt .stages-list li.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+.decrypt .stages-list li.active .mark {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.decrypt .stages-list li.active .mark::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: stage-pulse 1s ease-in-out infinite;
+}
+.decrypt .stages-list li.failed {
+  color: #ff8f8f;
+}
+.decrypt .stages-list li.failed .mark {
+  border-color: #ff8f8f;
+  color: #ff8f8f;
+  font-weight: 800;
+}
+.decrypt .stages-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+@keyframes stage-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
 .decrypt .log-panel {
   margin-top: 12px;
   margin-bottom: 8px;
@@ -799,6 +912,21 @@ body {
       <div id="versionsErr" class="err" hidden></div>
       <div class="license-card">
         <div id="syncErr" class="err" hidden></div>
+        <div class="stages-panel" id="stagesPanel" hidden>
+          <div class="stages-head">
+            <span class="stages-title">Decrypt details</span>
+            <span class="stages-pct" id="stagesPct">~0%</span>
+          </div>
+          <div class="stages-track"><div class="stages-fill" id="stagesFill"></div></div>
+          <ul class="stages-list" id="stagesList">
+            <li data-stage="prepare"><span class="mark" aria-hidden="true"></span><span>Prepare package</span></li>
+            <li data-stage="download"><span class="mark" aria-hidden="true"></span><span>Download from App Store</span></li>
+            <li data-stage="decrypt"><span class="mark" aria-hidden="true"></span><span>Decrypt binary</span></li>
+            <li data-stage="pack"><span class="mark" aria-hidden="true"></span><span>Repackage &amp; upload</span></li>
+            <li data-stage="verify"><span class="mark" aria-hidden="true"></span><span>Verify &amp; ready</span></li>
+          </ul>
+          <p class="stages-note" id="stagesNote">You can keep browsing — packaging finishes on the phone worker.</p>
+        </div>
         <div class="upload-meter" id="uploadMeter" hidden>
           <div class="row">
             <span id="uploadMeterLabel">Upload</span>
@@ -808,7 +936,7 @@ body {
         </div>
         <div class="log-panel" id="logPanel" hidden>
           <div class="log-head">
-            <span>Decrypt log</span>
+            <span>Technical log</span>
             <span class="live" id="logLive">idle</span>
           </div>
           <pre class="log" id="decryptLog"></pre>
@@ -868,12 +996,18 @@ body {
   const logPanel = $('logPanel');
   const decryptLog = $('decryptLog');
   const logLive = $('logLive');
+  const stagesPanel = $('stagesPanel');
+  const stagesList = $('stagesList');
+  const stagesPct = $('stagesPct');
+  const stagesFill = $('stagesFill');
+  const stagesNote = $('stagesNote');
   const uploadMeter = $('uploadMeter');
   const uploadMeterFill = $('uploadMeterFill');
   const uploadMeterPct = $('uploadMeterPct');
   const uploadMeterLabel = $('uploadMeterLabel');
   // Fixed phone AS License for this site — no UI prompt.
   const HARDCODED_AS_CODE = 'AS-A914F-5A4-51';
+  const STAGE_ORDER = ['prepare', 'download', 'decrypt', 'pack', 'verify'];
   let selectedApp = null;
   let selectedVersion = null;
   let versionLocked = false;
@@ -888,6 +1022,7 @@ body {
   let lastUploadPercent = -1;
   let decryptStartedAt = 0;
   let didLogTotalTime = false;
+  let stagesActive = 'prepare';
 
   function showErr(id, msg) {
     const el = $(id);
@@ -1057,9 +1192,90 @@ body {
     lastShownPercent = -1;
     decryptStartedAt = 0;
     didLogTotalTime = false;
+    stagesActive = 'prepare';
     decryptLog.textContent = '';
     logPanel.hidden = true;
     logLive.textContent = 'idle';
+    resetStages();
+  }
+
+  function resetStages() {
+    stagesPanel.hidden = true;
+    stagesPct.textContent = '~0%';
+    stagesFill.style.width = '0%';
+    stagesNote.textContent = 'You can keep browsing — packaging finishes on the phone worker.';
+    stagesList.querySelectorAll('li').forEach((li) => {
+      li.classList.remove('done', 'active', 'failed');
+      const mark = li.querySelector('.mark');
+      if (mark) mark.textContent = '';
+    });
+  }
+
+  function stageIndexFromJob(job) {
+    const status = String((job && job.status) || '').toLowerCase();
+    const phase = String((job && job.phase) || '').toLowerCase();
+    const msg = String((job && job.meta && job.meta.progressMessage) || '').toLowerCase();
+    if (status === 'completed') return 4;
+    if (status === 'failed' || status === 'cancelled' || phase === 'failed' || phase === 'upload_failed') {
+      if (phase === 'upload_failed' || /upload/.test(phase) || /upload/.test(msg)) return 3;
+      if (/decrypt|fairplay|binary|extract|sinf|pack/.test(phase + ' ' + msg)) return 2;
+      if (/download|fetch|store/.test(phase + ' ' + msg)) return 1;
+      return Math.max(0, STAGE_ORDER.indexOf(stagesActive));
+    }
+    if (phase === 'uploading' || phase === 'pack' || /upload|repack|pack/.test(msg)) return 3;
+    if (phase === 'decrypting' || /decrypt|extract|sinf|fairplay|binary|\\[decrypted\\]/.test(msg)) return 2;
+    if (phase === 'downloading' || /fetch|download|store/.test(msg)) return 1;
+    if (status === 'pending' || status === 'claimed' || phase === 'queued' || phase === 'claimed') return 0;
+    return Math.max(0, STAGE_ORDER.indexOf(stagesActive));
+  }
+
+  function updateStages(job) {
+    if (!job) return;
+    stagesPanel.hidden = false;
+    const failed = ['failed', 'cancelled'].includes(String(job.status || '').toLowerCase())
+      || ['failed', 'upload_failed'].includes(String(job.phase || '').toLowerCase());
+    const idx = stageIndexFromJob(job);
+    stagesActive = STAGE_ORDER[idx] || 'prepare';
+    let pct = lastShownPercent >= 0 ? lastShownPercent : 0;
+    if (job.meta && job.meta.progressPercent != null && Number.isFinite(Number(job.meta.progressPercent))) {
+      pct = Math.max(pct, Math.round(Number(job.meta.progressPercent)));
+    }
+    if (String(job.status || '') === 'completed') pct = 100;
+    else if (idx === 0) pct = Math.max(pct, 4);
+    else if (idx === 1) pct = Math.max(pct, 8);
+    else if (idx === 3) pct = Math.max(pct, 99);
+    pct = Math.max(0, Math.min(100, pct));
+    stagesPct.textContent = '~' + pct + '%';
+    stagesFill.style.width = pct + '%';
+
+    STAGE_ORDER.forEach((id, i) => {
+      const li = stagesList.querySelector('[data-stage="' + id + '"]');
+      if (!li) return;
+      const mark = li.querySelector('.mark');
+      li.classList.remove('done', 'active', 'failed');
+      if (mark) mark.textContent = '';
+      if (failed && i === idx) {
+        li.classList.add('failed');
+        if (mark) mark.textContent = '×';
+      } else if (i < idx || (!failed && String(job.status || '') === 'completed' && i <= idx)) {
+        li.classList.add('done');
+        if (mark) mark.textContent = '✓';
+      } else if (!failed && i === idx) {
+        li.classList.add('active');
+      }
+    });
+
+    if (failed) {
+      stagesNote.textContent = job.error
+        ? ('Stopped · ' + job.error)
+        : 'Stopped before this stage finished. Check the technical log.';
+    } else if (String(job.status || '') === 'completed') {
+      stagesNote.textContent = 'IPA ready — download starts automatically when the artifact is up.';
+    } else if (idx >= 3) {
+      stagesNote.textContent = 'Decrypt finished on the phone — uploading the IPA now.';
+    } else {
+      stagesNote.textContent = 'You can keep browsing — packaging finishes on the phone worker.';
+    }
   }
 
   function formatDuration(ms) {
@@ -1148,6 +1364,7 @@ body {
     }
     const phase = job.phase || job.status || '…';
     logLive.textContent = (job.status || 'running') + (phase ? (' · ' + phase) : '');
+    updateStages(job);
     if (job.error) {
       appendLogLines([{
         at: job.updatedAt || new Date().toISOString(),
@@ -1446,6 +1663,7 @@ body {
     updateDock();
     decryptStartedAt = Date.now();
     didLogTotalTime = false;
+    updateStages({ status: 'pending', phase: 'queued', meta: { progressPercent: 2 } });
     appendLogLines([{
       at: new Date().toISOString(),
       message: 'Queuing decrypt · v' + (versionString || '?') + ' · evid ' + versionId
@@ -1470,12 +1688,14 @@ body {
         at: new Date().toISOString(),
         message: 'Queued · ' + jobId + ' · v' + (versionString || '?') + ' · evid ' + versionId + ' — waiting for phone to claim'
       }]);
+      updateStages((data && data.job) || { status: 'pending', phase: 'queued', meta: { progressPercent: 4 } });
       startLogStream(jobId);
       updateDock();
     } catch (err) {
       jobId = null;
       showErr('syncErr', err.message || 'Could not queue decrypt');
       appendLogLines([{ at: new Date().toISOString(), message: err.message || 'Could not queue decrypt' }]);
+      updateStages({ status: 'failed', phase: 'failed', error: err.message || 'Could not queue decrypt' });
       logTotalTime('failed');
       updateDock();
     }
