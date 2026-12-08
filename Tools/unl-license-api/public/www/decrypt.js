@@ -685,85 +685,176 @@ main.decrypt {
 }
 .decrypt .run-view.hidden { display: none !important; }
 .decrypt .run-card {
+  position: relative;
   border: 1px solid var(--line);
-  border-radius: 20px;
-  background: #121214;
-  padding: 22px 18px 18px;
+  border-radius: 24px;
+  background:
+    radial-gradient(120% 80% at 50% -10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 55%),
+    #121214;
+  padding: 26px 18px 18px;
   display: grid;
-  gap: 16px;
-  justify-items: center;
+  gap: 18px;
+  justify-items: stretch;
   text-align: center;
+  overflow: hidden;
+  transition: border-color 220ms ease, background 220ms ease;
+}
+.decrypt .run-card.is-done {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background:
+    radial-gradient(120% 80% at 50% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 58%),
+    #121214;
+}
+.decrypt .run-card.is-failed {
+  border-color: color-mix(in srgb, #ff8f8f 45%, var(--line));
+  background:
+    radial-gradient(120% 80% at 50% -10%, rgba(255,143,143,0.14), transparent 58%),
+    #121214;
 }
 .decrypt .run-hero {
   display: grid;
   justify-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
 }
+.decrypt .run-icon-wrap {
+  position: relative;
+  width: 108px;
+  height: 108px;
+  display: grid;
+  place-items: center;
+}
+.decrypt .run-icon-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  filter: blur(18px);
+  opacity: 0.55;
+  transition: opacity 220ms ease;
+}
+.decrypt .run-card.is-running .run-icon-wrap::before {
+  animation: run-glow 2.4s ease-in-out infinite;
+}
+.decrypt .run-card.is-done .run-icon-wrap::before,
+.decrypt .run-card.is-failed .run-icon-wrap::before {
+  opacity: 0.2;
+  animation: none;
+}
+.decrypt .run-ring {
+  position: absolute;
+  inset: 0;
+  width: 108px;
+  height: 108px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.decrypt .run-ring .track {
+  fill: none;
+  stroke: rgba(255,255,255,0.1);
+  stroke-width: 3.5;
+}
+.decrypt .run-ring .fill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-dasharray: 301.6;
+  stroke-dashoffset: 301.6;
+  transition: stroke 180ms ease;
+}
+.decrypt .run-card.is-failed .run-ring .fill {
+  stroke: #ff8f8f;
+}
 .decrypt .run-hero img {
-  width: 88px;
-  height: 88px;
+  position: relative;
+  z-index: 1;
+  width: 84px;
+  height: 84px;
   border-radius: 22px;
   object-fit: cover;
   background: #1c1c1f;
+  box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+}
+.decrypt .run-badge {
+  position: absolute;
+  z-index: 2;
+  right: 4px;
+  bottom: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #111;
+  font-size: 0.85rem;
+  font-weight: 800;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+  transform: scale(0.7);
+  opacity: 0;
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease;
+}
+.decrypt .run-card.is-done .run-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+.decrypt .run-card.is-failed .run-badge {
+  opacity: 1;
+  transform: scale(1);
+  background: #ff8f8f;
+  color: #2a1010;
 }
 .decrypt .run-hero h2 {
   margin: 0;
-  font-size: 1.18rem;
+  font-size: 1.28rem;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-  max-width: 28ch;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  max-width: 22ch;
 }
 .decrypt .run-hero .meta {
   margin: 0;
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   line-height: 1.35;
 }
-.decrypt .run-phase {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
+.decrypt .run-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
 }
-.decrypt .run-phase .lock {
-  width: 28px;
-  height: 28px;
-  color: var(--ink);
-  opacity: 0.9;
-}
-.decrypt .run-phase .label {
+.decrypt .run-status .label {
   margin: 0;
-  font-size: 1.02rem;
+  font-size: 1.05rem;
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  min-width: 0;
+}
+.decrypt .run-card.is-failed .run-status .label {
+  color: #ff8f8f;
+}
+.decrypt .run-status .big {
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.05rem;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.decrypt .run-card.is-failed .run-status .big {
+  color: #ff8f8f;
 }
 .decrypt .run-progress {
   width: 100%;
   text-align: left;
 }
-.decrypt .run-progress .row {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: baseline;
-  margin-bottom: 8px;
-}
-.decrypt .run-progress .k {
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.decrypt .run-progress .big {
-  color: var(--accent);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.95rem;
-  font-weight: 700;
-}
 .decrypt .run-progress .track {
-  height: 5px;
+  height: 8px;
   border-radius: 999px;
   background: rgba(255,255,255,0.08);
   overflow: hidden;
@@ -772,94 +863,104 @@ main.decrypt {
   height: 100%;
   width: 0%;
   border-radius: inherit;
-  background: var(--accent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 78%, #fff), var(--accent));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
   /* Width is tweened in JS so it can keep flowing between phone progress batches. */
 }
+.decrypt .run-card.is-failed .run-progress .fill {
+  background: #ff8f8f;
+  box-shadow: none;
+}
 .decrypt .run-progress .file {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.35;
+  font-size: 0.74rem;
+  line-height: 1.4;
   word-break: break-word;
+  min-height: 1.2em;
+}
+.decrypt .run-progress .file:empty {
+  display: none;
 }
 .decrypt .run-view .stages-panel {
   margin: 0;
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 0;
+  padding: 2px 2px 0;
   border-radius: 0;
+  text-align: left;
 }
 .decrypt .run-view .stages-panel .stages-head,
 .decrypt .run-view .stages-panel .stages-track {
   display: none;
 }
 .decrypt .run-view .stages-list {
-  --stage-rail: rgba(255,255,255,0.12);
-  --stage-rail-done: color-mix(in srgb, var(--accent) 72%, #fff 8%);
-  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0;
-  align-items: start;
-  padding: 2px 2px 0;
-}
-.decrypt .run-view .stages-list::before {
-  content: "";
-  position: absolute;
-  left: 12.5%;
-  right: 12.5%;
-  top: 13px;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--stage-rail);
-  z-index: 0;
-  pointer-events: none;
-}
-.decrypt .run-view .stages-list::after {
-  content: "";
-  position: absolute;
-  left: 12.5%;
-  top: 13px;
-  height: 2px;
-  width: var(--stage-progress, 0%);
-  border-radius: 999px;
-  background: var(--stage-rail-done);
-  z-index: 0;
-  pointer-events: none;
-  transition: width 320ms ease;
+  position: relative;
 }
 .decrypt .run-view .stages-list li {
   position: relative;
-  z-index: 1;
   display: grid;
-  justify-items: center;
-  gap: 9px;
-  text-align: center;
-  font-size: 0.7rem;
-  line-height: 1.2;
+  grid-template-columns: 28px 1fr;
+  gap: 12px;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 0;
   color: rgba(255,255,255,0.38);
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-size: 0.92rem;
+  font-weight: 550;
+  line-height: 1.3;
+}
+.decrypt .run-view .stages-list li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 34px;
+  bottom: -2px;
+  width: 2px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.1);
+  z-index: 0;
+}
+.decrypt .run-view .stages-list li.done:not(:last-child)::after {
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
 }
 .decrypt .run-view .stages-list li .mark {
+  position: relative;
+  z-index: 1;
   margin: 0;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-width: 2px;
-  border-color: rgba(255,255,255,0.18);
-  background: #121214;
+  border-color: rgba(255,255,255,0.16);
+  background: #161618;
   color: transparent;
   font-size: 0;
   box-shadow: none;
-  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease, color 180ms ease;
+  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease, color 180ms ease, transform 180ms ease;
 }
 .decrypt .run-view .stages-list li .mark::after {
   content: none;
   animation: none;
 }
-.decrypt .run-view .stages-list li span:last-child {
-  max-width: 10ch;
+.decrypt .run-view .stages-list li .stage-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.decrypt .run-view .stages-list li .stage-title {
+  color: inherit;
+}
+.decrypt .run-view .stages-list li .stage-sub {
+  color: rgba(255,255,255,0.32);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.25;
 }
 .decrypt .run-view .stages-list li.active {
   color: var(--ink);
@@ -867,8 +968,8 @@ main.decrypt {
 }
 .decrypt .run-view .stages-list li.active .mark {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, #121214);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, #161618);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
   color: transparent;
 }
 .decrypt .run-view .stages-list li.active .mark::after {
@@ -879,6 +980,9 @@ main.decrypt {
   background: var(--accent);
   animation: stage-pulse 1s ease-in-out infinite;
 }
+.decrypt .run-view .stages-list li.active .stage-sub {
+  color: color-mix(in srgb, var(--accent) 70%, #fff);
+}
 .decrypt .run-view .stages-list li.done {
   color: var(--ink);
   font-weight: 650;
@@ -888,7 +992,7 @@ main.decrypt {
   background: var(--accent);
   color: #111;
   box-shadow: none;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 800;
   line-height: 1;
 }
@@ -896,33 +1000,59 @@ main.decrypt {
   content: none;
   animation: none;
 }
+.decrypt .run-view .stages-list li.done .stage-sub {
+  color: rgba(255,255,255,0.42);
+}
 .decrypt .run-view .stages-list li.failed {
   color: #ff8f8f;
   font-weight: 700;
 }
 .decrypt .run-view .stages-list li.failed .mark {
   border-color: #ff8f8f;
-  background: color-mix(in srgb, #ff8f8f 18%, #121214);
+  background: color-mix(in srgb, #ff8f8f 18%, #161618);
   color: #ff8f8f;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   font-weight: 800;
-  box-shadow: 0 0 0 4px color-mix(in srgb, #ff8f8f 16%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, #ff8f8f 14%, transparent);
 }
 .decrypt .run-view .stages-list li.failed .mark::after {
   content: none;
   animation: none;
 }
+.decrypt .run-view .stages-list li.failed .stage-sub {
+  color: color-mix(in srgb, #ff8f8f 75%, #fff);
+}
 .decrypt .run-view .stages-note {
   margin: 14px 0 0;
-  text-align: center;
-  font-size: 0.78rem;
+  text-align: left;
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.45;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(255,255,255,0.05);
+}
+.decrypt .run-card.is-done .stages-note {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.decrypt .run-card.is-failed .stages-note {
+  color: #ffc2c2;
+  border-color: rgba(255,143,143,0.28);
+  background: rgba(255,143,143,0.08);
+}
+@keyframes run-glow {
+  0%, 100% { opacity: 0.35; transform: scale(0.96); }
+  50% { opacity: 0.7; transform: scale(1.04); }
 }
 .decrypt .run-view .upload-meter {
   display: none !important;
 }
 .decrypt .run-advanced {
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 18px;
   background: #121214;
   overflow: hidden;
 }
@@ -977,6 +1107,14 @@ main.decrypt {
 }
 .decrypt .run-view .btn {
   width: 100%;
+}
+.decrypt .dock-btn.is-ready {
+  color: var(--accent);
+  animation: dock-ready 1.6s ease-in-out infinite;
+}
+@keyframes dock-ready {
+  0%, 100% { filter: brightness(1); transform: translateY(0); }
+  50% { filter: brightness(1.18); transform: translateY(-1px); }
 }
 .decrypt .detailView-run .detail-chrome {
   display: none !important;
@@ -1286,25 +1424,24 @@ body {
       </div>
       <div class="license-card" id="licenseCard">
         <div id="runView" class="run-view hidden">
-          <div class="run-card">
+          <div class="run-card is-running" id="runCard">
             <div class="run-hero">
-              <img id="runIcon" alt="" />
+              <div class="run-icon-wrap">
+                <svg class="run-ring" viewBox="0 0 100 100" aria-hidden="true">
+                  <circle class="track" cx="50" cy="50" r="48"></circle>
+                  <circle class="fill" id="runRingFill" cx="50" cy="50" r="48"></circle>
+                </svg>
+                <img id="runIcon" alt="" />
+                <span class="run-badge" id="runBadge" aria-hidden="true">✓</span>
+              </div>
               <h2 id="runTitle"></h2>
               <p class="meta" id="runMeta"></p>
             </div>
-            <div class="run-phase">
-              <svg class="lock" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" stroke-width="2"/>
-                <path d="M8 11V8a4 4 0 0 1 8 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                <circle cx="12" cy="16" r="1.5" fill="currentColor"/>
-              </svg>
+            <div class="run-status">
               <p class="label" id="runPhaseLabel">Preparing</p>
+              <span class="big" id="runPct">~0%</span>
             </div>
             <div class="run-progress">
-              <div class="row">
-                <span class="k">Progress</span>
-                <span class="big" id="runPct">~0%</span>
-              </div>
               <div class="track"><div class="fill" id="runFill"></div></div>
               <p class="file" id="runFile"></p>
             </div>
@@ -1315,10 +1452,34 @@ body {
               </div>
               <div class="stages-track"><div class="stages-fill" id="stagesFill"></div></div>
               <ul class="stages-list" id="stagesList">
-                <li data-stage="prepare"><span class="mark" aria-hidden="true"></span><span>Prepare</span></li>
-                <li data-stage="decrypt"><span class="mark" aria-hidden="true"></span><span>Decrypt</span></li>
-                <li data-stage="pack"><span class="mark" aria-hidden="true"></span><span>Repackage</span></li>
-                <li data-stage="verify"><span class="mark" aria-hidden="true"></span><span>Verify</span></li>
+                <li data-stage="prepare">
+                  <span class="mark" aria-hidden="true"></span>
+                  <span class="stage-copy">
+                    <span class="stage-title">Prepare</span>
+                    <span class="stage-sub">Queue &amp; download package</span>
+                  </span>
+                </li>
+                <li data-stage="decrypt">
+                  <span class="mark" aria-hidden="true"></span>
+                  <span class="stage-copy">
+                    <span class="stage-title">Decrypt</span>
+                    <span class="stage-sub">Strip FairPlay on device</span>
+                  </span>
+                </li>
+                <li data-stage="pack">
+                  <span class="mark" aria-hidden="true"></span>
+                  <span class="stage-copy">
+                    <span class="stage-title">Repackage</span>
+                    <span class="stage-sub">Build decrypted IPA</span>
+                  </span>
+                </li>
+                <li data-stage="verify">
+                  <span class="mark" aria-hidden="true"></span>
+                  <span class="stage-copy">
+                    <span class="stage-title">Verify</span>
+                    <span class="stage-sub">Confirm output &amp; upload</span>
+                  </span>
+                </li>
               </ul>
               <p class="stages-note" id="stagesNote">You can leave this page — packaging finishes on the phone.</p>
             </div>
@@ -1414,11 +1575,14 @@ body {
   const stagesFill = $('stagesFill');
   const stagesNote = $('stagesNote');
   const runView = $('runView');
+  const runCard = $('runCard');
   const runIcon = $('runIcon');
   const runTitle = $('runTitle');
   const runMeta = $('runMeta');
   const runPct = $('runPct');
   const runFill = $('runFill');
+  const runRingFill = $('runRingFill');
+  const runBadge = $('runBadge');
   const runPhaseLabel = $('runPhaseLabel');
   const runFile = $('runFile');
   const logToggle = $('logToggle');
@@ -1431,11 +1595,12 @@ body {
   const HARDCODED_AS_CODE = 'AS-A914F-5A4-51';
   const STAGE_ORDER = ['prepare', 'decrypt', 'pack', 'verify'];
   const STAGE_LABELS = {
-    prepare: 'Prepare package',
-    decrypt: 'Decrypt binary',
-    pack: 'Repackage',
-    verify: 'Verify output'
+    prepare: 'Preparing package',
+    decrypt: 'Decrypting binary',
+    pack: 'Repackaging IPA',
+    verify: 'Verifying output'
   };
+  const RING_CIRC = 2 * Math.PI * 48;
   let selectedApp = null;
   let selectedVersion = null;
   let versionLocked = false;
@@ -1506,11 +1671,24 @@ body {
     if (open) logPanel.hidden = false;
   }
 
+  function setRunCardState(state) {
+    if (!runCard) return;
+    runCard.classList.remove('is-running', 'is-done', 'is-failed');
+    runCard.classList.add(state === 'done' ? 'is-done' : (state === 'failed' ? 'is-failed' : 'is-running'));
+    if (runBadge) {
+      runBadge.textContent = state === 'failed' ? '×' : '✓';
+    }
+    if (dockDownload) {
+      dockDownload.classList.toggle('is-ready', state === 'done' && !dockDownload.disabled);
+    }
+  }
+
   function enterRunMode() {
     runMode = true;
     detailView.classList.add('detailView-run');
     runView.classList.remove('hidden');
     setLogOpen(false);
+    setRunCardState('running');
     const app = selectedApp || {};
     const ver = selectedVersion || {};
     runIcon.src = app.artworkUrl512 || $('detailIcon').src || '';
@@ -1520,13 +1698,8 @@ body {
       formatBytes(app.fileSizeBytes)
     ].filter(Boolean).join(' · ');
     resetProgressTween();
-    runPhaseLabel.textContent = 'Prepare package';
-    if (runFile) {
-      runFile.textContent = [
-        app.bundleId || null,
-        ver.versionId ? ('evid ' + ver.versionId) : null
-      ].filter(Boolean).join(' · ');
-    }
+    runPhaseLabel.textContent = 'Preparing package';
+    if (runFile) runFile.textContent = '';
     backBtn.textContent = '← App';
     syncLicenseCardEmpty();
     try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) { window.scrollTo(0, 0); }
@@ -1544,9 +1717,14 @@ body {
   function paintProgress(n) {
     const shown = Math.max(0, Math.min(100, Number(n) || 0));
     const label = Math.round(shown);
-    if (runPct) runPct.textContent = '~' + label + '%';
+    if (runPct) runPct.textContent = (label >= 100 ? '' : '~') + label + '%';
     if (runFill) runFill.style.width = shown.toFixed(2) + '%';
-    if (stagesPct) stagesPct.textContent = '~' + label + '%';
+    if (runRingFill) {
+      const offset = RING_CIRC * (1 - (shown / 100));
+      runRingFill.style.strokeDasharray = String(RING_CIRC);
+      runRingFill.style.strokeDashoffset = offset.toFixed(2);
+    }
+    if (stagesPct) stagesPct.textContent = (label >= 100 ? '' : '~') + label + '%';
     if (stagesFill) stagesFill.style.width = shown.toFixed(2) + '%';
   }
 
@@ -1621,6 +1799,7 @@ body {
     dock.classList.toggle('dock-ready', ready);
     // Always visible; muted + inert until the IPA is ready, then accent color.
     dockDownload.disabled = !ready;
+    dockDownload.classList.toggle('is-ready', ready);
     const live = String(logLive.textContent || '');
     const running = !!jobId && !ready
       && live.indexOf('failed') === -1
@@ -1759,19 +1938,8 @@ body {
     logLive.textContent = 'idle';
     resetStages();
     resetProgressTween();
-    if (runPhaseLabel) runPhaseLabel.textContent = 'Prepare package';
+    if (runPhaseLabel) runPhaseLabel.textContent = 'Preparing package';
     if (runFile) runFile.textContent = '';
-  }
-
-  function setStageRailProgress(doneCount, total, failed) {
-    if (!stagesList) return;
-    const n = Math.max(1, total || STAGE_ORDER.length);
-    const capped = Math.max(0, Math.min(n, doneCount || 0));
-    // Rail fills from first mark center toward the last completed / active mark.
-    const pct = failed
-      ? ((Math.max(0, capped) / (n - 1)) * 100)
-      : (capped <= 0 ? 0 : ((capped - 1) / (n - 1)) * 100);
-    stagesList.style.setProperty('--stage-progress', Math.max(0, Math.min(100, pct)).toFixed(2) + '%');
   }
 
   function resetStages() {
@@ -1779,7 +1947,7 @@ body {
     stagesPct.textContent = '~0%';
     stagesFill.style.width = '0%';
     stagesNote.textContent = 'Phone worker is handling this job.';
-    setStageRailProgress(0, STAGE_ORDER.length, false);
+    setRunCardState('running');
     stagesList.querySelectorAll('li').forEach((li) => {
       li.classList.remove('done', 'active', 'failed');
       li.removeAttribute('aria-current');
@@ -1832,23 +2000,26 @@ body {
       done: String(job.status || '') === 'completed',
       stop: failed
     });
+    const completed = !failed && String(job.status || '') === 'completed';
+    setRunCardState(failed ? 'failed' : (completed ? 'done' : 'running'));
+
     if (runPhaseLabel) {
-      if (failed) runPhaseLabel.textContent = 'Failed';
-      else if (String(job.status || '') === 'completed') runPhaseLabel.textContent = 'Verify output';
+      if (failed) runPhaseLabel.textContent = 'Decrypt failed';
+      else if (completed) runPhaseLabel.textContent = 'IPA ready';
       else runPhaseLabel.textContent = STAGE_LABELS[stagesActive] || 'Working';
     }
     if (runFile) {
-      const bits = [];
-      if (job.id) bits.push(String(job.id));
-      if (job.meta && job.meta.fileName) bits.push(String(job.meta.fileName));
-      else if (job.meta && (job.meta.trackName || job.meta.versionString)) {
-        bits.push([job.meta.trackName, job.meta.versionString].filter(Boolean).join('_') + '.ipa');
+      if (completed && job.meta && job.meta.fileName) {
+        runFile.textContent = String(job.meta.fileName);
+      } else if (completed && job.meta && (job.meta.trackName || job.meta.versionString)) {
+        runFile.textContent = [job.meta.trackName, job.meta.versionString].filter(Boolean).join('_') + '-decrypted.ipa';
+      } else if (!failed && job.meta && job.meta.progressMessage) {
+        runFile.textContent = String(job.meta.progressMessage);
+      } else {
+        runFile.textContent = '';
       }
-      if (bits.length) runFile.textContent = bits.join(' · ');
     }
 
-    const completed = !failed && String(job.status || '') === 'completed';
-    let doneCount = 0;
     STAGE_ORDER.forEach((id, i) => {
       const li = stagesList.querySelector('[data-stage="' + id + '"]');
       if (!li) return;
@@ -1860,30 +2031,27 @@ body {
         li.classList.add('failed');
         li.setAttribute('aria-current', 'step');
         if (mark) mark.textContent = '×';
-        doneCount = i;
       } else if (i < idx || (completed && i <= idx)) {
         li.classList.add('done');
         if (mark) mark.textContent = '✓';
-        doneCount = Math.max(doneCount, i + 1);
       } else if (!failed && i === idx) {
         li.classList.add('active');
         li.setAttribute('aria-current', 'step');
-        doneCount = Math.max(doneCount, i + 1);
       }
     });
-    if (completed) doneCount = STAGE_ORDER.length;
-    setStageRailProgress(doneCount, STAGE_ORDER.length, failed);
 
     if (failed) {
       stagesNote.textContent = job.error
         ? ('Stopped · ' + job.error)
-        : 'Stopped before this stage finished. Open the technical log.';
+        : 'Stopped before this stage finished. Open technical logs for details.';
     } else if (completed) {
-      stagesNote.textContent = 'IPA ready — use Download in the dock.';
-    } else if (idx >= 3) {
-      stagesNote.textContent = 'Decrypt finished on the phone — uploading the IPA now.';
+      stagesNote.textContent = 'All set — tap Download in the dock to save your IPA.';
+    } else if (idx >= 2) {
+      stagesNote.textContent = 'Almost there — the phone is finishing the IPA upload.';
+    } else if (idx === 1) {
+      stagesNote.textContent = 'FairPlay decrypt is running on the phone worker.';
     } else {
-      stagesNote.textContent = 'Phone worker is handling this job.';
+      stagesNote.textContent = 'Queued on a phone worker — you can leave this page open.';
     }
   }
 
