@@ -44,24 +44,35 @@ main.decrypt {
   transform: none !important;
 }
 .decrypt .top {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 18px;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 calc(-1 * 16px) 16px;
+  padding: 10px 16px;
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
 }
 .decrypt .top .mark {
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   margin: 0;
-  border-radius: 12px;
+  border-radius: 10px;
   animation: none;
   overflow: hidden;
   background: transparent;
   box-shadow: none;
   display: grid;
   place-items: center;
+  flex: 0 0 auto;
 }
-.decrypt .top .mark svg { width: 22px; height: 22px; }
+.decrypt .top .mark svg { width: 20px; height: 20px; }
 .decrypt .top .mark img {
   width: 100%;
   height: 100%;
@@ -71,11 +82,15 @@ main.decrypt {
 }
 .decrypt .brand {
   font-family: "Bebas Neue", Impact, sans-serif;
-  font-size: 1.55rem;
+  font-size: 1.4rem;
   letter-spacing: 0.05em;
   line-height: 1;
+  text-align: center;
 }
 .decrypt .brand span { color: var(--accent); }
+.decrypt #downloadBtn {
+  display: none !important;
+}
 .decrypt .back {
   border: 0;
   background: transparent;
@@ -94,8 +109,7 @@ main.decrypt {
   padding: 14px;
   margin-bottom: 14px;
 }
-/* Decrypt.team browse matches the landing (big logo + search), not the compact AirShare panel. */
-.decrypt.team-browse .top { display: none; }
+/* Decrypt.team browse keeps the floating top bar; hero is the large brand under it. */
 .decrypt .team-hero {
   display: none;
   justify-items: center;
@@ -187,14 +201,6 @@ main.decrypt {
   white-space: nowrap;
   max-width: 100%;
   box-sizing: border-box;
-}
-.decrypt #downloadBtn {
-  width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  text-align: center;
-  margin-top: 12px;
 }
 .decrypt .btn[hidden],
 .decrypt [hidden] {
@@ -1249,7 +1255,8 @@ body {
               <pre class="log" id="decryptLog"></pre>
             </div>
           </div>
-          <a class="btn" id="downloadBtn" hidden href="#">Save IPA</a>
+          <!-- Hidden download hook for the dock — no visible Save IPA button. -->
+          <a id="downloadBtn" hidden href="#" download></a>
         </div>
         <div id="syncErr" class="err" hidden></div>
       </div>
@@ -1516,7 +1523,7 @@ body {
   }
 
   function updateDock() {
-    const ready = jobReady && !downloadBtn.hidden && downloadBtn.href && downloadBtn.href !== '#';
+    const ready = jobReady && downloadBtn.href && downloadBtn.href !== '#';
     dock.classList.toggle('dock-ready', ready);
     // Always visible; muted + inert until the IPA is ready, then accent color.
     dockDownload.disabled = !ready;
@@ -1859,10 +1866,9 @@ body {
 
     if (job.status === 'completed' && data.downloadPath) {
       const fileName = (job.meta && job.meta.fileName) || 'decrypted.ipa';
-      downloadBtn.hidden = false;
+      downloadBtn.hidden = true;
       downloadBtn.href = data.downloadPath;
       downloadBtn.setAttribute('download', fileName);
-      downloadBtn.textContent = 'Save IPA · ' + fileName;
       jobReady = true;
       setUploadMeter(100, 'Upload complete');
       monotonicPercent(100);
@@ -1876,7 +1882,7 @@ body {
         document.body.appendChild(a);
         a.click();
         a.remove();
-        appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — download started' }]);
+        appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — use Download in the dock' }]);
       }
       logTotalTime('done');
       stopPoll();
@@ -2230,7 +2236,7 @@ body {
     callPhone();
   });
   dockDownload.addEventListener('click', () => {
-    if (!jobReady || downloadBtn.hidden || !downloadBtn.href || downloadBtn.href === '#') return;
+    if (!jobReady || !downloadBtn.href || downloadBtn.href === '#') return;
     downloadBtn.click();
   });
   updateDock();
