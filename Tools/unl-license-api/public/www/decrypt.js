@@ -795,31 +795,125 @@ main.decrypt {
   display: none;
 }
 .decrypt .run-view .stages-list {
+  --stage-rail: rgba(255,255,255,0.12);
+  --stage-rail-done: color-mix(in srgb, var(--accent) 72%, #fff 8%);
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 0;
   align-items: start;
+  padding: 2px 2px 0;
+}
+.decrypt .run-view .stages-list::before {
+  content: "";
+  position: absolute;
+  left: 12.5%;
+  right: 12.5%;
+  top: 13px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--stage-rail);
+  z-index: 0;
+  pointer-events: none;
+}
+.decrypt .run-view .stages-list::after {
+  content: "";
+  position: absolute;
+  left: 12.5%;
+  top: 13px;
+  height: 2px;
+  width: var(--stage-progress, 0%);
+  border-radius: 999px;
+  background: var(--stage-rail-done);
+  z-index: 0;
+  pointer-events: none;
+  transition: width 320ms ease;
 }
 .decrypt .run-view .stages-list li {
+  position: relative;
+  z-index: 1;
   display: grid;
   justify-items: center;
-  gap: 8px;
+  gap: 9px;
   text-align: center;
-  font-size: 0.68rem;
-  line-height: 1.25;
-  color: var(--muted);
-  font-weight: 550;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  color: rgba(255,255,255,0.38);
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 .decrypt .run-view .stages-list li .mark {
   margin: 0;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
+  border-width: 2px;
+  border-color: rgba(255,255,255,0.18);
+  background: #121214;
+  color: transparent;
+  font-size: 0;
+  box-shadow: none;
+  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease, color 180ms ease;
+}
+.decrypt .run-view .stages-list li .mark::after {
+  content: none;
+  animation: none;
 }
 .decrypt .run-view .stages-list li span:last-child {
-  max-width: 9ch;
+  max-width: 10ch;
+}
+.decrypt .run-view .stages-list li.active {
+  color: var(--ink);
+  font-weight: 700;
+}
+.decrypt .run-view .stages-list li.active .mark {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, #121214);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+  color: transparent;
+}
+.decrypt .run-view .stages-list li.active .mark::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: stage-pulse 1s ease-in-out infinite;
+}
+.decrypt .run-view .stages-list li.done {
+  color: var(--ink);
+  font-weight: 650;
+}
+.decrypt .run-view .stages-list li.done .mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #111;
+  box-shadow: none;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.decrypt .run-view .stages-list li.done .mark::after {
+  content: none;
+  animation: none;
+}
+.decrypt .run-view .stages-list li.failed {
+  color: #ff8f8f;
+  font-weight: 700;
+}
+.decrypt .run-view .stages-list li.failed .mark {
+  border-color: #ff8f8f;
+  background: color-mix(in srgb, #ff8f8f 18%, #121214);
+  color: #ff8f8f;
+  font-size: 0.85rem;
+  font-weight: 800;
+  box-shadow: 0 0 0 4px color-mix(in srgb, #ff8f8f 16%, transparent);
+}
+.decrypt .run-view .stages-list li.failed .mark::after {
+  content: none;
+  animation: none;
 }
 .decrypt .run-view .stages-note {
-  margin: 12px 0 0;
+  margin: 14px 0 0;
   text-align: center;
   font-size: 0.78rem;
 }
@@ -1669,15 +1763,31 @@ body {
     if (runFile) runFile.textContent = '';
   }
 
+  function setStageRailProgress(doneCount, total, failed) {
+    if (!stagesList) return;
+    const n = Math.max(1, total || STAGE_ORDER.length);
+    const capped = Math.max(0, Math.min(n, doneCount || 0));
+    // Rail fills from first mark center toward the last completed / active mark.
+    const pct = failed
+      ? ((Math.max(0, capped) / (n - 1)) * 100)
+      : (capped <= 0 ? 0 : ((capped - 1) / (n - 1)) * 100);
+    stagesList.style.setProperty('--stage-progress', Math.max(0, Math.min(100, pct)).toFixed(2) + '%');
+  }
+
   function resetStages() {
     stagesPanel.hidden = true;
     stagesPct.textContent = '~0%';
     stagesFill.style.width = '0%';
     stagesNote.textContent = 'Phone worker is handling this job.';
+    setStageRailProgress(0, STAGE_ORDER.length, false);
     stagesList.querySelectorAll('li').forEach((li) => {
       li.classList.remove('done', 'active', 'failed');
+      li.removeAttribute('aria-current');
       const mark = li.querySelector('.mark');
-      if (mark) mark.textContent = '';
+      if (mark) {
+        mark.textContent = '';
+        mark.setAttribute('aria-hidden', 'true');
+      }
     });
   }
 
@@ -1737,28 +1847,38 @@ body {
       if (bits.length) runFile.textContent = bits.join(' · ');
     }
 
+    const completed = !failed && String(job.status || '') === 'completed';
+    let doneCount = 0;
     STAGE_ORDER.forEach((id, i) => {
       const li = stagesList.querySelector('[data-stage="' + id + '"]');
       if (!li) return;
       const mark = li.querySelector('.mark');
       li.classList.remove('done', 'active', 'failed');
+      li.removeAttribute('aria-current');
       if (mark) mark.textContent = '';
       if (failed && i === idx) {
         li.classList.add('failed');
+        li.setAttribute('aria-current', 'step');
         if (mark) mark.textContent = '×';
-      } else if (i < idx || (!failed && String(job.status || '') === 'completed' && i <= idx)) {
+        doneCount = i;
+      } else if (i < idx || (completed && i <= idx)) {
         li.classList.add('done');
         if (mark) mark.textContent = '✓';
+        doneCount = Math.max(doneCount, i + 1);
       } else if (!failed && i === idx) {
         li.classList.add('active');
+        li.setAttribute('aria-current', 'step');
+        doneCount = Math.max(doneCount, i + 1);
       }
     });
+    if (completed) doneCount = STAGE_ORDER.length;
+    setStageRailProgress(doneCount, STAGE_ORDER.length, failed);
 
     if (failed) {
       stagesNote.textContent = job.error
         ? ('Stopped · ' + job.error)
         : 'Stopped before this stage finished. Open the technical log.';
-    } else if (String(job.status || '') === 'completed') {
+    } else if (completed) {
       stagesNote.textContent = 'IPA ready — use Download in the dock.';
     } else if (idx >= 3) {
       stagesNote.textContent = 'Decrypt finished on the phone — uploading the IPA now.';
