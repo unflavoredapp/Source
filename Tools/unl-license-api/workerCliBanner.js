@@ -6,16 +6,20 @@
  */
 
 // Plain strings only (avoid template literals — ASCII may include backticks).
-// Keep columns aligned in a monospace font; backslashes are intentional shell edges.
-const SNAIL_LINES = [
-  '              _____',
-  "           .-'     '-.",
-  '          /  .---.    \\__',
-  '         |  ( o o )      \\',
-  '         |   \\_-_/  .-.  |',
-  '          \\       /   \\/',
-  "           '-.__.' \\__/."
+// Unlocked padlock: shackle open on the right. Keep columns monospace-aligned.
+const LOCK_LINES = [
+  '              __',
+  '             /  \\',
+  '             |  |',
+  "          .--'  |",
+  '         |  .-.  |',
+  '         | |   | |',
+  '         | |___| |',
+  '         |       |',
+  "          '-----'"
 ];
+// Back-compat alias for older CLI helpers that still say “snail”.
+const SNAIL_LINES = LOCK_LINES;
 
 const WORDMARK = 'DECRYPT.TEAM';
 const TAGLINE = 'fairplay from the web';
@@ -27,8 +31,8 @@ function padCenter(text, width) {
   return ' '.repeat(left) + s;
 }
 
-function snailWidth() {
-  return SNAIL_LINES.reduce((n, line) => Math.max(n, line.length), 0);
+function brandWidth() {
+  return LOCK_LINES.reduce((n, line) => Math.max(n, line.length), 0);
 }
 
 function snailBrandHtml() {
@@ -36,12 +40,12 @@ function snailBrandHtml() {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-  const width = snailWidth();
+  const width = brandWidth();
   const rule = '─'.repeat(Math.max(20, width));
   const markPad = ' '.repeat(Math.max(0, Math.floor((width - WORDMARK.length) / 2)));
   const tagPad = ' '.repeat(Math.max(0, Math.floor((width - TAGLINE.length) / 2)));
   return [
-    SNAIL_LINES.map(esc).join('\n'),
+    LOCK_LINES.map(esc).join('\n'),
     '',
     markPad + '<span class="wordmark">' + esc(WORDMARK) + '</span>',
     tagPad + '<span class="tag">' + esc(TAGLINE) + '</span>',
@@ -54,12 +58,12 @@ function snailArt({ color = false } = {}) {
   const dim = color ? '\u001b[38;2;143;138;130m' : '';
   const bold = color ? '\u001b[1m' : '';
   const reset = color ? '\u001b[0m' : '';
-  const width = snailWidth();
+  const width = brandWidth();
   const mark = padCenter(WORDMARK, width);
   const tag = padCenter(TAGLINE, width);
   return [
     '',
-    orange + SNAIL_LINES.join('\n') + reset,
+    orange + LOCK_LINES.join('\n') + reset,
     `${bold}${orange}${mark}${reset}`,
     `${dim}${tag}${reset}`,
     ''
@@ -123,6 +127,7 @@ function wantsPlainText(req) {
 }
 
 module.exports = {
+  LOCK_LINES,
   SNAIL_LINES,
   WORDMARK,
   TAGLINE,
