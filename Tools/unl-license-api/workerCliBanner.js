@@ -8,29 +8,44 @@
 // Plain strings only (avoid template literals — ASCII may include backticks).
 // Keep columns aligned in a monospace font; backslashes are intentional shell edges.
 const SNAIL_LINES = [
-  '                 ____',
-  "              .-'    '-.",
-  '             /  .--.    \\___',
-  '            |  ( oo )       \\',
-  "            |   '--'   .--.  |",
-  '             \\        /  ..\\/',
-  "              '-.__.-' \\__._/"
+  '              _____',
+  "           .-'     '-.",
+  '          /  .---.    \\__',
+  '         |  ( o o )      \\',
+  '         |   \\_-_/  .-.  |',
+  '          \\       /   \\/',
+  "           '-.__.' \\__/."
 ];
 
 const WORDMARK = 'DECRYPT.TEAM';
 const TAGLINE = 'fairplay from the web';
+
+function padCenter(text, width) {
+  const s = String(text || '');
+  const w = Math.max(width || 0, s.length);
+  const left = Math.floor((w - s.length) / 2);
+  return ' '.repeat(left) + s;
+}
+
+function snailWidth() {
+  return SNAIL_LINES.reduce((n, line) => Math.max(n, line.length), 0);
+}
 
 function snailBrandHtml() {
   const esc = (s) => String(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+  const width = snailWidth();
+  const rule = '─'.repeat(Math.max(20, width));
+  const markPad = ' '.repeat(Math.max(0, Math.floor((width - WORDMARK.length) / 2)));
+  const tagPad = ' '.repeat(Math.max(0, Math.floor((width - TAGLINE.length) / 2)));
   return [
     SNAIL_LINES.map(esc).join('\n'),
     '',
-    '        <span class="wordmark">' + esc(WORDMARK) + '</span>',
-    '     <span class="tag">' + esc(TAGLINE) + '</span>',
-    '<span class="rule">────────────────────────────────────</span>'
+    markPad + '<span class="wordmark">' + esc(WORDMARK) + '</span>',
+    tagPad + '<span class="tag">' + esc(TAGLINE) + '</span>',
+    '<span class="rule">' + rule + '</span>'
   ].join('\n');
 }
 
@@ -39,11 +54,14 @@ function snailArt({ color = false } = {}) {
   const dim = color ? '\u001b[38;2;143;138;130m' : '';
   const bold = color ? '\u001b[1m' : '';
   const reset = color ? '\u001b[0m' : '';
+  const width = snailWidth();
+  const mark = padCenter(WORDMARK, width);
+  const tag = padCenter(TAGLINE, width);
   return [
     '',
     orange + SNAIL_LINES.join('\n') + reset,
-    `        ${bold}${orange}${WORDMARK}${reset}`,
-    `     ${dim}${TAGLINE}${reset}`,
+    `${bold}${orange}${mark}${reset}`,
+    `${dim}${tag}${reset}`,
     ''
   ].join('\n');
 }
