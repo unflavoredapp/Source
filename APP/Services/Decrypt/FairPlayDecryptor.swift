@@ -92,6 +92,8 @@ enum FairPlayDecryptor {
         var verificationSummary: String? = nil
         var verificationClean: Bool? = nil
         var encryptedRemaining: Int? = nil
+        /// Kernel remapped + pages changed, but entropy/landmark verdict said no.
+        var heuristicRejected: Int = 0
     }
 
     static func decrypt(
@@ -209,11 +211,14 @@ enum FairPlayDecryptor {
 
         emit(.phase("SINF"))
         emit(.line(profile.consoleNote, .info))
+        // Inventory encrypted Mach-Os before SINF fan-out so we can plant a
+        // SC_Info/<name>.sinf beside every binary — not only Manifest paths.
+        let encryptedMachOs = inventoryEncryptedMachOs(appDir: appDir)
         let placed = placeManifestSinfs(appDir: appDir)
         if placed > 0 {
             emit(.line("placed \(placed) Manifest SinfPaths", .info))
         }
-        let replicated = replicateSinf(appDir: appDir)
+        let replicated = replicateSinf(appDir: appDir, machos: encryptedMachOs)
         emit(.line("replicated to \(replicated) paths", replicated > 0 ? .info : .warning))
 
         var totalBytes: Int64 = 0
@@ -234,8 +239,7 @@ enum FairPlayDecryptor {
         var skippedCount: Int32 = 0
         let box = EventBox(emit, cancelToken: cancelToken)
         box.onFailureDetail = { detail in
-            // Keep only the first line; enough to locate the issue
-            if Self.firstFailure == nil { Self.firstFailure = detail }
+            Self.noteFailureDetail(detail)
         }
 
         let decrypted = withExtendedLifetime(box) { () -> Int32 in
@@ -253,6 +257,9 @@ enum FairPlayDecryptor {
                         let text = String(cString: line)
                         if text.contains("mremap="), text.contains("pages=") {
                             box.onFailureDetail?(text)
+                        }
+                        if text.localizedCaseInsensitiveContains("heuristic rejected") {
+                            box.heuristicRejected += 1
                         }
                         box.handler?(.line(text, .detail))
                     },
@@ -286,7 +293,8 @@ enum FairPlayDecryptor {
                 plain: Int(skippedCount),
                 failed: 0,
                 outputURL: copyURL,
-                elapsed: Date().timeIntervalSince(started)
+                elapsed: Date().timeIntervalSince(started),
+                heuristicRejected: 0
             )
         }
 
@@ -308,8 +316,15 @@ enum FairPlayDecryptor {
             emit(.line("main binary rejected by FairPlay", .failure))
             if !raw.isEmpty { emit(.line("  \(raw)", .failure)) }
             if !detail.isEmpty { emit(.line("  → \(detail)", .warning)) }
+            if box.heuristicRejected > 0 {
+                emit(.line(
+                    "\(box.heuristicRejected) slice(s) remapped by the kernel but failed the plaintext verdict — not a ticket mismatch",
+                    .warning
+                ))
+            }
             let lower = raw.lowercased()
             if EnvironmentDetector.shared.isJailbroken,
+               Self.isMainDecryptPath(lower),
                lower.contains("errno 12") || lower.contains("cannot allocate memory") || detail.contains("ENOMEM") {
                 emit(.line("hint: FairPlay ENOMEM on jailbreak — use AppStoreCTL Prefer for free apps", .warning))
             }
@@ -317,6 +332,12 @@ enum FairPlayDecryptor {
             throw DecryptError.notDecryptable(detail)
         }
         Self.firstFailure = nil
+        if box.heuristicRejected > 0 {
+            emit(.line(
+                "\(box.heuristicRejected) slice(s) were kernel-ok but verdict-rejected (see heuristic rejected lines)",
+                .warning
+            ))
+        }
 
         emit(.phase("PACK"))
         let suffix = failedCount > 0 ? "-PARTIAL" : "-decrypted"
@@ -385,7 +406,8 @@ enum FairPlayDecryptor {
             elapsed: Date().timeIntervalSince(started),
             verificationSummary: verificationSummary,
             verificationClean: verificationClean,
-            encryptedRemaining: encryptedRemaining
+            encryptedRemaining: encryptedRemaining,
+            heuristicRejected: box.heuristicRejected
         )
     }
 
@@ -419,6 +441,7 @@ enum FairPlayDecryptor {
         let handler: (@Sendable (DecryptEvent) -> Void)?
         let cancelToken: DecryptCancelToken?
         var onFailureDetail: (@Sendable (String) -> Void)?
+        var heuristicRejected = 0
 
         init(_ handler: (@Sendable (DecryptEvent) -> Void)?,
              cancelToken: DecryptCancelToken?) {
@@ -427,9 +450,30 @@ enum FairPlayDecryptor {
         }
     }
 
-    /// The C core logs a line per attempt: "R/cryptid1: sig=.. mmap=.. mremap=.. pages=x/y ...".
-    /// Keep the first failure so we can tell the user why decrypt did not succeed.
+    /// The C core logs a line per attempt: "R/cryptid2: … mremap=-1(errno …) …".
+    /// Prefer the main path (cid2 / native) over EXEC/RX fallback noise.
     nonisolated(unsafe) private static var firstFailure: String?
+
+    /// Main FairPlay path — ticket/ENOMEM conclusions are only safe here.
+    private static func isMainDecryptPath(_ lower: String) -> Bool {
+        let main = lower.contains("cryptid2") || lower.contains("native/cryptid")
+        let fallback = lower.contains("rx/") || lower.contains("exec") || lower.contains("cryptid1")
+        return main && !fallback
+    }
+
+    private static func noteFailureDetail(_ text: String) {
+        let lower = text.lowercased()
+        // Only keep failed remaps — successful attempts must not poison diagnosis.
+        guard lower.contains("mremap=-1") else { return }
+        let incomingMain = isMainDecryptPath(lower)
+        if let existing = firstFailure {
+            let existingMain = isMainDecryptPath(existing.lowercased())
+            if existingMain { return }
+            if incomingMain { firstFailure = text }
+            return
+        }
+        firstFailure = text
+    }
 
     private static func humanReason(for raw: String) -> String {
         // Probe can allocate executable memory = signature has dynamic-codesigning; entitlement OK
@@ -441,13 +485,18 @@ enum FairPlayDecryptor {
         if !hasEntitlement {
             return "dc_reason_entitlement".localized
         }
-        // Entitled but rejected (EPERM/EACCES): ticket/account mismatch is the usual cause.
-        if lower.contains("errno 1 ") || lower.contains("operation not permitted")
-            || lower.contains("errno 13 ") || lower.contains("permission denied") {
-            return "dc_reason_ticket".localized
-        }
-        if lower.contains("errno 12 ") || lower.contains("cannot allocate memory") {
-            return "dc_reason_enomem".localized
+        let main = isMainDecryptPath(lower)
+        // Ticket / ENOMEM only from the main path. RX/EXEC fallbacks often fail
+        // with EPERM on unentitled or already-failed slices — that is not proof
+        // the Apple ID is wrong.
+        if main {
+            if lower.contains("errno 1 ") || lower.contains("operation not permitted")
+                || lower.contains("errno 13 ") || lower.contains("permission denied") {
+                return "dc_reason_ticket".localized
+            }
+            if lower.contains("errno 12 ") || lower.contains("cannot allocate memory") {
+                return "dc_reason_enomem".localized
+            }
         }
         if lower.contains("mremap=0") && lower.contains("pages=0/") {
             return "dc_reason_pages".localized
@@ -562,8 +611,34 @@ enum FairPlayDecryptor {
         return placed
     }
 
+    /// Relative paths (to the `.app`) of Mach-Os that still carry cryptid ≠ 0.
+    private static func inventoryEncryptedMachOs(appDir: URL) -> [String] {
+        var paths: [String] = []
+        let manager = FileManager.default
+        guard let enumerator = manager.enumerator(
+            at: appDir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return paths }
+        let root = appDir.standardizedFileURL.path
+        for case let fileURL as URL in enumerator {
+            let infos = MachOScanner.scan(fileURL: fileURL)
+            // Fan-out keys off cryptid alone — license lives beside the binary
+            // even when cryptsize is 0 (flag-only slices).
+            guard infos.contains(where: { $0.cryptid != 0 }) else { continue }
+            var rel = fileURL.standardizedFileURL.path
+            if rel.hasPrefix(root) {
+                rel = String(rel.dropFirst(root.count))
+                if rel.hasPrefix("/") { rel = String(rel.dropFirst()) }
+            }
+            guard !rel.isEmpty else { continue }
+            paths.append(rel)
+        }
+        return paths
+    }
+
     @discardableResult
-    private static func replicateSinf(appDir: URL) -> Int {
+    private static func replicateSinf(appDir: URL, machos: [String]) -> Int {
         let manager = FileManager.default
         let manifestURL = appDir.appendingPathComponent("SC_Info/Manifest.plist")
         guard let data = try? Data(contentsOf: manifestURL),
@@ -575,8 +650,8 @@ enum FairPlayDecryptor {
         let sourceURL = appDir.appendingPathComponent(first)
         guard manager.fileExists(atPath: sourceURL.path) else { return 0 }
 
-        let targets = manifest["SinfReplicationPaths"] as? [String] ?? []
         var copied = 0
+        let targets = manifest["SinfReplicationPaths"] as? [String] ?? []
         for relative in targets {
             let destination = appDir.appendingPathComponent(relative)
             guard !manager.fileExists(atPath: destination.path) else { continue }
@@ -585,6 +660,26 @@ enum FairPlayDecryptor {
                 withIntermediateDirectories: true
             )
             if (try? manager.copyItem(at: sourceURL, to: destination)) != nil {
+                copied += 1
+            }
+        }
+
+        // Gap-fill: Manifest spelling drifts (Extensions vs PlugIns). Plant a
+        // SC_Info/<binary>.sinf next to every still-encrypted Mach-O.
+        for machoPath in machos {
+            let binary = appDir.appendingPathComponent(machoPath)
+            let name = binary.lastPathComponent
+            let parent = (machoPath as NSString).deletingLastPathComponent
+            let sinfRelative = parent.isEmpty
+                ? "SC_Info/\(name).sinf"
+                : "\(parent)/SC_Info/\(name).sinf"
+            let sinf = appDir.appendingPathComponent(sinfRelative)
+            guard !manager.fileExists(atPath: sinf.path) else { continue }
+            try? manager.createDirectory(
+                at: sinf.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if (try? manager.copyItem(at: sourceURL, to: sinf)) != nil {
                 copied += 1
             }
         }
