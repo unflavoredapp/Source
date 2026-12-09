@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,11 +47,16 @@ static int raw_mremap_encrypted(void *addr, size_t len, uint32_t cryptid, uint32
 #endif
 }
 
+static mremap_encrypted_fn g_mremap_encrypted;
+static pthread_once_t g_mremap_once = PTHREAD_ONCE_INIT;
+
+static void resolve_mremap_encrypted(void) {
+    g_mremap_encrypted = (mremap_encrypted_fn)dlsym(RTLD_DEFAULT, "mremap_encrypted");
+}
+
 static int do_mremap_encrypted(void *addr, size_t len, uint32_t cryptid, uint32_t cputype, uint32_t cpusubtype) {
-    static mremap_encrypted_fn fn;
-    static int resolved;
-    if (!resolved) { fn = (mremap_encrypted_fn)dlsym(RTLD_DEFAULT, "mremap_encrypted"); resolved = 1; }
-    if (fn) return fn(addr, len, cryptid, cputype, cpusubtype);
+    pthread_once(&g_mremap_once, resolve_mremap_encrypted);
+    if (g_mremap_encrypted) return g_mremap_encrypted(addr, len, cryptid, cputype, cpusubtype);
     return raw_mremap_encrypted(addr, len, cryptid, cputype, cpusubtype);
 }
 
@@ -177,6 +183,7 @@ bool fp_is_macho(const char *path) {
 #pragma mark - parsing
 
 /// Parse load commands after a Mach-O header of `hdr_size` bytes.
+/// Bounds are relative to the individual slice — never the whole fat file.
 static int parse_load_commands(
     int fd,
     uint64_t off,
@@ -195,6 +202,15 @@ static int parse_load_commands(
     s->slice_off = off; s->slice_size = size;
     s->cputype = cputype; s->cpusubtype = cpusubtype; s->filetype = filetype;
     if (sizeofcmds > 16 * 1024 * 1024) { snprintf(err, errlen, "sizeofcmds too large"); return -1; }
+    // Header + command region must fit inside this slice (overflow-safe).
+    if (hdr_size > size || sizeofcmds > size - hdr_size) {
+        snprintf(err, errlen, "load commands exceed slice");
+        return -1;
+    }
+    if (off > UINT64_MAX - hdr_size || off + hdr_size > UINT64_MAX - sizeofcmds) {
+        snprintf(err, errlen, "load command offset overflow");
+        return -1;
+    }
     uint8_t *cmds = malloc(sizeofcmds);
     if (!cmds || !pread_full(fd, cmds, sizeofcmds, (off_t)(off + hdr_size))) {
         free(cmds);
@@ -202,15 +218,36 @@ static int parse_load_commands(
         return -1;
     }
     uint32_t pos = 0;
-    for (uint32_t i = 0; i < ncmds && pos + 8 <= sizeofcmds; i++) {
+    for (uint32_t i = 0; i < ncmds; i++) {
+        if (sizeofcmds - pos < 8) {
+            free(cmds);
+            snprintf(err, errlen, "truncated load command header");
+            return -1;
+        }
         struct load_command *lc = (struct load_command *)(cmds + pos);
-        if (lc->cmdsize < 8 || pos + lc->cmdsize > sizeofcmds) break;
+        // Subtraction form avoids pos + cmdsize overflow wrapping.
+        if (lc->cmdsize < 8 || (lc->cmdsize & 3) != 0 || lc->cmdsize > sizeofcmds - pos) {
+            free(cmds);
+            snprintf(err, errlen, "invalid load command size");
+            return -1;
+        }
         if (lc->cmd == LC_ENCRYPTION_INFO_64 || lc->cmd == LC_ENCRYPTION_INFO) {
+            uint32_t need = (lc->cmd == LC_ENCRYPTION_INFO_64) ? 24 : 20;
+            if (lc->cmdsize < need) {
+                free(cmds);
+                snprintf(err, errlen, "short encryption_info command");
+                return -1;
+            }
             struct encryption_info_command *e = (void *)lc;
             s->has_enc = true;
             s->enc_lc_off = off + hdr_size + pos;
             s->cryptoff = e->cryptoff; s->cryptsize = e->cryptsize; s->cryptid = e->cryptid;
         } else if (lc->cmd == LC_CODE_SIGNATURE) {
+            if (lc->cmdsize < sizeof(struct linkedit_data_command)) {
+                free(cmds);
+                snprintf(err, errlen, "short code_signature command");
+                return -1;
+            }
             struct linkedit_data_command *l = (void *)lc;
             s->cs_off = l->dataoff; s->cs_size = l->datasize;
         }
@@ -219,9 +256,18 @@ static int parse_load_commands(
     free(cmds);
 
     if (s->has_enc && s->cryptsize) {
-        if ((uint64_t)s->cryptoff + s->cryptsize > s->slice_size) {
+        if ((uint64_t)s->cryptoff > s->slice_size ||
+            (uint64_t)s->cryptsize > s->slice_size - (uint64_t)s->cryptoff) {
             snprintf(err, errlen, "crypt range 0x%x+0x%x exceeds slice 0x%llx",
                      s->cryptoff, s->cryptsize, (unsigned long long)s->slice_size);
+            return -1;
+        }
+    }
+    if (s->cs_size) {
+        if ((uint64_t)s->cs_off > s->slice_size ||
+            (uint64_t)s->cs_size > s->slice_size - (uint64_t)s->cs_off) {
+            snprintf(err, errlen, "code signature 0x%x+0x%x exceeds slice",
+                     s->cs_off, s->cs_size);
             return -1;
         }
     }
@@ -262,9 +308,17 @@ static int parse_thin(int fd, uint64_t off, uint64_t size, fp_slice_t *s, char *
 
 int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *err, size_t errlen) {
     *count = 0;
+    if (max <= 0) { snprintf(err, errlen, "invalid slice capacity"); return -1; }
     int fd = open(path, O_RDONLY);
     if (fd < 0) { snprintf(err, errlen, "open: %s", strerror(errno)); return -1; }
-    struct stat st; fstat(fd, &st);
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 0) {
+        int e = errno ? errno : EINVAL;
+        close(fd);
+        snprintf(err, errlen, "fstat: %s", strerror(e));
+        return -1;
+    }
+    uint64_t fsz = (uint64_t)st.st_size;
     uint32_t magic = 0;
     if (!pread_full(fd, &magic, 4, 0)) { close(fd); snprintf(err, errlen, "short read"); return -1; }
     int rc = 0;
@@ -273,19 +327,48 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *er
         struct fat_header fh;
         if (!pread_full(fd, &fh, sizeof fh, 0)) { close(fd); snprintf(err, errlen, "short read"); return -1; }
         uint32_t n = OSSwapBigToHostInt32(fh.nfat_arch);
+        if (n > 64) {
+            close(fd);
+            snprintf(err, errlen, "too many fat arches (%u)", n);
+            return -1;
+        }
         uint64_t p = sizeof fh;
-        for (uint32_t i = 0; i < n && *count < max; i++) {
+        uint32_t arm64_seen = 0;
+        for (uint32_t i = 0; i < n; i++) {
             uint64_t o, sz; uint32_t ct;
             if (is64) {
-                struct fat_arch_64 fa; if (!pread_full(fd, &fa, sizeof fa, p)) break; p += sizeof fa;
-                o = OSSwapBigToHostInt64(fa.offset); sz = OSSwapBigToHostInt64(fa.size); ct = OSSwapBigToHostInt32(fa.cputype);
+                struct fat_arch_64 fa;
+                if (!pread_full(fd, &fa, sizeof fa, (off_t)p)) {
+                    snprintf(err, errlen, "short read fat_arch_64[%u]", i);
+                    rc = -1;
+                    break;
+                }
+                p += sizeof fa;
+                o = OSSwapBigToHostInt64(fa.offset);
+                sz = OSSwapBigToHostInt64(fa.size);
+                ct = OSSwapBigToHostInt32(fa.cputype);
             } else {
-                struct fat_arch fa; if (!pread_full(fd, &fa, sizeof fa, p)) break; p += sizeof fa;
-                o = OSSwapBigToHostInt32(fa.offset); sz = OSSwapBigToHostInt32(fa.size); ct = OSSwapBigToHostInt32(fa.cputype);
+                struct fat_arch fa;
+                if (!pread_full(fd, &fa, sizeof fa, (off_t)p)) {
+                    snprintf(err, errlen, "short read fat_arch[%u]", i);
+                    rc = -1;
+                    break;
+                }
+                p += sizeof fa;
+                o = OSSwapBigToHostInt32(fa.offset);
+                sz = OSSwapBigToHostInt32(fa.size);
+                ct = OSSwapBigToHostInt32(fa.cputype);
             }
             // ARM64 (iPhone/TV/Vision) + ARM64_32 (Watch) — hand-rolled for device packages.
             if (!fp_is_arm64_family(ct)) continue;
-            if (o + sz > (uint64_t)st.st_size) {
+            arm64_seen++;
+            if (*count >= max) {
+                snprintf(err, errlen, "slice capacity exceeded (max %d, arm64 arches %u)", max, arm64_seen);
+                rc = -1;
+                break;
+            }
+            // Overflow-safe: o + sz > fsz ⇔ o > fsz || sz > fsz - o
+            if (o > fsz || sz > fsz - o) {
                 snprintf(err, errlen, "slice %u exceeds file", i);
                 rc = -1;
                 break;
@@ -301,7 +384,7 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *er
         }
     } else if (magic == MH_MAGIC_64 || magic == MH_MAGIC) {
         fp_slice_t parsed;
-        rc = parse_thin(fd, 0, (uint64_t)st.st_size, &parsed, err, errlen);
+        rc = parse_thin(fd, 0, fsz, &parsed, err, errlen);
         if (rc == 0) {
             if (fp_is_arm64_family(parsed.cputype)) {
                 slices[0] = parsed;
@@ -389,16 +472,19 @@ static int fp_attempt_ex(const char *path, const fp_slice_t *s, int mode, bool a
     int fd = open(path, O_RDONLY);
     if (fd < 0) { res->mmap_errno = errno; return -1; }
 
-    if (addsigs && s->cs_size) {
-        size_t sig_len = (size_t)s->cs_size;
-        void *sig = mmap(NULL, sig_len, PROT_READ, MAP_PRIVATE, fd, (off_t)(s->slice_off + s->cs_off));
-        if (sig != MAP_FAILED) {
-            fsignatures_t fs = { .fs_file_start = (off_t)s->slice_off, .fs_blob_start = sig, .fs_blob_size = s->cs_size };
-            if (fcntl(fd, F_ADDFILESIGS_RETURN, &fs) == -1) res->sig_errno = errno;
-            munmap(sig, sig_len);
-        } else {
-            res->sig_errno = errno;
-        }
+    // Code-signature blob offsets are often not page-aligned — never mmap them.
+    // Pass the slice-relative offset to F_ADDFILESIGS_RETURN the same way XNU expects.
+    if (addsigs && s->cs_size &&
+        (uint64_t)s->cs_off <= s->slice_size &&
+        (uint64_t)s->cs_size <= s->slice_size - (uint64_t)s->cs_off) {
+        fsignatures_t fs = {
+            .fs_file_start = (off_t)s->slice_off,
+            .fs_blob_start = (void *)(uintptr_t)s->cs_off,
+            .fs_blob_size = s->cs_size,
+        };
+        if (fcntl(fd, F_ADDFILESIGS_RETURN, &fs) == -1) res->sig_errno = errno;
+    } else if (addsigs && s->cs_size) {
+        res->sig_errno = EINVAL;
     }
 
     int prot = PROT_READ | (mode == FP_MODE_RX_CID1 ? PROT_EXEC : 0);
@@ -554,20 +640,51 @@ int fp_probe_file(const char *path, const int *modes, int nmodes, fp_log_t log, 
 
 #pragma mark - decrypt to file
 
+static bool write_full(int fd, const void *buf, size_t n) {
+    const uint8_t *p = buf;
+    while (n) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (w == 0) return false;
+        p += (size_t)w;
+        n -= (size_t)w;
+    }
+    return true;
+}
+
 static int copy_file(const char *src, const char *dst) {
     if (access(dst, F_OK) != 0 && clonefile(src, dst, 0) == 0) return 0;
 
     int in = open(src, O_RDONLY);
     if (in < 0) return -1;
-    struct stat st; fstat(in, &st);
+    struct stat st;
+    if (fstat(in, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(in);
+        return -1;
+    }
     int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, (st.st_mode & 0777) | 0600);
     if (out < 0) { close(in); return -1; }
     uint8_t *buf = malloc(1 << 20);
-    if (!buf) { close(in); close(out); return -1; }
+    if (!buf) { close(in); close(out); unlink(dst); return -1; }
     ssize_t r; int rc = 0;
-    while ((r = read(in, buf, 1 << 20)) > 0) if (write(out, buf, (size_t)r) != r) { rc = -1; break; }
-    if (r < 0) rc = -1;
-    free(buf); close(in); close(out);
+    for (;;) {
+        r = read(in, buf, 1 << 20);
+        if (r == 0) break;
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            rc = -1;
+            break;
+        }
+        if (!write_full(out, buf, (size_t)r)) { rc = -1; break; }
+    }
+    free(buf);
+    close(in);
+    if (rc == 0 && fsync(out) != 0) rc = -1;
+    close(out);
+    if (rc != 0) unlink(dst);
     return rc;
 }
 
@@ -578,6 +695,7 @@ int fp_decrypt_file(const char *in_path, const char *out_path, fp_log_t log,
 
 int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
                        bool (*should_cancel)(void *), void *ctx, fp_file_stats_t *stats) {
+    if (!in_path || !out_path) return -1;
     if (stats) memset(stats, 0, sizeof *stats);
     fp_slice_t sl[FP_MAX_SLICES]; int n = 0; char err[256] = {0};
     if (fp_parse(in_path, sl, FP_MAX_SLICES, &n, err, sizeof err) != 0) {
@@ -591,14 +709,48 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
             stats->slices_total++;
         }
     }
-    if (!any) return 1;
-    if (strcmp(in_path, out_path) != 0 && copy_file(in_path, out_path) != 0) {
-        logf_(log, ctx, "  copy failed: %s", strerror(errno));
-        return -1;
+
+    struct stat st_in, st_out;
+    bool same_path = strcmp(in_path, out_path) == 0;
+    if (!same_path && stat(in_path, &st_in) == 0 && stat(out_path, &st_out) == 0) {
+        same_path = (st_in.st_dev == st_out.st_dev && st_in.st_ino == st_out.st_ino);
     }
 
-    int out = open(out_path, O_RDWR);
-    if (out < 0) { logf_(log, ctx, "  open out: %s", strerror(errno)); return -1; }
+    if (!any) {
+        // Plain package: copy when the caller asked for a distinct destination.
+        if (!same_path && copy_file(in_path, out_path) != 0) return -1;
+        return 1;
+    }
+
+    // Always decrypt into a private work file. Attempts read ciphertext from
+    // in_path and write plaintext to the work fd — never mutate the source, and
+    // never leave a half-written destination on failure/cancel.
+    char *work_path = NULL;
+    const char *target_path = out_path;
+    if (same_path) {
+        size_t len = strlen(out_path) + 16;
+        work_path = malloc(len);
+        if (!work_path) return -1;
+        snprintf(work_path, len, "%s.fptmp", out_path);
+        unlink(work_path);
+        target_path = work_path;
+    }
+
+    if (copy_file(in_path, target_path) != 0) {
+        logf_(log, ctx, "  copy failed: %s", strerror(errno));
+        free(work_path);
+        return -1;
+    }
+    // From here we own target_path and must unlink it on any non-success path
+    // (unless same_path rename promoted it to out_path).
+
+    int out = open(target_path, O_RDWR);
+    if (out < 0) {
+        logf_(log, ctx, "  open out: %s", strerror(errno));
+        unlink(target_path);
+        free(work_path);
+        return -1;
+    }
     // Hand-rolled order: FairPlayed R/cid2 first, then native LC cryptid (Store IPAs),
     // then classic RX/R cid1. Applies to phone/pad/tv/watch/vision packages.
     const int order[][2] = {
@@ -635,7 +787,8 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
         for (size_t k = 0; k < sizeof order / sizeof order[0] && !done; k++) {
             if (should_cancel && should_cancel(ctx)) { cancelled = true; break; }
             fp_attempt_t a; char d[512];
-            // Stream plaintext straight into the output fd — no 2×cryptsize heap.
+            // Ciphertext always from in_path; plaintext streams into the work fd.
+            // Kernel / heuristic / (later) artifact verify stay separate verdicts.
             int attempt_rc = fp_attempt_ex(in_path, s, order[k][0], order[k][1], NULL, out, &a);
             bool verdict = (attempt_rc == 0) && fp_attempt_looks_decrypted(&a);
             bool hard_ok = fp_attempt_hard_ok(&a);
@@ -672,5 +825,20 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
     }
     if (rc == 0 && fsync(out) != 0) { logf_(log, ctx, "  sync failed: %s", strerror(errno)); rc = -1; }
     close(out);
+
+    if (rc == 0) {
+        if (same_path) {
+            if (rename(target_path, out_path) != 0) {
+                logf_(log, ctx, "  rename failed: %s", strerror(errno));
+                unlink(target_path);
+                rc = -1;
+            }
+        }
+        // !same_path: target_path == out_path and is already the final artifact.
+    } else {
+        // Drop partial artifacts — caller must not see a half-decrypted IPA.
+        unlink(target_path);
+    }
+    free(work_path);
     return rc;
 }

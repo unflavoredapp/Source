@@ -54,8 +54,14 @@ typedef struct {
     int heuristic_rejected;
 } fp_file_stats_t;
 
+/// Three confidence layers (keep separate — do not collapse into one bool):
+/// 1. Kernel:   mremap + page readback succeeded (`fp_attempt_hard_ok`)
+/// 2. Heuristic: entropy / landmark verdict (`fp_attempt_looks_decrypted`)
+/// 3. Artifact:  post-pack Mach-O verify (Swift `FairPlayVerifier`)
+
 const char *fp_mode_name(int mode);
 int  fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *err, size_t errlen);
+/// If `out` is non-NULL it must hold at least `s->cryptsize` bytes.
 int  fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, uint8_t *out, fp_attempt_t *res);
 void fp_attempt_describe(const fp_attempt_t *a, char *buf, size_t len);
 bool fp_attempt_hard_ok(const fp_attempt_t *a);
