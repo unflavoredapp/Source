@@ -327,6 +327,9 @@ enum DecryptService {
             if let summary = outcome.verificationSummary, !summary.isEmpty {
                 message += " · " + summary
             }
+            if outcome.heuristicRejected > 0 {
+                message += " · heuristic rejected \(outcome.heuristicRejected)"
+            }
             updated.message = message
         } catch {
             updated.status = .failed

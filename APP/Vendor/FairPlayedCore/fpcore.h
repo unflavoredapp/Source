@@ -46,11 +46,24 @@ typedef struct {
     double   ms;
 } fp_attempt_t;
 
+/// Per-file decrypt counters (optional; pass NULL to ignore).
+typedef struct {
+    int slices_total;
+    int slices_ok;
+    int slices_plain;
+    int heuristic_rejected;
+} fp_file_stats_t;
+
 const char *fp_mode_name(int mode);
 int  fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *err, size_t errlen);
 int  fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, uint8_t *out, fp_attempt_t *res);
 void fp_attempt_describe(const fp_attempt_t *a, char *buf, size_t len);
+bool fp_attempt_hard_ok(const fp_attempt_t *a);
+bool fp_attempt_looks_decrypted(const fp_attempt_t *a);
+bool fp_attempt_looks_decrypted_legacy(const fp_attempt_t *a);
 int  fp_probe_file(const char *path, const int *modes, int nmodes, fp_log_t log, void *ctx);
 int  fp_decrypt_file(const char *in_path, const char *out_path, fp_log_t log,
                      bool (*should_cancel)(void *), void *ctx);
+int  fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
+                        bool (*should_cancel)(void *), void *ctx, fp_file_stats_t *stats);
 bool fp_is_macho(const char *path);

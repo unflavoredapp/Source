@@ -68,6 +68,7 @@ static double now_ms(void) {
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 
+__attribute__((unused))
 static double entropy(const uint8_t *p, size_t n) {
     if (!n) return 0;
     uint64_t h[256] = {0};
@@ -93,6 +94,7 @@ static uint32_t code_words(const uint8_t *p, size_t n) {
     return c;
 }
 
+__attribute__((unused))
 static void analyze_pair(const uint8_t *orig, const uint8_t *dec, size_t n,
                          uint32_t *ret_orig, uint32_t *ret_dec,
                          double *ent_orig, double *ent_dec, bool *changed) {
@@ -319,7 +321,53 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count, char *er
 
 #pragma mark - attempt
 
-int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, uint8_t *out, fp_attempt_t *res) {
+bool fp_attempt_hard_ok(const fp_attempt_t *a) {
+    return a && a->mremap_ret == 0 && a->pages_ok == a->pages_total && a->changed;
+}
+
+bool fp_attempt_looks_decrypted_legacy(const fp_attempt_t *a) {
+    return fp_attempt_hard_ok(a) &&
+           a->ent_before > 7.9 && a->ent_after < 7.5 && a->ret_after > a->ret_before;
+}
+
+bool fp_attempt_looks_decrypted(const fp_attempt_t *a) {
+    // Real decryption collapses entropy (~8.0 ciphertext → ~6.0–7.1 code).
+    // High-entropy constant tables (CJK codecs) may land 7.50–7.70 with a
+    // strong ARM64 landmark surge — accept those via the code-word branch.
+    if (!fp_attempt_hard_ok(a)) return false;
+    if (!(a->ent_before > 7.9)) return false;
+    double drop = a->ent_before - a->ent_after;
+    if (a->ent_after < 7.5 && drop >= 0.5) return true;
+    if (a->ent_after < 7.8 && drop >= 0.2 && a->ret_after >= a->ret_before + 8) return true;
+    return false;
+}
+
+static const char *fp_attempt_reason(bool legacy, const fp_attempt_t *a) {
+    if (a->mremap_ret != 0 || a->pages_ok != a->pages_total || !a->changed) return "hard";
+    if (!(a->ent_before > 7.9)) return "src_plain";
+    if (legacy) {
+        if (a->ent_after >= 7.5) return "ent_high";
+        if (a->ret_after <= a->ret_before) return "no_landmark";
+        return "pass";
+    }
+    double drop = a->ent_before - a->ent_after;
+    if (a->ent_after < 7.5 && drop >= 0.5) return "pass";
+    if (a->ent_after < 7.8 && drop >= 0.2 && a->ret_after >= a->ret_before + 8) return "pass_code";
+    if (a->ent_after >= 7.5) return "ent_high";
+    if (drop < 0.5) return "drop_small";
+    return "fail";
+}
+
+static void accumulate_histogram(uint64_t *h, const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) h[p[i]]++;
+}
+
+/// Stream ciphertext compare + plaintext page-in in ~4 MiB windows so huge
+/// game executables never hold 2×cryptsize in RSS. Still remaps the full
+/// page-aligned FairPlay window once (fairplayd wants the whole LC range).
+/// When out_fd >= 0 and out is NULL, plaintext is written straight to the fd.
+static int fp_attempt_ex(const char *path, const fp_slice_t *s, int mode, bool addsigs,
+                         uint8_t *out, int out_fd, fp_attempt_t *res) {
     memset(res, 0, sizeof *res);
     res->mode = mode; res->addsigs = addsigs; res->mremap_ret = -1;
     double t0 = now_ms();
@@ -328,8 +376,6 @@ int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, ui
     if ((uint64_t)s->cryptoff + s->cryptsize > s->slice_size) { res->mmap_errno = EINVAL; return -1; }
     if (s->slice_off % pg) { res->mmap_errno = EINVAL; return -1; }
 
-    // Page-align the remap window so 4K LC crypt ranges work on 16K devices
-    // (tvOS / watchOS / visionOS Store packages often need this).
     uint64_t remap_off = 0, remap_len = 0;
     uint64_t map_file_off = 0, map_len = 0, read_bias = 0;
     if (!fp_map_window_for_crypt(
@@ -356,22 +402,49 @@ int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, ui
     }
 
     int prot = PROT_READ | (mode == FP_MODE_RX_CID1 ? PROT_EXEC : 0);
-    uint8_t *base = mmap(NULL, map_len, prot, MAP_PRIVATE, fd, (off_t)map_file_off);
+    uint8_t *base = mmap(NULL, (size_t)map_len, prot, MAP_PRIVATE, fd, (off_t)map_file_off);
     if (base == MAP_FAILED) { res->mmap_errno = errno; close(fd); res->ms = now_ms() - t0; return -1; }
 
-    uint8_t *orig = mmap(NULL, s->cryptsize, PROT_READ, MAP_PRIVATE, fd, (off_t)(s->slice_off + s->cryptoff));
-    uint8_t *dec = out;
-    bool dec_owned = false;
-    if (orig == MAP_FAILED) {
-        munmap(base, map_len); close(fd); res->mmap_errno = EIO; return -1;
+    uint64_t chunk_pages = fp_suggested_chunk_pages(s->cryptsize, pg);
+    uint64_t window = chunk_pages ? (chunk_pages * pg) : (4ull << 20);
+    if (window < pg) window = pg;
+    window = (window / pg) * pg;
+    size_t buf_cap = (size_t)((uint64_t)s->cryptsize < window ? (uint64_t)s->cryptsize : window);
+    uint8_t *orig_chunk = malloc(buf_cap);
+    uint8_t *plain_chunk = out ? NULL : malloc(buf_cap);
+    if (!orig_chunk || (!out && !plain_chunk)) {
+        free(orig_chunk);
+        free(plain_chunk);
+        munmap(base, (size_t)map_len);
+        close(fd);
+        res->mmap_errno = ENOMEM;
+        res->ms = now_ms() - t0;
+        return -1;
     }
-    if (!dec) {
-        dec = malloc(s->cryptsize);
-        dec_owned = true;
+
+    uint64_t hist_before[256] = {0};
+    uint64_t hist_after[256] = {0};
+    bool io_ok = true;
+    for (uint64_t off = 0; off < (uint64_t)s->cryptsize; off += window) {
+        size_t chunk_len = (size_t)(((uint64_t)s->cryptsize - off < window)
+                                    ? ((uint64_t)s->cryptsize - off) : window);
+        if (!pread_full(fd, orig_chunk, chunk_len, (off_t)(s->slice_off + s->cryptoff + off))) {
+            io_ok = false;
+            break;
+        }
+        accumulate_histogram(hist_before, orig_chunk, chunk_len);
+        res->ret_before += code_words(orig_chunk, chunk_len);
     }
-    if (!dec) {
-        munmap(orig, s->cryptsize); munmap(base, map_len); close(fd); res->mmap_errno = EIO; return -1;
+    if (!io_ok) {
+        free(orig_chunk);
+        free(plain_chunk);
+        munmap(base, (size_t)map_len);
+        close(fd);
+        res->mmap_errno = EIO;
+        res->ms = now_ms() - t0;
+        return -1;
     }
+    res->ent_before = entropy_from(hist_before, s->cryptsize);
 
     uint32_t cid;
     switch (mode) {
@@ -380,69 +453,79 @@ int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, ui
         default:              cid = 1; break;
     }
     errno = 0;
-    // Remap the full page-aligned window; clear text is later copied from cryptoff bias.
-    res->mremap_ret = do_mremap_encrypted(base, remap_len, cid, s->cputype, s->cpusubtype);
+    res->mremap_ret = do_mremap_encrypted(base, (size_t)remap_len, cid, s->cputype, s->cpusubtype);
     res->mremap_errno = res->mremap_ret == 0 ? 0 : errno;
 
+    bool write_ok = true;
     if (res->mremap_ret == 0) {
-        uint64_t total = (s->cryptsize + pg - 1) / pg;
+        uint64_t total = ((uint64_t)s->cryptsize + pg - 1) / pg;
         res->pages_total = total;
-        for (uint64_t i = 0; i < total; i++) {
-            uint64_t off = i * pg;
-            uint64_t n = (off + pg <= s->cryptsize) ? pg : (s->cryptsize - off);
-            vm_size_t got = 0;
-            kern_return_t kr = vm_read_overwrite(
-                mach_task_self(),
-                (vm_address_t)(base + read_bias + off),
-                (vm_size_t)n,
-                (vm_address_t)(dec + off),
-                &got
-            );
-            if (kr == KERN_SUCCESS && got == n) {
-                res->pages_ok++;
-            } else {
-                if (!res->first_fail_kr) {
-                    res->first_fail_kr = kr ? kr : -1;
-                    res->first_fail_off = s->cryptoff + off;
+        for (uint64_t off = 0; off < (uint64_t)s->cryptsize; off += window) {
+            size_t chunk_len = (size_t)(((uint64_t)s->cryptsize - off < window)
+                                        ? ((uint64_t)s->cryptsize - off) : window);
+            if (!pread_full(fd, orig_chunk, chunk_len, (off_t)(s->slice_off + s->cryptoff + off))) {
+                write_ok = false;
+                break;
+            }
+            uint8_t *dst = out ? (out + off) : plain_chunk;
+            for (size_t p_off = 0; p_off < chunk_len; p_off += (size_t)pg) {
+                size_t n = (p_off + (size_t)pg <= chunk_len) ? (size_t)pg : (chunk_len - p_off);
+                vm_size_t got = 0;
+                kern_return_t kr = vm_read_overwrite(
+                    mach_task_self(),
+                    (vm_address_t)(base + read_bias + off + p_off),
+                    (vm_size_t)n,
+                    (vm_address_t)(dst + p_off),
+                    &got
+                );
+                if (kr == KERN_SUCCESS && got == n) {
+                    res->pages_ok++;
+                } else {
+                    if (!res->first_fail_kr) {
+                        res->first_fail_kr = kr ? (int)kr : -1;
+                        res->first_fail_off = s->cryptoff + off + p_off;
+                    }
+                    memset(dst + p_off, 0, n);
                 }
-                memset(dec + off, 0, n);
+            }
+            if (!res->changed && memcmp(orig_chunk, dst, chunk_len) != 0) {
+                res->changed = true;
+            }
+            res->ret_after += code_words(dst, chunk_len);
+            accumulate_histogram(hist_after, dst, chunk_len);
+            if (out_fd >= 0 &&
+                !pwrite_full(out_fd, dst, chunk_len, (off_t)(s->slice_off + s->cryptoff + off))) {
+                write_ok = false;
+                break;
             }
         }
-        res->changed = false;
-        analyze_pair(orig, dec, s->cryptsize,
-                     &res->ret_before, &res->ret_after,
-                     &res->ent_before, &res->ent_after, &res->changed);
-    } else {
-        res->ret_before = code_words(orig, s->cryptsize);
-        res->ent_before = entropy(orig, s->cryptsize);
+        res->ent_after = entropy_from(hist_after, s->cryptsize);
     }
 
-    munmap(orig, s->cryptsize);
-    if (dec_owned) free(dec);
-    munmap(base, map_len);
+    free(orig_chunk);
+    free(plain_chunk);
+    munmap(base, (size_t)map_len);
     close(fd);
     res->ms = now_ms() - t0;
-    return (res->mremap_ret == 0 && res->pages_ok == res->pages_total && res->changed) ? 0 : -1;
+    return (write_ok && res->mremap_ret == 0 && res->pages_ok == res->pages_total && res->changed) ? 0 : -1;
+}
+
+int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, uint8_t *out, fp_attempt_t *res) {
+    return fp_attempt_ex(path, s, mode, addsigs, out, -1, res);
 }
 
 void fp_attempt_describe(const fp_attempt_t *a, char *buf, size_t len) {
     snprintf(buf, len,
              "%s%s: sig=%s mmap=%s mremap=%d(errno %d %s) pages=%llu/%llu firstfail=kr%d@0x%llx changed=%d "
-             "code-words %u->%u entropy %.3f->%.3f (%.0f ms)",
+             "code-words %u->%u entropy %.3f->%.3f (%.0f ms) verdict new=%s/legacy=%s",
              fp_mode_name(a->mode), a->addsigs ? "+sigs" : "",
              a->addsigs ? (a->sig_errno ? strerror(a->sig_errno) : "ok") : "-",
              a->mmap_errno ? strerror(a->mmap_errno) : "ok",
              a->mremap_ret, a->mremap_errno, a->mremap_errno ? strerror(a->mremap_errno) : "ok",
              (unsigned long long)a->pages_ok, (unsigned long long)a->pages_total,
              a->first_fail_kr, (unsigned long long)a->first_fail_off, a->changed,
-             a->ret_before, a->ret_after, a->ent_before, a->ent_after, a->ms);
-}
-
-static bool attempt_looks_decrypted(const fp_attempt_t *a) {
-    if (a->mremap_ret != 0 || a->pages_ok != a->pages_total || !a->changed) return false;
-    if (a->ent_after <= 0.001) return false;
-    if (a->ent_after < 7.5 && a->ret_after > a->ret_before) return true;
-    return a->ent_before > 7.9 && a->ent_after < a->ent_before - 0.25;
+             a->ret_before, a->ret_after, a->ent_before, a->ent_after, a->ms,
+             fp_attempt_reason(false, a), fp_attempt_reason(true, a));
 }
 
 int fp_probe_file(const char *path, const int *modes, int nmodes, fp_log_t log, void *ctx) {
@@ -460,7 +543,7 @@ int fp_probe_file(const char *path, const int *modes, int nmodes, fp_log_t log, 
                 fp_attempt_t a; char d[512];
                 fp_attempt(path, s, modes[m], sig, NULL, &a);
                 fp_attempt_describe(&a, d, sizeof d);
-                bool ok = attempt_looks_decrypted(&a);
+                bool ok = fp_attempt_looks_decrypted(&a);
                 if (ok) successes++;
                 logf_(log, ctx, "    %s %s", ok ? "[DECRYPTED]" : "[--]", d);
             }
@@ -490,12 +573,29 @@ static int copy_file(const char *src, const char *dst) {
 
 int fp_decrypt_file(const char *in_path, const char *out_path, fp_log_t log,
                     bool (*should_cancel)(void *), void *ctx) {
+    return fp_decrypt_file_ex(in_path, out_path, log, should_cancel, ctx, NULL);
+}
+
+int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
+                       bool (*should_cancel)(void *), void *ctx, fp_file_stats_t *stats) {
+    if (stats) memset(stats, 0, sizeof *stats);
     fp_slice_t sl[FP_MAX_SLICES]; int n = 0; char err[256] = {0};
-    if (fp_parse(in_path, sl, FP_MAX_SLICES, &n, err, sizeof err) != 0) { logf_(log, ctx, "  parse failed: %s", err); return -1; }
+    if (fp_parse(in_path, sl, FP_MAX_SLICES, &n, err, sizeof err) != 0) {
+        logf_(log, ctx, "  parse failed: %s", err);
+        return -1;
+    }
     bool any = false;
-    for (int i = 0; i < n; i++) if (sl[i].has_enc && sl[i].cryptid) any = true;
+    for (int i = 0; i < n; i++) {
+        if (sl[i].has_enc && sl[i].cryptid) any = true;
+        if (stats && sl[i].has_enc && sl[i].cryptid && sl[i].cryptsize > 0) {
+            stats->slices_total++;
+        }
+    }
     if (!any) return 1;
-    if (strcmp(in_path, out_path) != 0 && copy_file(in_path, out_path) != 0) { logf_(log, ctx, "  copy failed: %s", strerror(errno)); return -1; }
+    if (strcmp(in_path, out_path) != 0 && copy_file(in_path, out_path) != 0) {
+        logf_(log, ctx, "  copy failed: %s", strerror(errno));
+        return -1;
+    }
 
     int out = open(out_path, O_RDWR);
     if (out < 0) { logf_(log, ctx, "  open out: %s", strerror(errno)); return -1; }
@@ -508,7 +608,6 @@ int fp_decrypt_file(const char *in_path, const char *out_path, fp_log_t log,
         {FP_MODE_R_CID1, 0}, {FP_MODE_R_CID1, 1},
     };
     int rc = 0;
-    bool in_place = strcmp(in_path, out_path) == 0;
     for (int i = 0; i < n && rc == 0; i++) {
         const fp_slice_t *s = &sl[i];
         if (!s->has_enc || s->cryptid == 0) continue;
@@ -516,23 +615,19 @@ int fp_decrypt_file(const char *in_path, const char *out_path, fp_log_t log,
         logf_(log, ctx, "  slice[%d] cpu=0x%x/0x%x cryptoff=0x%x cryptsize=0x%x cryptid=%u cs=0x%x+0x%x",
               i, s->cputype, s->cpusubtype, s->cryptoff, s->cryptsize, s->cryptid, s->cs_off, s->cs_size);
 
-        uint8_t *dec = NULL;
-        bool dec_mapped = false;
-        struct stat ost;
-        bool out_big_enough = fstat(out, &ost) == 0 &&
-            (uint64_t)ost.st_size >= (uint64_t)s->slice_off + s->cryptoff + s->cryptsize;
-        if (!in_place && out_big_enough) {
-            uint8_t *mapped = mmap(NULL, s->cryptsize, PROT_READ | PROT_WRITE, MAP_SHARED,
-                                   out, (off_t)(s->slice_off + s->cryptoff));
-            if (mapped != MAP_FAILED) { dec = mapped; dec_mapped = true; }
-        }
-        if (!dec) {
-            dec = malloc(s->cryptsize);
-            if (!dec) {
-                logf_(log, ctx, "  out of memory for slice %d (%u bytes)", i, s->cryptsize);
+        // cryptid ≠ 0 but nothing declared encrypted: only clear the flag.
+        if (s->cryptsize == 0) {
+            uint32_t zero = 0;
+            if (!pwrite_full(out, &zero, 4,
+                             (off_t)(s->enc_lc_off + offsetof(struct encryption_info_command, cryptid)))) {
+                logf_(log, ctx, "  slice[%d] flag clear failed: %s", i, strerror(errno));
                 rc = -1;
                 break;
             }
+            if (stats) stats->slices_plain++;
+            logf_(log, ctx, "  slice[%d] cryptid=%u cryptsize=0: flag cleared, no plaintext",
+                  i, s->cryptid);
+            continue;
         }
 
         bool done = false;
@@ -540,35 +635,40 @@ int fp_decrypt_file(const char *in_path, const char *out_path, fp_log_t log,
         for (size_t k = 0; k < sizeof order / sizeof order[0] && !done; k++) {
             if (should_cancel && should_cancel(ctx)) { cancelled = true; break; }
             fp_attempt_t a; char d[512];
-            fp_attempt(in_path, s, order[k][0], order[k][1], dec, &a);
+            // Stream plaintext straight into the output fd — no 2×cryptsize heap.
+            int attempt_rc = fp_attempt_ex(in_path, s, order[k][0], order[k][1], NULL, out, &a);
+            bool verdict = (attempt_rc == 0) && fp_attempt_looks_decrypted(&a);
+            bool hard_ok = fp_attempt_hard_ok(&a);
             fp_attempt_describe(&a, d, sizeof d);
-            done = attempt_looks_decrypted(&a);
+            done = verdict;
             logf_(log, ctx, "  slice[%d] %s %s", i, done ? "[DECRYPTED]" : "[--]", d);
+            if (hard_ok && !verdict) {
+                if (stats) stats->heuristic_rejected++;
+                logf_(log, ctx,
+                      "  slice[%d] heuristic rejected: kernel ok, pages %llu/%llu, "
+                      "entropy %.2f->%.2f, code %u->%u",
+                      i, (unsigned long long)a.pages_ok, (unsigned long long)a.pages_total,
+                      a.ent_before, a.ent_after, a.ret_before, a.ret_after);
+                // Other modes remapped the same range — thrashing EXEC won't help.
+                break;
+            }
         }
         if (cancelled) {
-            if (dec_mapped) munmap(dec, s->cryptsize); else free(dec);
             rc = -2;
             break;
         }
         if (!done) {
-            if (dec_mapped) munmap(dec, s->cryptsize); else free(dec);
             rc = -1;
             break;
         }
         uint32_t zero = 0;
-        bool body_written = dec_mapped ||
-            pwrite_full(out, dec, s->cryptsize, (off_t)(s->slice_off + s->cryptoff));
-        if (!body_written ||
-            !pwrite_full(out, &zero, 4, (off_t)(s->enc_lc_off + offsetof(struct encryption_info_command, cryptid)))) {
-            logf_(log, ctx, "  write failed: %s", strerror(errno)); rc = -1;
+        if (!pwrite_full(out, &zero, 4,
+                         (off_t)(s->enc_lc_off + offsetof(struct encryption_info_command, cryptid)))) {
+            logf_(log, ctx, "  write failed: %s", strerror(errno));
+            rc = -1;
+        } else if (stats) {
+            stats->slices_ok++;
         }
-        if (dec_mapped) {
-            if (rc == 0 && msync(dec, s->cryptsize, MS_SYNC) != 0) {
-                logf_(log, ctx, "  msync failed: %s", strerror(errno));
-                rc = -1;
-            }
-            munmap(dec, s->cryptsize);
-        } else free(dec);
     }
     if (rc == 0 && fsync(out) != 0) { logf_(log, ctx, "  sync failed: %s", strerror(errno)); rc = -1; }
     close(out);
