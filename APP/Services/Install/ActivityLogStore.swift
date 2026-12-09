@@ -113,12 +113,24 @@ final class ActivityLogStore: ObservableObject {
     static let shared = ActivityLogStore()
 
     @Published private(set) var events: [ActivityEvent] = []
+    /// Events newer than the last time Install Log was opened (Tube top-bar bell badge).
+    @Published private(set) var unseenCount: Int = 0
 
     private let defaultsKey = "UnL.activityLog.v2"
+    private let seenKey = "UnL.activityLog.lastSeenAt.v1"
     private let maxEvents = 800
+    private var lastSeenAt: Date
 
     private init() {
+        // First launch of the Tube bell: start "seen" at now so old history doesn't badge 9+.
+        if let stored = UserDefaults.standard.object(forKey: seenKey) as? Date {
+            lastSeenAt = stored
+        } else {
+            lastSeenAt = Date()
+            UserDefaults.standard.set(lastSeenAt, forKey: seenKey)
+        }
         events = Self.load()
+        refreshUnseenCount()
     }
 
     func record(
@@ -142,11 +154,24 @@ final class ActivityLogStore: ObservableObject {
             events = Array(events.prefix(maxEvents))
         }
         persist()
+        refreshUnseenCount()
     }
 
     func clear() {
         events = []
         persist()
+        refreshUnseenCount()
+    }
+
+    /// Call when the user opens Install Log so the Tube bell badge clears.
+    func markAllSeen() {
+        lastSeenAt = Date()
+        UserDefaults.standard.set(lastSeenAt, forKey: seenKey)
+        unseenCount = 0
+    }
+
+    private func refreshUnseenCount() {
+        unseenCount = events.filter { $0.date > lastSeenAt }.count
     }
 
     var exportText: String {

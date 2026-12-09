@@ -15,6 +15,28 @@ enum TabBarStyle: String, CaseIterable, Identifiable {
     var usesFloatingTabBar: Bool { true }
 }
 
+/// Alternate top-bar layouts — Tube is the YouTube-style brand strip (logo + mail + log bell).
+enum TopBarLayoutStyle: String, CaseIterable, Identifiable {
+    case floating
+    case tube
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .floating: return "chrome_top_layout_floating"
+        case .tube: return "chrome_top_layout_tube"
+        }
+    }
+
+    var hintKey: String {
+        switch self {
+        case .floating: return "chrome_top_layout_floating_hint"
+        case .tube: return "chrome_top_layout_tube_hint"
+        }
+    }
+}
+
 /// Shared glass / fill / tint knobs for floating tab pill and top bar.
 struct FloatingChromeAppearance: Equatable {
     /// Soft material behind the solid fill (frosted look).
@@ -304,6 +326,11 @@ final class TabBarStyleManager: ObservableObject {
         didSet { saveTopConfig(topBarConfig, prefix: "FloatingTopBar") }
     }
 
+    /// Floating (centered title) vs Tube (AirShare brand + mail + log bell).
+    @Published var topBarLayout: TopBarLayoutStyle {
+        didSet { UserDefaults.standard.set(topBarLayout.rawValue, forKey: "FloatingTopBar.layoutStyle") }
+    }
+
     @Published var accountDropdownConfig: AccountDropdownConfig {
         didSet { saveAccountDropdownConfig(accountDropdownConfig, prefix: "AccountDropdown") }
     }
@@ -341,6 +368,12 @@ final class TabBarStyleManager: ObservableObject {
 
         self.floatingConfig = tab
         self.topBarConfig = top
+        if let raw = UserDefaults.standard.string(forKey: "FloatingTopBar.layoutStyle"),
+           let layout = TopBarLayoutStyle(rawValue: raw) {
+            self.topBarLayout = layout
+        } else {
+            self.topBarLayout = .floating
+        }
         self.accountDropdownConfig = Self.loadAccountDropdownConfig(prefix: "AccountDropdown", fallback: .default)
         self.themePanelConfig = Self.loadThemePanelConfig(prefix: "ThemePanel", fallback: .default)
 
@@ -364,6 +397,10 @@ final class TabBarStyleManager: ObservableObject {
 
     func resetFloatingConfig() {
         resetActiveConfig()
+    }
+
+    func resetTopBarLayout() {
+        topBarLayout = .floating
     }
 
     func resetTopBarConfig() {

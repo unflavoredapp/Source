@@ -30,6 +30,13 @@ struct SettingsTopBarView: View {
                     .frame(height: 96)
                     .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
 
+                Picker("chrome_top_layout".localized, selection: layoutBinding) {
+                    ForEach(TopBarLayoutStyle.allCases) { layout in
+                        Text(layout.titleKey.localized).tag(layout)
+                    }
+                }
+                .pickerStyle(.segmented)
+
                 Picker("chrome_bar_size".localized, selection: sizePresetBinding) {
                     ForEach(FloatingTopBarSizePreset.allCases) { preset in
                         Text(preset.titleKey.localized).tag(preset)
@@ -74,7 +81,7 @@ struct SettingsTopBarView: View {
                     .foregroundColor(themeManager.accentColor)
                 }
             } footer: {
-                Text("chrome_top_bar_preview_footer".localized)
+                Text(tabBarStyleManager.topBarLayout.hintKey.localized)
                     .font(.caption)
             }
 
@@ -103,6 +110,16 @@ struct SettingsTopBarView: View {
             }
             .preferredColorScheme(.dark)
         }
+    }
+
+    private var layoutBinding: Binding<TopBarLayoutStyle> {
+        Binding(
+            get: { tabBarStyleManager.topBarLayout },
+            set: { layout in
+                tabBarStyleManager.topBarLayout = layout
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        )
     }
 
     private var sizePresetBinding: Binding<FloatingTopBarSizePreset> {
@@ -154,43 +171,92 @@ struct SettingsTopBarView: View {
         let gif = barGiphy.top
         let radius = min(22, max(12, config.cornerRadius * 0.7))
         let hPad = min(18, max(8, config.horizontalPadding))
+        let tube = tabBarStyleManager.topBarLayout == .tube
 
         return ZStack {
             Color.black.opacity(0.35)
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "paintpalette.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
-                    Image(systemName: "iphone")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
+                Group {
+                    if tube {
+                        HStack(spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image("AppLogo")
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 18, height: 18)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                Text("AirShare")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: "envelope")
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundStyle(.white)
+                                Text("2")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 3)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.red))
+                                    .offset(x: 5, y: -4)
+                            }
+                            .frame(width: 22, height: 18)
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: "bell")
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundStyle(.white)
+                                Text("9+")
+                                    .font(.system(size: 7, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 3)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.red))
+                                    .offset(x: 6, y: -4)
+                            }
+                            .frame(width: 24, height: 18)
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
+                    } else {
+                        HStack(spacing: 8) {
+                            Image(systemName: "paintpalette.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(themeManager.accentColor)
+                            Image(systemName: "iphone")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(themeManager.accentColor)
 
-                    Spacer(minLength: 4)
+                            Spacer(minLength: 4)
 
-                    HStack(spacing: 5) {
-                        Image("AppLogo")
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 16, height: 16)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        Text("AirShare")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
+                            HStack(spacing: 5) {
+                                Image("AppLogo")
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 16, height: 16)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                Text("AirShare")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            Image(systemName: "bag.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(themeManager.accentColor)
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(themeManager.accentColor)
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(themeManager.accentColor)
+                        }
                     }
-
-                    Spacer(minLength: 4)
-
-                    Image(systemName: "bag.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(themeManager.accentColor)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)

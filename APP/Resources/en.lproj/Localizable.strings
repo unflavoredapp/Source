@@ -124,6 +124,11 @@
 "chrome_top_bar" = "Top Bar";
 "chrome_top_bar_footer" = "Advanced layout and background live in these dropdowns.";
 "chrome_top_bar_preview_footer" = "Preview updates live — pick a size, open Look for glass, tint, and layout.";
+"chrome_top_layout" = "Layout";
+"chrome_top_layout_floating" = "Floating";
+"chrome_top_layout_tube" = "Tube";
+"chrome_top_layout_floating_hint" = "Centered page title with theme and trailing actions.";
+"chrome_top_layout_tube_hint" = "YouTube-style strip — AirShare logo, Mail badge, Install Log bell, then page actions. Alt layout until a permanent chrome lands.";
 "chrome_account_dropdown" = "Account Dropdown";
 "chrome_account_dropdown_hint" = "Apple ID Login panel when signed out; AS Admin when signed in.";
 "chrome_account_dropdown_footer" = "Frost, tint, and corner for the account chip dropdown. Signed-out users only see Apple ID Login + Create Free.";
