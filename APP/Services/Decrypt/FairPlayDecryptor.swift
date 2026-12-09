@@ -89,6 +89,8 @@ enum FairPlayDecryptor {
         let failed: Int
         let outputURL: URL
         let elapsed: TimeInterval
+        /// Per-stage wall clocks (Extract / FairPlay / Verify / Pack).
+        var stageTimings: DecryptStageTimings = DecryptStageTimings()
         var verificationSummary: String? = nil
         var verificationClean: Bool? = nil
         var encryptedRemaining: Int? = nil
@@ -127,6 +129,7 @@ enum FairPlayDecryptor {
 
         let manager = FileManager.default
         let started = Date()
+        let stageClock = DecryptStageTimer()
         let stem = ipaURL.deletingPathExtension().lastPathComponent
         let removedStale = purgeWorkDirectories(in: groupRoot)
         if removedStale > 0 {
@@ -175,6 +178,7 @@ enum FairPlayDecryptor {
         }
 
         emit(.phase("EXTRACT"))
+        stageClock.enter("Extract")
         emit(.line("root    \(groupRoot.path)", .info))
         emit(.line("source  \(ipaURL.lastPathComponent)  \(formatBytes(sourceSize))", .info))
         if IPAUnpack.looksLikeMacPackage(ipaURL) {
@@ -210,6 +214,7 @@ enum FairPlayDecryptor {
         emit(.line("payload  \(bundleName)", .info))
 
         emit(.phase("SINF"))
+        stageClock.enter("SINF")
         emit(.line(profile.consoleNote, .info))
         // One tree walk: encrypted paths for SINF fan-out + slice counts for verify
         // + Mach-O totals for progress (replaces three separate scans).
@@ -227,6 +232,7 @@ enum FairPlayDecryptor {
         let total = inventory.machOCount
         let totalBytes = inventory.totalBytes
         emit(.phase("DECRYPT"))
+        stageClock.enter("FairPlay")
         emit(.total(total))
         emit(.totalBytes(totalBytes))
         emit(.line("\(total) Mach-O found  \(formatBytes(totalBytes))", .info))
@@ -282,8 +288,12 @@ enum FairPlayDecryptor {
         try? manager.createDirectory(at: outDir, withIntermediateDirectories: true)
 
         if decrypted == 0 && failedCount == 0 {
+            let timings = stageClock.finish()
             emit(.phase("DONE"))
             emit(.line(skippedCount == 0 ? "no Mach-O binaries found in package" : "package is not encrypted, copied as-is", .warning))
+            if !timings.summaryLine.isEmpty {
+                emit(.line(timings.summaryLine, .info))
+            }
             let copyURL = outDir.appendingPathComponent(ipaURL.lastPathComponent)
             try? manager.removeItem(at: copyURL)
             try manager.copyItem(at: ipaURL, to: copyURL)
@@ -293,6 +303,7 @@ enum FairPlayDecryptor {
                 failed: 0,
                 outputURL: copyURL,
                 elapsed: Date().timeIntervalSince(started),
+                stageTimings: timings,
                 heuristicRejected: 0
             )
         }
@@ -352,6 +363,7 @@ enum FairPlayDecryptor {
         // Verify on the unpacked tree before packing — same cryptid/entropy
         // checks without re-inflating crypt ranges from the zip.
         emit(.phase("VERIFY"))
+        stageClock.enter("Verify")
         var verificationSummary: String?
         var verificationClean: Bool?
         var encryptedRemaining: Int?
@@ -383,6 +395,7 @@ enum FairPlayDecryptor {
         }
 
         emit(.phase("PACK"))
+        stageClock.enter("Pack")
         let suffix = failedCount > 0 ? "-PARTIAL" : "-decrypted"
         let outURL = outDir.appendingPathComponent("\(stem)\(suffix).ipa")
         let tempURL = outDir.appendingPathComponent("\(stem)\(suffix)-\(UUID().uuidString).ipa.tmp")
@@ -410,7 +423,15 @@ enum FairPlayDecryptor {
         let size = (try? manager.attributesOfItem(atPath: outURL.path)[.size] as? Int64) ?? 0
         emit(.line("wrote \(outURL.lastPathComponent)  \(formatBytes(size))", .success))
 
+        let timings = stageClock.finish()
         emit(.phase("DONE"))
+        if !timings.summaryLine.isEmpty {
+            emit(.line(timings.summaryLine, .info))
+        }
+        // One-liners for parsers / web meta (Store + Upload added by the orchestrator).
+        for stage in timings.stages {
+            emit(.line("⏱ \(stage.label) \(DecryptStageTimings.format(stage.seconds))", .detail))
+        }
 
         return Outcome(
             decrypted: Int(decrypted),
@@ -418,6 +439,7 @@ enum FairPlayDecryptor {
             failed: Int(failedCount),
             outputURL: outURL,
             elapsed: Date().timeIntervalSince(started),
+            stageTimings: timings,
             verificationSummary: verificationSummary,
             verificationClean: verificationClean,
             encryptedRemaining: encryptedRemaining,

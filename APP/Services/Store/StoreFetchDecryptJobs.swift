@@ -405,6 +405,11 @@ enum StoreFetchDecryptJobs {
         await onLog(Array(lines.suffix(250)))
     }
 
+    struct FetchDecryptResult: Sendable {
+        let url: URL
+        var timings: DecryptStageTimings
+    }
+
     static func fetchAndDecrypt(
         _ target: String,
         deviceFamily: DeviceFamily = .phone,
@@ -413,7 +418,8 @@ enum StoreFetchDecryptJobs {
         forceFresh: Bool = false,
         onProgress: @escaping ProgressHandler,
         onLog: LogHandler? = nil
-    ) async throws -> URL {
+    ) async throws -> FetchDecryptResult {
+        var timings = DecryptStageTimings()
         let app = try await resolveApp(target, deviceFamily: deviceFamily)
         let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let label = trimmedLabel.isEmpty ? app.version : trimmedLabel
@@ -426,6 +432,7 @@ enum StoreFetchDecryptJobs {
                 + (evid.isEmpty ? "" : " · evid \(evid)"),
             0
         )
+        let storeStarted = Date()
         let package = try await fetch(
             app: app,
             deviceFamily: deviceFamily,
@@ -434,10 +441,16 @@ enum StoreFetchDecryptJobs {
             forceRedownload: forceFresh,
             onProgress: onProgress
         )
+        let storeSecs = Date().timeIntervalSince(storeStarted)
+        timings.append("Store", storeSecs)
+        await onLog?(["⏱ Store \(DecryptStageTimings.format(storeSecs))"])
         if deviceFamily == .mac || package.pathExtension.lowercased() == "pkg" {
             // Mac packages are unwrapped during download — nothing more to decrypt.
             await onProgress("Mac package unwrapped", 98)
-            return package
+            if !timings.summaryLine.isEmpty {
+                await onLog?([timings.summaryLine])
+            }
+            return FetchDecryptResult(url: package, timings: timings)
         }
         let packageVersion = IPAMetadata.read(at: package)?
             .version
@@ -457,12 +470,56 @@ enum StoreFetchDecryptJobs {
         }
         let decryptVersion = packageVersion.isEmpty ? label : packageVersion
         await onProgress("Downloaded \(decryptVersion) — starting decrypt", 70)
-        return try await decrypt(
+
+        // Capture FairPlay stage lines (⏱ FairPlay / Verify / Pack) while decrypt runs.
+        var fairplayStages: [(String, TimeInterval)] = []
+        let output = try await decrypt(
             ipaURL: package,
             expectedVersion: decryptVersion,
             allowReuseCompleted: !forceFresh,
             onProgress: onProgress,
-            onLog: onLog
+            onLog: { lines in
+                for line in lines {
+                    if let parsed = Self.parseTimingLine(line) {
+                        fairplayStages.append(parsed)
+                    }
+                }
+                if let onLog { await onLog(lines) }
+            }
         )
+        for (label, seconds) in fairplayStages {
+            // Prefer the primary buckets; skip duplicate Extract/SINF detail if FairPlay already present.
+            if ["FairPlay", "Verify", "Pack", "Extract", "SINF"].contains(label) {
+                timings.append(label, seconds)
+            }
+        }
+        return FetchDecryptResult(url: output, timings: timings)
+    }
+
+    /// Parses `⏱ FairPlay 8.1s` / `⏱ Verify 400ms` emitted by FairPlayDecryptor.
+    private static func parseTimingLine(_ line: String) -> (String, TimeInterval)? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("⏱") || trimmed.lowercased().hasPrefix("timing:") else { return nil }
+        let body = trimmed
+            .replacingOccurrences(of: "⏱", with: "")
+            .replacingOccurrences(of: "timing:", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Summary lines contain " · " — skip those here.
+        guard !body.contains("·") else { return nil }
+        let parts = body.split(whereSeparator: { $0.isWhitespace })
+        guard parts.count >= 2 else { return nil }
+        let label = String(parts[0])
+        let raw = String(parts[1]).lowercased()
+        let seconds: TimeInterval
+        if raw.hasSuffix("ms"), let ms = Double(raw.dropLast(2)) {
+            seconds = ms / 1000
+        } else if raw.hasSuffix("s"), let s = Double(raw.dropLast()) {
+            seconds = s
+        } else if let s = Double(raw) {
+            seconds = s
+        } else {
+            return nil
+        }
+        return (label, seconds)
     }
 }

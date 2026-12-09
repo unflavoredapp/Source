@@ -459,7 +459,7 @@ final class RemoteDecryptWorker: ObservableObject {
         )
 
         do {
-            let output = try await StoreFetchDecryptJobs.fetchAndDecrypt(
+            let result = try await StoreFetchDecryptJobs.fetchAndDecrypt(
                 target,
                 deviceFamily: .phone,
                 versionId: versionId,
@@ -476,6 +476,8 @@ final class RemoteDecryptWorker: ObservableObject {
                     self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
                 }
             )
+            let output = result.url
+            var timings = result.timings
 
             // Flush any coalesced progress before switching to upload.
             await flushProgress(jobId: jobId)
@@ -508,6 +510,7 @@ final class RemoteDecryptWorker: ObservableObject {
                 ]
             )
             var ok = false
+            let uploadStarted = Date()
             for attempt in 1...3 {
                 if attempt > 1 {
                     lastStatus = "Retrying upload (\(attempt)/3)…"
@@ -529,6 +532,21 @@ final class RemoteDecryptWorker: ObservableObject {
                 )
                 if ok { break }
             }
+            let uploadSecs = Date().timeIntervalSince(uploadStarted)
+            timings.append("Upload", uploadSecs)
+            let summary = timings.summaryLine
+            enqueueLogs(jobId: jobId, lines: [
+                "⏱ Upload \(DecryptStageTimings.format(uploadSecs))",
+                summary
+            ].filter { !$0.isEmpty })
+            // Meta only — don't rewrite phase/status (upload finalize may already have completed).
+            _ = await UnLAPIClient.patchJob(
+                id: jobId,
+                meta: [
+                    "stageDurations": timings.metaDictionary,
+                    "timingSummary": summary
+                ]
+            )
             if ok {
                 // Server finalize already marks artifactReady + completed — don't block the
                 // website download on phone Home Screen cleanup.
@@ -540,7 +558,8 @@ final class RemoteDecryptWorker: ObservableObject {
                     meta: [
                         "job": jobId,
                         "app": title,
-                        "file": output.lastPathComponent
+                        "file": output.lastPathComponent,
+                        "timing": timings.summaryLine
                     ]
                 )
                 notifyBackground(title: "Website decrypt done", body: output.lastPathComponent)

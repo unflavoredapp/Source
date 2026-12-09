@@ -2185,6 +2185,7 @@ body {
     jobReady = false;
     didAutoDownload = false;
     didLogTotalTime = false;
+    didLogStageDurations = false;
     decryptStartedAt = Date.now();
     showErr('syncErr', '');
     resetLog();
@@ -2558,6 +2559,7 @@ body {
     lastShownPercent = -1;
     decryptStartedAt = 0;
     didLogTotalTime = false;
+    didLogStageDurations = false;
     stagesActive = 'prepare';
     paintLogBrand();
     decryptLog.textContent = '';
@@ -2717,6 +2719,52 @@ body {
     return h + 'h ' + String(rm).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
   }
 
+  let didLogStageDurations = false;
+
+  function formatStageSeconds(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n < 0) return null;
+    if (n < 1) return Math.round(n * 1000) + 'ms';
+    if (n < 60) return (Math.round(n * 10) / 10) + 's';
+    const m = Math.floor(n / 60);
+    const s = Math.round(n % 60);
+    return m + 'm ' + String(s).padStart(2, '0') + 's';
+  }
+
+  /** Phone worker meta: Store / FairPlay / Verify / Pack / Upload wall clocks. */
+  function logStageDurations(meta) {
+    if (didLogStageDurations || !meta) return;
+    const summary = meta.timingSummary && String(meta.timingSummary).trim();
+    if (summary) {
+      didLogStageDurations = true;
+      appendLogLines([{ at: new Date().toISOString(), message: summary }]);
+      return;
+    }
+    const d = meta.stageDurations;
+    if (!d || typeof d !== 'object') return;
+    const order = ['store', 'fairplay', 'verify', 'pack', 'upload'];
+    const labels = {
+      store: 'Store',
+      fairplay: 'FairPlay',
+      verify: 'Verify',
+      pack: 'Pack',
+      upload: 'Upload'
+    };
+    const parts = [];
+    order.forEach((key) => {
+      if (d[key] == null) return;
+      const fmt = formatStageSeconds(d[key]);
+      if (fmt) parts.push(labels[key] + ' ' + fmt);
+    });
+    if (!parts.length) return;
+    didLogStageDurations = true;
+    const totalFmt = d.total != null ? formatStageSeconds(d.total) : null;
+    appendLogLines([{
+      at: new Date().toISOString(),
+      message: '⏱ ' + parts.join(' · ') + (totalFmt ? (' · Total ' + totalFmt) : '')
+    }]);
+  }
+
   function logTotalTime(suffix) {
     if (didLogTotalTime || !decryptStartedAt) return;
     didLogTotalTime = true;
@@ -2801,6 +2849,7 @@ body {
     const phase = job.phase || job.status || '…';
     logLive.textContent = (job.status || 'running') + (phase ? (' · ' + phase) : '');
     updateStages(job);
+    if (job.meta) logStageDurations(job.meta);
     if (job.error) {
       appendLogLines([{
         at: job.updatedAt || new Date().toISOString(),
@@ -3106,6 +3155,7 @@ body {
     updateDock();
     decryptStartedAt = Date.now();
     didLogTotalTime = false;
+    didLogStageDurations = false;
     updateStages({ status: 'pending', phase: 'queued', meta: { progressPercent: 2 } });
     appendLogLines([{
       at: new Date().toISOString(),
