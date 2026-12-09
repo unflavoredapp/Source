@@ -12,6 +12,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 
 const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
@@ -4798,9 +4799,40 @@ function publicJobView(job) {
       uploadPercent: meta.uploadPercent != null ? meta.uploadPercent : null,
       fileName: meta.fileName || null,
       fileBytes: meta.fileBytes != null ? meta.fileBytes : null,
-      artworkUrl: meta.artworkUrl || null
+      artworkUrl: meta.artworkUrl || null,
+      verification: meta.verification || null,
+      verificationSummary: meta.verificationSummary || null,
+      encryptedRemaining: meta.encryptedRemaining != null ? meta.encryptedRemaining : null
     }
   };
+}
+
+/** Host-side cryptid check after the phone uploads a decrypted IPA. */
+function hostVerifyIpa(ipaPath) {
+  const script = path.join(__dirname, 'scripts', 'fp_ipa_check.py');
+  if (!fs.existsSync(script) || !fs.existsSync(ipaPath)) {
+    return { ok: null, skipped: true, summary: 'fp_ipa_check unavailable' };
+  }
+  try {
+    const out = execFileSync('python3', [script, ipaPath], {
+      encoding: 'utf8',
+      timeout: 120000,
+      maxBuffer: 12 * 1024 * 1024
+    });
+    const lines = String(out || '').trim().split(/\n/);
+    const summary = lines[lines.length - 1] || 'summary: plain';
+    return { ok: true, skipped: false, summary, output: out };
+  } catch (err) {
+    const stdout = String((err && err.stdout) || '');
+    const lines = stdout.trim().split(/\n/).filter(Boolean);
+    const summary = lines[lines.length - 1] || String((err && err.message) || err);
+    // Exit 1 from the script means encrypted Mach-O remained.
+    if (err && Number(err.status) === 1) {
+      return { ok: false, skipped: false, summary, output: stdout };
+    }
+    // Missing python / crash — do not fail the job on tooling problems.
+    return { ok: null, skipped: true, summary: 'host verify skipped · ' + summary };
+  }
 }
 
 /** Website → queue decrypt for a phone AS License. */
@@ -4890,6 +4922,40 @@ app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
     pollPath: `/v1/web/decrypt/${id}`,
     downloadPath: `/v1/web/decrypt/${id}/download`
   });
+});
+
+/** Recent web decrypt jobs for this AS License (history strip on Decrypt.team). */
+app.get(['/v1/web/decrypt/history', '/web/decrypt/history'], (req, res) => {
+  const code = normalizeCode(
+    licenseCodeFrom(req, req.query || {}) || req.query.code || req.query.license || ''
+  );
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({
+      error: 'invalid_code',
+      message: 'Provide the AS License from AirShare Settings on your phone'
+    });
+  }
+  const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 20));
+  const db = loadDb();
+  const items = Object.values(db.jobs || {})
+    .filter((j) => j
+      && normalizeCode(j.code) === code
+      && j.type === 'decrypt'
+      && j.source === 'web')
+    .sort((a, b) => String(b.updatedAt || b.createdAt || '')
+      .localeCompare(String(a.updatedAt || a.createdAt || '')))
+    .slice(0, limit)
+    .map((j) => {
+      const view = publicJobView(j);
+      const hasArtifact = Boolean(j.meta && j.meta.artifactReady) || fs.existsSync(artifactPathFor(j.id));
+      return {
+        ...view,
+        downloadPath: hasArtifact && j.status === 'completed'
+          ? `/v1/web/decrypt/${j.id}/download`
+          : null
+      };
+    });
+  res.json({ ok: true, count: items.length, items });
 });
 
 app.get(['/v1/web/decrypt/:id', '/web/decrypt/:id'], (req, res) => {
@@ -5264,6 +5330,54 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
   }
   const now = new Date().toISOString();
   const safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_');
+  const verify = hostVerifyIpa(dest);
+  job.history = Array.isArray(job.history) ? job.history : [];
+
+  if (verify.ok === false) {
+    try { fs.unlinkSync(dest); } catch (_) {}
+    job.meta = {
+      ...(job.meta || {}),
+      artifactReady: false,
+      fileName: safeName,
+      fileBytes: bytes,
+      uploadedAt: now,
+      uploadChunkNext: null,
+      uploadPercent: 100,
+      progressPercent: 99,
+      progressMessage: 'Host verify failed · encrypted Mach-O remaining',
+      verification: 'failed',
+      verificationSummary: verify.summary,
+      encryptedRemaining: null
+    };
+    job.status = 'failed';
+    job.phase = 'verify_failed';
+    job.error = 'Host verification found encrypted Mach-O remaining · ' + verify.summary;
+    job.updatedAt = now;
+    job.history.push({
+      at: now,
+      phase: 'verify_failed',
+      status: 'failed',
+      message: job.error,
+      percent: 99
+    });
+    db.jobs[id] = job;
+    appendEvent(db, code, {
+      kind: 'decrypt',
+      message: `Web decrypt verify failed · ${safeName}`,
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web', verification: 'failed' }
+    });
+    saveDb(db);
+    return {
+      error: 'verify_failed',
+      message: job.error,
+      status: 422,
+      job: publicJobView(job)
+    };
+  }
+
+  const verification = verify.ok === true ? 'clean' : (verify.skipped ? 'skipped' : 'clean');
   job.meta = {
     ...(job.meta || {}),
     artifactReady: true,
@@ -5273,18 +5387,20 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
     uploadChunkNext: null,
     uploadPercent: 100,
     progressPercent: 100,
-    progressMessage: `IPA ready · ${safeName}`
+    progressMessage: `IPA ready · ${safeName}`,
+    verification,
+    verificationSummary: verify.summary || null
   };
   job.status = 'completed';
   job.phase = 'uploaded';
   job.error = null;
   job.updatedAt = now;
-  job.history = Array.isArray(job.history) ? job.history : [];
   job.history.push({
     at: now,
     phase: 'uploaded',
     status: 'completed',
-    message: `IPA ready · ${safeName} · ${bytes} bytes`,
+    message: `IPA ready · ${safeName} · ${bytes} bytes`
+      + (verify.ok === true ? ` · ${verify.summary}` : (verify.skipped ? ' · host verify skipped' : '')),
     percent: 100,
     uploadPercent: 100,
     bytes
@@ -5295,7 +5411,7 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
     message: `Web decrypt uploaded · ${safeName} · ${bytes} bytes`,
     ip: clientIP(req),
     deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-    meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web' }
+    meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web', verification }
   });
   saveDb(db);
   return {

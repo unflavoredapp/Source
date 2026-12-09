@@ -51,6 +51,7 @@ enum FairPlayDecryptor {
         case notDecryptable(String)
         case noEntitlement
         case zipFailed(String)
+        case verifyFailed(String)
         case notEnoughSpace(Int64, Int64)
         case cancelled
 
@@ -69,6 +70,9 @@ enum FairPlayDecryptor {
                 return detail.isEmpty ? base : base + "\n" + detail
             case .zipFailed(let detail):
                 return "dc_err_copy".localized(detail)
+            case .verifyFailed(let detail):
+                let base = "dc_err_verify".localized
+                return detail.isEmpty ? base : base + "\n" + detail
             case .cancelled:
                 return "dc_err_cancelled".localized
             case .notEnoughSpace(let free, let needed):
@@ -85,6 +89,9 @@ enum FairPlayDecryptor {
         let failed: Int
         let outputURL: URL
         let elapsed: TimeInterval
+        var verificationSummary: String? = nil
+        var verificationClean: Bool? = nil
+        var encryptedRemaining: Int? = nil
     }
 
     static func decrypt(
@@ -212,10 +219,16 @@ enum FairPlayDecryptor {
         var totalBytes: Int64 = 0
         let treeFlags = profile.treeFlags
         let total = Int(appDir.path.withCString { fp_count_targets_ex($0, &totalBytes, treeFlags) })
+        // Snapshot which slices were encrypted before mremap so post-pack verify
+        // can require real plaintext, not just a cleared cryptid bit.
+        let encryptedSlicesByPath = encryptedSliceCounts(appDir: appDir)
         emit(.phase("DECRYPT"))
         emit(.total(total))
         emit(.totalBytes(totalBytes))
         emit(.line("\(total) Mach-O found  \(formatBytes(totalBytes))", .info))
+        if !encryptedSlicesByPath.isEmpty {
+            emit(.line("\(encryptedSlicesByPath.count) encrypted path(s) before decrypt", .detail))
+        }
 
         var failedCount: Int32 = 0
         var skippedCount: Int32 = 0
@@ -332,6 +345,36 @@ enum FairPlayDecryptor {
 
         let size = (try? manager.attributesOfItem(atPath: outURL.path)[.size] as? Int64) ?? 0
         emit(.line("wrote \(outURL.lastPathComponent)  \(formatBytes(size))", .success))
+
+        emit(.phase("VERIFY"))
+        var verificationSummary: String?
+        var verificationClean: Bool?
+        var encryptedRemaining: Int?
+        do {
+            let result = try FairPlayVerifier.verify(ipa: outURL, wasEncrypted: encryptedSlicesByPath)
+            verificationSummary = result.summary
+            verificationClean = result.isClean
+            encryptedRemaining = result.encryptedRemaining
+            let entropyBits = result.files.filter(\.wasEncrypted).prefix(3)
+                .map { String(format: "%.2f", $0.entropy) }
+                .joined(separator: "/")
+            let line = "verify: \(result.summary)"
+                + (entropyBits.isEmpty ? "" : " · entropy \(entropyBits)")
+            emit(.line(line, result.isClean ? .success : .failure))
+            for failure in result.failures.prefix(8) {
+                emit(.line("verify failed: \(failure)", .failure))
+            }
+            // Refuse to hand back an IPA that still has cryptid ≠ 0 (or failed
+            // the plaintext heuristic). Partial packs are not "done".
+            if !result.isClean {
+                throw DecryptError.verifyFailed(result.summary)
+            }
+        } catch let error as DecryptError {
+            throw error
+        } catch {
+            emit(.line("verify skipped: \(error.localizedDescription)", .warning))
+        }
+
         emit(.phase("DONE"))
 
         return Outcome(
@@ -339,8 +382,37 @@ enum FairPlayDecryptor {
             plain: Int(skippedCount),
             failed: Int(failedCount),
             outputURL: outURL,
-            elapsed: Date().timeIntervalSince(started)
+            elapsed: Date().timeIntervalSince(started),
+            verificationSummary: verificationSummary,
+            verificationClean: verificationClean,
+            encryptedRemaining: encryptedRemaining
         )
+    }
+
+    /// Counts encrypted Mach-O slices under `Payload/*.app`, keyed by path
+    /// relative to the `.app` bundle (matches FairPlayVerifier path matching).
+    private static func encryptedSliceCounts(appDir: URL) -> [String: Int] {
+        var map: [String: Int] = [:]
+        let manager = FileManager.default
+        guard let enumerator = manager.enumerator(
+            at: appDir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return map }
+        let root = appDir.standardizedFileURL.path
+        for case let fileURL as URL in enumerator {
+            let infos = MachOScanner.scan(fileURL: fileURL)
+            let encrypted = infos.filter(\.isEncrypted).count
+            guard encrypted > 0 else { continue }
+            var rel = fileURL.standardizedFileURL.path
+            if rel.hasPrefix(root) {
+                rel = String(rel.dropFirst(root.count))
+                if rel.hasPrefix("/") { rel = String(rel.dropFirst()) }
+            }
+            guard !rel.isEmpty else { continue }
+            map[rel] = encrypted
+        }
+        return map
     }
 
     private final class EventBox {

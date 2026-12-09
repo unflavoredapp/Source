@@ -244,7 +244,10 @@ final class InstallFingerprintStore: ObservableObject {
 
     func copyFullLog() {
         let text = log.displayLines.map { "\($0.0): \($0.1)" }.joined(separator: "\n")
-        UIPasteboard.general.string = text
+        UIPasteboard.general.string = DiagnosticRedactor.sanitize(
+            text,
+            secrets: [log.code].filter { !$0.isEmpty }
+        )
         SoundEffects.play(.copy)
     }
 

@@ -984,6 +984,8 @@
 "mac_unwrap_ok" = "Mac package unwrapped with StoreAgent.";
 "dc_err_no_binary" = "No executable found in the package";
 "dc_err_copy" = "Write failed: %@";
+"dc_err_verify" = "Output verification failed — the packed IPA still looks encrypted or incomplete";
+"dc_reason_verify" = "Decrypt finished packing, but cryptid / plaintext checks failed. Re-download the original IPA and retry; keep logs if it repeats";
 
 
 "dc_pending_hint" = "Scanned: encrypted. Tap Decrypt to start.";

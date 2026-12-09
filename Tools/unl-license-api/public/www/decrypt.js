@@ -1170,6 +1170,95 @@ main.decrypt {
   padding: 0;
 }
 .decrypt .log-copy:hover { color: var(--accent); }
+.decrypt .history-panel,
+.decrypt .help-panel {
+  margin: 18px 0 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255,255,255,0.06);
+  background: rgba(255,255,255,0.03);
+}
+.decrypt .history-panel h3,
+.decrypt .help-panel h3 {
+  margin: 0 0 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.decrypt .history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.decrypt .history-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255,255,255,0.05);
+  background: rgba(0,0,0,0.18);
+  cursor: pointer;
+}
+.decrypt .history-list li:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.decrypt .history-list .ht {
+  font-weight: 650;
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+.decrypt .history-list .hm {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.decrypt .history-list .hs {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.decrypt .history-list .hs.ok { color: var(--accent); }
+.decrypt .history-list .hs.bad { color: #ff8f8f; }
+.decrypt .history-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.decrypt .help-panel details {
+  border-top: 1px solid rgba(255,255,255,0.05);
+  padding: 8px 0;
+}
+.decrypt .help-panel details:first-of-type { border-top: 0; }
+.decrypt .help-panel summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--ink);
+  font-size: 0.88rem;
+  list-style: none;
+}
+.decrypt .help-panel summary::-webkit-details-marker { display: none; }
+.decrypt .help-panel summary::before {
+  content: '›';
+  display: inline-block;
+  margin-right: 8px;
+  color: var(--accent);
+  transition: transform 0.15s ease;
+}
+.decrypt .help-panel details[open] summary::before { transform: rotate(90deg); }
+.decrypt .help-panel details p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
 @keyframes run-glow {
   0%, 100% { opacity: 0.22; transform: scale(0.92); }
   50% { opacity: 0.55; transform: scale(1.08); }
@@ -1548,6 +1637,38 @@ body {
         <div id="searchErr" class="err" hidden></div>
       </div>
       <div id="apps" class="apps" hidden></div>
+      <div class="history-panel" id="historyPanel" hidden>
+        <h3>Recent decrypts</h3>
+        <ul class="history-list" id="historyList"></ul>
+        <p class="history-empty" id="historyEmpty" hidden>No jobs yet for this phone license.</p>
+      </div>
+      <div class="help-panel" id="helpPanel">
+        <h3>Help</h3>
+        <details>
+          <summary>FairPlay ticket mismatch</summary>
+          <p>Sign into the system App Store with the Apple ID that downloaded the app (App Store → profile → Media &amp; Purchases), complete the side-button confirm if prompted, then decrypt again. Family Sharing and a different storefront are common causes.</p>
+        </details>
+        <details>
+          <summary>ENOMEM / FairPlay context failed</summary>
+          <p>The kernel could not build a FairPlay context. This is not proof the Apple ID is wrong. Retry once; if it keeps failing, keep the IPA and logs for that sample.</p>
+        </details>
+        <details>
+          <summary>Missing dynamic-codesigning</summary>
+          <p>Re-sign the phone worker with a developer certificate that includes dynamic-codesigning. Without it the kernel will not decrypt any page.</p>
+        </details>
+        <details>
+          <summary>Verify failed / still encrypted</summary>
+          <p>Decrypt packed an IPA, but cryptid or plaintext checks failed. Re-download a complete original IPA and retry. Do not treat a failed verify as a usable build.</p>
+        </details>
+        <details>
+          <summary>Upload failed</summary>
+          <p>The phone finished decrypt work but could not ship the IPA. Keep AirShare open on Wi‑Fi and tap Decrypt again.</p>
+        </details>
+        <details>
+          <summary>Logs &amp; privacy</summary>
+          <p>Technical logs stay on this page. Copy redacts tokens, emails, and license-looking secrets before they hit the clipboard. App names and binary paths may still appear — review before sharing.</p>
+        </details>
+      </div>
     </section>
 
     <section id="detailView" class="hidden">
@@ -1651,7 +1772,7 @@ body {
                   <span class="mark" aria-hidden="true"></span>
                   <span class="stage-copy">
                     <span class="stage-title">Verify</span>
-                    <span class="stage-sub">Confirm output &amp; upload</span>
+                    <span class="stage-sub">Cryptid check &amp; upload</span>
                   </span>
                 </li>
               </ul>
@@ -1812,6 +1933,8 @@ body {
   // Soft caps for creep between phone batches. Pack stays below the upload
   // stretch so chunk uploads can visibly finish the overall bar.
   const STAGE_SOFT_CAP = { prepare: 11, decrypt: 94, pack: 96.5, verify: 100 };
+  const HISTORY_KEY = 'decrypt.team.jobHistory.v1';
+  const HISTORY_LIMIT = 20;
 
   function showErr(id, msg) {
     const el = $(id);
@@ -1882,7 +2005,7 @@ body {
         advice: 'Every Mach-O reports cryptid = 0 — you can use this IPA as-is.'
       };
     }
-    if (/verify|cryptid|残留|殘留/.test(lower)) {
+    if (/verify|cryptid|host verification|encrypted remaining|残留|殘留/.test(lower)) {
       return {
         title: 'Output still encrypted',
         advice: 'Decrypt finished but verification found cryptid ≠ 0. Re-download the IPA and retry; keep logs if it repeats.'
@@ -1945,6 +2068,150 @@ body {
       if (btn) btn.textContent = 'Failed';
     }
     setTimeout(() => { if (btn) btn.textContent = 'Copy'; }, 1400);
+  }
+
+  function readLocalHistory() {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  function writeLocalHistory(list) {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify((list || []).slice(0, HISTORY_LIMIT)));
+    } catch (_) {}
+  }
+  function rememberHistory(job, downloadPath) {
+    if (!job || !job.id) return;
+    const meta = job.meta || {};
+    const entry = {
+      id: job.id,
+      status: job.status || null,
+      phase: job.phase || null,
+      error: job.error || null,
+      trackName: meta.trackName || null,
+      versionString: meta.versionString || null,
+      adamId: meta.adamId || null,
+      artworkUrl: meta.artworkUrl || null,
+      verification: meta.verification || null,
+      updatedAt: job.updatedAt || new Date().toISOString(),
+      downloadPath: downloadPath || null
+    };
+    const next = [entry].concat(readLocalHistory().filter((row) => row && row.id !== entry.id));
+    writeLocalHistory(next);
+    renderHistory(next);
+  }
+  function renderHistory(items) {
+    const panel = $('historyPanel');
+    const list = $('historyList');
+    const empty = $('historyEmpty');
+    if (!panel || !list) return;
+    const rows = Array.isArray(items) ? items : [];
+    panel.hidden = false;
+    list.innerHTML = '';
+    if (!rows.length) {
+      if (empty) empty.hidden = false;
+      return;
+    }
+    if (empty) empty.hidden = true;
+    rows.slice(0, HISTORY_LIMIT).forEach((row) => {
+      const li = document.createElement('li');
+      li.tabIndex = 0;
+      const status = String(row.status || '').toLowerCase();
+      const ok = status === 'completed';
+      const bad = status === 'failed' || status === 'cancelled';
+      const title = [row.trackName || 'App', row.versionString ? ('v' + row.versionString) : null]
+        .filter(Boolean).join(' · ');
+      const when = row.updatedAt ? String(row.updatedAt).replace('T', ' ').slice(0, 16) : '';
+      const hs = document.createElement('span');
+      hs.className = 'hs' + (ok ? ' ok' : (bad ? ' bad' : ''));
+      hs.textContent = ok ? 'Ready' : (bad ? 'Failed' : (status || 'Running'));
+      const ht = document.createElement('span');
+      ht.className = 'ht';
+      ht.textContent = title;
+      const hm = document.createElement('span');
+      hm.className = 'hm';
+      hm.textContent = [when, row.verification ? ('verify ' + row.verification) : null]
+        .filter(Boolean).join(' · ');
+      li.appendChild(ht);
+      li.appendChild(hs);
+      li.appendChild(hm);
+      li.addEventListener('click', () => reopenHistoryJob(row));
+      li.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          reopenHistoryJob(row);
+        }
+      });
+      list.appendChild(li);
+    });
+  }
+  async function refreshHistoryFromServer() {
+    try {
+      const data = await api(
+        '/v1/web/decrypt/history?code=' + encodeURIComponent(HARDCODED_AS_CODE) + '&limit=' + HISTORY_LIMIT
+      );
+      const items = (data && data.items) || [];
+      const mapped = items.map((job) => ({
+        id: job.id,
+        status: job.status,
+        phase: job.phase,
+        error: job.error,
+        trackName: job.meta && job.meta.trackName,
+        versionString: job.meta && job.meta.versionString,
+        adamId: job.meta && job.meta.adamId,
+        artworkUrl: job.meta && job.meta.artworkUrl,
+        verification: job.meta && job.meta.verification,
+        updatedAt: job.updatedAt || job.createdAt,
+        downloadPath: job.downloadPath || null
+      }));
+      if (mapped.length) {
+        writeLocalHistory(mapped);
+        renderHistory(mapped);
+        return;
+      }
+    } catch (_) {
+      // Fall back to local cache when the phone license has no server history yet.
+    }
+    renderHistory(readLocalHistory());
+  }
+  async function reopenHistoryJob(row) {
+    if (!row || !row.id) return;
+    jobId = row.id;
+    jobReady = false;
+    didAutoDownload = false;
+    didLogTotalTime = false;
+    decryptStartedAt = Date.now();
+    showErr('syncErr', '');
+    resetLog();
+    resetUploadMeter();
+    if (row.trackName || row.adamId) {
+      selectedApp = selectedApp || {
+        trackName: row.trackName,
+        adamId: row.adamId,
+        artworkUrl512: row.artworkUrl
+      };
+    }
+    if (!detailView || detailView.classList.contains('hidden')) {
+      if (selectedApp && selectedApp.adamId) {
+        try { await openApp(selectedApp); } catch (_) {}
+      } else {
+        showDetail();
+      }
+    }
+    enterRunMode();
+    if (runTitle && row.trackName) runTitle.textContent = row.trackName;
+    if (runMeta && row.versionString) runMeta.textContent = 'v' + row.versionString;
+    startPoll();
+    try {
+      const data = await api('/v1/web/decrypt/' + encodeURIComponent(jobId));
+      applyJobUpdate(data);
+    } catch (err) {
+      showErr('syncErr', (err && err.message) || 'Could not reopen that job');
+    }
   }
   dockPowered.textContent = 'Powered by Decrypt.Team';
 
@@ -2324,11 +2591,13 @@ body {
     const msg = String((job && job.meta && job.meta.progressMessage) || '').toLowerCase();
     const blob = phase + ' ' + msg;
     if (status === 'completed') return 3;
-    if (status === 'failed' || status === 'cancelled' || phase === 'failed' || phase === 'upload_failed') {
+    if (status === 'failed' || status === 'cancelled' || phase === 'failed' || phase === 'upload_failed' || phase === 'verify_failed') {
+      if (phase === 'verify_failed' || /verify|cryptid/.test(blob)) return 3;
       if (phase === 'upload_failed' || /upload|repack|pack/.test(blob)) return 2;
       if (/decrypt|fairplay|binary|extract|sinf/.test(blob)) return 1;
       return Math.max(0, STAGE_ORDER.indexOf(stagesActive));
     }
+    if (phase === 'verifying' || phase === 'uploaded' || /verif(y|ication)|cryptid check/.test(msg)) return 3;
     if (phase === 'uploading' || phase === 'pack' || /upload|repack|pack/.test(msg)) return 2;
     // Prefer prepare while still downloading / queued — don't let "binary" in older
     // phase labels keep the checklist on Decrypt during App Store fetch.
@@ -2549,6 +2818,7 @@ body {
       setUploadMeter(100, 'Upload complete');
       monotonicPercent(100);
       updateDock();
+      rememberHistory(job, data.downloadPath);
       if (!didAutoDownload) {
         didAutoDownload = true;
         const a = document.createElement('a');
@@ -2569,11 +2839,13 @@ body {
       } else if (job.error) {
         showErr('syncErr', explained.title + ' — ' + explained.advice);
       }
+      rememberHistory(job, null);
       logTotalTime(job.status === 'cancelled' ? 'cancelled' : 'failed');
       jobReady = false;
       updateDock();
       stopPoll();
     } else {
+      rememberHistory(job, data.downloadPath || null);
       updateDock();
     }
   }
@@ -2921,6 +3193,7 @@ body {
     downloadBtn.click();
   });
   updateDock();
+  refreshHistoryFromServer();
 
   // Deep-link from Decrypt.team landing: /decrypt?id=<adamId> or ?q=<name>
   // Always resolve the app and open detail — never leave the user on the search screen with a raw id.

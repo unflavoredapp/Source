@@ -496,6 +496,8 @@
 "dc_err_unzip" = "解壓失敗，包可能不完整";
 "dc_err_no_binary" = "包里沒有可執行檔案";
 "dc_err_copy" = "寫入失敗：%@";
+"dc_err_verify" = "產物校驗未通過 — 打包後的 IPA 仍像加密或不完整";
+"dc_reason_verify" = "解密已打包，但 cryptid / 明文檢查未通過。請重新下載原始 IPA 後重試；若反覆出現請保留日誌";
 
 
 "dc_pending_hint" = "已掃描：加密。點「脫殼」開始。";
