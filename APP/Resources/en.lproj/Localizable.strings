@@ -1660,8 +1660,8 @@
 "dc_reason_parse" = "The Mach-O structure cannot be parsed — packed or non-standard binary";
 "dc_reason_entitlement" = "This build lacks the dynamic-codesigning entitlement, so the kernel will not decrypt any page. Re-sign the app with a developer certificate that carries it";
 "dc_failed_title" = "Decryption failed";
-"dc_reason_ticket" = "This build has decryption permission, but the FairPlay ticket in this IPA does not match this device — usually because it was downloaded with a different Apple ID. Re-download it with the account signed in on this device";
-"dc_reason_enomem" = "The kernel refused to create the decryption mapping (ENOMEM): the ticket may be damaged or the file was repacked";
+"dc_reason_ticket" = "FairPlay rejected this IPA (ticket does not match this device/account). Sign into the system App Store with the Apple ID that downloaded the app (App Store → profile → Media & Purchases), complete the first-time side-button confirm if prompted, then decrypt again. Family Sharing and a different signed-in storefront are common causes";
+"dc_reason_enomem" = "The kernel could not build a FairPlay context (ENOMEM). This is not proof the Apple ID is wrong. Retry once; if it keeps failing, keep the IPA and logs for that sample";
 "dc_err_no_entitlement" = "This build lacks the dynamic-codesigning entitlement, so the kernel will not perform FairPlay decryption.
 Re-sign the app with a developer certificate that carries it (free certificates and some signing services do not).";
 "dc_err_no_entitlement" = "This build lacks the dynamic-codesigning entitlement, so the kernel will not perform FairPlay decryption.

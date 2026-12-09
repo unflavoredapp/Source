@@ -369,15 +369,13 @@ enum FairPlayDecryptor {
         if !hasEntitlement {
             return "dc_reason_entitlement".localized
         }
-        // Entitled but rejected (EPERM): this package's FairPlay ticket does not match this device/account
-        if lower.contains("errno 1 ") || lower.contains("operation not permitted") {
+        // Entitled but rejected (EPERM/EACCES): ticket/account mismatch is the usual cause.
+        if lower.contains("errno 1 ") || lower.contains("operation not permitted")
+            || lower.contains("errno 13 ") || lower.contains("permission denied") {
             return "dc_reason_ticket".localized
         }
         if lower.contains("errno 12 ") || lower.contains("cannot allocate memory") {
             return "dc_reason_enomem".localized
-        }
-        if lower.contains("errno 1 ") || lower.contains("operation not permitted") {
-            return "dc_reason_eperm".localized
         }
         if lower.contains("mremap=0") && lower.contains("pages=0/") {
             return "dc_reason_pages".localized

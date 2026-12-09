@@ -1130,6 +1130,17 @@ main.decrypt {
   background: rgba(255,255,255,0.03);
   border: 1px solid rgba(255,255,255,0.05);
 }
+.decrypt .run-view .stages-note .note-title {
+  display: block;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 0.88rem;
+  margin-bottom: 4px;
+}
+.decrypt .run-view .stages-note .note-advice {
+  display: block;
+  color: inherit;
+}
 .decrypt .run-card.is-done .stages-note {
   color: var(--ink);
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
@@ -1140,6 +1151,25 @@ main.decrypt {
   border-color: rgba(255,143,143,0.28);
   background: rgba(255,143,143,0.08);
 }
+.decrypt .run-card.is-failed .stages-note .note-title {
+  color: #ffd0d0;
+}
+.decrypt .log-head {
+  gap: 10px;
+}
+.decrypt .log-copy {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 0;
+}
+.decrypt .log-copy:hover { color: var(--accent); }
 @keyframes run-glow {
   0%, 100% { opacity: 0.22; transform: scale(0.92); }
   50% { opacity: 0.55; transform: scale(1.08); }
@@ -1235,7 +1265,7 @@ main.decrypt {
 }
 .decrypt .log-panel .log-head {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   align-items: center;
   padding: 8px 12px;
@@ -1251,10 +1281,14 @@ main.decrypt {
   color: var(--accent);
   flex: 0 1 auto;
   min-width: 0;
+  margin-left: auto;
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.decrypt .log-panel .log-head .log-copy {
+  margin-left: 4px;
 }
 .decrypt .log-brand {
   margin: 0;
@@ -1645,6 +1679,7 @@ body {
             <div class="log-panel" id="logPanel" hidden>
               <div class="log-head">
                 <span>Live</span>
+                <button type="button" class="log-copy" id="logCopyBtn" title="Copy redacted logs">Copy</button>
                 <span class="live" id="logLive">idle</span>
               </div>
               <pre class="log-brand" id="logBrand" aria-hidden="true">${logBrandHtml}</pre>
@@ -1783,6 +1818,133 @@ body {
     if (!msg) { el.hidden = true; el.textContent = ''; return; }
     el.hidden = false;
     el.textContent = msg;
+  }
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+  // Map phone/worker error text into title + next-step advice (iPadn-style).
+  function explainDecryptFailure(raw) {
+    const text = String(raw || '').trim();
+    const lower = text.toLowerCase();
+    if (!text) {
+      return {
+        title: 'Decrypt stopped',
+        advice: 'Open technical logs for the kernel return codes, then retry once.'
+      };
+    }
+    if (/cancel/.test(lower)) {
+      return { title: 'Cancelled', advice: 'Start again whenever you are ready — the original IPA was not changed.' };
+    }
+    if (/upload/.test(lower)) {
+      return {
+        title: 'Upload failed',
+        advice: 'The phone finished decrypt work but could not ship the IPA. Retry the job; check the worker’s network if it keeps failing.'
+      };
+    }
+    if (/dynamic-codesigning|entitlement|no decryption permission|eperm/.test(lower) && !/ticket|apple id|app store/.test(lower)) {
+      return {
+        title: 'Missing decrypt entitlement',
+        advice: 'Re-sign the phone worker with a developer certificate that includes dynamic-codesigning, then retry.'
+      };
+    }
+    if (/ticket|apple id|app store|media & purchases|family sharing|fairplay rejected/.test(lower)
+        || (/operation not permitted|errno 1\b/.test(lower) && /ticket|account|device/.test(lower))) {
+      return {
+        title: 'FairPlay ticket mismatch',
+        advice: 'Sign into the system App Store with the Apple ID that downloaded this app (App Store → profile → Media & Purchases), complete the first-time side-button confirm if prompted, then decrypt again. Family Sharing and a different storefront are common causes.'
+      };
+    }
+    if (/enomem|cannot allocate memory|errno 12\b|fairplay context/.test(lower)) {
+      return {
+        title: 'FairPlay context failed (ENOMEM)',
+        advice: 'This is not proof the Apple ID is wrong. Retry once; if it keeps failing, keep the IPA and logs for that sample.'
+      };
+    }
+    if (/space|enospc|disk/.test(lower)) {
+      return {
+        title: 'Not enough storage',
+        advice: 'Free space on the phone (roughly one extra IPA size), then retry.'
+      };
+    }
+    if (/corrupt|zip|payload|malformed|parse/.test(lower)) {
+      return {
+        title: 'IPA looks damaged',
+        advice: 'Re-download a complete original IPA and run decrypt again.'
+      };
+    }
+    if (/already.?plain|cryptid\s*=\s*0|无需解密|無需解密/.test(lower)) {
+      return {
+        title: 'Already decrypted',
+        advice: 'Every Mach-O reports cryptid = 0 — you can use this IPA as-is.'
+      };
+    }
+    if (/verify|cryptid|残留|殘留/.test(lower)) {
+      return {
+        title: 'Output still encrypted',
+        advice: 'Decrypt finished but verification found cryptid ≠ 0. Re-download the IPA and retry; keep logs if it repeats.'
+      };
+    }
+    return {
+      title: 'Decrypt did not finish',
+      advice: text.length > 220 ? (text.slice(0, 217) + '…') : text
+    };
+  }
+  function setStagesNote(opts) {
+    if (!stagesNote) return;
+    if (!opts) {
+      stagesNote.textContent = '';
+      return;
+    }
+    if (opts.html) {
+      stagesNote.innerHTML = opts.html;
+      return;
+    }
+    if (opts.title && opts.advice) {
+      stagesNote.innerHTML =
+        '<span class="note-title">' + escapeHtml(opts.title) + '</span>'
+        + '<span class="note-advice">' + escapeHtml(opts.advice) + '</span>';
+      return;
+    }
+    stagesNote.textContent = opts.text || '';
+  }
+  function redactDiagnosticText(text, secrets) {
+    let value = String(text || '');
+    const list = (secrets || []).filter((s) => s && String(s).length >= 4)
+      .map(String)
+      .sort((a, b) => b.length - a.length);
+    for (const secret of list) {
+      value = value.split(secret).join('[REDACTED]');
+    }
+    const sensitive = /(authorization|(?:set[-_]?)?cookie|password|passwd|\bpwd\b|token|secret|credential|apple[ _-]?id|\bdsid\b|session[-_ ]?(?:id|key)|x-apple-|bearer\s+\S+)/i;
+    value = value.split(/\n/).map((line) => (sensitive.test(line) ? '[REDACTED]' : line)).join('\n');
+    value = value
+      .replace(/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/gi, '[REDACTED]')
+      .replace(/https?:\/\/[^\s/]+:[^\s@]+@[^\s]+/gi, '[REDACTED]')
+      .replace(/\bBearer\s+\S+/gi, '[REDACTED]')
+      .replace(/\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b/g, '[REDACTED]');
+    return value;
+  }
+  async function copyRedactedLogs() {
+    const btn = $('logCopyBtn');
+    const raw = (decryptLog && decryptLog.textContent) || '';
+    if (!raw.trim()) {
+      if (btn) btn.textContent = 'Empty';
+      setTimeout(() => { if (btn) btn.textContent = 'Copy'; }, 1200);
+      return;
+    }
+    const secrets = [HARDCODED_AS_CODE, jobId].filter(Boolean);
+    const clean = redactDiagnosticText(raw, secrets);
+    try {
+      await navigator.clipboard.writeText(clean);
+      if (btn) btn.textContent = 'Copied';
+    } catch (_) {
+      if (btn) btn.textContent = 'Failed';
+    }
+    setTimeout(() => { if (btn) btn.textContent = 'Copy'; }, 1400);
   }
   dockPowered.textContent = 'Powered by Decrypt.Team';
 
@@ -2143,7 +2305,7 @@ body {
     stagesPanel.hidden = true;
     stagesPct.textContent = '~0%';
     stagesFill.style.width = '0%';
-    stagesNote.textContent = 'Phone worker is handling this job.';
+    setStagesNote({ text: 'Phone worker is handling this job.' });
     setRunCardState('running');
     stagesList.querySelectorAll('li').forEach((li) => {
       li.classList.remove('done', 'active', 'failed');
@@ -2254,17 +2416,19 @@ body {
     });
 
     if (failed) {
-      stagesNote.textContent = job.error
-        ? ('Stopped · ' + job.error)
-        : 'Stopped before this stage finished. Open technical logs for details.';
+      const explained = explainDecryptFailure(job.error);
+      setStagesNote({ title: explained.title, advice: explained.advice });
     } else if (completed) {
-      stagesNote.textContent = 'All set — tap Download in the dock to save your IPA.';
+      setStagesNote({
+        title: 'Ready to download',
+        advice: 'All set — tap Download in the dock to save your IPA.'
+      });
     } else if (idx >= 2) {
-      stagesNote.textContent = 'Almost there — the phone is finishing the IPA upload.';
+      setStagesNote({ text: 'Almost there — the phone is finishing the IPA upload.' });
     } else if (idx === 1) {
-      stagesNote.textContent = 'FairPlay decrypt is running on the phone worker.';
+      setStagesNote({ text: 'FairPlay decrypt is running on the phone worker.' });
     } else {
-      stagesNote.textContent = 'Queued on a phone worker — you can leave this page open.';
+      setStagesNote({ text: 'Queued on a phone worker — you can leave this page open.' });
     }
   }
 
@@ -2399,8 +2563,11 @@ body {
       logTotalTime('done');
       stopPoll();
     } else if (job.status === 'failed' || job.status === 'cancelled') {
+      const explained = explainDecryptFailure(job.error);
       if ((job.phase || '') === 'upload_failed' || /upload/i.test(job.error || '')) {
-        showErr('syncErr', 'Phone decrypted the app but the IPA upload failed. Keep AirShare open on Wi‑Fi and tap Decrypt again.');
+        showErr('syncErr', explained.advice);
+      } else if (job.error) {
+        showErr('syncErr', explained.title + ' — ' + explained.advice);
       }
       logTotalTime(job.status === 'cancelled' ? 'cancelled' : 'failed');
       jobReady = false;
@@ -2739,6 +2906,8 @@ body {
     const open = logToggle.getAttribute('aria-expanded') !== 'true';
     setLogOpen(open);
   });
+  const logCopyBtn = $('logCopyBtn');
+  if (logCopyBtn) logCopyBtn.addEventListener('click', () => { copyRedactedLogs(); });
   dockDecrypt.addEventListener('click', () => {
     if (jobReady) return;
     if (jobId && !jobReady) {
