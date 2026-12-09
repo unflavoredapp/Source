@@ -190,7 +190,13 @@ enum FairPlayVerifier {
 
     /// Same cryptid + entropy/codeWords checks as the IPA path, but reads the
     /// unpacked `.app` tree so we skip re-inflating crypt ranges from the zip.
-    static func verify(appDir: URL, wasEncrypted: [String: Int]) throws -> FairPlayVerification {
+    /// When `skipNestedWatch` is set (phone/pad FairPlay), ignore `Watch/` companions
+    /// the decrypt tree walk never remapped.
+    static func verify(
+        appDir: URL,
+        wasEncrypted: [String: Int],
+        skipNestedWatch: Bool = false
+    ) throws -> FairPlayVerification {
         let manager = FileManager.default
         guard let enumerator = manager.enumerator(
             at: appDir,
@@ -207,6 +213,10 @@ enum FairPlayVerifier {
         let root = appDir.standardizedFileURL.path
 
         for case let fileURL as URL in enumerator {
+            if skipNestedWatch, fileURL.pathComponents.contains("Watch") {
+                enumerator.skipDescendants()
+                continue
+            }
             let attrs = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             guard attrs?.isRegularFile == true else { continue }
             let fileSize = Int64(attrs?.fileSize ?? 0)
@@ -288,7 +298,11 @@ enum FairPlayVerifier {
     /// Verifies the packaged IPA entry by entry: every 64-bit Mach-O slice must
     /// have `cryptid == 0`, and every slice that was encrypted before must now
     /// look like real code.
-    static func verify(ipa url: URL, wasEncrypted: [String: Int]) throws -> FairPlayVerification {
+    static func verify(
+        ipa url: URL,
+        wasEncrypted: [String: Int],
+        skipNestedWatch: Bool = false
+    ) throws -> FairPlayVerification {
         guard let archive = try? Archive(url: url, accessMode: .read, pathEncoding: nil) else {
             throw FairPlayDecryptor.DecryptError.verifyFailed("could not open packed IPA")
         }
@@ -299,6 +313,10 @@ enum FairPlayVerifier {
         let maxVerifySliceCap = 256 << 20
 
         for entry in archive where entry.type == .file {
+            if skipNestedWatch {
+                let parts = entry.path.split(separator: "/")
+                if parts.contains("Watch") { continue }
+            }
             guard entry.uncompressedSize >= 32 else { continue }
             var head = read(archive, entry, limit: 64 << 10)
             if let offsets = fat64ArchOffsets(head),

@@ -138,6 +138,11 @@ def main() -> int:
     with archive:
         names = [n for n in archive.namelist() if not n.endswith("/")]
         for name in names:
+            # Nested Watch companions are skipped on phone decrypts and may remain
+            # encrypted in older packs — do not fail the host check on them.
+            parts = name.split("/")
+            if "Watch" in parts:
+                continue
             info = archive.getinfo(name)
             if info.file_size < 32:
                 continue

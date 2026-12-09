@@ -338,6 +338,17 @@ enum FairPlayDecryptor {
             ))
         }
 
+        // Nested Watch companions are not remapped on phone/pad — drop them
+        // before verify/pack so we don't fail on intentionally skipped binaries
+        // or ship an IPA that still looks encrypted to host checks.
+        if profile.skipNestedWatch {
+            let watchDir = appDir.appendingPathComponent("Watch", isDirectory: true)
+            if manager.fileExists(atPath: watchDir.path) {
+                try? manager.removeItem(at: watchDir)
+                emit(.line("omitted nested Watch companion (not decrypted on this device)", .detail))
+            }
+        }
+
         // Verify on the unpacked tree before packing — same cryptid/entropy
         // checks without re-inflating crypt ranges from the zip.
         emit(.phase("VERIFY"))
@@ -345,7 +356,11 @@ enum FairPlayDecryptor {
         var verificationClean: Bool?
         var encryptedRemaining: Int?
         do {
-            let result = try FairPlayVerifier.verify(appDir: appDir, wasEncrypted: encryptedSlicesByPath)
+            let result = try FairPlayVerifier.verify(
+                appDir: appDir,
+                wasEncrypted: encryptedSlicesByPath,
+                skipNestedWatch: profile.skipNestedWatch
+            )
             verificationSummary = result.summary
             verificationClean = result.isClean
             encryptedRemaining = result.encryptedRemaining
