@@ -112,7 +112,7 @@ nonisolated enum DecryptAgentStepParser {
                     return token.uppercased()
                 }
                 let upper = text.uppercased()
-                if ["INIT", "EXTRACT", "SINF", "DECRYPT", "PACK", "DONE"].contains(upper) {
+                if ["INIT", "EXTRACT", "SINF", "DECRYPT", "VERIFY", "PACK", "DONE"].contains(upper) {
                     return upper
                 }
                 return nil
@@ -126,6 +126,8 @@ nonisolated enum DecryptAgentStepParser {
                     open(DecryptAgentStep(id: stepID("FairPlay sinf"), icon: "key.fill", title: "FairPlay sinf"), at: time)
                 case "DECRYPT":
                     open(DecryptAgentStep(id: stepID("Decrypt binaries"), icon: "lock.open", title: "Decrypt binaries"), at: time)
+                case "VERIFY":
+                    open(DecryptAgentStep(id: stepID("Verify cryptid"), icon: "checkmark.shield", title: "Verify cryptid"), at: time)
                 case "PACK":
                     open(DecryptAgentStep(id: stepID("Package decrypted IPA"), icon: "shippingbox", title: "Package decrypted IPA"), at: time)
                 case "INSTALL":
