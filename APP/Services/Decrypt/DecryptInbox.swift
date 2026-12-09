@@ -295,8 +295,11 @@ final class DecryptInboxStore: ObservableObject {
         for source in sources {
             do {
                 let job = try await importIPA(from: source)
-                jobs.insert(job, at: 0)
-                SoundEffects.play(.rise)
+                // Reusing a Library-path job must not insert a second inbox row.
+                if !jobs.contains(where: { $0.id == job.id }) {
+                    jobs.insert(job, at: 0)
+                    SoundEffects.play(.rise)
+                }
                 pump()
             } catch {
                 failures.append("\(source.lastPathComponent)：\(error.localizedDescription)")
@@ -316,25 +319,40 @@ final class DecryptInboxStore: ObservableObject {
         } else if !name.lowercased().hasSuffix(".\(ext)") {
             name += ".\(ext)"
         }
-        let destination = uniqueDestination(for: name)
 
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
 
-        do {
-            try await Task.detached(priority: .userInitiated) {
-                try FileManager.default.createDirectory(
-                    at: destination.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    try? FileManager.default.removeItem(at: destination)
-                }
-                try FileManager.default.copyItem(at: source, to: destination)
-            }.value
-        } catch {
-            try? fileManager.removeItem(at: destination)
-            throw DecryptInboxError.copyFailed(error.localizedDescription)
+        let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .standardizedFileURL.path
+        let sourcePath = source.standardizedFileURL.path
+        // Library / already-local Documents IPA: decrypt in place (or hardlink) — avoid a second full copy.
+        let alreadyLocal = sourcePath.hasPrefix(docs + "/")
+        let destination: URL
+        if alreadyLocal {
+            destination = source.standardizedFileURL
+        } else {
+            destination = uniqueDestination(for: name)
+            do {
+                try await Task.detached(priority: .userInitiated) { [destination] in
+                    try FileManager.default.createDirectory(
+                        at: destination.deletingLastPathComponent(),
+                        withIntermediateDirectories: true
+                    )
+                    if FileManager.default.fileExists(atPath: destination.path) {
+                        try? FileManager.default.removeItem(at: destination)
+                    }
+                    // Prefer hardlink when same volume; fall back to copy for security-scoped imports.
+                    do {
+                        try FileManager.default.linkItem(at: source, to: destination)
+                    } catch {
+                        try FileManager.default.copyItem(at: source, to: destination)
+                    }
+                }.value
+            } catch {
+                try? fileManager.removeItem(at: destination)
+                throw DecryptInboxError.copyFailed(error.localizedDescription)
+            }
         }
 
         let metadata = await Task.detached(priority: .userInitiated) {
@@ -342,19 +360,26 @@ final class DecryptInboxStore: ObservableObject {
         }.value
 
         guard let metadata else {
-            try? fileManager.removeItem(at: destination)
+            if !alreadyLocal { try? fileManager.removeItem(at: destination) }
             throw DecryptInboxError.notIPA
         }
 
         let size = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
 
+        if let existing = jobs.first(where: {
+            $0.url.standardizedFileURL.path == destination.path
+        }) {
+            return existing
+        }
+
         let isDuplicate = jobs.contains { existing in
             existing.metadata.bundleIdentifier == metadata.bundleIdentifier
                 && existing.metadata.version == metadata.version
                 && existing.size == size
+                && existing.url.standardizedFileURL.path != destination.path
         }
         if isDuplicate {
-            try? fileManager.removeItem(at: destination)
+            if !alreadyLocal { try? fileManager.removeItem(at: destination) }
             throw DecryptInboxError.duplicate
         }
 

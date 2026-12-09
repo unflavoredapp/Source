@@ -227,6 +227,11 @@ class AuthenticationManager: @unchecked Sendable {
     }
 
     func refreshCookies(for account: Account) -> Account {
+        let guid = {
+            let existing = account.deviceGUID.trimmingCharacters(in: .whitespacesAndNewlines)
+            if MachineIdentityProvider.isValidGUID(existing) { return existing }
+            return GUIDCache.shared.get()
+        }()
         let updated = Account(
             name: account.name, email: account.email,
             firstName: account.firstName, lastName: account.lastName,
@@ -234,17 +239,17 @@ class AuthenticationManager: @unchecked Sendable {
             directoryServicesIdentifier: account.directoryServicesIdentifier,
             dsPersonId: account.dsPersonId, cookies: getCurrentCookies(),
             countryCode: account.countryCode, pod: account.pod,
-            storeResponse: account.storeResponse, deviceGUID: account.deviceGUID,
+            storeResponse: account.storeResponse, deviceGUID: guid,
             hsc: account.hsc, adsid: account.adsid, idmsToken: account.idmsToken,
             kbsync: account.kbsync
         )
-        var accounts = loadAllAccountsFromKeychain()
+        var accounts = loadAllSavedAccounts()
         if let index = accounts.firstIndex(where: { $0.email == updated.email }) {
             accounts[index] = updated
         } else {
             accounts.append(updated)
         }
-        try? saveAllAccountsToKeychain(accounts)
+        try? saveAllAccounts(accounts)
         return updated
     }
 
@@ -347,13 +352,31 @@ class AuthenticationManager: @unchecked Sendable {
         SecItemDelete(query as CFDictionary)
         var addQuery = query
         addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         var status = SecItemAdd(addQuery as CFDictionary, nil)
         if status == errSecDuplicateItem {
-            status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            status = SecItemUpdate(
+                query as CFDictionary,
+                [
+                    kSecValueData as String: data,
+                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                ] as CFDictionary
+            )
+        }
+        // Device still locked — brief wait then one retry (AfterFirstUnlock).
+        if status == errSecInteractionNotAllowed {
+            Thread.sleep(forTimeInterval: 0.35)
+            SecItemDelete(query as CFDictionary)
+            status = SecItemAdd(addQuery as CFDictionary, nil)
+            if status == errSecDuplicateItem {
+                status = SecItemUpdate(
+                    query as CFDictionary,
+                    [kSecValueData as String: data] as CFDictionary
+                )
+            }
         }
         if status == errSecSuccess { return }
-        let benign: Set<OSStatus> = [errSecDuplicateItem, errSecInteractionNotAllowed,
-                                     errSecUserCanceled, errSecDecode, errSecParam]
+        let benign: Set<OSStatus> = [errSecDuplicateItem, errSecUserCanceled, errSecDecode, errSecParam]
         if benign.contains(status) { return }
         throw StoreError.keychainError(status, "service=\(service) account=\(account)")
     }
@@ -378,6 +401,6 @@ class AuthenticationManager: @unchecked Sendable {
         } else {
             accounts.append(newAccount)
         }
-        try saveAllAccountsToKeychain(accounts)
+        try saveAllAccounts(accounts)
     }
 }
