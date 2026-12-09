@@ -9,6 +9,7 @@ final class AccountChromeController: ObservableObject {
     /// When true (e.g. mid-2FA), tapping the dim scrim must not dismiss the panel.
     @Published var blocksDismiss = false
     @Published var presentInstallLog = false
+    @Published var presentMail = false
     @Published var presentAppearance = false
     @Published var presentCertificates = false
     @Published var presentInstallMethod = false
@@ -472,6 +473,7 @@ struct AccountDropdownPanel: View {
         return LazyVGrid(columns: columns, spacing: 8) {
             gridTile(systemImage: "list.bullet.rectangle", title: "INSTALL LOG", tint: .cyan) {
                 accountChrome.panelShown = false
+                ActivityLogStore.shared.markAllSeen()
                 accountChrome.presentInstallLog = true
             }
             gridTile(systemImage: "person.crop.circle", title: "apple_id".localized.uppercased(), tint: themeManager.accentColor) {
