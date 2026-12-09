@@ -2042,13 +2042,14 @@ body {
     for (const secret of list) {
       value = value.split(secret).join('[REDACTED]');
     }
-    const sensitive = /(authorization|(?:set[-_]?)?cookie|password|passwd|\bpwd\b|token|secret|credential|apple[ _-]?id|\bdsid\b|session[-_ ]?(?:id|key)|x-apple-|bearer\s+\S+)/i;
-    value = value.split(/\n/).map((line) => (sensitive.test(line) ? '[REDACTED]' : line)).join('\n');
+    // Double-escaped: this script lives inside a Node template string.
+    const sensitive = /(authorization|(?:set[-_]?)?cookie|password|passwd|\\bpwd\\b|token|secret|credential|apple[ _-]?id|\\bdsid\\b|session[-_ ]?(?:id|key)|x-apple-|bearer\\s+\\S+)/i;
+    value = value.split(/\\n/).map((line) => (sensitive.test(line) ? '[REDACTED]' : line)).join('\\n');
     value = value
-      .replace(/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/gi, '[REDACTED]')
-      .replace(/https?:\/\/[^\s/]+:[^\s@]+@[^\s]+/gi, '[REDACTED]')
-      .replace(/\bBearer\s+\S+/gi, '[REDACTED]')
-      .replace(/\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b/g, '[REDACTED]');
+      .replace(/[A-Z0-9._%+\\-]+@[A-Z0-9.\\-]+\\.[A-Z]{2,}/gi, '[REDACTED]')
+      .replace(/https?:\\/\\/[^\\s/]+:[^\\s@]+@[^\\s]+/gi, '[REDACTED]')
+      .replace(/\\bBearer\\s+\\S+/gi, '[REDACTED]')
+      .replace(/\\beyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\b/g, '[REDACTED]');
     return value;
   }
   async function copyRedactedLogs() {
