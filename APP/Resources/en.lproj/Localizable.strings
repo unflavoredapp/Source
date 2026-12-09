@@ -285,7 +285,9 @@
 "mail_title" = "Mail";
 "mail_settings_hint" = "Inbox from AirShare · alerts on new mail";
 "mail_unread_count" = "{count} unread";
-"mail_hero_blurb" = "Messages from AirShare land here — certs, updates, and anything we need you to see.";
+"mail_hero_blurb" = "Welcome and AS Staff recruitment land here. Reply or delete anytime.";
+"mail_delete" = "Delete";
+"mail_delete_failed" = "Couldn’t delete message";
 "mail_request_title" = "Request";
 "mail_request_blurb" = "Send a request to AirShare. You can’t message other installs — only Administration and AS Staff can respond.";
 "mail_request_subject_placeholder" = "What’s the issue?";
@@ -376,8 +378,9 @@
 "mail_template_premium" = "Premium";
 "mail_template_role" = "Role";
 "mail_template_welcome" = "Welcome";
+"mail_template_staff" = "Staff recruitment";
 "mail_notify_on_grant" = "Mail on grant";
-"mail_notify_on_grant_hint" = "Inbox message + notification for the device";
+"mail_notify_on_grant_hint" = "Off by default — devices only auto-get Welcome + Staff recruitment";
 "mail_popup_on_grant" = "Popup on grant";
 "settings_unl_admin_granted_notified" = "Granted — mail/popup queued";
 "settings_unl_admin_role_notified" = "Role saved — mail/popup queued";

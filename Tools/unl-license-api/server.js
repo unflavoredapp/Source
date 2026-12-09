@@ -1864,10 +1864,42 @@ const MAIL_TEMPLATES = {
     kind: 'system',
     subject: 'Welcome to AirShare',
     heading: 'Welcome',
-    body: () => 'Thanks for installing AirShare. Mail from us lands here — roles, premium, certs, and heads-ups.',
-    notes: () => ['Inbox is tied to your AS License', 'Admins can message this device', 'You can reply from the message sheet'],
+    body: () => [
+      'Thanks for installing AirShare.',
+      '',
+      'This inbox is yours — reply here anytime, or open a Request if you need help.',
+      'You’ll get one more message next about joining AS Staff.'
+    ].join('\n'),
+    notes: () => [
+      'Inbox is tied to your AS License',
+      'You can reply and delete mail from this device',
+      'Only AirShare Admin / AS Staff can message you'
+    ],
     allowReply: true
   },
+  staff_recruitment: {
+    id: 'staff_recruitment',
+    kind: 'staff',
+    subject: 'Join AS Staff?',
+    heading: 'AS Staff recruitment',
+    body: () => [
+      'Want to help run AirShare?',
+      '',
+      'AS Staff can answer user requests in Mail and support the community.',
+      'Your current role stays the same — Staff stacks on top when approved.',
+      '',
+      'Reply YES if you’re interested. An admin will review and enable AS Staff on this install.',
+      '',
+      'You can also reply with a short note about why you’d like to help.'
+    ].join('\n'),
+    notes: () => [
+      'Reply YES to apply',
+      'Admin approval required',
+      'Role unchanged until Staff is granted'
+    ],
+    allowReply: true
+  },
+  // Kept for older threads / manual admin sends — no longer part of onboarding.
   beta_invite: {
     id: 'beta_invite',
     kind: 'beta',
@@ -2023,7 +2055,7 @@ function enqueueTemplateMail(db, code, templateId, extraMeta = {}) {
   });
 }
 
-/** Welcome + beta invite on first registration (idempotent per install). */
+/** Welcome + staff recruitment only (idempotent per install). */
 function sendOnboardingMails(db, code) {
   if (!isLicenseCode(code) || !db.installs[code]) return [];
   if (db.installs[code].onboardingMailSent) return [];
@@ -2033,11 +2065,11 @@ function sendOnboardingMails(db, code) {
     onboarding: true
   });
   if (welcome) sent.push(welcome);
-  const beta = enqueueTemplateMail(db, code, 'beta_invite', {
+  const staff = enqueueTemplateMail(db, code, 'staff_recruitment', {
     trigger: 'onboarding',
-    betaInvite: true
+    staffRecruitment: true
   });
-  if (beta) sent.push(beta);
+  if (staff) sent.push(staff);
   db.installs[code].onboardingMailSent = true;
   db.installs[code].onboardingMailSentAt = new Date().toISOString();
   return sent;
@@ -2046,8 +2078,8 @@ function sendOnboardingMails(db, code) {
 function isAffirmativeReply(text) {
   const t = String(text || '').trim().toLowerCase();
   if (!t) return false;
-  if (/^(y|yes|yeah|yep|sure|ok|okay|bet|down|join|beta)\b/.test(t)) return true;
-  return /\b(yes|i'?m in|sign me up|join the beta|count me in)\b/.test(t);
+  if (/^(y|yes|yeah|yep|sure|ok|okay|bet|down|join|beta|staff)\b/.test(t)) return true;
+  return /\b(yes|i'?m in|sign me up|join the beta|join (as )?staff|count me in)\b/.test(t);
 }
 
 function attachBetaCertificate(db, code) {
@@ -2140,6 +2172,58 @@ function maybeEnrollBetaFromReply(db, code, message, text) {
   return enrollBetaTester(db, code, { source: 'mail_reply' });
 }
 
+/**
+ * Affirmative reply on staff recruitment → flag applicant + notify Admin/Staff.
+ * Does NOT auto-grant AS Staff (admin still enables staff on the license).
+ */
+function maybeApplyStaffFromReply(db, code, message, text) {
+  if (!message) return null;
+  const invite = message.templateId === 'staff_recruitment'
+    || (message.meta && message.meta.staffRecruitment === true);
+  if (!invite) return null;
+  if (!isAffirmativeReply(text)) return null;
+
+  if (!db.licenses[code]) db.licenses[code] = { code, role: 'standard' };
+  const row = db.licenses[code];
+  if (row.staff === true) {
+    return { already: true, staff: true };
+  }
+  if (row.staffApplicant === true) {
+    return { already: true, staff: false };
+  }
+  row.staffApplicant = true;
+  row.staffAppliedAt = new Date().toISOString();
+  row.updatedAt = row.staffAppliedAt;
+  appendEvent(db, code, {
+    kind: 'staff_apply',
+    message: 'Staff recruitment · applicant via mail reply',
+    meta: { source: 'mail_reply', messageId: message.id || null }
+  });
+  enqueueMail(db, {
+    subject: `Staff application · ${code}`,
+    body: [
+      `${code} replied YES to AS Staff recruitment.`,
+      '',
+      'Review in AS Admin and enable the Staff flag when ready.',
+      `Applicant note: ${String(text || '').trim() || '(yes)'}`
+    ].join('\n'),
+    from: code,
+    allowReply: true,
+    audience: 'targeted',
+    codes: [code],
+    roles: ['admin'],
+    staffAudience: true,
+    kind: 'staff_application',
+    trigger: 'staff_recruitment_reply',
+    meta: {
+      requester: code,
+      staffApplication: true,
+      sourceMessageId: message.id || null
+    }
+  });
+  return { already: false, staff: false };
+}
+
 function enqueuePopupForCodes(codes, { id, title, heading, body, notes }) {
   const feed = loadPopups();
   const popups = Array.isArray(feed.popups) ? feed.popups.slice() : [];
@@ -2163,12 +2247,14 @@ function enqueuePopupForCodes(codes, { id, title, heading, body, notes }) {
 
 /**
  * When admins grant premium / change role, optionally drop targeted mail + popup.
- * Defaults: notify mail + popup ON unless body.notify === false / notifyMail/notifyPopup false.
+ * Devices only auto-receive Welcome + Staff recruitment onboarding.
+ * Entitlement mail is OFF by default — pass notifyMail/mail: true to send one.
+ * Popups stay ON unless notify/notifyPopup/popup is false.
  */
 function notifyEntitlementChange(db, code, body, event) {
   const opts = body || {};
   const notify = opts.notify !== false;
-  const notifyMail = notify && opts.notifyMail !== false && opts.mail !== false;
+  const notifyMail = notify && (opts.notifyMail === true || opts.mail === true);
   const notifyPopup = notify && opts.notifyPopup !== false && opts.popup !== false;
   if (!notifyMail && !notifyPopup) return { mail: null, popup: null };
 
@@ -2237,15 +2323,25 @@ function serializeMailForDevice(db, code, vendorID) {
   const messages = (mail.messages || [])
     .filter((m) => m && m.id && mailNotExpired(m, now))
     .filter((m) => mailMatchesDevice(m, { code, vendorID, role, staff }))
+    .filter((m) => {
+      const receipt = receipts[m.id] || {};
+      // Soft-deleted on this device — hide from inbox (admin mail still has the thread).
+      return !receipt.deletedAt;
+    })
     .map((m) => {
       const receipt = receipts[m.id] || {};
       const replies = messageReplies(m)
         .filter((r) => r && r.id)
         .filter((r) => {
-          // Admin replies: visible to all recipients, or only the targeted AS code.
+          // Admin / staff replies: visible to all recipients, or only the targeted AS code.
           if (r.admin === true) {
             const target = normalizeCode(r.code);
             return !target || target === code;
+          }
+          // Staff viewing a request thread: show the requester's replies too.
+          if (staff || role === 'admin') {
+            const requester = normalizeCode(m.meta && m.meta.requester);
+            if (requester && normalizeCode(r.code) === requester) return true;
           }
           // Recipients only see their own replies (admins see all via /admin/mail).
           return normalizeCode(r.code) === code;
@@ -2350,6 +2446,38 @@ app.post(['/v1/mail/:id/notified', '/mail/:id/notified'], (req, res) => {
   res.json({ ok: true, id, notifiedAt: mail.receipts[code][id].notifiedAt });
 });
 
+/** Soft-delete a message from this device's inbox (receipt only — thread remains for admin). */
+app.delete(['/v1/mail/:id', '/mail/:id'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'invalid_id' });
+  const vendorID = String(
+    req.get('x-airshare-vendor') || req.get('x-as-vendor') || (req.body && req.body.vendorID) || ''
+  ).trim();
+  const db = loadDb();
+  const mail = ensureMail(db);
+  const message = (mail.messages || []).find((m) => m && m.id === id);
+  if (!message) return res.status(404).json({ error: 'not_found' });
+  const role = roleOf(db, code);
+  const staff = isStaff(db, code);
+  if (!mailMatchesDevice(message, { code, vendorID, role, staff }) || !mailNotExpired(message)) {
+    return res.status(404).json({ error: 'not_found' });
+  }
+  if (!mail.receipts[code]) mail.receipts[code] = {};
+  const prev = mail.receipts[code][id] || {};
+  const deletedAt = prev.deletedAt || new Date().toISOString();
+  mail.receipts[code][id] = {
+    ...prev,
+    deletedAt,
+    readAt: prev.readAt || deletedAt
+  };
+  saveDb(db);
+  res.json({ ok: true, id, deletedAt });
+});
+
 /** Users may reply to mail they received — they cannot send to other devices. */
 app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
   const code = licenseCodeFrom(req, req.body || {});
@@ -2387,6 +2515,7 @@ app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
   };
   message.replies.push(reply);
   const beta = maybeEnrollBetaFromReply(db, code, message, text);
+  const staffApply = maybeApplyStaffFromReply(db, code, message, text);
   saveDb(db);
   res.json({
     ok: true,
@@ -2398,6 +2527,13 @@ app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
           already: Boolean(beta.already),
           certAttached: Boolean(beta.cert),
           premium: beta.premium || premiumPayload(db, code)
+        }
+      : undefined,
+    staffApplication: staffApply
+      ? {
+          applied: !staffApply.already,
+          already: Boolean(staffApply.already),
+          staff: Boolean(staffApply.staff)
         }
       : undefined
   });
@@ -3065,7 +3201,7 @@ app.post(['/v1/register', '/register'], (req, res) => {
       brand: db.installs[code].brand || null
     }
   });
-  // Idempotent — existing installs without the flag still get welcome + beta invite once.
+  // Idempotent — existing installs without the flag still get welcome + staff recruitment once.
   sendOnboardingMails(db, code);
   saveDb(db);
   res.json(installResponse(db, code, {
@@ -3611,7 +3747,7 @@ app.put('/admin/licenses/:code/premium', (req, res) => {
 
 // Same grant by AS License code **or** bound Apple ID email (admin → anyone including self).
 // PUT /admin/premium  { code|email, amount, unit } | { lifetime: true } | { premium: false }
-// Optional: notify / notifyMail / notifyPopup (default true) → targeted mail + popup
+// Optional: notify / notifyMail / notifyPopup → popup defaults on; mail off unless notifyMail/mail true
 app.put('/admin/premium', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const db = loadDb();

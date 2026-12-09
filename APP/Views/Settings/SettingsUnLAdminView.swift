@@ -7,7 +7,7 @@ struct SettingsUnLAdminView: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
 
     @AppStorage("UnL.adminAPIToken.v1") private var adminToken = ""
-    @AppStorage("AirShare.admin.notifyMail.v1") private var notifyMailOnGrant = true
+    @AppStorage("AirShare.admin.notifyMail.v2") private var notifyMailOnGrant = false
     @AppStorage("AirShare.admin.notifyPopup.v1") private var notifyPopupOnGrant = true
     @State private var tokenDraft = ""
     @State private var showToken = false

@@ -455,7 +455,7 @@ enum UnLAPIClient {
         code: String,
         role: String,
         note: String? = nil,
-        notifyMail: Bool = true,
+        notifyMail: Bool = false,
         notifyPopup: Bool = true
     ) async throws -> AdminPremiumResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)"))
@@ -489,7 +489,7 @@ enum UnLAPIClient {
         token: String,
         code: String,
         staff: Bool,
-        notifyMail: Bool = true,
+        notifyMail: Bool = false,
         notifyPopup: Bool = true
     ) async throws -> AdminPremiumResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)"))
@@ -526,7 +526,7 @@ enum UnLAPIClient {
         unit: String? = nil,
         lifetime: Bool = false,
         revoke: Bool = false,
-        notifyMail: Bool = true,
+        notifyMail: Bool = false,
         notifyPopup: Bool = true
     ) async throws -> AdminPremiumResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/premium"))

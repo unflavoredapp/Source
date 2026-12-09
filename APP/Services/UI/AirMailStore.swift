@@ -72,6 +72,7 @@ final class AirMailStore: ObservableObject {
             case "group_join": return "Group"
             case "beta": return "Beta"
             case "staff": return "Staff"
+            case "staff_application": return "Staff"
             default: return "Mail"
             }
         }
@@ -352,6 +353,49 @@ final class AirMailStore: ObservableObject {
         let unread = messages.filter { !$0.read }
         for message in unread {
             await markRead(message)
+        }
+    }
+
+    /// Soft-delete from this device inbox (server keeps the thread for admin/staff).
+    @discardableResult
+    func delete(_ message: Message) async -> Bool {
+        let code = InstallFingerprintStore.shared.code
+        guard !code.isEmpty else {
+            lastError = "AS License not ready"
+            return false
+        }
+        // Optimistic local remove so swipe/delete feels instant.
+        messages.removeAll { $0.id == message.id }
+        unreadCount = messages.filter { !$0.read }.count
+        if let encoded = try? JSONEncoder().encode(Inbox(messages: messages, unread: unreadCount)) {
+            UserDefaults.standard.set(encoded, forKey: Self.cachedKey)
+        }
+        await updateAppBadge()
+
+        do {
+            let url = AirShareBrand.mailURL.appendingPathComponent(message.id)
+            var request = URLRequest(url: url)
+            request.httpMethod = "DELETE"
+            request.timeoutInterval = 15
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+            let vendor = InstallFingerprintStore.shared.log.vendorID
+            if !vendor.isEmpty, vendor != "unknown" {
+                request.setValue(vendor, forHTTPHeaderField: "X-AirShare-Vendor")
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["code": code])
+            let (_, response) = try await Self.fetch(request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            lastError = nil
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            // Resync so a failed delete doesn't leave a permanently missing row.
+            await sync(force: true)
+            return false
         }
     }
 
