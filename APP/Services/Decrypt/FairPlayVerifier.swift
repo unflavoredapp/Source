@@ -289,7 +289,7 @@ enum FairPlayVerifier {
     /// have `cryptid == 0`, and every slice that was encrypted before must now
     /// look like real code.
     static func verify(ipa url: URL, wasEncrypted: [String: Int]) throws -> FairPlayVerification {
-        guard let archive = Archive(url: url, accessMode: .read, pathEncoding: nil) else {
+        guard let archive = try? Archive(url: url, accessMode: .read, pathEncoding: nil) else {
             throw FairPlayDecryptor.DecryptError.verifyFailed("could not open packed IPA")
         }
         var files: [FairPlayFileReport] = []
