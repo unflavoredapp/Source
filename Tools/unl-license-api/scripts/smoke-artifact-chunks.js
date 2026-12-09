@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Smoke: chunked IPA artifact upload → download. */
+/** Smoke: parallel + one-shot IPA artifact upload → download. */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -12,8 +12,24 @@ const TOKEN = 'smoke-admin-token';
 const CODE = 'AS-EE007-EE7-5F';
 const PORT = 3913;
 const JOB = 'job_smoke_chunk_1';
+const JOB2 = 'job_smoke_oneshot_1';
 
 fs.mkdirSync(path.join(DATA, 'artifacts'), { recursive: true });
+function makeJob(id) {
+  return {
+    id,
+    code: CODE,
+    type: 'decrypt',
+    status: 'claimed',
+    phase: 'uploading',
+    source: 'web',
+    claimedBy: CODE,
+    meta: { bundleId: 'com.example.app', versionString: '1.0', web: true },
+    history: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+}
 fs.writeFileSync(path.join(DATA, 'licenses.json'), JSON.stringify({
   licenses: { [CODE]: { role: 'vip' } },
   installs: { [CODE]: { registeredAt: new Date().toISOString(), status: 'registered' } },
@@ -22,19 +38,8 @@ fs.writeFileSync(path.join(DATA, 'licenses.json'), JSON.stringify({
   events: {},
   sightings: {},
   jobs: {
-    [JOB]: {
-      id: JOB,
-      code: CODE,
-      type: 'decrypt',
-      status: 'claimed',
-      phase: 'uploading',
-      source: 'web',
-      claimedBy: CODE,
-      meta: { bundleId: 'com.example.app', versionString: '1.0', web: true },
-      history: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    }
+    [JOB]: makeJob(JOB),
+    [JOB2]: makeJob(JOB2)
   },
   mail: { messages: [], receipts: {} },
   policies: {},
@@ -68,7 +73,15 @@ function req(method, urlPath, { headers = {}, body } = {}) {
 
 const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   cwd: ROOT,
-  env: { ...process.env, UNL_DATA_DIR: DATA, UNL_ADMIN_TOKEN: TOKEN, PORT: String(PORT) },
+  env: {
+    ...process.env,
+    UNL_DATA_DIR: DATA,
+    UNL_ADMIN_TOKEN: TOKEN,
+    PORT: String(PORT),
+    UNL_ARTIFACT_CHUNK_BYTES: String(4 * 1024 * 1024),
+    UNL_ARTIFACT_ONESHOT_MAX: String(8 * 1024 * 1024),
+    UNL_ARTIFACT_PARALLEL: '4'
+  },
   stdio: ['ignore', 'pipe', 'pipe']
 });
 
@@ -87,39 +100,91 @@ function waitReady() {
   });
 }
 
+async function uploadParallel() {
+  const payload = Buffer.alloc(9 * 1024 * 1024, 0x41); // 9 MiB → 3 chunks of 4/4/1
+  const chunkSize = 4 * 1024 * 1024;
+  const total = Math.ceil(payload.length / chunkSize);
+  const uploads = [];
+  for (let i = 0; i < total; i++) {
+    const slice = payload.subarray(i * chunkSize, Math.min(payload.length, (i + 1) * chunkSize));
+    uploads.push(req(
+      'POST',
+      `/v1/jobs/${JOB}/artifact?code=${encodeURIComponent(CODE)}&fileName=demo.ipa`,
+      {
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(slice.length),
+          'X-AS-Code': CODE,
+          'X-AS-Filename': 'demo.ipa',
+          'X-AS-Chunk-Index': String(i),
+          'X-AS-Chunk-Total': String(total)
+        },
+        body: slice
+      }
+    ));
+  }
+  const results = await Promise.all(uploads);
+  for (const res of results) {
+    if (res.status !== 200) throw new Error(`chunk failed: ${JSON.stringify(res.json)}`);
+  }
+  const final = results.find((r) => r.json && r.json.downloadPath) || results[results.length - 1];
+  if (!final.json || !final.json.downloadPath) throw new Error('missing downloadPath on parallel upload');
+  if (final.json.job.status !== 'completed') throw new Error('not completed');
+  const dl = await req('GET', `/v1/web/decrypt/${JOB}/download`);
+  if (dl.status !== 200) throw new Error('download failed ' + dl.status);
+  if (dl.buf.length !== payload.length) throw new Error(`size mismatch ${dl.buf.length} != ${payload.length}`);
+}
+
+async function uploadOneshot() {
+  const payload = Buffer.alloc(3 * 1024 * 1024, 0x42);
+  const res = await req(
+    'POST',
+    `/v1/jobs/${JOB2}/artifact?code=${encodeURIComponent(CODE)}&fileName=small.ipa`,
+    {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(payload.length),
+        'X-AS-Code': CODE,
+        'X-AS-Filename': 'small.ipa'
+      },
+      body: payload
+    }
+  );
+  if (res.status !== 200) throw new Error(`oneshot failed: ${JSON.stringify(res.json)}`);
+  if (!res.json || res.json.job.status !== 'completed') throw new Error('oneshot not completed');
+  const dl = await req('GET', `/v1/web/decrypt/${JOB2}/download`);
+  if (dl.status !== 200 || dl.buf.length !== payload.length) {
+    throw new Error('oneshot download mismatch');
+  }
+}
+
+async function presignFallback() {
+  const res = await req(
+    'POST',
+    `/v1/jobs/${JOB}/artifact/presign`,
+    {
+      headers: {
+        'Content-Type': 'application/json',
+        'X-AS-Code': CODE
+      },
+      body: Buffer.from(JSON.stringify({
+        code: CODE,
+        fileName: 'x.ipa',
+        fileBytes: 1234
+      }))
+    }
+  );
+  if (res.status !== 200) throw new Error(`presign failed: ${JSON.stringify(res.json)}`);
+  if (!res.json || res.json.direct !== true) throw new Error('expected direct fallback without S3');
+}
+
 (async () => {
   try {
     await waitReady();
-    const payload = Buffer.alloc(9 * 1024 * 1024, 0x41); // 9 MiB → 3 chunks of 4/4/1
-    const chunkSize = 4 * 1024 * 1024;
-    const total = Math.ceil(payload.length / chunkSize);
-    for (let i = 0; i < total; i++) {
-      const slice = payload.subarray(i * chunkSize, Math.min(payload.length, (i + 1) * chunkSize));
-      const res = await req(
-        'POST',
-        `/v1/jobs/${JOB}/artifact?code=${encodeURIComponent(CODE)}&fileName=demo.ipa`,
-        {
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'Content-Length': String(slice.length),
-            'X-AS-Code': CODE,
-            'X-AS-Filename': 'demo.ipa',
-            'X-AS-Chunk-Index': String(i),
-            'X-AS-Chunk-Total': String(total)
-          },
-          body: slice
-        }
-      );
-      if (res.status !== 200) throw new Error(`chunk ${i} failed: ${JSON.stringify(res.json)}`);
-      if (i === total - 1) {
-        if (!res.json || !res.json.downloadPath) throw new Error('missing downloadPath on final chunk');
-        if (res.json.job.status !== 'completed') throw new Error('not completed');
-      }
-    }
-    const dl = await req('GET', `/v1/web/decrypt/${JOB}/download`);
-    if (dl.status !== 200) throw new Error('download failed ' + dl.status);
-    if (dl.buf.length !== payload.length) throw new Error(`size mismatch ${dl.buf.length} != ${payload.length}`);
-    console.log('ok artifact-chunks smoke');
+    await uploadParallel();
+    await uploadOneshot();
+    await presignFallback();
+    console.log('ok artifact-chunks smoke (parallel + oneshot + presign-fallback)');
     process.exitCode = 0;
   } catch (err) {
     console.error('FAIL', err && err.message ? err.message : err);
