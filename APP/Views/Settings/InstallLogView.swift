@@ -274,7 +274,10 @@ struct InstallLogView: View {
         === Activity ===
         \(activity.exportText)
         """
-        UIPasteboard.general.string = body
+        UIPasteboard.general.string = DiagnosticRedactor.sanitize(
+            body,
+            secrets: [store.code].filter { !$0.isEmpty }
+        )
     }
 
     private func flashCopied() {

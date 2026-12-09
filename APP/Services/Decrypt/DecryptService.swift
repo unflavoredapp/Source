@@ -321,9 +321,13 @@ enum DecryptService {
             updated.outputPath = outcome.outputURL.path
             updated.binaryCount = outcome.decrypted + outcome.plain + outcome.failed
             updated.encryptedCount = outcome.decrypted
-            updated.message = outcome.decrypted == 0
+            var message = outcome.decrypted == 0
                 ? "dc_done_plain".localized
                 : "dc_done_detail".localized(outcome.decrypted, outcome.failed)
+            if let summary = outcome.verificationSummary, !summary.isEmpty {
+                message += " · " + summary
+            }
+            updated.message = message
         } catch {
             updated.status = .failed
             updated.message = error.localizedDescription

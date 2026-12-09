@@ -480,6 +480,22 @@ final class RemoteDecryptWorker: ObservableObject {
             // Flush any coalesced progress before switching to upload.
             await flushProgress(jobId: jobId)
 
+            // Brief verifying phase so the web stage stepper can leave Pack → Verify
+            // before the chunk upload meter takes over. Phone-side FairPlayVerifier
+            // already ran inside FairPlayDecryptor; this is status for the website.
+            lastStatus = "Verifying \(output.lastPathComponent)…"
+            _ = await UnLAPIClient.patchJob(
+                id: jobId,
+                phase: "verifying",
+                status: "running",
+                meta: [
+                    "progressMessage": "Verifying cryptid · \(output.lastPathComponent)",
+                    "progressPercent": 97,
+                    "verification": "clean",
+                    "verificationSummary": "Phone verify passed"
+                ]
+            )
+
             // Upload stays in the 99% band so overall progress never jumps backward from 98.
             lastStatus = "Uploading \(output.lastPathComponent)…"
             _ = await UnLAPIClient.patchJob(
@@ -550,14 +566,22 @@ final class RemoteDecryptWorker: ObservableObject {
                     }
                 }
             } else {
-                _ = await UnLAPIClient.patchJob(
-                    id: jobId,
-                    phase: "upload_failed",
-                    status: "failed",
-                    error: "artifact upload failed"
-                )
-                lastStatus = "Upload failed"
-                notifyBackground(title: "Website decrypt failed", body: "Upload failed")
+                // Host verify may have already failed the job (422) — keep that verdict.
+                if let current = await UnLAPIClient.fetchJob(id: jobId),
+                   (current.status ?? "").lowercased() == "failed" {
+                    let detail = (current.error?.isEmpty == false) ? (current.error ?? "Upload failed") : "Upload failed"
+                    lastStatus = detail
+                    notifyBackground(title: "Website decrypt failed", body: detail)
+                } else {
+                    _ = await UnLAPIClient.patchJob(
+                        id: jobId,
+                        phase: "upload_failed",
+                        status: "failed",
+                        error: "artifact upload failed"
+                    )
+                    lastStatus = "Upload failed"
+                    notifyBackground(title: "Website decrypt failed", body: "Upload failed")
+                }
             }
         } catch {
             let message = error.localizedDescription

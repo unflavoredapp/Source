@@ -558,6 +558,8 @@
 "mac_unwrap_ok" = "已用 StoreAgent 完成 Mac 包 unwrap。";
 "dc_err_no_binary" = "包里没有可执行文件";
 "dc_err_copy" = "写入失败：%@";
+"dc_err_verify" = "产物校验未通过 — 打包后的 IPA 仍像加密或不完整";
+"dc_reason_verify" = "解密已打包，但 cryptid / 明文检查未通过。请重新下载原始 IPA 后重试；若反复出现请保留日志";
 
 
 "dc_pending_hint" = "已扫描：加密。点「脱壳」开始。";
