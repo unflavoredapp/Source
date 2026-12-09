@@ -118,6 +118,7 @@
 			membershipExceptions = (
 				InAppPurchase.dylib,
 				Info.plist,
+				Vendor/FairPlayedCore/zipio_tool.c,
 			);
 			target = 851FD95E2E578774002136BA /* APP */;
 		};
