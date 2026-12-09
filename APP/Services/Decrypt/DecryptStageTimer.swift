@@ -1,7 +1,7 @@
 import Foundation
 
 /// Ordered wall-clock marks for decrypt pipeline stages (Store / FairPlay / verify / pack / upload).
-struct DecryptStageTimings: Sendable, Equatable {
+struct DecryptStageTimings: Sendable {
     /// Ordered (label, seconds) pairs — labels match log/`meta.stageDurations` keys.
     var stages: [(label: String, seconds: TimeInterval)] = []
 
