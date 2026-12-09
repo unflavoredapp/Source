@@ -6,12 +6,29 @@ const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
 
+const { execFileSync } = require('child_process');
+
 const ROOT = path.join(__dirname, '..');
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'unl-art-smoke-'));
 const TOKEN = 'smoke-admin-token';
 const CODE = 'AS-EE007-EE7-5F';
 const PORT = 3913;
 const JOB = 'job_smoke_chunk_1';
+
+/** Build a valid IPA zip (~size bytes of padding, no Mach-O) for host verify. */
+function makeIpa(fillByte, approxBytes) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unl-ipa-'));
+  const payload = path.join(dir, 'Payload', 'Smoke.app');
+  fs.mkdirSync(payload, { recursive: true });
+  fs.writeFileSync(path.join(payload, 'Info.plist'), '<?xml version="1.0"?><plist/>');
+  const pad = Math.max(0, approxBytes - 256 * 1024);
+  fs.writeFileSync(path.join(payload, 'pad.bin'), Buffer.alloc(pad, fillByte));
+  const ipa = path.join(dir, 'out.ipa');
+  execFileSync('zip', ['-qr', ipa, 'Payload'], { cwd: dir });
+  const buf = fs.readFileSync(ipa);
+  fs.rmSync(dir, { recursive: true, force: true });
+  return buf;
+}
 
 fs.mkdirSync(path.join(DATA, 'artifacts'), { recursive: true });
 fs.writeFileSync(path.join(DATA, 'licenses.json'), JSON.stringify({
@@ -87,29 +104,35 @@ function waitReady() {
   });
 }
 
+function postChunk(jobId, fileName, index, total, slice) {
+  return req(
+    'POST',
+    `/v1/jobs/${jobId}/artifact?code=${encodeURIComponent(CODE)}&fileName=${encodeURIComponent(fileName)}`,
+    {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(slice.length),
+        'X-AS-Code': CODE,
+        'X-AS-Filename': fileName,
+        'X-AS-Chunk-Index': String(index),
+        'X-AS-Chunk-Total': String(total)
+      },
+      body: slice
+    }
+  );
+}
+
 (async () => {
   try {
     await waitReady();
-    const payload = Buffer.alloc(9 * 1024 * 1024, 0x41); // 9 MiB → 3 chunks of 4/4/1
+    const payload = makeIpa(0x41, 9 * 1024 * 1024);
     const chunkSize = 4 * 1024 * 1024;
     const total = Math.ceil(payload.length / chunkSize);
+
+    // Sequential (legacy phone path).
     for (let i = 0; i < total; i++) {
       const slice = payload.subarray(i * chunkSize, Math.min(payload.length, (i + 1) * chunkSize));
-      const res = await req(
-        'POST',
-        `/v1/jobs/${JOB}/artifact?code=${encodeURIComponent(CODE)}&fileName=demo.ipa`,
-        {
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'Content-Length': String(slice.length),
-            'X-AS-Code': CODE,
-            'X-AS-Filename': 'demo.ipa',
-            'X-AS-Chunk-Index': String(i),
-            'X-AS-Chunk-Total': String(total)
-          },
-          body: slice
-        }
-      );
+      const res = await postChunk(JOB, 'demo.ipa', i, total, slice);
       if (res.status !== 200) throw new Error(`chunk ${i} failed: ${JSON.stringify(res.json)}`);
       if (i === total - 1) {
         if (!res.json || !res.json.downloadPath) throw new Error('missing downloadPath on final chunk');
@@ -119,6 +142,56 @@ function waitReady() {
     const dl = await req('GET', `/v1/web/decrypt/${JOB}/download`);
     if (dl.status !== 200) throw new Error('download failed ' + dl.status);
     if (dl.buf.length !== payload.length) throw new Error(`size mismatch ${dl.buf.length} != ${payload.length}`);
+
+    // Out-of-order parallel parts (new phone path).
+    const JOB2 = 'job_smoke_chunk_ooo';
+    const dbPath = path.join(DATA, 'licenses.json');
+    const db = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+    db.jobs[JOB2] = {
+      id: JOB2,
+      code: CODE,
+      type: 'decrypt',
+      status: 'claimed',
+      phase: 'uploading',
+      source: 'web',
+      claimedBy: CODE,
+      meta: { bundleId: 'com.example.app', versionString: '2.0', web: true },
+      history: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(dbPath, JSON.stringify(db, null, 2));
+
+    const payload2 = makeIpa(0x42, 9 * 1024 * 1024);
+    const total2 = Math.ceil(payload2.length / chunkSize);
+    const order = [];
+    for (let i = 0; i < total2; i++) order.push(i);
+    order.reverse(); // deliberately out of order
+    // Shuffle middle so index 0 is not last (assemble still waits for all).
+    if (order.length >= 3) {
+      const tmp = order[0];
+      order[0] = order[1];
+      order[1] = tmp;
+    }
+    const results = await Promise.all(order.map((i) => {
+      const slice = payload2.subarray(i * chunkSize, Math.min(payload2.length, (i + 1) * chunkSize));
+      return postChunk(JOB2, 'ooo.ipa', i, total2, slice);
+    }));
+    for (const res of results) {
+      if (res.status !== 200) throw new Error(`ooo chunk failed: ${JSON.stringify(res.json)}`);
+    }
+    const finalized = results.find((r) => r.json && r.json.downloadPath);
+    if (!finalized) throw new Error('ooo missing downloadPath on assembled upload');
+    if (!finalized.json.job || finalized.json.job.status !== 'completed') {
+      throw new Error('ooo not completed');
+    }
+    const dl2 = await req('GET', `/v1/web/decrypt/${JOB2}/download`);
+    if (dl2.status !== 200) throw new Error('ooo download failed ' + dl2.status);
+    if (dl2.buf.length !== payload2.length) {
+      throw new Error(`ooo size mismatch ${dl2.buf.length} != ${payload2.length}`);
+    }
+    if (!dl2.buf.equals(payload2)) throw new Error('ooo bytes mismatch');
+
     console.log('ok artifact-chunks smoke');
     process.exitCode = 0;
   } catch (err) {

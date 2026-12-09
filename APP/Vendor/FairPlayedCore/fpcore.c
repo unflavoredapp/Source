@@ -445,12 +445,28 @@ static void accumulate_histogram(uint64_t *h, const uint8_t *p, size_t n) {
     for (size_t i = 0; i < n; i++) h[p[i]]++;
 }
 
+/// Cached ciphertext landmarks for one slice — filled once, reused across the
+/// mode×addsigs matrix so failed attempts don't re-read the full crypt range.
+typedef struct {
+    int      valid;
+    uint32_t ret_before;
+    double   ent_before;
+} fp_cipher_cache_t;
+
+static uint32_t attempt_cid(int mode, const fp_slice_t *s) {
+    switch (mode) {
+        case FP_MODE_R_CID2:  return 2;
+        case FP_MODE_NATIVE:  return s->cryptid ? s->cryptid : 1;
+        default:              return 1;
+    }
+}
+
 /// Stream ciphertext compare + plaintext page-in in ~4 MiB windows so huge
 /// game executables never hold 2×cryptsize in RSS. Still remaps the full
 /// page-aligned FairPlay window once (fairplayd wants the whole LC range).
 /// When out_fd >= 0 and out is NULL, plaintext is written straight to the fd.
 static int fp_attempt_ex(const char *path, const fp_slice_t *s, int mode, bool addsigs,
-                         uint8_t *out, int out_fd, fp_attempt_t *res) {
+                         uint8_t *out, int out_fd, fp_attempt_t *res, fp_cipher_cache_t *cipher) {
     memset(res, 0, sizeof *res);
     res->mode = mode; res->addsigs = addsigs; res->mremap_ret = -1;
     double t0 = now_ms();
@@ -508,36 +524,41 @@ static int fp_attempt_ex(const char *path, const fp_slice_t *s, int mode, bool a
         return -1;
     }
 
-    uint64_t hist_before[256] = {0};
     uint64_t hist_after[256] = {0};
-    bool io_ok = true;
-    for (uint64_t off = 0; off < (uint64_t)s->cryptsize; off += window) {
-        size_t chunk_len = (size_t)(((uint64_t)s->cryptsize - off < window)
-                                    ? ((uint64_t)s->cryptsize - off) : window);
-        if (!pread_full(fd, orig_chunk, chunk_len, (off_t)(s->slice_off + s->cryptoff + off))) {
-            io_ok = false;
-            break;
+    if (cipher && cipher->valid) {
+        res->ret_before = cipher->ret_before;
+        res->ent_before = cipher->ent_before;
+    } else {
+        uint64_t hist_before[256] = {0};
+        bool io_ok = true;
+        for (uint64_t off = 0; off < (uint64_t)s->cryptsize; off += window) {
+            size_t chunk_len = (size_t)(((uint64_t)s->cryptsize - off < window)
+                                        ? ((uint64_t)s->cryptsize - off) : window);
+            if (!pread_full(fd, orig_chunk, chunk_len, (off_t)(s->slice_off + s->cryptoff + off))) {
+                io_ok = false;
+                break;
+            }
+            accumulate_histogram(hist_before, orig_chunk, chunk_len);
+            res->ret_before += code_words(orig_chunk, chunk_len);
         }
-        accumulate_histogram(hist_before, orig_chunk, chunk_len);
-        res->ret_before += code_words(orig_chunk, chunk_len);
+        if (!io_ok) {
+            free(orig_chunk);
+            free(plain_chunk);
+            munmap(base, (size_t)map_len);
+            close(fd);
+            res->mmap_errno = EIO;
+            res->ms = now_ms() - t0;
+            return -1;
+        }
+        res->ent_before = entropy_from(hist_before, s->cryptsize);
+        if (cipher) {
+            cipher->ret_before = res->ret_before;
+            cipher->ent_before = res->ent_before;
+            cipher->valid = 1;
+        }
     }
-    if (!io_ok) {
-        free(orig_chunk);
-        free(plain_chunk);
-        munmap(base, (size_t)map_len);
-        close(fd);
-        res->mmap_errno = EIO;
-        res->ms = now_ms() - t0;
-        return -1;
-    }
-    res->ent_before = entropy_from(hist_before, s->cryptsize);
 
-    uint32_t cid;
-    switch (mode) {
-        case FP_MODE_R_CID2:  cid = 2; break;
-        case FP_MODE_NATIVE:  cid = s->cryptid ? s->cryptid : 1; break;
-        default:              cid = 1; break;
-    }
+    uint32_t cid = attempt_cid(mode, s);
     errno = 0;
     res->mremap_ret = do_mremap_encrypted(base, (size_t)remap_len, cid, s->cputype, s->cpusubtype);
     res->mremap_errno = res->mremap_ret == 0 ? 0 : errno;
@@ -597,7 +618,7 @@ static int fp_attempt_ex(const char *path, const fp_slice_t *s, int mode, bool a
 }
 
 int fp_attempt(const char *path, const fp_slice_t *s, int mode, bool addsigs, uint8_t *out, fp_attempt_t *res) {
-    return fp_attempt_ex(path, s, mode, addsigs, out, -1, res);
+    return fp_attempt_ex(path, s, mode, addsigs, out, -1, res, NULL);
 }
 
 void fp_attempt_describe(const fp_attempt_t *a, char *buf, size_t len) {
@@ -655,8 +676,10 @@ static bool write_full(int fd, const void *buf, size_t n) {
     return true;
 }
 
-static int copy_file(const char *src, const char *dst) {
-    if (access(dst, F_OK) != 0 && clonefile(src, dst, 0) == 0) return 0;
+/// Returns 1 if clonefile succeeded, 0 if byte-copied, -1 on failure.
+/// When skip_fsync is set, durability is deferred to the caller's final fsync.
+static int copy_file(const char *src, const char *dst, int skip_fsync) {
+    if (access(dst, F_OK) != 0 && clonefile(src, dst, 0) == 0) return 1;
 
     int in = open(src, O_RDONLY);
     if (in < 0) return -1;
@@ -682,10 +705,10 @@ static int copy_file(const char *src, const char *dst) {
     }
     free(buf);
     close(in);
-    if (rc == 0 && fsync(out) != 0) rc = -1;
+    if (rc == 0 && !skip_fsync && fsync(out) != 0) rc = -1;
     close(out);
     if (rc != 0) unlink(dst);
-    return rc;
+    return rc == 0 ? 0 : -1;
 }
 
 int fp_decrypt_file(const char *in_path, const char *out_path, fp_log_t log,
@@ -718,7 +741,7 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
 
     if (!any) {
         // Plain package: copy when the caller asked for a distinct destination.
-        if (!same_path && copy_file(in_path, out_path) != 0) return -1;
+        if (!same_path && copy_file(in_path, out_path, 0) < 0) return -1;
         return 1;
     }
 
@@ -736,13 +759,16 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
         target_path = work_path;
     }
 
-    if (copy_file(in_path, target_path) != 0) {
+    // skip_fsync: durability is the final fsync below (batch per file).
+    int copy_kind = copy_file(in_path, target_path, 1);
+    if (copy_kind < 0) {
         logf_(log, ctx, "  copy failed: %s", strerror(errno));
         free(work_path);
         return -1;
     }
-    // From here we own target_path and must unlink it on any non-success path
-    // (unless same_path rename promoted it to out_path).
+    if (copy_kind == 0) {
+        logf_(log, ctx, "  copy: clonefile miss — byte-copied work file");
+    }
 
     int out = open(target_path, O_RDWR);
     if (out < 0) {
@@ -751,14 +777,49 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
         free(work_path);
         return -1;
     }
-    // Hand-rolled order: FairPlayed R/cid2 first, then native LC cryptid (Store IPAs),
-    // then classic RX/R cid1. Applies to phone/pad/tv/watch/vision packages.
-    const int order[][2] = {
+
+    // Prefer last process-wide win, then native LC cryptid, then classic matrix.
+    // addsigs=0 before addsigs=1; RX/EXEC last.
+    static int g_last_mode = FP_MODE_R_CID2;
+    static int g_last_addsigs = 0;
+    const int base_order[][2] = {
         {FP_MODE_R_CID2, 0}, {FP_MODE_R_CID2, 1},
         {FP_MODE_NATIVE, 0}, {FP_MODE_NATIVE, 1},
         {FP_MODE_RX_CID1, 0}, {FP_MODE_RX_CID1, 1},
         {FP_MODE_R_CID1, 0}, {FP_MODE_R_CID1, 1},
     };
+    enum { ORDER_CAP = 16 };
+    int order[ORDER_CAP][2];
+    int order_n = 0;
+    order[order_n][0] = g_last_mode;
+    order[order_n][1] = g_last_addsigs;
+    order_n++;
+    // Prefer native when the LC cryptid is not the classic "2".
+    if (n > 0) {
+        for (int si = 0; si < n; si++) {
+            if (sl[si].has_enc && sl[si].cryptid && sl[si].cryptid != 2) {
+                order[order_n][0] = FP_MODE_NATIVE;
+                order[order_n][1] = 0;
+                order_n++;
+                break;
+            }
+        }
+    }
+    for (size_t k = 0; k < sizeof base_order / sizeof base_order[0] && order_n < ORDER_CAP; k++) {
+        int dup = 0;
+        for (int j = 0; j < order_n; j++) {
+            if (order[j][0] == base_order[k][0] && order[j][1] == base_order[k][1]) {
+                dup = 1;
+                break;
+            }
+        }
+        if (!dup) {
+            order[order_n][0] = base_order[k][0];
+            order[order_n][1] = base_order[k][1];
+            order_n++;
+        }
+    }
+
     int rc = 0;
     for (int i = 0; i < n && rc == 0; i++) {
         const fp_slice_t *s = &sl[i];
@@ -782,19 +843,30 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
             continue;
         }
 
+        fp_cipher_cache_t cipher = {0};
+        // Bit0 = cid1 doomed, bit1 = cid2 doomed for this slice.
+        unsigned doomed_cid = 0;
         bool done = false;
         bool cancelled = false;
-        for (size_t k = 0; k < sizeof order / sizeof order[0] && !done; k++) {
+        for (int k = 0; k < order_n && !done; k++) {
             if (should_cancel && should_cancel(ctx)) { cancelled = true; break; }
+            uint32_t cid = attempt_cid(order[k][0], s);
+            unsigned cid_bit = (cid == 2) ? 2u : 1u;
+            if (doomed_cid & cid_bit) continue;
+
             fp_attempt_t a; char d[512];
             // Ciphertext always from in_path; plaintext streams into the work fd.
-            // Kernel / heuristic / (later) artifact verify stay separate verdicts.
-            int attempt_rc = fp_attempt_ex(in_path, s, order[k][0], order[k][1], NULL, out, &a);
+            int attempt_rc = fp_attempt_ex(in_path, s, order[k][0], order[k][1], NULL, out, &a, &cipher);
             bool verdict = (attempt_rc == 0) && fp_attempt_looks_decrypted(&a);
             bool hard_ok = fp_attempt_hard_ok(&a);
             fp_attempt_describe(&a, d, sizeof d);
             done = verdict;
             logf_(log, ctx, "  slice[%d] %s %s", i, done ? "[DECRYPTED]" : "[--]", d);
+            if (done) {
+                g_last_mode = order[k][0];
+                g_last_addsigs = order[k][1];
+                break;
+            }
             if (hard_ok && !verdict) {
                 if (stats) stats->heuristic_rejected++;
                 logf_(log, ctx,
@@ -802,8 +874,15 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
                       "entropy %.2f->%.2f, code %u->%u",
                       i, (unsigned long long)a.pages_ok, (unsigned long long)a.pages_total,
                       a.ent_before, a.ent_after, a.ret_before, a.ret_after);
-                // Other modes remapped the same range — thrashing EXEC won't help.
                 break;
+            }
+            // Same cid already refused by the kernel — skip remaining modes for it
+            // (including RX/EXEC variants that historically never recover).
+            if (a.mremap_ret != 0 && (a.mremap_errno == EPERM || a.mremap_errno == EACCES
+                                      || a.mremap_errno == ENOMEM)) {
+                doomed_cid |= cid_bit;
+                logf_(log, ctx, "  slice[%d] skip remaining cid=%u modes (errno %d)",
+                      i, cid, a.mremap_errno);
             }
         }
         if (cancelled) {
