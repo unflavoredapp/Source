@@ -287,7 +287,7 @@ struct SettingsMailAdminView: View {
                 .foregroundStyle(metaColor)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(["premium_granted", "role_changed", "welcome"], id: \.self) { id in
+                    ForEach(["welcome", "staff_recruitment", "premium_granted", "role_changed"], id: \.self) { id in
                         Button {
                             applyTemplate(id)
                         } label: {
@@ -312,6 +312,7 @@ struct SettingsMailAdminView: View {
         case "premium_granted": return "mail_template_premium".localized
         case "role_changed": return "mail_template_role".localized
         case "welcome": return "mail_template_welcome".localized
+        case "staff_recruitment": return "mail_template_staff".localized
         default: return id
         }
     }
@@ -327,7 +328,10 @@ struct SettingsMailAdminView: View {
             bodyText = "Your AirShare role on this device was updated. Reply here if you need anything."
         case "welcome":
             subject = "Welcome to AirShare"
-            bodyText = "Thanks for installing AirShare. Mail from us lands here — roles, premium, certs, and heads-ups."
+            bodyText = "Thanks for installing AirShare. This inbox is yours — reply here anytime, or open a Request if you need help."
+        case "staff_recruitment":
+            subject = "Join AS Staff?"
+            bodyText = "Want to help run AirShare?\n\nAS Staff can answer user requests in Mail. Reply YES if you’re interested — an admin will review and enable AS Staff on this install."
         default:
             break
         }

@@ -45,7 +45,8 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/grants/redeem` | AS License code | Redeem a gift token onto a code |
 | `POST`/`GET`/`PATCH` | `/v1/jobs` | AS License code | Durable decrypt/sign/install jobs + resume |
 | `GET` | `/admin/licenses` | bearer | List assignments (+ Apple IDs / install) |
-| `POST` | `/v1/register` | AS License | First launch — also sends Welcome + Beta invite mail once |
+| `POST` | `/v1/register` | AS License | First launch — sends Welcome + AS Staff recruitment mail once (only those two) |
+| `DELETE` | `/v1/mail/:id` | AS License | Soft-delete a message from this device inbox (receipt only; admin keeps the thread) |
 | `POST` | `/v1/mail/request` | AS License | User support request to AirShare (never peer-to-peer); optional `roles` audience filter; optional `groupId` for role-group join; beta testers earn extra premium on bug reports |
 | `GET` | `/v1/role-groups` | AS License | List joinable custom role groups + membership |
 | `GET` | `/decrypt` or `/v1/decrypt` | no | Public website: App Store URL/name → versions → call phone to decrypt |

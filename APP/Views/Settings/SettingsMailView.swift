@@ -217,6 +217,33 @@ struct SettingsMailView: View {
                             messageRow(message)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            if message.canReply {
+                                Button {
+                                    selected = message
+                                } label: {
+                                    Label("mail_row_reply".localized, systemImage: "arrowshape.turn.up.left")
+                                }
+                            }
+                            Button(role: .destructive) {
+                                Task {
+                                    if selected?.id == message.id { selected = nil }
+                                    _ = await mail.delete(message)
+                                }
+                            } label: {
+                                Label("mail_delete".localized, systemImage: "trash")
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                Task {
+                                    if selected?.id == message.id { selected = nil }
+                                    _ = await mail.delete(message)
+                                }
+                            } label: {
+                                Label("mail_delete".localized, systemImage: "trash")
+                            }
+                        }
 
                         if index < mail.messages.count - 1 {
                             Rectangle()
@@ -436,6 +463,22 @@ struct MailMessageSheet: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(role: .destructive) {
+                        Task {
+                            let ok = await mail.delete(liveMessage)
+                            if ok { onDismiss() }
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                    }
+                    .accessibilityLabel("mail_delete".localized)
+                }
                 ToolbarItem(placement: .principal) {
                     Text("mail_conversation".localized)
                         .font(.system(size: 15, weight: .semibold))
