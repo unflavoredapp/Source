@@ -160,30 +160,28 @@ enum StoreFetchDecryptJobs {
         let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let displayVersion = trimmedLabel.isEmpty ? app.version : trimmedLabel
 
-        // Forced / web refetch: reuse a completed Library IPA when evid matches.
-        // Evid is authoritative — marketing labels often truncate (9.49 vs 9.49.2)
-        // and must not reject a correct Store build.
+        // Reuse a completed Library IPA when evid (or label) matches.
+        // Evid is authoritative — marketing labels often truncate (9.49 vs 9.49.2).
         let wantedEvid = (pinnedVersionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let reused = UnifiedDownloadManager.shared.findCompletedIPA(
+            bundleIdentifier: app.bundleId,
+            deviceFamily: deviceFamily,
+            versionId: pinnedVersionId,
+            versionLabel: displayVersion
+        ) {
+            // When an evid is pinned, findCompletedIPA already requires an evid match.
+            let gotLabel = IPAMetadata.read(at: reused)?.version.trimmingCharacters(in: .whitespacesAndNewlines) ?? displayVersion
+            let note = wantedEvid.isEmpty ? gotLabel : "\(gotLabel) · evid \(wantedEvid)"
+            await onProgress("Reusing local \(note)", 70)
+            return reused
+        }
         if forceRedownload {
-            if !wantedEvid.isEmpty,
-               let hit = UnifiedDownloadManager.shared.downloadRequests.first(where: {
-                   $0.bundleIdentifier == app.bundleId
-                       && $0.package.deviceFamily == deviceFamily
-                       && !$0.bundleIdentifier.isEmpty
-                       && ($0.versionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == wantedEvid
-                       && $0.runtime.status == .completed
-                       && FileManager.default.fileExists(atPath: $0.localFilePath ?? "")
-               }),
-               let path = hit.localFilePath {
-                let url = URL(fileURLWithPath: path)
-                let gotLabel = IPAMetadata.read(at: url)?.version.trimmingCharacters(in: .whitespacesAndNewlines) ?? displayVersion
-                await onProgress("Reusing local \(gotLabel) · evid \(wantedEvid)", 70)
-                return url
-            }
             let stale = UnifiedDownloadManager.shared.downloadRequests.filter {
                 $0.bundleIdentifier == app.bundleId
                     && $0.package.deviceFamily == deviceFamily
                     && !$0.bundleIdentifier.isEmpty
+                    && (wantedEvid.isEmpty
+                        || ($0.versionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == wantedEvid)
             }
             for req in stale {
                 UnifiedDownloadManager.shared.cancelDownload(request: req)
@@ -278,17 +276,25 @@ enum StoreFetchDecryptJobs {
         DecryptInboxStore.shared.reload()
 
         func matchingJob() -> DecryptJob? {
-            DecryptInboxStore.shared.jobs.first(where: { candidate in
-                if let meta {
-                    let versionOK = wanted.isEmpty
-                        ? candidate.metadata.version == meta.version
-                        : versionsCompatible(candidate.metadata.version, wanted)
-                            || versionsCompatible(candidate.metadata.version, meta.version)
-                    return candidate.metadata.bundleIdentifier == meta.bundleIdentifier
-                        && versionOK
+            let targetPath = ipaURL.standardizedFileURL.path
+            // Prefer exact path / hardlinked Library IPA so marketing-version collisions cannot reuse the wrong job.
+            if let byPath = DecryptInboxStore.shared.jobs.first(where: {
+                $0.url.standardizedFileURL.path == targetPath
+            }) {
+                return byPath
+            }
+            return DecryptInboxStore.shared.jobs.first(where: { candidate in
+                if candidate.url.lastPathComponent == ipaURL.lastPathComponent {
+                    return true
                 }
-                return candidate.url.standardizedFileURL.path == ipaURL.standardizedFileURL.path
-                    || candidate.url.lastPathComponent == ipaURL.lastPathComponent
+                guard let meta else { return false }
+                let versionOK = wanted.isEmpty
+                    ? candidate.metadata.version == meta.version
+                    : versionsCompatible(candidate.metadata.version, wanted)
+                        || versionsCompatible(candidate.metadata.version, meta.version)
+                return candidate.metadata.bundleIdentifier == meta.bundleIdentifier
+                    && versionOK
+                    && candidate.size == ((try? ipaURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize).map(Int64.init) ?? candidate.size
             })
         }
 

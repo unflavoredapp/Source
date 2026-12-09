@@ -18,10 +18,22 @@ class AppStore: ObservableObject {
     /// Last successful silent password reauth per email (avoid hammering Apple mid-queue).
     private var lastSilentReauthAt: [String: Date] = [:]
     private let silentReauthCooldown: TimeInterval = 90
+    /// Emails whose Store passwordToken was rejected mid-flight — force reauth next time.
+    private var invalidatedEmails: Set<String> = []
 
     private init() {
         loadAccounts()
         Task { await restoreSessionIfNeeded() }
+    }
+
+    /// Call when purchase/download returns `passwordTokenExpired` so the warm cookie path cannot reuse a dead token.
+    func markStoreSessionInvalid(for email: String? = nil) {
+        let key = (email ?? selectedAccount?.email)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() ?? ""
+        guard !key.isEmpty else { return }
+        invalidatedEmails.insert(key)
+        lastSilentReauthAt.removeValue(forKey: email ?? selectedAccount?.email ?? key)
     }
 
     private func loadAccounts() {
@@ -267,10 +279,13 @@ class AppStore: ObservableObject {
             throw StoreError.authenticationFailedWithDetails("session_err_no_account".localized)
         }
         let email = account.email
+        let emailKey = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let mustRefresh = force || invalidatedEmails.contains(emailKey)
         let tokenOK = !account.passwordToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         // Warm path — reuse live cookies / recent reauth instead of hitting Apple every fetch.
-        if !force {
+        // Skip when this email was marked invalid after passwordTokenExpired.
+        if !mustRefresh {
             AuthenticationManager.shared.hydrateCookies(for: account)
             if tokenOK, AuthenticationManager.shared.hasLiveAppleCookies() {
                 return (account, false)
@@ -284,7 +299,7 @@ class AppStore: ObservableObject {
 
         guard let password = StoreRequest.shared.storedPassword(for: account.email), !password.isEmpty else {
             AuthenticationManager.shared.hydrateCookies(for: account)
-            if await AuthenticationManager.shared.validateAccount(account) {
+            if !mustRefresh, await AuthenticationManager.shared.validateAccount(account) {
                 return (account, false)
             }
             throw StoreError.authenticationFailedWithDetails("session_err_expired".localized)
@@ -297,6 +312,7 @@ class AppStore: ObservableObject {
             )
             updateAccount(fresh)
             selectedAccount = fresh
+            invalidatedEmails.remove(emailKey)
             lastSilentReauthAt[email] = Date()
             NotificationCenter.default.post(name: .accountStoreTokensRefreshed, object: fresh)
             return (fresh, true)
