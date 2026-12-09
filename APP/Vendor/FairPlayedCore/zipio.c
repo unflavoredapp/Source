@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -263,28 +264,69 @@ int zip_create_from_dir(const char *src_dir, const char *zip_path, char *err, si
         if ((uint64_t)st->st_size >= 0xFFF00000ull) { rc = -1; snprintf(err, errlen, "file too large for non-zip64 entry: %s", rel); break; }
         int ifd = open(e->fts_path, O_RDONLY);
         if (ifd < 0) { rc = -1; snprintf(err, errlen, "open %s: %s", rel, strerror(errno)); break; }
-        w->method = 8;
+
+        // STORE Mach-O + already-compressed assets — deflate wastes CPU and rarely helps.
+        bool store = false;
+        {
+            const char *dot = strrchr(rel, '.');
+            if (dot) {
+                const char *ext = dot + 1;
+                if (!strcasecmp(ext, "png") || !strcasecmp(ext, "jpg") || !strcasecmp(ext, "jpeg")
+                    || !strcasecmp(ext, "gif") || !strcasecmp(ext, "webp") || !strcasecmp(ext, "heic")
+                    || !strcasecmp(ext, "mp3") || !strcasecmp(ext, "mp4") || !strcasecmp(ext, "m4a")
+                    || !strcasecmp(ext, "aac") || !strcasecmp(ext, "mov") || !strcasecmp(ext, "zip")
+                    || !strcasecmp(ext, "gz") || !strcasecmp(ext, "xz") || !strcasecmp(ext, "br")
+                    || !strcasecmp(ext, "car") || !strcasecmp(ext, "ttf") || !strcasecmp(ext, "otf")) {
+                    store = true;
+                }
+            }
+            if (!store) {
+                uint32_t magic = 0;
+                if (pread(ifd, &magic, 4, 0) == 4) {
+                    // MH_MAGIC_64 / MH_MAGIC / FAT_CIGAM / FAT_CIGAM_64
+                    if (magic == 0xFEEDFACFu || magic == 0xFEEDFACEu
+                        || magic == 0xBEBAFECAu || magic == 0xBFBAFECAu
+                        || magic == 0xCAFEBABEu || magic == 0xCAFEBABFu) {
+                        store = true;
+                    }
+                }
+                lseek(ifd, 0, SEEK_SET);
+            }
+        }
+
+        w->method = store ? 0 : 8;
         write_local(f, w);
         uint64_t data_start = (uint64_t)ftello(f);
-        z_stream zs; memset(&zs, 0, sizeof zs);
-        deflateInit2(&zs, 1, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
         uLong c = crc32(0, Z_NULL, 0);
-        ssize_t r; int flush = Z_NO_FLUSH;
-        do {
-            r = read(ifd, in, CHUNK);
-            if (r < 0) { rc = -1; break; }
-            c = crc32(c, in, (uInt)r);
-            w->usize += (uint64_t)r;
-            zs.next_in = in; zs.avail_in = (uInt)r;
-            flush = r == 0 ? Z_FINISH : Z_NO_FLUSH;
+        if (store) {
+            ssize_t r;
+            while ((r = read(ifd, in, CHUNK)) > 0) {
+                c = crc32(c, in, (uInt)r);
+                w->usize += (uint64_t)r;
+                if (fwrite(in, 1, (size_t)r, f) != (size_t)r) { rc = -1; break; }
+            }
+            if (r < 0) rc = -1;
+        } else {
+            z_stream zs; memset(&zs, 0, sizeof zs);
+            deflateInit2(&zs, 1, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+            ssize_t r; int flush = Z_NO_FLUSH;
             do {
-                zs.next_out = outb; zs.avail_out = CHUNK;
-                deflate(&zs, flush);
-                fwrite(outb, 1, CHUNK - zs.avail_out, f);
-            } while (zs.avail_out == 0);
-        } while (flush != Z_FINISH);
-        deflateEnd(&zs);
+                r = read(ifd, in, CHUNK);
+                if (r < 0) { rc = -1; break; }
+                c = crc32(c, in, (uInt)r);
+                w->usize += (uint64_t)r;
+                zs.next_in = in; zs.avail_in = (uInt)r;
+                flush = r == 0 ? Z_FINISH : Z_NO_FLUSH;
+                do {
+                    zs.next_out = outb; zs.avail_out = CHUNK;
+                    deflate(&zs, flush);
+                    fwrite(outb, 1, CHUNK - zs.avail_out, f);
+                } while (zs.avail_out == 0);
+            } while (flush != Z_FINISH);
+            deflateEnd(&zs);
+        }
         close(ifd);
+        if (rc != 0) break;
         w->crc = (uint32_t)c;
         w->csize = (uint64_t)ftello(f) - data_start;
         off_t endpos = ftello(f);

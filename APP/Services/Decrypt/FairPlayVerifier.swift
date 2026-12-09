@@ -188,6 +188,103 @@ enum FairPlayVerifier {
         return data
     }
 
+    /// Same cryptid + entropy/codeWords checks as the IPA path, but reads the
+    /// unpacked `.app` tree so we skip re-inflating crypt ranges from the zip.
+    static func verify(appDir: URL, wasEncrypted: [String: Int]) throws -> FairPlayVerification {
+        let manager = FileManager.default
+        guard let enumerator = manager.enumerator(
+            at: appDir,
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            throw FairPlayDecryptor.DecryptError.verifyFailed("could not enumerate app directory")
+        }
+        var files: [FairPlayFileReport] = []
+        var remaining = 0
+        var failures: [String] = []
+        var total: Int64 = 0
+        let maxVerifySliceCap = 256 << 20
+        let root = appDir.standardizedFileURL.path
+
+        for case let fileURL as URL in enumerator {
+            let attrs = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard attrs?.isRegularFile == true else { continue }
+            let fileSize = Int64(attrs?.fileSize ?? 0)
+            guard fileSize >= 32 else { continue }
+
+            let handle = try? FileHandle(forReadingFrom: fileURL)
+            guard let handle else { continue }
+            defer { try? handle.close() }
+            var data = (try? handle.read(upToCount: min(maxVerifySliceCap, max(64 << 10, Int(fileSize))))) ?? Data()
+            if let offsets = fat64ArchOffsets(data),
+               let maxOffset = offsets.max(),
+               maxOffset + (64 << 10) > data.count,
+               maxOffset < maxVerifySliceCap {
+                try? handle.seek(toOffset: 0)
+                data = (try? handle.read(upToCount: min(maxVerifySliceCap, maxOffset + (64 << 10)))) ?? data
+            }
+            let inspectedSlices = slices(data)
+            guard !inspectedSlices.isEmpty else { continue }
+
+            let maxNeededU64 = inspectedSlices.map { info -> UInt64 in
+                UInt64(max(0, info.sliceOffset)) &+ UInt64(max(0, info.cryptoff)) &+ UInt64(max(0, info.cryptsize))
+            }.max() ?? 0
+            let cappedNeeded = Int(min(maxNeededU64, UInt64(maxVerifySliceCap)))
+            if cappedNeeded > data.count {
+                try? handle.seek(toOffset: 0)
+                data = (try? handle.read(upToCount: cappedNeeded)) ?? data
+            }
+
+            var rel = fileURL.standardizedFileURL.path
+            if rel.hasPrefix(root) {
+                rel = String(rel.dropFirst(root.count))
+                if rel.hasPrefix("/") { rel = String(rel.dropFirst()) }
+            }
+            // Match keys relative to Payload/<App>.app/ as well as bare bundle paths.
+            let expected = wasEncrypted.first { key, _ in
+                matchesRelativePath(rel, expectedKey: key)
+                    || matchesRelativePath(appDir.lastPathComponent + "/" + rel, expectedKey: key)
+            }?.value
+
+            var worstCryptID: UInt32 = 0
+            var worstEntropy = 0.0
+            var minCodeWords = Int.max
+            var inspectedSize = 0
+            for info in inspectedSlices {
+                let (rawStart, startOverflow) = info.sliceOffset.addingReportingOverflow(info.cryptoff)
+                let start = startOverflow ? data.count : rawStart
+                let available = (start >= 0 && start <= data.count) ? (data.count - start) : 0
+                let size = min(max(0, info.cryptsize), available)
+                let crypt = (start >= 0 && start <= data.count && size > 0)
+                    ? data.subdata(in: start..<(start + size))
+                    : Data()
+                let sliceEntropy = entropy(crypt)
+                let sliceWords = codeWords(crypt)
+                if info.cryptid != 0 { worstCryptID = info.cryptid }
+                if sliceEntropy > worstEntropy { worstEntropy = sliceEntropy }
+                if sliceWords < minCodeWords { minCodeWords = sliceWords }
+                if size > inspectedSize { inspectedSize = size }
+            }
+            if minCodeWords == Int.max { minCodeWords = 0 }
+
+            let report = FairPlayFileReport(path: rel,
+                                            cryptsize: inspectedSize,
+                                            entropy: worstEntropy,
+                                            codeWords: minCodeWords,
+                                            cryptid: worstCryptID,
+                                            wasEncrypted: expected != nil)
+            files.append(report)
+            let (nextTotal, totalOverflow) = total.addingReportingOverflow(fileSize)
+            total = totalOverflow ? .max : nextTotal
+            if worstCryptID != 0 { remaining += 1 }
+            if !report.ok { failures.append(report.path) }
+        }
+
+        return FairPlayVerification(files: files, machOCount: files.count,
+                                    encryptedRemaining: remaining, failures: failures,
+                                    totalBytes: total)
+    }
+
     /// Verifies the packaged IPA entry by entry: every 64-bit Mach-O slice must
     /// have `cryptid == 0`, and every slice that was encrypted before must now
     /// look like real code.

@@ -160,8 +160,9 @@ enum StoreFetchDecryptJobs {
         let trimmedLabel = versionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let displayVersion = trimmedLabel.isEmpty ? app.version : trimmedLabel
 
-        // Forced / web refetch: reuse a completed Library IPA only when evid (+ version) match.
-        // Otherwise drop stale rows and pull again so we never decrypt the wrong build.
+        // Forced / web refetch: reuse a completed Library IPA when evid matches.
+        // Evid is authoritative — marketing labels often truncate (9.49 vs 9.49.2)
+        // and must not reject a correct Store build.
         let wantedEvid = (pinnedVersionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if forceRedownload {
             if !wantedEvid.isEmpty,
@@ -175,15 +176,9 @@ enum StoreFetchDecryptJobs {
                }),
                let path = hit.localFilePath {
                 let url = URL(fileURLWithPath: path)
-                let versionOK: Bool = {
-                    guard let meta = IPAMetadata.read(at: url) else { return true }
-                    let got = meta.version.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return got.isEmpty || got == displayVersion
-                }()
-                if versionOK {
-                    await onProgress("Reusing local \(displayVersion) · evid \(wantedEvid)", 70)
-                    return url
-                }
+                let gotLabel = IPAMetadata.read(at: url)?.version.trimmingCharacters(in: .whitespacesAndNewlines) ?? displayVersion
+                await onProgress("Reusing local \(gotLabel) · evid \(wantedEvid)", 70)
+                return url
             }
             let stale = UnifiedDownloadManager.shared.downloadRequests.filter {
                 $0.bundleIdentifier == app.bundleId

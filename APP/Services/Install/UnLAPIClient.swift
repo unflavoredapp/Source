@@ -1371,6 +1371,7 @@ enum UnLAPIClient {
     }()
 
     /// Upload decrypted IPA in ~12 MiB chunks (Apache ProxyTimeout is 3600s on decrypt.team).
+    /// Posts 2–4 chunks in parallel by file offset; server accepts out-of-order parts.
     static func uploadJobArtifact(
         id: String,
         code: String,
@@ -1385,32 +1386,90 @@ enum UnLAPIClient {
         let fileSize = fileSizeNumber.intValue
         guard fileSize >= 0 else { return false }
         let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
+        let parallel = min(4, max(2, totalChunks))
+
+        return await withTaskGroup(of: Bool.self) { group in
+            var nextIndex = 0
+            var inFlight = 0
+            var failed = false
+
+            func enqueue(_ index: Int) {
+                inFlight += 1
+                group.addTask {
+                    await uploadJobArtifactChunkAtOffset(
+                        id: id,
+                        code: code,
+                        fileName: fileName,
+                        fileURL: fileURL,
+                        fileSize: fileSize,
+                        chunkSize: chunkSize,
+                        index: index,
+                        total: totalChunks
+                    )
+                }
+            }
+
+            while nextIndex < totalChunks && inFlight < parallel {
+                enqueue(nextIndex)
+                nextIndex += 1
+            }
+
+            for await ok in group {
+                inFlight -= 1
+                if !ok { failed = true }
+                if failed {
+                    group.cancelAll()
+                    continue
+                }
+                if nextIndex < totalChunks {
+                    enqueue(nextIndex)
+                    nextIndex += 1
+                }
+            }
+            return !failed
+        }
+    }
+
+    private static func uploadJobArtifactChunkAtOffset(
+        id: String,
+        code: String,
+        fileName: String,
+        fileURL: URL,
+        fileSize: Int,
+        chunkSize: Int,
+        index: Int,
+        total: Int
+    ) async -> Bool {
+        let offset = Int64(index) * Int64(chunkSize)
+        let remaining = max(0, Int64(fileSize) - offset)
+        let length = Int(min(Int64(chunkSize), remaining))
+        guard length > 0 || (fileSize == 0 && index == 0) else { return false }
 
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
         defer { try? handle.close() }
-
-        for index in 0..<totalChunks {
-            let data = handle.readData(ofLength: chunkSize)
-            if data.isEmpty && !(fileSize == 0 && index == 0) {
-                return false
-            }
-            var ok = false
-            for attempt in 0..<4 {
-                ok = await uploadJobArtifactChunk(
-                    id: id,
-                    code: code,
-                    fileName: fileName,
-                    chunk: data,
-                    index: index,
-                    total: totalChunks
-                )
-                if ok { break }
-                let delay = UInt64((attempt + 1) * 800_000_000)
-                try? await Task.sleep(nanoseconds: delay)
-            }
-            if !ok { return false }
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+        } catch {
+            return false
         }
-        return true
+        let data = length == 0 ? Data() : handle.readData(ofLength: length)
+        if data.count != length { return false }
+
+        for attempt in 0..<4 {
+            if Task.isCancelled { return false }
+            let ok = await uploadJobArtifactChunk(
+                id: id,
+                code: code,
+                fileName: fileName,
+                chunk: data,
+                index: index,
+                total: total
+            )
+            if ok { return true }
+            let delay = UInt64((attempt + 1) * 800_000_000)
+            try? await Task.sleep(nanoseconds: delay)
+        }
+        return false
     }
 
     private static func uploadJobArtifactChunk(

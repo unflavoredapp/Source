@@ -211,9 +211,12 @@ enum FairPlayDecryptor {
 
         emit(.phase("SINF"))
         emit(.line(profile.consoleNote, .info))
-        // Inventory encrypted Mach-Os before SINF fan-out so we can plant a
-        // SC_Info/<name>.sinf beside every binary — not only Manifest paths.
-        let encryptedMachOs = inventoryEncryptedMachOs(appDir: appDir)
+        // One tree walk: encrypted paths for SINF fan-out + slice counts for verify
+        // + Mach-O totals for progress (replaces three separate scans).
+        let treeFlags = profile.treeFlags
+        let inventory = inventoryAppDir(appDir: appDir, treeFlags: treeFlags)
+        let encryptedMachOs = inventory.encryptedPaths
+        let encryptedSlicesByPath = inventory.encryptedSliceCounts
         let placed = placeManifestSinfs(appDir: appDir)
         if placed > 0 {
             emit(.line("placed \(placed) Manifest SinfPaths", .info))
@@ -221,12 +224,8 @@ enum FairPlayDecryptor {
         let replicated = replicateSinf(appDir: appDir, machos: encryptedMachOs)
         emit(.line("replicated to \(replicated) paths", replicated > 0 ? .info : .warning))
 
-        var totalBytes: Int64 = 0
-        let treeFlags = profile.treeFlags
-        let total = Int(appDir.path.withCString { fp_count_targets_ex($0, &totalBytes, treeFlags) })
-        // Snapshot which slices were encrypted before mremap so post-pack verify
-        // can require real plaintext, not just a cleared cryptid bit.
-        let encryptedSlicesByPath = encryptedSliceCounts(appDir: appDir)
+        let total = inventory.machOCount
+        let totalBytes = inventory.totalBytes
         emit(.phase("DECRYPT"))
         emit(.total(total))
         emit(.totalBytes(totalBytes))
@@ -339,6 +338,35 @@ enum FairPlayDecryptor {
             ))
         }
 
+        // Verify on the unpacked tree before packing — same cryptid/entropy
+        // checks without re-inflating crypt ranges from the zip.
+        emit(.phase("VERIFY"))
+        var verificationSummary: String?
+        var verificationClean: Bool?
+        var encryptedRemaining: Int?
+        do {
+            let result = try FairPlayVerifier.verify(appDir: appDir, wasEncrypted: encryptedSlicesByPath)
+            verificationSummary = result.summary
+            verificationClean = result.isClean
+            encryptedRemaining = result.encryptedRemaining
+            let entropyBits = result.files.filter(\.wasEncrypted).prefix(3)
+                .map { String(format: "%.2f", $0.entropy) }
+                .joined(separator: "/")
+            let line = "verify: \(result.summary)"
+                + (entropyBits.isEmpty ? "" : " · entropy \(entropyBits)")
+            emit(.line(line, result.isClean ? .success : .failure))
+            for failure in result.failures.prefix(8) {
+                emit(.line("verify failed: \(failure)", .failure))
+            }
+            if !result.isClean {
+                throw DecryptError.verifyFailed(result.summary)
+            }
+        } catch let error as DecryptError {
+            throw error
+        } catch {
+            emit(.line("verify skipped: \(error.localizedDescription)", .warning))
+        }
+
         emit(.phase("PACK"))
         let suffix = failedCount > 0 ? "-PARTIAL" : "-decrypted"
         let outURL = outDir.appendingPathComponent("\(stem)\(suffix).ipa")
@@ -367,35 +395,6 @@ enum FairPlayDecryptor {
         let size = (try? manager.attributesOfItem(atPath: outURL.path)[.size] as? Int64) ?? 0
         emit(.line("wrote \(outURL.lastPathComponent)  \(formatBytes(size))", .success))
 
-        emit(.phase("VERIFY"))
-        var verificationSummary: String?
-        var verificationClean: Bool?
-        var encryptedRemaining: Int?
-        do {
-            let result = try FairPlayVerifier.verify(ipa: outURL, wasEncrypted: encryptedSlicesByPath)
-            verificationSummary = result.summary
-            verificationClean = result.isClean
-            encryptedRemaining = result.encryptedRemaining
-            let entropyBits = result.files.filter(\.wasEncrypted).prefix(3)
-                .map { String(format: "%.2f", $0.entropy) }
-                .joined(separator: "/")
-            let line = "verify: \(result.summary)"
-                + (entropyBits.isEmpty ? "" : " · entropy \(entropyBits)")
-            emit(.line(line, result.isClean ? .success : .failure))
-            for failure in result.failures.prefix(8) {
-                emit(.line("verify failed: \(failure)", .failure))
-            }
-            // Refuse to hand back an IPA that still has cryptid ≠ 0 (or failed
-            // the plaintext heuristic). Partial packs are not "done".
-            if !result.isClean {
-                throw DecryptError.verifyFailed(result.summary)
-            }
-        } catch let error as DecryptError {
-            throw error
-        } catch {
-            emit(.line("verify skipped: \(error.localizedDescription)", .warning))
-        }
-
         emit(.phase("DONE"))
 
         return Outcome(
@@ -411,30 +410,48 @@ enum FairPlayDecryptor {
         )
     }
 
-    /// Counts encrypted Mach-O slices under `Payload/*.app`, keyed by path
-    /// relative to the `.app` bundle (matches FairPlayVerifier path matching).
-    private static func encryptedSliceCounts(appDir: URL) -> [String: Int] {
-        var map: [String: Int] = [:]
+    private struct AppInventory {
+        var encryptedPaths: [String] = []
+        var encryptedSliceCounts: [String: Int] = [:]
+        var machOCount: Int = 0
+        var totalBytes: Int64 = 0
+    }
+
+    /// Single enumerator producing SINF paths, verify keys, and progress totals.
+    private static func inventoryAppDir(appDir: URL, treeFlags: Int32) -> AppInventory {
+        var out = AppInventory()
         let manager = FileManager.default
         guard let enumerator = manager.enumerator(
             at: appDir,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
-        ) else { return map }
+        ) else { return out }
         let root = appDir.standardizedFileURL.path
+        let skipWatch = (treeFlags & Int32(FP_TREE_SKIP_WATCH)) != 0
         for case let fileURL as URL in enumerator {
+            // Mirror FP_TREE_SKIP_WATCH: ignore nested Watch companions on phone IPAs.
+            if skipWatch, fileURL.pathComponents.contains("Watch") { continue }
             let infos = MachOScanner.scan(fileURL: fileURL)
-            let encrypted = infos.filter(\.isEncrypted).count
-            guard encrypted > 0 else { continue }
+            guard !infos.isEmpty else { continue }
             var rel = fileURL.standardizedFileURL.path
             if rel.hasPrefix(root) {
                 rel = String(rel.dropFirst(root.count))
                 if rel.hasPrefix("/") { rel = String(rel.dropFirst()) }
             }
             guard !rel.isEmpty else { continue }
-            map[rel] = encrypted
+            out.machOCount += 1
+            let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+            out.totalBytes += size
+            let cryptidNonZero = infos.filter { $0.cryptid != 0 }.count
+            if cryptidNonZero > 0 {
+                out.encryptedPaths.append(rel)
+            }
+            let encrypted = infos.filter(\.isEncrypted).count
+            if encrypted > 0 {
+                out.encryptedSliceCounts[rel] = encrypted
+            }
         }
-        return map
+        return out
     }
 
     private final class EventBox {
@@ -609,32 +626,6 @@ enum FairPlayDecryptor {
             }
         }
         return placed
-    }
-
-    /// Relative paths (to the `.app`) of Mach-Os that still carry cryptid ≠ 0.
-    private static func inventoryEncryptedMachOs(appDir: URL) -> [String] {
-        var paths: [String] = []
-        let manager = FileManager.default
-        guard let enumerator = manager.enumerator(
-            at: appDir,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else { return paths }
-        let root = appDir.standardizedFileURL.path
-        for case let fileURL as URL in enumerator {
-            let infos = MachOScanner.scan(fileURL: fileURL)
-            // Fan-out keys off cryptid alone — license lives beside the binary
-            // even when cryptsize is 0 (flag-only slices).
-            guard infos.contains(where: { $0.cryptid != 0 }) else { continue }
-            var rel = fileURL.standardizedFileURL.path
-            if rel.hasPrefix(root) {
-                rel = String(rel.dropFirst(root.count))
-                if rel.hasPrefix("/") { rel = String(rel.dropFirst()) }
-            }
-            guard !rel.isEmpty else { continue }
-            paths.append(rel)
-        }
-        return paths
     }
 
     @discardableResult

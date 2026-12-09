@@ -8,7 +8,9 @@
 #include <errno.h>
 #include <fts.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -95,6 +97,85 @@ int fp_count_targets(const char *appDir, int64_t *bytes) {
     return fp_count_targets_ex(appDir, bytes, FP_TREE_SKIP_WATCH);
 }
 
+typedef struct {
+    char *path;
+    char *rel;
+    int64_t size;
+} fp_tree_job_t;
+
+typedef struct {
+    fp_tree_job_t *jobs;
+    size_t count;
+    size_t next;
+    pthread_mutex_t lock;
+    fp_tree_ctx_t *tree;
+    int done;
+    int fail;
+    int skip;
+    int cancelled;
+} fp_tree_pool_t;
+
+#define FP_TREE_WORKERS 2
+
+static void *fp_tree_worker(void *arg) {
+    fp_tree_pool_t *pool = (fp_tree_pool_t *)arg;
+    for (;;) {
+        size_t idx;
+        pthread_mutex_lock(&pool->lock);
+        if (pool->cancelled || pool->next >= pool->count) {
+            pthread_mutex_unlock(&pool->lock);
+            break;
+        }
+        idx = pool->next++;
+        pthread_mutex_unlock(&pool->lock);
+
+        fp_tree_job_t *job = &pool->jobs[idx];
+        if (pool->tree->line_cb) pool->tree->line_cb(pool->tree->user, job->rel);
+
+        char tmp[PATH_MAX];
+        int n = snprintf(tmp, sizeof tmp, "%s.fpdec", job->path);
+        if (n <= 0 || (size_t)n >= sizeof tmp) {
+            pthread_mutex_lock(&pool->lock);
+            pool->fail++;
+            pthread_mutex_unlock(&pool->lock);
+            if (pool->tree->entry_cb) pool->tree->entry_cb(pool->tree->user, job->rel, -1, job->size);
+            continue;
+        }
+
+        int r = fp_decrypt_file(job->path, tmp, tree_log, tree_cancel, pool->tree);
+        pthread_mutex_lock(&pool->lock);
+        if (r == 0) {
+            if (rename(tmp, job->path) == 0) {
+                pool->done++;
+                pthread_mutex_unlock(&pool->lock);
+                if (pool->tree->entry_cb) pool->tree->entry_cb(pool->tree->user, job->rel, 0, job->size);
+            } else {
+                unlink(tmp);
+                pool->fail++;
+                pthread_mutex_unlock(&pool->lock);
+                if (pool->tree->entry_cb) pool->tree->entry_cb(pool->tree->user, job->rel, -1, job->size);
+            }
+        } else if (r == -2) {
+            unlink(tmp);
+            pool->cancelled = 1;
+            pthread_mutex_unlock(&pool->lock);
+            break;
+        } else {
+            unlink(tmp);
+            if (r == 1) {
+                pool->skip++;
+                pthread_mutex_unlock(&pool->lock);
+                if (pool->tree->entry_cb) pool->tree->entry_cb(pool->tree->user, job->rel, 1, job->size);
+            } else {
+                pool->fail++;
+                pthread_mutex_unlock(&pool->lock);
+                if (pool->tree->entry_cb) pool->tree->entry_cb(pool->tree->user, job->rel, -1, job->size);
+            }
+        }
+    }
+    return NULL;
+}
+
 int fp_decrypt_tree_ex(const char *appDir,
                        fp_progress_cb cb,
                        fp_line_cb line,
@@ -122,11 +203,18 @@ int fp_decrypt_tree_ex(const char *appDir,
     }
 
     size_t baseLen = strlen(appDir);
-    int done = 0, fail = 0, skip = 0;
-    FTSENT *entry;
+    size_t cap = 64, count = 0;
+    fp_tree_job_t *jobs = calloc(cap, sizeof *jobs);
+    if (!jobs) {
+        fts_close(fts);
+        if (err && errlen > 0) snprintf(err, (size_t)errlen, "oom");
+        return -1;
+    }
 
+    FTSENT *entry;
+    int collect_rc = 0;
     while ((entry = fts_read(fts)) != NULL) {
-        if (shouldCancel && shouldCancel(ctx)) { done = -2; break; }
+        if (shouldCancel && shouldCancel(ctx)) { collect_rc = -2; break; }
         if (skip_subtree(fts, entry, flags)) continue;
         if (entry->fts_info != FTS_F) continue;
         if (!fp_is_macho(entry->fts_path)) continue;
@@ -134,39 +222,81 @@ int fp_decrypt_tree_ex(const char *appDir,
         const char *rel = entry->fts_path + baseLen;
         while (*rel == '/') rel++;
 
-        int64_t size = entry->fts_statp ? (int64_t)entry->fts_statp->st_size : 0;
-
-        if (line) line(ctx, rel);
-
-        char tmp[PATH_MAX];
-        int n = snprintf(tmp, sizeof tmp, "%s.fpdec", entry->fts_path);
-        if (n <= 0 || (size_t)n >= sizeof tmp) {
-            fail++;
-            if (cb) cb(ctx, rel, -1, size);
-            continue;
+        if (count >= cap) {
+            size_t ncap = cap * 2;
+            fp_tree_job_t *nj = realloc(jobs, ncap * sizeof *jobs);
+            if (!nj) { collect_rc = -1; break; }
+            memset(nj + cap, 0, (ncap - cap) * sizeof *jobs);
+            jobs = nj;
+            cap = ncap;
         }
+        jobs[count].path = strdup(entry->fts_path);
+        jobs[count].rel = strdup(rel);
+        jobs[count].size = entry->fts_statp ? (int64_t)entry->fts_statp->st_size : 0;
+        if (!jobs[count].path || !jobs[count].rel) { collect_rc = -1; break; }
+        count++;
+    }
+    fts_close(fts);
 
-        int r = fp_decrypt_file(entry->fts_path, tmp, tree_log, tree_cancel, &tree);
-        if (r == 0) {
-            if (rename(tmp, entry->fts_path) == 0) done++;
-            else { unlink(tmp); fail++; if (cb) cb(ctx, rel, -1, size); continue; }
-            if (cb) cb(ctx, rel, 0, size);
-        } else if (r == -2) {
-            unlink(tmp);
-            done = -2;
-            break;
-        } else {
-            unlink(tmp);
-            if (r == 1) { skip++; if (cb) cb(ctx, rel, 1, size); }
-            else { fail++; if (cb) cb(ctx, rel, -1, size); }
+    if (collect_rc == -2) {
+        for (size_t i = 0; i < count; i++) { free(jobs[i].path); free(jobs[i].rel); }
+        free(jobs);
+        return -2;
+    }
+    if (collect_rc != 0) {
+        for (size_t i = 0; i < count; i++) { free(jobs[i].path); free(jobs[i].rel); }
+        free(jobs);
+        if (err && errlen > 0) snprintf(err, (size_t)errlen, "collect failed");
+        return -1;
+    }
+    if (count == 0) {
+        free(jobs);
+        return 0;
+    }
+
+    // Sort largest first so the main binary starts early on a worker while
+    // smaller frameworks fill the other slot.
+    for (size_t i = 0; i + 1 < count; i++) {
+        for (size_t j = i + 1; j < count; j++) {
+            if (jobs[j].size > jobs[i].size) {
+                fp_tree_job_t tmp = jobs[i];
+                jobs[i] = jobs[j];
+                jobs[j] = tmp;
+            }
         }
     }
 
-    fts_close(fts);
-    if (failed) *failed = fail;
-    if (skipped) *skipped = skip;
-    if (done == -2) return -2;
-    return done;
+    fp_tree_pool_t pool = {
+        .jobs = jobs,
+        .count = count,
+        .next = 0,
+        .tree = &tree,
+        .done = 0,
+        .fail = 0,
+        .skip = 0,
+        .cancelled = 0,
+    };
+    pthread_mutex_init(&pool.lock, NULL);
+
+    int workers = (count < FP_TREE_WORKERS) ? (int)count : FP_TREE_WORKERS;
+    pthread_t threads[FP_TREE_WORKERS];
+    for (int w = 0; w < workers; w++) {
+        if (pthread_create(&threads[w], NULL, fp_tree_worker, &pool) != 0) {
+            pool.cancelled = 1;
+            workers = w;
+            break;
+        }
+    }
+    for (int w = 0; w < workers; w++) pthread_join(threads[w], NULL);
+    pthread_mutex_destroy(&pool.lock);
+
+    for (size_t i = 0; i < count; i++) { free(jobs[i].path); free(jobs[i].rel); }
+    free(jobs);
+
+    if (failed) *failed = pool.fail;
+    if (skipped) *skipped = pool.skip;
+    if (pool.cancelled) return -2;
+    return pool.done;
 }
 
 int fp_decrypt_tree(const char *appDir,
