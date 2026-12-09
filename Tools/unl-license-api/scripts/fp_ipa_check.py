@@ -126,7 +126,16 @@ def main() -> int:
     plain = 0
     noinfo = 0
     rows = []
-    with zipfile.ZipFile(args.ipa) as archive:
+    try:
+        archive = zipfile.ZipFile(args.ipa)
+    except zipfile.BadZipFile as exc:
+        print(f"summary: bad_zip · {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"summary: bad_zip · {exc}", file=sys.stderr)
+        return 2
+
+    with archive:
         names = [n for n in archive.namelist() if not n.endswith("/")]
         for name in names:
             info = archive.getinfo(name)
@@ -158,9 +167,8 @@ def main() -> int:
             candidates = [n for n in names if n.count("/") == 2 and n.startswith("Payload/")
                           and n.split("/")[1].endswith(".app")]
             for name in candidates:
-                with zipfile.ZipFile(args.ipa) as archive:
-                    with archive.open(name) as handle:
-                        blob = entitlement_blob(handle.read())
+                with archive.open(name) as handle:
+                    blob = entitlement_blob(handle.read())
                 if blob:
                     try:
                         parsed = plistlib.loads(blob)

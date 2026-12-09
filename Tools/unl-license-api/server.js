@@ -4821,17 +4821,23 @@ function hostVerifyIpa(ipaPath) {
     });
     const lines = String(out || '').trim().split(/\n/);
     const summary = lines[lines.length - 1] || 'summary: plain';
-    return { ok: true, skipped: false, summary, output: out };
+    return { ok: true, skipped: false, summary, output: out, reason: null };
   } catch (err) {
     const stdout = String((err && err.stdout) || '');
-    const lines = stdout.trim().split(/\n/).filter(Boolean);
-    const summary = lines[lines.length - 1] || String((err && err.message) || err);
-    // Exit 1 from the script means encrypted Mach-O remained.
-    if (err && Number(err.status) === 1) {
-      return { ok: false, skipped: false, summary, output: stdout };
+    const stderr = String((err && err.stderr) || '');
+    const combined = (stdout || stderr || String((err && err.message) || err)).trim();
+    const lines = combined.split(/\n/).filter(Boolean);
+    const summary = lines[lines.length - 1] || combined;
+    const status = err && Number(err.status);
+    // Exit 1 = encrypted Mach-O remained. Exit 2 = not a readable IPA/zip.
+    if (status === 1) {
+      return { ok: false, skipped: false, summary, output: stdout, reason: 'encrypted' };
+    }
+    if (status === 2 || /BadZipFile|not a zip|bad_zip|damaged/i.test(combined)) {
+      return { ok: false, skipped: false, summary, output: combined, reason: 'damaged' };
     }
     // Missing python / crash — do not fail the job on tooling problems.
-    return { ok: null, skipped: true, summary: 'host verify skipped · ' + summary };
+    return { ok: null, skipped: true, summary: 'host verify skipped · ' + summary, reason: null };
   }
 }
 
@@ -5335,6 +5341,11 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
 
   if (verify.ok === false) {
     try { fs.unlinkSync(dest); } catch (_) {}
+    const damaged = verify.reason === 'damaged'
+      || /bad_zip|BadZipFile|not a zip|damaged/i.test(String(verify.summary || ''));
+    const failMsg = damaged
+      ? 'Host verification found a damaged IPA (not a valid zip) · ' + verify.summary
+      : 'Host verification found encrypted Mach-O remaining · ' + verify.summary;
     job.meta = {
       ...(job.meta || {}),
       artifactReady: false,
@@ -5344,14 +5355,16 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
       uploadChunkNext: null,
       uploadPercent: 100,
       progressPercent: 99,
-      progressMessage: 'Host verify failed · encrypted Mach-O remaining',
+      progressMessage: damaged
+        ? 'Host verify failed · IPA looks damaged'
+        : 'Host verify failed · encrypted Mach-O remaining',
       verification: 'failed',
       verificationSummary: verify.summary,
-      encryptedRemaining: null
+      verifyReason: damaged ? 'damaged' : 'encrypted'
     };
     job.status = 'failed';
     job.phase = 'verify_failed';
-    job.error = 'Host verification found encrypted Mach-O remaining · ' + verify.summary;
+    job.error = failMsg;
     job.updatedAt = now;
     job.history.push({
       at: now,
@@ -5473,9 +5486,13 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
 
   // Chunked uploads land in per-index part files so phones can post 2–4
   // chunks in parallel (out of order). One-shot uploads still write a tmp.
+  // Write to *.partial first — createWriteStream creates the path immediately,
+  // so listing bare chunk-N files would race with in-flight siblings and
+  // assemble a truncated IPA (BadZipFile on host verify).
   const partsDir = chunked ? `${dest}.parts` : null;
+  const partFinal = chunked ? path.join(partsDir, `chunk-${chunkIndex}`) : null;
   const tmp = chunked
-    ? path.join(partsDir, `chunk-${chunkIndex}`)
+    ? path.join(partsDir, `chunk-${chunkIndex}.partial`)
     : `${dest}.tmp-${process.pid}-${Date.now()}`;
 
   if (chunked) {
@@ -5524,8 +5541,20 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     settled = true;
     let totalBytes = bytes;
     if (chunked) {
+      // Publish this part only after the body is fully on disk.
+      try {
+        try { fs.unlinkSync(partFinal); } catch (_) {}
+        fs.renameSync(tmp, partFinal);
+      } catch (err) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return res.status(500).json({
+          error: 'chunk_publish_failed',
+          message: String(err && err.message || err)
+        });
+      }
       // Filesystem is source of truth so parallel chunk posts cannot drop
-      // indexes when racing loadDb/saveDb on job.meta.
+      // indexes when racing loadDb/saveDb on job.meta. Only finished
+      // chunk-N names count (not *.partial).
       let receivedList = [];
       try {
         receivedList = fs.readdirSync(partsDir)
