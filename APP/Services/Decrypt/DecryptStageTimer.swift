@@ -141,6 +141,30 @@ struct DecryptStageTimings: Sendable {
         if snap.pagesTotal > 0 {
             diag.append("📄 pages \(snap.pagesOk)/\(snap.pagesTotal) remapped")
         }
+        if !snap.modeWins.isEmpty {
+            let ranked = snap.modeWins.sorted {
+                if $0.value != $1.value { return $0.value > $1.value }
+                return $0.key < $1.key
+            }
+            let parts = ranked.map { "\($0.key) ×\($0.value)" }
+            var path = "🧬 path: " + parts.joined(separator: " · ")
+            if snap.modeFallbacks > 0 {
+                path += " · \(snap.modeFallbacks) fallback(s)"
+            }
+            if snap.ledgerSliceCount > 0 {
+                path += " · \(snap.ledgerSliceCount) slice(s)"
+            }
+            diag.append(path)
+        }
+        for sample in snap.ledgerSamples.prefix(3) {
+            diag.append("🧾 \(sample)")
+        }
+        if snap.ledgerSliceCount > snap.ledgerSamples.count {
+            let more = snap.ledgerSliceCount - min(3, snap.ledgerSamples.count)
+            if more > 0 {
+                diag.append("🧾 … +\(more) more slice ledger line(s) in detail log")
+            }
+        }
         if let device = snap.deviceLine, !device.isEmpty {
             diag.append("📱 \(device)")
         }
@@ -229,6 +253,12 @@ struct DecryptPerfSnapshot: Sendable {
     var peakMbps: Double? = nil
     var pagesOk: UInt64 = 0
     var pagesTotal: UInt64 = 0
+    /// Aggregated winning FairPlay modes: `"R/cryptid2": 34`.
+    var modeWins: [String: Int] = [:]
+    var modeFallbacks: Int = 0
+    var ledgerSliceCount: Int = 0
+    /// Compact sample of per-slice ledger lines (ok verdicts), capped.
+    var ledgerSamples: [String] = []
     var deviceLine: String? = DecryptStageTimings.deviceContextLine()
 }
 
