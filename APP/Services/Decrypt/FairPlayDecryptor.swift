@@ -328,7 +328,7 @@ enum FairPlayDecryptor {
                     pagesOk: box.pagesOk,
                     pagesTotal: box.pagesTotal,
                     modeWins: box.modeWins,
-                    modeFailedAttempts: box.modeFailedAttempts,
+                    modeFallbacks: box.modeFallbacks,
                     modeSkipped: box.modeSkipped,
                     ledgerSliceCount: box.ledgerSliceCount
                 )
@@ -483,7 +483,7 @@ enum FairPlayDecryptor {
                 pagesOk: box.pagesOk,
                 pagesTotal: box.pagesTotal,
                 modeWins: box.modeWins,
-                modeFailedAttempts: box.modeFailedAttempts,
+                modeFallbacks: box.modeFallbacks,
                 modeSkipped: box.modeSkipped,
                 ledgerSliceCount: box.ledgerSliceCount
             )
@@ -582,7 +582,7 @@ enum FairPlayDecryptor {
         private var pagesOkRaw: UInt64 = 0
         private var pagesTotalRaw: UInt64 = 0
         private var modeWinsRaw: [String: Int] = [:]
-        private var modeFailedAttemptsRaw = 0
+        private var modeFallbacksRaw = 0
         private var modeSkippedRaw = 0
         private var ledgerSliceCountRaw = 0
 
@@ -616,9 +616,9 @@ enum FairPlayDecryptor {
             return modeWinsRaw
         }
 
-        var modeFailedAttempts: Int {
+        var modeFallbacks: Int {
             lock.lock(); defer { lock.unlock() }
-            return modeFailedAttemptsRaw
+            return modeFallbacksRaw
         }
 
         var modeSkipped: Int {
@@ -657,9 +657,10 @@ enum FairPlayDecryptor {
                     }
                 }
                 ledgerSliceCountRaw += 1
-                if let failedMatch = text.range(of: #"failed (\d+)"#, options: .regularExpression) {
-                    if let n = Int(text[failedMatch].split(separator: " ").last ?? "") {
-                        modeFailedAttemptsRaw += n
+                // Prefer explicit `fallbacks N` (this-slice prior attempts before win).
+                if let fb = text.range(of: #"fallbacks (\d+)"#, options: .regularExpression) {
+                    if let n = Int(text[fb].split(separator: " ").last ?? "") {
+                        modeFallbacksRaw += n
                     }
                 }
                 if let skippedMatch = text.range(of: #"skipped (\d+)"#, options: .regularExpression) {
@@ -668,7 +669,7 @@ enum FairPlayDecryptor {
                     }
                 }
             }
-            // Per-file winning mode: `path: won R/cryptid2 · slices 1 · failed-attempts 0`
+            // Per-file winning mode: `path: won R/cryptid2 · slices 1 · mode-fallbacks 0`
             if let pathRange = text.range(of: #"path:\s+"#, options: .regularExpression) {
                 let rest = text[pathRange.upperBound...]
                     .trimmingCharacters(in: .whitespacesAndNewlines)

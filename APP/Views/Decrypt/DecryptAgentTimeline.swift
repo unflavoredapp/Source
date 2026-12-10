@@ -6,12 +6,16 @@ struct DecryptAgentChild: Identifiable, Equatable {
     /// Stable across re-parses so rows don't remount every TimelineView tick.
     let id: String
     var text: String
+    /// Raw attempt history (expandable) — used for per-slice forensic detail.
     var raw: [String] = []
+    /// Nested rows (e.g. slices under a binary).
+    var children: [DecryptAgentChild] = []
 
-    init(id: String, text: String, raw: [String] = []) {
+    init(id: String, text: String, raw: [String] = [], children: [DecryptAgentChild] = []) {
         self.id = id
         self.text = text
         self.raw = raw
+        self.children = children
     }
 }
 
@@ -60,7 +64,7 @@ nonisolated enum DecryptAgentStepParser {
                : String(format: "%dm %02ds", Int(t) / 60, Int(t) % 60))
     }
 
-    /// Forensic FairPlay lines that belong under the current binary child (expandable raw).
+    /// Lines that belong under the open binary (path/binary markers or slice forensic detail).
     private static func isBinaryLedgerLine(_ text: String) -> Bool {
         let low = text.lowercased()
         if low.hasPrefix("slice[") { return true }
@@ -72,6 +76,17 @@ nonisolated enum DecryptAgentStepParser {
         if low.hasPrefix("copy:") || low.hasPrefix("open out:") { return true }
         if low.contains("skip remaining cid=") { return true }
         return false
+    }
+
+    private static func sliceIndex(from text: String) -> Int? {
+        guard let match = text.range(of: #"^slice\[(\d+)\]"#, options: .regularExpression) else {
+            return nil
+        }
+        let token = text[match]
+        guard let start = token.firstIndex(of: "["), let end = token.firstIndex(of: "]") else {
+            return nil
+        }
+        return Int(token[token.index(after: start)..<end])
     }
 
     /// Worker start marker: relative Mach-O path emitted before slice work.
@@ -105,6 +120,8 @@ nonisolated enum DecryptAgentStepParser {
         var childSeq = 0
         /// Index of the open binary child under the current Decrypt binaries step.
         var openBinaryChild: Int? = nil
+        /// Index of the open slice under that binary (raw attempts live here).
+        var openSliceChild: Int? = nil
 
         func stepID(_ title: String) -> String { "step-\(out.count)-\(title)" }
         func childID() -> String {
@@ -125,6 +142,7 @@ nonisolated enum DecryptAgentStepParser {
                 }
             }
             openBinaryChild = nil
+            openSliceChild = nil
             out.append(s)
         }
 
@@ -146,6 +164,7 @@ nonisolated enum DecryptAgentStepParser {
             guard let last = out.indices.last else {
                 attach(shortBinaryName(path), raw: path)
                 openBinaryChild = 0
+                openSliceChild = nil
                 return
             }
             let name = shortBinaryName(path)
@@ -153,33 +172,82 @@ nonisolated enum DecryptAgentStepParser {
                 DecryptAgentChild(id: childID(), text: name, raw: [path])
             )
             openBinaryChild = out[last].children.indices.last
+            openSliceChild = nil
         }
 
-        func appendBinaryRaw(_ text: String) {
+        func ensureSlice(_ index: Int) {
             guard let last = out.indices.last,
-                  let idx = openBinaryChild,
-                  out[last].children.indices.contains(idx)
+                  let bIdx = openBinaryChild,
+                  out[last].children.indices.contains(bIdx)
+            else { return }
+            if let sIdx = openSliceChild,
+               out[last].children[bIdx].children.indices.contains(sIdx),
+               out[last].children[bIdx].children[sIdx].text.hasPrefix("slice[\(index)]") {
+                return
+            }
+            let sliceID = "\(out[last].children[bIdx].id)-slice-\(index)"
+            out[last].children[bIdx].children.append(
+                DecryptAgentChild(id: sliceID, text: "slice[\(index)]", raw: [])
+            )
+            openSliceChild = out[last].children[bIdx].children.indices.last
+        }
+
+        func appendBinaryDetail(_ text: String) {
+            guard let last = out.indices.last,
+                  let bIdx = openBinaryChild,
+                  out[last].children.indices.contains(bIdx)
             else {
                 attach(text, raw: text)
                 return
             }
-            out[last].children[idx].raw.append(text)
             let low = text.lowercased()
-            if low.hasPrefix("path:"), let won = text.range(of: #"won\s+\S+"#, options: .regularExpression) {
-                let mode = text[won].dropFirst(3).trimmingCharacters(in: .whitespaces)
-                let base = shortBinaryName(out[last].children[idx].raw.first ?? out[last].children[idx].text)
-                out[last].children[idx].text = "\(base) · \(mode)"
-            }
-            if low.hasPrefix("binary:") {
-                let status: String
-                if low.contains("status ok") { status = "ok" }
-                else if low.contains("status plain") { status = "plain" }
-                else { status = "fail" }
-                let current = out[last].children[idx].text
-                if !current.contains("· \(status)") && !current.hasSuffix(" \(status)") {
-                    out[last].children[idx].text = "\(current) · \(status)"
+
+            // Binary-level summaries stay on the binary row (not under a slice).
+            if low.hasPrefix("path:") || low.hasPrefix("binary:") || low.hasPrefix("copy:") || low.hasPrefix("open out:") {
+                out[last].children[bIdx].raw.append(text)
+                if low.hasPrefix("path:"), let won = text.range(of: #"won\s+\S+"#, options: .regularExpression) {
+                    let mode = text[won].dropFirst(3).trimmingCharacters(in: .whitespaces)
+                    let base = shortBinaryName(out[last].children[bIdx].raw.first ?? out[last].children[bIdx].text)
+                    out[last].children[bIdx].text = "\(base) · \(mode)"
                 }
+                if low.hasPrefix("binary:") {
+                    let status: String
+                    if low.contains("status ok") { status = "ok" }
+                    else if low.contains("status plain") { status = "plain" }
+                    else { status = "fail" }
+                    let current = out[last].children[bIdx].text
+                    if !current.contains("· \(status)") && !current.hasSuffix(" \(status)") {
+                        out[last].children[bIdx].text = "\(current) · \(status)"
+                    }
+                }
+                return
             }
+
+            if let idx = sliceIndex(from: text) {
+                ensureSlice(idx)
+            }
+            guard let sIdx = openSliceChild,
+                  out[last].children[bIdx].children.indices.contains(sIdx)
+            else {
+                out[last].children[bIdx].raw.append(text)
+                return
+            }
+
+            // Compact ledger becomes the slice title; raw keeps full attempt history.
+            if low.contains("ledger:") {
+                if let range = text.range(of: "ledger:") {
+                    let body = text[range.upperBound...]
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let prefix = out[last].children[bIdx].children[sIdx].text
+                        .split(separator: " ", maxSplits: 1).first.map(String.init)
+                        ?? out[last].children[bIdx].children[sIdx].text
+                    out[last].children[bIdx].children[sIdx].text = "\(prefix) · \(body)"
+                }
+                out[last].children[bIdx].children[sIdx].raw.append(text)
+                return
+            }
+
+            out[last].children[bIdx].children[sIdx].raw.append(text)
         }
 
         for line in lines {
@@ -262,13 +330,14 @@ nonisolated enum DecryptAgentStepParser {
                     continue
                 }
                 if isBinaryLedgerLine(text) {
-                    appendBinaryRaw(text)
+                    appendBinaryDetail(text)
                     continue
                 }
             }
 
-            // Don't promote ledger "failed N" count lines into top-level error steps.
+            // Don't promote ledger count lines into top-level error steps.
             let looksLikeLedgerFailCount = low.contains("ledger:") || low.hasPrefix("binary:")
+                || low.contains("this-slice") || low.contains("mode-fallbacks")
             if !looksLikeLedgerFailCount,
                line.level == .failure || low.contains("failed") || low.contains("abort:") {
                 open(DecryptAgentStep(id: stepID("err-\(text.prefix(40))"), icon: "xmark.octagon", title: text, kind: .error), at: time)
@@ -277,7 +346,7 @@ nonisolated enum DecryptAgentStepParser {
             }
             if line.level == .warning || low == "cancelled" {
                 if inDecrypt, openBinaryChild != nil {
-                    appendBinaryRaw(text)
+                    appendBinaryDetail(text)
                 } else if let last = out.indices.last {
                     out[last].children.append(DecryptAgentChild(id: childID(), text: text, raw: [text]))
                 } else {
@@ -425,46 +494,7 @@ struct DecryptAgentStepRow: View {
                         .padding(.bottom, 4)
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(step.children) { c in
-                            VStack(alignment: .leading, spacing: 0) {
-                                Button {
-                                    guard !c.raw.isEmpty else { return }
-                                    withAnimation(.easeInOut(duration: 0.15)) {
-                                        if openRaw.contains(c.id) { openRaw.remove(c.id) } else { openRaw.insert(c.id) }
-                                    }
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Text(c.text)
-                                            .font(.system(size: 12, weight: .regular, design: .monospaced))
-                                            .foregroundStyle(.white.opacity(0.55))
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                        Spacer(minLength: 0)
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(.white.opacity(0.35))
-                                            .rotationEffect(.degrees(openRaw.contains(c.id) ? 90 : 0))
-                                    }
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                if openRaw.contains(c.id) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        ForEach(Array(c.raw.enumerated()), id: \.offset) { _, line in
-                                            Text(line)
-                                                .font(.system(size: 11, design: .monospaced))
-                                                .foregroundStyle(.white.opacity(0.42))
-                                                .fixedSize(horizontal: false, vertical: true)
-                                                .textSelection(.enabled)
-                                        }
-                                    }
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.white.opacity(0.04))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .padding(.bottom, 6)
-                                }
-                            }
+                            DecryptAgentChildRow(child: c, openRaw: $openRaw, depth: 0)
                         }
                     }
                     .padding(.leading, 24)
@@ -473,6 +503,73 @@ struct DecryptAgentStepRow: View {
             }
         }
         .onChangeCompat(of: isActive) { _ in userCollapsed = nil }
+    }
+}
+
+/// Binary row → nested slice rows; expanding a slice reveals raw attempt history.
+private struct DecryptAgentChildRow: View {
+    let child: DecryptAgentChild
+    @Binding var openRaw: Set<String>
+    var depth: Int = 0
+
+    private var canExpand: Bool { !child.raw.isEmpty || !child.children.isEmpty }
+    private var isOpen: Bool { openRaw.contains(child.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                guard canExpand else { return }
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    if isOpen { openRaw.remove(child.id) } else { openRaw.insert(child.id) }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(child.text)
+                        .font(.system(size: depth == 0 ? 12 : 11, weight: .regular, design: .monospaced))
+                        .foregroundStyle(.white.opacity(depth == 0 ? 0.55 : 0.48))
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if canExpand {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.35))
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isOpen {
+                if !child.children.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(child.children) { slice in
+                            DecryptAgentChildRow(child: slice, openRaw: $openRaw, depth: depth + 1)
+                        }
+                    }
+                    .padding(.leading, 12)
+                }
+                if !child.raw.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(child.raw.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.42))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.04))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .padding(.bottom, 6)
+                    .padding(.leading, depth == 0 && !child.children.isEmpty ? 12 : 0)
+                }
+            }
+        }
     }
 }
 

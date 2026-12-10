@@ -151,11 +151,11 @@ struct DecryptStageTimings: Sendable {
             if snap.ledgerSliceCount > 0 {
                 path += " · \(snap.ledgerSliceCount) slice(s)"
             }
-            // Keep failed vs skipped visually distinct — skipped ≠ failed.
-            path += " · failed-attempts \(max(0, snap.modeFailedAttempts))"
+            // mode-fallbacks = prior attempts before a win (not failed slices).
+            path += " · mode-fallbacks \(max(0, snap.modeFallbacks))"
             path += " · skipped \(max(0, snap.modeSkipped)) (not failures)"
             diag.append(path)
-            diag.append("🧾 expand a binary under Decrypt binaries for per-slice ledger")
+            diag.append("🧾 expand a binary → slice for raw attempt history")
         }
         if let device = snap.deviceLine, !device.isEmpty {
             diag.append("📱 \(device)")
@@ -247,8 +247,8 @@ struct DecryptPerfSnapshot: Sendable {
     var pagesTotal: UInt64 = 0
     /// Aggregated winning FairPlay modes: `"R/cryptid2": 34`.
     var modeWins: [String: Int] = [:]
-    /// Modes that were run but did not win (not the same as skipped).
-    var modeFailedAttempts: Int = 0
+    /// Sum of this-slice fallback attempts (modes run before the winning one). Not failed slices.
+    var modeFallbacks: Int = 0
     /// Modes never run because a cid was already doomed (not failures).
     var modeSkipped: Int = 0
     var ledgerSliceCount: Int = 0
