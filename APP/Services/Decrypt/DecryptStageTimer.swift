@@ -50,58 +50,61 @@ struct DecryptStageTimings: Sendable {
         return "⏱ " + (parts + ["Total \(Self.format(buckets.total))"]).joined(separator: " · ")
     }
 
-    /// `📐 Store 27% · Decrypt 12% · Upload 61% of Total` (or stage shares when no Store/Upload).
+    /// Same denominator for every share % — bucket wall times / `pipelineBuckets.total`.
+    /// Labels whether upload is in that denominator (web jobs) or excluded (on-device decrypt).
     var shareLine: String {
         let buckets = pipelineBuckets
         let totalSecs = buckets.total
-        guard totalSecs > 0.0005 else { return "" }
-        let hasE2E = buckets.seconds(for: "Store") != nil || buckets.seconds(for: "Upload") != nil
-        if hasE2E {
-            var parts: [String] = []
+        guard totalSecs > 0.0005, !buckets.stages.isEmpty else { return "" }
+
+        let hasUpload = (buckets.seconds(for: "Upload") ?? 0) > 0
+        let hasStore = (buckets.seconds(for: "Store") ?? 0) > 0
+        let denomLabel: String
+        if hasUpload {
+            denomLabel = "of job total (incl. upload)"
+        } else if hasStore {
+            denomLabel = "of job total (upload excluded)"
+        } else {
+            denomLabel = "of decrypt total (upload excluded)"
+        }
+
+        // Always percentage against the same `totalSecs` (sum of the parts we show).
+        let parts: [String]
+        if hasStore || hasUpload {
+            var e2e: [String] = []
             if let store = buckets.seconds(for: "Store"), store > 0 {
-                parts.append("Store \(Self.percent(store, of: totalSecs))")
+                e2e.append("Store \(Self.percent(store, of: totalSecs))")
             }
             let decrypt = decryptPipelineSeconds
             if decrypt > 0 {
-                parts.append("Decrypt \(Self.percent(decrypt, of: totalSecs))")
+                e2e.append("Decrypt \(Self.percent(decrypt, of: totalSecs))")
             }
             if let upload = buckets.seconds(for: "Upload"), upload > 0 {
-                parts.append("Upload \(Self.percent(upload, of: totalSecs))")
+                e2e.append("Upload \(Self.percent(upload, of: totalSecs))")
             }
-            guard !parts.isEmpty else { return "" }
-            return "📐 " + parts.joined(separator: " · ") + " of Total"
+            parts = e2e
+        } else {
+            parts = buckets.stages.map { "\($0.label) \(Self.percent($0.seconds, of: totalSecs))" }
         }
-        let parts = buckets.stages.map { "\($0.label) \(Self.percent($0.seconds, of: totalSecs))" }
         guard !parts.isEmpty else { return "" }
-        return "📐 " + parts.joined(separator: " · ") + " of Total"
+        return "📐 " + parts.joined(separator: " · ") + " · \(denomLabel)"
     }
 
-    /// Compact multi-line performance block — does not replace `summaryLine` or per-stage detail.
+    /// Compact performance block: user-facing summary first, then diagnostics.
+    /// Does not replace `summaryLine` or per-stage `⏱` detail.
     func performanceLines(_ snap: DecryptPerfSnapshot) -> [String] {
         var lines: [String] = []
 
-        let fairplaySecs = seconds(for: "FairPlay")
-            ?? pipelineBuckets.seconds(for: "FairPlay")
-            ?? (total > 0 ? total : 0)
-        let avg: String
-        if snap.bytes > 0, fairplaySecs > 0.0005 {
-            avg = String(format: "%.1f MB/s", (Double(snap.bytes) / 1_048_576.0) / fairplaySecs)
-        } else {
-            avg = "— MB/s"
-        }
-        var throughput = avg
-        if let peak = snap.peakMbps, peak > 0 {
-            throughput += String(format: " · peak %.1f MB/s", peak)
-        }
-        let binaryPart = snap.binaries == 1
-            ? "1 binary processed"
-            : "\(max(0, snap.binaries)) binaries processed"
-        var counts = "\(binaryPart) · \(max(0, snap.decrypted)) decrypted"
+        // —— User-facing ——
+        var counts = "\(max(0, snap.decrypted)) decrypted"
         if snap.failed > 0 { counts += " · \(snap.failed) failed" }
         if snap.heuristicRejected > 0 {
             counts += " · \(snap.heuristicRejected) heuristic rejected"
         }
-        lines.append("📊 \(throughput) · \(counts)")
+        let binaryPart = snap.binaries == 1
+            ? "1 binary"
+            : "\(max(0, snap.binaries)) binaries"
+        lines.append("📊 \(counts) · \(binaryPart)")
 
         if snap.sourceBytes > 0 || snap.outputBytes > 0 {
             lines.append(
@@ -109,22 +112,41 @@ struct DecryptStageTimings: Sendable {
             )
         }
 
-        if let share = Optional(shareLine), !share.isEmpty {
+        let share = shareLine
+        if !share.isEmpty {
             lines.append(share)
         }
 
+        // —— Diagnostics ——
+        var diag: [String] = []
+        let fairplaySecs = seconds(for: "FairPlay")
+            ?? pipelineBuckets.seconds(for: "FairPlay")
+            ?? (total > 0 ? total : 0)
+        var throughputBits: [String] = []
+        if snap.bytes > 0, fairplaySecs > 0.0005 {
+            let avg = (Double(snap.bytes) / 1_048_576.0) / fairplaySecs
+            throughputBits.append(String(format: "%.1f MB/s avg", avg))
+        }
+        if let peak = snap.peakMbps, peak > 0 {
+            throughputBits.append(String(format: "peak %.1f MB/s", peak))
+        }
+        if !throughputBits.isEmpty {
+            diag.append("📈 " + throughputBits.joined(separator: " · "))
+        }
         if let path = snap.slowestPath, let secs = snap.slowestSeconds, secs > 0.0005 {
             let short = (path as NSString).lastPathComponent
             let label = short.isEmpty ? path : short
-            lines.append("🐢 slowest: \(label) \(Self.format(secs))")
+            diag.append("🐢 slowest: \(label) \(Self.format(secs))")
         }
-
         if snap.pagesTotal > 0 {
-            lines.append("📄 pages \(snap.pagesOk)/\(snap.pagesTotal) remapped")
+            diag.append("📄 pages \(snap.pagesOk)/\(snap.pagesTotal) remapped")
         }
-
         if let device = snap.deviceLine, !device.isEmpty {
-            lines.append("📱 \(device)")
+            diag.append("📱 \(device)")
+        }
+        if !diag.isEmpty {
+            lines.append("— diagnostics —")
+            lines.append(contentsOf: diag)
         }
 
         return lines
