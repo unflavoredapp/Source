@@ -241,6 +241,18 @@ function postChunk(jobId, fileName, index, total, slice) {
       throw new Error(`dup job size mismatch ${dl3.buf.length} != ${payload3.length}`);
     }
 
+    // Resume GET should report completed artifact.
+    const status = await req(
+      'GET',
+      `/v1/jobs/${JOB3}/artifact?code=${encodeURIComponent(CODE)}&total=${total3}`
+    );
+    if (status.status !== 200 || !status.json || !status.json.already) {
+      throw new Error('resume GET missing already-completed state: ' + JSON.stringify(status.json));
+    }
+    if (status.json.ackBytes !== payload3.length) {
+      throw new Error(`resume ackBytes mismatch ${status.json.ackBytes} != ${payload3.length}`);
+    }
+
     console.log('ok artifact-chunks smoke');
     process.exitCode = 0;
   } catch (err) {
