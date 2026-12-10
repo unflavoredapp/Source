@@ -4863,6 +4863,64 @@ function artifactPathFor(jobId) {
   return path.join(ARTIFACTS_DIR, `${safe}.ipa`);
 }
 
+/** Cheap sidecar for live upload % — avoids rewriting licenses.json on every chunk. */
+function uploadProgressPathFor(jobId) {
+  return `${artifactPathFor(jobId)}.upload-progress.json`;
+}
+
+function readUploadProgress(jobId) {
+  try {
+    const raw = fs.readFileSync(uploadProgressPathFor(jobId), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeUploadProgress(jobId, fields) {
+  const dest = uploadProgressPathFor(jobId);
+  const tmp = `${dest}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(fields));
+    fs.renameSync(tmp, dest);
+  } catch (_) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+  }
+}
+
+function clearUploadProgress(jobId) {
+  try { fs.unlinkSync(uploadProgressPathFor(jobId)); } catch (_) {}
+}
+
+/** Concatenate chunk-N part files into one IPA without loading the whole file into RAM. */
+function assembleChunkPartsSync(partsDir, chunkTotal, assembledPath) {
+  const outFd = fs.openSync(assembledPath, 'w');
+  const buf = Buffer.alloc(1024 * 1024);
+  try {
+    for (let i = 0; i < chunkTotal; i++) {
+      const partPath = path.join(partsDir, `chunk-${i}`);
+      if (!fs.existsSync(partPath)) {
+        const err = new Error(`Missing chunk ${i} during assemble`);
+        err.code = 'CHUNK_MISSING';
+        err.missing = i;
+        throw err;
+      }
+      const inFd = fs.openSync(partPath, 'r');
+      try {
+        let n;
+        while ((n = fs.readSync(inFd, buf, 0, buf.length, null)) > 0) {
+          fs.writeSync(outFd, buf, 0, n);
+        }
+      } finally {
+        try { fs.closeSync(inFd); } catch (_) {}
+      }
+    }
+  } finally {
+    try { fs.closeSync(outFd); } catch (_) {}
+  }
+}
+
 function publicJobLogs(job) {
   const history = Array.isArray(job && job.history) ? job.history : [];
   return history.slice(-300).map((row) => {
@@ -4914,6 +4972,9 @@ function appendHistoryMessages(job, now, messages, opts = {}) {
 function publicJobView(job) {
   if (!job) return null;
   const meta = job.meta && typeof job.meta === 'object' ? job.meta : {};
+  const live = (job.phase === 'uploading' || job.status === 'running')
+    ? readUploadProgress(job.id)
+    : null;
   return {
     id: job.id,
     type: job.type,
@@ -4930,11 +4991,15 @@ function publicJobView(job) {
       trackName: meta.trackName || null,
       versionString: meta.versionString || null,
       versionId: meta.versionId || null,
-      progressMessage: meta.progressMessage || null,
+      progressMessage: (live && live.progressMessage) || meta.progressMessage || null,
       progressPercent: meta.progressPercent != null ? meta.progressPercent : null,
-      uploadPercent: meta.uploadPercent != null ? meta.uploadPercent : null,
-      fileName: meta.fileName || null,
-      fileBytes: meta.fileBytes != null ? meta.fileBytes : null,
+      uploadPercent: live && live.uploadPercent != null
+        ? live.uploadPercent
+        : (meta.uploadPercent != null ? meta.uploadPercent : null),
+      fileName: (live && live.fileName) || meta.fileName || null,
+      fileBytes: live && live.fileBytes != null
+        ? live.fileBytes
+        : (meta.fileBytes != null ? meta.fileBytes : null),
       artworkUrl: meta.artworkUrl || null,
       verification: meta.verification || null,
       verificationSummary: meta.verificationSummary || null,
@@ -5470,6 +5535,7 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
     try { fs.unlinkSync(tmp); } catch (_) {}
     return { error: 'write_failed', message: String(err && err.message || err), status: 500 };
   }
+  clearUploadProgress(id);
   const now = new Date().toISOString();
   const safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_');
   const verify = hostVerifyIpa(dest);
@@ -5620,7 +5686,7 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     || `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`
   ).replace(/[^\w.\-]+/g, '_');
 
-  // Chunked uploads land in per-index part files so phones can post 2–4
+  // Chunked uploads land in per-index part files so phones can post several
   // chunks in parallel (out of order). One-shot uploads still write a tmp.
   // Write to *.partial first — createWriteStream creates the path immediately,
   // so listing bare chunk-N files would race with in-flight siblings and
@@ -5730,7 +5796,85 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
       const overallPct = Math.max(Number.isFinite(prevPct) ? prevPct : 0, 99);
       const uploadMsg = `Uploading chunk ${receivedList.length}/${chunkTotal} · upload ${uploadFill}%`;
       const nowUpload = new Date().toISOString();
-      // Reload so progress fields from sibling chunk posts are less likely lost.
+      // Live UI progress via cheap sidecar — do not rewrite licenses.json every chunk.
+      writeUploadProgress(id, {
+        at: nowUpload,
+        fileName,
+        fileBytes: totalBytes,
+        uploadChunkTotal: chunkTotal,
+        uploadChunksReceived: receivedList.length,
+        uploadPercent: uploadFill,
+        progressMessage: `${uploadMsg} · ${overallPct}%`,
+        progressPercent: overallPct
+      });
+
+      if (receivedList.length < chunkTotal) {
+        // Persist DB only on milestones so parallel uploads aren't serialized behind
+        // full licenses.json rewrites (was the main server-side upload stall).
+        const lastSavedPct = Number(job.meta && job.meta.uploadPercent) || 0;
+        const milestone = receivedList.length === 1
+          || uploadFill >= lastSavedPct + 10
+          || receivedList.length === chunkTotal - 1;
+        if (milestone) {
+          const liveDb = loadDb();
+          const liveJob = liveDb.jobs[id] || job;
+          liveJob.meta = {
+            ...(liveJob.meta || {}),
+            fileName,
+            uploadChunkTotal: chunkTotal,
+            uploadChunksReceived: receivedList,
+            uploadChunkNext: receivedList.length,
+            uploadPercent: uploadFill,
+            progressMessage: `${uploadMsg} · ${overallPct}%`,
+            progressPercent: overallPct
+          };
+          liveJob.status = 'running';
+          liveJob.phase = 'uploading';
+          liveJob.error = null;
+          liveJob.updatedAt = nowUpload;
+          liveJob.history = Array.isArray(liveJob.history) ? liveJob.history : [];
+          liveJob.history.push({
+            at: nowUpload,
+            phase: 'uploading',
+            status: 'running',
+            message: uploadMsg,
+            percent: overallPct,
+            uploadPercent: uploadFill
+          });
+          if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
+          liveDb.jobs[id] = liveJob;
+          saveDb(liveDb);
+        }
+        return res.json({
+          ok: true,
+          chunk: chunkIndex,
+          received: receivedList.length,
+          total: chunkTotal,
+          bytes: totalBytes
+        });
+      }
+
+      // Only one request may assemble when the final parallel chunks land together.
+      const lockPath = `${dest}.assemble.lock`;
+      try {
+        fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
+      } catch (err) {
+        if (err && err.code === 'EEXIST') {
+          return res.json({
+            ok: true,
+            chunk: chunkIndex,
+            received: receivedList.length,
+            total: chunkTotal,
+            bytes: totalBytes,
+            assembling: true
+          });
+        }
+        return res.status(500).json({
+          error: 'assemble_lock_failed',
+          message: String(err && err.message || err)
+        });
+      }
+
       const liveDb = loadDb();
       const liveJob = liveDb.jobs[id] || job;
       liveJob.meta = {
@@ -5759,60 +5903,9 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
       if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
       liveDb.jobs[id] = liveJob;
 
-      if (receivedList.length < chunkTotal) {
-        saveDb(liveDb);
-        return res.json({
-          ok: true,
-          chunk: chunkIndex,
-          received: receivedList.length,
-          total: chunkTotal,
-          bytes: totalBytes
-        });
-      }
-
-      // Only one request may assemble when the final parallel chunks land together.
-      const lockPath = `${dest}.assemble.lock`;
-      try {
-        fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
-      } catch (err) {
-        if (err && err.code === 'EEXIST') {
-          saveDb(liveDb);
-          return res.json({
-            ok: true,
-            chunk: chunkIndex,
-            received: receivedList.length,
-            total: chunkTotal,
-            bytes: totalBytes,
-            assembling: true
-          });
-        }
-        return res.status(500).json({
-          error: 'assemble_lock_failed',
-          message: String(err && err.message || err)
-        });
-      }
-
       const assembled = `${dest}.assembled-${process.pid}-${Date.now()}`;
       try {
-        const fd = fs.openSync(assembled, 'w');
-        try {
-          for (let i = 0; i < chunkTotal; i++) {
-            const partPath = path.join(partsDir, `chunk-${i}`);
-            if (!fs.existsSync(partPath)) {
-              fs.closeSync(fd);
-              try { fs.unlinkSync(assembled); } catch (_) {}
-              try { fs.unlinkSync(lockPath); } catch (_) {}
-              return res.status(409).json({
-                error: 'chunk_missing',
-                message: `Missing chunk ${i} during assemble`,
-                missing: i
-              });
-            }
-            fs.writeSync(fd, fs.readFileSync(partPath));
-          }
-        } finally {
-          try { fs.closeSync(fd); } catch (_) {}
-        }
+        assembleChunkPartsSync(partsDir, chunkTotal, assembled);
         try {
           for (const name of fs.readdirSync(partsDir)) {
             try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
@@ -5823,6 +5916,13 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
       } catch (err) {
         try { fs.unlinkSync(assembled); } catch (_) {}
         try { fs.unlinkSync(lockPath); } catch (_) {}
+        if (err && err.code === 'CHUNK_MISSING') {
+          return res.status(409).json({
+            error: 'chunk_missing',
+            message: String(err.message || err),
+            missing: err.missing
+          });
+        }
         return res.status(500).json({
           error: 'assemble_failed',
           message: String(err && err.message || err)
