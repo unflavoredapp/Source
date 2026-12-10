@@ -68,7 +68,7 @@ jobs:
 
       - name: Compile unsigned IPA
         env:
-          APP_NAME: AirShare
+          APP_NAME: MSign
           SCHEME: APP
           CONFIG: Release
           ADHOC_ENTITLEMENTS: ${{ inputs.adhoc_entitlements == false && '0' || '1' }}
@@ -81,12 +81,12 @@ jobs:
       - name: Verify IPA (tunnel + unsigned)
         run: |
           set -euo pipefail
-          IPA=AirShare.ipa
+          IPA=MSign.ipa
           test -f "$IPA"
           rm -rf /tmp/app-ipa-check
           mkdir -p /tmp/app-ipa-check
           unzip -q "$IPA" -d /tmp/app-ipa-check
-          APP_BUNDLE=$(find /tmp/app-ipa-check/Payload -maxdepth 1 -type d -name 'AirShare.app' -print -quit)
+          APP_BUNDLE=$(find /tmp/app-ipa-check/Payload -maxdepth 1 -type d -name 'MSign.app' -print -quit)
           test -n "$APP_BUNDLE"
           test -f "$APP_BUNDLE/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist" | grep -qx 'city.msign.app'
@@ -103,11 +103,11 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
-          name: AirShare
-          path: AirShare.ipa
+          name: MSign
+          path: MSign.ipa
           if-no-files-found: error
 
-      # Phone-first delivery: drop AirShare.ipa into Telegram when secrets are set.
+      # Phone-first delivery: drop MSign.ipa into Telegram when secrets are set.
       # Do not reference secrets in `if:` — that aborts the whole workflow with 0 jobs.
       - name: Send IPA to Telegram
         if: success() && github.event_name != 'pull_request'
@@ -121,16 +121,16 @@ jobs:
             echo "Telegram secrets not configured; skipping delivery"
             exit 0
           fi
-          SIZE=$(du -h AirShare.ipa | awk '{print $1}')
-          CAPTION=$(printf 'AirShare.ipa (%s)\n%s @ %s\n%s' \
+          SIZE=$(du -h MSign.ipa | awk '{print $1}')
+          CAPTION=$(printf 'MSign.ipa (%s)\n%s @ %s\n%s' \
             "$SIZE" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" "${GITHUB_SHA:0:7}")
           curl -fsS \
             -F chat_id="${TELEGRAM_CHAT_ID}" \
             -F caption="${CAPTION}" \
-            -F document=@AirShare.ipa \
+            -F document=@MSign.ipa \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
             >/tmp/telegram-send.json
-          echo "Sent AirShare.ipa to Telegram (${SIZE})"
+          echo "Sent MSign.ipa to Telegram (${SIZE})"
 
       - name: Upload build log
         if: always()
