@@ -612,17 +612,18 @@ struct OnboardingView: View {
             }
             .padding(.bottom, 48)
 
-            // ── Features ─────────────────────────────────────────────────
+            // ── Features (same top/bottom chrome; updated middle capabilities) ─
             VStack(spacing: 26) {
-                FeatureRow(icon: "fingerprint",
-                           title: "Your guest MDID",
-                           subtitle: "Hardware-derived ID — no email, no password")
+                // `touchid` — `fingerprint` is not a reliable SF Symbol and rendered blank.
+                FeatureRow(icon: "lock.open.fill",
+                           title: "Decrypt apps",
+                           subtitle: "FairPlay + Store versions, on-device or worker")
                 FeatureRow(icon: "arrow.down.app.fill",
                            title: "Sign + Install",
                            subtitle: "Full app features, no account required")
-                FeatureRow(icon: "person.crop.circle.badge.plus",
-                           title: "Link a forum account anytime",
-                           subtitle: "Optional — sync across devices, post on forum")
+                FeatureRow(icon: "touchid",
+                           title: "\(AirShareBrand.deviceIdLabel) · \(AirShareBrand.licenseName)",
+                           subtitle: "Device identity with no email or password")
             }
             .offset(y: featuresOffset)
             .opacity(featuresOpacity)
@@ -755,7 +756,12 @@ struct OnboardingView: View {
                 }
                 .padding(.top, 8)
 
-                Spacer(minLength: 0)
+                // Keep the original top chrome (logo → Continue) and bottom
+                // footer; only fill the empty stretch with the MDID explainer.
+                Spacer(minLength: 12)
+
+                mdidWhyCard
+                    .padding(.horizontal, 28)
 
                 VStack(spacing: 4) {
                     HStack(spacing: 4) {
@@ -767,9 +773,64 @@ struct OnboardingView: View {
                         Text("DELvEK.net").font(.system(size: 12, weight: .bold)).foregroundColor(accent)
                     }
                 }
+                .padding(.top, 16)
                 .padding(.bottom, 32)
             }
         }
+    }
+
+    /// AirShare-style identity explainer — why this device has an MDID.
+    private var mdidWhyCard: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(accent)
+                Text("DEVICE PASS")
+                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                    .foregroundColor(accent)
+                    .tracking(0.6)
+                Spacer(minLength: 0)
+                Text(AirShareBrand.deviceIdLabel)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(.gray)
+            }
+
+            Text("Why you have an \(AirShareBrand.deviceIdLabel)")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(effectiveMDID)
+                .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                .foregroundColor(accent)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(accent.opacity(0.12))
+                )
+
+            Text("This \(AirShareBrand.licenseName) code is minted on-device from hardware signals. It unlocks decrypt jobs, signing privileges, and mail — and it comes back after a reinstall. No email, username, or password.")
+                .font(.system(size: 13))
+                .foregroundColor(.white.opacity(0.7))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(white: 0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(accent.opacity(0.28), lineWidth: 1)
+                )
+        )
+        .onTapGesture {
+            UIPasteboard.general.string = effectiveMDID
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        .accessibilityHint("Copies your \(AirShareBrand.deviceIdLabel)")
     }
 
     // ═══════════════════════════════════════════════════════════════════
