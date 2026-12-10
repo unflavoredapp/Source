@@ -122,6 +122,27 @@ function postChunk(jobId, fileName, index, total, slice) {
   );
 }
 
+function postSparse(jobId, fileName, offset, fileSize, slice) {
+  return req(
+    'POST',
+    `/v1/jobs/${jobId}/artifact?code=${encodeURIComponent(CODE)}&fileName=${encodeURIComponent(fileName)}`,
+    {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(slice.length),
+        'X-AS-Code': CODE,
+        'X-AS-Filename': fileName,
+        'X-AS-File-Offset': String(offset),
+        'X-AS-File-Size': String(fileSize),
+        'X-AS-Chunk-Size': String(slice.length),
+        'X-AS-Upload-Id': `${jobId}:sparse:${fileSize}`,
+        'Content-Range': `bytes ${offset}-${offset + slice.length - 1}/${fileSize}`
+      },
+      body: slice
+    }
+  );
+}
+
 (async () => {
   try {
     await waitReady();
@@ -251,6 +272,126 @@ function postChunk(jobId, fileName, index, total, slice) {
     }
     if (status.json.ackBytes !== payload3.length) {
       throw new Error(`resume ackBytes mismatch ${status.json.ackBytes} != ${payload3.length}`);
+    }
+
+    // Sparse offset upload (out-of-order segments).
+    const JOB4 = 'job_smoke_sparse_ooo';
+    const db4 = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+    db4.jobs[JOB4] = {
+      id: JOB4,
+      code: CODE,
+      type: 'decrypt',
+      status: 'claimed',
+      phase: 'uploading',
+      source: 'web',
+      claimedBy: CODE,
+      meta: { bundleId: 'com.example.app', versionString: '4.0', web: true },
+      history: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(dbPath, JSON.stringify(db4, null, 2));
+    const payload4 = (() => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unl-ipa-'));
+      const payload = path.join(dir, 'Payload', 'Smoke.app');
+      fs.mkdirSync(payload, { recursive: true });
+      fs.writeFileSync(path.join(payload, 'Info.plist'), '<?xml version="1.0"?><plist/>');
+      const pad = Buffer.alloc(4 * 1024 * 1024);
+      for (let i = 0; i < pad.length; i++) pad[i] = (i * 31 + 7) & 0xff;
+      fs.writeFileSync(path.join(payload, 'pad.bin'), pad);
+      const ipa = path.join(dir, 'out.ipa');
+      execFileSync('zip', ['-qr', '-0', ipa, 'Payload'], { cwd: dir });
+      const buf = fs.readFileSync(ipa);
+      fs.rmSync(dir, { recursive: true, force: true });
+      return buf;
+    })();
+    const seg = Math.max(256 * 1024, Math.floor(payload4.length / 3));
+    const offsets = [];
+    for (let off = 0; off < payload4.length; off += seg) offsets.push(off);
+    if (offsets.length < 2) throw new Error('sparse ooo needs multiple segments');
+    offsets.reverse();
+    const sparseResults = await Promise.all(offsets.map((off) => {
+      const slice = payload4.subarray(off, Math.min(payload4.length, off + seg));
+      return postSparse(JOB4, 'sparse.ipa', off, payload4.length, slice);
+    }));
+    for (const res of sparseResults) {
+      if (res.status !== 200) throw new Error(`sparse segment failed: ${JSON.stringify(res.json)}`);
+    }
+    const sparseDone = sparseResults.find((r) => r.json && r.json.downloadPath);
+    if (!sparseDone) throw new Error('sparse missing downloadPath');
+    if (!sparseDone.json.job || sparseDone.json.job.status !== 'completed') {
+      throw new Error('sparse not completed');
+    }
+    const dl4 = await req('GET', `/v1/web/decrypt/${JOB4}/download`);
+    if (dl4.status !== 200) throw new Error('sparse download failed ' + dl4.status);
+    if (!dl4.buf.equals(payload4)) throw new Error('sparse bytes mismatch');
+
+    // Sparse resume GET after partial upload.
+    const JOB5 = 'job_smoke_sparse_resume';
+    const db5 = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+    db5.jobs[JOB5] = {
+      id: JOB5,
+      code: CODE,
+      type: 'decrypt',
+      status: 'claimed',
+      phase: 'uploading',
+      source: 'web',
+      claimedBy: CODE,
+      meta: { bundleId: 'com.example.app', versionString: '5.0', web: true },
+      history: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(dbPath, JSON.stringify(db5, null, 2));
+    // Random pad so zip stays large enough to split into real holes.
+    const payload5 = (() => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unl-ipa-'));
+      const payload = path.join(dir, 'Payload', 'Smoke.app');
+      fs.mkdirSync(payload, { recursive: true });
+      fs.writeFileSync(path.join(payload, 'Info.plist'), '<?xml version="1.0"?><plist/>');
+      const pad = Buffer.alloc(3 * 1024 * 1024);
+      for (let i = 0; i < pad.length; i++) pad[i] = (i * 17 + 45) & 0xff;
+      fs.writeFileSync(path.join(payload, 'pad.bin'), pad);
+      const ipa = path.join(dir, 'out.ipa');
+      execFileSync('zip', ['-qr', '-0', ipa, 'Payload'], { cwd: dir });
+      const buf = fs.readFileSync(ipa);
+      fs.rmSync(dir, { recursive: true, force: true });
+      return buf;
+    })();
+    if (payload5.length < 1024 * 1024) {
+      throw new Error(`sparse resume fixture too small: ${payload5.length}`);
+    }
+    const half = Math.floor(payload5.length / 2);
+    const first = payload5.subarray(0, half);
+    const midRes = await postSparse(JOB5, 'resume.ipa', 0, payload5.length, first);
+    if (midRes.status !== 200) throw new Error(`sparse partial failed: ${JSON.stringify(midRes.json)}`);
+    if (!midRes.json || midRes.json.mode !== 'sparse') {
+      throw new Error('expected sparse mode ACK');
+    }
+    if (midRes.json.downloadPath) {
+      throw new Error('partial sparse upload should not finalize yet');
+    }
+    const probe = await req(
+      'GET',
+      `/v1/jobs/${JOB5}/artifact?code=${encodeURIComponent(CODE)}&fileSize=${payload5.length}`
+    );
+    if (probe.status !== 200 || !probe.json || probe.json.mode !== 'sparse') {
+      throw new Error('sparse resume GET failed: ' + JSON.stringify(probe.json));
+    }
+    if (!Array.isArray(probe.json.holes) || !probe.json.holes.length) {
+      throw new Error('sparse resume should report holes');
+    }
+    // Finish remaining holes out of order.
+    const hole = probe.json.holes[0];
+    const restOff = hole[0];
+    const rest = payload5.subarray(restOff, hole[1]);
+    const finish = await postSparse(JOB5, 'resume.ipa', restOff, payload5.length, rest);
+    if (finish.status !== 200 || !finish.json || !finish.json.downloadPath) {
+      throw new Error('sparse resume finish failed: ' + JSON.stringify(finish.json));
+    }
+    const dl5 = await req('GET', `/v1/web/decrypt/${JOB5}/download`);
+    if (dl5.status !== 200 || !dl5.buf.equals(payload5)) {
+      throw new Error('sparse resume download mismatch');
     }
 
     console.log('ok artifact-chunks smoke');
