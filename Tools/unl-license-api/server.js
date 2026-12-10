@@ -4910,7 +4910,15 @@ function writeUploadProgressMonotonic(jobId, fields) {
       if (nextReceived === prevReceived && nextBytes < prevBytes) return false;
     }
   }
-  return writeUploadProgressRaw(jobId, fields);
+  const merged = {
+    ...(prev || {}),
+    ...(fields || {})
+  };
+  // Keep session identity fields if a writer omitted them.
+  if (merged.chunkSize == null && prev && prev.chunkSize != null) merged.chunkSize = prev.chunkSize;
+  if (merged.fileSize == null && prev && prev.fileSize != null) merged.fileSize = prev.fileSize;
+  if (!merged.uploadId && prev && prev.uploadId) merged.uploadId = prev.uploadId;
+  return writeUploadProgressRaw(jobId, merged);
 }
 
 function clearUploadProgress(jobId) {
@@ -5899,10 +5907,128 @@ function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, r
   };
 }
 
+/** Resume / progress snapshot for a chunked artifact upload (filesystem truth). */
+function buildChunkAckPayload({
+  id,
+  chunkIndex = null,
+  chunkTotal,
+  receivedList,
+  totalBytes,
+  skippedBody = false,
+  assembling = false,
+  fileName = null,
+  chunkSize = null,
+  fileSize = null,
+  extra = null
+}) {
+  const receivedIndexes = Array.isArray(receivedList) ? receivedList.slice() : [];
+  const missing = [];
+  for (let i = 0; i < chunkTotal; i++) {
+    if (!receivedIndexes.includes(i)) missing.push(i);
+  }
+  const uploadId = `${id}:${chunkTotal}`;
+  const payload = {
+    ok: true,
+    uploadId,
+    chunk: chunkIndex,
+    received: receivedIndexes.length,
+    receivedIndexes,
+    missing,
+    total: chunkTotal,
+    bytes: totalBytes,
+    ackBytes: totalBytes,
+    fileName: fileName || null,
+    chunkSize: chunkSize != null ? Number(chunkSize) : null,
+    fileSize: fileSize != null ? Number(fileSize) : null,
+    duplicate: !!skippedBody,
+    assembling: !!assembling
+  };
+  if (extra && typeof extra === 'object') Object.assign(payload, extra);
+  return payload;
+}
+
+function inferChunkTotalFromParts(partsDir) {
+  try {
+    let max = -1;
+    for (const name of fs.readdirSync(partsDir)) {
+      const m = /^chunk-(\d+)$/.exec(name);
+      if (!m) continue;
+      const n = Number(m[1]);
+      if (Number.isInteger(n) && n > max) max = n;
+    }
+    return max >= 0 ? max + 1 : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+/**
+ * GET resume state — which chunks the server has already acknowledged.
+ * Phone uses this to skip uploaded parts after a disconnect.
+ */
+app.get(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
+  const code = licenseCodeFrom(req, req.query || {});
+  if (!isLicenseCode(code)) {
+    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const db = loadDb();
+  const job = db.jobs[id];
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+
+  const dest = artifactPathFor(id);
+  if (job.status === 'completed' && job.meta && job.meta.artifactReady && fs.existsSync(dest)) {
+    return res.json({
+      ok: true,
+      already: true,
+      status: 'completed',
+      phase: job.phase || 'uploaded',
+      bytes: job.meta.fileBytes || 0,
+      ackBytes: job.meta.fileBytes || 0,
+      downloadPath: `/v1/web/decrypt/${id}/download`,
+      job: publicJobView(job)
+    });
+  }
+
+  const live = readUploadProgress(id) || {};
+  const partsDir = `${dest}.parts`;
+  let chunkTotal = Number(req.query.total || live.uploadChunkTotal || (job.meta && job.meta.uploadChunkTotal) || 0);
+  if (!Number.isInteger(chunkTotal) || chunkTotal < 1) {
+    chunkTotal = inferChunkTotalFromParts(partsDir);
+  }
+  const receivedList = chunkTotal > 0 ? listFinishedChunks(partsDir, chunkTotal) : [];
+  let ackBytes = 0;
+  for (const idx of receivedList) {
+    try { ackBytes += fs.statSync(path.join(partsDir, `chunk-${idx}`)).size; } catch (_) {}
+  }
+  const payload = buildChunkAckPayload({
+    id,
+    chunkTotal: Math.max(chunkTotal, 1),
+    receivedList,
+    totalBytes: ackBytes,
+    fileName: live.fileName || (job.meta && job.meta.fileName) || null,
+    chunkSize: live.chunkSize != null ? live.chunkSize : null,
+    fileSize: live.fileSize != null ? live.fileSize : null,
+    extra: {
+      status: job.status || null,
+      phase: job.phase || null,
+      progressMessage: (live.progressMessage) || (job.meta && job.meta.progressMessage) || null,
+      uploadPercent: live.uploadPercent != null
+        ? live.uploadPercent
+        : (job.meta && job.meta.uploadPercent != null ? job.meta.uploadPercent : null)
+    }
+  });
+  return res.json(payload);
+});
+
 /**
  * Phone uploads decrypted IPA bytes (raw body).
  * Supports one-shot uploads and chunked uploads (X-AS-Chunk-Index / X-AS-Chunk-Total)
  * so large IPAs survive Apache's short ProxyTimeout.
+ *
+ * Chunk receiver responds from filesystem + sidecar immediately. Durable
+ * licenses.json persistence runs on milestones without blocking the ACK when possible.
  */
 app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   const code = licenseCodeFrom(req, req.query || {});
@@ -5947,6 +6073,9 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     || req.query.fileName
     || `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`
   ).replace(/[^\w.\-]+/g, '_');
+  const declaredChunkSize = Number(req.get('x-as-chunk-size') || req.query.chunkSize || 0) || null;
+  const declaredFileSize = Number(req.get('x-as-file-size') || req.query.fileSize || 0) || null;
+  const uploadIdHeader = String(req.get('x-as-upload-id') || '').trim() || null;
 
   // Chunked uploads land in per-index part files so phones can post several
   // chunks in parallel (out of order). One-shot uploads still write a tmp.
@@ -6010,7 +6139,10 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
             res,
             req,
             bytesHint: existingSize,
-            skippedBody: true
+            skippedBody: true,
+            chunkSize: declaredChunkSize,
+            fileSize: declaredFileSize,
+            uploadId: uploadIdHeader
           });
         };
         req.on('end', afterDrain);
@@ -6065,7 +6197,10 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
         res,
         req,
         bytesHint: bytes,
-        skippedBody: false
+        skippedBody: false,
+        chunkSize: declaredChunkSize,
+        fileSize: declaredFileSize,
+        uploadId: uploadIdHeader
       });
     }
     const done = finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, req);
@@ -6092,7 +6227,10 @@ function finishChunkedUpload({
   res,
   req,
   bytesHint,
-  skippedBody
+  skippedBody,
+  chunkSize = null,
+  fileSize = null,
+  uploadId = null
 }) {
   if (res.headersSent) return;
   // Already finalized — do not re-assemble from leftover parts.
@@ -6107,8 +6245,10 @@ function finishChunkedUpload({
         job: publicJobView(earlyJob),
         downloadPath: `/v1/web/decrypt/${id}/download`,
         bytes: earlyJob.meta.fileBytes || 0,
+        ackBytes: earlyJob.meta.fileBytes || 0,
         already: true,
-        duplicate: !!skippedBody
+        duplicate: !!skippedBody,
+        uploadId: uploadId || `${id}:${chunkTotal}`
       });
     }
   } catch (_) {}
@@ -6154,15 +6294,30 @@ function finishChunkedUpload({
     uploadChunksReceived: receivedList.length,
     uploadPercent: uploadFill,
     progressMessage: `${uploadMsg} · ${overallPct}%`,
-    progressPercent: overallPct
+    progressPercent: overallPct,
+    chunkSize: chunkSize != null ? chunkSize : undefined,
+    fileSize: fileSize != null ? fileSize : undefined,
+    uploadId: uploadId || `${id}:${chunkTotal}`
   });
+
+  const ackBase = {
+    id,
+    chunkIndex,
+    chunkTotal,
+    receivedList,
+    totalBytes,
+    skippedBody,
+    fileName,
+    chunkSize,
+    fileSize
+  };
 
   const allPresent = receivedList.length >= chunkTotal
     && receivedList.length === chunkTotal
     && receivedList.every((n, i) => n === i);
 
   if (!allPresent) {
-    // Persist DB only on milestones; never let a stale parallel writer go backwards.
+    // Persist DB only on milestones — never block the chunk ACK on licenses.json I/O.
     const liveProgress = readUploadProgress(id);
     const lastSavedPct = Number(
       (liveProgress && liveProgress.uploadPercent)
@@ -6173,29 +6328,27 @@ function finishChunkedUpload({
       || uploadFill >= lastSavedPct + 10
       || receivedList.length === chunkTotal - 1;
     if (milestone) {
-      const liveDb = loadDb();
-      const liveJob = liveDb.jobs[id] || job;
-      if (applyUploadMilestoneIfNewer(liveJob, {
+      const milestoneArgs = {
         chunkTotal,
-        receivedList,
+        receivedList: receivedList.slice(),
         uploadFill,
         uploadMsg,
         overallPct,
         fileName,
         nowUpload
-      })) {
-        liveDb.jobs[id] = liveJob;
-        saveDb(liveDb);
-      }
+      };
+      setImmediate(() => {
+        try {
+          const liveDb = loadDb();
+          const liveJob = liveDb.jobs[id] || job;
+          if (applyUploadMilestoneIfNewer(liveJob, milestoneArgs)) {
+            liveDb.jobs[id] = liveJob;
+            saveDb(liveDb);
+          }
+        } catch (_) {}
+      });
     }
-    return res.json({
-      ok: true,
-      chunk: chunkIndex,
-      received: receivedList.length,
-      total: chunkTotal,
-      bytes: totalBytes,
-      duplicate: !!skippedBody
-    });
+    return res.json(buildChunkAckPayload(ackBase));
   }
 
   // Only one request may assemble when the final parallel chunks land together.
@@ -6204,15 +6357,10 @@ function finishChunkedUpload({
     fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
   } catch (err) {
     if (err && err.code === 'EEXIST') {
-      return res.json({
-        ok: true,
-        chunk: chunkIndex,
-        received: receivedList.length,
-        total: chunkTotal,
-        bytes: totalBytes,
-        assembling: true,
-        duplicate: !!skippedBody
-      });
+      return res.json(buildChunkAckPayload({
+        ...ackBase,
+        assembling: true
+      }));
     }
     return res.status(500).json({
       error: 'assemble_lock_failed',

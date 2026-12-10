@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import UIKit
 
 /// Talks to the AS License API for install census, Apple ID binding, and premium cert sync.
@@ -1365,39 +1366,112 @@ enum UnLAPIClient {
         config.waitsForConnectivity = true
         config.allowsCellularAccess = true
         config.networkServiceType = .responsiveData
-        // Match 6-wide chunk posts (+ headroom for retries / TLS).
+        // Headroom for adaptive concurrency up to 8 workers.
         config.httpMaximumConnectionsPerHost = 8
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         return URLSession(configuration: config)
     }()
 
-    /// Upload decrypted IPA in ~24 MiB chunks (Apache ProxyTimeout is 3600s on decrypt.team).
-    /// Posts up to 6 chunks in parallel by file offset; server accepts out-of-order parts.
+    private static let lastUploadMbpsKey = "APP.artifactUpload.lastMbps"
+
+    private struct ArtifactChunkAck: Decodable {
+        let ok: Bool?
+        let already: Bool?
+        let assembling: Bool?
+        let downloadPath: String?
+        let chunk: Int?
+        let received: Int?
+        let receivedIndexes: [Int]?
+        let missing: [Int]?
+        let total: Int?
+        let bytes: Int?
+        let ackBytes: Int?
+        let uploadId: String?
+        let chunkSize: Int?
+        let fileSize: Int?
+        let duplicate: Bool?
+    }
+
+    private struct ChunkUploadOutcome: Sendable {
+        let index: Int
+        let ok: Bool
+        let elapsed: TimeInterval
+        let byteCount: Int
+        let ackBytes: Int
+        let finished: Bool
+    }
+
+    /// Upload decrypted IPA with adaptive concurrency + resumable chunks.
+    /// Chunk size is locked for the session (resume-safe); concurrency adapts 4→8.
+    /// Progress uses server-acknowledged bytes (`ackBytes`), not local send progress.
     static func uploadJobArtifact(
         id: String,
         code: String,
         fileURL: URL,
         fileName: String
     ) async -> Bool {
-        let chunkSize = 24 * 1024 * 1024
         guard
             let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
             let fileSizeNumber = attrs[.size] as? NSNumber
         else { return false }
-        // Prefer Int64 so multi-GB IPAs don't truncate on 32-bit Int bridging.
         let fileSize64 = fileSizeNumber.int64Value
         guard fileSize64 >= 0, fileSize64 <= Int64(Int.max) else { return false }
         let fileSize = Int(fileSize64)
-        let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
-        let parallel = min(6, max(2, totalChunks))
 
-        return await withTaskGroup(of: Bool.self) { group in
-            var nextIndex = 0
+        // Resume probe — skip chunks the server already has.
+        let resume = await fetchArtifactUploadStatus(id: id, code: code, totalHint: nil)
+        if resume?.already == true { return true }
+
+        var chunkSize = initialChunkSizeBytes(fileSize: fileSize)
+        if let priorSize = resume?.chunkSize, priorSize > 0,
+           let priorFile = resume?.fileSize, priorFile == fileSize {
+            chunkSize = priorSize
+        } else if let total = resume?.total, total > 0, (resume?.receivedIndexes?.isEmpty == false) {
+            // Infer locked session size from prior total when sidecar omitted chunkSize.
+            chunkSize = Int(ceil(Double(max(fileSize, 1)) / Double(total)))
+            chunkSize = min(32 * 1024 * 1024, max(4 * 1024 * 1024, chunkSize))
+        }
+
+        let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
+        let uploadId = "\(id):\(fileSize):\(totalChunks)"
+
+        var pending = IndexSet(integersIn: 0..<totalChunks)
+        if let received = resume?.receivedIndexes {
+            for idx in received where pending.contains(idx) {
+                pending.remove(idx)
+            }
+        } else if let missing = resume?.missing, !(resume?.receivedIndexes == nil && missing.isEmpty) {
+            // Prefer explicit missing list when provided without full receivedIndexes.
+            if resume?.total == totalChunks {
+                pending = IndexSet(missing.filter { $0 >= 0 && $0 < totalChunks })
+            }
+        }
+        if pending.isEmpty {
+            // Server may be assembling — probe once more.
+            let again = await fetchArtifactUploadStatus(id: id, code: code, totalHint: totalChunks)
+            return again?.already == true || again?.missing?.isEmpty == true
+        }
+
+        var concurrency = min(4, max(1, pending.count))
+        let minConcurrency = 2
+        let maxConcurrency = 8
+        var ackBytes = max(0, resume?.ackBytes ?? resume?.bytes ?? 0)
+        var recentMbps: [Double] = []
+        if let stored = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double, stored > 0 {
+            recentMbps.append(stored)
+        }
+
+        return await withTaskGroup(of: ChunkUploadOutcome.self) { group in
             var inFlight = 0
             var failed = false
+            var queue = Array(pending).sorted()
 
-            func enqueue(_ index: Int) {
+            func enqueueNext() {
+                guard !failed, !queue.isEmpty, inFlight < concurrency else { return }
+                let index = queue.removeFirst()
                 inFlight += 1
+                let capturedChunkSize = chunkSize
+                let capturedUploadId = uploadId
                 group.addTask {
                     await uploadJobArtifactChunkAtOffset(
                         id: id,
@@ -1405,31 +1479,121 @@ enum UnLAPIClient {
                         fileName: fileName,
                         fileURL: fileURL,
                         fileSize: fileSize,
-                        chunkSize: chunkSize,
+                        chunkSize: capturedChunkSize,
                         index: index,
-                        total: totalChunks
+                        total: totalChunks,
+                        uploadId: capturedUploadId
                     )
                 }
             }
 
-            while nextIndex < totalChunks && inFlight < parallel {
-                enqueue(nextIndex)
-                nextIndex += 1
+            while inFlight < concurrency && !queue.isEmpty {
+                enqueueNext()
             }
 
-            for await ok in group {
+            for await outcome in group {
                 inFlight -= 1
-                if !ok { failed = true }
-                if failed {
+                if outcome.ok {
+                    ackBytes = max(ackBytes, outcome.ackBytes)
+                    if outcome.elapsed > 0.05, outcome.byteCount > 0 {
+                        let mbps = Double(outcome.byteCount) / outcome.elapsed / (1024.0 * 1024.0)
+                        recentMbps.append(mbps)
+                        if recentMbps.count > 8 { recentMbps.removeFirst(recentMbps.count - 8) }
+                        let avg = recentMbps.reduce(0, +) / Double(recentMbps.count)
+                        UserDefaults.standard.set(avg, forKey: lastUploadMbpsKey)
+                        // Fast ACKs → open the window; slow/timeouts → close it.
+                        if outcome.elapsed < 1.8 && avg >= 3.5 {
+                            concurrency = min(maxConcurrency, concurrency + 1)
+                        } else if outcome.elapsed > 8.0 || avg < 0.85 {
+                            concurrency = max(minConcurrency, concurrency - 1)
+                        }
+                        concurrency = min(concurrency, max(1, queue.count + inFlight))
+                    }
+                    if outcome.finished {
+                        group.cancelAll()
+                        return true
+                    }
+                } else {
+                    failed = true
                     group.cancelAll()
                     continue
                 }
-                if nextIndex < totalChunks {
-                    enqueue(nextIndex)
-                    nextIndex += 1
-                }
+                enqueueNext()
             }
-            return !failed
+            if failed { return false }
+            // All queued chunks ACKed — confirm assemble/complete if needed.
+            if ackBytes < fileSize {
+                let finalStatus = await fetchArtifactUploadStatus(id: id, code: code, totalHint: totalChunks)
+                if finalStatus?.already == true { return true }
+                if let missing = finalStatus?.missing, !missing.isEmpty { return false }
+            }
+            return true
+        }
+    }
+
+    private static func initialChunkSizeBytes(fileSize: Int) -> Int {
+        // Session-locked size. Prefer last measured Mbps, then path class.
+        let lastMbps = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double ?? 0
+        if lastMbps >= 8 { return 24 * 1024 * 1024 }
+        if lastMbps >= 3 { return 16 * 1024 * 1024 }
+        if lastMbps >= 1 { return 8 * 1024 * 1024 }
+        if lastMbps > 0 { return 4 * 1024 * 1024 }
+
+        let path = currentNetworkPath()
+        if let path {
+            if path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular) {
+                return 4 * 1024 * 1024
+            }
+            if path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
+                return fileSize >= 400 * 1024 * 1024 ? 24 * 1024 * 1024 : 16 * 1024 * 1024
+            }
+        }
+        return 16 * 1024 * 1024
+    }
+
+    private static func currentNetworkPath() -> NWPath? {
+        let monitor = NWPathMonitor()
+        let queue = DispatchQueue(label: "app.artifact.upload.path")
+        let semaphore = DispatchSemaphore(value: 0)
+        var path: NWPath?
+        monitor.pathUpdateHandler = { value in
+            path = value
+            semaphore.signal()
+        }
+        monitor.start(queue: queue)
+        _ = semaphore.wait(timeout: .now() + 0.35)
+        monitor.cancel()
+        return path
+    }
+
+    private static func fetchArtifactUploadStatus(
+        id: String,
+        code: String,
+        totalHint: Int?
+    ) async -> ArtifactChunkAck? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
+            resolvingAgainstBaseURL: false
+        )
+        var items = [URLQueryItem(name: "code", value: code)]
+        if let totalHint, totalHint > 0 {
+            items.append(URLQueryItem(name: "total", value: String(totalHint)))
+        }
+        components?.queryItems = items
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await artifactUploadSession.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return try JSONDecoder().decode(ArtifactChunkAck.self, from: data)
+        } catch {
+            return nil
         }
     }
 
@@ -1441,38 +1605,72 @@ enum UnLAPIClient {
         fileSize: Int,
         chunkSize: Int,
         index: Int,
-        total: Int
-    ) async -> Bool {
+        total: Int,
+        uploadId: String
+    ) async -> ChunkUploadOutcome {
         let offset = Int64(index) * Int64(chunkSize)
         let remaining = max(0, Int64(fileSize) - offset)
         let length = Int(min(Int64(chunkSize), remaining))
-        guard length > 0 || (fileSize == 0 && index == 0) else { return false }
+        let started = Date()
+        guard length > 0 || (fileSize == 0 && index == 0) else {
+            return ChunkUploadOutcome(index: index, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
 
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            return ChunkUploadOutcome(index: index, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
         defer { try? handle.close() }
         do {
             try handle.seek(toOffset: UInt64(offset))
         } catch {
-            return false
+            return ChunkUploadOutcome(index: index, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
         }
         let data = length == 0 ? Data() : handle.readData(ofLength: length)
-        if data.count != length { return false }
+        if data.count != length {
+            return ChunkUploadOutcome(index: index, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
 
-        for attempt in 0..<4 {
-            if Task.isCancelled { return false }
-            let ok = await uploadJobArtifactChunk(
+        // Retry only this failed chunk (3 attempts).
+        for attempt in 0..<3 {
+            if Task.isCancelled {
+                return ChunkUploadOutcome(index: index, ok: false, elapsed: Date().timeIntervalSince(started), byteCount: data.count, ackBytes: 0, finished: false)
+            }
+            let attemptStarted = Date()
+            if let ack = await uploadJobArtifactChunk(
                 id: id,
                 code: code,
                 fileName: fileName,
                 chunk: data,
                 index: index,
-                total: total
-            )
-            if ok { return true }
-            let delay = UInt64((attempt + 1) * 800_000_000)
+                total: total,
+                chunkSize: chunkSize,
+                fileSize: fileSize,
+                uploadId: uploadId
+            ) {
+                let elapsed = Date().timeIntervalSince(attemptStarted)
+                let ackBytes = max(ack.ackBytes ?? 0, ack.bytes ?? 0)
+                // Only treat as fully done when the server finalized (not merely assembling).
+                let finished = ack.already == true || ack.downloadPath != nil
+                return ChunkUploadOutcome(
+                    index: index,
+                    ok: true,
+                    elapsed: elapsed,
+                    byteCount: data.count,
+                    ackBytes: ackBytes,
+                    finished: finished
+                )
+            }
+            let delay = UInt64((attempt + 1) * 700_000_000)
             try? await Task.sleep(nanoseconds: delay)
         }
-        return false
+        return ChunkUploadOutcome(
+            index: index,
+            ok: false,
+            elapsed: Date().timeIntervalSince(started),
+            byteCount: data.count,
+            ackBytes: 0,
+            finished: false
+        )
     }
 
     private static func uploadJobArtifactChunk(
@@ -1481,8 +1679,11 @@ enum UnLAPIClient {
         fileName: String,
         chunk: Data,
         index: Int,
-        total: Int
-    ) async -> Bool {
+        total: Int,
+        chunkSize: Int,
+        fileSize: Int,
+        uploadId: String
+    ) async -> ArtifactChunkAck? {
         var components = URLComponents(
             url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
             resolvingAgainstBaseURL: false
@@ -1491,7 +1692,7 @@ enum UnLAPIClient {
             URLQueryItem(name: "code", value: code),
             URLQueryItem(name: "fileName", value: fileName)
         ]
-        guard let url = components?.url else { return false }
+        guard let url = components?.url else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 180
@@ -1500,6 +1701,9 @@ enum UnLAPIClient {
         request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
         request.setValue(String(index), forHTTPHeaderField: "X-AS-Chunk-Index")
         request.setValue(String(total), forHTTPHeaderField: "X-AS-Chunk-Total")
+        request.setValue(String(chunkSize), forHTTPHeaderField: "X-AS-Chunk-Size")
+        request.setValue(String(fileSize), forHTTPHeaderField: "X-AS-File-Size")
+        request.setValue(uploadId, forHTTPHeaderField: "X-AS-Upload-Id")
         request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
         AirShareBrand.applyLicenseHeaders(to: &request, code: code)
         do {
@@ -1510,11 +1714,11 @@ enum UnLAPIClient {
                     print("artifact chunk \(index)/\(total) failed: \(body)")
                 }
                 #endif
-                return false
+                return nil
             }
-            return true
+            return try? JSONDecoder().decode(ArtifactChunkAck.self, from: data)
         } catch {
-            return false
+            return nil
         }
     }
 
