@@ -39,6 +39,24 @@ struct DecryptStageTimings: Sendable {
         return "⏱ " + (parts + ["Total \(Self.format(buckets.total))"]).joined(separator: " · ")
     }
 
+    /// Compact throughput line — does not replace `summaryLine` or per-stage detail.
+    /// `📊 54.8 MB/s · 70 binaries processed · 36 decrypted`
+    func performanceSummary(bytes: Int64, binaries: Int, decrypted: Int) -> String {
+        // Prefer FairPlay wall time (mremap work); fall back to collapsed FairPlay bucket / total.
+        let seconds = self.seconds(for: "FairPlay")
+            ?? pipelineBuckets.seconds(for: "FairPlay")
+            ?? (total > 0 ? total : 0)
+        let throughput: String
+        if bytes > 0, seconds > 0.0005 {
+            let mbps = (Double(bytes) / 1_048_576.0) / seconds
+            throughput = String(format: "%.1f MB/s", mbps)
+        } else {
+            throughput = "— MB/s"
+        }
+        let binaryPart = binaries == 1 ? "1 binary processed" : "\(max(0, binaries)) binaries processed"
+        return "📊 \(throughput) · \(binaryPart) · \(max(0, decrypted)) decrypted"
+    }
+
     /// JSON-friendly map for job meta (`stageDurations`).
     var metaDictionary: [String: Double] {
         let buckets = pipelineBuckets

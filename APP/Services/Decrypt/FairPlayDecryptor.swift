@@ -96,6 +96,12 @@ enum FairPlayDecryptor {
         var encryptedRemaining: Int? = nil
         /// Kernel remapped + pages changed, but entropy/landmark verdict said no.
         var heuristicRejected: Int = 0
+        /// Compact `📊 … MB/s · N binaries processed · M decrypted` line.
+        var performanceSummary: String? = nil
+        /// Total Mach-O binaries inventoried (encrypted + plain).
+        var binaryCount: Int = 0
+        /// Sum of inventoried Mach-O file sizes used for MB/s.
+        var processedBytes: Int64 = 0
     }
 
     static func decrypt(
@@ -294,6 +300,12 @@ enum FairPlayDecryptor {
             if !timings.summaryLine.isEmpty {
                 emit(.line(timings.summaryLine, .info))
             }
+            let perf = timings.performanceSummary(
+                bytes: totalBytes,
+                binaries: total,
+                decrypted: 0
+            )
+            emit(.line(perf, .info))
             let copyURL = outDir.appendingPathComponent(ipaURL.lastPathComponent)
             try? manager.removeItem(at: copyURL)
             try manager.copyItem(at: ipaURL, to: copyURL)
@@ -304,7 +316,10 @@ enum FairPlayDecryptor {
                 outputURL: copyURL,
                 elapsed: Date().timeIntervalSince(started),
                 stageTimings: timings,
-                heuristicRejected: 0
+                heuristicRejected: 0,
+                performanceSummary: perf,
+                binaryCount: total,
+                processedBytes: totalBytes
             )
         }
 
@@ -428,6 +443,13 @@ enum FairPlayDecryptor {
         if !timings.summaryLine.isEmpty {
             emit(.line(timings.summaryLine, .info))
         }
+        // Compact throughput + binary totals — keeps the ⏱ stage detail below unchanged.
+        let perf = timings.performanceSummary(
+            bytes: totalBytes,
+            binaries: total,
+            decrypted: Int(decrypted)
+        )
+        emit(.line(perf, .info))
         // One-liners for parsers / web meta (Store + Upload added by the orchestrator).
         for stage in timings.stages {
             emit(.line("⏱ \(stage.label) \(DecryptStageTimings.format(stage.seconds))", .detail))
@@ -443,7 +465,10 @@ enum FairPlayDecryptor {
             verificationSummary: verificationSummary,
             verificationClean: verificationClean,
             encryptedRemaining: encryptedRemaining,
-            heuristicRejected: box.heuristicRejected
+            heuristicRejected: box.heuristicRejected,
+            performanceSummary: perf,
+            binaryCount: total,
+            processedBytes: totalBytes
         )
     }
 
