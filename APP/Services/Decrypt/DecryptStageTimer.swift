@@ -185,11 +185,8 @@ struct DecryptStageTimings: Sendable {
         #else
         let os = ProcessInfo.processInfo.operatingSystemVersionString
         #endif
-        let memBytes = ProcessInfo.processInfo.physicalMemory
-        let memGB = Double(memBytes) / 1_073_741_824.0
-        let mem = memGB >= 10
-            ? String(format: "%.0f GB", memGB)
-            : String(format: "%.0f GB", memGB.rounded())
+        let memGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
+        let mem = String(format: "%.0f GB", memGB.rounded())
         let cores = ProcessInfo.processInfo.activeProcessorCount
         return "\(model) · \(os) · \(mem) · \(cores) cores"
     }
