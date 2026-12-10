@@ -1,14 +1,14 @@
 import CryptoKit
 import Foundation
 
-/// Canonical AirShare brand + build integrity material.
+/// Canonical MSign brand + build integrity material.
 enum AirShareBrand {
-    static let displayName = "AirShare"
-    static let domain = "airshare.lol"
-    static let siteURL = URL(string: "https://airshare.lol")!
+    static let displayName = "MSign"
+    static let domain = "msign.city"
+    static let siteURL = URL(string: "https://msign.city")!
     static let delvekURL = URL(string: "https://delvek.net")!
     static let delvekDomain = "delvek.net"
-    /// AS License / update / admin API origin (DNS + TLS on airshare.lol).
+    /// AS License / update / admin API origin (still served from airshare.lol infra).
     static let apiBaseURL = URL(string: "https://airshare.lol")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
     static var updatesURL: URL { apiBaseURL.appendingPathComponent("updates") }
@@ -21,25 +21,28 @@ enum AirShareBrand {
     static var adminPanelURL: URL { apiBaseURL.appendingPathComponent("panel/") }
     /// Stylized maker credit used in watermarks / footers.
     static let maker = "ᴍƦᴢᴇꜰΛ"
-    static let creditLine = "AirShare.lol Made by ᴍƦᴢᴇꜰΛ"
-    static let poweredLine = "Powered by DELvEK.net"
-    static let bundleID = "lol.airshare.app"
-    static let userAgentPrefix = "AirShare"
+    static let creditLine = "Made by ᴍƦᴢᴇꜰΛ"
+    static let poweredLine = "Powered by MSign.City"
+    static let bundleID = "city.msign.app"
+    static let userAgentPrefix = "MSign"
     /// Product name for the install license / DEVICE PASS.
-    static let licenseName = "AS License"
-    /// Public code prefix — `AS-XXXXX-XXX-XX` (legacy `UnL-…` still accepted).
-    static let licenseCodePrefix = "AS"
-    static let adminName = "AS Admin"
+    static let licenseName = "MS License"
+    /// Public code prefix — `MS-XXXXX-XXX-XX` (legacy `AS-…` / `UnL-…` still accepted).
+    static let licenseCodePrefix = "MS"
+    static let adminName = "MS Admin"
+    /// Device install id label shown in Settings support footer.
+    static let deviceIdLabel = "MDID"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
-    static let sealMaterial = Data("airshare.lol/AirShare-seal/v1".utf8)
+    static let sealMaterial = Data("msign.city/MSign-seal/v1".utf8)
 
     /// Brand mark embedded into integrity hashes so stripped/rebranded builds diverge.
-    static let tamperMark = "AirShare.lol|ᴍƦᴢᴇꜰΛ|v1"
+    static let tamperMark = "MSign.City|ᴍƦᴢᴇꜰΛ|v1"
 
-    /// Attach AS (+ legacy UnL) license code headers on API requests.
+    /// Attach MS (+ legacy AS / UnL) license code headers on API requests.
     static func applyLicenseHeaders(to request: inout URLRequest, code: String) {
-        request.setValue(code, forHTTPHeaderField: "X-AS-Code")
+        request.setValue(code, forHTTPHeaderField: "X-MS-Code")
+        request.setValue(code, forHTTPHeaderField: "X-AS-Code") // legacy alias
         request.setValue(code, forHTTPHeaderField: "X-UnL-Code") // legacy alias for older installs
     }
 }

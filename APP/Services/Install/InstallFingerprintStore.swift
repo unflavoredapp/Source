@@ -36,7 +36,7 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
 /// Local install fingerprint + license code minted once per sideload.
 /// Never includes Apple ID or password.
 struct InstallFingerprintLog: Codable, Equatable {
-    /// Public license / tracking code — `AS-xxxxx-xxx-xx` (legacy `UnL-…` still valid).
+    /// Public license / tracking code — `MS-xxxxx-xxx-xx` (legacy `AS-…` / `UnL-…` still valid).
     let code: String
     /// Same as `code` (kept for older payloads that stored a separate core).
     let core: String
@@ -51,7 +51,7 @@ struct InstallFingerprintLog: Codable, Equatable {
     let timezone: String
     let seedA: String
     let seedB: String
-    /// Internal sealed hex (not shown in the public AS License code).
+    /// Internal sealed hex (not shown in the public MS License code).
     let sealA: String
     let sealB: String
 
@@ -69,7 +69,7 @@ struct InstallFingerprintLog: Codable, Equatable {
         ]
     }
 
-    /// Collapse any longer minted form down to `AS-xxxxx-xxx-xx` (or legacy `UnL-…`).
+    /// Collapse any longer minted form down to `MS-xxxxx-xxx-xx` (or legacy `AS-…` / `UnL-…`).
     func normalized() -> InstallFingerprintLog {
         let short = Self.shortCode(from: code) ?? code
         guard short != code || short != core else { return self }
@@ -93,14 +93,17 @@ struct InstallFingerprintLog: Codable, Equatable {
     }
 
     static func shortCode(from value: String) -> String? {
-        // AS-XXXXX-XXX-XX or legacy UnL-XXXXX-XXX-XX (optional trailing junk trimmed)
+        // MS-XXXXX-XXX-XX (current), AS-… / UnL-… (legacy; keep prefix so server census matches)
         let parts = value.split(separator: "-").map(String.init)
         guard parts.count >= 4 else { return nil }
         let rawPrefix = parts[0]
         let prefix: String
         switch rawPrefix.uppercased() {
-        case "AS":
+        case "MS":
             prefix = AirShareBrand.licenseCodePrefix
+        case "AS":
+            // Preserve already-minted AS License codes — do not rewrite to MS.
+            prefix = "AS"
         case "UNL":
             // Preserve legacy casing for already-minted DEVICE PASS codes.
             prefix = "UnL"

@@ -89,8 +89,9 @@ jobs:
           APP_BUNDLE=$(find /tmp/app-ipa-check/Payload -maxdepth 1 -type d -name 'AirShare.app' -print -quit)
           test -n "$APP_BUNDLE"
           test -f "$APP_BUNDLE/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist" | grep -qx 'lol.airshare.app'
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP_BUNDLE/Info.plist" | grep -qx 'AirShare' || true
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist" | grep -qx 'city.msign.app'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP_BUNDLE/Info.plist" | grep -qx 'MSign' || true
+          test "$(basename "$APP_BUNDLE")" = 'MSign.app'
           test -d "$APP_BUNDLE/PlugIns/APPDeviceTunnel.appex"
           if [ -f "$APP_BUNDLE/embedded.mobileprovision" ]; then
             echo "ERROR: embedded.mobileprovision exists in unsigned IPA"

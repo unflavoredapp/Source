@@ -325,13 +325,13 @@ struct SettingsMailAdminView: View {
             bodyText = "Premium is live on this device. Certificates and premium features are unlocked."
         case "role_changed":
             subject = "Role updated"
-            bodyText = "Your AirShare role on this device was updated. Reply here if you need anything."
+            bodyText = "Your \(AirShareBrand.displayName) role on this device was updated. Reply here if you need anything."
         case "welcome":
-            subject = "Welcome to AirShare"
-            bodyText = "Thanks for installing AirShare. This inbox is yours — reply here anytime, or open a Request if you need help."
+            subject = "Welcome to \(AirShareBrand.displayName)"
+            bodyText = "Thanks for installing \(AirShareBrand.displayName). This inbox is yours — reply here anytime, or open a Request if you need help."
         case "staff_recruitment":
-            subject = "Join AS Staff?"
-            bodyText = "Want to help run AirShare?\n\nAS Staff can answer user requests in Mail. Reply YES if you’re interested — an admin will review and enable AS Staff on this install."
+            subject = "Join MS Staff?"
+            bodyText = "Want to help run \(AirShareBrand.displayName)?\n\nMS Staff can answer user requests in Mail. Reply YES if you’re interested — an admin will review and enable MS Staff on this install."
         default:
             break
         }
@@ -581,7 +581,7 @@ struct SettingsMailAdminView: View {
     private func replyBubble(_ reply: UnLAPIClient.AdminMailReply, messageID: String) -> some View {
         let isAdmin = reply.isAdmin
         let label = isAdmin
-            ? (reply.from ?? "AirShare")
+            ? (reply.from ?? AirShareBrand.displayName)
             : (reply.code ?? reply.from ?? "—")
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
