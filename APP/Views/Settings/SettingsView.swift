@@ -121,14 +121,6 @@ struct SettingsView: View {
                                     .environmentObject(themeManager)
                                     .environmentObject(tabBarStyleManager)
                             )
-                            divider
-                            settingsLink(
-                                title: "live_island".localized,
-                                subtitle: "live_island_desc".localized,
-                                systemImage: "iphone.gen3",
-                                destination: SettingsIslandView()
-                                    .environmentObject(themeManager)
-                            )
                             if installFingerprint.privilege == .operatorRole {
                                 divider
                                 settingsLink(
@@ -143,24 +135,6 @@ struct SettingsView: View {
                         }
 
                         settingsSection(header: "settings_section_support".localized) {
-                            settingsLink(
-                                title: "mail_title".localized,
-                                subtitle: mailSubtitle,
-                                systemImage: "envelope.fill",
-                                destination: SettingsMailView()
-                                    .environmentObject(themeManager)
-                                    .environmentObject(tabBarStyleManager)
-                            )
-                            divider
-                            settingsLink(
-                                title: "settings_help".localized,
-                                subtitle: "settings_help_hint".localized,
-                                systemImage: "questionmark.circle",
-                                destination: SettingsHelpHubView()
-                                    .environmentObject(themeManager)
-                                    .environmentObject(tabBarStyleManager)
-                            )
-                            divider
                             supportExternalRow(
                                 title: "settings_support_site_title".localized,
                                 subtitle: "settings_support_site_subtitle".localized,
@@ -300,13 +274,6 @@ struct SettingsView: View {
         }
         .buttonStyle(PlainButtonStyle(), sound: .tick)
         .accessibilityLabel("apple_id".localized)
-    }
-
-    private var mailSubtitle: String {
-        if mail.unreadCount > 0 {
-            return "mail_unread_count".localized(arguments: ["count": "\(mail.unreadCount)"])
-        }
-        return "mail_settings_hint".localized
     }
 
     private var divider: some View {
@@ -588,93 +555,58 @@ struct SettingsView: View {
         .buttonStyle(PlainButtonStyle(), sound: .tick)
     }
 
-    /// Member + MDID footer — compact status strip under Support.
+    /// MDID footer — compact status strip under Support.
     private var supportAccountFooter: some View {
-        let look = contentLook.look
         let role = installFingerprint.privilege
         let adidLabel = "\("settings_support_adid_prefix".localized): \(installFingerprint.code)"
         let memberTint = roleBadgeColor(role)
-        return VStack(alignment: .center, spacing: 8) {
-            Button {
-                UISelectionFeedbackGenerator().selectionChanged()
-                ThemePaletteController.shared.panelShown = false
-                AccountChromeController.shared.panelShown = true
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(roleFooterTitle(role))
-                        .font(look.bodyFont(size: 14, weight: .semibold))
-                    Image(systemName: "key.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .opacity(0.85)
+        return HStack(spacing: 0) {
+            Text(roleBadgeTitle(role))
+                .font(.system(size: 10, weight: .bold))
+                .tracking(0.6)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(memberTint)
+
+            Text(adidLabel)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .onTapGesture {
+                    installFingerprint.copyCode()
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
                 }
-                .foregroundStyle(memberTint)
+                .accessibilityLabel(adidLabel)
+
+            Button {
+                Task {
+                    await installFingerprint.syncWithServer(
+                        appleIDEmail: appStore.selectedAccount?.email
+                    )
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.trailing, 8)
+                    .padding(.leading, 2)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(
-                appStore.selectedAccount != nil
-                    ? "settings_support_manage_account".localized
-                    : "settings_support_create_account".localized
-            )
-
-            HStack(spacing: 0) {
-                Text(roleBadgeTitle(role))
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.6)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(memberTint)
-
-                Text(adidLabel)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .onTapGesture {
-                        installFingerprint.copyCode()
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    }
-                    .accessibilityLabel(adidLabel)
-
-                Button {
-                    Task {
-                        await installFingerprint.syncWithServer(
-                            appleIDEmail: appStore.selectedAccount?.email
-                        )
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .padding(.trailing, 8)
-                        .padding(.leading, 2)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("settings_support_refresh_license".localized)
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(0.08))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .accessibilityLabel("settings_support_refresh_license".localized)
         }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .frame(maxWidth: .infinity)
         .padding(.top, 6)
         .padding(.bottom, 2)
-    }
-
-    private func roleFooterTitle(_ role: UnLPrivilege) -> String {
-        switch role {
-        case .standard:
-            return "settings_support_role_member_title".localized
-        case .vip, .licensed, .operatorRole:
-            return role.title
-        }
     }
 
     private func roleBadgeTitle(_ role: UnLPrivilege) -> String {
