@@ -192,6 +192,55 @@ function postChunk(jobId, fileName, index, total, slice) {
     }
     if (!dl2.buf.equals(payload2)) throw new Error('ooo bytes mismatch');
 
+    // Idempotent duplicate of an already-completed upload's final chunk.
+    const last = total2 - 1;
+    const lastSlice = payload2.subarray(last * chunkSize, Math.min(payload2.length, (last + 1) * chunkSize));
+    const dup = await postChunk(JOB2, 'ooo.ipa', last, total2, lastSlice);
+    if (dup.status !== 200) throw new Error(`duplicate chunk failed: ${JSON.stringify(dup.json)}`);
+    if (!(dup.json && (dup.json.already || dup.json.job))) {
+      throw new Error('duplicate should return already-completed job');
+    }
+
+    // Fresh job: resubmit the same middle chunk twice before finishing (idempotent).
+    const JOB3 = 'job_smoke_chunk_dup';
+    const db3 = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+    db3.jobs[JOB3] = {
+      id: JOB3,
+      code: CODE,
+      type: 'decrypt',
+      status: 'claimed',
+      phase: 'uploading',
+      source: 'web',
+      claimedBy: CODE,
+      meta: { bundleId: 'com.example.app', versionString: '3.0', web: true },
+      history: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(dbPath, JSON.stringify(db3, null, 2));
+    const payload3 = makeIpa(0x43, 5 * 1024 * 1024);
+    const total3 = Math.ceil(payload3.length / chunkSize);
+    const mid = Math.min(1, total3 - 1);
+    const midSlice = payload3.subarray(mid * chunkSize, Math.min(payload3.length, (mid + 1) * chunkSize));
+    const firstMid = await postChunk(JOB3, 'dup.ipa', mid, total3, midSlice);
+    if (firstMid.status !== 200) throw new Error(`mid chunk failed: ${JSON.stringify(firstMid.json)}`);
+    const secondMid = await postChunk(JOB3, 'dup.ipa', mid, total3, midSlice);
+    if (secondMid.status !== 200) throw new Error(`mid duplicate failed: ${JSON.stringify(secondMid.json)}`);
+    for (let i = 0; i < total3; i++) {
+      if (i === mid) continue;
+      const slice = payload3.subarray(i * chunkSize, Math.min(payload3.length, (i + 1) * chunkSize));
+      const res = await postChunk(JOB3, 'dup.ipa', i, total3, slice);
+      if (res.status !== 200) throw new Error(`dup job chunk ${i} failed: ${JSON.stringify(res.json)}`);
+      if (i === total3 - 1 || (mid === total3 - 1 && i === total3 - 2)) {
+        // finalization may land on whichever request completes the set
+      }
+    }
+    const dl3 = await req('GET', `/v1/web/decrypt/${JOB3}/download`);
+    if (dl3.status !== 200) throw new Error('dup job download failed ' + dl3.status);
+    if (dl3.buf.length !== payload3.length) {
+      throw new Error(`dup job size mismatch ${dl3.buf.length} != ${payload3.length}`);
+    }
+
     console.log('ok artifact-chunks smoke');
     process.exitCode = 0;
   } catch (err) {
