@@ -216,10 +216,13 @@ struct SettingsAboutView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 8)
 
-            Text(AirShareBrand.creditLine)
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
+            UnLCreditFooter(
+                accent: themeManager.accentColor,
+                titleColor: .secondary,
+                titleSize: 11,
+                subtitleSize: 9,
+                compact: true
+            )
         }
         .padding(.top, 8)
     }

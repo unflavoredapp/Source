@@ -150,6 +150,7 @@ struct OnboardingView: View {
             Text("onboarding_detecting_footer".localized)
                 .font(.system(size: 12))
                 .foregroundStyle(.white.opacity(0.4))
+                .multilineTextAlignment(.center)
                 .padding(.bottom, 12)
         }
     }
@@ -411,7 +412,7 @@ struct OnboardingView: View {
 
                             HStack(spacing: 6) {
                                 Text("onboarding_powered_by".localized).foregroundStyle(.white.opacity(0.5))
-                                Text("DELvEK.net")
+                                Text("MSign.City")
                                     .fontWeight(.bold)
                                     .foregroundStyle(accent)
                             }

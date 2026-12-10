@@ -109,10 +109,13 @@ struct SettingsMailAdminView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(.orange)
                 }
-                Text(AirShareBrand.creditLine)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(metaColor.opacity(0.7))
-                    .frame(maxWidth: .infinity)
+                UnLCreditFooter(
+                    accent: themeManager.accentColor,
+                    titleColor: metaColor.opacity(0.85),
+                    titleSize: 11,
+                    subtitleSize: 9,
+                    compact: true
+                )
             }
             .padding(.horizontal, 20)
             .padding(.top, 10)

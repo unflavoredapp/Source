@@ -39,7 +39,7 @@
 "download" = "Download";
 "install" = "INSTALL";
 "card_footer_install" = "Install";
-"powered_by_delvek" = "Made by ᴍƦᴢᴇꜰΛ · Powered by MSign.City";
+"powered_by_delvek" = "Made by ᴍƦᴢᴇꜰΛ\nPowered by MSign.City";
 "update" = "Update";
 "all" = "All";
 "none" = "None";
@@ -511,7 +511,7 @@
 "onboarding_continue" = "Continue";
 "onboarding_scanning_title" = "Detecting your device";
 "onboarding_scanning_detail" = "Building your local AirShare identity…";
-"onboarding_detecting_footer" = "Made by ᴍƦᴢᴇꜰΛ · Powered by MSign.City";
+"onboarding_detecting_footer" = "Made by ᴍƦᴢᴇꜰΛ\nPowered by MSign.City";
 "onboarding_headline_sign" = "Sign anything.\n";
 "onboarding_headline_local" = "Keep it local.";
 "onboarding_subhead" = "Your signing environment lives on this device. No account needed.";

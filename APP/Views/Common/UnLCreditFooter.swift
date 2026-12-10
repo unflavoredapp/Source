@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// Shared credit stack: Made by ᴍƦᴢᴇꜰΛ · Powered by MSign.City.
+/// Shared credit stack — two lines:
+///   Made by ᴍƦᴢᴇꜰΛ
+///   Powered by MSign.City
 struct UnLCreditFooter: View {
     var accent: Color
     var titleColor: Color = .orange
@@ -24,6 +26,7 @@ struct UnLCreditFooter: View {
 
     var body: some View {
         VStack(spacing: compact ? 1 : 2) {
+            // Line 1 — Made by
             Text(AirShareBrand.creditLine)
                 .font(titleFont)
                 .foregroundStyle(titleColor)
@@ -31,6 +34,7 @@ struct UnLCreditFooter: View {
                 .minimumScaleFactor(compact ? 0.40 : 0.55)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            // Line 2 — Powered by (always below Made by)
             Text(AirShareBrand.poweredLine)
                 .font(subtitleFont)
                 .foregroundStyle(accent)
