@@ -355,7 +355,7 @@
 "mail_admin_body" = "Message";
 "mail_admin_body_placeholder" = "Write what devices should see…";
 "mail_admin_codes" = "AS codes";
-"mail_admin_codes_placeholder" = "MS-1EE37-12B-CF, MS-…";
+"mail_admin_codes_placeholder" = "MS-3BXVVV-TY, MS-…";
 "mail_admin_roles" = "Roles";
 "mail_admin_roles_placeholder" = "vip, licensed, administrator";
 "mail_admin_allow_reply" = "Allow replies";
