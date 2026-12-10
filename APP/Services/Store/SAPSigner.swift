@@ -20,13 +20,9 @@ final class SAPSigner: NSObject, ObservableObject, WKNavigationDelegate, WKScrip
     private var terminalError: Error?
     private var signatureCache: [String: String] = [:]
     private var kbCache: [String: String] = [:]
-    /// Warm X-Apple-AMD / X-Apple-AMD-M headers — avoid serial WKWebView on every download.
-    private struct CachedAMDHeaders {
-        let headers: [String: String]
-        let expiresAt: Date
-    }
-    private var amdHeaderCache: [String: CachedAMDHeaders] = [:]
-    private let amdHeaderTTL: TimeInterval = 8 * 60
+    // Do NOT cache X-Apple-AMD / X-Apple-AMD-M — they are one-time OTPs.
+    // Reusing a warm OTP makes Apple answer SP again and auth fails with
+    // "Device verification is incomplete." Persist StoreProofRecord files only.
     private var storeProofRecords: [String: StoreProofRecord]?
     private var cacheRevision = UUID()
     private var reusableWebView: WKWebView?
@@ -144,15 +140,11 @@ final class SAPSigner: NSObject, ObservableObject, WKNavigationDelegate, WKScrip
     func storeProofHeaders(guid: String, useCache: Bool) async throws -> [String: String]? {
         let normalized = try Self.normalizedStoreGUID(guid)
         try Task.checkCancellation()
-        if useCache,
-           let warm = amdHeaderCache[normalized],
-           warm.expiresAt > Date() {
-            return warm.headers
-        }
         let existing = record(for: normalized)
         guard !existing.files.isEmpty else { return nil }
         let stateData = try JSONEncoder().encode(StoreStatePayload(identifier: existing.identifier, files: existing.files))
         guard let stateJSON = String(data: stateData, encoding: .utf8) else { return nil }
+        // Always mint a fresh OTP via WKWebView — AMD headers are single-use.
         let output = try await execute(title: "sap_stage_verify_device".localized, script: """
             reportStage(1);
             reportStage(2);
@@ -168,14 +160,7 @@ final class SAPSigner: NSObject, ObservableObject, WKNavigationDelegate, WKScrip
               let mid = headers["X-Apple-AMD-M"], !mid.isEmpty else {
             return nil
         }
-        let result = ["X-Apple-AMD": otp, "X-Apple-AMD-M": mid]
-        if useCache {
-            amdHeaderCache[normalized] = CachedAMDHeaders(
-                headers: result,
-                expiresAt: Date().addingTimeInterval(amdHeaderTTL)
-            )
-        }
-        return result
+        return ["X-Apple-AMD": otp, "X-Apple-AMD-M": mid]
     }
 
     func provisionStoreProof(challenge: String, guid: String, useCache: Bool) async throws -> [String: String] {
@@ -200,17 +185,11 @@ final class SAPSigner: NSObject, ObservableObject, WKNavigationDelegate, WKScrip
             throw ToolError.message("sap_err_device_verify_incomplete".localized)
         }
         saveRecord(StoreProofRecord(identifier: payload.state.identifier, files: payload.state.files), for: normalized)
-        let result = ["X-Apple-AMD": otp, "X-Apple-AMD-M": mid]
-        amdHeaderCache[normalized] = CachedAMDHeaders(
-            headers: result,
-            expiresAt: Date().addingTimeInterval(amdHeaderTTL)
-        )
-        return result
+        return ["X-Apple-AMD": otp, "X-Apple-AMD-M": mid]
     }
 
     func resetStoreProof(guid: String) {
         guard let normalized = try? Self.normalizedStoreGUID(guid) else { return }
-        amdHeaderCache.removeValue(forKey: normalized)
         saveRecord(StoreProofRecord(identifier: Self.randomStoreIdentifier(), files: [:]), for: normalized)
     }
 
@@ -366,7 +345,6 @@ final class SAPSigner: NSObject, ObservableObject, WKNavigationDelegate, WKScrip
         cacheRevision = UUID()
         signatureCache.removeAll()
         kbCache.removeAll()
-        amdHeaderCache.removeAll()
         discardIdleRuntime()
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
