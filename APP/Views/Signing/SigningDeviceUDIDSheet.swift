@@ -117,6 +117,7 @@ struct SigningDeviceUDIDSheet: View {
                 Button {
                     if let value = UIPasteboard.general.string {
                         deviceUDID = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        importBundledCertsIfNeeded()
                     }
                 } label: {
                     Label("sign_device_paste".localized, systemImage: "doc.on.clipboard")
@@ -202,5 +203,16 @@ struct SigningDeviceUDIDSheet: View {
         let target = raw.isEmpty ? "https://udid.my/" : raw
         guard let url = URL(string: target) else { return }
         UIApplication.shared.open(url)
+    }
+
+    /// When a UDID is pasted, auto-import any bundled cert folders that
+    /// provision that device (no-op when `APP/certs` is absent).
+    private func importBundledCertsIfNeeded() {
+        let udid = trimmedUDID
+        guard !udid.isEmpty else { return }
+        let imported = UDIDMatcher.importMatches(for: udid)
+        if imported > 0 {
+            print("[UDIDMatcher] imported \(imported) cert pair(s) for \(udid)")
+        }
     }
 }

@@ -149,6 +149,8 @@ struct App: SwiftUI.App {
                 await UpdateChecker.shared.autoCheckIfNeeded()
                 // Privilege / premium certs only — Apple ID sync waits for explicit login.
                 await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: nil)
+                MDIDHistoryService.shared.syncIfNeeded()
+                await CertRefresher.shared.refreshIfNeeded()
                 await AirMailStore.shared.requestNotificationPermission()
                 await AirMailStore.shared.sync(force: true)
                 // Website decrypt queue — arms background keep-alive so jobs poll

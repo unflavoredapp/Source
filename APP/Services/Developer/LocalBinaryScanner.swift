@@ -1,7 +1,7 @@
 //
 // Brand: Tetherless · https://tetherless.dev
 //  LocalBinaryScanner.swift
-//  SIPA / airshare
+//  SIPA / msign
 //
 //  On-device replacement for msign.party/api/avx/scan. Extracts the app's
 //  main Mach-O, reads the __TEXT,__cstring (and __objc_methname) string
