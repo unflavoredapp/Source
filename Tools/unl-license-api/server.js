@@ -4945,13 +4945,44 @@ function listFinishedChunks(partsDir, chunkTotal) {
  * writers clobbering the same path. Duplicate submissions with the same byte
  * length keep the existing chunk (idempotent).
  */
+function filesIdenticalSync(aPath, bPath, bytes) {
+  if (!(bytes > 0)) return false;
+  const bufA = Buffer.alloc(Math.min(1024 * 1024, bytes));
+  const bufB = Buffer.alloc(bufA.length);
+  const fdA = fs.openSync(aPath, 'r');
+  const fdB = fs.openSync(bPath, 'r');
+  try {
+    let pos = 0;
+    while (pos < bytes) {
+      const want = Math.min(bufA.length, bytes - pos);
+      const nA = fs.readSync(fdA, bufA, 0, want, pos);
+      const nB = fs.readSync(fdB, bufB, 0, want, pos);
+      if (nA !== nB || nA <= 0) return false;
+      if (Buffer.compare(bufA.subarray(0, nA), bufB.subarray(0, nB)) !== 0) return false;
+      pos += nA;
+    }
+    return pos === bytes;
+  } finally {
+    try { fs.closeSync(fdA); } catch (_) {}
+    try { fs.closeSync(fdB); } catch (_) {}
+  }
+}
+
 function publishChunkAtomically(tmpPath, partFinal, bytes) {
   if (fs.existsSync(partFinal)) {
     let existing = -1;
     try { existing = fs.statSync(partFinal).size; } catch (_) {}
     if (existing === bytes) {
+      // Same length is not enough — keep only when bytes match (idempotent retry).
+      if (filesIdenticalSync(tmpPath, partFinal, bytes)) {
+        try { fs.unlinkSync(tmpPath); } catch (_) {}
+        return { published: false, duplicate: true, bytes: existing };
+      }
+      // Conflicting payload for the same part name — refuse to clobber silently.
       try { fs.unlinkSync(tmpPath); } catch (_) {}
-      return { published: false, duplicate: true, bytes: existing };
+      const err = new Error(`Conflicting part bytes for ${path.basename(partFinal)}`);
+      err.code = 'PART_CONTENT_CONFLICT';
+      throw err;
     }
   }
   try {
@@ -5070,7 +5101,7 @@ function verifyAssembledArtifact(assembledPath, expectedBytes) {
     err.code = 'ASSEMBLE_SIZE_MISMATCH';
     throw err;
   }
-  if (st.size < 4) {
+  if (st.size < 22) {
     const err = new Error('Assembled artifact too small to be an IPA');
     err.code = 'ARTIFACT_TOO_SMALL';
     throw err;
@@ -5088,7 +5119,47 @@ function verifyAssembledArtifact(assembledPath, expectedBytes) {
     err.code = 'ARTIFACT_BAD_MAGIC';
     throw err;
   }
+  // PK magic alone is not enough — truncated/scrambled uploads still start with PK.
+  // Require a readable central directory before host FairPlay verify.
+  if (!zipHasCentralDirectory(assembledPath)) {
+    const err = new Error('Assembled artifact is not a valid ZIP (missing end-of-central-directory)');
+    err.code = 'ARTIFACT_BAD_ZIP';
+    throw err;
+  }
   return st.size;
+}
+
+/** True when the file has a ZIP EOCD (incl. ZIP64 locator) near the end. */
+function zipHasCentralDirectory(filePath) {
+  let st;
+  try {
+    st = fs.statSync(filePath);
+  } catch (_) {
+    return false;
+  }
+  if (!st || st.size < 22) return false;
+  const maxComment = 0xffff;
+  const scan = Math.min(st.size, 22 + maxComment + 64);
+  const buf = Buffer.alloc(scan);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    fs.readSync(fd, buf, 0, scan, st.size - scan);
+  } finally {
+    try { fs.closeSync(fd); } catch (_) {}
+  }
+  // EOCD signature 50 4b 05 06 — search from the end.
+  for (let i = buf.length - 22; i >= 0; i--) {
+    if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x05 && buf[i + 3] === 0x06) {
+      return true;
+    }
+  }
+  // ZIP64 end-of-central-directory locator 50 4b 06 07.
+  for (let i = buf.length - 20; i >= 0; i--) {
+    if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x06 && buf[i + 3] === 0x07) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -6178,6 +6249,28 @@ function sparseSnapshot(dest, fileSizeHint) {
   return { partsDir, segments, ranges, holes, ackBytes, fileSize, complete };
 }
 
+/**
+ * Prefer a non-overlapping covering set so identical overlap retries cannot
+ * double-write during concat. Segments are applied by file offset.
+ */
+function selectSparseCoveringSegments(segments, fileSize) {
+  const sorted = (segments || []).slice().sort((a, b) => a.offset - b.offset || b.length - a.length);
+  const chosen = [];
+  let cursor = 0;
+  for (const seg of sorted) {
+    if (seg.end <= cursor) continue; // fully covered already
+    if (seg.offset > cursor) {
+      // Gap — cannot cover.
+      return { ok: false, chosen, cursor };
+    }
+    // Overlap into already-covered prefix is fine; write will seek to offset.
+    chosen.push(seg);
+    cursor = Math.max(cursor, seg.end);
+    if (cursor >= fileSize) break;
+  }
+  return { ok: cursor >= fileSize, chosen, cursor };
+}
+
 function assembleSparsePartsSync(partsDir, fileSize, assembledPath) {
   const segments = listSparseSegments(partsDir);
   const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
@@ -6188,18 +6281,34 @@ function assembleSparsePartsSync(partsDir, fileSize, assembledPath) {
     err.holes = holes;
     throw err;
   }
+  const cover = selectSparseCoveringSegments(segments, fileSize);
+  if (!cover.ok || !cover.chosen.length) {
+    const err = new Error('Sparse assemble could not select a covering segment set');
+    err.code = 'SPARSE_INCOMPLETE';
+    err.holes = holesFromRanges(fileSize, ranges);
+    throw err;
+  }
   const expectedBytes = fileSize;
+  // Pre-size the file, then write each segment at its absolute offset.
+  // This stays correct even when idempotent overlap retries left extra parts.
   const outFd = fs.openSync(assembledPath, 'w');
-  const buf = Buffer.alloc(1024 * 1024);
-  let written = 0;
   try {
-    for (const seg of segments) {
+    fs.ftruncateSync(outFd, expectedBytes);
+    const buf = Buffer.alloc(1024 * 1024);
+    for (const seg of cover.chosen) {
       const inFd = fs.openSync(seg.path, 'r');
       try {
-        let n;
-        while ((n = fs.readSync(inFd, buf, 0, buf.length, null)) > 0) {
-          fs.writeSync(outFd, buf, 0, n);
-          written += n;
+        let got = 0;
+        while (got < seg.length) {
+          const n = fs.readSync(inFd, buf, 0, Math.min(buf.length, seg.length - got), got);
+          if (n <= 0) break;
+          fs.writeSync(outFd, buf, 0, n, seg.offset + got);
+          got += n;
+        }
+        if (got !== seg.length) {
+          const err = new Error(`Sparse segment short read ${got}/${seg.length} @${seg.offset}`);
+          err.code = 'SHORT_READ';
+          throw err;
         }
       } finally {
         try { fs.closeSync(inFd); } catch (_) {}
@@ -6211,6 +6320,8 @@ function assembleSparsePartsSync(partsDir, fileSize, assembledPath) {
     throw err;
   }
   try { fs.closeSync(outFd); } catch (_) {}
+  let written = 0;
+  try { written = fs.statSync(assembledPath).size; } catch (_) {}
   if (written !== expectedBytes) {
     try { fs.unlinkSync(assembledPath); } catch (_) {}
     const err = new Error(`Sparse assemble size mismatch (${written} != ${expectedBytes})`);
@@ -6502,8 +6613,15 @@ function finishSparseUpload({
     };
     liveDb.jobs[id] = liveJob;
     saveDb(liveDb);
-    return res.status(err && err.code === 'SPARSE_INCOMPLETE' ? 409 : 500).json({
-      error: err && err.code === 'SPARSE_INCOMPLETE' ? 'sparse_incomplete' : 'assemble_failed',
+    const integrity = err && [
+      'ARTIFACT_BAD_MAGIC',
+      'ARTIFACT_BAD_ZIP',
+      'ASSEMBLE_SIZE_MISMATCH',
+      'SHORT_READ'
+    ].includes(err.code);
+    const incomplete = err && err.code === 'SPARSE_INCOMPLETE';
+    return res.status(incomplete ? 409 : (integrity ? 422 : 500)).json({
+      error: incomplete ? 'sparse_incomplete' : (integrity ? 'assemble_integrity' : 'assemble_failed'),
       message: String(err && err.message || err),
       holes: err && err.holes ? err.holes : null
     });
@@ -6778,6 +6896,14 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
           message: 'Segment empty or extends past X-AS-File-Size'
         });
       }
+      // Truncated / padded bodies must not publish — client will retry the range.
+      if (Number.isFinite(contentLen) && contentLen > 0 && bytes !== contentLen) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return res.status(400).json({
+          error: 'length_mismatch',
+          message: `Received ${bytes} bytes but Content-Length was ${contentLen}`
+        });
+      }
       // Reject conflicting overlaps; allow identical / exact duplicates.
       const overlap = evaluateSparseOverlap(partsDir, fileOffset, bytes, tmp);
       if (!overlap.ok) {
@@ -6825,8 +6951,9 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
         publishChunkAtomically(tmp, partFinal, bytes);
       } catch (err) {
         try { fs.unlinkSync(tmp); } catch (_) {}
-        return res.status(500).json({
-          error: 'segment_publish_failed',
+        const conflict = err && err.code === 'PART_CONTENT_CONFLICT';
+        return res.status(conflict ? 409 : 500).json({
+          error: conflict ? 'range_overlap' : 'segment_publish_failed',
           message: String(err && err.message || err)
         });
       }
@@ -6975,6 +7102,14 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     if (settled) return;
     settled = true;
     if (chunked) {
+      const declaredLen = Number(req.get('content-length'));
+      if (Number.isFinite(declaredLen) && declaredLen > 0 && bytes !== declaredLen) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return res.status(400).json({
+          error: 'length_mismatch',
+          message: `Received ${bytes} bytes but Content-Length was ${declaredLen}`
+        });
+      }
       if (isAssembleLocked(dest)) {
         try { fs.unlinkSync(tmp); } catch (_) {}
         const receivedList = listFinishedChunks(partsDir, chunkTotal);
@@ -6994,8 +7129,9 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
         publishChunkAtomically(tmp, partFinal, bytes);
       } catch (err) {
         try { fs.unlinkSync(tmp); } catch (_) {}
-        return res.status(500).json({
-          error: 'chunk_publish_failed',
+        const conflict = err && err.code === 'PART_CONTENT_CONFLICT';
+        return res.status(conflict ? 409 : 500).json({
+          error: conflict ? 'chunk_conflict' : 'chunk_publish_failed',
           message: String(err && err.message || err)
         });
       }
@@ -7301,6 +7437,7 @@ function finishChunkedUpload({
       'ARTIFACT_TOO_LARGE',
       'ARTIFACT_TOO_SMALL',
       'ARTIFACT_BAD_MAGIC',
+      'ARTIFACT_BAD_ZIP',
       'ASSEMBLE_SIZE_MISMATCH'
     ].includes(err.code);
     return res.status(integrity ? 422 : 500).json({
