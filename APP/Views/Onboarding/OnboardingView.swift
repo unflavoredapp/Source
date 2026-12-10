@@ -1,882 +1,969 @@
+//
+//  OnboardingView.swift
+//  SIPA / msign
+//
+//  Onboarding flow with hardware fingerprint auto-detect + guest-mode setup.
+//
+//  Phases:
+//    1. detecting     — scanning hardware via AVXIDManager + querying backend
+//    2a. autoDetected — backend recognised this hardware → recover existing MDID
+//    2b. welcome      — first-time launch → show guest-account intro
+//    3. registering   — POSTing the device to /api/register (creates guest entry)
+//    4. success       — registered as a guest. User can use the app fully now.
+//                       Optionally tap "Link forum account" to bind to a username.
+//    5. error         — registration failed
+//
+//  GUEST ACCOUNT MODEL:
+//  Every device gets an MDID (MS-XXXXXX-XX) at first launch. That MDID is
+//  the user's guest identity — no email, no username, no password. They
+//  can use every feature of the app immediately. If they later want to
+//  post on the forum or sync across devices, they tap "Link forum account"
+//  which opens msign.party/register.php?mdid=... — the existing custom
+//  register page captures the MDID and binds it to a new forum username.
+//
+//  ASSETS REQUIRED IN BUNDLE:
+//    msign_logo.jpg  — the MS / DELvEK split image (1024x1024)
+//    msign_anim.mp4  — the looping animation (476x464)
+//
+
 import SwiftUI
 import UIKit
+import AVKit
+import AVFoundation
 
-/// MSign first-launch onboarding — local DEVICE PASS (MS License), no account required.
+// MARK: - Phase
+
+private enum OnboardingPhase: Equatable {
+    case detecting
+    case autoDetected
+    case welcome
+    case registering
+    case success
+    case error
+}
+
+// MARK: - Looping video player (AVPlayer wrapper for SwiftUI)
+
+struct LoopingVideoPlayer: UIViewRepresentable {
+    let resource: String
+    let ext:      String
+    var muted:    Bool = true
+
+    func makeUIView(context: Context) -> UIView {
+        let view = LoopingPlayerUIView()
+        view.configure(resource: resource, ext: ext, muted: muted)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+private final class LoopingPlayerUIView: UIView {
+    private var player: AVQueuePlayer?
+    private var looper: AVPlayerLooper?
+    private let playerLayer = AVPlayerLayer()
+
+    override class var layerClass: AnyClass { CALayer.self }
+
+    func configure(resource: String, ext: String, muted: Bool) {
+        guard let url = Bundle.main.url(forResource: resource, withExtension: ext) else {
+            print("⚠️ [LoopingVideoPlayer] Missing bundle resource: \(resource).\(ext)")
+            return
+        }
+        let item    = AVPlayerItem(url: url)
+        let queue   = AVQueuePlayer()
+        let looper  = AVPlayerLooper(player: queue, templateItem: item)
+        queue.isMuted = muted
+        queue.actionAtItemEnd = .none
+
+        playerLayer.player       = queue
+        playerLayer.videoGravity = .resizeAspectFill
+        layer.addSublayer(playerLayer)
+        backgroundColor = .clear
+
+        self.player = queue
+        self.looper = looper
+        queue.play()
+
+        // Resume if interrupted (e.g. backgrounded then foregrounded)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(resumePlayback),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+    }
+
+    @objc private func resumePlayback() { player?.play() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        playerLayer.frame = bounds
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+}
+
+// MARK: - OnboardingView
+
 struct OnboardingView: View {
+    /// App entry dismisses onboarding via this callback (same UX as `isPresented = false`).
     var onContinue: () -> Void
 
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
 
-    @State private var phase: Phase = .detecting
-    @State private var deviceDescription = ""
-    @State private var dotPhase = 0
-    @State private var detectPulse = false
-    @State private var detectLogoScale: CGFloat = 0.86
-    @State private var detectLogoOpacity = 0.0
-    @State private var logoScale: CGFloat = 0.80
-    @State private var logoOpacity = 0.0
-    @State private var featuresOffset: CGFloat = 50
-    @State private var featuresOpacity = 0.0
-    @State private var buttonScale: CGFloat = 0.90
-    @State private var buttonOpacity = 0.0
-    @State private var successMarkScale: CGFloat = 0.82
-    @State private var successContentOpacity = 0.0
-    @State private var licenseAcknowledged = false
-    @State private var confettiPieces: [AirshareConfettiPiece] = []
+    @AppStorage("appTintColorHex") var appTintColorHex = "FF9500"
+    @Environment(\.colorScheme) var colorScheme
 
-    /// Match the main app: theme accent + navy Content Look canvas base.
-    private var accent: Color { themeManager.accentColor }
-    private var passBG: Color { FlatChrome.canvas }
-    private var cardFill: Color { FlatChrome.elevated }
+    @State private var phase: OnboardingPhase = .detecting
 
-    private enum Phase: Equatable {
-        case detecting
-        case welcome
-        case registering
-        case success
-    }
+    // Auto-detect
+    @State private var detectedAVXID:     String? = nil
+    @State private var detectedTierEmoji: String  = ""
+    @State private var deviceDescription: String  = ""
 
-    /// Bumped so existing installs see the MS / DELvEK brand onboarding once.
+    // Returning-user profile (optional — kept for exact UI parity)
+    @State private var returningUsername:    String? = nil
+    @State private var returningAvatarURL:   String? = nil
+    @State private var returningGroupTitle:  String? = nil
+    @State private var returningPostnum:     Int     = 0
+    @State private var returningRegdate:     String? = nil
+    @State private var isLoadingProfile:     Bool    = false
+
+    // Track how many times this user has come back (incremented on each auto-detect)
+    @AppStorage("ms.return_visit_count") private var returnVisitCount: Int = 0
+
+    // Error / retry
+    @State private var errorMessage         = ""
+    @State private var registrationAttempts = 0
+
+    // Confetti
+    @State private var confettiPieces: [ConfettiPiece] = []
+
+    // Dot animation
+    @State private var dotPhase: Int = 0
+    @State private var dotTimer: Timer?
+
+    // Pulse for the device-scan icon
+    @State private var fpIconScale: CGFloat = 1.0
+
+    // Welcome animation
+    @State private var logoScale:       CGFloat = 0.8
+    @State private var logoOpacity:     Double  = 0
+    @State private var featuresOffset:  CGFloat = 50
+    @State private var featuresOpacity: Double  = 0
+    @State private var buttonScale:     CGFloat = 0.9
+    @State private var buttonOpacity:   Double  = 0
+
+    private let maxRetries       = 3
+    private let autoDismissDelay = 5.0  // longer so user can read + tap "link account"
+
+    /// Bumped so existing installs see this guest-mode onboarding once.
     static let completedKey = "MSign.onboarding.completed.v2"
 
     static var isCompleted: Bool {
         UserDefaults.standard.bool(forKey: completedKey)
     }
 
-    private var devicePassCode: String { fingerprint.code }
+    var accent: Color { themeManager.accentColor }
+
+    /// Effective MDID — from InstallFingerprintStore (MS License / DEVICE PASS).
+    var effectiveMDID: String {
+        let code = detectedAVXID ?? fingerprint.code
+        return code.isEmpty ? fingerprint.code : code
+    }
+
+    private var hasAnimResource: Bool {
+        Bundle.main.url(forResource: "msign_anim", withExtension: "mp4") != nil
+    }
+
+    // MARK: Body
 
     var body: some View {
         ZStack {
-            ContentCanvasBackground()
-                .environmentObject(themeManager)
+            Color.black.ignoresSafeArea()
 
             Group {
                 switch phase {
-                case .detecting:
-                    detectingScreen
-                case .welcome:
-                    welcomeScreen
-                case .registering:
-                    loadingScreen
-                case .success:
-                    successScreen
+                case .detecting:    detectingScreen
+                case .autoDetected: autoDetectedScreen
+                case .welcome:      welcomeScreen
+                case .registering:  loadingScreen
+                case .success:      successScreen
+                case .error:        errorScreen
                 }
             }
-            // Parent WindowGroup uses `.ignoresSafeArea()` for full-bleed chrome —
-            // re-apply insets so the header/logo aren't clipped under the status bar.
-            .padding(.top, ScreenSafeArea.top)
-            .padding(.bottom, max(ScreenSafeArea.bottom, 12))
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            .animation(.spring(response: 0.5, dampingFraction: 0.82), value: phase)
+            .animation(.spring(response: 0.5, dampingFraction: 0.8), value: phase)
         }
-        .preferredColorScheme(.dark)
-        .onAppear {
-            _ = InstallFingerprintStore.shared
-            startDetection()
-        }
+        .onAppear { startDetection() }
+        .onDisappear { dotTimer?.invalidate() }
     }
 
-    // MARK: Detecting
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - 1. Detecting Screen
+    // ═══════════════════════════════════════════════════════════════════
 
-    private var detectingScreen: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 24)
+    var detectingScreen: some View {
+        VStack(spacing: 32) {
+            Spacer()
 
+            // Animated fingerprint icon
             ZStack {
-                Circle()
-                    .strokeBorder(accent.opacity(0.14), lineWidth: 1)
-                    .frame(width: 220, height: 220)
-                    .scaleEffect(detectPulse ? 1.06 : 0.96)
-                    .opacity(detectPulse ? 0.35 : 0.75)
-
-                heroLogo(side: 168, radius: 40)
+                Circle().fill(accent.opacity(0.10)).frame(width: 110, height: 110)
+                Circle().strokeBorder(accent.opacity(0.25), lineWidth: 1.5).frame(width: 110, height: 110)
+                Image(systemName: "touchid")
+                    .font(.system(size: 54, weight: .ultraLight))
+                    .foregroundColor(accent)
+                    .scaleEffect(fpIconScale)
+                    .onAppear {
+                        withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                            fpIconScale = 1.12
+                        }
+                    }
             }
-            .scaleEffect(detectLogoScale)
-            .opacity(detectLogoOpacity)
-            .padding(.bottom, 28)
 
             VStack(spacing: 10) {
-                Text(AirShareBrand.displayName)
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(.white)
+                Text("Scanning your device")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(.white)
 
-                Text("onboarding_scanning_title".localized)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.78))
-
-                Text("onboarding_scanning_detail".localized)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.white.opacity(0.55))
+                Text(deviceDescription.isEmpty ? "Reading hardware identifiers…" : deviceDescription)
+                    .font(.system(size: 13))
+                    .foregroundColor(.gray)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 36)
-
-                if !deviceDescription.isEmpty {
-                    Text(deviceDescription)
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(accent.opacity(0.95))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(accent.opacity(0.14), in: Capsule())
-                        .padding(.top, 4)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                }
+                    .padding(.horizontal, 48)
+                    .animation(.easeInOut(duration: 0.3), value: deviceDescription)
             }
-            .opacity(detectLogoOpacity)
 
-            HStack(spacing: 8) {
+            // Animated dot indicator
+            HStack(spacing: 7) {
                 ForEach(0..<3, id: \.self) { i in
-                    Capsule()
-                        .fill(i == dotPhase ? accent : Color.white.opacity(0.18))
-                        .frame(width: i == dotPhase ? 18 : 8, height: 8)
-                        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: dotPhase)
+                    Circle()
+                        .fill(i == dotPhase ? accent : Color.gray.opacity(0.3))
+                        .frame(width: 8, height: 8)
+                        .scaleEffect(i == dotPhase ? 1.4 : 1.0)
+                        .animation(.easeInOut(duration: 0.35), value: dotPhase)
                 }
             }
-            .padding(.top, 28)
-            .opacity(detectLogoOpacity)
 
-            Spacer(minLength: 24)
+            Spacer()
 
-            Text("\(AirShareBrand.domain) · DELvEK.net · \(AirShareBrand.maker)")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.4))
-                .padding(.bottom, 12)
+            Text("\(AirShareBrand.domain) | DELvEK.net | \(AirShareBrand.maker)")
+                .font(.system(size: 12)).foregroundColor(.gray.opacity(0.5))
+                .padding(.bottom, 40)
         }
     }
 
-    // MARK: Welcome
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - 2a. Auto-Detected Screen
+    // ═══════════════════════════════════════════════════════════════════
 
-    private var welcomeScreen: some View {
-        GeometryReader { geo in
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 20)
+    var autoDetectedScreen: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                Spacer().frame(height: 50)
 
-                    // Brand-first hero: MS / DELvEK split art
-                    heroLogo(side: min(geo.size.width - 88, 220), radius: 44)
-                        .scaleEffect(logoScale)
-                        .opacity(logoOpacity)
+                // ── Header: avatar + username + welcome ─────────────────
+                avatarHeader
+                    .padding(.bottom, 22)
+
+                Text(welcomeHeading)
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundColor(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 6)
+
+                Text(welcomeSubtitle)
+                    .font(.system(size: 15))
+                    .foregroundColor(.gray)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+                    .padding(.bottom, 24)
+
+                // ── Donate nudge after 3+ visits ────────────────────────
+                if returnVisitCount >= 3 {
+                    donateNudge
+                        .padding(.horizontal, 28)
                         .padding(.bottom, 22)
+                }
 
-                    Text(AirShareBrand.displayName)
-                        .font(.system(size: 42, weight: .bold))
-                        .foregroundStyle(.white)
-                        .opacity(logoOpacity)
+                // ── Device info card (avatar/icon left, MDID + specs right)
+                deviceInfoCard
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 24)
 
-                    HStack(spacing: 6) {
-                        Circle().fill(accent).frame(width: 6, height: 6)
-                        Text("GUEST MODE READY")
-                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                            .foregroundStyle(accent)
-                            .tracking(0.8)
+                // ── Restore status rows ─────────────────────────────────
+                VStack(spacing: 14) {
+                    AutoDetectRow(icon: "clock.arrow.circlepath", color: .green,
+                                  text: "Your signing history has been restored")
+                    AutoDetectRow(icon: "arrow.down.app.fill",    color: .blue,
+                                  text: "Signed apps ready in Library tab")
+                    AutoDetectRow(icon: "lock.shield.fill",       color: .orange,
+                                  text: "Same certificate, seamless access")
+                }
+                .padding(.horizontal, 36)
+                .padding(.bottom, 32)
+
+                // ── Primary CTA ─────────────────────────────────────────
+                Button(action: confirmAutoDetect) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.right.circle.fill").font(.system(size: 18))
+                        Text("Continue").font(.system(size: 18, weight: .semibold))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(accent.opacity(0.12)))
-                    .overlay(Capsule().strokeBorder(accent.opacity(0.3), lineWidth: 1))
-                    .padding(.top, 12)
+                    .foregroundColor(.white).frame(maxWidth: .infinity).frame(height: 56)
+                    .background(LinearGradient(colors: [.green, .green.opacity(0.8)],
+                                              startPoint: .leading, endPoint: .trailing))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                }
+                .padding(.horizontal, 32).padding(.bottom, 14)
+
+                Button(action: proceedAsNew) {
+                    Text("Use a different account")
+                        .font(.system(size: 14)).foregroundColor(.gray)
+                }
+                .padding(.bottom, 40)
+            }
+        }
+    }
+
+    // MARK: - Auto-detect subviews
+
+    /// Resolve a MyBB avatar path to a fully-qualified URL.
+    /// MyBB returns either an absolute URL (Gravatar etc.) or a path
+    /// like "uploads/avatars/avatar_123.gif" / "./uploads/avatars/..."
+    /// / "/images/default_avatar.png". We normalise all of those.
+    ///
+    /// Empty/whitespace avatar (the user hasn't uploaded one) falls back
+    /// to the brand logo at /logo.png on whatever server is currently
+    /// selected, so the welcome-back UI always renders a real image
+    /// instead of the bare green circle placeholder.
+    private func resolveAvatarURL(_ raw: String) -> URL? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = AirShareBrand.siteURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if s.isEmpty {
+            return URL(string: "\(base)/logo.png")
+        }
+        if s.hasPrefix("http://") || s.hasPrefix("https://") {
+            return URL(string: s)
+        }
+        // Strip MyBB's leading "./" (relative-to-bburl) — Apple's URL parser
+        // doesn't normalise "/./" the way browsers do.
+        if s.hasPrefix("./") { s = String(s.dropFirst(2)) }
+        if s.hasPrefix("/")  { s = String(s.dropFirst())  }
+        return URL(string: "\(base)/\(s)")
+    }
+
+    /// Big avatar with a green check overlay.
+    @ViewBuilder
+    private var avatarHeader: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ZStack {
+                Circle()
+                    .fill(Color.green.opacity(0.10))
+                    .frame(width: 124, height: 124)
+                Circle()
+                    .strokeBorder(Color.green.opacity(0.3), lineWidth: 1.5)
+                    .frame(width: 124, height: 124)
+
+                // resolveAvatarURL now handles nil/empty by falling back
+                // to /logo.png — so we always have a URL to render once the
+                // returning-user profile fetch has resolved (success or empty).
+                // Only branch off the placeholder-only path if the fetch
+                // hasn't run yet (returningAvatarURL is the initial nil).
+                if let url = resolveAvatarURL(returningAvatarURL ?? "") {
+                    // AsyncImage stands in for SDWebImageSwiftUI WebImage — same layout.
+                    ZStack {
+                        placeholderAvatar
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            default:
+                                Color.clear
+                            }
+                        }
+                        .frame(width: 110, height: 110)
+                        .clipShape(Circle())
+                    }
+                } else if isLoadingProfile {
+                    ProgressView().tint(.green)
+                        .frame(width: 110, height: 110)
+                } else {
+                    placeholderAvatar
+                }
+            }
+
+            // Small check overlay in bottom-right
+            ZStack {
+                Circle().fill(Color.black).frame(width: 36, height: 36)
+                Circle().fill(Color.green).frame(width: 30, height: 30)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 14, weight: .heavy))
+                    .foregroundColor(.white)
+            }
+            .offset(x: 4, y: 4)
+        }
+    }
+
+    private var placeholderAvatar: some View {
+        ZStack {
+            Circle().fill(Color.green.opacity(0.20)).frame(width: 110, height: 110)
+            Image(systemName: "person.fill")
+                .font(.system(size: 50, weight: .semibold))
+                .foregroundColor(.green.opacity(0.6))
+        }
+    }
+
+    /// Heading text — personalised with username if available.
+    private var welcomeHeading: String {
+        if let u = returningUsername, !u.isEmpty { return "Welcome back, \(u)!" }
+        return "Welcome back!"
+    }
+
+    /// Subtitle — varies by visit count.
+    private var welcomeSubtitle: String {
+        switch returnVisitCount {
+        case 0, 1: return "We recognise this device."
+        case 2:    return "Good to see you again."
+        case 3, 4: return "Always great to have you back."
+        case 5...9:return "You're becoming a regular — thank you!"
+        default:   return "You're a true MSign veteran. Thank you for sticking with us."
+        }
+    }
+
+    /// Donate nudge that appears after 3+ visits.
+    @ViewBuilder
+    private var donateNudge: some View {
+        let url = URL(string: "https://\(AirShareBrand.domain)/donate.php")
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "heart.fill").foregroundColor(.pink)
+                Text("Enjoying MSign?")
+                    .font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+            }
+            Text("MSign is run by one person and funded by personal time. If it's saved you a few dollars on apps, consider tossing a coffee back.")
+                .font(.system(size: 12))
+                .foregroundColor(.gray)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+
+            if let url = url {
+                Link(destination: url) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "heart.circle.fill")
+                        Text("Donate to MSign").font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(LinearGradient(colors: [.pink, .pink.opacity(0.7)],
+                                              startPoint: .leading, endPoint: .trailing))
+                    .clipShape(Capsule())
+                }
+            }
+        }
+        .padding(.vertical, 16)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.pink.opacity(0.06))
+                .overlay(RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.pink.opacity(0.25), lineWidth: 1))
+        )
+    }
+
+    /// Device info card — left side: device icon, right side: MDID + specs + auto-detected pill
+    @ViewBuilder
+    private var deviceInfoCard: some View {
+        HStack(alignment: .center, spacing: 14) {
+            // Left: device icon
+            ZStack {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(accent.opacity(0.10))
+                    .frame(width: 56, height: 56)
+                Image(systemName: "iphone.gen3")
+                    .font(.system(size: 30, weight: .light))
+                    .foregroundColor(accent)
+            }
+
+            // Right: MDID + auto-detected pill + device specs
+            VStack(alignment: .leading, spacing: 6) {
+                Text(effectiveMDID)
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .tracking(2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                HStack(spacing: 5) {
+                    Circle().fill(Color.green).frame(width: 6, height: 6)
+                    Text("Auto-detected")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.green)
+                    if returnVisitCount > 1 {
+                        Text("·")
+                            .font(.system(size: 11)).foregroundColor(.gray)
+                        Text("\(returnVisitCount) visits")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.gray)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10))
+                        .foregroundColor(.gray.opacity(0.7))
+                    Text(deviceDescription)
+                        .font(.system(size: 11))
+                        .foregroundColor(.gray)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                }
+
+                if let group = returningGroupTitle {
+                    HStack(spacing: 5) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 10))
+                            .foregroundColor(groupColor(for: group))
+                        Text(group)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(groupColor(for: group))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 16)
+        .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.white.opacity(0.04))
+                .overlay(RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.green.opacity(0.20), lineWidth: 1))
+        )
+    }
+
+    /// Color a usergroup pill should be tinted with.
+    private func groupColor(for group: String) -> Color {
+        let g = group.lowercased()
+        if g.contains("admin") || g.contains("super") { return .red }
+        if g.contains("mod")                          { return .purple }
+        if g.contains("vip") || g.contains("premium") { return Color(red: 1.0, green: 0.84, blue: 0.0) }
+        if g.contains("banned")                       { return .gray }
+        return .green
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - 2b. Welcome Screen — uses msign_logo.jpg
+    // ═══════════════════════════════════════════════════════════════════
+
+    var welcomeScreen: some View {
+        VStack(spacing: 0) {
+            Spacer()
+
+            // ── Brand image (MS / DELvEK split) ─────────────────────────
+            VStack(spacing: 16) {
+                Group {
+                    if let img = UIImage(named: "msign_logo") {
+                        Image(uiImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 180, height: 180)
+                            .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 36, style: .continuous)
+                                    .strokeBorder(accent.opacity(0.3), lineWidth: 1)
+                            )
+                            .shadow(color: accent.opacity(0.4), radius: 24, x: 0, y: 8)
+                    } else {
+                        // Fallback if asset missing
+                        Image(systemName: "signature.zh")
+                            .font(.system(size: 80, weight: .bold))
+                            .foregroundColor(accent)
+                            .frame(width: 180, height: 180)
+                            .background(RoundedRectangle(cornerRadius: 36).fill(accent.opacity(0.2)))
+                    }
+                }
+                .scaleEffect(logoScale)
+                .opacity(logoOpacity)
+
+                Text(AirShareBrand.displayName)
+                    .font(.system(size: 42, weight: .bold)).foregroundColor(.white)
                     .opacity(logoOpacity)
 
-                    Text("onboarding_subhead".localized)
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.62))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 28)
-                        .padding(.top, 14)
-                        .opacity(logoOpacity)
-
-                    devicePassCard(phoneHeight: 40, compact: true)
-                        .padding(.horizontal, 22)
-                        .padding(.top, 22)
-                        .offset(y: featuresOffset)
-                        .opacity(featuresOpacity)
-
-                    Button(action: handleContinue) {
-                        HStack(spacing: 8) {
-                            Text("onboarding_continue".localized)
-                                .font(.system(size: 18, weight: .semibold))
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 15, weight: .semibold))
-                        }
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 54)
-                        .background(Color(white: 0.95), in: Capsule())
-                    }
-                    .scaleEffect(buttonScale)
-                    .opacity(buttonOpacity)
-                    .padding(.horizontal, 28)
-                    .padding(.top, 22)
-
-                    Text("onboarding_no_account".localized)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .padding(.top, 12)
-                        .opacity(buttonOpacity)
-
-                    HStack(spacing: 18) {
-                        linkChip("MSign.City", url: AirShareBrand.siteURL)
-                        linkChip("DELvEK", url: AirShareBrand.delvekURL)
-                    }
-                    .padding(.top, 22)
-                    .opacity(featuresOpacity)
-
-                    Text(AirShareBrand.creditLine)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.35))
-                        .padding(.top, 28)
-                        .padding(.bottom, 20)
+                // Guest-mode badge — sets expectations from the very first screen
+                HStack(spacing: 6) {
+                    Circle().fill(accent).frame(width: 6, height: 6)
+                    Text("GUEST MODE READY")
+                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                        .foregroundColor(accent)
+                        .tracking(0.8)
                 }
-                .frame(minHeight: geo.size.height)
+                .padding(.horizontal, 12).padding(.vertical, 5)
+                .background(Capsule().fill(accent.opacity(0.12)))
+                .overlay(Capsule().stroke(accent.opacity(0.3), lineWidth: 1))
+                .opacity(logoOpacity)
             }
+            .padding(.bottom, 48)
+
+            // ── Features ─────────────────────────────────────────────────
+            VStack(spacing: 26) {
+                FeatureRow(icon: "fingerprint",
+                           title: "Your guest MDID",
+                           subtitle: "Hardware-derived ID — no email, no password")
+                FeatureRow(icon: "arrow.down.app.fill",
+                           title: "Sign + Install",
+                           subtitle: "Full app features, no account required")
+                FeatureRow(icon: "person.crop.circle.badge.plus",
+                           title: "Link a forum account anytime",
+                           subtitle: "Optional — sync across devices, post on forum")
+            }
+            .offset(y: featuresOffset)
+            .opacity(featuresOpacity)
+            .padding(.horizontal, 36)
+
+            Spacer()
+
+            // ── Bottom CTA ───────────────────────────────────────────────
+            VStack(spacing: 16) {
+                VStack(spacing: 4) {
+                    Text("DELvEK.net | Trusted Daily for Sideloaders")
+                        .font(.system(size: 13)).foregroundColor(.gray)
+                    HStack(spacing: 4) {
+                        Text("connect with us at").foregroundColor(.gray)
+                        Text(AirShareBrand.domain).foregroundColor(accent)
+                        Text("|").foregroundColor(.gray)
+                        Text(AirShareBrand.delvekDomain).foregroundColor(accent)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                }
+
+                Button(action: handleGetStarted) {
+                    HStack(spacing: 8) {
+                        Text("Continue as Guest")
+                            .font(.system(size: 18, weight: .semibold))
+                        Image(systemName: "arrow.right").font(.system(size: 16, weight: .semibold))
+                    }
+                    .foregroundColor(.white).frame(maxWidth: .infinity).frame(height: 56)
+                    .background(LinearGradient(colors: [accent, accent.opacity(0.8)],
+                                              startPoint: .leading, endPoint: .trailing))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                }
+                .scaleEffect(buttonScale).opacity(buttonOpacity)
+                .padding(.horizontal, 32)
+            }
+            .padding(.bottom, 36)
         }
     }
 
-    // MARK: Loading / Success
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - 3. Loading Screen
+    // ═══════════════════════════════════════════════════════════════════
 
-    private var loadingScreen: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 24)
-
-            ZStack {
-                Circle()
-                    .strokeBorder(accent.opacity(0.14), lineWidth: 1)
-                    .frame(width: 168, height: 168)
-                    .scaleEffect(detectPulse ? 1.06 : 0.96)
-                    .opacity(detectPulse ? 0.4 : 0.85)
-
-                Circle()
-                    .fill(accent.opacity(0.10))
-                    .frame(width: 128, height: 128)
-
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .scaleEffect(1.45)
-                    .tint(accent)
-            }
-            .padding(.bottom, 28)
-
-            VStack(spacing: 10) {
-                Text("onboarding_preparing".localized)
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(.white)
-
-                Text(devicePassCode)
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(accent.opacity(0.95))
-                    .tracking(1.6)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(accent.opacity(0.12), in: Capsule())
-            }
-
-            Spacer(minLength: 24)
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
-                detectPulse = true
-            }
+    var loadingScreen: some View {
+        VStack(spacing: 24) {
+            ProgressView().scaleEffect(1.5).tint(accent)
+            Text("Setting up your guest account…")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white.opacity(0.8))
+            Text(effectiveMDID)
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundColor(accent.opacity(0.8))
+                .tracking(2)
         }
     }
 
-    private var successScreen: some View {
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - 4. Success Screen — uses msign_anim.mp4
+    // ═══════════════════════════════════════════════════════════════════
+
+    var successScreen: some View {
         ZStack {
-            RadialGradient(
-                colors: [accent.opacity(0.28), accent.opacity(0.06), .clear],
-                center: UnitPoint(x: 0.5, y: 0.22),
-                startRadius: 0,
-                endRadius: 340
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-
+            // Confetti
             ForEach(confettiPieces) { piece in
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                Circle()
                     .fill(piece.color)
-                    .frame(width: 8, height: 12)
+                    .frame(width: 10, height: 10)
                     .scaleEffect(piece.scale)
-                    .rotationEffect(.degrees(Double(piece.x.truncatingRemainder(dividingBy: 50))))
                     .position(x: piece.x, y: piece.y)
             }
 
-            GeometryReader { geo in
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        HStack {
-                            Spacer()
-                            Text("STEP 2 / 2")
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .kerning(1.4)
-                                .foregroundStyle(.white.opacity(0.55))
-                        }
-                        .opacity(successContentOpacity)
-                        .padding(.top, 12)
+            VStack(spacing: 24) {
+                Spacer().frame(height: 30)
 
-                        heroLogo(side: 168, radius: 40)
-                            .scaleEffect(successMarkScale)
-                            .opacity(logoOpacity)
-                            .padding(.top, 20)
-
-                        Text("onboarding_success_title".localized)
-                            .font(.system(size: 38, weight: .bold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 22)
-                            .opacity(successContentOpacity)
-
-                        Text("onboarding_success_detail".localized)
-                            .font(.system(size: 15))
-                            .foregroundStyle(.white.opacity(0.62))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                            .padding(.top, 10)
-                            .opacity(successContentOpacity)
-
-                        devicePassCard(phoneHeight: 58, compact: true)
-                            .padding(.top, 24)
-                            .offset(y: featuresOffset)
-                            .opacity(featuresOpacity)
-
-                        licenseExplainer
-                            .padding(.top, 18)
-                            .offset(y: featuresOffset)
-                            .opacity(featuresOpacity)
-
-                        VStack(spacing: 6) {
-                            HStack(spacing: 4) {
-                                Text("onboarding_made_by".localized).foregroundStyle(.white.opacity(0.5))
-                                Text(AirShareBrand.maker).foregroundStyle(.white)
-                            }
-                            .font(.system(size: 13))
-
-                            HStack(spacing: 6) {
-                                Text("onboarding_powered_by".localized).foregroundStyle(.white.opacity(0.5))
-                                Text("DELvEK.net")
-                                    .fontWeight(.bold)
-                                    .foregroundStyle(accent)
-                            }
-                            .font(.system(size: 13))
-                        }
-                        .padding(.top, 22)
-                        .opacity(successContentOpacity)
-
-                        Spacer(minLength: 16)
-
-                        Button {
-                            guard licenseAcknowledged else { return }
-                            finish()
-                        } label: {
-                            Text("onboarding_continue_app".localized)
-                                .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(licenseAcknowledged ? .white : .white.opacity(0.45))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 58)
-                                .background(
-                                    (licenseAcknowledged ? accent : Color.white.opacity(0.14)),
-                                    in: Capsule()
-                                )
-                                .shadow(
-                                    color: licenseAcknowledged ? accent.opacity(0.4) : .clear,
-                                    radius: 18,
-                                    y: 10
-                                )
-                        }
-                        .disabled(!licenseAcknowledged)
-                        .scaleEffect(buttonScale)
-                        .opacity(buttonOpacity)
-                        .padding(.bottom, 8)
-                    }
-                    .padding(.horizontal, 22)
-                    .frame(minHeight: geo.size.height)
-                }
-            }
-        }
-    }
-
-    private var licenseExplainer: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("onboarding_license_title".localized)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(accent)
-                    .textCase(.uppercase)
-                    .tracking(0.8)
-                Text("onboarding_license_blurb".localized)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("onboarding_license_unlock_title".localized)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .textCase(.uppercase)
-                    .tracking(0.7)
-
-                unlockRow(icon: "signature", text: "onboarding_license_unlock_sign".localized)
-                unlockRow(icon: "arrow.down.app.fill", text: "onboarding_license_unlock_install".localized)
-                unlockRow(icon: "envelope.fill", text: "onboarding_license_unlock_mail".localized)
-                unlockRow(icon: "person.badge.shield.checkmark.fill", text: "onboarding_license_unlock_roles".localized)
-            }
-
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "doc.text.magnifyingglass")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 28, height: 28)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("onboarding_license_logs_title".localized)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                    Text("onboarding_license_logs_detail".localized)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.top, 2)
-
-            Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                    licenseAcknowledged.toggle()
-                }
-                if licenseAcknowledged {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-            } label: {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: licenseAcknowledged ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(licenseAcknowledged ? accent : .white.opacity(0.35))
-                    Text("onboarding_license_ack".localized)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 4)
-            .accessibilityAddTraits(licenseAcknowledged ? [.isSelected] : [])
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white.opacity(0.05))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-        )
-    }
-
-    private func unlockRow(icon: String, text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(accent)
-                .frame(width: 18)
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.78))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-    }
-
-    // MARK: Pieces
-
-    private func heroLogo(side: CGFloat, radius: CGFloat) -> some View {
-        Image("msign_logo")
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-            .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(accent.opacity(0.35), lineWidth: 1)
-            )
-            .shadow(color: accent.opacity(0.45), radius: 24, y: 10)
-            .accessibilityLabel(AirShareBrand.displayName)
-    }
-
-    private func brandMark(side: CGFloat, radius: CGFloat) -> some View {
-        Image("msign_logo")
-            .resizable()
-            .scaledToFill()
-            .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(accent.opacity(0.55), lineWidth: 1)
-            )
-            .shadow(color: accent.opacity(0.35), radius: 12)
-    }
-
-    private func linkChip(_ title: String, url: URL) -> some View {
-        Link(destination: url) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.7))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(Color.white.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-        }
-    }
-
-    private func devicePassCard(phoneHeight: CGFloat, compact: Bool = false) -> some View {
-        Group {
-            if compact {
-                HStack {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("DEVICE PASS")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .kerning(1.6)
-                            .foregroundStyle(.white.opacity(0.45))
-                        Text(devicePassCode)
-                            .font(.system(size: 20, weight: .bold, design: .monospaced))
-                            .kerning(1.2)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.55)
-                    }
-                    Spacer(minLength: 8)
-                    phoneGlyph(height: phoneHeight)
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
-                .background(
-                    cardFill,
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                )
-            } else {
-                VStack(spacing: 0) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("DEVICE PASS")
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .kerning(1.6)
-                                .foregroundStyle(.white.opacity(0.45))
-                            Text(devicePassCode)
-                                .font(.system(size: 20, weight: .bold, design: .monospaced))
-                                .kerning(1.5)
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.55)
-                        }
-                        Spacer(minLength: 8)
-                        phoneGlyph(height: phoneHeight)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 12)
-                    .padding(.bottom, 10)
-
-                    HStack(spacing: 0) {
-                        Circle().fill(passBG).frame(width: 18, height: 18).offset(x: -9)
-                        PassDash()
-                            .stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                            .frame(height: 1)
-                        Circle().fill(passBG).frame(width: 18, height: 18).offset(x: 9)
-                    }
-
-                    HStack {
-                        HStack(spacing: 8) {
-                            Circle().fill(Color.green).frame(width: 8, height: 8)
-                                .shadow(color: .green, radius: 5)
-                            Text("onboarding_identity_detected".localized)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Color.green)
-                        }
-                        Spacer(minLength: 8)
-                        Text(deviceDescription.replacingOccurrences(of: "iPhone · ", with: ""))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.5))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 10)
-                }
-                .background(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    FlatChrome.elevated,
-                                    FlatChrome.row
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            }
-        }
-    }
-
-    private func phoneGlyph(height: CGFloat) -> some View {
-        Group {
-            if UIImage(named: "iphone_render") != nil {
-                Image("iphone_render")
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                Image(systemName: "iphone.gen3")
-                    .font(.system(size: height * 0.5, weight: .regular))
-                    .foregroundStyle(accent)
-            }
-        }
-        .frame(width: height * 0.59, height: height)
-    }
-
-    private func infoRow(
-        icon: String,
-        title: String,
-        text: String,
-        tint: Color,
-        highlight: Bool = false
-    ) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            Image(systemName: icon)
-                .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(tint)
-                .frame(width: 28, height: 28)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(highlight ? tint : .white)
-                Text(text)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 9)
-    }
-
-    private func assetTile(_ name: String, fallback: String) -> some View {
-        Group {
-            if UIImage(named: name) != nil {
-                Image(name).resizable().scaledToFill()
-            } else {
+                // ── Looping animation (falls back to msign_logo if mp4 missing) ─
                 ZStack {
-                    Color(white: 0.12)
-                    Image(systemName: fallback)
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.white)
+                    Group {
+                        if hasAnimResource {
+                            LoopingVideoPlayer(resource: "msign_anim", ext: "mp4")
+                        } else if let img = UIImage(named: "msign_logo") {
+                            Image(uiImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 72, weight: .bold))
+                                .foregroundColor(accent)
+                        }
+                    }
+                    .frame(width: 180, height: 180)
+                    .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 32, style: .continuous)
+                            .strokeBorder(accent.opacity(0.3), lineWidth: 1)
+                    )
+                    .shadow(color: accent.opacity(0.5), radius: 24, x: 0, y: 8)
+                }
+
+                // MDID + Registered pill
+                VStack(spacing: 10) {
+                    Text(effectiveMDID)
+                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.white).tracking(2)
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").foregroundColor(accent)
+                        Text("Account ready")
+                            .font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
+                }
+
+                Text("You're all set!")
+                    .font(.system(size: 30, weight: .bold)).foregroundColor(.white)
+
+                // ── Local identity note ───────────────────────────────
+                VStack(spacing: 10) {
+                    Text("Your identity is stored on this device and restores automatically if you reinstall.")
+                        .font(.system(size: 13)).foregroundColor(.gray)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+
+                // Continue button — finishes onboarding without linking
+                Button(action: dismissOnboarding) {
+                    Text("Continue to app")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.7))
+                }
+                .padding(.top, 8)
+
+                Spacer(minLength: 0)
+
+                VStack(spacing: 4) {
+                    HStack(spacing: 4) {
+                        Text("Made by").foregroundColor(.gray)
+                        Text(AirShareBrand.maker).foregroundColor(.white)
+                    }.font(.system(size: 13))
+                    HStack(spacing: 6) {
+                        Text("Trusted by").font(.system(size: 12)).foregroundColor(.gray)
+                        Text("DELvEK.net").font(.system(size: 12, weight: .bold)).foregroundColor(accent)
+                    }
+                }
+                .padding(.bottom, 32)
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - 5. Error Screen
+    // ═══════════════════════════════════════════════════════════════════
+
+    var errorScreen: some View {
+        VStack(spacing: 32) {
+            Spacer()
+            VStack(spacing: 24) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 80)).foregroundColor(.orange)
+
+                VStack(spacing: 8) {
+                    Text("Setup Failed")
+                        .font(.system(size: 24, weight: .bold)).foregroundColor(.white)
+                    Text(errorMessage)
+                        .font(.system(size: 16)).foregroundColor(.gray)
+                        .multilineTextAlignment(.center).padding(.horizontal, 32)
+                }
+
+                if registrationAttempts < maxRetries {
+                    Button(action: registerDevice) {
+                        Text("Retry (\(registrationAttempts)/\(maxRetries))")
+                            .font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
+                            .frame(width: 200, height: 56)
+                            .background(RoundedRectangle(cornerRadius: 16).fill(accent))
+                    }
+                } else {
+                    Button(action: dismissOnboarding) {
+                        Text("Continue Anyway")
+                            .font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
+                            .frame(width: 200, height: 56)
+                            .background(RoundedRectangle(cornerRadius: 16).fill(accent))
+                    }
                 }
             }
-        }
-        .frame(width: 32, height: 32)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-        )
-    }
-
-    private func symbolTile(_ name: String, _ bg: Color) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(bg)
-            Image(systemName: name)
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
-        }
-        .frame(width: 32, height: 32)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-        )
-    }
-
-    @ViewBuilder
-    private func linkTile<Icon: View>(
-        title: String,
-        url: String?,
-        small: Bool = false,
-        @ViewBuilder icon: () -> Icon
-    ) -> some View {
-        let content = VStack(spacing: 5) {
-            icon()
-            Text(title)
-                .font(.system(size: small ? 10 : 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity)
-
-        if let url, let destination = URL(string: url) {
-            Link(destination: destination) { content }
-        } else {
-            content
+            Spacer()
         }
     }
 
-    // MARK: Actions
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - Detection Logic
+    // ═══════════════════════════════════════════════════════════════════
 
-    private func startDetection() {
-        let device = UIDevice.current
-        let bounds = UIScreen.main.nativeBounds
-        // Delayed fill so the detecting chip can animate in after the logo.
-        let description = "\(device.model) · iOS \(device.systemVersion) · \(Int(bounds.width))×\(Int(bounds.height))"
+    func startDetection() {
+        startDotAnimation()
+        let log = fingerprint.log
+        deviceDescription = "\(log.deviceModel) · iOS \(log.systemVersion)"
 
-        withAnimation(.spring(response: 0.7, dampingFraction: 0.78)) {
-            detectLogoScale = 1
-            detectLogoOpacity = 1
+        // Identity is fully local — mint/confirm MDID via InstallFingerprintStore
+        // and go straight to the welcome screen (exact pasted guest-mode path).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            dotTimer?.invalidate()
+            detectedAVXID = fingerprint.code
+            detectedTierEmoji = ""
+            withAnimation { phase = .welcome }
+            animateWelcomeScreen()
         }
-        withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
-            detectPulse = true
+    }
+
+    func confirmAutoDetect() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        withAnimation { phase = .registering }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { registerDevice() }
+    }
+
+    func proceedAsNew() {
+        detectedAVXID     = nil
+        detectedTierEmoji = ""
+        withAnimation { phase = .welcome }
+        animateWelcomeScreen()
+    }
+
+    // MARK: - Welcome animation
+
+    func animateWelcomeScreen() {
+        withAnimation(.spring(response: 0.8, dampingFraction: 0.7).delay(0.15)) {
+            logoScale = 1.0; logoOpacity = 1.0
+        }
+        withAnimation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.4)) {
+            featuresOffset = 0; featuresOpacity = 1.0
+        }
+        withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.7)) {
+            buttonScale = 1.0; buttonOpacity = 1.0
+        }
+    }
+
+    func handleGetStarted() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        withAnimation { phase = .registering }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { registerDevice() }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - Registration (creates the guest device record on backend)
+    // ═══════════════════════════════════════════════════════════════════
+
+    func registerDevice() {
+        let mdid = effectiveMDID
+        guard !mdid.isEmpty else {
+            errorMessage = "Invalid device ID. Please restart the app."
+            withAnimation { phase = .error }
+            return
         }
 
-        Timer.scheduledTimer(withTimeInterval: 0.42, repeats: true) { timer in
-            if phase != .detecting {
-                timer.invalidate()
-                return
-            }
+        // Fully local — MDID already lives in InstallFingerprintStore / Keychain.
+        withAnimation { phase = .success }
+        generateConfetti()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        UserDefaults.standard.set(true, forKey: Self.completedKey)
+        DispatchQueue.main.asyncAfter(deadline: .now() + autoDismissDelay) {
+            dismissOnboarding()
+        }
+    }
+
+    private func dismissOnboarding() {
+        UserDefaults.standard.set(true, forKey: Self.completedKey)
+        withAnimation(.easeInOut(duration: 0.35)) {
+            onContinue()
+        }
+    }
+
+    // MARK: - Helpers
+
+    func startDotAnimation() {
+        dotTimer?.invalidate()
+        dotTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { _ in
+            guard phase == .detecting else { dotTimer?.invalidate(); return }
             dotPhase = (dotPhase + 1) % 3
         }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) {
-                deviceDescription = description
-            }
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) {
-            withAnimation { phase = .welcome }
-            animateWelcome()
-        }
     }
 
-    private func animateWelcome() {
-        logoScale = 0.80
-        logoOpacity = 0
-        featuresOffset = 50
-        featuresOpacity = 0
-        buttonScale = 0.90
-        buttonOpacity = 0
-
-        withAnimation(.spring(response: 0.8, dampingFraction: 0.7).delay(0.05)) {
-            logoScale = 1
-            logoOpacity = 1
-        }
-        withAnimation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.25)) {
-            featuresOffset = 0
-            featuresOpacity = 1
-        }
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.5)) {
-            buttonScale = 1
-            buttonOpacity = 1
-        }
-    }
-
-    private func animateSuccess() {
-        successMarkScale = 0.82
-        logoOpacity = 0
-        successContentOpacity = 0
-        featuresOffset = 36
-        featuresOpacity = 0
-        buttonScale = 0.92
-        buttonOpacity = 0
-        licenseAcknowledged = false
-
-        withAnimation(.spring(response: 0.72, dampingFraction: 0.72).delay(0.04)) {
-            successMarkScale = 1
-            logoOpacity = 1
-        }
-        withAnimation(.easeOut(duration: 0.45).delay(0.18)) {
-            successContentOpacity = 1
-        }
-        withAnimation(.spring(response: 0.7, dampingFraction: 0.82).delay(0.28)) {
-            featuresOffset = 0
-            featuresOpacity = 1
-        }
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.74).delay(0.42)) {
-            buttonScale = 1
-            buttonOpacity = 1
-        }
-    }
-
-    private func handleContinue() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        detectPulse = false
-        withAnimation { phase = .registering }
-        Task {
-            _ = await InstallFingerprintStore.shared.registerWithServerIfNeeded()
-            await MainActor.run {
-                withAnimation { phase = .success }
-                animateSuccess()
-                generateConfetti()
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            }
-        }
-    }
-
-    private func finish() {
-        UserDefaults.standard.set(true, forKey: Self.completedKey)
-        UserDefaults.standard.set(true, forKey: "UnL.onboarding.completed.v2")
-        onContinue()
-    }
-
-    private func generateConfetti() {
-        let colors: [Color] = [
-            accent,
-            accent.opacity(0.85),
-            Color(red: 0.45, green: 0.78, blue: 1.0),
-            Color(red: 0.20, green: 0.55, blue: 1.0),
-            .white.opacity(0.9),
-            Color(red: 0.55, green: 0.88, blue: 1.0)
-        ]
+    func generateConfetti() {
+        let colors: [Color] = [.red, .orange, .yellow, .green, .blue, .purple, .pink]
         let w = UIScreen.main.bounds.width
         let h = UIScreen.main.bounds.height
-        confettiPieces = (0..<56).map { _ in
-            AirshareConfettiPiece(
-                x: .random(in: 0...w),
-                y: -50,
-                color: colors.randomElement() ?? accent,
-                scale: .random(in: 0.45...1.25)
-            )
+        confettiPieces = (0..<60).map { _ in
+            ConfettiPiece(x: .random(in: 0...w), y: -50,
+                          color: colors.randomElement() ?? .orange,
+                          scale: .random(in: 0.5...1.3))
         }
         for i in confettiPieces.indices {
-            withAnimation(.easeIn(duration: .random(in: 1.7...3.2)).delay(.random(in: 0...0.25))) {
+            withAnimation(.easeIn(duration: .random(in: 2...4))) {
                 confettiPieces[i].y = h + 100
             }
         }
     }
 }
 
-private struct PassDash: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-        return path
+// MARK: - Supporting Views
+
+struct AutoDetectRow: View {
+    let icon: String; let color: Color; let text: String
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(color).frame(width: 28)
+            Text(text).font(.system(size: 14)).foregroundColor(.gray)
+            Spacer()
+        }
     }
 }
 
-private struct AirshareConfettiPiece: Identifiable {
+struct FeatureRow: View {
+    let icon: String; let title: String; let subtitle: String
+    var body: some View {
+        HStack(spacing: 18) {
+            Image(systemName: icon)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundColor(.orange)
+                .frame(width: 50, height: 50)
+                .background(Circle().fill(Color.orange.opacity(0.15)))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                Text(subtitle)
+                    .font(.system(size: 13)).foregroundColor(.gray).lineLimit(2)
+            }
+            Spacer()
+        }
+    }
+}
+
+struct ConfettiPiece: Identifiable {
     let id = UUID()
     var x: CGFloat
     var y: CGFloat
     let color: Color
     let scale: CGFloat
+}
+
+#Preview {
+    OnboardingView(onContinue: {})
+        .environmentObject(ThemeManager.shared)
 }
