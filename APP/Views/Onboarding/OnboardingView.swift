@@ -612,15 +612,15 @@ struct OnboardingView: View {
             }
             .padding(.bottom, 48)
 
-            // ── Capabilities (current product surface) ───────────────────
+            // ── Features (same top/bottom chrome; updated middle capabilities) ─
             VStack(spacing: 26) {
                 // `touchid` — `fingerprint` is not a reliable SF Symbol and rendered blank.
                 FeatureRow(icon: "lock.open.fill",
                            title: "Decrypt apps",
                            subtitle: "FairPlay + Store versions, on-device or worker")
-                FeatureRow(icon: "signature",
+                FeatureRow(icon: "arrow.down.app.fill",
                            title: "Sign + Install",
-                           subtitle: "Local certs, OTA or native install")
+                           subtitle: "Full app features, no account required")
                 FeatureRow(icon: "touchid",
                            title: "\(AirShareBrand.deviceIdLabel) · \(AirShareBrand.licenseName)",
                            subtitle: "Device identity with no email or password")
@@ -740,10 +740,13 @@ struct OnboardingView: View {
                 Text("You're all set!")
                     .font(.system(size: 30, weight: .bold)).foregroundColor(.white)
 
-                Text("Your identity is stored on this device and restores automatically if you reinstall.")
-                    .font(.system(size: 13)).foregroundColor(.gray)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
+                // ── Local identity note ───────────────────────────────
+                VStack(spacing: 10) {
+                    Text("Your identity is stored on this device and restores automatically if you reinstall.")
+                        .font(.system(size: 13)).foregroundColor(.gray)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
 
                 // Continue button — finishes onboarding without linking
                 Button(action: dismissOnboarding) {
@@ -751,14 +754,14 @@ struct OnboardingView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.white.opacity(0.7))
                 }
-                .padding(.top, 4)
+                .padding(.top, 8)
 
-                // ── Why MDID / DEVICE PASS (fills the empty middle) ───
+                // Keep the original top chrome (logo → Continue) and bottom
+                // footer; only fill the empty stretch with the MDID explainer.
+                Spacer(minLength: 12)
+
                 mdidWhyCard
                     .padding(.horizontal, 28)
-                    .padding(.top, 8)
-
-                Spacer(minLength: 0)
 
                 VStack(spacing: 4) {
                     HStack(spacing: 4) {
@@ -770,6 +773,7 @@ struct OnboardingView: View {
                         Text("DELvEK.net").font(.system(size: 12, weight: .bold)).foregroundColor(accent)
                     }
                 }
+                .padding(.top, 16)
                 .padding(.bottom, 32)
             }
         }
