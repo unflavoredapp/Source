@@ -256,8 +256,14 @@
 "settings_section_general" = "General";
 "settings_section_signing" = "Signing";
 "settings_section_install" = "Install";
+"settings_section_advanced" = "Advanced";
 "settings_section_display" = "Display";
 "settings_section_support" = "Support";
+"settings_display_row" = "Display";
+"settings_display_row_hint" = "Appearance and tint color";
+"settings_about_row_hint" = "App information and version";
+"settings_apple_id_hint" = "Login for App Store fetch";
+"settings_signing_certs_row_hint" = "Manage signing certificates";
 "settings_support_site_title" = "AirShare";
 "settings_support_site_subtitle" = "airshare.lol · Official site";
 "settings_support_delvek_title" = "Delvek.net";
@@ -266,6 +272,7 @@
 "settings_support_manage_account" = "Manage AirShare account";
 "settings_support_adid_prefix" = "ADID";
 "settings_support_role_member" = "MEMBER";
+"settings_support_role_member_title" = "Member";
 "settings_support_refresh_license" = "Refresh AS License";
 "settings_section_app_icon" = "App Icon";
 "settings_app_icon_present" = "Currently on Home Screen";
