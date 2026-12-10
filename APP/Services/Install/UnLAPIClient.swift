@@ -1430,7 +1430,26 @@ enum UnLAPIClient {
         let finished: Bool
     }
 
-    /// Upload decrypted IPA — prefer sparse offset streaming, fall back to indexed chunks.
+    /// Shared transfer selector — sparse or indexed; server verification/completion is identical.
+    private enum ArtifactTransport: String {
+        case sparse
+        case chunked
+
+        static func select(resume: ArtifactChunkAck?) -> ArtifactTransport {
+            if resume?.mode == "chunked", resume?.receivedIndexes?.isEmpty == false {
+                return .chunked
+            }
+            if resume?.mode == "sparse"
+                || resume?.supportsSparse == true
+                || resume?.mode == nil {
+                return .sparse
+            }
+            return .chunked
+        }
+    }
+
+    /// Upload decrypted IPA via one shared entry point.
+    /// Transport (sparse/chunked) is selected here; VPS assemble+verify stays the same.
     /// Progress uses server-acknowledged bytes (`ackBytes`), not local send progress.
     static func uploadJobArtifact(
         id: String,
@@ -1449,11 +1468,8 @@ enum UnLAPIClient {
         let resume = await fetchArtifactUploadStatus(id: id, code: code, totalHint: nil, fileSizeHint: fileSize)
         if resume?.already == true { return true }
 
-        // Prefer sparse when the server supports it (or a sparse session is already open).
-        let preferSparse = resume?.mode == "sparse"
-            || resume?.supportsSparse == true
-            || resume?.mode == nil
-        if preferSparse {
+        switch ArtifactTransport.select(resume: resume) {
+        case .sparse:
             let sparseOK = await uploadJobArtifactSparse(
                 id: id,
                 code: code,
@@ -1463,16 +1479,25 @@ enum UnLAPIClient {
                 resume: resume
             )
             if sparseOK { return true }
+            // Fall back to indexed chunks on sparse transport failure.
+            return await uploadJobArtifactChunked(
+                id: id,
+                code: code,
+                fileURL: fileURL,
+                fileName: fileName,
+                fileSize: fileSize,
+                resume: resume
+            )
+        case .chunked:
+            return await uploadJobArtifactChunked(
+                id: id,
+                code: code,
+                fileURL: fileURL,
+                fileName: fileName,
+                fileSize: fileSize,
+                resume: resume
+            )
         }
-
-        return await uploadJobArtifactChunked(
-            id: id,
-            code: code,
-            fileURL: fileURL,
-            fileName: fileName,
-            fileSize: fileSize,
-            resume: resume
-        )
     }
 
     /// Offset-based segments (`X-AS-File-Offset`) — fewer round trips than index chunks.
