@@ -821,6 +821,10 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
     }
 
     int rc = 0;
+    int file_fallbacks = 0;
+    int file_slices_ok = 0;
+    int win_mode = g_last_mode;
+    int win_addsigs = g_last_addsigs;
     for (int i = 0; i < n && rc == 0; i++) {
         const fp_slice_t *s = &sl[i];
         if (!s->has_enc || s->cryptid == 0) continue;
@@ -848,15 +852,27 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
         unsigned doomed_cid = 0;
         bool done = false;
         bool cancelled = false;
+        // Keep these distinct — skipped (never run) must not look like failed attempts.
+        int attempted = 0;
+        int failed = 0;
+        int skipped = 0;
+        fp_attempt_t last = {0};
         for (int k = 0; k < order_n && !done; k++) {
             if (should_cancel && should_cancel(ctx)) { cancelled = true; break; }
             uint32_t cid = attempt_cid(order[k][0], s);
             unsigned cid_bit = (cid == 2) ? 2u : 1u;
-            if (doomed_cid & cid_bit) continue;
+            if (doomed_cid & cid_bit) {
+                skipped++;
+                logf_(log, ctx, "  slice[%d] skipped %s%s (cid=%u doomed)",
+                      i, fp_mode_name(order[k][0]), order[k][1] ? "+sigs" : "", cid);
+                continue;
+            }
 
             fp_attempt_t a; char d[512];
             // Ciphertext always from in_path; plaintext streams into the work fd.
             int attempt_rc = fp_attempt_ex(in_path, s, order[k][0], order[k][1], NULL, out, &a, &cipher);
+            attempted++;
+            last = a;
             bool verdict = (attempt_rc == 0) && fp_attempt_looks_decrypted(&a);
             bool hard_ok = fp_attempt_hard_ok(&a);
             fp_attempt_describe(&a, d, sizeof d);
@@ -865,8 +881,20 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
             if (done) {
                 g_last_mode = order[k][0];
                 g_last_addsigs = order[k][1];
+                win_mode = order[k][0];
+                win_addsigs = order[k][1];
+                // `fallbacks` = prior attempts on THIS slice only (not failed slices).
+                logf_(log, ctx,
+                      "  slice[%d] ledger: won %s%s · pages %llu/%llu · %.0fms · "
+                      "entropy %.2f->%.2f · this-slice attempted %d · fallbacks %d · skipped %d",
+                      i, fp_mode_name(a.mode), a.addsigs ? "+sigs" : "",
+                      (unsigned long long)a.pages_ok, (unsigned long long)a.pages_total,
+                      a.ms, a.ent_before, a.ent_after, attempted, failed, skipped);
+                file_fallbacks += failed;
                 break;
             }
+            // This attempt did not win — counts toward this-slice fallbacks if a later mode wins.
+            failed++;
             if (hard_ok && !verdict) {
                 if (stats) stats->heuristic_rejected++;
                 logf_(log, ctx,
@@ -874,6 +902,12 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
                       "entropy %.2f->%.2f, code %u->%u",
                       i, (unsigned long long)a.pages_ok, (unsigned long long)a.pages_total,
                       a.ent_before, a.ent_after, a.ret_before, a.ret_after);
+                logf_(log, ctx,
+                      "  slice[%d] ledger: rejected %s%s · pages %llu/%llu · %.0fms · "
+                      "entropy %.2f->%.2f · this-slice attempted %d · skipped %d · no-win",
+                      i, fp_mode_name(a.mode), a.addsigs ? "+sigs" : "",
+                      (unsigned long long)a.pages_ok, (unsigned long long)a.pages_total,
+                      a.ms, a.ent_before, a.ent_after, attempted, skipped);
                 break;
             }
             // Same cid already refused by the kernel — skip remaining modes for it
@@ -890,6 +924,14 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
             break;
         }
         if (!done) {
+            if (attempted > 0) {
+                logf_(log, ctx,
+                      "  slice[%d] ledger: no-win %s%s · pages %llu/%llu · %.0fms · "
+                      "entropy %.2f->%.2f · this-slice attempted %d · skipped %d",
+                      i, fp_mode_name(last.mode), last.addsigs ? "+sigs" : "",
+                      (unsigned long long)last.pages_ok, (unsigned long long)last.pages_total,
+                      last.ms, last.ent_before, last.ent_after, attempted, skipped);
+            }
             rc = -1;
             break;
         }
@@ -898,14 +940,20 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
                          (off_t)(s->enc_lc_off + offsetof(struct encryption_info_command, cryptid)))) {
             logf_(log, ctx, "  write failed: %s", strerror(errno));
             rc = -1;
-        } else if (stats) {
-            stats->slices_ok++;
+        } else {
+            file_slices_ok++;
+            if (stats) stats->slices_ok++;
         }
     }
     if (rc == 0 && fsync(out) != 0) { logf_(log, ctx, "  sync failed: %s", strerror(errno)); rc = -1; }
     close(out);
 
     if (rc == 0) {
+        // `mode-fallbacks` = sum of this-slice fallback attempts (not failed slices).
+        logf_(log, ctx,
+              "  path: won %s%s · slices %d · mode-fallbacks %d",
+              fp_mode_name(win_mode), win_addsigs ? "+sigs" : "",
+              file_slices_ok, file_fallbacks);
         if (same_path) {
             if (rename(target_path, out_path) != 0) {
                 logf_(log, ctx, "  rename failed: %s", strerror(errno));
