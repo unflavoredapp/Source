@@ -239,6 +239,35 @@ struct AccountDropdownPanel: View {
             }
             .buttonStyle(.plain)
 
+            Divider().overlay(Color.white.opacity(0.12))
+
+            Button {
+                accountChrome.panelShown = false
+                accountChrome.presentMail = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "envelope.fill")
+                        .foregroundStyle(themeManager.accentColor)
+                        .frame(width: 22)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("mail_title".localized)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("mail_hero_blurb".localized)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(14)
+            }
+            .buttonStyle(.plain)
+
             Text(fingerprint.log.bundleID)
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                 .foregroundStyle(Color.white.opacity(0.38))
@@ -471,6 +500,10 @@ struct AccountDropdownPanel: View {
     private var signedInActionGrid: some View {
         let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
         return LazyVGrid(columns: columns, spacing: 8) {
+            gridTile(systemImage: "envelope.fill", title: "mail_title".localized.uppercased(), tint: .blue) {
+                accountChrome.panelShown = false
+                accountChrome.presentMail = true
+            }
             gridTile(systemImage: "list.bullet.rectangle", title: "INSTALL LOG", tint: .cyan) {
                 accountChrome.panelShown = false
                 ActivityLogStore.shared.markAllSeen()
