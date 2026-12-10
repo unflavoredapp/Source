@@ -535,16 +535,19 @@ final class RemoteDecryptWorker: ObservableObject {
             let uploadSecs = Date().timeIntervalSince(uploadStarted)
             timings.append("Upload", uploadSecs)
             let summary = timings.summaryLine
+            let share = timings.shareLine
             enqueueLogs(jobId: jobId, lines: [
                 "⏱ Upload \(DecryptStageTimings.format(uploadSecs))",
-                summary
+                summary,
+                share
             ].filter { !$0.isEmpty })
             // Meta only — don't rewrite phase/status (upload finalize may already have completed).
             _ = await UnLAPIClient.patchJob(
                 id: jobId,
                 meta: [
                     "stageDurations": timings.metaDictionary,
-                    "timingSummary": summary
+                    "timingSummary": summary,
+                    "timingShare": share
                 ]
             )
             if ok {

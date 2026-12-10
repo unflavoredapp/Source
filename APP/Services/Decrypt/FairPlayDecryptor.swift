@@ -96,8 +96,10 @@ enum FairPlayDecryptor {
         var encryptedRemaining: Int? = nil
         /// Kernel remapped + pages changed, but entropy/landmark verdict said no.
         var heuristicRejected: Int = 0
-        /// Compact `📊 … MB/s · N binaries processed · M decrypted` line.
-        var performanceSummary: String? = nil
+        /// Compact performance block lines (`📊` / `📦` / `📐` / …).
+        var performanceLines: [String] = []
+        /// First `📊` line (back-compat for callers that expect a single string).
+        var performanceSummary: String? { performanceLines.first }
         /// Total Mach-O binaries inventoried (encrypted + plain).
         var binaryCount: Int = 0
         /// Sum of inventoried Mach-O file sizes used for MB/s.
@@ -260,17 +262,18 @@ enum FairPlayDecryptor {
                     { ctx, rel, status, size in
                         guard let ctx, let rel else { return }
                         let box = Unmanaged<EventBox>.fromOpaque(ctx).takeUnretainedValue()
-                        box.handler?(.entry(String(cString: rel), status, Int64(size)))
+                        let path = String(cString: rel)
+                        let bytes = Int64(size)
+                        box.noteEntryFinished(path: path, status: status, bytes: bytes)
+                        box.handler?(.entry(path, status, bytes))
                     },
                     { ctx, line in
                         guard let ctx, let line else { return }
                         let box = Unmanaged<EventBox>.fromOpaque(ctx).takeUnretainedValue()
                         let text = String(cString: line)
+                        box.noteLogLine(text)
                         if text.contains("mremap="), text.contains("pages=") {
                             box.onFailureDetail?(text)
-                        }
-                        if text.localizedCaseInsensitiveContains("heuristic rejected") {
-                            box.heuristicRejected += 1
                         }
                         box.handler?(.line(text, .detail))
                     },
@@ -297,18 +300,29 @@ enum FairPlayDecryptor {
             let timings = stageClock.finish()
             emit(.phase("DONE"))
             emit(.line(skippedCount == 0 ? "no Mach-O binaries found in package" : "package is not encrypted, copied as-is", .warning))
-            if !timings.summaryLine.isEmpty {
-                emit(.line(timings.summaryLine, .info))
-            }
-            let perf = timings.performanceSummary(
-                bytes: totalBytes,
-                binaries: total,
-                decrypted: 0
-            )
-            emit(.line(perf, .info))
             let copyURL = outDir.appendingPathComponent(ipaURL.lastPathComponent)
             try? manager.removeItem(at: copyURL)
             try manager.copyItem(at: ipaURL, to: copyURL)
+            let outSize = (try? manager.attributesOfItem(atPath: copyURL.path)[.size] as? Int64) ?? sourceSize
+            let perfLines = Self.emitPerformanceBlock(
+                emit: emit,
+                timings: timings,
+                snap: DecryptPerfSnapshot(
+                    bytes: totalBytes,
+                    binaries: total,
+                    decrypted: 0,
+                    failed: 0,
+                    plain: Int(skippedCount),
+                    heuristicRejected: 0,
+                    sourceBytes: sourceSize,
+                    outputBytes: outSize,
+                    slowestPath: box.slowest?.path,
+                    slowestSeconds: box.slowest?.seconds,
+                    peakMbps: box.peakMbps > 0 ? box.peakMbps : nil,
+                    pagesOk: box.pagesOk,
+                    pagesTotal: box.pagesTotal
+                )
+            )
             return Outcome(
                 decrypted: 0,
                 plain: Int(skippedCount),
@@ -317,7 +331,7 @@ enum FairPlayDecryptor {
                 elapsed: Date().timeIntervalSince(started),
                 stageTimings: timings,
                 heuristicRejected: 0,
-                performanceSummary: perf,
+                performanceLines: perfLines,
                 binaryCount: total,
                 processedBytes: totalBytes
             )
@@ -440,16 +454,26 @@ enum FairPlayDecryptor {
 
         let timings = stageClock.finish()
         emit(.phase("DONE"))
-        if !timings.summaryLine.isEmpty {
-            emit(.line(timings.summaryLine, .info))
-        }
-        // Compact throughput + binary totals — keeps the ⏱ stage detail below unchanged.
-        let perf = timings.performanceSummary(
-            bytes: totalBytes,
-            binaries: total,
-            decrypted: Int(decrypted)
+        // Compact perf block — keeps the ⏱ stage detail below unchanged.
+        let perfLines = Self.emitPerformanceBlock(
+            emit: emit,
+            timings: timings,
+            snap: DecryptPerfSnapshot(
+                bytes: totalBytes,
+                binaries: total,
+                decrypted: Int(decrypted),
+                failed: Int(failedCount),
+                plain: Int(skippedCount),
+                heuristicRejected: box.heuristicRejected,
+                sourceBytes: sourceSize,
+                outputBytes: size,
+                slowestPath: box.slowest?.path,
+                slowestSeconds: box.slowest?.seconds,
+                peakMbps: box.peakMbps > 0 ? box.peakMbps : nil,
+                pagesOk: box.pagesOk,
+                pagesTotal: box.pagesTotal
+            )
         )
-        emit(.line(perf, .info))
         // One-liners for parsers / web meta (Store + Upload added by the orchestrator).
         for stage in timings.stages {
             emit(.line("⏱ \(stage.label) \(DecryptStageTimings.format(stage.seconds))", .detail))
@@ -466,10 +490,26 @@ enum FairPlayDecryptor {
             verificationClean: verificationClean,
             encryptedRemaining: encryptedRemaining,
             heuristicRejected: box.heuristicRejected,
-            performanceSummary: perf,
+            performanceLines: perfLines,
             binaryCount: total,
             processedBytes: totalBytes
         )
+    }
+
+    /// Emits `⏱` summary + rich compact lines; returns the non-⏱ perf lines for Outcome.
+    private static func emitPerformanceBlock(
+        emit: @Sendable (DecryptEvent) -> Void,
+        timings: DecryptStageTimings,
+        snap: DecryptPerfSnapshot
+    ) -> [String] {
+        if !timings.summaryLine.isEmpty {
+            emit(.line(timings.summaryLine, .info))
+        }
+        let lines = timings.performanceLines(snap)
+        for line in lines {
+            emit(.line(line, .info))
+        }
+        return lines
     }
 
     private struct AppInventory {
@@ -520,12 +560,91 @@ enum FairPlayDecryptor {
         let handler: (@Sendable (DecryptEvent) -> Void)?
         let cancelToken: DecryptCancelToken?
         var onFailureDetail: (@Sendable (String) -> Void)?
-        var heuristicRejected = 0
+        private let lock = NSLock()
+        private var heuristicRejectedRaw = 0
+        private var starts: [String: Date] = [:]
+        private var slowestRaw: (path: String, seconds: TimeInterval)?
+        private var peakMbpsRaw: Double = 0
+        private var pagesOkRaw: UInt64 = 0
+        private var pagesTotalRaw: UInt64 = 0
+
+        var heuristicRejected: Int {
+            lock.lock(); defer { lock.unlock() }
+            return heuristicRejectedRaw
+        }
+
+        var slowest: (path: String, seconds: TimeInterval)? {
+            lock.lock(); defer { lock.unlock() }
+            return slowestRaw
+        }
+
+        var peakMbps: Double {
+            lock.lock(); defer { lock.unlock() }
+            return peakMbpsRaw
+        }
+
+        var pagesOk: UInt64 {
+            lock.lock(); defer { lock.unlock() }
+            return pagesOkRaw
+        }
+
+        var pagesTotal: UInt64 {
+            lock.lock(); defer { lock.unlock() }
+            return pagesTotalRaw
+        }
 
         init(_ handler: (@Sendable (DecryptEvent) -> Void)?,
              cancelToken: DecryptCancelToken?) {
             self.handler = handler
             self.cancelToken = cancelToken
+        }
+
+        /// FPBridge emits the bare relative path (no leading space) when a worker starts a job.
+        func noteLogLine(_ text: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if text.localizedCaseInsensitiveContains("heuristic rejected") {
+                heuristicRejectedRaw += 1
+            }
+            if text.contains("[DECRYPTED]"), text.contains("pages=") {
+                if let match = text.range(of: #"pages=(\d+)/(\d+)"#, options: .regularExpression) {
+                    let token = String(text[match]).dropFirst("pages=".count)
+                    let parts = token.split(separator: "/")
+                    if parts.count == 2,
+                       let ok = UInt64(parts[0]),
+                       let total = UInt64(parts[1]) {
+                        pagesOkRaw += ok
+                        pagesTotalRaw += total
+                    }
+                }
+            }
+            // Bare path start marker from FPBridge worker (not indented detail).
+            guard !text.isEmpty,
+                  !text.hasPrefix(" "),
+                  !text.hasPrefix("\t"),
+                  !text.contains("mremap="),
+                  !text.contains("heuristic"),
+                  !text.hasPrefix("["),
+                  !text.contains(": ")
+            else { return }
+            starts[text] = Date()
+        }
+
+        func noteEntryFinished(path: String, status: Int32, bytes: Int64) {
+            lock.lock()
+            defer { lock.unlock() }
+            let now = Date()
+            let started = starts.removeValue(forKey: path) ?? now
+            let secs = max(0, now.timeIntervalSince(started))
+            if secs > 0.0005 {
+                if slowestRaw == nil || secs > (slowestRaw?.seconds ?? 0) {
+                    slowestRaw = (path, secs)
+                }
+                if status == 0, bytes > 0 {
+                    let mbps = (Double(bytes) / 1_048_576.0) / secs
+                    if mbps > peakMbpsRaw { peakMbpsRaw = mbps }
+                }
+            }
         }
     }
 

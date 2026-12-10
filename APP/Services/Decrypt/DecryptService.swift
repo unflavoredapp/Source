@@ -334,8 +334,8 @@ enum DecryptService {
                 // Ensure the summary is on the live log even if FairPlay emit was missed.
                 onEvent?(.line(outcome.stageTimings.summaryLine, .info))
             }
-            if let perf = outcome.performanceSummary, !perf.isEmpty {
-                onEvent?(.line(perf, .info))
+            for line in outcome.performanceLines where !line.isEmpty {
+                onEvent?(.line(line, .info))
             }
             updated.message = message
         } catch {

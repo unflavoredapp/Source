@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Ordered wall-clock marks for decrypt pipeline stages (Store / FairPlay / verify / pack / upload).
 struct DecryptStageTimings: Sendable {
@@ -31,6 +34,14 @@ struct DecryptStageTimings: Sendable {
         return out
     }
 
+    /// FairPlay + Verify + Pack (excludes Store / Upload) for E2E “Decrypt” share.
+    var decryptPipelineSeconds: TimeInterval {
+        let buckets = pipelineBuckets
+        return (buckets.seconds(for: "FairPlay") ?? 0)
+            + (buckets.seconds(for: "Verify") ?? 0)
+            + (buckets.seconds(for: "Pack") ?? 0)
+    }
+
     /// `⏱ Store 45.2s · FairPlay 8.1s · Verify 0.4s · Pack 2.1s · Upload 60.3s · Total 116.1s`
     var summaryLine: String {
         let buckets = pipelineBuckets
@@ -39,22 +50,113 @@ struct DecryptStageTimings: Sendable {
         return "⏱ " + (parts + ["Total \(Self.format(buckets.total))"]).joined(separator: " · ")
     }
 
-    /// Compact throughput line — does not replace `summaryLine` or per-stage detail.
-    /// `📊 54.8 MB/s · 70 binaries processed · 36 decrypted`
-    func performanceSummary(bytes: Int64, binaries: Int, decrypted: Int) -> String {
-        // Prefer FairPlay wall time (mremap work); fall back to collapsed FairPlay bucket / total.
-        let seconds = self.seconds(for: "FairPlay")
+    /// Same denominator for every share % — bucket wall times / `pipelineBuckets.total`.
+    /// Labels whether upload is in that denominator (web jobs) or excluded (on-device decrypt).
+    var shareLine: String {
+        let buckets = pipelineBuckets
+        let totalSecs = buckets.total
+        guard totalSecs > 0.0005, !buckets.stages.isEmpty else { return "" }
+
+        let hasUpload = (buckets.seconds(for: "Upload") ?? 0) > 0
+        let hasStore = (buckets.seconds(for: "Store") ?? 0) > 0
+        let denomLabel: String
+        if hasUpload {
+            denomLabel = "of job total (incl. upload)"
+        } else if hasStore {
+            denomLabel = "of job total (upload excluded)"
+        } else {
+            denomLabel = "of decrypt total (upload excluded)"
+        }
+
+        // Always percentage against the same `totalSecs` (sum of the parts we show).
+        let parts: [String]
+        if hasStore || hasUpload {
+            var e2e: [String] = []
+            if let store = buckets.seconds(for: "Store"), store > 0 {
+                e2e.append("Store \(Self.percent(store, of: totalSecs))")
+            }
+            let decrypt = decryptPipelineSeconds
+            if decrypt > 0 {
+                e2e.append("Decrypt \(Self.percent(decrypt, of: totalSecs))")
+            }
+            if let upload = buckets.seconds(for: "Upload"), upload > 0 {
+                e2e.append("Upload \(Self.percent(upload, of: totalSecs))")
+            }
+            parts = e2e
+        } else {
+            parts = buckets.stages.map { "\($0.label) \(Self.percent($0.seconds, of: totalSecs))" }
+        }
+        guard !parts.isEmpty else { return "" }
+        return "📐 " + parts.joined(separator: " · ") + " · \(denomLabel)"
+    }
+
+    /// Compact performance block: user-facing summary first, then diagnostics.
+    /// Does not replace `summaryLine` or per-stage `⏱` detail.
+    func performanceLines(_ snap: DecryptPerfSnapshot) -> [String] {
+        var lines: [String] = []
+
+        // —— User-facing ——
+        var counts = "\(max(0, snap.decrypted)) decrypted"
+        if snap.failed > 0 { counts += " · \(snap.failed) failed" }
+        if snap.heuristicRejected > 0 {
+            counts += " · \(snap.heuristicRejected) heuristic rejected"
+        }
+        let binaryPart = snap.binaries == 1
+            ? "1 binary"
+            : "\(max(0, snap.binaries)) binaries"
+        lines.append("📊 \(counts) · \(binaryPart)")
+
+        if snap.sourceBytes > 0 || snap.outputBytes > 0 {
+            lines.append(
+                "📦 \(Self.formatBytes(snap.sourceBytes)) → \(Self.formatBytes(snap.outputBytes))"
+            )
+        }
+
+        let share = shareLine
+        if !share.isEmpty {
+            lines.append(share)
+        }
+
+        // —— Diagnostics ——
+        var diag: [String] = []
+        let fairplaySecs = seconds(for: "FairPlay")
             ?? pipelineBuckets.seconds(for: "FairPlay")
             ?? (total > 0 ? total : 0)
-        let throughput: String
-        if bytes > 0, seconds > 0.0005 {
-            let mbps = (Double(bytes) / 1_048_576.0) / seconds
-            throughput = String(format: "%.1f MB/s", mbps)
-        } else {
-            throughput = "— MB/s"
+        var throughputBits: [String] = []
+        if snap.bytes > 0, fairplaySecs > 0.0005 {
+            let avg = (Double(snap.bytes) / 1_048_576.0) / fairplaySecs
+            throughputBits.append(String(format: "%.1f MB/s avg", avg))
         }
-        let binaryPart = binaries == 1 ? "1 binary processed" : "\(max(0, binaries)) binaries processed"
-        return "📊 \(throughput) · \(binaryPart) · \(max(0, decrypted)) decrypted"
+        if let peak = snap.peakMbps, peak > 0 {
+            throughputBits.append(String(format: "peak %.1f MB/s", peak))
+        }
+        if !throughputBits.isEmpty {
+            diag.append("📈 " + throughputBits.joined(separator: " · "))
+        }
+        if let path = snap.slowestPath, let secs = snap.slowestSeconds, secs > 0.0005 {
+            let short = (path as NSString).lastPathComponent
+            let label = short.isEmpty ? path : short
+            diag.append("🐢 slowest: \(label) \(Self.format(secs))")
+        }
+        if snap.pagesTotal > 0 {
+            diag.append("📄 pages \(snap.pagesOk)/\(snap.pagesTotal) remapped")
+        }
+        if let device = snap.deviceLine, !device.isEmpty {
+            diag.append("📱 \(device)")
+        }
+        if !diag.isEmpty {
+            lines.append("— diagnostics —")
+            lines.append(contentsOf: diag)
+        }
+
+        return lines
+    }
+
+    /// Back-compat single-line helper (first 📊 line only).
+    func performanceSummary(bytes: Int64, binaries: Int, decrypted: Int) -> String {
+        performanceLines(
+            DecryptPerfSnapshot(bytes: bytes, binaries: binaries, decrypted: decrypted)
+        ).first ?? ""
     }
 
     /// JSON-friendly map for job meta (`stageDurations`).
@@ -75,6 +177,59 @@ struct DecryptStageTimings: Sendable {
         let s = Int(t) % 60
         return String(format: "%dm %02ds", m, s)
     }
+
+    static func percent(_ part: TimeInterval, of total: TimeInterval) -> String {
+        guard total > 0 else { return "0%" }
+        let pct = Int(((part / total) * 100).rounded())
+        return "\(pct)%"
+    }
+
+    static func formatBytes(_ value: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useMB, .useKB, .useGB]
+        return formatter.string(fromByteCount: max(0, value))
+    }
+
+    /// Compact device context for decrypt logs.
+    static func deviceContextLine() -> String {
+        var model = "device"
+        var uts = utsname()
+        uname(&uts)
+        withUnsafePointer(to: &uts.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) {
+                let id = String(cString: $0)
+                if !id.isEmpty { model = id }
+            }
+        }
+        #if canImport(UIKit)
+        let os = "iOS \(UIDevice.current.systemVersion)"
+        #else
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        #endif
+        let memGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
+        let mem = String(format: "%.0f GB", memGB.rounded())
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        return "\(model) · \(os) · \(mem) · \(cores) cores"
+    }
+}
+
+/// Inputs for the compact post-DONE performance block.
+struct DecryptPerfSnapshot: Sendable {
+    var bytes: Int64 = 0
+    var binaries: Int = 0
+    var decrypted: Int = 0
+    var failed: Int = 0
+    var plain: Int = 0
+    var heuristicRejected: Int = 0
+    var sourceBytes: Int64 = 0
+    var outputBytes: Int64 = 0
+    var slowestPath: String? = nil
+    var slowestSeconds: TimeInterval? = nil
+    var peakMbps: Double? = nil
+    var pagesOk: UInt64 = 0
+    var pagesTotal: UInt64 = 0
+    var deviceLine: String? = DecryptStageTimings.deviceContextLine()
 }
 
 /// Sequential stage stopwatch — `enter` closes the previous mark.
