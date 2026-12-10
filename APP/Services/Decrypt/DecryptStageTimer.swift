@@ -141,29 +141,21 @@ struct DecryptStageTimings: Sendable {
         if snap.pagesTotal > 0 {
             diag.append("📄 pages \(snap.pagesOk)/\(snap.pagesTotal) remapped")
         }
-        if !snap.modeWins.isEmpty {
+        if !snap.modeWins.isEmpty || snap.ledgerSliceCount > 0 {
             let ranked = snap.modeWins.sorted {
                 if $0.value != $1.value { return $0.value > $1.value }
                 return $0.key < $1.key
             }
             let parts = ranked.map { "\($0.key) ×\($0.value)" }
-            var path = "🧬 path: " + parts.joined(separator: " · ")
-            if snap.modeFallbacks > 0 {
-                path += " · \(snap.modeFallbacks) fallback(s)"
-            }
+            var path = "🧬 won: " + (parts.isEmpty ? "—" : parts.joined(separator: " · "))
             if snap.ledgerSliceCount > 0 {
                 path += " · \(snap.ledgerSliceCount) slice(s)"
             }
+            // Keep failed vs skipped visually distinct — skipped ≠ failed.
+            path += " · failed-attempts \(max(0, snap.modeFailedAttempts))"
+            path += " · skipped \(max(0, snap.modeSkipped)) (not failures)"
             diag.append(path)
-        }
-        for sample in snap.ledgerSamples.prefix(3) {
-            diag.append("🧾 \(sample)")
-        }
-        if snap.ledgerSliceCount > snap.ledgerSamples.count {
-            let more = snap.ledgerSliceCount - min(3, snap.ledgerSamples.count)
-            if more > 0 {
-                diag.append("🧾 … +\(more) more slice ledger line(s) in detail log")
-            }
+            diag.append("🧾 expand a binary under Decrypt binaries for per-slice ledger")
         }
         if let device = snap.deviceLine, !device.isEmpty {
             diag.append("📱 \(device)")
@@ -255,10 +247,11 @@ struct DecryptPerfSnapshot: Sendable {
     var pagesTotal: UInt64 = 0
     /// Aggregated winning FairPlay modes: `"R/cryptid2": 34`.
     var modeWins: [String: Int] = [:]
-    var modeFallbacks: Int = 0
+    /// Modes that were run but did not win (not the same as skipped).
+    var modeFailedAttempts: Int = 0
+    /// Modes never run because a cid was already doomed (not failures).
+    var modeSkipped: Int = 0
     var ledgerSliceCount: Int = 0
-    /// Compact sample of per-slice ledger lines (ok verdicts), capped.
-    var ledgerSamples: [String] = []
     var deviceLine: String? = DecryptStageTimings.deviceContextLine()
 }
 

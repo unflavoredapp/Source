@@ -265,6 +265,12 @@ enum FairPlayDecryptor {
                         let path = String(cString: rel)
                         let bytes = Int64(size)
                         box.noteEntryFinished(path: path, status: status, bytes: bytes)
+                        let statusWord = status == 0 ? "ok" : (status == 1 ? "plain" : "fail")
+                        // Closing marker so the timeline can keep ledger raw under this binary.
+                        box.handler?(.line(
+                            "binary: \(path) · status \(statusWord)",
+                            status == 0 ? .detail : (status == 1 ? .info : .warning)
+                        ))
                         box.handler?(.entry(path, status, bytes))
                     },
                     { ctx, line in
@@ -322,9 +328,9 @@ enum FairPlayDecryptor {
                     pagesOk: box.pagesOk,
                     pagesTotal: box.pagesTotal,
                     modeWins: box.modeWins,
-                    modeFallbacks: box.modeFallbacks,
-                    ledgerSliceCount: box.ledgerSliceCount,
-                    ledgerSamples: box.ledgerSamples
+                    modeFailedAttempts: box.modeFailedAttempts,
+                    modeSkipped: box.modeSkipped,
+                    ledgerSliceCount: box.ledgerSliceCount
                 )
             )
             return Outcome(
@@ -477,9 +483,9 @@ enum FairPlayDecryptor {
                 pagesOk: box.pagesOk,
                 pagesTotal: box.pagesTotal,
                 modeWins: box.modeWins,
-                modeFallbacks: box.modeFallbacks,
-                ledgerSliceCount: box.ledgerSliceCount,
-                ledgerSamples: box.ledgerSamples
+                modeFailedAttempts: box.modeFailedAttempts,
+                modeSkipped: box.modeSkipped,
+                ledgerSliceCount: box.ledgerSliceCount
             )
         )
         // One-liners for parsers / web meta (Store + Upload added by the orchestrator).
@@ -576,9 +582,9 @@ enum FairPlayDecryptor {
         private var pagesOkRaw: UInt64 = 0
         private var pagesTotalRaw: UInt64 = 0
         private var modeWinsRaw: [String: Int] = [:]
-        private var modeFallbacksRaw = 0
+        private var modeFailedAttemptsRaw = 0
+        private var modeSkippedRaw = 0
         private var ledgerSliceCountRaw = 0
-        private var ledgerSamplesRaw: [String] = []
 
         var heuristicRejected: Int {
             lock.lock(); defer { lock.unlock() }
@@ -610,19 +616,19 @@ enum FairPlayDecryptor {
             return modeWinsRaw
         }
 
-        var modeFallbacks: Int {
+        var modeFailedAttempts: Int {
             lock.lock(); defer { lock.unlock() }
-            return modeFallbacksRaw
+            return modeFailedAttemptsRaw
+        }
+
+        var modeSkipped: Int {
+            lock.lock(); defer { lock.unlock() }
+            return modeSkippedRaw
         }
 
         var ledgerSliceCount: Int {
             lock.lock(); defer { lock.unlock() }
             return ledgerSliceCountRaw
-        }
-
-        var ledgerSamples: [String] {
-            lock.lock(); defer { lock.unlock() }
-            return ledgerSamplesRaw
         }
 
         init(_ handler: (@Sendable (DecryptEvent) -> Void)?,
@@ -651,27 +657,30 @@ enum FairPlayDecryptor {
                     }
                 }
                 ledgerSliceCountRaw += 1
-                if let range = text.range(of: "ledger:") {
-                    let body = text[range.upperBound...]
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if ledgerSamplesRaw.count < 3, body.contains("verdict ok") {
-                        ledgerSamplesRaw.append(body)
+                if let failedMatch = text.range(of: #"failed (\d+)"#, options: .regularExpression) {
+                    if let n = Int(text[failedMatch].split(separator: " ").last ?? "") {
+                        modeFailedAttemptsRaw += n
+                    }
+                }
+                if let skippedMatch = text.range(of: #"skipped (\d+)"#, options: .regularExpression) {
+                    if let n = Int(text[skippedMatch].split(separator: " ").last ?? "") {
+                        modeSkippedRaw += n
                     }
                 }
             }
-            // Per-file winning mode: `path: R/cryptid2 · 1 slice(s) · 0 fallback(s)`
+            // Per-file winning mode: `path: won R/cryptid2 · slices 1 · failed-attempts 0`
             if let pathRange = text.range(of: #"path:\s+"#, options: .regularExpression) {
                 let rest = text[pathRange.upperBound...]
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                let modeToken = rest.split(separator: "·", maxSplits: 1, omittingEmptySubsequences: true)
+                var modeToken = rest.split(separator: "·", maxSplits: 1, omittingEmptySubsequences: true)
                     .first?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if modeToken.hasPrefix("won ") {
+                    modeToken = String(modeToken.dropFirst(4))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }
                 if !modeToken.isEmpty {
                     modeWinsRaw[modeToken, default: 0] += 1
-                }
-                if let fb = text.range(of: #"(\d+)\s+fallback"#, options: .regularExpression) {
-                    let digits = text[fb].prefix(while: { $0.isNumber })
-                    if let n = Int(digits) { modeFallbacksRaw += n }
                 }
             }
             // Bare path start marker from FPBridge worker (not indented detail).

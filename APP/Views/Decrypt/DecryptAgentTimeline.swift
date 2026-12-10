@@ -60,9 +60,51 @@ nonisolated enum DecryptAgentStepParser {
                : String(format: "%dm %02ds", Int(t) / 60, Int(t) % 60))
     }
 
+    /// Forensic FairPlay lines that belong under the current binary child (expandable raw).
+    private static func isBinaryLedgerLine(_ text: String) -> Bool {
+        let low = text.lowercased()
+        if low.hasPrefix("slice[") { return true }
+        if low.hasPrefix("path:") { return true }
+        if low.hasPrefix("binary:") { return true }
+        if low.contains("[decrypted]") || low.contains("[--]") { return true }
+        if low.contains("heuristic rejected") { return true }
+        if low.contains(" skipped ") && low.contains("doomed") { return true }
+        if low.hasPrefix("copy:") || low.hasPrefix("open out:") { return true }
+        if low.contains("skip remaining cid=") { return true }
+        return false
+    }
+
+    /// Worker start marker: relative Mach-O path emitted before slice work.
+    private static func isBinaryStartPath(_ text: String) -> Bool {
+        if text.hasPrefix("▸") { return false }
+        if text.hasPrefix("⏱") || text.hasPrefix("📊") || text.hasPrefix("📦")
+            || text.hasPrefix("📐") || text.hasPrefix("🧬") || text.hasPrefix("🧾")
+            || text.hasPrefix("📈") || text.hasPrefix("🐢") || text.hasPrefix("📄")
+            || text.hasPrefix("📱") || text.hasPrefix("—") { return false }
+        let low = text.lowercased()
+        if isBinaryLedgerLine(text) { return false }
+        if low.contains("mach-o") || low.contains("encrypted path") { return false }
+        if low.hasPrefix("verify:") || low.hasPrefix("wrote ") || low.hasPrefix("payload") { return false }
+        if low.hasPrefix("note:") || low.hasPrefix("hint:") || low.hasPrefix("abort:") { return false }
+        if low.hasPrefix("placed ") || low.hasPrefix("replicated ") { return false }
+        if low.contains("mremap=") { return false }
+        // Main binary is often a single token; nested paths contain "/".
+        if text.contains("/") { return true }
+        if text.contains(" ") { return false }
+        if text.count >= 2, text.count <= 96 { return true }
+        return false
+    }
+
+    private static func shortBinaryName(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        return name.isEmpty ? path : name
+    }
+
     static func parse(_ lines: [DecryptLogLine], error: String?, finished: Bool) -> [DecryptAgentStep] {
         var out: [DecryptAgentStep] = []
         var childSeq = 0
+        /// Index of the open binary child under the current Decrypt binaries step.
+        var openBinaryChild: Int? = nil
 
         func stepID(_ title: String) -> String { "step-\(out.count)-\(title)" }
         func childID() -> String {
@@ -82,6 +124,7 @@ nonisolated enum DecryptAgentStepParser {
                     out[last].kind = (s.kind == .error || s.kind == .warn) ? s.kind : .done
                 }
             }
+            openBinaryChild = nil
             out.append(s)
         }
 
@@ -96,6 +139,46 @@ nonisolated enum DecryptAgentStepParser {
                     kind: .running,
                     children: [DecryptAgentChild(id: childID(), text: text, raw: [raw])]
                 ))
+            }
+        }
+
+        func beginBinary(_ path: String) {
+            guard let last = out.indices.last else {
+                attach(shortBinaryName(path), raw: path)
+                openBinaryChild = 0
+                return
+            }
+            let name = shortBinaryName(path)
+            out[last].children.append(
+                DecryptAgentChild(id: childID(), text: name, raw: [path])
+            )
+            openBinaryChild = out[last].children.indices.last
+        }
+
+        func appendBinaryRaw(_ text: String) {
+            guard let last = out.indices.last,
+                  let idx = openBinaryChild,
+                  out[last].children.indices.contains(idx)
+            else {
+                attach(text, raw: text)
+                return
+            }
+            out[last].children[idx].raw.append(text)
+            let low = text.lowercased()
+            if low.hasPrefix("path:"), let won = text.range(of: #"won\s+\S+"#, options: .regularExpression) {
+                let mode = text[won].dropFirst(3).trimmingCharacters(in: .whitespaces)
+                let base = shortBinaryName(out[last].children[idx].raw.first ?? out[last].children[idx].text)
+                out[last].children[idx].text = "\(base) · \(mode)"
+            }
+            if low.hasPrefix("binary:") {
+                let status: String
+                if low.contains("status ok") { status = "ok" }
+                else if low.contains("status plain") { status = "plain" }
+                else { status = "fail" }
+                let current = out[last].children[idx].text
+                if !current.contains("· \(status)") && !current.hasSuffix(" \(status)") {
+                    out[last].children[idx].text = "\(current) · \(status)"
+                }
             }
         }
 
@@ -170,13 +253,32 @@ nonisolated enum DecryptAgentStepParser {
             }
 
             let low = text.lowercased()
-            if line.level == .failure || low.contains("failed") || low.contains("abort:") {
+            let inDecrypt = out.last?.title == "Decrypt binaries"
+
+            // Nest FairPlay execution history under each binary (expandable raw).
+            if inDecrypt {
+                if isBinaryStartPath(text) {
+                    beginBinary(text)
+                    continue
+                }
+                if isBinaryLedgerLine(text) {
+                    appendBinaryRaw(text)
+                    continue
+                }
+            }
+
+            // Don't promote ledger "failed N" count lines into top-level error steps.
+            let looksLikeLedgerFailCount = low.contains("ledger:") || low.hasPrefix("binary:")
+            if !looksLikeLedgerFailCount,
+               line.level == .failure || low.contains("failed") || low.contains("abort:") {
                 open(DecryptAgentStep(id: stepID("err-\(text.prefix(40))"), icon: "xmark.octagon", title: text, kind: .error), at: time)
                 if let last = out.indices.last { out[last].endedAt = time }
                 continue
             }
             if line.level == .warning || low == "cancelled" {
-                if let last = out.indices.last {
+                if inDecrypt, openBinaryChild != nil {
+                    appendBinaryRaw(text)
+                } else if let last = out.indices.last {
                     out[last].children.append(DecryptAgentChild(id: childID(), text: text, raw: [text]))
                 } else {
                     open(DecryptAgentStep(id: stepID("warn-\(text.prefix(40))"), icon: "exclamationmark.triangle", title: text, kind: .warn), at: time)

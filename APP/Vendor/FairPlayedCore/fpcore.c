@@ -852,7 +852,9 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
         unsigned doomed_cid = 0;
         bool done = false;
         bool cancelled = false;
-        int tried = 0;
+        // Keep these distinct — skipped (never run) must not look like failed attempts.
+        int attempted = 0;
+        int failed = 0;
         int skipped = 0;
         fp_attempt_t last = {0};
         for (int k = 0; k < order_n && !done; k++) {
@@ -861,13 +863,15 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
             unsigned cid_bit = (cid == 2) ? 2u : 1u;
             if (doomed_cid & cid_bit) {
                 skipped++;
+                logf_(log, ctx, "  slice[%d] skipped %s%s (cid=%u doomed)",
+                      i, fp_mode_name(order[k][0]), order[k][1] ? "+sigs" : "", cid);
                 continue;
             }
 
             fp_attempt_t a; char d[512];
             // Ciphertext always from in_path; plaintext streams into the work fd.
             int attempt_rc = fp_attempt_ex(in_path, s, order[k][0], order[k][1], NULL, out, &a, &cipher);
-            tried++;
+            attempted++;
             last = a;
             bool verdict = (attempt_rc == 0) && fp_attempt_looks_decrypted(&a);
             bool hard_ok = fp_attempt_hard_ok(&a);
@@ -881,14 +885,16 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
                 win_addsigs = order[k][1];
                 // Compact per-slice ledger (keeps the verbose [DECRYPTED] line above).
                 logf_(log, ctx,
-                      "  slice[%d] ledger: %s%s · pages %llu/%llu · %.0fms · "
-                      "entropy %.2f->%.2f · verdict ok · ladder %d tried · %d skipped",
+                      "  slice[%d] ledger: won %s%s · pages %llu/%llu · %.0fms · "
+                      "entropy %.2f->%.2f · attempted %d · failed %d · skipped %d",
                       i, fp_mode_name(a.mode), a.addsigs ? "+sigs" : "",
                       (unsigned long long)a.pages_ok, (unsigned long long)a.pages_total,
-                      a.ms, a.ent_before, a.ent_after, tried, skipped);
-                if (tried > 1) file_fallbacks += (tried - 1);
+                      a.ms, a.ent_before, a.ent_after, attempted, failed, skipped);
+                file_fallbacks += failed;
                 break;
             }
+            // This attempt did not win — count as failed (distinct from skipped).
+            failed++;
             if (hard_ok && !verdict) {
                 if (stats) stats->heuristic_rejected++;
                 logf_(log, ctx,
@@ -897,11 +903,11 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
                       i, (unsigned long long)a.pages_ok, (unsigned long long)a.pages_total,
                       a.ent_before, a.ent_after, a.ret_before, a.ret_after);
                 logf_(log, ctx,
-                      "  slice[%d] ledger: %s%s · pages %llu/%llu · %.0fms · "
-                      "entropy %.2f->%.2f · verdict reject · ladder %d tried · %d skipped",
+                      "  slice[%d] ledger: rejected %s%s · pages %llu/%llu · %.0fms · "
+                      "entropy %.2f->%.2f · attempted %d · failed %d · skipped %d",
                       i, fp_mode_name(a.mode), a.addsigs ? "+sigs" : "",
                       (unsigned long long)a.pages_ok, (unsigned long long)a.pages_total,
-                      a.ms, a.ent_before, a.ent_after, tried, skipped);
+                      a.ms, a.ent_before, a.ent_after, attempted, failed, skipped);
                 break;
             }
             // Same cid already refused by the kernel — skip remaining modes for it
@@ -918,13 +924,13 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
             break;
         }
         if (!done) {
-            if (tried > 0) {
+            if (attempted > 0) {
                 logf_(log, ctx,
-                      "  slice[%d] ledger: %s%s · pages %llu/%llu · %.0fms · "
-                      "entropy %.2f->%.2f · verdict fail · ladder %d tried · %d skipped",
+                      "  slice[%d] ledger: failed %s%s · pages %llu/%llu · %.0fms · "
+                      "entropy %.2f->%.2f · attempted %d · failed %d · skipped %d",
                       i, fp_mode_name(last.mode), last.addsigs ? "+sigs" : "",
                       (unsigned long long)last.pages_ok, (unsigned long long)last.pages_total,
-                      last.ms, last.ent_before, last.ent_after, tried, skipped);
+                      last.ms, last.ent_before, last.ent_after, attempted, failed, skipped);
             }
             rc = -1;
             break;
@@ -943,8 +949,9 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log,
     close(out);
 
     if (rc == 0) {
-        // Winning mode ladder summary for this Mach-O (Swift aggregates across the tree).
-        logf_(log, ctx, "  path: %s%s · %d slice(s) · %d fallback(s)",
+        // Winning mode for this Mach-O. `failed-attempts` ≠ skipped (never run).
+        logf_(log, ctx,
+              "  path: won %s%s · slices %d · failed-attempts %d",
               fp_mode_name(win_mode), win_addsigs ? "+sigs" : "",
               file_slices_ok, file_fallbacks);
         if (same_path) {
