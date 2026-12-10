@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// AirShare first-launch onboarding — local DEVICE PASS (AS License), no account required.
+/// MSign first-launch onboarding — local DEVICE PASS (MS License), no account required.
 struct OnboardingView: View {
     var onContinue: () -> Void
 
@@ -37,11 +37,10 @@ struct OnboardingView: View {
         case success
     }
 
-    /// Bumped so existing installs see the AirShare rebrand once.
-    static let completedKey = "AirShare.onboarding.completed.v1"
+    /// Bumped so existing installs see the MS / DELvEK brand onboarding once.
+    static let completedKey = "MSign.onboarding.completed.v2"
 
     static var isCompleted: Bool {
-        // New key only — prior UnL onboarding completions still see the AirShare intro once.
         UserDefaults.standard.bool(forKey: completedKey)
     }
 
@@ -86,34 +85,25 @@ struct OnboardingView: View {
 
             ZStack {
                 Circle()
-                    .strokeBorder(accent.opacity(0.12), lineWidth: 1)
-                    .frame(width: 196, height: 196)
-                    .scaleEffect(detectPulse ? 1.08 : 0.94)
-                    .opacity(detectPulse ? 0.35 : 0.8)
+                    .strokeBorder(accent.opacity(0.14), lineWidth: 1)
+                    .frame(width: 220, height: 220)
+                    .scaleEffect(detectPulse ? 1.06 : 0.96)
+                    .opacity(detectPulse ? 0.35 : 0.75)
 
-                Circle()
-                    .strokeBorder(accent.opacity(0.28), lineWidth: 1.5)
-                    .frame(width: 158, height: 158)
-                    .scaleEffect(detectPulse ? 1.04 : 0.98)
-
-                Circle()
-                    .fill(accent.opacity(0.10))
-                    .frame(width: 128, height: 128)
-
-                Image("airshare_mark")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 88, height: 88)
-                    .shadow(color: accent.opacity(0.45), radius: 18)
+                heroLogo(side: 168, radius: 40)
             }
             .scaleEffect(detectLogoScale)
             .opacity(detectLogoOpacity)
             .padding(.bottom, 28)
 
             VStack(spacing: 10) {
-                Text("onboarding_scanning_title".localized)
-                    .font(.system(size: 24, weight: .bold))
+                Text(AirShareBrand.displayName)
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
+
+                Text("onboarding_scanning_title".localized)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
 
                 Text("onboarding_scanning_detail".localized)
                     .font(.system(size: 14))
@@ -147,7 +137,7 @@ struct OnboardingView: View {
 
             Spacer(minLength: 24)
 
-            Text("onboarding_detecting_footer".localized)
+            Text("\(AirShareBrand.domain) · DELvEK.net · \(AirShareBrand.maker)")
                 .font(.system(size: 12))
                 .foregroundStyle(.white.opacity(0.4))
                 .padding(.bottom, 12)
@@ -159,117 +149,85 @@ struct OnboardingView: View {
     private var welcomeScreen: some View {
         GeometryReader { geo in
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        HStack(spacing: 12) {
-                            brandMark(side: 40, radius: 12)
-                                .scaleEffect(logoScale)
-                            Text(AirShareBrand.displayName)
-                                .font(.system(size: 22, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
-                        Spacer()
-                        Text("STEP 1 / 2")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .kerning(1.4)
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
-                    .opacity(logoOpacity)
-                    .padding(.top, 12)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 20)
 
-                    (Text("onboarding_headline_sign".localized).foregroundColor(.white)
-                     + Text("onboarding_headline_local".localized).foregroundColor(accent))
-                        .font(.system(size: 34, weight: .bold))
-                        .lineSpacing(-2)
-                        .padding(.top, 18)
+                    // Brand-first hero: MS / DELvEK split art
+                    heroLogo(side: min(geo.size.width - 88, 220), radius: 44)
+                        .scaleEffect(logoScale)
                         .opacity(logoOpacity)
+                        .padding(.bottom, 22)
+
+                    Text(AirShareBrand.displayName)
+                        .font(.system(size: 42, weight: .bold))
+                        .foregroundStyle(.white)
+                        .opacity(logoOpacity)
+
+                    HStack(spacing: 6) {
+                        Circle().fill(accent).frame(width: 6, height: 6)
+                        Text("GUEST MODE READY")
+                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(accent)
+                            .tracking(0.8)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(accent.opacity(0.12)))
+                    .overlay(Capsule().strokeBorder(accent.opacity(0.3), lineWidth: 1))
+                    .padding(.top, 12)
+                    .opacity(logoOpacity)
 
                     Text("onboarding_subhead".localized)
-                        .font(.system(size: 14))
+                        .font(.system(size: 15))
                         .foregroundStyle(.white.opacity(0.62))
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 310, alignment: .leading)
-                        .padding(.top, 8)
+                        .padding(.horizontal, 28)
+                        .padding(.top, 14)
                         .opacity(logoOpacity)
 
-                    devicePassCard(phoneHeight: 44)
-                        .padding(.top, 18)
+                    devicePassCard(phoneHeight: 40, compact: true)
+                        .padding(.horizontal, 22)
+                        .padding(.top, 22)
                         .offset(y: featuresOffset)
                         .opacity(featuresOpacity)
 
-                    VStack(spacing: 0) {
-                        infoRow(
-                            icon: "clock.arrow.circlepath",
-                            title: "onboarding_feature_history_title".localized,
-                            text: "onboarding_feature_history_detail".localized,
-                            tint: accent.opacity(0.9)
-                        )
-                        Divider().overlay(Color.white.opacity(0.14))
-                        infoRow(
-                            icon: "bolt.fill",
-                            title: "onboarding_feature_engine_title".localized,
-                            text: "onboarding_feature_engine_detail".localized,
-                            tint: accent
-                        )
-                        Divider().overlay(Color.white.opacity(0.14))
-                        infoRow(
-                            icon: "checkmark.circle",
-                            title: "onboarding_feature_certs_title".localized,
-                            text: "onboarding_feature_certs_detail".localized,
-                            tint: Color(red: 0.6, green: 0.93, blue: 0.68),
-                            highlight: true
-                        )
-                        Divider().overlay(Color.white.opacity(0.14))
-
-                        HStack(alignment: .top, spacing: 0) {
-                            linkTile(title: "MSign.City", url: "https://msign.city") {
-                                brandMark(side: 32, radius: 9)
-                            }
-                            linkTile(title: "@DELvEKBot", url: "https://t.me/DELvEKBot", small: true) {
-                                symbolTile("paperplane.fill", Color(red: 0.90, green: 0.22, blue: 0.21))
-                            }
-                            linkTile(title: "Donate", url: "https://delvek.net") {
-                                symbolTile("bitcoinsign", Color(red: 0.2, green: 0.2, blue: 0.24))
-                            }
-                            linkTile(title: "DELvEK.NET", url: "https://delvek.net") {
-                                assetTile("DelvekIcon", fallback: "pawprint.fill")
-                            }
-                        }
-                        .padding(.vertical, 8)
-                        Divider().overlay(Color.white.opacity(0.14))
-
-                        HStack(spacing: 6) {
-                            Text("onboarding_even_more".localized)
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(.white)
-                            Text("onboarding_no_account".localized)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.white.opacity(0.55))
-                        }
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 12)
-
-                        Button(action: handleContinue) {
+                    Button(action: handleContinue) {
+                        HStack(spacing: 8) {
                             Text("onboarding_continue".localized)
                                 .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.black)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 52)
-                                .background(Color(white: 0.95), in: Capsule())
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 15, weight: .semibold))
                         }
-                        .scaleEffect(buttonScale)
-                        .opacity(buttonOpacity)
-                        .padding(.top, 10)
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .background(Color(white: 0.95), in: Capsule())
                     }
-                    .padding(.top, 8)
-                    .offset(y: featuresOffset)
+                    .scaleEffect(buttonScale)
+                    .opacity(buttonOpacity)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 22)
+
+                    Text("onboarding_no_account".localized)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .padding(.top, 12)
+                        .opacity(buttonOpacity)
+
+                    HStack(spacing: 18) {
+                        linkChip("MSign.City", url: AirShareBrand.siteURL)
+                        linkChip("DELvEK", url: AirShareBrand.delvekURL)
+                    }
+                    .padding(.top, 22)
                     .opacity(featuresOpacity)
 
-                    Spacer(minLength: 8)
-                    Color.clear.frame(height: 16)
+                    Text(AirShareBrand.creditLine)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.35))
+                        .padding(.top, 28)
+                        .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 22)
                 .frame(minHeight: geo.size.height)
             }
         }
@@ -357,25 +315,10 @@ struct OnboardingView: View {
                         .opacity(successContentOpacity)
                         .padding(.top, 12)
 
-                        ZStack {
-                            Circle()
-                                .strokeBorder(accent.opacity(0.14), lineWidth: 1)
-                                .frame(width: 210, height: 210)
-                            Circle()
-                                .strokeBorder(accent.opacity(0.32), lineWidth: 1.5)
-                                .frame(width: 164, height: 164)
-                            Circle()
-                                .fill(accent.opacity(0.10))
-                                .frame(width: 132, height: 132)
-                            Image("airshare_mark")
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 112, height: 112)
-                                .shadow(color: accent.opacity(0.55), radius: 26)
-                        }
-                        .scaleEffect(successMarkScale)
-                        .opacity(logoOpacity)
-                        .padding(.top, 20)
+                        heroLogo(side: 168, radius: 40)
+                            .scaleEffect(successMarkScale)
+                            .opacity(logoOpacity)
+                            .padding(.top, 20)
 
                         Text("onboarding_success_title".localized)
                             .font(.system(size: 38, weight: .bold))
@@ -549,22 +492,43 @@ struct OnboardingView: View {
 
     // MARK: Pieces
 
-    private func brandMark(side: CGFloat, radius: CGFloat) -> some View {
-        Image("AppLogo")
+    private func heroLogo(side: CGFloat, radius: CGFloat) -> some View {
+        Image("msign_logo")
             .resizable()
-            .scaledToFit()
-            .padding(side * 0.12)
+            .aspectRatio(contentMode: .fill)
             .frame(width: side, height: side)
-            .background(
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(cardFill)
+                    .strokeBorder(accent.opacity(0.35), lineWidth: 1)
             )
+            .shadow(color: accent.opacity(0.45), radius: 24, y: 10)
+            .accessibilityLabel(AirShareBrand.displayName)
+    }
+
+    private func brandMark(side: CGFloat, radius: CGFloat) -> some View {
+        Image("msign_logo")
+            .resizable()
+            .scaledToFill()
+            .frame(width: side, height: side)
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(accent.opacity(0.55), lineWidth: 1)
             )
             .shadow(color: accent.opacity(0.35), radius: 12)
+    }
+
+    private func linkChip(_ title: String, url: URL) -> some View {
+        Link(destination: url) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.white.opacity(0.06)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        }
     }
 
     private func devicePassCard(phoneHeight: CGFloat, compact: Bool = false) -> some View {
