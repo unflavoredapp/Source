@@ -1374,11 +1374,29 @@ enum UnLAPIClient {
 
     private static let lastUploadMbpsKey = "APP.artifactUpload.lastMbps"
 
+    private struct ArtifactByteHole: Decodable, Sendable {
+        let start: Int
+        let end: Int
+
+        init(start: Int, end: Int) {
+            self.start = start
+            self.end = end
+        }
+
+        init(from decoder: Decoder) throws {
+            var container = try decoder.unkeyedContainer()
+            start = try container.decode(Int.self)
+            end = try container.decode(Int.self)
+        }
+    }
+
     private struct ArtifactChunkAck: Decodable {
         let ok: Bool?
         let already: Bool?
         let assembling: Bool?
         let downloadPath: String?
+        let mode: String?
+        let supportsSparse: Bool?
         let chunk: Int?
         let received: Int?
         let receivedIndexes: [Int]?
@@ -1388,8 +1406,10 @@ enum UnLAPIClient {
         let ackBytes: Int?
         let uploadId: String?
         let chunkSize: Int?
+        let segmentSize: Int?
         let fileSize: Int?
         let duplicate: Bool?
+        let holes: [ArtifactByteHole]?
     }
 
     private struct ChunkUploadOutcome: Sendable {
@@ -1401,8 +1421,16 @@ enum UnLAPIClient {
         let finished: Bool
     }
 
-    /// Upload decrypted IPA with adaptive concurrency + resumable chunks.
-    /// Chunk size is locked for the session (resume-safe); concurrency adapts 4→8.
+    private struct SparseSegmentOutcome: Sendable {
+        let offset: Int
+        let ok: Bool
+        let elapsed: TimeInterval
+        let byteCount: Int
+        let ackBytes: Int
+        let finished: Bool
+    }
+
+    /// Upload decrypted IPA — prefer sparse offset streaming, fall back to indexed chunks.
     /// Progress uses server-acknowledged bytes (`ackBytes`), not local send progress.
     static func uploadJobArtifact(
         id: String,
@@ -1418,16 +1446,171 @@ enum UnLAPIClient {
         guard fileSize64 >= 0, fileSize64 <= Int64(Int.max) else { return false }
         let fileSize = Int(fileSize64)
 
-        // Resume probe — skip chunks the server already has.
-        let resume = await fetchArtifactUploadStatus(id: id, code: code, totalHint: nil)
+        let resume = await fetchArtifactUploadStatus(id: id, code: code, totalHint: nil, fileSizeHint: fileSize)
         if resume?.already == true { return true }
 
+        // Prefer sparse when the server supports it (or a sparse session is already open).
+        let preferSparse = resume?.mode == "sparse"
+            || resume?.supportsSparse == true
+            || resume?.mode == nil
+        if preferSparse {
+            let sparseOK = await uploadJobArtifactSparse(
+                id: id,
+                code: code,
+                fileURL: fileURL,
+                fileName: fileName,
+                fileSize: fileSize,
+                resume: resume
+            )
+            if sparseOK { return true }
+        }
+
+        return await uploadJobArtifactChunked(
+            id: id,
+            code: code,
+            fileURL: fileURL,
+            fileName: fileName,
+            fileSize: fileSize,
+            resume: resume
+        )
+    }
+
+    /// Offset-based segments (`X-AS-File-Offset`) — fewer round trips than index chunks.
+    private static func uploadJobArtifactSparse(
+        id: String,
+        code: String,
+        fileURL: URL,
+        fileName: String,
+        fileSize: Int,
+        resume: ArtifactChunkAck?
+    ) async -> Bool {
+        var segmentSize = initialSparseSegmentSizeBytes(fileSize: fileSize)
+        if let prior = resume?.segmentSize ?? resume?.chunkSize, prior > 0,
+           resume?.mode == "sparse",
+           resume?.fileSize == fileSize {
+            segmentSize = prior
+        }
+
+        var holes: [(Int, Int)] = []
+        if let remoteHoles = resume?.holes, resume?.mode == "sparse", resume?.fileSize == fileSize {
+            holes = remoteHoles.map { ($0.start, $0.end) }.filter { $0.1 > $0.0 }
+        }
+        if holes.isEmpty {
+            let ack = max(0, resume?.ackBytes ?? resume?.bytes ?? 0)
+            if resume?.mode == "sparse", ack >= fileSize {
+                let again = await fetchArtifactUploadStatus(id: id, code: code, totalHint: nil, fileSizeHint: fileSize)
+                return again?.already == true
+            }
+            // Fresh sparse session (or unknown prior): upload the whole file.
+            if ack > 0, ack < fileSize, resume?.mode == "sparse" {
+                holes = [(ack, fileSize)]
+            } else {
+                holes = [(0, fileSize)]
+            }
+        }
+
+        var queue: [(offset: Int, length: Int)] = []
+        for (start, end) in holes.sorted(by: { $0.0 < $1.0 }) {
+            var cursor = start
+            while cursor < end {
+                let length = min(segmentSize, end - cursor)
+                queue.append((cursor, length))
+                cursor += length
+            }
+        }
+        if queue.isEmpty { return true }
+
+        var concurrency = min(4, max(1, queue.count))
+        let minConcurrency = 2
+        let maxConcurrency = 8
+        var ackBytes = max(0, resume?.ackBytes ?? resume?.bytes ?? 0)
+        var recentMbps: [Double] = []
+        if let stored = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double, stored > 0 {
+            recentMbps.append(stored)
+        }
+
+        return await withTaskGroup(of: SparseSegmentOutcome.self) { group in
+            var inFlight = 0
+            var failed = false
+            var pending = queue
+
+            func enqueueNext() {
+                guard !failed, !pending.isEmpty, inFlight < concurrency else { return }
+                let next = pending.removeFirst()
+                inFlight += 1
+                let capturedSegment = segmentSize
+                group.addTask {
+                    await uploadJobArtifactSparseSegment(
+                        id: id,
+                        code: code,
+                        fileName: fileName,
+                        fileURL: fileURL,
+                        fileSize: fileSize,
+                        offset: next.offset,
+                        length: next.length,
+                        segmentSize: capturedSegment
+                    )
+                }
+            }
+
+            while inFlight < concurrency && !pending.isEmpty {
+                enqueueNext()
+            }
+
+            for await outcome in group {
+                inFlight -= 1
+                if !outcome.ok {
+                    failed = true
+                    group.cancelAll()
+                    continue
+                }
+                ackBytes = max(ackBytes, outcome.ackBytes)
+                if outcome.elapsed > 0.05, outcome.byteCount > 0 {
+                    let mbps = Double(outcome.byteCount) / outcome.elapsed / (1024.0 * 1024.0)
+                    recentMbps.append(mbps)
+                    if recentMbps.count > 8 { recentMbps.removeFirst(recentMbps.count - 8) }
+                    let avg = recentMbps.reduce(0, +) / Double(recentMbps.count)
+                    UserDefaults.standard.set(avg, forKey: lastUploadMbpsKey)
+                    if outcome.elapsed < 2.2 && avg >= 3.5 {
+                        concurrency = min(maxConcurrency, concurrency + 1)
+                    } else if outcome.elapsed > 10.0 || avg < 0.85 {
+                        concurrency = max(minConcurrency, concurrency - 1)
+                    }
+                    concurrency = min(concurrency, max(1, pending.count + inFlight))
+                }
+                if outcome.finished {
+                    group.cancelAll()
+                    return true
+                }
+                enqueueNext()
+            }
+            if failed { return false }
+            if ackBytes < fileSize {
+                let finalStatus = await fetchArtifactUploadStatus(
+                    id: id, code: code, totalHint: nil, fileSizeHint: fileSize
+                )
+                if finalStatus?.already == true { return true }
+                if let holes = finalStatus?.holes, !holes.isEmpty { return false }
+            }
+            return true
+        }
+    }
+
+    /// Legacy indexed chunks — fallback when sparse is unavailable.
+    private static func uploadJobArtifactChunked(
+        id: String,
+        code: String,
+        fileURL: URL,
+        fileName: String,
+        fileSize: Int,
+        resume: ArtifactChunkAck?
+    ) async -> Bool {
         var chunkSize = initialChunkSizeBytes(fileSize: fileSize)
         if let priorSize = resume?.chunkSize, priorSize > 0,
-           let priorFile = resume?.fileSize, priorFile == fileSize {
+           let priorFile = resume?.fileSize, priorFile == fileSize,
+           resume?.mode != "sparse" {
             chunkSize = priorSize
         } else if let total = resume?.total, total > 0, (resume?.receivedIndexes?.isEmpty == false) {
-            // Infer locked session size from prior total when sidecar omitted chunkSize.
             chunkSize = Int(ceil(Double(max(fileSize, 1)) / Double(total)))
             chunkSize = min(32 * 1024 * 1024, max(4 * 1024 * 1024, chunkSize))
         }
@@ -1441,14 +1624,12 @@ enum UnLAPIClient {
                 pending.remove(idx)
             }
         } else if let missing = resume?.missing, !(resume?.receivedIndexes == nil && missing.isEmpty) {
-            // Prefer explicit missing list when provided without full receivedIndexes.
             if resume?.total == totalChunks {
                 pending = IndexSet(missing.filter { $0 >= 0 && $0 < totalChunks })
             }
         }
         if pending.isEmpty {
-            // Server may be assembling — probe once more.
-            let again = await fetchArtifactUploadStatus(id: id, code: code, totalHint: totalChunks)
+            let again = await fetchArtifactUploadStatus(id: id, code: code, totalHint: totalChunks, fileSizeHint: fileSize)
             return again?.already == true || again?.missing?.isEmpty == true
         }
 
@@ -1501,7 +1682,6 @@ enum UnLAPIClient {
                         if recentMbps.count > 8 { recentMbps.removeFirst(recentMbps.count - 8) }
                         let avg = recentMbps.reduce(0, +) / Double(recentMbps.count)
                         UserDefaults.standard.set(avg, forKey: lastUploadMbpsKey)
-                        // Fast ACKs → open the window; slow/timeouts → close it.
                         if outcome.elapsed < 1.8 && avg >= 3.5 {
                             concurrency = min(maxConcurrency, concurrency + 1)
                         } else if outcome.elapsed > 8.0 || avg < 0.85 {
@@ -1521,14 +1701,34 @@ enum UnLAPIClient {
                 enqueueNext()
             }
             if failed { return false }
-            // All queued chunks ACKed — confirm assemble/complete if needed.
             if ackBytes < fileSize {
-                let finalStatus = await fetchArtifactUploadStatus(id: id, code: code, totalHint: totalChunks)
+                let finalStatus = await fetchArtifactUploadStatus(id: id, code: code, totalHint: totalChunks, fileSizeHint: fileSize)
                 if finalStatus?.already == true { return true }
                 if let missing = finalStatus?.missing, !missing.isEmpty { return false }
             }
             return true
         }
+    }
+
+    private static func initialSparseSegmentSizeBytes(fileSize: Int) -> Int {
+        // Larger segments than indexed chunks — fewer POSTs. Cap at 64 MiB for proxy safety.
+        let lastMbps = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double ?? 0
+        if lastMbps >= 10 { return 64 * 1024 * 1024 }
+        if lastMbps >= 5 { return 48 * 1024 * 1024 }
+        if lastMbps >= 2 { return 32 * 1024 * 1024 }
+        if lastMbps >= 1 { return 16 * 1024 * 1024 }
+        if lastMbps > 0 { return 8 * 1024 * 1024 }
+
+        let path = currentNetworkPath()
+        if let path {
+            if path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular) {
+                return 8 * 1024 * 1024
+            }
+            if path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
+                return fileSize >= 400 * 1024 * 1024 ? 48 * 1024 * 1024 : 32 * 1024 * 1024
+            }
+        }
+        return 32 * 1024 * 1024
     }
 
     private static func initialChunkSizeBytes(fileSize: Int) -> Int {
@@ -1569,7 +1769,8 @@ enum UnLAPIClient {
     private static func fetchArtifactUploadStatus(
         id: String,
         code: String,
-        totalHint: Int?
+        totalHint: Int?,
+        fileSizeHint: Int? = nil
     ) async -> ArtifactChunkAck? {
         var components = URLComponents(
             url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
@@ -1578,6 +1779,9 @@ enum UnLAPIClient {
         var items = [URLQueryItem(name: "code", value: code)]
         if let totalHint, totalHint > 0 {
             items.append(URLQueryItem(name: "total", value: String(totalHint)))
+        }
+        if let fileSizeHint, fileSizeHint > 0 {
+            items.append(URLQueryItem(name: "fileSize", value: String(fileSizeHint)))
         }
         components?.queryItems = items
         guard let url = components?.url else { return nil }
@@ -1592,6 +1796,141 @@ enum UnLAPIClient {
                 return nil
             }
             return try JSONDecoder().decode(ArtifactChunkAck.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func uploadJobArtifactSparseSegment(
+        id: String,
+        code: String,
+        fileName: String,
+        fileURL: URL,
+        fileSize: Int,
+        offset: Int,
+        length: Int,
+        segmentSize: Int
+    ) async -> SparseSegmentOutcome {
+        let started = Date()
+        guard length > 0, offset >= 0, offset + length <= fileSize else {
+            return SparseSegmentOutcome(offset: offset, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            return SparseSegmentOutcome(offset: offset, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+        } catch {
+            return SparseSegmentOutcome(offset: offset, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+        let data = handle.readData(ofLength: length)
+        if data.count != length {
+            return SparseSegmentOutcome(offset: offset, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+
+        let uploadId = "\(id):sparse:\(fileSize)"
+        for attempt in 0..<3 {
+            if Task.isCancelled {
+                return SparseSegmentOutcome(
+                    offset: offset,
+                    ok: false,
+                    elapsed: Date().timeIntervalSince(started),
+                    byteCount: data.count,
+                    ackBytes: 0,
+                    finished: false
+                )
+            }
+            let attemptStarted = Date()
+            if let ack = await uploadJobArtifactSparsePOST(
+                id: id,
+                code: code,
+                fileName: fileName,
+                chunk: data,
+                offset: offset,
+                fileSize: fileSize,
+                segmentSize: segmentSize,
+                uploadId: uploadId
+            ) {
+                // Sparse rejected → signal failure so caller can fall back to chunked.
+                if ack.mode == "chunked" && ack.ok != true {
+                    return SparseSegmentOutcome(
+                        offset: offset,
+                        ok: false,
+                        elapsed: Date().timeIntervalSince(attemptStarted),
+                        byteCount: data.count,
+                        ackBytes: 0,
+                        finished: false
+                    )
+                }
+                let elapsed = Date().timeIntervalSince(attemptStarted)
+                let ackBytes = max(ack.ackBytes ?? 0, ack.bytes ?? 0)
+                let finished = ack.already == true || ack.downloadPath != nil
+                return SparseSegmentOutcome(
+                    offset: offset,
+                    ok: true,
+                    elapsed: elapsed,
+                    byteCount: data.count,
+                    ackBytes: ackBytes,
+                    finished: finished
+                )
+            }
+            let delay = UInt64((attempt + 1) * 700_000_000)
+            try? await Task.sleep(nanoseconds: delay)
+        }
+        return SparseSegmentOutcome(
+            offset: offset,
+            ok: false,
+            elapsed: Date().timeIntervalSince(started),
+            byteCount: data.count,
+            ackBytes: 0,
+            finished: false
+        )
+    }
+
+    private static func uploadJobArtifactSparsePOST(
+        id: String,
+        code: String,
+        fileName: String,
+        chunk: Data,
+        offset: Int,
+        fileSize: Int,
+        segmentSize: Int,
+        uploadId: String
+    ) async -> ArtifactChunkAck? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "code", value: code),
+            URLQueryItem(name: "fileName", value: fileName)
+        ]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 180
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
+        request.setValue(String(offset), forHTTPHeaderField: "X-AS-File-Offset")
+        request.setValue(String(fileSize), forHTTPHeaderField: "X-AS-File-Size")
+        request.setValue(String(segmentSize), forHTTPHeaderField: "X-AS-Chunk-Size")
+        request.setValue(uploadId, forHTTPHeaderField: "X-AS-Upload-Id")
+        request.setValue("bytes \(offset)-\(offset + chunk.count - 1)/\(fileSize)", forHTTPHeaderField: "Content-Range")
+        request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await artifactUploadSession.upload(for: request, from: chunk)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                #if DEBUG
+                if let body = String(data: data, encoding: .utf8) {
+                    print("artifact sparse \(offset)+\(chunk.count) failed: \(body)")
+                }
+                #endif
+                return nil
+            }
+            return try? JSONDecoder().decode(ArtifactChunkAck.self, from: data)
         } catch {
             return nil
         }

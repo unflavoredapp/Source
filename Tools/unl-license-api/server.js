@@ -5962,9 +5962,418 @@ function inferChunkTotalFromParts(partsDir) {
   }
 }
 
+// --- Sparse / offset-based upload (preferred) ---------------------------------
+
+function sparsePartsDirFor(dest) {
+  return `${dest}.sparse.parts`;
+}
+
+function sparseSegmentName(offset, length) {
+  return `off-${offset}-len-${length}`;
+}
+
+/** Merge half-open byte ranges [start, end). */
+function mergeByteRanges(ranges) {
+  const sorted = (Array.isArray(ranges) ? ranges : [])
+    .map((r) => [Number(r[0]), Number(r[1])])
+    .filter((r) => Number.isFinite(r[0]) && Number.isFinite(r[1]) && r[1] > r[0])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!sorted.length) return [];
+  const out = [sorted[0].slice()];
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i];
+    const last = out[out.length - 1];
+    if (cur[0] <= last[1]) {
+      last[1] = Math.max(last[1], cur[1]);
+    } else {
+      out.push(cur.slice());
+    }
+  }
+  return out;
+}
+
+function coveredBytes(ranges) {
+  return mergeByteRanges(ranges).reduce((sum, r) => sum + (r[1] - r[0]), 0);
+}
+
+function holesFromRanges(fileSize, ranges) {
+  const merged = mergeByteRanges(ranges);
+  const holes = [];
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    if (start > cursor) holes.push([cursor, start]);
+    cursor = Math.max(cursor, end);
+  }
+  if (cursor < fileSize) holes.push([cursor, fileSize]);
+  return holes;
+}
+
+function listSparseSegments(partsDir) {
+  const out = [];
+  try {
+    for (const name of fs.readdirSync(partsDir)) {
+      const m = /^off-(\d+)-len-(\d+)$/.exec(name);
+      if (!m) continue;
+      const offset = Number(m[1]);
+      const length = Number(m[2]);
+      if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length <= 0) continue;
+      const full = path.join(partsDir, name);
+      let size = 0;
+      try { size = fs.statSync(full).size; } catch (_) { continue; }
+      if (size !== length) continue;
+      out.push({ offset, length, path: full, end: offset + length });
+    }
+  } catch (_) {}
+  out.sort((a, b) => a.offset - b.offset || a.length - b.length);
+  return out;
+}
+
+function sparseSnapshot(dest, fileSizeHint) {
+  const partsDir = sparsePartsDirFor(dest);
+  const segments = listSparseSegments(partsDir);
+  const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
+  const ackBytes = coveredBytes(ranges);
+  const fileSize = Number(fileSizeHint) > 0
+    ? Number(fileSizeHint)
+    : (ranges.length ? ranges[ranges.length - 1][1] : 0);
+  const holes = fileSize > 0 ? holesFromRanges(fileSize, ranges) : [];
+  const complete = fileSize > 0
+    && ranges.length === 1
+    && ranges[0][0] === 0
+    && ranges[0][1] === fileSize;
+  return { partsDir, segments, ranges, holes, ackBytes, fileSize, complete };
+}
+
+function assembleSparsePartsSync(partsDir, fileSize, assembledPath) {
+  const segments = listSparseSegments(partsDir);
+  const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
+  if (!(ranges.length === 1 && ranges[0][0] === 0 && ranges[0][1] === fileSize)) {
+    const holes = holesFromRanges(fileSize, ranges);
+    const err = new Error(`Sparse assemble incomplete · holes=${JSON.stringify(holes.slice(0, 8))}`);
+    err.code = 'SPARSE_INCOMPLETE';
+    err.holes = holes;
+    throw err;
+  }
+  const expectedBytes = fileSize;
+  const outFd = fs.openSync(assembledPath, 'w');
+  const buf = Buffer.alloc(1024 * 1024);
+  let written = 0;
+  try {
+    for (const seg of segments) {
+      const inFd = fs.openSync(seg.path, 'r');
+      try {
+        let n;
+        while ((n = fs.readSync(inFd, buf, 0, buf.length, null)) > 0) {
+          fs.writeSync(outFd, buf, 0, n);
+          written += n;
+        }
+      } finally {
+        try { fs.closeSync(inFd); } catch (_) {}
+      }
+    }
+  } catch (err) {
+    try { fs.closeSync(outFd); } catch (_) {}
+    try { fs.unlinkSync(assembledPath); } catch (_) {}
+    throw err;
+  }
+  try { fs.closeSync(outFd); } catch (_) {}
+  if (written !== expectedBytes) {
+    try { fs.unlinkSync(assembledPath); } catch (_) {}
+    const err = new Error(`Sparse assemble size mismatch (${written} != ${expectedBytes})`);
+    err.code = 'ASSEMBLE_SIZE_MISMATCH';
+    throw err;
+  }
+  verifyAssembledArtifact(assembledPath, expectedBytes);
+  return { bytes: expectedBytes };
+}
+
+function buildSparseAckPayload({
+  id,
+  fileSize,
+  ackBytes,
+  holes,
+  ranges,
+  fileName = null,
+  segmentSize = null,
+  skippedBody = false,
+  assembling = false,
+  extra = null
+}) {
+  const uploadFill = fileSize > 0
+    ? Math.max(1, Math.min(100, Math.round((ackBytes / fileSize) * 100)))
+    : 0;
+  const payload = {
+    ok: true,
+    mode: 'sparse',
+    uploadId: `${id}:sparse:${fileSize}`,
+    fileSize,
+    bytes: ackBytes,
+    ackBytes,
+    holes,
+    ranges,
+    fileName: fileName || null,
+    segmentSize: segmentSize != null ? Number(segmentSize) : null,
+    uploadPercent: uploadFill,
+    duplicate: !!skippedBody,
+    assembling: !!assembling,
+    // Compatibility with chunked clients probing resume.
+    received: null,
+    receivedIndexes: null,
+    missing: null,
+    total: null,
+    chunkSize: segmentSize != null ? Number(segmentSize) : null
+  };
+  if (extra && typeof extra === 'object') Object.assign(payload, extra);
+  return payload;
+}
+
 /**
- * GET resume state — which chunks the server has already acknowledged.
- * Phone uses this to skip uploaded parts after a disconnect.
+ * Finish one sparse offset segment: progress ACK, or assemble when complete.
+ */
+function finishSparseUpload({
+  id,
+  code,
+  dest,
+  partsDir,
+  offset,
+  length,
+  fileSize,
+  fileName,
+  job,
+  res,
+  req,
+  segmentSize = null,
+  skippedBody = false
+}) {
+  if (res.headersSent) return;
+  try {
+    const earlyDb = loadDb();
+    const earlyJob = earlyDb.jobs[id];
+    if (earlyJob && earlyJob.status === 'completed' && earlyJob.meta && earlyJob.meta.artifactReady
+        && fs.existsSync(dest)) {
+      clearUploadProgress(id);
+      return res.json({
+        ok: true,
+        mode: 'sparse',
+        already: true,
+        job: publicJobView(earlyJob),
+        downloadPath: `/v1/web/decrypt/${id}/download`,
+        bytes: earlyJob.meta.fileBytes || 0,
+        ackBytes: earlyJob.meta.fileBytes || 0,
+        fileSize,
+        duplicate: !!skippedBody
+      });
+    }
+  } catch (_) {}
+
+  const segments = listSparseSegments(partsDir);
+  const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
+  const ackBytes = coveredBytes(ranges);
+  if (ackBytes > MAX_ARTIFACT_BYTES || fileSize > MAX_ARTIFACT_BYTES) {
+    try {
+      for (const name of fs.readdirSync(partsDir)) {
+        try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+      }
+      fs.rmdirSync(partsDir);
+    } catch (_) {}
+    clearUploadProgress(id);
+    return res.status(413).json({
+      error: 'too_large',
+      message: `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`
+    });
+  }
+  const holes = holesFromRanges(fileSize, ranges);
+  const uploadFill = Math.max(1, Math.min(100, Math.round((ackBytes / Math.max(fileSize, 1)) * 100)));
+  const nowUpload = new Date().toISOString();
+  const uploadMsg = `Uploading sparse ${ackBytes}/${fileSize} · upload ${uploadFill}%`;
+  writeUploadProgressMonotonic(id, {
+    at: nowUpload,
+    mode: 'sparse',
+    fileName,
+    fileBytes: ackBytes,
+    fileSize,
+    uploadPercent: uploadFill,
+    progressMessage: `${uploadMsg} · 99%`,
+    progressPercent: 99,
+    segmentSize: segmentSize != null ? segmentSize : undefined,
+    ranges,
+    holes,
+    uploadId: `${id}:sparse:${fileSize}`
+  });
+
+  const ack = buildSparseAckPayload({
+    id,
+    fileSize,
+    ackBytes,
+    holes,
+    ranges,
+    fileName,
+    segmentSize,
+    skippedBody,
+    extra: { offset, length }
+  });
+
+  const complete = holes.length === 0 && ackBytes === fileSize;
+  if (!complete) {
+    const liveProgress = readUploadProgress(id);
+    const lastSavedPct = Number((liveProgress && liveProgress.uploadPercent) || 0);
+    const milestone = ackBytes === length
+      || uploadFill >= lastSavedPct + 10
+      || (fileSize - ackBytes) <= Math.max(length, 1);
+    if (milestone) {
+      setImmediate(() => {
+        try {
+          const liveDb = loadDb();
+          const liveJob = liveDb.jobs[id] || job;
+          if (String(liveJob.phase || '') === 'assembling'
+              || String(liveJob.phase || '') === 'verifying'
+              || (liveJob.status === 'completed' && liveJob.meta && liveJob.meta.artifactReady)) {
+            return;
+          }
+          const prevBytes = Number(liveJob.meta && liveJob.meta.fileBytes) || 0;
+          if (ackBytes < prevBytes && Number(liveJob.meta && liveJob.meta.fileSize) === fileSize) return;
+          liveJob.meta = {
+            ...(liveJob.meta || {}),
+            fileName,
+            fileBytes: ackBytes,
+            fileSize,
+            uploadPercent: uploadFill,
+            progressMessage: `${uploadMsg} · 99%`,
+            progressPercent: 99,
+            uploadMode: 'sparse'
+          };
+          liveJob.status = 'running';
+          liveJob.phase = 'uploading';
+          liveJob.error = null;
+          liveJob.updatedAt = nowUpload;
+          liveJob.history = Array.isArray(liveJob.history) ? liveJob.history : [];
+          const prevHist = liveJob.history[liveJob.history.length - 1];
+          if (!(prevHist && prevHist.message === uploadMsg)) {
+            liveJob.history.push({
+              at: nowUpload,
+              phase: 'uploading',
+              status: 'running',
+              message: uploadMsg,
+              percent: 99,
+              uploadPercent: uploadFill
+            });
+          }
+          if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
+          liveDb.jobs[id] = liveJob;
+          saveDb(liveDb);
+        } catch (_) {}
+      });
+    }
+    return res.json(ack);
+  }
+
+  const lockPath = `${dest}.assemble.lock`;
+  try {
+    fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
+  } catch (err) {
+    if (err && err.code === 'EEXIST') {
+      return res.json(buildSparseAckPayload({
+        id, fileSize, ackBytes, holes, ranges, fileName, segmentSize, skippedBody, assembling: true
+      }));
+    }
+    return res.status(500).json({
+      error: 'assemble_lock_failed',
+      message: String(err && err.message || err)
+    });
+  }
+
+  const liveDb = loadDb();
+  const liveJob = liveDb.jobs[id] || job;
+  if (liveJob.status === 'completed' && liveJob.meta && liveJob.meta.artifactReady && fs.existsSync(dest)) {
+    try { fs.unlinkSync(lockPath); } catch (_) {}
+    clearUploadProgress(id);
+    return res.json({
+      ok: true,
+      mode: 'sparse',
+      already: true,
+      job: publicJobView(liveJob),
+      downloadPath: `/v1/web/decrypt/${id}/download`,
+      bytes: liveJob.meta.fileBytes || ackBytes,
+      ackBytes: liveJob.meta.fileBytes || ackBytes
+    });
+  }
+
+  liveJob.status = 'running';
+  liveJob.phase = 'assembling';
+  liveJob.error = null;
+  liveJob.updatedAt = nowUpload;
+  liveJob.meta = {
+    ...(liveJob.meta || {}),
+    fileName,
+    fileBytes: ackBytes,
+    fileSize,
+    uploadPercent: 100,
+    progressPercent: 99,
+    progressMessage: `Assembling IPA · sparse ${fileSize} bytes`,
+    artifactReady: false,
+    uploadMode: 'sparse'
+  };
+  liveJob.history = Array.isArray(liveJob.history) ? liveJob.history : [];
+  liveJob.history.push({
+    at: nowUpload,
+    phase: 'assembling',
+    status: 'running',
+    message: `Assembling IPA · sparse ${fileSize} bytes`,
+    percent: 99,
+    uploadPercent: 100
+  });
+  liveDb.jobs[id] = liveJob;
+  saveDb(liveDb);
+
+  const assembled = `${dest}.assembled-${process.pid}-${Date.now()}`;
+  let assembledBytesFinal = fileSize;
+  try {
+    const info = assembleSparsePartsSync(partsDir, fileSize, assembled);
+    assembledBytesFinal = info.bytes;
+    try {
+      for (const name of fs.readdirSync(partsDir)) {
+        try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+      }
+      fs.rmdirSync(partsDir);
+    } catch (_) {}
+  } catch (err) {
+    try { fs.unlinkSync(assembled); } catch (_) {}
+    try { fs.unlinkSync(lockPath); } catch (_) {}
+    liveJob.status = 'running';
+    liveJob.phase = 'uploading';
+    liveJob.meta = {
+      ...(liveJob.meta || {}),
+      progressMessage: `Sparse assemble retry · ${String(err && err.message || err)}`,
+      artifactReady: false
+    };
+    liveDb.jobs[id] = liveJob;
+    saveDb(liveDb);
+    return res.status(err && err.code === 'SPARSE_INCOMPLETE' ? 409 : 500).json({
+      error: err && err.code === 'SPARSE_INCOMPLETE' ? 'sparse_incomplete' : 'assemble_failed',
+      message: String(err && err.message || err),
+      holes: err && err.holes ? err.holes : null
+    });
+  }
+
+  const done = finalizeArtifactUpload(
+    liveDb,
+    liveJob,
+    id,
+    code,
+    dest,
+    assembled,
+    assembledBytesFinal,
+    fileName,
+    req
+  );
+  try { fs.unlinkSync(lockPath); } catch (_) {}
+  if (done.error) return res.status(done.status || 500).json(done);
+  done.mode = 'sparse';
+  return res.json(done);
+}
+
+/**
+ * GET resume state — sparse holes or chunk indexes the server has acknowledged.
  */
 app.get(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   const code = licenseCodeFrom(req, req.query || {});
@@ -5992,6 +6401,34 @@ app.get(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   }
 
   const live = readUploadProgress(id) || {};
+  const sparseDir = sparsePartsDirFor(dest);
+  const hasSparse = (live.mode === 'sparse')
+    || (fs.existsSync(sparseDir) && listSparseSegments(sparseDir).length > 0);
+  if (hasSparse) {
+    const fileSize = Number(req.query.fileSize || live.fileSize || (job.meta && job.meta.fileSize) || 0) || 0;
+    const snap = {
+      segments: listSparseSegments(sparseDir),
+      get ranges() { return mergeByteRanges(this.segments.map((s) => [s.offset, s.end])); },
+      get ackBytes() { return coveredBytes(this.ranges); },
+      get holes() { return fileSize > 0 ? holesFromRanges(fileSize, this.ranges) : []; }
+    };
+    return res.json(buildSparseAckPayload({
+      id,
+      fileSize: fileSize || snap.ackBytes,
+      ackBytes: snap.ackBytes,
+      holes: snap.holes,
+      ranges: snap.ranges,
+      fileName: live.fileName || (job.meta && job.meta.fileName) || null,
+      segmentSize: live.segmentSize != null ? live.segmentSize : null,
+      extra: {
+        status: job.status || null,
+        phase: job.phase || null,
+        progressMessage: live.progressMessage || (job.meta && job.meta.progressMessage) || null,
+        supportsSparse: true
+      }
+    }));
+  }
+
   const partsDir = `${dest}.parts`;
   let chunkTotal = Number(req.query.total || live.uploadChunkTotal || (job.meta && job.meta.uploadChunkTotal) || 0);
   if (!Number.isInteger(chunkTotal) || chunkTotal < 1) {
@@ -6011,6 +6448,8 @@ app.get(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     chunkSize: live.chunkSize != null ? live.chunkSize : null,
     fileSize: live.fileSize != null ? live.fileSize : null,
     extra: {
+      mode: 'chunked',
+      supportsSparse: true,
       status: job.status || null,
       phase: job.phase || null,
       progressMessage: (live.progressMessage) || (job.meta && job.meta.progressMessage) || null,
@@ -6076,6 +6515,144 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
   const declaredChunkSize = Number(req.get('x-as-chunk-size') || req.query.chunkSize || 0) || null;
   const declaredFileSize = Number(req.get('x-as-file-size') || req.query.fileSize || 0) || null;
   const uploadIdHeader = String(req.get('x-as-upload-id') || '').trim() || null;
+  const offsetRaw = req.get('x-as-file-offset');
+  const sparseRequested = !chunked
+    && offsetRaw != null && String(offsetRaw).trim() !== ''
+    && Number.isFinite(declaredFileSize) && declaredFileSize > 0;
+  const fileOffset = sparseRequested ? Number(offsetRaw) : NaN;
+  if (sparseRequested) {
+    if (!Number.isInteger(fileOffset) || fileOffset < 0 || fileOffset >= declaredFileSize) {
+      return res.status(400).json({
+        error: 'invalid_offset',
+        message: 'Bad X-AS-File-Offset / X-AS-File-Size'
+      });
+    }
+  }
+
+  // --- Sparse offset mode (preferred): off-{offset}-len-{length} segments -----
+  if (sparseRequested) {
+    const partsDir = sparsePartsDirFor(dest);
+    if (!fs.existsSync(partsDir)) fs.mkdirSync(partsDir, { recursive: true });
+    // Switching into sparse from a prior chunked session — drop old chunk parts.
+    try {
+      const legacyParts = `${dest}.parts`;
+      if (fs.existsSync(legacyParts)) {
+        for (const name of fs.readdirSync(legacyParts)) {
+          try { fs.unlinkSync(path.join(legacyParts, name)); } catch (_) {}
+        }
+        try { fs.rmdirSync(legacyParts); } catch (_) {}
+      }
+    } catch (_) {}
+    const live = readUploadProgress(id);
+    if (live && live.mode === 'sparse' && Number(live.fileSize) > 0
+        && Number(live.fileSize) !== declaredFileSize) {
+      try {
+        for (const name of fs.readdirSync(partsDir)) {
+          try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+        }
+      } catch (_) {}
+      clearUploadProgress(id);
+    }
+
+    const contentLen = Number(req.get('content-length'));
+    // Idempotent short-circuit when this exact segment is already on disk.
+    if (Number.isFinite(contentLen) && contentLen > 0) {
+      const existingName = sparseSegmentName(fileOffset, contentLen);
+      const existingPath = path.join(partsDir, existingName);
+      if (fs.existsSync(existingPath)) {
+        let existingSize = -1;
+        try { existingSize = fs.statSync(existingPath).size; } catch (_) {}
+        if (existingSize === contentLen) {
+          let drained = false;
+          const afterDrain = () => {
+            if (drained) return;
+            drained = true;
+            finishSparseUpload({
+              id,
+              code,
+              dest,
+              partsDir,
+              offset: fileOffset,
+              length: contentLen,
+              fileSize: declaredFileSize,
+              fileName,
+              job,
+              res,
+              req,
+              segmentSize: declaredChunkSize,
+              skippedBody: true
+            });
+          };
+          req.on('end', afterDrain);
+          req.on('error', afterDrain);
+          req.resume();
+          return;
+        }
+      }
+    }
+
+    const tmp = path.join(
+      partsDir,
+      `${sparseSegmentName(fileOffset, Number.isFinite(contentLen) ? contentLen : 0)}.partial.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`
+    );
+    let bytes = 0;
+    let settled = false;
+    const fail = (statusCode, error, message) => {
+      if (settled) return;
+      settled = true;
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      if (!res.headersSent) res.status(statusCode).json({ error, message });
+    };
+    const out = fs.createWriteStream(tmp, { flags: 'wx' });
+    req.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (fileOffset + bytes > declaredFileSize || bytes > MAX_ARTIFACT_BYTES) {
+        req.destroy();
+        out.destroy();
+        fail(413, 'too_large', `Segment exceeds file bounds or ${MAX_ARTIFACT_BYTES} bytes`);
+      }
+    });
+    req.on('error', () => fail(400, 'upload_failed', 'Request stream error'));
+    out.on('error', () => fail(500, 'write_failed', 'Could not write artifact'));
+    out.on('finish', () => {
+      if (settled) return;
+      settled = true;
+      if (fileOffset + bytes > declaredFileSize) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return res.status(400).json({
+          error: 'invalid_offset',
+          message: 'Segment extends past X-AS-File-Size'
+        });
+      }
+      const partFinal = path.join(partsDir, sparseSegmentName(fileOffset, bytes));
+      try {
+        publishChunkAtomically(tmp, partFinal, bytes);
+      } catch (err) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return res.status(500).json({
+          error: 'segment_publish_failed',
+          message: String(err && err.message || err)
+        });
+      }
+      return finishSparseUpload({
+        id,
+        code,
+        dest,
+        partsDir,
+        offset: fileOffset,
+        length: bytes,
+        fileSize: declaredFileSize,
+        fileName,
+        job,
+        res,
+        req,
+        segmentSize: declaredChunkSize,
+        skippedBody: false
+      });
+    });
+    req.pipe(out);
+    return;
+  }
 
   // Chunked uploads land in per-index part files so phones can post several
   // chunks in parallel (out of order). One-shot uploads still write a tmp.
