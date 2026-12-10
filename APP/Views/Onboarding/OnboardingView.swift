@@ -164,7 +164,7 @@ struct OnboardingView: View {
                         HStack(spacing: 12) {
                             brandMark(side: 40, radius: 12)
                                 .scaleEffect(logoScale)
-                            Text("AirShare")
+                            Text(AirShareBrand.displayName)
                                 .font(.system(size: 22, weight: .bold))
                                 .foregroundStyle(.white)
                         }
@@ -222,7 +222,7 @@ struct OnboardingView: View {
                         Divider().overlay(Color.white.opacity(0.14))
 
                         HStack(alignment: .top, spacing: 0) {
-                            linkTile(title: "AirShare.lol", url: "https://airshare.lol") {
+                            linkTile(title: "MSign.City", url: "https://msign.city") {
                                 brandMark(side: 32, radius: 9)
                             }
                             linkTile(title: "@DELvEKBot", url: "https://t.me/DELvEKBot", small: true) {

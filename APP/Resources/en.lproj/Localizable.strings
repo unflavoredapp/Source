@@ -39,7 +39,7 @@
 "download" = "Download";
 "install" = "INSTALL";
 "card_footer_install" = "Install";
-"powered_by_delvek" = "AirShare.lol Made by ᴍƦᴢᴇꜰΛ · powered by DELvEK.NET";
+"powered_by_delvek" = "Made by ᴍƦᴢᴇꜰΛ · Powered by MSign.City";
 "update" = "Update";
 "all" = "All";
 "none" = "None";
@@ -74,7 +74,7 @@
 "language_switch_message" = "The app interface will update immediately after switching languages. Some system components may require a restart to take full effect.";
 "confirm_switch" = "Confirm Switch";
 "icon_default" = "Default";
-"icon_author" = "AirShare.lol";
+"icon_author" = "MSign.City";
 "icon_neon_blue" = "Electric Blue";
 "icon_neon_purple" = "Neon Purple";
 "icon_neon_pink" = "Neon Pink";
@@ -264,8 +264,8 @@
 "settings_about_row_hint" = "App information and version";
 "settings_apple_id_hint" = "Login for App Store fetch";
 "settings_signing_certs_row_hint" = "Manage signing certificates";
-"settings_support_site_title" = "AirShare";
-"settings_support_site_subtitle" = "airshare.lol · Official site";
+"settings_support_site_title" = "MSign";
+"settings_support_site_subtitle" = "msign.city · Official site";
 "settings_support_delvek_title" = "Delvek.net";
 "settings_support_delvek_subtitle" = "delvek.net · Repo and support";
 "settings_support_create_account" = "Create an AirShare account";
@@ -287,12 +287,12 @@
 "settings_about_identity" = "Identity";
 "settings_about_domain" = "Domain";
 "settings_about_license" = "License";
-"settings_about_website" = "Open airshare.lol";
+"settings_about_website" = "Open msign.city";
 "settings_about_credits" = "Credits";
 "settings_about_sponsors" = "Sponsors";
 "settings_about_version_line" = "Version {version} · iOS {ios}";
 "settings_about_footer_joke" = "It puts the lotion on the dirty skin or the sponsor gets it again!";
-"settings_about_footer" = "AirShare signs and installs on this device. Integrity checks talk to airshare.lol when online.";
+"settings_about_footer" = "MSign signs and installs on this device. Integrity checks talk to the license host when online.";
 "popup_learn_more" = "Learn more";
 "mail_title" = "Mail";
 "mail_settings_hint" = "Inbox from AirShare · alerts on new mail";
@@ -511,7 +511,7 @@
 "onboarding_continue" = "Continue";
 "onboarding_scanning_title" = "Detecting your device";
 "onboarding_scanning_detail" = "Building your local AirShare identity…";
-"onboarding_detecting_footer" = "AirShare.lol · Made by ᴍƦᴢᴇꜰΛ · DELvEK.net";
+"onboarding_detecting_footer" = "Made by ᴍƦᴢᴇꜰΛ · Powered by MSign.City";
 "onboarding_headline_sign" = "Sign anything.\n";
 "onboarding_headline_local" = "Keep it local.";
 "onboarding_subhead" = "Your signing environment lives on this device. No account needed.";

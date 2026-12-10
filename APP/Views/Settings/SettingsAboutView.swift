@@ -39,10 +39,10 @@ struct SettingsAboutView: View {
             Credit(
                 id: "mrzefv",
                 title: "MRZefv",
-                detail: "Built AirShare. Sign anything, keep it local.",
+                detail: "Built MSign. Sign anything, keep it local.",
                 assetImage: "AppLogo",
                 systemImage: nil,
-                url: URL(string: "https://airshare.lol")
+                url: AirShareBrand.siteURL
             ),
             Credit(
                 id: "delvek",

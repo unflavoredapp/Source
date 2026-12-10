@@ -56,7 +56,7 @@ struct SettingsView: View {
                     VStack(spacing: 16) {
                         settingsSection(
                             header: "settings_section_general".localized,
-                            trailing: "AirShare \(UpdateChecker.shared.currentVersion)"
+                            trailing: "\(AirShareBrand.displayName) \(UpdateChecker.shared.currentVersion)"
                         ) {
                             settingsLink(
                                 title: "settings_about".localized,
@@ -513,11 +513,11 @@ struct SettingsView: View {
         case .failed(let message):
             return message
         case .available(let version, _):
-            return "airshare.lol/updates · v\(version)"
+            return "\(AirShareBrand.domain)/updates · v\(version)"
         case .upToDate(let version):
-            return "airshare.lol/updates · v\(version)"
+            return "\(AirShareBrand.domain)/updates · v\(version)"
         default:
-            return "airshare.lol/updates"
+            return "\(AirShareBrand.domain)/updates"
         }
     }
 
