@@ -1365,28 +1365,31 @@ enum UnLAPIClient {
         config.waitsForConnectivity = true
         config.allowsCellularAccess = true
         config.networkServiceType = .responsiveData
-        config.httpMaximumConnectionsPerHost = 6
+        // Match 6-wide chunk posts (+ headroom for retries / TLS).
+        config.httpMaximumConnectionsPerHost = 8
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         return URLSession(configuration: config)
     }()
 
-    /// Upload decrypted IPA in ~12 MiB chunks (Apache ProxyTimeout is 3600s on decrypt.team).
-    /// Posts 2–4 chunks in parallel by file offset; server accepts out-of-order parts.
+    /// Upload decrypted IPA in ~24 MiB chunks (Apache ProxyTimeout is 3600s on decrypt.team).
+    /// Posts up to 6 chunks in parallel by file offset; server accepts out-of-order parts.
     static func uploadJobArtifact(
         id: String,
         code: String,
         fileURL: URL,
         fileName: String
     ) async -> Bool {
-        let chunkSize = 12 * 1024 * 1024
+        let chunkSize = 24 * 1024 * 1024
         guard
             let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
             let fileSizeNumber = attrs[.size] as? NSNumber
         else { return false }
-        let fileSize = fileSizeNumber.intValue
-        guard fileSize >= 0 else { return false }
+        // Prefer Int64 so multi-GB IPAs don't truncate on 32-bit Int bridging.
+        let fileSize64 = fileSizeNumber.int64Value
+        guard fileSize64 >= 0, fileSize64 <= Int64(Int.max) else { return false }
+        let fileSize = Int(fileSize64)
         let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
-        let parallel = min(4, max(2, totalChunks))
+        let parallel = min(6, max(2, totalChunks))
 
         return await withTaskGroup(of: Bool.self) { group in
             var nextIndex = 0
