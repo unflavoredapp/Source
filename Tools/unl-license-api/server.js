@@ -6028,6 +6028,140 @@ function listSparseSegments(partsDir) {
   return out;
 }
 
+function byteRangesOverlap(a0, a1, b0, b1) {
+  return a0 < b1 && b0 < a1;
+}
+
+function readFileSliceSync(filePath, offset, length) {
+  const buf = Buffer.alloc(length);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    let got = 0;
+    while (got < length) {
+      const n = fs.readSync(fd, buf, got, length - got, offset + got);
+      if (n <= 0) break;
+      got += n;
+    }
+    if (got !== length) {
+      const err = new Error(`Short read ${got}/${length} from ${filePath}`);
+      err.code = 'SHORT_READ';
+      throw err;
+    }
+  } finally {
+    try { fs.closeSync(fd); } catch (_) {}
+  }
+  return buf;
+}
+
+/**
+ * Overlaps are only allowed when the overlapping bytes are identical to an
+ * already-published segment (idempotent retry / exact duplicate).
+ */
+function evaluateSparseOverlap(partsDir, offset, length, incomingPath) {
+  const end = offset + length;
+  const overlaps = listSparseSegments(partsDir).filter((seg) =>
+    byteRangesOverlap(offset, end, seg.offset, seg.end)
+  );
+  if (!overlaps.length) return { ok: true, duplicate: false };
+
+  for (const seg of overlaps) {
+    const ovStart = Math.max(offset, seg.offset);
+    const ovEnd = Math.min(end, seg.end);
+    const ovLen = ovEnd - ovStart;
+    if (ovLen <= 0) continue;
+    let incomingSlice;
+    let existingSlice;
+    try {
+      incomingSlice = readFileSliceSync(incomingPath, ovStart - offset, ovLen);
+      existingSlice = readFileSliceSync(seg.path, ovStart - seg.offset, ovLen);
+    } catch (err) {
+      return {
+        ok: false,
+        error: 'range_overlap_unreadable',
+        message: String(err && err.message || err)
+      };
+    }
+    if (!incomingSlice.equals(existingSlice)) {
+      return {
+        ok: false,
+        error: 'range_overlap',
+        message: `Conflicting sparse range overlapping [${seg.offset},${seg.end})`,
+        overlap: [ovStart, ovEnd]
+      };
+    }
+  }
+  // Covered by identical existing bytes — safe to skip republish if fully covered.
+  const covered = overlaps.some((seg) => seg.offset <= offset && seg.end >= end);
+  return { ok: true, duplicate: covered };
+}
+
+/** Durable mirror of committed sparse ranges (filesystem parts remain source of truth). */
+function writeSparseCommittedManifest(partsDir, fileSize) {
+  const segments = listSparseSegments(partsDir);
+  const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
+  const holes = holesFromRanges(fileSize, ranges);
+  const payload = {
+    at: new Date().toISOString(),
+    fileSize,
+    ackBytes: coveredBytes(ranges),
+    ranges,
+    holes,
+    segments: segments.map((s) => ({ offset: s.offset, length: s.length }))
+  };
+  const dest = path.join(partsDir, 'committed.json');
+  const tmp = `${dest}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(payload));
+    fs.renameSync(tmp, dest);
+  } catch (_) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+  }
+  return payload;
+}
+
+function assembleLockPath(dest) {
+  return `${dest}.assemble.lock`;
+}
+
+function isAssembleLocked(dest) {
+  try {
+    return fs.existsSync(assembleLockPath(dest));
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Shared completion gate for sparse + chunked transports.
+ * Only finalizeArtifactUpload sets artifactReady after integrity + host verify.
+ */
+function completeAssembledArtifactTransfer({
+  liveDb,
+  liveJob,
+  id,
+  code,
+  dest,
+  assembledPath,
+  bytes,
+  fileName,
+  req,
+  mode
+}) {
+  const done = finalizeArtifactUpload(
+    liveDb,
+    liveJob,
+    id,
+    code,
+    dest,
+    assembledPath,
+    bytes,
+    fileName,
+    req
+  );
+  if (done && !done.error && mode) done.mode = mode;
+  return done;
+}
+
 function sparseSnapshot(dest, fileSizeHint) {
   const partsDir = sparsePartsDirFor(dest);
   const segments = listSparseSegments(partsDir);
@@ -6166,6 +6300,7 @@ function finishSparseUpload({
     }
   } catch (_) {}
 
+  // Holes/ranges always derived from published parts on disk (not client claims).
   const segments = listSparseSegments(partsDir);
   const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
   const ackBytes = coveredBytes(ranges);
@@ -6183,6 +6318,7 @@ function finishSparseUpload({
     });
   }
   const holes = holesFromRanges(fileSize, ranges);
+  writeSparseCommittedManifest(partsDir, fileSize);
   const uploadFill = Math.max(1, Math.min(100, Math.round((ackBytes / Math.max(fileSize, 1)) * 100)));
   const nowUpload = new Date().toISOString();
   const uploadMsg = `Uploading sparse ${ackBytes}/${fileSize} · upload ${uploadFill}%`;
@@ -6267,7 +6403,7 @@ function finishSparseUpload({
     return res.json(ack);
   }
 
-  const lockPath = `${dest}.assemble.lock`;
+  const lockPath = assembleLockPath(dest);
   try {
     fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
   } catch (err) {
@@ -6298,6 +6434,24 @@ function finishSparseUpload({
     });
   }
 
+  // Re-check coverage under the lock before assemble (incoming writes are refused while locked).
+  const lockedSegments = listSparseSegments(partsDir);
+  const lockedRanges = mergeByteRanges(lockedSegments.map((s) => [s.offset, s.end]));
+  const lockedHoles = holesFromRanges(fileSize, lockedRanges);
+  if (lockedHoles.length || coveredBytes(lockedRanges) !== fileSize) {
+    try { fs.unlinkSync(lockPath); } catch (_) {}
+    return res.json(buildSparseAckPayload({
+      id,
+      fileSize,
+      ackBytes: coveredBytes(lockedRanges),
+      holes: lockedHoles,
+      ranges: lockedRanges,
+      fileName,
+      segmentSize,
+      skippedBody
+    }));
+  }
+
   liveJob.status = 'running';
   liveJob.phase = 'assembling';
   liveJob.error = null;
@@ -6305,7 +6459,7 @@ function finishSparseUpload({
   liveJob.meta = {
     ...(liveJob.meta || {}),
     fileName,
-    fileBytes: ackBytes,
+    fileBytes: fileSize,
     fileSize,
     uploadPercent: 100,
     progressPercent: 99,
@@ -6355,20 +6509,20 @@ function finishSparseUpload({
     });
   }
 
-  const done = finalizeArtifactUpload(
+  const done = completeAssembledArtifactTransfer({
     liveDb,
     liveJob,
     id,
     code,
     dest,
-    assembled,
-    assembledBytesFinal,
+    assembledPath: assembled,
+    bytes: assembledBytesFinal,
     fileName,
-    req
-  );
+    req,
+    mode: 'sparse'
+  });
   try { fs.unlinkSync(lockPath); } catch (_) {}
   if (done.error) return res.status(done.status || 500).json(done);
-  done.mode = 'sparse';
   return res.json(done);
 }
 
@@ -6531,6 +6685,32 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
 
   // --- Sparse offset mode (preferred): off-{offset}-len-{length} segments -----
   if (sparseRequested) {
+    // Refuse new range writes while assemble/verify holds the lock.
+    if (isAssembleLocked(dest)) {
+      const snapParts = sparsePartsDirFor(dest);
+      const snap = sparseSnapshot(dest, declaredFileSize);
+      let drained = false;
+      const afterDrain = () => {
+        if (drained || res.headersSent) return;
+        drained = true;
+        return res.json(buildSparseAckPayload({
+          id,
+          fileSize: declaredFileSize,
+          ackBytes: snap.ackBytes,
+          holes: snap.holes,
+          ranges: snap.ranges,
+          fileName,
+          segmentSize: declaredChunkSize,
+          assembling: true,
+          extra: { status: 'assembling' }
+        }));
+      };
+      req.on('end', afterDrain);
+      req.on('error', afterDrain);
+      req.resume();
+      return;
+    }
+
     const partsDir = sparsePartsDirFor(dest);
     if (!fs.existsSync(partsDir)) fs.mkdirSync(partsDir, { recursive: true });
     // Switching into sparse from a prior chunked session — drop old chunk parts.
@@ -6555,42 +6735,16 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     }
 
     const contentLen = Number(req.get('content-length'));
-    // Idempotent short-circuit when this exact segment is already on disk.
     if (Number.isFinite(contentLen) && contentLen > 0) {
-      const existingName = sparseSegmentName(fileOffset, contentLen);
-      const existingPath = path.join(partsDir, existingName);
-      if (fs.existsSync(existingPath)) {
-        let existingSize = -1;
-        try { existingSize = fs.statSync(existingPath).size; } catch (_) {}
-        if (existingSize === contentLen) {
-          let drained = false;
-          const afterDrain = () => {
-            if (drained) return;
-            drained = true;
-            finishSparseUpload({
-              id,
-              code,
-              dest,
-              partsDir,
-              offset: fileOffset,
-              length: contentLen,
-              fileSize: declaredFileSize,
-              fileName,
-              job,
-              res,
-              req,
-              segmentSize: declaredChunkSize,
-              skippedBody: true
-            });
-          };
-          req.on('end', afterDrain);
-          req.on('error', afterDrain);
-          req.resume();
-          return;
-        }
+      if (fileOffset + contentLen > declaredFileSize) {
+        return res.status(400).json({
+          error: 'invalid_offset',
+          message: 'X-AS-File-Offset + Content-Length exceeds X-AS-File-Size'
+        });
       }
     }
-
+    // Exact same offset+length may already exist — still read the body and
+    // verify bytes before treating the retry as an idempotent duplicate.
     const tmp = path.join(
       partsDir,
       `${sparseSegmentName(fileOffset, Number.isFinite(contentLen) ? contentLen : 0)}.partial.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`
@@ -6617,12 +6771,54 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     out.on('finish', () => {
       if (settled) return;
       settled = true;
-      if (fileOffset + bytes > declaredFileSize) {
+      if (bytes <= 0 || fileOffset + bytes > declaredFileSize) {
         try { fs.unlinkSync(tmp); } catch (_) {}
         return res.status(400).json({
           error: 'invalid_offset',
-          message: 'Segment extends past X-AS-File-Size'
+          message: 'Segment empty or extends past X-AS-File-Size'
         });
+      }
+      // Reject conflicting overlaps; allow identical / exact duplicates.
+      const overlap = evaluateSparseOverlap(partsDir, fileOffset, bytes, tmp);
+      if (!overlap.ok) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return res.status(409).json({
+          error: overlap.error || 'range_overlap',
+          message: overlap.message || 'Conflicting sparse range',
+          overlap: overlap.overlap || null
+        });
+      }
+      if (overlap.duplicate) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return finishSparseUpload({
+          id,
+          code,
+          dest,
+          partsDir,
+          offset: fileOffset,
+          length: bytes,
+          fileSize: declaredFileSize,
+          fileName,
+          job,
+          res,
+          req,
+          segmentSize: declaredChunkSize,
+          skippedBody: true
+        });
+      }
+      if (isAssembleLocked(dest)) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        const snap = sparseSnapshot(dest, declaredFileSize);
+        return res.json(buildSparseAckPayload({
+          id,
+          fileSize: declaredFileSize,
+          ackBytes: snap.ackBytes,
+          holes: snap.holes,
+          ranges: snap.ranges,
+          fileName,
+          segmentSize: declaredChunkSize,
+          assembling: true
+        }));
       }
       const partFinal = path.join(partsDir, sparseSegmentName(fileOffset, bytes));
       try {
@@ -6634,6 +6830,7 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
           message: String(err && err.message || err)
         });
       }
+      writeSparseCommittedManifest(partsDir, declaredFileSize);
       return finishSparseUpload({
         id,
         code,
@@ -6668,6 +6865,31 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     : `${dest}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
 
   if (chunked) {
+    // Refuse new chunk publishes while assemble/verify holds the lock.
+    if (isAssembleLocked(dest)) {
+      let drained = false;
+      const afterDrain = () => {
+        if (drained || res.headersSent) return;
+        drained = true;
+        const receivedList = listFinishedChunks(partsDir, chunkTotal);
+        return res.json(buildChunkAckPayload({
+          id,
+          chunkTotal,
+          receivedList,
+          totalBytes: 0,
+          fileName,
+          chunkSize: declaredChunkSize,
+          fileSize: declaredFileSize,
+          assembling: true,
+          extra: { mode: 'chunked', status: 'assembling' }
+        }));
+      };
+      req.on('end', afterDrain);
+      req.on('error', afterDrain);
+      req.resume();
+      return;
+    }
+
     const liveProgress = readUploadProgress(id);
     const priorTotal = (job.meta && job.meta.uploadChunkTotal != null)
       ? Number(job.meta.uploadChunkTotal)
@@ -6753,6 +6975,21 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
     if (settled) return;
     settled = true;
     if (chunked) {
+      if (isAssembleLocked(dest)) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        const receivedList = listFinishedChunks(partsDir, chunkTotal);
+        return res.json(buildChunkAckPayload({
+          id,
+          chunkTotal,
+          receivedList,
+          totalBytes: 0,
+          fileName,
+          chunkSize: declaredChunkSize,
+          fileSize: declaredFileSize,
+          assembling: true,
+          extra: { mode: 'chunked', status: 'assembling' }
+        }));
+      }
       try {
         publishChunkAtomically(tmp, partFinal, bytes);
       } catch (err) {
@@ -6780,7 +7017,18 @@ app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
         uploadId: uploadIdHeader
       });
     }
-    const done = finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, req);
+    const done = completeAssembledArtifactTransfer({
+      liveDb: db,
+      liveJob: job,
+      id,
+      code,
+      dest,
+      assembledPath: tmp,
+      bytes,
+      fileName,
+      req,
+      mode: 'oneshot'
+    });
     if (done.error) return res.status(done.status || 500).json(done);
     return res.json(done);
   });
@@ -6929,7 +7177,7 @@ function finishChunkedUpload({
   }
 
   // Only one request may assemble when the final parallel chunks land together.
-  const lockPath = `${dest}.assemble.lock`;
+  const lockPath = assembleLockPath(dest);
   try {
     fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
   } catch (err) {
@@ -6954,11 +7202,23 @@ function finishChunkedUpload({
     clearUploadProgress(id);
     return res.json({
       ok: true,
+      mode: 'chunked',
       job: publicJobView(liveJob),
       downloadPath: `/v1/web/decrypt/${id}/download`,
       bytes: liveJob.meta.fileBytes || totalBytes,
       already: true
     });
+  }
+
+  // Re-list under the lock before assemble (incoming writes are refused while locked).
+  receivedList = listFinishedChunks(partsDir, chunkTotal);
+  if (receivedList.length !== chunkTotal) {
+    try { fs.unlinkSync(lockPath); } catch (_) {}
+    return res.json(buildChunkAckPayload({
+      ...ackBase,
+      receivedList,
+      received: receivedList.length
+    }));
   }
 
   liveJob.status = 'running';
@@ -6974,7 +7234,8 @@ function finishChunkedUpload({
     uploadPercent: 100,
     progressPercent: 99,
     progressMessage: `Assembling IPA · ${receivedList.length}/${chunkTotal} chunks`,
-    artifactReady: false
+    artifactReady: false,
+    uploadMode: 'chunked'
   };
   liveJob.history = Array.isArray(liveJob.history) ? liveJob.history : [];
   liveJob.history.push({
@@ -6990,6 +7251,7 @@ function finishChunkedUpload({
   saveDb(liveDb);
   writeUploadProgressMonotonic(id, {
     at: nowUpload,
+    mode: 'chunked',
     fileName,
     fileBytes: totalBytes,
     uploadChunkTotal: chunkTotal,
@@ -7053,17 +7315,18 @@ function finishChunkedUpload({
     uploadChunkTotal: null
   };
   liveDb.jobs[id] = liveJob;
-  const done = finalizeArtifactUpload(
+  const done = completeAssembledArtifactTransfer({
     liveDb,
     liveJob,
     id,
     code,
     dest,
-    assembled,
-    assembledBytesFinal,
+    assembledPath: assembled,
+    bytes: assembledBytesFinal,
     fileName,
-    req
-  );
+    req,
+    mode: 'chunked'
+  });
   try { fs.unlinkSync(lockPath); } catch (_) {}
   if (done.error) return res.status(done.status || 500).json(done);
   return res.json(done);

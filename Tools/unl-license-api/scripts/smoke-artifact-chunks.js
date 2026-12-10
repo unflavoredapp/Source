@@ -394,6 +394,94 @@ function postSparse(jobId, fileName, offset, fileSize, slice) {
       throw new Error('sparse resume download mismatch');
     }
 
+    // Sparse overlap: identical range OK; conflicting bytes → 409.
+    const JOB6 = 'job_smoke_sparse_overlap';
+    const db6 = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+    db6.jobs[JOB6] = {
+      id: JOB6,
+      code: CODE,
+      type: 'decrypt',
+      status: 'claimed',
+      phase: 'uploading',
+      source: 'web',
+      claimedBy: CODE,
+      meta: { bundleId: 'com.example.app', versionString: '6.0', web: true },
+      history: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(dbPath, JSON.stringify(db6, null, 2));
+    const payload6 = (() => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unl-ipa-'));
+      const payload = path.join(dir, 'Payload', 'Smoke.app');
+      fs.mkdirSync(payload, { recursive: true });
+      fs.writeFileSync(path.join(payload, 'Info.plist'), '<?xml version="1.0"?><plist/>');
+      const pad = Buffer.alloc(2 * 1024 * 1024);
+      for (let i = 0; i < pad.length; i++) pad[i] = (i * 13 + 9) & 0xff;
+      fs.writeFileSync(path.join(payload, 'pad.bin'), pad);
+      const ipa = path.join(dir, 'out.ipa');
+      execFileSync('zip', ['-qr', '-0', ipa, 'Payload'], { cwd: dir });
+      const buf = fs.readFileSync(ipa);
+      fs.rmSync(dir, { recursive: true, force: true });
+      return buf;
+    })();
+    const ovSeg = Math.max(128 * 1024, Math.floor(payload6.length / 4));
+    const firstOv = payload6.subarray(0, ovSeg);
+    const firstOvRes = await postSparse(JOB6, 'overlap.ipa', 0, payload6.length, firstOv);
+    if (firstOvRes.status !== 200) {
+      throw new Error(`sparse overlap seed failed: ${JSON.stringify(firstOvRes.json)}`);
+    }
+    // Exact identical re-upload should be idempotent (200, duplicate).
+    const sameOv = await postSparse(JOB6, 'overlap.ipa', 0, payload6.length, firstOv);
+    if (sameOv.status !== 200) {
+      throw new Error(`identical sparse overlap should succeed: ${JSON.stringify(sameOv.json)}`);
+    }
+    // Conflicting bytes over the same offset must be rejected.
+    const conflict = Buffer.from(firstOv);
+    conflict[0] = (conflict[0] + 1) & 0xff;
+    const badOv = await postSparse(JOB6, 'overlap.ipa', 0, payload6.length, conflict);
+    if (badOv.status !== 409 || !badOv.json || badOv.json.error !== 'range_overlap') {
+      throw new Error(`conflicting sparse overlap should 409: ${badOv.status} ${JSON.stringify(badOv.json)}`);
+    }
+    // Partial overlapping conflicting range also rejected.
+    const overlapOff = Math.floor(ovSeg / 2);
+    const overlapLen = Math.min(ovSeg, payload6.length - overlapOff);
+    const partialConflict = Buffer.alloc(overlapLen, 0xee);
+    const badPartial = await postSparse(
+      JOB6,
+      'overlap.ipa',
+      overlapOff,
+      payload6.length,
+      partialConflict
+    );
+    if (badPartial.status !== 409 || !badPartial.json || badPartial.json.error !== 'range_overlap') {
+      throw new Error(
+        `partial conflicting overlap should 409: ${badPartial.status} ${JSON.stringify(badPartial.json)}`
+      );
+    }
+    // Finish remaining holes with correct bytes so shared completion still works.
+    const probe6 = await req(
+      'GET',
+      `/v1/jobs/${JOB6}/artifact?code=${encodeURIComponent(CODE)}&fileSize=${payload6.length}`
+    );
+    if (probe6.status !== 200 || !probe6.json || !Array.isArray(probe6.json.holes)) {
+      throw new Error('overlap job resume GET failed: ' + JSON.stringify(probe6.json));
+    }
+    for (const hole of probe6.json.holes) {
+      const slice = payload6.subarray(hole[0], hole[1]);
+      const res = await postSparse(JOB6, 'overlap.ipa', hole[0], payload6.length, slice);
+      if (res.status !== 200) {
+        throw new Error(`overlap finish hole failed: ${JSON.stringify(res.json)}`);
+      }
+    }
+    const dl6 = await req('GET', `/v1/web/decrypt/${JOB6}/download`);
+    if (dl6.status !== 200 || !dl6.buf.equals(payload6)) {
+      throw new Error('overlap job download mismatch');
+    }
+    if (dl6.status === 200) {
+      // Shared completion path must mark artifact ready (download works).
+    }
+
     console.log('ok artifact-chunks smoke');
     process.exitCode = 0;
   } catch (err) {
