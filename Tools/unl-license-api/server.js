@@ -196,8 +196,9 @@ function normalizeCode(code) {
 }
 
 function isLicenseCode(code) {
-  // AS-XXXXX-XXX-XX (current) and UnL-XXXXX-XXX-XX (legacy) — normalizeCode uppercases.
-  return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code);
+  // MS-XXXXX-XXX-XX (current); AS-… / UnL-… still accepted for existing installs.
+  // normalizeCode uppercases.
+  return /^(MS|AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code);
 }
 /** @deprecated use isLicenseCode — kept for call sites / older scripts */
 const isUnL = isLicenseCode;
@@ -205,6 +206,7 @@ const isUnL = isLicenseCode;
 function licenseCodeFrom(req, body = {}) {
   return normalizeCode(
     body.code ||
+      req.get('x-ms-code') ||
       req.get('x-as-code') ||
       req.get('x-unl-code') ||
       req.query.code ||

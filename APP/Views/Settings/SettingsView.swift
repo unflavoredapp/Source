@@ -588,7 +588,7 @@ struct SettingsView: View {
         .buttonStyle(PlainButtonStyle(), sound: .tick)
     }
 
-    /// Member + ADID footer — compact status strip under Support.
+    /// Member + MDID footer — compact status strip under Support.
     private var supportAccountFooter: some View {
         let look = contentLook.look
         let role = installFingerprint.privilege

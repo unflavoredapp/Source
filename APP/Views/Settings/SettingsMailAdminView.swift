@@ -330,8 +330,8 @@ struct SettingsMailAdminView: View {
             subject = "Welcome to \(AirShareBrand.displayName)"
             bodyText = "Thanks for installing \(AirShareBrand.displayName). This inbox is yours — reply here anytime, or open a Request if you need help."
         case "staff_recruitment":
-            subject = "Join AS Staff?"
-            bodyText = "Want to help run \(AirShareBrand.displayName)?\n\nAS Staff can answer user requests in Mail. Reply YES if you’re interested — an admin will review and enable AS Staff on this install."
+            subject = "Join MS Staff?"
+            bodyText = "Want to help run \(AirShareBrand.displayName)?\n\nMS Staff can answer user requests in Mail. Reply YES if you’re interested — an admin will review and enable MS Staff on this install."
         default:
             break
         }
