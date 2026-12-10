@@ -1,7 +1,7 @@
 //
 // Brand: Tetherless · https://tetherless.dev
 //  AVXDisassembler.swift
-//  SIPA / airshare
+//  SIPA / msign
 //
 //  On-device ARM64 disassembler, ADRP xref scanner, and known-encoding
 //  assembler — a faithful Swift port of the avxscan/arm64_decode.cpp engine
