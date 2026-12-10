@@ -196,9 +196,12 @@ function normalizeCode(code) {
 }
 
 function isLicenseCode(code) {
-  // MS-XXXXX-XXX-XX (current); AS-… / UnL-… still accepted for existing installs.
+  // MS-XXXXXX-XX (current, e.g. MS-3BXVVV-TY — exactly 12 chars);
+  // AS-… / UnL-… still accepted for existing installs.
   // normalizeCode uppercases.
-  return /^(MS|AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code);
+  const c = String(code || '');
+  if (/^MS-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(c) && c.length === 12) return true;
+  return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(c);
 }
 /** @deprecated use isLicenseCode — kept for call sites / older scripts */
 const isUnL = isLicenseCode;

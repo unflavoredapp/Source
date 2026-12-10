@@ -27,8 +27,10 @@ enum AirShareBrand {
     static let userAgentPrefix = "MSign"
     /// Product name for the install license / DEVICE PASS.
     static let licenseName = "MS License"
-    /// Public code prefix — `MS-XXXXX-XXX-XX` (legacy `AS-…` / `UnL-…` still accepted).
+    /// Public code prefix — `MS-XXXXXX-XX` e.g. `MS-3BXVVV-TY` (legacy `AS-…` / `UnL-…` still accepted).
     static let licenseCodePrefix = "MS"
+    /// Exact public code shape length including dashes (`MS-3BXVVV-TY` → 12).
+    static let licenseCodeLength = 12
     static let adminName = "MS Admin"
     /// Device install id label shown in Settings support footer.
     static let deviceIdLabel = "MDID"
