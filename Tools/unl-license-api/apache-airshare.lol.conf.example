@@ -55,6 +55,10 @@
     ProxyPassReverse /certificates http://127.0.0.1:3010/certificates
     ProxyPass        /sightings    http://127.0.0.1:3010/sightings
     ProxyPassReverse /sightings    http://127.0.0.1:3010/sightings
+    ProxyPass        /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPassReverse /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPass        /team         http://127.0.0.1:3010/team
+    ProxyPassReverse /team         http://127.0.0.1:3010/team
 
     # Node homepage (site.js + css.js via Express GET /)
     # Use RewriteRule [P] — ProxyPassMatch ^/$ …/ can forward as "//" and Express 404s.
@@ -66,3 +70,6 @@
     ErrorLog ${APACHE_LOG_DIR}/airshare.lol-error.log
     CustomLog ${APACHE_LOG_DIR}/airshare.lol-access.log combined
 </VirtualHost>
+
+# Also add the same /boot ProxyPass lines to the *-le-ssl.conf Certbot manages,
+# or recreate TLS after updating this file. Without /boot on :443, installs 404.

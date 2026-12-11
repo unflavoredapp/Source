@@ -1,0 +1,72 @@
+# Example Apache vhost for DELvEK.bot
+# Public site + a-Shell boot → unl-license-api (127.0.0.1:3010)
+# Legacy decrypt worker panel API stays on 127.0.0.1:3000 under /api/
+#
+# After TLS exists (certbot), merge these ProxyPass rules into
+# /etc/apache2/sites-available/delvek.bot-le-ssl.conf (or use this as the
+# *:80 template before certbot).
+#
+#   sudo cp apache-delvek.bot.conf.example /etc/apache2/sites-available/delvek.bot.conf
+#   sudo a2ensite delvek.bot
+#   sudo a2enmod proxy proxy_http headers rewrite ssl
+#   sudo systemctl reload apache2
+
+<VirtualHost *:80>
+    ServerName delvek.bot
+    ServerAlias www.delvek.bot
+    DocumentRoot /var/www/delvek.bot
+
+    <Directory /var/www/delvek.bot>
+        Options -Indexes +FollowSymLinks
+        AllowOverride None
+        Require all granted
+    </Directory>
+
+    ProxyPreserveHost On
+    ProxyRequests Off
+    ProxyTimeout 3600
+    RequestHeader set X-Forwarded-Proto "http" early
+    LimitRequestBody 0
+
+    # Legacy DELvEKBot panel worker/admin API (pm2 delvekbot → :3000)
+    ProxyPass        /api/         http://127.0.0.1:3000/api/
+    ProxyPassReverse /api/         http://127.0.0.1:3000/api/
+    ProxyPass        /panel.css    http://127.0.0.1:3000/panel.css
+    ProxyPassReverse /panel.css    http://127.0.0.1:3000/panel.css
+    # Optional: old admin HTML UI (still needs ?token=…)
+    ProxyPass        /bot-panel/   http://127.0.0.1:3000/
+    ProxyPassReverse /bot-panel/   http://127.0.0.1:3000/
+
+    # Public DELvEK / license API / a-Shell boot (pm2 unl-license-api → :3010)
+    ProxyPass        /boot         http://127.0.0.1:3010/boot
+    ProxyPassReverse /boot         http://127.0.0.1:3010/boot
+    ProxyPass        /license      http://127.0.0.1:3010/license
+    ProxyPassReverse /license      http://127.0.0.1:3010/license
+    ProxyPass        /admin        http://127.0.0.1:3010/admin
+    ProxyPassReverse /admin        http://127.0.0.1:3010/admin
+    ProxyPass        /updates      http://127.0.0.1:3010/updates
+    ProxyPassReverse /updates      http://127.0.0.1:3010/updates
+    ProxyPass        /health       http://127.0.0.1:3010/health
+    ProxyPassReverse /health      http://127.0.0.1:3010/health
+    ProxyPass        /v1           http://127.0.0.1:3010/v1
+    ProxyPassReverse /v1           http://127.0.0.1:3010/v1
+    ProxyPass        /panel        http://127.0.0.1:3010/panel
+    ProxyPassReverse /panel        http://127.0.0.1:3010/panel
+    ProxyPass        /heartbeat    http://127.0.0.1:3010/heartbeat
+    ProxyPassReverse /heartbeat    http://127.0.0.1:3010/heartbeat
+    ProxyPass        /appleid      http://127.0.0.1:3010/appleid
+    ProxyPassReverse /appleid      http://127.0.0.1:3010/appleid
+    ProxyPass        /certificates http://127.0.0.1:3010/certificates
+    ProxyPassReverse /certificates http://127.0.0.1:3010/certificates
+    ProxyPass        /sightings    http://127.0.0.1:3010/sightings
+    ProxyPassReverse /sightings    http://127.0.0.1:3010/sightings
+
+    # Public homepage (Host-aware DELvEK.bot render) — not the old admin-gated /
+    RewriteEngine On
+    RewriteRule ^/?$ http://127.0.0.1:3010/ [P,L]
+    RewriteRule ^/?index\.html$ http://127.0.0.1:3010/ [P,L]
+    ProxyPassReverse / http://127.0.0.1:3010/
+
+    ErrorLog ${APACHE_LOG_DIR}/delvek.bot-error.log
+    CustomLog ${APACHE_LOG_DIR}/delvek.bot-access.log combined
+</VirtualHost>

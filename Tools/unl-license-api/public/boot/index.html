@@ -41,19 +41,18 @@
     <h1>DELvEK<span>.net</span> boot</h1>
     <p>a-Shell bootstrapper — live repo browse, Safari OTA install, decrypt.team. Paste into a-Shell or a-Shell mini:</p>
     <label>Install</label>
-    <pre id="line">curl -fsSL https://delvek.net/boot/install.sh | sh</pre>
+    <pre id="line">curl -fsSL https://delvek.bot/boot/install.sh | sh</pre>
     <div class="row">
       <a class="btn" href="/boot/install.sh">install.sh</a>
       <a class="btn ghost" href="/boot/delvek-boot.zip">delvek-boot.zip</a>
       <a class="btn ghost" href="/boot/latest.json">latest.json</a>
     </div>
-    <footer>Also mirrored at airshare.lol/boot · falls back to GitHub</footer>
+    <footer>Primary: delvek.bot/boot · mirrors: delvek.net · airshare.lol · GitHub</footer>
   </main>
   <script>
-    // Prefer this host in the shown line when opened from airshare.lol.
     (function () {
       var host = location.origin;
-      if (/airshare\.lol$/i.test(location.hostname)) {
+      if (/delvek\.bot|airshare\.lol|delvek\.net$/i.test(location.hostname)) {
         document.getElementById("line").textContent =
           "curl -fsSL " + host + "/boot/install.sh | sh";
       }
