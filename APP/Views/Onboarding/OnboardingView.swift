@@ -7,7 +7,7 @@
 //  Phases:
 //    1. detecting     — reserved (first launch skips straight to welcome)
 //    2a. autoDetected — backend recognised this hardware → recover existing MDID
-//    2b. welcome      — terminal CLI mock (DELvEK ASCII + decrypt-style logs)
+//    2b. welcome      — FairPlay boot log (DELvEK ASCII + status: Ok slides)
 //    3. registering   — local guest identity confirm
 //    4. success       — registered as a guest. User can use the app fully now.
 //    5. error         — registration failed
@@ -557,7 +557,7 @@ struct OnboardingView: View {
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // MARK: - 2b. Welcome Screen — decrypt CLI terminal mock
+    // MARK: - 2b. Welcome Screen — FairPlay boot log
     // ═══════════════════════════════════════════════════════════════════
 
     /// Same # glyph style as `Tools/unl-license-api/workerCliBanner.js` HANDLE_ART.
@@ -569,36 +569,58 @@ struct OnboardingView: View {
         "####  ##### #####   #   ##### #   #"
     ]
 
-    private var welcomeCliScript: [(text: String, level: WelcomeCliLevel, pause: Double)] {
+    private static let bootGreen = Color(red: 0.22, green: 0.95, blue: 0.35)
+
+    private var welcomeCliScript: [WelcomeCliStep] {
         let brand = AirShareBrand.displayName
-        let dbid = AirShareBrand.deviceIdLabel
+        let dbidLabel = AirShareBrand.deviceIdLabel
         let license = AirShareBrand.licenseName
-        var steps: [(String, WelcomeCliLevel, Double)] = []
+        let code = effectiveMDID.isEmpty ? "DB-······-··" : effectiveMDID
+        var steps: [WelcomeCliStep] = []
+
+        func push(_ text: String, _ level: WelcomeCliLevel, pause: Double, highlight: String? = nil) {
+            steps.append(WelcomeCliStep(text: text, level: level, pause: pause, highlight: highlight))
+        }
+        func stamp(_ secs: Double) -> String {
+            String(format: "[%8.6f] ", secs)
+        }
+
+        push("_ Loading, please wait…", .loading, pause: 0.32)
+        push("", .blank, pause: 0.08)
 
         for line in Self.delvekAsciiArt {
-            steps.append((line, .art, 0.04))
+            push(line, .art, pause: 0.035)
         }
-        steps.append(("", .detail, 0.06))
-        steps.append((padCenter(brand.uppercased(), width: 35), .wordmark, 0.10))
-        steps.append((padCenter("fairplay · sign · install", width: 35), .tag, 0.12))
-        steps.append(("───────────────────────────────────", .detail, 0.12))
-        steps.append(("▸ BOOT  \(brand) guest shell", .phase, 0.16))
-        steps.append(("mode   on-device decrypt · terminal-parity", .info, 0.12))
-        steps.append(("cli    \(brand) — fairplay from the device", .info, 0.12))
-        steps.append(("note   loading capabilities…", .info, 0.18))
-        steps.append(("", .detail, 0.08))
+        push("", .blank, pause: 0.05)
+        push(padCenter(brand.uppercased(), width: 35), .wordmark, pause: 0.08)
+        push(padCenter("fairplay from the device", width: 35), .tag, pause: 0.10)
+        push("", .blank, pause: 0.08)
 
-        // The three former feature slides — as decrypt log lines.
-        steps.append(("ok     Decrypt apps", .success, 0.14))
-        steps.append(("       FairPlay + Store versions, on-device or worker", .detail, 0.14))
-        steps.append(("ok     Sign + Install", .success, 0.14))
-        steps.append(("       Full app features, no account required", .detail, 0.14))
-        steps.append(("ok     \(dbid) · \(license)", .success, 0.14))
-        steps.append(("       Device identity with no email or password", .detail, 0.16))
-        steps.append(("", .detail, 0.08))
-        steps.append(("▸ READY  \(brand) · continue when ready", .phase, 0.14))
+        push(stamp(0.210004) + "fairplay0 [\(brand)] Assuming SINF cache: write through", .kernel, pause: 0.10)
+        push(stamp(0.310006) + "Logical Volume \"guest\" contains a filesystem of type fairplay.", .kernel, pause: 0.10)
+        push(stamp(0.884012) + "init_memory_mapping: [mem 0x00100000-0x0defafff]", .kernel, pause: 0.10)
+        push(stamp(0.910014) + "FairPlay-DMA: Using software bounce buffering for io-tlb", .kernel, pause: 0.10)
+        push("", .blank, pause: 0.06)
 
-        return steps.map { ($0.0, $0.1, $0.2) }
+        push(" Attempting to mount FairPlay decrypt fuse.", .started, pause: 0.16, highlight: "Started:")
+        push("", .blank, pause: 0.06)
+
+        // Three capability slides as status: Ok lines
+        push(" Decrypt apps — FairPlay + Store versions, on-device or worker", .statusOk, pause: 0.18, highlight: "status: Ok")
+        push(" Sign + Install — full app features, no account required", .statusOk, pause: 0.18, highlight: "status: Ok")
+        push(" \(dbidLabel) · \(license) — device identity, no email or password", .statusOk, pause: 0.18, highlight: "status: Ok")
+        push("", .blank, pause: 0.08)
+
+        push(stamp(1.442018) + "Scanning FairPlay capabilities for guest shell…", .kernel, pause: 0.10)
+        push(stamp(1.510022) + "Monitoring of \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
+        push(stamp(1.602028) + "cli    \(brand) — fairplay from the device", .kernel, pause: 0.10)
+        push("", .blank, pause: 0.08)
+
+        push("Mounted device FairPlay: delvek00 login:", .login, pause: 0.14)
+        push(code, .loginCode, pause: 0.16)
+        push("_ _ _ _ _ _ _ _ _ _ _ _", .dots, pause: 0.12)
+
+        return steps
     }
 
     private func padCenter(_ text: String, width: Int) -> String {
@@ -609,28 +631,42 @@ struct OnboardingView: View {
 
     var welcomeScreen: some View {
         VStack(spacing: 0) {
-            welcomeTerminalChrome
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(welcomeLogLines) { line in
+                            welcomeLogRow(line)
+                                .id(line.id)
+                        }
 
-            Spacer(minLength: 12)
+                        if welcomeIntroRunning {
+                            Text(welcomeCursorVisible ? "_" : " ")
+                                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                                .foregroundColor(Color.white.opacity(0.85))
+                                .id("welcome-cli-cursor")
+                        }
+
+                        Color.clear.frame(height: 8).id("welcome-cli-bottom")
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 28)
+                    .padding(.bottom, 12)
+                }
+                .onChangeCompat(of: welcomeLogLines.count) { _ in
+                    withAnimation(.easeOut(duration: 0.1)) {
+                        proxy.scrollTo("welcome-cli-bottom", anchor: .bottom)
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
 
             VStack(spacing: 14) {
-                VStack(spacing: 4) {
-                    Text("\(AirShareBrand.delvekDomain) | Trusted Daily for Sideloaders")
-                        .font(.system(size: 13))
-                        .foregroundColor(.gray)
-                    HStack(spacing: 4) {
-                        Text("connect with us at").foregroundColor(.gray)
-                        Link(AirShareBrand.domain, destination: AirShareBrand.siteURL)
-                            .foregroundColor(accent)
-                        Text("|").foregroundColor(.gray)
-                        Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
-                            .foregroundColor(accent)
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                }
-                .opacity(footerOpacity)
+                Text("\(AirShareBrand.delvekDomain) · Trusted Daily for Sideloaders · \(AirShareBrand.domain)")
+                    .font(.system(size: 10, weight: .regular, design: .monospaced))
+                    .foregroundColor(Color.white.opacity(0.38))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+                    .opacity(footerOpacity)
 
                 Button(action: handleGetStarted) {
                     HStack(spacing: 8) {
@@ -660,83 +696,48 @@ struct OnboardingView: View {
         }
     }
 
-    private var welcomeTerminalChrome: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Circle().fill(Color.red.opacity(0.75)).frame(width: 8, height: 8)
-                Circle().fill(Color.yellow.opacity(0.75)).frame(width: 8, height: 8)
-                Circle().fill(Color.green.opacity(0.75)).frame(width: 8, height: 8)
-                Spacer(minLength: 8)
-                Text("decrypt · \(AirShareBrand.displayName)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.45))
-                Spacer(minLength: 8)
-                Color.clear.frame(width: 36, height: 8)
+    @ViewBuilder
+    private func welcomeLogRow(_ line: WelcomeCliLine) -> some View {
+        let mono = Font.system(
+            size: line.level == .art || line.level == .wordmark ? 9.5 : 11.5,
+            weight: line.level == .wordmark || line.level == .loginCode ? .bold : .regular,
+            design: .monospaced
+        )
+
+        Group {
+            if let highlight = line.highlight, !highlight.isEmpty {
+                (Text(highlight)
+                    .foregroundColor(Self.bootGreen)
+                 + Text(line.text)
+                    .foregroundColor(welcomeBodyColor(for: line.level)))
+                    .font(mono)
+            } else if line.text.isEmpty {
+                Text(" ")
+                    .font(mono)
+                    .foregroundColor(.clear)
+            } else {
+                Text(line.text)
+                    .font(mono)
+                    .foregroundColor(welcomeBodyColor(for: line.level))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color.white.opacity(0.04))
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(welcomeLogLines) { line in
-                            Text(line.text.isEmpty ? " " : line.text)
-                                .font(.system(size: line.level == .art || line.level == .wordmark ? 9.5 : 11,
-                                              weight: line.level == .wordmark ? .bold : .regular,
-                                              design: .monospaced))
-                                .foregroundColor(welcomeColor(for: line.level))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.55)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(line.id)
-                        }
-
-                        if welcomeIntroRunning {
-                            HStack(spacing: 0) {
-                                Text("█")
-                                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                                    .foregroundColor(accent.opacity(welcomeCursorVisible ? 0.95 : 0.15))
-                                Spacer(minLength: 0)
-                            }
-                            .id("welcome-cli-cursor")
-                        }
-
-                        Color.clear.frame(height: 4).id("welcome-cli-bottom")
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                }
-                .onChangeCompat(of: welcomeLogLines.count) { _ in
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        proxy.scrollTo("welcome-cli-bottom", anchor: .bottom)
-                    }
-                }
-            }
-            .frame(maxHeight: .infinity)
         }
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(white: 0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(accent.opacity(0.28), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: accent.opacity(0.18), radius: 18, x: 0, y: 8)
+        .frame(maxWidth: .infinity, alignment: line.level == .art || line.level == .wordmark || line.level == .tag ? .center : .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .minimumScaleFactor(line.level == .art ? 0.55 : 0.75)
+        .lineLimit(line.level == .art ? 1 : 3)
     }
 
-    private func welcomeColor(for level: WelcomeCliLevel) -> Color {
+    private func welcomeBodyColor(for level: WelcomeCliLevel) -> Color {
         switch level {
-        case .art: return accent
-        case .wordmark: return accent
-        case .tag: return Color(white: 0.55)
-        case .phase: return .cyan
-        case .info: return Color.white.opacity(0.82)
-        case .detail: return Color.white.opacity(0.42)
-        case .success: return .green
-        case .warning: return .orange
+        case .loading: return Color.white.opacity(0.88)
+        case .art, .wordmark: return Color.white.opacity(0.92)
+        case .tag: return Color.white.opacity(0.45)
+        case .kernel: return Color.white.opacity(0.78)
+        case .started, .statusOk: return Color.white.opacity(0.88)
+        case .login: return Color.white.opacity(0.9)
+        case .loginCode: return Self.bootGreen
+        case .dots: return Color.white.opacity(0.35)
+        case .blank: return .clear
         }
     }
 
@@ -991,7 +992,7 @@ struct OnboardingView: View {
         animateWelcomeScreen()
     }
 
-    // MARK: - Welcome animation (CLI terminal mock)
+    // MARK: - Welcome animation (FairPlay boot log)
 
     func animateWelcomeScreen() {
         guard !welcomeIntroRunning else { return }
@@ -1009,14 +1010,16 @@ struct OnboardingView: View {
 
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
 
-        var elapsed = 0.08
+        var elapsed = 0.06
         let script = welcomeCliScript
         for (index, step) in script.enumerated() {
             elapsed += step.pause
             let delay = elapsed
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                welcomeLogLines.append(WelcomeCliLine(text: step.text, level: step.level))
-                if step.level == .success || step.level == .phase {
+                welcomeLogLines.append(
+                    WelcomeCliLine(text: step.text, level: step.level, highlight: step.highlight)
+                )
+                if step.level == .statusOk || step.level == .started || step.level == .loginCode {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
                 if index == script.count - 1 {
@@ -1114,20 +1117,31 @@ struct AutoDetectRow: View {
 }
 
 enum WelcomeCliLevel {
+    case loading
     case art
     case wordmark
     case tag
-    case phase
-    case info
-    case detail
-    case success
-    case warning
+    case kernel
+    case started
+    case statusOk
+    case login
+    case loginCode
+    case dots
+    case blank
+}
+
+struct WelcomeCliStep {
+    let text: String
+    let level: WelcomeCliLevel
+    let pause: Double
+    var highlight: String? = nil
 }
 
 struct WelcomeCliLine: Identifiable {
     let id = UUID()
     let text: String
     let level: WelcomeCliLevel
+    var highlight: String? = nil
 }
 
 struct ConfettiPiece: Identifiable {
