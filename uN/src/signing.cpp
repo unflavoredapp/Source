@@ -12,6 +12,7 @@ static void _DERLength(string &strBlob, uint64_t uLength)
 	}
 	else
 	{
+		// uLength is never 0 here (handled above); clzll(0) is undefined.
 		uint32_t sLength = (64 - __builtin_clzll(uLength) + 7) / 8;
 		strBlob.append(1, (char)(0x80 | sLength));
 		sLength *= 8;
@@ -35,14 +36,23 @@ static string _DER(const JValue &data)
 	{
 		uint64_t uVal = data.asInt64();
 		strOutput.append(1, 0x02);
-		_DERLength(strOutput, uVal);
-
-		uint32_t sLength = (64 - __builtin_clzll(uVal) + 7) / 8;
-		sLength *= 8;
-		do
+		if (uVal == 0)
 		{
-			strOutput.append(1, (char)(uVal >> (sLength -= 8)));
-		} while (sLength != 0);
+			// INTEGER 0 → length 1, value 0x00. Avoid __builtin_clzll(0) UB.
+			strOutput.append(1, 1);
+			strOutput.append(1, 0);
+		}
+		else
+		{
+			_DERLength(strOutput, uVal);
+
+			uint32_t sLength = (64 - __builtin_clzll(uVal) + 7) / 8;
+			sLength *= 8;
+			do
+			{
+				strOutput.append(1, (char)(uVal >> (sLength -= 8)));
+			} while (sLength != 0);
+		}
 	}
 	else if (data.isString())
 	{
@@ -87,21 +97,18 @@ static string _DER(const JValue &data)
 		_DERLength(strOutput, strDict.size());
 		strOutput += strDict;
 	}
-	else if (data.isFloat())
-	{
-		assert(false);
-	}
-	else if (data.isDate())
-	{
-		assert(false);
-	}
 	else if (data.isData())
 	{
-		assert(false);
+		// OCTET STRING — entitlements occasionally carry raw data blobs.
+		string strVal = data.asData();
+		strOutput.append(1, 0x04);
+		_DERLength(strOutput, strVal.size());
+		strOutput += strVal;
 	}
 	else
 	{
-		assert(false && "Unsupported Entitlements DER Type");
+		// Float / date / unknown — never assert/abort mid-sign; skip the node.
+		ZLog::WarnV(">>> Unsupported entitlements DER type — skipping node\n");
 	}
 
 	return strOutput;
