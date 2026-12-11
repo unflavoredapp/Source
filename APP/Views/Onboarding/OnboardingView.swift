@@ -1179,12 +1179,23 @@ struct OnboardingView: View {
 
     func handleGetStarted() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        withAnimation { phase = .registering }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { registerDevice() }
+        // Welcome is the only onboarding screen — Continue opens the app.
+        let mdid = effectiveMDID
+        guard !mdid.isEmpty else {
+            errorMessage = "Invalid device ID. Please restart the app."
+            withAnimation { phase = .error }
+            return
+        }
+        // Fully local — DBID already lives in InstallFingerprintStore / Keychain.
+        UserDefaults.standard.set(true, forKey: Self.completedKey)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        withAnimation(.easeInOut(duration: 0.35)) {
+            onContinue()
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // MARK: - Registration (creates the guest device record on backend)
+    // MARK: - Registration (legacy auto-detect path)
     // ═══════════════════════════════════════════════════════════════════
 
     func registerDevice() {
@@ -1196,11 +1207,10 @@ struct OnboardingView: View {
         }
 
         // Fully local — DBID already lives in InstallFingerprintStore / Keychain.
-        // Stay on success until the user taps Continue to app.
-        withAnimation { phase = .success }
-        generateConfetti()
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
         UserDefaults.standard.set(true, forKey: Self.completedKey)
+        withAnimation(.easeInOut(duration: 0.35)) {
+            onContinue()
+        }
     }
 
     private func dismissOnboarding() {
