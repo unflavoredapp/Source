@@ -1157,8 +1157,13 @@ struct OnboardingView: View {
             )
 
             // DEVICE PASS auth only when the API confirms registration.
-            let authenticated = fingerprint.isRegisteredWithAPI
-                || await fingerprint.registerWithServerIfNeeded()
+            // `await` cannot sit on the right of `||` — resolve sequentially.
+            let authenticated: Bool
+            if fingerprint.isRegisteredWithAPI {
+                authenticated = true
+            } else {
+                authenticated = await fingerprint.registerWithServerIfNeeded()
+            }
             if authenticated {
                 await appendWelcomeStep(
                     WelcomeCliStep(
