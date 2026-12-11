@@ -113,8 +113,8 @@ struct AccountDropdownPanel: View {
                 ChromeBarGIFFill(media: gif)
                     .clipShape(shape)
             }
-            if dropdownAppearance.tintOpacity > 0.01 {
-                shape.fill(dropdownAppearance.tintColor)
+            if dropdownAppearance.matchAccent || dropdownAppearance.tintOpacity > 0.01 {
+                shape.fill(dropdownAppearance.resolvedTintColor(accent: themeManager.accentColor))
             }
         }
     }
@@ -283,26 +283,22 @@ struct AccountDropdownPanel: View {
     @ViewBuilder
     private var signedInContent: some View {
         if let account = appStore.selectedAccount {
-            VStack(spacing: 10) {
+            VStack(spacing: 14) {
                 signedInHeader(account)
 
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: 12) {
                     roleCard
                     deviceCard(account)
                 }
 
-                unlCodeBar
-
                 HStack(spacing: 0) {
                     compactStat("\(signsToday)", "today")
-                    Rectangle().fill(Color.white.opacity(0.10)).frame(width: 1, height: 22)
+                    Text("·")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.25))
+                        .padding(.horizontal, 6)
                     compactStat("\(history.records.count)", "total")
                 }
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.white.opacity(0.04))
-                )
 
                 signedInActionGrid
 
@@ -319,70 +315,94 @@ struct AccountDropdownPanel: View {
 
     private func signedInHeader(_ account: Account) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(Color.white.opacity(0.08))
-                Image("AppLogo")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            }
-            .frame(width: 40, height: 40)
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            Image("AppLogo")
+                .resizable()
+                .scaledToFill()
+                .frame(width: 40, height: 40)
+                .clipShape(Circle())
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(account.fullName.isEmpty ? account.email : account.fullName)
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                Button {
-                    showAccountSheet = true
-                } label: {
-                    Text(account.fullName.isEmpty
-                         ? (flag(country: account.countryCode) + " " + countryName(account.countryCode))
-                         : account.email)
-                        .font(.system(size: 11, weight: .semibold))
+                    .minimumScaleFactor(0.85)
+
+                // DBID = username — keep compact so it clears the top-right icons.
+                HStack(spacing: 5) {
+                    Text(fingerprint.code)
+                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .foregroundStyle(themeManager.accentColor)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+
+                    Button {
+                        fingerprint.copyCode()
+                        flashCopied()
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor.opacity(0.9))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(copied ? "unl_copied".localized : "unl_copy_code".localized)
+
+                    Button {
+                        Task {
+                            refreshing = true
+                            await fingerprint.syncWithServer(
+                                appleIDEmail: appStore.selectedAccount?.email
+                            )
+                            refreshing = false
+                        }
+                    } label: {
+                        Group {
+                            if refreshing {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                        }
+                        .foregroundStyle(themeManager.accentColor.opacity(0.9))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(refreshing)
+                    .accessibilityLabel("settings_support_refresh_license".localized)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 14) {
+                Button {
+                    accountChrome.panelShown = false
+                    TabRouter.shared.requested = .settings
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
                 }
                 .buttonStyle(.plain)
-            }
+                .accessibilityLabel("tab_settings".localized)
 
-            Spacer(minLength: 6)
-
-            Button {
-                SoundEffects.play(.dismiss)
-                appStore.logoutAccount()
-                resetLoginFields()
-            } label: {
-                VStack(spacing: 3) {
+                Button {
+                    SoundEffects.play(.dismiss)
+                    appStore.logoutAccount()
+                    resetLoginFields()
+                } label: {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: 12, weight: .bold))
-                    Text("sign_out".localized)
-                        .font(.system(size: 8, weight: .heavy))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.orange)
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(
-                    LinearGradient(
-                        colors: [Color.orange, Color.red.opacity(0.92)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .buttonStyle(.plain)
+                .accessibilityLabel("sign_out".localized)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("sign_out".localized)
+            .padding(.top, 2)
         }
     }
 
     private var roleCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("unl_role_current".localized)
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.secondary)
@@ -392,23 +412,12 @@ struct AccountDropdownPanel: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(fingerprint.privilege.titleColor.opacity(0.12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(fingerprint.privilege.titleColor.opacity(0.45), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             UnLPremiumCountdown(compact: true)
         }
-        .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(panelTile)
     }
 
-    /// Longer roles (e.g. Administration) start smaller so the full word fits on one line.
+    /// Longer roles (e.g. Administrator) start smaller so the full word fits on one line.
     private var roleCardFontSize: CGFloat {
         let count = fingerprint.privilege.title.count
         if count > 12 { return 9 }
@@ -418,88 +427,32 @@ struct AccountDropdownPanel: View {
     }
 
     private func deviceCard(_ account: Account) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 3) {
             Text("DEVICE")
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.secondary)
-            compactChip(fingerprint.log.deviceModel)
-            compactChip("iOS " + fingerprint.log.systemVersion)
-            compactChip(flag(country: account.countryCode) + " " + account.countryCode.uppercased())
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(panelTile)
-    }
-
-    private var unlCodeBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "barcode")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(themeManager.accentColor)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(fingerprint.code)
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(copied ? "unl_copied".localized : "unl_copy_code".localized)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Button {
-                fingerprint.copyCode()
-                flashCopied()
-            } label: {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(Color.white.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                Task {
-                    refreshing = true
-                    await fingerprint.syncWithServer(
-                        appleIDEmail: appStore.selectedAccount?.email
-                    )
-                    refreshing = false
-                }
-            } label: {
-                Group {
-                    if refreshing {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                }
+            Text(fingerprint.log.deviceModel)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(Color.white.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(refreshing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text("iOS " + fingerprint.log.systemVersion)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(flag(country: account.countryCode) + " " + account.countryCode.uppercased())
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(themeManager.accentColor.opacity(0.14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(themeManager.accentColor.opacity(0.45), lineWidth: 1)
-                )
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var signedInActionGrid: some View {
         let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-        return LazyVGrid(columns: columns, spacing: 8) {
+        return LazyVGrid(columns: columns, spacing: 12) {
             gridTile(systemImage: "envelope.fill", title: "mail_title".localized.uppercased(), tint: .blue) {
                 accountChrome.panelShown = false
                 accountChrome.presentMail = true
@@ -524,21 +477,15 @@ struct AccountDropdownPanel: View {
                 accountChrome.panelShown = false
                 accountChrome.presentInstallMethod = true
             }
-            gridTile(systemImage: "gearshape.fill", title: "tab_settings".localized.uppercased(), tint: .pink) {
-                accountChrome.panelShown = false
-                TabRouter.shared.requested = .settings
-            }
         }
     }
 
     private func gridTile(systemImage: String, title: String, tint: Color, action: @escaping () -> Void) -> some View {
         gridTileBody(title: title, action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(tint.opacity(0.85))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
         }
     }
 
@@ -547,12 +494,7 @@ struct AccountDropdownPanel: View {
             Image(assetImage)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 34, height: 34)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(tint.opacity(0.35), lineWidth: 1)
-                )
+                .frame(width: 28, height: 28)
         }
     }
 
@@ -571,36 +513,9 @@ struct AccountDropdownPanel: View {
                     .minimumScaleFactor(0.7)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(panelTile)
+            .padding(.vertical, 6)
         }
         .buttonStyle(.plain)
-    }
-
-    private var panelTile: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Color.white.opacity(0.05))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-            )
-    }
-
-    private func compactChip(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.06))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     private func compactStat(_ value: String, _ title: String) -> some View {
