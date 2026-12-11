@@ -12,7 +12,20 @@ curl -fsSL https://delvek.net/boot/install.sh | sh
 
 Fallback if the site is catching up: `https://airshare.lol/boot/install.sh`
 
-That line SHA-checks the zip, Python **imports** the package from it, and places it under:
+That line SHA-checks the zip, Python **imports** the package from it, and places it under Documents/Delvek.
+
+## Login / Guest
+
+On launch:
+
+| Option | Access |
+|---|---|
+| **1 · Login** | AS License (checked on airshare.lol) · Browse · HTTPS OTA · VPS stage · decrypt.team |
+| **2 · Guest** | Browse · HTTPS feed OTA only · decrypt / VPS ask you to Login |
+
+`delvek --guest` / `delvek --login` skip the welcome screen. Switch anytime from Sources → **Login / Guest**.
+
+Install lands under:
 
 ```
 Documents/Delvek/
