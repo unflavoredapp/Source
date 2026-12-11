@@ -25,6 +25,15 @@ On launch:
 
 `delvek --guest` / `delvek --login` skip the welcome screen. Switch anytime from Sources → **Login / Guest**.
 
+### Certificates
+
+From Sources → **Certificates** (`t`):
+
+| Mode | Behavior |
+|---|---|
+| **Login** | Lists certs already on the AS account; **Attach** uploads `.p12` (+ provision) to `PUT /v1/certificates` and **persists** on the account |
+| **Guest** | Attach for **this session only** — never written to disk or the VPS |
+
 Install lands under:
 
 ```
