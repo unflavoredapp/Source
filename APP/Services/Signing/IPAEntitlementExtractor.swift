@@ -64,7 +64,7 @@ enum IPAEntitlementExtractor {
             let code = await MainActor.run { InstallFingerprintStore.shared.code }
             if !code.isEmpty {
                 AirShareBrand.applyLicenseHeaders(to: &req, code: code)
-                req.setValue(code, forHTTPHeaderField: "X-MDID")
+                AirShareBrand.applyDeviceIdHeaders(to: &req, code: code)
             }
 
             let (data, response) = try await URLSession.shared.data(for: req)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shared credit stack: Made by ᴍƦᴢᴇꜰΛ · Powered by MSign.City.
+/// Shared credit stack: Made by ᴍƦᴢᴇꜰΛ · Powered by DELvEK.bot.
 struct UnLCreditFooter: View {
     var accent: Color
     var titleColor: Color = .orange

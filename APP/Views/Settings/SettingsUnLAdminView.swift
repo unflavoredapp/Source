@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Administration — administrator-only convenience console for airshare.lol AS Admin.
+/// Settings › Admin — administrator-only convenience console for the license host.
 struct SettingsUnLAdminView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
@@ -887,6 +887,8 @@ private struct UnLAdminUserCard: View {
         switch (user.role ?? "standard").lowercased() {
         case "operator", "admin", "administration", "administrator":
             return "ADMINISTRATOR"
+        case "mod", "moderator":
+            return "MODERATOR"
         case "licensed":
             return "LICENSED"
         case "vip":
@@ -1189,7 +1191,7 @@ private struct UnLAdminUserCard: View {
 
             HStack {
                 Menu {
-                    ForEach(["standard", "vip", "licensed", "administrator"], id: \.self) { role in
+                    ForEach(["standard", "administrator", "moderator", "vip", "licensed"], id: \.self) { role in
                         Button(role) { onSetRole(role) }
                     }
                 } label: {

@@ -2,7 +2,7 @@
 //  ServerFetchService.swift
 //  SIPA / msign
 //
-//  Tells the MSign signing origin to download an IPA at datacenter speed.
+//  Tells the DELvEK signing origin to download an IPA at datacenter speed.
 //  Poll progress → get back a server-side local_path → pass to signing.
 //
 
@@ -106,7 +106,7 @@ final class ServerFetchService {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(mdid, forHTTPHeaderField: "X-AVXID")
-        req.setValue(mdid, forHTTPHeaderField: "X-MDID")
+        AirShareBrand.applyDeviceIdHeaders(to: &req, code: mdid)
         if !mdid.isEmpty {
             AirShareBrand.applyLicenseHeaders(to: &req, code: mdid)
         }
@@ -170,7 +170,7 @@ final class ServerFetchService {
 
             var pollReq = URLRequest(url: statusURL)
             pollReq.setValue(mdid, forHTTPHeaderField: "X-AVXID")
-            pollReq.setValue(mdid, forHTTPHeaderField: "X-MDID")
+            AirShareBrand.applyDeviceIdHeaders(to: &pollReq, code: mdid)
             if !mdid.isEmpty {
                 AirShareBrand.applyLicenseHeaders(to: &pollReq, code: mdid)
             }

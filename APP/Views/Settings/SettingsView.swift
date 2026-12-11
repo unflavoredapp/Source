@@ -555,7 +555,7 @@ struct SettingsView: View {
         .buttonStyle(PlainButtonStyle(), sound: .tick)
     }
 
-    /// MDID footer — compact status strip under Support.
+    /// DBID footer — compact status strip under Support.
     private var supportAccountFooter: some View {
         let role = installFingerprint.privilege
         let adidLabel = "\("settings_support_adid_prefix".localized): \(installFingerprint.code)"

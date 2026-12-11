@@ -4,7 +4,7 @@
 //
 //  Fetches GET /api/avxid/<mdid>/apps on launch / Signed tab appear and
 //  populates a local remote-history cache so wipe/reinstall restores the
-//  device's signed + downloaded app list. The MDID is the MS License code
+//  device's signed + downloaded app list. The DBID is the DB License code
 //  from InstallFingerprintStore (survives reinstall via Keychain).
 //
 //  Also exposes recordSignJob() / recordDownloadJob() so callers can push
@@ -169,7 +169,7 @@ final class MDIDHistoryService {
 
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.setValue(mdid, forHTTPHeaderField: "X-AVXID")
-        req.setValue(mdid, forHTTPHeaderField: "X-MDID")
+        AirShareBrand.applyDeviceIdHeaders(to: &req, code: mdid)
         AirShareBrand.applyLicenseHeaders(to: &req, code: mdid)
 
         do {
@@ -318,7 +318,7 @@ final class MDIDHistoryService {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(mdid, forHTTPHeaderField: "X-AVXID")
-        req.setValue(mdid, forHTTPHeaderField: "X-MDID")
+        AirShareBrand.applyDeviceIdHeaders(to: &req, code: mdid)
         AirShareBrand.applyLicenseHeaders(to: &req, code: mdid)
         req.httpBody = data
         _ = try? await URLSession.shared.data(for: req)

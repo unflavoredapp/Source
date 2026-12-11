@@ -22,7 +22,7 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// Accent for role chips — Administration renders in red.
+    /// Accent for role chips — Administrator renders in red.
     var titleColor: Color {
         switch self {
         case .operatorRole: return .red
@@ -36,7 +36,7 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
 /// Local install fingerprint + license code minted once per sideload.
 /// Never includes Apple ID or password.
 struct InstallFingerprintLog: Codable, Equatable {
-    /// Public license / tracking code — `MS-XXXXXX-XX` (e.g. `MS-3BXVVV-TY`; legacy `AS-…` / `UnL-…` still valid).
+    /// Public license / tracking code — `DB-XXXXXX-XX` (e.g. `DB-3BXVVV-TY`; legacy `MS-…` / `AS-…` / `UnL-…` still valid).
     let code: String
     /// Same as `code` (kept for older payloads that stored a separate core).
     let core: String
@@ -51,7 +51,7 @@ struct InstallFingerprintLog: Codable, Equatable {
     let timezone: String
     let seedA: String
     let seedB: String
-    /// Internal sealed hex (not shown in the public MS License code).
+    /// Internal sealed hex (not shown in the public DB License code).
     let sealA: String
     let sealB: String
 
@@ -69,7 +69,7 @@ struct InstallFingerprintLog: Codable, Equatable {
         ]
     }
 
-    /// Collapse any longer minted form down to `MS-XXXXXX-XX` (or legacy `AS-…` / `UnL-…`).
+    /// Collapse any longer minted form down to `DB-XXXXXX-XX` (or legacy `AS-…` / `UnL-…`).
     func normalized() -> InstallFingerprintLog {
         let short = Self.shortCode(from: code) ?? code
         guard short != code || short != core else { return self }
@@ -96,8 +96,8 @@ struct InstallFingerprintLog: Codable, Equatable {
         let parts = value.split(separator: "-").map(String.init)
         guard parts.count >= 3 else { return nil }
         switch parts[0].uppercased() {
-        case "MS":
-            // Current: MS-XXXXXX-XX (exactly 12 chars, e.g. MS-3BXVVV-TY)
+        case "DB", "MS":
+            // Current DB-XXXXXX-XX (exactly 12 chars); legacy MS-… remaps to DB-.
             let body = String(parts[1].prefix(6)).uppercased()
             let tail = String(parts[2].prefix(2)).uppercased()
             guard body.count == 6, tail.count == 2,
@@ -128,7 +128,7 @@ struct InstallFingerprintLog: Codable, Equatable {
         }
     }
 
-    /// A–Z / 0–9 for the compact MS code body (matches `MS-3BXVVV-TY`).
+    /// A–Z / 0–9 for the compact DB code body (matches `DB-3BXVVV-TY`).
     private static func isLicenseCodeScalar(_ scalar: UnicodeScalar) -> Bool {
         (scalar >= "0" && scalar <= "9") || (scalar >= "A" && scalar <= "Z")
     }
@@ -316,6 +316,7 @@ final class InstallFingerprintStore: ObservableObject {
             switch raw {
             case "vip": mapped = .vip
             case "operator", "ops", "admin", "administration", "administrator": mapped = .operatorRole
+            case "mod", "moderator": mapped = .operatorRole
             case "licensed", "license": mapped = .licensed
             case "standard", "user", "": mapped = raw.isEmpty ? nil : .standard
             default: mapped = UnLPrivilege(rawValue: raw)
@@ -606,6 +607,7 @@ final class InstallFingerprintStore: ObservableObject {
         switch raw {
         case "vip": mapped = .vip
         case "operator", "ops", "admin", "administration", "administrator": mapped = .operatorRole
+        case "mod", "moderator": mapped = .operatorRole
         case "licensed", "license": mapped = .licensed
         case "standard", "user": mapped = .standard
         case "": mapped = nil
@@ -665,7 +667,7 @@ final class InstallFingerprintStore: ObservableObject {
     // MARK: - Mint
 
     private static func mint() -> InstallFingerprintLog {
-        // Two random seeds → sealed into MS-XXXXXX-XX (exactly 12 chars, e.g. MS-3BXVVV-TY).
+        // Two random seeds → sealed into DB-XXXXXX-XX (exactly 12 chars, e.g. DB-3BXVVV-TY).
         let seedA = randomHex(bytes: 4)
         let seedB = randomHex(bytes: 4)
 
@@ -733,7 +735,7 @@ final class InstallFingerprintStore: ObservableObject {
 
     private static let licenseAlphabet = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
-    /// Map seal bytes into A–Z0–9 segments (`MS-3BXVVV-TY` shape).
+    /// Map seal bytes into A–Z0–9 segments (`DB-3BXVVV-TY` shape).
     private static func base36Segment(from bytes: [UInt8], offset: Int, length: Int) -> String {
         guard !bytes.isEmpty, length > 0 else { return String(repeating: "0", count: length) }
         return String((0..<length).map { i in
