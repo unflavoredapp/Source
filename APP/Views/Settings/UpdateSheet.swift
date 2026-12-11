@@ -7,7 +7,7 @@ struct UpdateSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @StateObject private var downloader = UpdateDownloader()
-    @StateObject private var signingStore = SigningStore.shared
+    @ObservedObject private var signingStore = SigningStore.shared
     @State private var shareItem: ShareFile?
     @State private var pipeline: PipelinePhase = .idle
     @State private var pipelineMessage = ""
