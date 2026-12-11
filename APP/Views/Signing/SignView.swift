@@ -77,7 +77,7 @@ struct SignView: SwiftUI.View {
     @State private var isInstalling = false
     @State private var isRepackaging = false
     @State private var installPhase: SigningInstallPhase = .idle
-    @State private var tasks = TaskBag()
+    @StateObject private var tasks = TaskBag()
     @State private var ipaIconPNG: Data?
     @State private var customIconPNG: Data?
     @State private var showIconPicker = false
