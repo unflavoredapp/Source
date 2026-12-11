@@ -1,0 +1,126 @@
+"""Paths and AS License for delvek-boot (a-Shell Documents/)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+VERSION = "0.2.0"
+DEFAULT_REPO_URL = "https://delvek.net/repo.json"
+DEFAULT_LICENSE_API = os.environ.get("UNL_API_BASE") or os.environ.get(
+    "DELVEK_BOOT_LICENSE_API", "https://airshare.lol"
+)
+DEFAULT_DECRYPT_API = os.environ.get("DELVEK_BOOT_DECRYPT_API") or os.environ.get(
+    "UNL_DECRYPT_API", "https://decrypt.team"
+)
+DEFAULT_BOOT_PUBLIC = os.environ.get("UNL_BOOT_PUBLIC_BASE", "https://airshare.lol")
+USER_AGENT = f"delvek-boot/{VERSION} (a-Shell)"
+
+
+def documents_dir() -> Path:
+    home = Path(os.environ.get("HOME") or Path.home())
+    docs = home / "Documents"
+    return docs if docs.is_dir() else home
+
+
+def boot_dir() -> Path:
+    d = documents_dir() / "delvek-boot"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def cache_dir() -> Path:
+    d = boot_dir() / "cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def out_dir() -> Path:
+    d = boot_dir() / "out"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def config_path() -> Path:
+    return boot_dir() / "config.json"
+
+
+def load_config() -> dict[str, Any]:
+    path = config_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_config(data: dict[str, Any]) -> None:
+    path = config_path()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def get_as_code() -> str:
+    env = (os.environ.get("DELVEK_BOOT_AS_CODE") or os.environ.get("AS_CODE") or "").strip()
+    if env:
+        return env.upper()
+    cfg = load_config()
+    code = str(cfg.get("as_code") or cfg.get("code") or cfg.get("license") or "").strip()
+    return code.upper()
+
+
+def set_as_code(code: str) -> None:
+    cfg = load_config()
+    cfg["as_code"] = code.strip().upper()
+    save_config(cfg)
+
+
+def license_api_base() -> str:
+    cfg = load_config()
+    return str(cfg.get("license_api") or DEFAULT_LICENSE_API).rstrip("/")
+
+
+def decrypt_api_base() -> str:
+    cfg = load_config()
+    return str(cfg.get("decrypt_api") or DEFAULT_DECRYPT_API).rstrip("/")
+
+
+def boot_public_base() -> str:
+    cfg = load_config()
+    return str(cfg.get("boot_public") or DEFAULT_BOOT_PUBLIC).rstrip("/")
+
+
+def extra_sources() -> list[dict[str, str]]:
+    cfg = load_config()
+    raw = cfg.get("sources") or []
+    out: list[dict[str, str]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and item.get("url"):
+                out.append(
+                    {
+                        "id": str(item.get("id") or item["url"]),
+                        "name": str(item.get("name") or item["url"]),
+                        "url": str(item["url"]),
+                    }
+                )
+            elif isinstance(item, str) and item.strip():
+                url = item.strip()
+                out.append({"id": url, "name": url, "url": url})
+    return out
+
+
+def add_source(url: str, name: str | None = None) -> None:
+    cfg = load_config()
+    sources = list(cfg.get("sources") or [])
+    url = url.strip()
+    entry = {"id": url, "name": (name or url).strip(), "url": url}
+    sources = [s for s in sources if not (isinstance(s, dict) and s.get("url") == url)]
+    sources.append(entry)
+    cfg["sources"] = sources
+    save_config(cfg)

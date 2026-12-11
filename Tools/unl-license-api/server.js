@@ -15,6 +15,8 @@ const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
+const BOOT_DIR = path.join(DATA_DIR, 'boot');
+const BOOT_PUBLIC_BASE = String(process.env.UNL_BOOT_PUBLIC_BASE || 'https://airshare.lol').replace(/\/$/, '');
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
 const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
@@ -3187,7 +3189,149 @@ app.get('/admin/jobs', (req, res) => {
   res.json({ ok: true, count: items.length, items });
 });
 
+// --- delvek-boot IPA staging (a-Shell → HTTPS itms-services) ---------------
+function bootEscapeXml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/"/g, '&quot;');
+}
+
+function bootManifestPlist({ ipaUrl, bundleId, version, name }) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>assets</key>
+      <array>
+        <dict>
+          <key>kind</key>
+          <string>software-package</string>
+          <key>url</key>
+          <string>${bootEscapeXml(ipaUrl)}</string>
+        </dict>
+      </array>
+      <key>metadata</key>
+      <dict>
+        <key>bundle-identifier</key>
+        <string>${bootEscapeXml(bundleId)}</string>
+        <key>bundle-version</key>
+        <string>${bootEscapeXml(version)}</string>
+        <key>kind</key>
+        <string>software</string>
+        <key>title</key>
+        <string>${bootEscapeXml(name)}</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+`;
+}
+
+function bootMetaPath(id) {
+  return path.join(BOOT_DIR, `${id}.json`);
+}
+
+function bootIpaPath(id) {
+  return path.join(BOOT_DIR, `${id}.ipa`);
+}
+
+function readBootMeta(id) {
+  try {
+    return JSON.parse(fs.readFileSync(bootMetaPath(id), 'utf8'));
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * PUT /v1/boot/stage — raw IPA body (ZIP magic required).
+ * Headers: X-AS-Code, optional X-AS-Filename / X-AS-Bundle-Id / X-AS-Version / X-AS-Name
+ */
+app.put(
+  ['/v1/boot/stage', '/boot/stage'],
+  express.raw({ type: () => true, limit: '800mb' }),
+  (req, res) => {
+    const code = licenseCodeFrom(req, {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+    if (!body.length || body.length < 4 || body[0] !== 0x50 || body[1] !== 0x4b
+        || body[2] !== 0x03 || body[3] !== 0x04) {
+      return res.status(400).json({
+        error: 'invalid_ipa',
+        message: 'Body must be a ZIP/IPA (PK\\x03\\x04 magic)'
+      });
+    }
+    fs.mkdirSync(BOOT_DIR, { recursive: true });
+    const id = `boot_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const bundleId = String(req.get('x-as-bundle-id') || req.get('x-bundle-id') || 'app.unknown').trim();
+    const version = String(req.get('x-as-version') || req.get('x-version') || '1.0').trim();
+    const name = String(req.get('x-as-name') || req.get('x-name') || 'App').trim();
+    const fileName = String(req.get('x-as-filename') || `${bundleId}-${version}.ipa`)
+      .replace(/[^\w.\-]+/g, '_');
+    const ipaPath = bootIpaPath(id);
+    fs.writeFileSync(ipaPath, body);
+    const ipaUrl = `${BOOT_PUBLIC_BASE}/v1/boot/ipa/${id}`;
+    const manifestUrl = `${BOOT_PUBLIC_BASE}/v1/boot/manifest/${id}`;
+    const itms = `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`;
+    const meta = {
+      id,
+      code,
+      bundleId,
+      version,
+      name,
+      fileName,
+      size: body.length,
+      createdAt: new Date().toISOString(),
+      ipaUrl,
+      manifestUrl,
+      itms
+    };
+    fs.writeFileSync(bootMetaPath(id), JSON.stringify(meta, null, 2));
+    res.status(201).json({ ok: true, ...meta });
+  }
+);
+
+app.get(['/v1/boot/ipa/:id', '/boot/ipa/:id'], (req, res) => {
+  const id = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const meta = readBootMeta(id);
+  const file = bootIpaPath(id);
+  if (!meta || !fs.existsSync(file)) {
+    return res.status(404).json({ error: 'not_found' });
+  }
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${String(meta.fileName || `${id}.ipa`).replace(/"/g, '')}"`
+  );
+  fs.createReadStream(file).pipe(res);
+});
+
+app.get(['/v1/boot/manifest/:id', '/boot/manifest/:id'], (req, res) => {
+  const id = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const meta = readBootMeta(id);
+  if (!meta || !fs.existsSync(bootIpaPath(id))) {
+    return res.status(404).json({ error: 'not_found' });
+  }
+  const plist = bootManifestPlist({
+    ipaUrl: meta.ipaUrl || `${BOOT_PUBLIC_BASE}/v1/boot/ipa/${id}`,
+    bundleId: meta.bundleId,
+    version: meta.version,
+    name: meta.name
+  });
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.send(plist);
+});
+
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(BOOT_DIR, { recursive: true });
 if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
 
 app.listen(PORT, '127.0.0.1', () => {

@@ -1,22 +1,19 @@
 #!/bin/sh
 # DELvEK boot for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
-#   curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/cursor/delvek-boot-install-1017/Tools/delvek-boot/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/cursor/delvek-boot-real-1017/Tools/delvek-boot/install.sh | sh
 #
 # Installs the delvek-boot CLI into Documents/bin (where a-Shell looks for commands)
 # and Documents/.delvek-boot/app. Re-run to update. DELVEK_BOOT_NO_START=1 installs
 # without launching.
 #
-# Until a pinned release zip exists, this pulls demo.py from the branch below and
-# wraps it as the `delvek-boot` command. SHA256 is of that file; bump both when
-# you ship a real package.
-#
+# Pulls a versioned zip (boot.py + delvek_boot/) with a pinned SHA-256.
 # a-Shell's sh without -c is dash — no exit (closes the window), no cd (sticky),
 # no python3 -c (args get re-split). Start the app on the last line only.
 
-SHA256=b80d73b55225ef53b9c8ab12eba80e3fa620f39472deadde975cfddc7804fb5d
-VERSION=0.1.0
-BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-install-1017}"
-FILE=Tools/delvek-boot/demo.py
+SHA256=eb4a423f551a11601cd900f187334146a5c7f90862fcb7a5222664f9c9dff961
+VERSION=0.2.0
+BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-real-1017}"
+FILE=bin/delvek-boot.zip
 BASES="${DELVEK_BOOT_BASE:-https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH}"
 
 DOCS="$HOME/Documents"
@@ -48,6 +45,7 @@ if [ "$ok" = 1 ]; then
     'import os' \
     'import shutil' \
     'import sys' \
+    'import zipfile' \
     '' \
     'path, want, done, app, bin_dir, version = sys.argv[1:7]' \
     'host = (sys.argv[7] if len(sys.argv) > 7 else "").split("://")[-1].split("/")[0]' \
@@ -61,31 +59,39 @@ if [ "$ok" = 1 ]; then
     'elif hashlib.sha256(data).hexdigest() != want:' \
     '    print("The copy from %s is not the build this install line carries." % (host or "mirror"))' \
     'else:' \
+    '    if os.path.isdir(app):' \
+    '        shutil.rmtree(app)' \
     '    os.makedirs(app, exist_ok=True)' \
     '    os.makedirs(bin_dir, exist_ok=True)' \
-    '    dest = os.path.join(app, "demo.py")' \
-    '    with open(dest, "wb") as f:' \
+    '    zpath = path + ".zip"' \
+    '    with open(zpath, "wb") as f:' \
     '        f.write(data)' \
-    '    wrapper = os.path.join(bin_dir, "delvek-boot")' \
-    '    with open(wrapper, "w") as f:' \
-    '        f.write("#!/bin/sh\\n")' \
-    '        f.write("exec python3 %s \"$@\"\\n" % dest)' \
-    '    try:' \
-    '        os.chmod(wrapper, 0o755)' \
-    '        os.chmod(dest, 0o644)' \
-    '    except OSError:' \
-    '        pass' \
-    '    with open(done, "w") as f:' \
-    '        f.write(version)' \
-    '    print("DELvEK boot %s is installed." % version)' \
+    '    with zipfile.ZipFile(zpath, "r") as zf:' \
+    '        zf.extractall(app)' \
+    '    boot = os.path.join(app, "boot.py")' \
+    '    if not os.path.isfile(boot):' \
+    '        print("Zip from %s is missing boot.py." % (host or "mirror"))' \
+    '    else:' \
+    '        wrapper = os.path.join(bin_dir, "delvek-boot")' \
+    '        with open(wrapper, "w") as f:' \
+    '            f.write("#!/bin/sh\\n")' \
+    '            f.write("exec python3 %s \\"$@\\"\\n" % boot)' \
+    '        try:' \
+    '            os.chmod(wrapper, 0o755)' \
+    '            os.chmod(boot, 0o644)' \
+    '        except OSError:' \
+    '            pass' \
+    '        with open(done, "w") as f:' \
+    '            f.write(version)' \
+    '        print("DELvEK boot %s is installed." % version)' \
     > "$WORK/check.py"
 
   echo "Downloading DELvEK boot $VERSION…"
   for base in $BASES; do
     if [ ! -f "$WORK/done" ]; then
-      rm -f "$WORK/demo.py"
-      curl -fsSL --connect-timeout 20 -o "$WORK/demo.py" "$base/$FILE"
-      python3 "$WORK/check.py" "$WORK/demo.py" "$SHA256" "$WORK/done" "$APP" "$BIN" "$VERSION" "$base"
+      rm -f "$WORK/delvek-boot.zip"
+      curl -fsSL --connect-timeout 20 -o "$WORK/delvek-boot.zip" "$base/$FILE"
+      python3 "$WORK/check.py" "$WORK/delvek-boot.zip" "$SHA256" "$WORK/done" "$APP" "$BIN" "$VERSION" "$base"
     fi
   done
 
@@ -94,7 +100,8 @@ if [ "$ok" = 1 ]; then
     echo "Next time, just type:  delvek-boot"
     echo ""
     echo "Flow: sources → apps → metadata → choose"
-    echo "  Install · Decrypt · Versions"
+    echo "  Install · Decrypt · Decrypt+OTA"
+    echo "AS License: Documents/delvek-boot/config.json"
     echo ""
   else
     echo "Couldn't download DELvEK boot. Check the internet"
@@ -104,5 +111,5 @@ if [ "$ok" = 1 ]; then
 fi
 
 if [ "$installed" = 1 ] && [ -z "$DELVEK_BOOT_NO_START" ]; then
-  python3 "$APP/demo.py"
+  python3 "$APP/boot.py"
 fi
