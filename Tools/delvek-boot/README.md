@@ -33,7 +33,7 @@ Shared after signing: **WireGuard loopback `10.7.0.1` → iOS 27 self-pair → A
 **On the iPhone (a-Shell or a-Shell mini from the App Store):**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/cursor/delvek-boot-shell-1017/Tools/delvek-boot/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/cursor/delvek-boot-install-1017/Tools/delvek-boot/install.sh | sh
 ```
 
 That line:

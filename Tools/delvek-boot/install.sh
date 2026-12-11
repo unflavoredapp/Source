@@ -1,6 +1,6 @@
 #!/bin/sh
 # DELvEK boot for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
-#   curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/cursor/delvek-boot-shell-1017/Tools/delvek-boot/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/cursor/delvek-boot-install-1017/Tools/delvek-boot/install.sh | sh
 #
 # Installs the delvek-boot CLI into Documents/bin (where a-Shell looks for commands)
 # and Documents/.delvek-boot/app. Re-run to update. DELVEK_BOOT_NO_START=1 installs
@@ -15,7 +15,7 @@
 
 SHA256=b80d73b55225ef53b9c8ab12eba80e3fa620f39472deadde975cfddc7804fb5d
 VERSION=0.1.0
-BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-shell-1017}"
+BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-install-1017}"
 FILE=Tools/delvek-boot/demo.py
 BASES="${DELVEK_BOOT_BASE:-https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH}"
 
