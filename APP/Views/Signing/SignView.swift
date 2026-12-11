@@ -17,9 +17,11 @@ struct SignView: SwiftUI.View {
 
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var tabBarStyleManager: TabBarStyleManager
-    @StateObject private var store = SigningStore.shared
+    // Shared singletons must be ObservedObject — StateObject "owns" and can tear them down
+    // when the sheet dismisses, which closes the app if another screen still uses them.
+    @ObservedObject private var store = SigningStore.shared
     @StateObject private var session = SigningSession()
-    @StateObject private var downloads = UnifiedDownloadManager.shared
+    @ObservedObject private var downloads = UnifiedDownloadManager.shared
     @ObservedObject private var historyStore = SigningHistoryStore.shared
 
     @ObservedObject private var handoff = SigningHandoff.shared
