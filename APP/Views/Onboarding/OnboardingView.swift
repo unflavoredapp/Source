@@ -630,7 +630,7 @@ struct OnboardingView: View {
 
                 Button(action: handleGetStarted) {
                     HStack(spacing: 8) {
-                        Text("Continue as Guest")
+                        Text("Continue")
                             .font(.system(size: 18, weight: .semibold))
                         Image(systemName: "arrow.right").font(.system(size: 16, weight: .semibold))
                     }
