@@ -561,7 +561,7 @@ struct OnboardingView: View {
     // MARK: - 2b. Welcome Screen — FairPlay initializer (terminal mock)
     // ═══════════════════════════════════════════════════════════════════
 
-    /// Doom-style slanted DELvEK wordmark (no `#` glyphs) — ripped from the mock header.
+    /// Clean slanted DELvEK wordmark (no `#`) — matches the mock’s glowing ASCII.
     private static let delvekAsciiArt: [String] = [
         "______ _____ _          _____ _   __",
         "|  _  \\  ___| |        |  ___| | / /",
@@ -573,7 +573,6 @@ struct OnboardingView: View {
 
     private static let bootGreen = Color(red: 0.22, green: 0.95, blue: 0.35)
 
-    /// Rough SoC labels for common machine ids (best-effort; unknown → core count only).
     private static let chipByMachine: [String: String] = [
         "iPhone14,2": "Apple A15", "iPhone14,3": "Apple A15", "iPhone14,4": "Apple A15", "iPhone14,5": "Apple A15",
         "iPhone14,7": "Apple A15", "iPhone14,8": "Apple A15",
@@ -600,66 +599,54 @@ struct OnboardingView: View {
         guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else { return "" }
         var buf = [CChar](repeating: 0, count: Int(size))
         guard sysctlbyname("hw.model", &buf, &size, nil, 0) == 0 else { return "" }
-        let s = String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines)
-        return s
+        return String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var welcomeIOSBuild: String {
         let raw = ProcessInfo.processInfo.operatingSystemVersionString
-        if let open = raw.range(of: "(Build "), let close = raw.range(of: ")", range: open.upperBound..<raw.endIndex) {
+        if let open = raw.range(of: "(Build "),
+           let close = raw.range(of: ")", range: open.upperBound..<raw.endIndex) {
             return String(raw[open.upperBound..<close.lowerBound])
         }
         return ""
     }
 
-    /// Circled mock header: fieldset with DELvEK.Bot / version legends + slanted ASCII.
+    /// Clean brand stack — no fieldset border (matches the clean mock).
     private var welcomeBrandHeader: some View {
-        ZStack(alignment: .top) {
-            VStack(spacing: 8) {
-                VStack(spacing: 1) {
-                    ForEach(Array(Self.delvekAsciiArt.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(accent)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.45)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }
-                }
-                .padding(.top, 6)
+        VStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("DELvEK.Bot")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                Spacer(minLength: 8)
+                Text(welcomeAppVersion)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            }
+            .foregroundColor(accent)
 
+            VStack(spacing: 0) {
+                ForEach(Array(Self.delvekAsciiArt.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(accent)
+                        .shadow(color: accent.opacity(0.55), radius: 6, x: 0, y: 0)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+            .padding(.top, 4)
+
+            VStack(spacing: 4) {
                 Text("FAIRPLAY INITIALIZER")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(.white)
-
                 Text("— from the device —")
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundColor(Color.white.opacity(0.55))
+                    .foregroundColor(Color.white.opacity(0.45))
             }
-            .padding(.top, 18)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 14)
-            .frame(maxWidth: .infinity)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(accent.opacity(0.9), lineWidth: 1)
-            )
-
-            HStack(spacing: 0) {
-                Text(" DELvEK.Bot ")
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundColor(accent)
-                    .background(Color.black)
-                Spacer(minLength: 8)
-                Text(" \(welcomeAppVersion) ")
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundColor(accent)
-                    .background(Color.black)
-            }
-            .padding(.horizontal, 10)
-            .offset(y: -7)
         }
-        .padding(.top, 10)
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
     }
 
     private var welcomeCliScript: [WelcomeCliStep] {
@@ -671,10 +658,6 @@ struct OnboardingView: View {
         let iosLabel = iosBuild.isEmpty ? ios : "\(ios) (\(iosBuild))"
         let board = welcomeBoardID
         let deviceLabel = board.isEmpty ? model : "\(model) (\(board))"
-        let code = {
-            let c = effectiveMDID.isEmpty ? log.code : effectiveMDID
-            return c.isEmpty ? "DB-······-··" : c
-        }()
         let bundle = log.bundleID.isEmpty
             ? (Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID)
             : log.bundleID
@@ -705,52 +688,42 @@ struct OnboardingView: View {
             String(format: "[%.6f] ", secs)
         }
 
-        // Header card is static — logs start under it.
-        push("_ Loading, please wait…", .loading, pause: 0.28)
-        push("", .blank, pause: 0.08)
+        // Clean mock body — device facts, checklist, ready. No extra chrome.
+        push(stamp(0.210004) + "Device: \(deviceLabel)", .kernel, pause: 0.09)
+        push(stamp(0.310006) + "iOS: \(iosLabel)", .kernel, pause: 0.09)
+        push(stamp(0.420009) + "CPU: \(cores) cores · \(chip)", .kernel, pause: 0.09)
+        push(stamp(0.552010) + "Memory: \(memGB) GB (0x00100000-\(memEnd))", .kernel, pause: 0.09)
+        push(stamp(0.638014) + "Vendor: \(vendorShort)", .kernel, pause: 0.09)
+        push(stamp(0.702018) + "Bundle: \(bundle)", .kernel, pause: 0.09)
+        push("", .blank, pause: 0.10)
 
-        push(stamp(0.210004) + "Device: \(deviceLabel)", .kernel, pause: 0.10)
-        push(stamp(0.310006) + "iOS: \(iosLabel)", .kernel, pause: 0.10)
-        push(stamp(0.420009) + "CPU: \(cores) cores · \(chip)", .kernel, pause: 0.10)
-        push(stamp(0.552010) + "Memory: \(memGB) GB (0x00100000-\(memEnd))", .kernel, pause: 0.10)
-        push(stamp(0.638014) + "Vendor: \(vendorShort)", .kernel, pause: 0.10)
-        push(stamp(0.702018) + "Bundle: \(bundle)", .kernel, pause: 0.10)
-        push("", .blank, pause: 0.08)
-
-        push("> Initializing subsystems…", .title, pause: 0.14)
-        let checks: [(String, Double)] = [
-            ("Hardware fingerprint", 0.14),
-            ("FairPlay environment", 0.14),
-            ("Decrypt engine", 0.14),
-            ("Signing subsystem", 0.14),
-            ("Worker link", 0.14),
-            ("Guest access", 0.14)
-        ]
-        for (label, pause) in checks {
+        for (label, pause) in [
+            ("Hardware fingerprint", 0.12),
+            ("FairPlay environment", 0.12),
+            ("Decrypt engine", 0.12),
+            ("Signing subsystem", 0.12),
+            ("Worker link", 0.12),
+            ("Guest access", 0.12)
+        ] as [(String, Double)] {
             push(label, .check, pause: pause, highlight: "[✓] ", trailing: "Ok")
         }
-        push("", .blank, pause: 0.08)
+        push("", .blank, pause: 0.10)
 
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
         push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
         push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.12)
-        push("", .blank, pause: 0.08)
-        push("Mounted device FairPlay: \(model) login:", .login, pause: 0.12)
-        push(code, .loginCode, pause: 0.14)
 
         return steps
     }
 
     var welcomeScreen: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                welcomeBrandHeader
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        welcomeBrandHeader
 
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
+                        LazyVStack(alignment: .leading, spacing: 5) {
                             ForEach(welcomeLogLines) { line in
                                 welcomeLogRow(line)
                                     .id(line.id)
@@ -765,20 +738,19 @@ struct OnboardingView: View {
 
                             Color.clear.frame(height: 8).id("welcome-cli-bottom")
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 14)
+                        .padding(.horizontal, 18)
+                        .padding(.top, 18)
                         .padding(.bottom, 12)
                     }
-                    .onChangeCompat(of: welcomeLogLines.count) { _ in
-                        withAnimation(.easeOut(duration: 0.1)) {
-                            proxy.scrollTo("welcome-cli-bottom", anchor: .bottom)
-                        }
+                }
+                .onChangeCompat(of: welcomeLogLines.count) { _ in
+                    withAnimation(.easeOut(duration: 0.1)) {
+                        proxy.scrollTo("welcome-cli-bottom", anchor: .bottom)
                     }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Color.black)
-            .padding(.top, 4)
 
             Button(action: handleGetStarted) {
                 HStack(spacing: 8) {
@@ -803,24 +775,16 @@ struct OnboardingView: View {
             .opacity(buttonOpacity)
             .disabled(buttonOpacity < 0.5)
             .padding(.horizontal, 32)
-            .padding(.top, 16)
+            .padding(.top, 12)
             .padding(.bottom, 36)
         }
     }
 
     @ViewBuilder
     private func welcomeLogRow(_ line: WelcomeCliLine) -> some View {
-        let monoSize: CGFloat = {
-            switch line.level {
-            case .art: return 9.5
-            case .title: return 12
-            case .loginCode: return 13
-            default: return 12
-            }
-        }()
         let mono = Font.system(
-            size: monoSize,
-            weight: line.level == .title || line.level == .loginCode || line.level == .art ? .bold : .regular,
+            size: 12,
+            weight: line.level == .loginCode ? .bold : .regular,
             design: .monospaced
         )
 
@@ -836,27 +800,19 @@ struct OnboardingView: View {
             }
             .font(mono)
             .frame(maxWidth: .infinity, alignment: .leading)
-        } else if let highlight = line.highlight, !highlight.isEmpty {
-            (Text(highlight).foregroundColor(Self.bootGreen)
-             + Text(line.text).foregroundColor(welcomeBodyColor(for: line.level)))
-                .font(mono)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
         } else if line.text.isEmpty {
             Text(" ")
                 .font(mono)
                 .foregroundColor(.clear)
+                .frame(height: 4)
         } else {
             Text(line.text)
                 .font(mono)
                 .foregroundColor(welcomeBodyColor(for: line.level))
-                .frame(
-                    maxWidth: .infinity,
-                    alignment: (line.level == .art || line.level == .tag) ? .center : .leading
-                )
-                .minimumScaleFactor(line.level == .art ? 0.45 : 0.8)
-                .lineLimit(line.level == .art ? 1 : 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .minimumScaleFactor(0.75)
+                .lineLimit(3)
         }
     }
 
