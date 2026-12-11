@@ -5,9 +5,9 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from typing import Callable
+from pathlib import Path
 
-from . import __version__, api, config, ota, repo
+from . import __version__, api, certs, config, ota, repo
 from .repo import SourceApp
 
 GREEN = "\033[38;2;56;242;89m"
@@ -132,12 +132,125 @@ def do_login(script: list[str] | None) -> bool:
             out(f"{GREEN}Logged in{RESET}  {DIM}{code}{RESET}")
     else:
         out(f"{GREEN}Logged in{RESET}  {DIM}{code}{RESET}")
+    # Drop guest session certs; pull anything already on the account.
+    certs.clear_session()
+    try:
+        n = len(certs.list_account_certs())
+        if n:
+            out(f"  Certificates  {DIM}{n} on account{RESET}")
+    except Exception:
+        pass
     return True
 
 
 def do_guest() -> None:
     config.set_mode("guest")
-    out(f"{GREEN}Guest{RESET}  {DIM}Browse + HTTPS OTA · Login for decrypt / VPS stage{RESET}")
+    # Guest certs never persist — drop any prior session material.
+    certs.clear_session()
+    out(f"{GREEN}Guest{RESET}  {DIM}Browse + HTTPS OTA · certs session-only · Login for decrypt / VPS{RESET}")
+
+
+def _prompt_cert_files(script: list[str] | None) -> tuple[Path, Path | None, str, str] | None:
+    out(f"{DIM}Put .p12 / .mobileprovision in Documents or Documents/Delvek, then paste paths.{RESET}")
+    p12_raw = prompt("path to .p12: ", script)
+    p12 = certs.resolve_path(p12_raw) if p12_raw else None
+    if not p12:
+        out(f"{RED}p12 not found{RESET}")
+        return None
+    prof_raw = prompt("path to .mobileprovision (Enter skips): ", script)
+    profile = certs.resolve_path(prof_raw) if prof_raw else None
+    password = prompt("p12 password (Enter if none): ", script)
+    name = prompt(f"display name [{p12.name}]: ", script) or p12.name
+    return p12, profile, password, name
+
+
+def screen_certs(script: list[str] | None) -> None:
+    """Login: account certs (persistent). Guest: session certs (not saved)."""
+    while True:
+        logged = config.is_logged_in()
+        out(f"{BOLD}Certificates{RESET}  {DIM}{session_label()}{RESET}")
+        if logged:
+            out(f"  {DIM}Account certs persist on your AS License.{RESET}")
+            items = certs.list_account_certs()
+        else:
+            out(f"  {DIM}Guest certs stay in this session only — not saved.{RESET}")
+            items = certs.session_certs()
+
+        if not items:
+            out(f"  {DIM}(none){RESET}")
+        else:
+            active = certs.active_id()
+            for i, c in enumerate(items, 1):
+                mark = "*" if c.get("id") == active else " "
+                persist = "account" if c.get("persistent") or logged else "session"
+                out(
+                    f"  {CYAN}[{i}]{RESET}{mark} {c.get('displayName') or c.get('id')}  "
+                    f"{DIM}{persist} · {c.get('id', '')[:8]}{RESET}"
+                )
+
+        out(f"  {CYAN}[a]{RESET}  Attach .p12 (+ optional provision)")
+        if items:
+            out(f"  {CYAN}[s]{RESET}  Select active cert")
+            out(f"  {CYAN}[d]{RESET}  Detach / remove")
+        if logged:
+            out(f"  {CYAN}[r]{RESET}  Refresh from account")
+        out(f"  {CYAN}[b]{RESET}  Back")
+        raw = prompt("> ", script)
+        if not raw or raw.lower() in ("b", "back", "q"):
+            return
+        if raw.lower() == "a":
+            picked = _prompt_cert_files(script)
+            if not picked:
+                continue
+            p12, profile, password, name = picked
+            try:
+                if logged:
+                    data = certs.attach_account_cert(
+                        p12_path=p12,
+                        profile_path=profile,
+                        password=password,
+                        display_name=name,
+                    )
+                    cert = data.get("certificate") or {}
+                    out(f"{GREEN}Saved on account{RESET}  {cert.get('displayName') or name}")
+                else:
+                    entry = certs.add_session_cert(
+                        p12_path=p12,
+                        profile_path=profile,
+                        password=password,
+                        display_name=name,
+                    )
+                    out(f"{GREEN}Attached for this session{RESET}  {entry['displayName']}")
+                    out(f"  {DIM}Guest — not saved to any account{RESET}")
+            except (api.APIError, OSError, ValueError) as e:
+                out(f"{RED}Attach failed: {e}{RESET}")
+            continue
+        if raw.lower() == "r" and logged:
+            n = len(certs.list_account_certs())
+            out(f"{DIM}{n} certificate(s) on account{RESET}")
+            continue
+        if raw.lower() == "s" and items:
+            idx = pick_index("Select> ", len(items), script)
+            if idx is not None:
+                certs.set_active(str(items[idx].get("id") or ""))
+                out(f"{GREEN}Active{RESET}  {items[idx].get('displayName')}")
+            continue
+        if raw.lower() == "d" and items:
+            idx = pick_index("Remove> ", len(items), script)
+            if idx is None:
+                continue
+            cid = str(items[idx].get("id") or "")
+            try:
+                if logged:
+                    certs.delete_account_cert(cid)
+                    out(f"{DIM}Removed from account{RESET}")
+                else:
+                    certs.remove_session_cert(cid)
+                    out(f"{DIM}Dropped from session{RESET}")
+            except api.APIError as e:
+                out(f"{RED}Remove failed: {e}{RESET}")
+            continue
+        out(f"{RED}Unknown option{RESET}")
 
 
 def screen_auth(script: list[str] | None) -> bool:
@@ -193,6 +306,7 @@ def screen_sources(script: list[str] | None) -> dict | None:
             out(f"  {CYAN}[{i}]{RESET}  {s['name']}{lock}")
             out(f"       {DIM}{s['url']}{RESET}")
         out(f"  {CYAN}[a]{RESET}  Add repo.json URL")
+        out(f"  {CYAN}[t]{RESET}  Certificates  {DIM}{'account' if config.is_logged_in() else 'session-only'}{RESET}")
         out(f"  {CYAN}[m]{RESET}  Login / Guest")
         out(f"  {CYAN}[q]{RESET}  Quit")
         raw = prompt("> ", script)
@@ -202,6 +316,9 @@ def screen_sources(script: list[str] | None) -> dict | None:
             url = prompt("repo.json URL: ", script)
             if url:
                 config.add_source(url)
+            continue
+        if raw.lower() in ("t", "cert", "certs"):
+            screen_certs(script)
             continue
         if raw.lower() in ("m", "c"):
             if not screen_auth(script):

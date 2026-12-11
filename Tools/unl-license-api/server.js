@@ -2162,8 +2162,75 @@ app.post(['/v1/appleid', '/appleid'], (req, res) => {
   });
 });
 
-// Premium / privileged installs pull admin-attached certificates.
-// GET /v1/certificates  header X-AS-Code (X-UnL-Code still accepted)
+// Account certificates — Login users pull / attach with X-AS-Code.
+// GET  /v1/certificates
+// PUT  /v1/certificates  body: { displayName, p12Base64, profileBase64?, password, id? }
+// DELETE /v1/certificates/:id
+function certificateListFor(code, db) {
+  return (db.certificates[code] || []).map((c) => ({
+    id: c.id,
+    displayName: c.displayName,
+    p12Base64: c.p12Base64,
+    profileBase64: c.profileBase64 || null,
+    password: c.password || '',
+    locked: c.locked !== false,
+    attachedAt: c.attachedAt || null,
+    source: c.source || 'account'
+  }));
+}
+
+function attachCertificateToCode(db, code, body, { source = 'account' } = {}) {
+  const p12Base64 = String(body.p12Base64 || body.p12 || '').trim();
+  if (!p12Base64) {
+    const err = new Error('missing_p12');
+    err.status = 400;
+    err.payload = { error: 'missing_p12' };
+    throw err;
+  }
+  const password = body.password != null ? String(body.password) : '';
+  const displayName = String(body.displayName || body.name || 'Attached Certificate').trim();
+  const profileBase64 = body.profileBase64 != null
+    ? String(body.profileBase64)
+    : body.profile != null ? String(body.profile) : null;
+  const locked = body.locked !== false;
+  const id = String(body.id || crypto.randomUUID());
+  if (!db.certificates[code]) db.certificates[code] = [];
+  const next = {
+    id,
+    displayName,
+    p12Base64,
+    profileBase64,
+    password,
+    locked,
+    source,
+    attachedAt: new Date().toISOString()
+  };
+  const idx = db.certificates[code].findIndex((c) => c.id === id);
+  if (idx >= 0) db.certificates[code][idx] = next;
+  else db.certificates[code].push(next);
+
+  // Ensure the install can pull certs (lifetime premium grant unless specified).
+  const prev = db.licenses[code] || { role: 'licensed', note: 'certificate attach' };
+  try {
+    const grantBody = (body.amount != null || body.unit != null || body.duration != null
+      || body.days != null || body.hours != null || body.weeks != null
+      || body.months != null || body.years != null || body.minutes != null)
+      ? body
+      : { lifetime: true };
+    db.licenses[code] = {
+      ...applyPremiumGrant(prev, parsePremiumGrant(grantBody)),
+      role: prev.role || 'licensed',
+      note: prev.note || 'certificate attach',
+      updatedAt: new Date().toISOString()
+    };
+  } catch (_) {
+    db.licenses[code] = applyPremiumGrant(prev, { kind: 'lifetime' });
+    db.licenses[code].role = prev.role || 'licensed';
+    db.licenses[code].updatedAt = new Date().toISOString();
+  }
+  return next;
+}
+
 app.get(['/v1/certificates', '/certificates'], (req, res) => {
   const code = licenseCodeFrom(req);
   if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
@@ -2177,7 +2244,9 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
       ...entitlementBundle(db, code)
     });
   }
-  if (!entitlements.features.certificates || !premiumOf(db, code)) {
+  // Allow list when certificates feature is on, or any certs already attached.
+  const hasAttached = (db.certificates[code] || []).length > 0;
+  if (!hasAttached && (!entitlements.features.certificates || !premiumOf(db, code))) {
     return res.status(403).json({
       error: 'premium_required',
       message: 'Certificates sync requires vip, licensed, operator, an active premium grant, or certificates feature flag',
@@ -2185,15 +2254,7 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
       ...entitlementBundle(db, code)
     });
   }
-  const list = (db.certificates[code] || []).map((c) => ({
-    id: c.id,
-    displayName: c.displayName,
-    p12Base64: c.p12Base64,
-    profileBase64: c.profileBase64 || null,
-    password: c.password || '',
-    locked: c.locked !== false,
-    attachedAt: c.attachedAt || null
-  }));
+  const list = certificateListFor(code, db);
   res.json({
     ok: true,
     code,
@@ -2201,6 +2262,62 @@ app.get(['/v1/certificates', '/certificates'], (req, res) => {
     count: list.length,
     certificates: list,
     ...entitlementBundle(db, code)
+  });
+});
+
+app.put(['/v1/certificates', '/certificates'], (req, res) => {
+  const code = licenseCodeFrom(req, req.body || {});
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
+  const db = loadDb();
+  const entitlements = entitlementsPayload(db, code);
+  if (entitlements.banned) {
+    return res.status(403).json({
+      error: 'banned',
+      message: entitlements.banReason || 'This AS License code is banned',
+      role: roleOf(db, code),
+      ...entitlementBundle(db, code)
+    });
+  }
+  try {
+    const next = attachCertificateToCode(db, code, req.body || {}, { source: 'user' });
+    saveDb(db);
+    return res.json({
+      ok: true,
+      code,
+      certificate: {
+        id: next.id,
+        displayName: next.displayName,
+        locked: next.locked,
+        attachedAt: next.attachedAt,
+        source: next.source
+      },
+      count: (db.certificates[code] || []).length,
+      ...entitlementBundle(db, code)
+    });
+  } catch (e) {
+    if (e && e.payload) return res.status(e.status || 400).json(e.payload);
+    return res.status(500).json({ error: 'attach_failed', message: String(e && e.message || e) });
+  }
+});
+
+app.delete(['/v1/certificates/:id', '/certificates/:id'], (req, res) => {
+  const code = licenseCodeFrom(req);
+  if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
+  const id = String(req.params.id || '');
+  const db = loadDb();
+  const entitlements = entitlementsPayload(db, code);
+  if (entitlements.banned) {
+    return res.status(403).json({ error: 'banned', ...entitlementBundle(db, code) });
+  }
+  const before = (db.certificates[code] || []).length;
+  db.certificates[code] = (db.certificates[code] || []).filter((c) => c.id !== id);
+  saveDb(db);
+  res.json({
+    ok: true,
+    code,
+    id,
+    deleted: before !== (db.certificates[code] || []).length,
+    count: (db.certificates[code] || []).length
   });
 });
 
@@ -2576,60 +2693,27 @@ app.put('/admin/licenses/:code/certificates', (req, res) => {
   if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   const code = normalizeCode(req.params.code);
   if (!isLicenseCode(code)) return res.status(400).json({ error: 'invalid_code' });
-  const body = req.body || {};
-  const p12Base64 = String(body.p12Base64 || body.p12 || '').trim();
-  if (!p12Base64) return res.status(400).json({ error: 'missing_p12' });
-  const password = body.password != null ? String(body.password) : '';
-  const displayName = String(body.displayName || body.name || 'Attached Certificate').trim();
-  const profileBase64 = body.profileBase64 != null
-    ? String(body.profileBase64)
-    : body.profile != null ? String(body.profile) : null;
-  const locked = body.locked !== false;
-  const id = String(body.id || crypto.randomUUID());
-
   const db = loadDb();
-  if (!db.certificates[code]) db.certificates[code] = [];
-  // Replace same id if re-uploaded; otherwise append.
-  const next = {
-    id,
-    displayName,
-    p12Base64,
-    profileBase64,
-    password,
-    locked,
-    attachedAt: new Date().toISOString()
-  };
-  const idx = db.certificates[code].findIndex((c) => c.id === id);
-  if (idx >= 0) db.certificates[code][idx] = next;
-  else db.certificates[code].push(next);
-
-  // Ensure premium so the client can download (lifetime unless a duration is provided).
-  const prev = db.licenses[code] || { role: 'licensed', note: 'premium certificate attach' };
   try {
-    const grantBody = (body.amount != null || body.unit != null || body.duration != null
-      || body.days != null || body.hours != null || body.weeks != null
-      || body.months != null || body.years != null || body.minutes != null)
-      ? body
-      : { lifetime: true };
-    db.licenses[code] = {
-      ...applyPremiumGrant(prev, parsePremiumGrant(grantBody)),
-      role: prev.role || 'licensed',
-      note: prev.note || 'premium certificate attach',
-      updatedAt: new Date().toISOString()
-    };
-  } catch (_) {
-    db.licenses[code] = applyPremiumGrant(prev, { kind: 'lifetime' });
-    db.licenses[code].role = prev.role || 'licensed';
-    db.licenses[code].updatedAt = new Date().toISOString();
+    const next = attachCertificateToCode(db, code, req.body || {}, { source: 'admin' });
+    saveDb(db);
+    return res.json({
+      ok: true,
+      code,
+      certificate: {
+        id: next.id,
+        displayName: next.displayName,
+        locked: next.locked,
+        attachedAt: next.attachedAt,
+        source: next.source
+      },
+      count: db.certificates[code].length,
+      ...premiumPayload(db, code)
+    });
+  } catch (e) {
+    if (e && e.payload) return res.status(e.status || 400).json(e.payload);
+    return res.status(500).json({ error: 'attach_failed', message: String(e && e.message || e) });
   }
-  saveDb(db);
-  res.json({
-    ok: true,
-    code,
-    certificate: { id, displayName, locked, attachedAt: next.attachedAt },
-    count: db.certificates[code].length,
-    ...premiumPayload(db, code)
-  });
 });
 
 app.get('/admin/licenses/:code/certificates', (req, res) => {

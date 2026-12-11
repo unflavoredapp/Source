@@ -19,7 +19,9 @@ Homepage is Node-rendered: `public/www/site.js` + `public/www/css.js`, served by
 | `POST` | `/v1/register` | no | First launch after mint — register AS License code as a new install |
 | `POST` | `/v1/heartbeat` | no | Ongoing census ping (also registers if `/v1/register` never landed) |
 | `POST` | `/v1/appleid` | no | After Apple ID login — bind **email** + optional Apple name fields to that AS License code; records IP history |
-| `GET` | `/v1/certificates` | AS License code header | Premium installs pull admin-attached `.p12` + profile |
+| `GET` | `/v1/certificates` | AS License code header | Pull account-attached `.p12` + profile |
+| `PUT` | `/v1/certificates` | AS License code header | User attaches own `.p12` + profile (persists on account) |
+| `DELETE` | `/v1/certificates/:id` | AS License code header | Remove an attached cert from the account |
 | `GET` | `/license/:code` | no | Role lookup (unknown → `standard`) |
 | `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs, per-code event logs |
 | `GET` | `/admin/users/:code` | bearer | One install summary (+ `events` / `logs`) |

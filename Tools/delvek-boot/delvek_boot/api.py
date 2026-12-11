@@ -98,6 +98,41 @@ def license_lookup(as_code: str | None = None) -> dict[str, Any]:
     return _request("GET", f"{base}/license/{urllib.parse.quote(code)}", headers=_headers(code))
 
 
+def list_certificates(as_code: str | None = None) -> dict[str, Any]:
+    code = (as_code or config.get_as_code() or "").strip()
+    if not code:
+        raise APIError("AS License required")
+    base = config.license_api_base()
+    return _request("GET", f"{base}/v1/certificates", headers=_headers(code))
+
+
+def attach_certificate(body: dict[str, Any], as_code: str | None = None) -> dict[str, Any]:
+    code = (as_code or config.get_as_code() or "").strip()
+    if not code:
+        raise APIError("AS License required")
+    base = config.license_api_base()
+    data = json.dumps(body).encode("utf-8")
+    return _request(
+        "PUT",
+        f"{base}/v1/certificates",
+        headers=_headers(code, {"Content-Type": "application/json"}),
+        data=data,
+        timeout=120.0,
+    )
+
+
+def delete_certificate(cert_id: str, as_code: str | None = None) -> dict[str, Any]:
+    code = (as_code or config.get_as_code() or "").strip()
+    if not code:
+        raise APIError("AS License required")
+    base = config.license_api_base()
+    return _request(
+        "DELETE",
+        f"{base}/v1/certificates/{urllib.parse.quote(cert_id)}",
+        headers=_headers(code),
+    )
+
+
 def stage_ipa(
     ipa_path: Path,
     *,
