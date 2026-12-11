@@ -99,7 +99,7 @@ def stage_ipa(
 ) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
-        raise APIError("AS License required — set it in Documents/delvek-boot/config.json")
+        raise APIError("AS License required — set it in Documents/Delvek/config.json")
 
     data = ipa_path.read_bytes()
     if data[:4] != b"PK\x03\x04":

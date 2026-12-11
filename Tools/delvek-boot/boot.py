@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""DELvEK boot entry — real Browse / OTA / decrypt client for a-Shell."""
+"""DELvEK boot entry for repo-tree / extracted runs.
+
+The a-Shell install path imports from Documents/Delvek/app/*.zip via
+Documents/bin/delvek (see delvek_boot/command.py). This file is for local
+dev: `python3 Tools/delvek-boot/boot.py`.
+"""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-# Allow running from Documents/.delvek-boot/app or the repo tree.
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))

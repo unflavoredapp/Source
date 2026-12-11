@@ -70,7 +70,7 @@ def ensure_as_code(script: list[str] | None) -> str:
     code = config.get_as_code()
     if code:
         return code
-    out(f"{CYAN}AS License{RESET} is stored in Documents/delvek-boot/config.json")
+    out(f"{CYAN}AS License{RESET} is stored in Documents/Delvek/config.json")
     out(f"{DIM}Needed for VPS IPA stage and decrypt.team jobs.{RESET}")
     raw = prompt("Paste AS-… code (or Enter to skip): ", script)
     if raw:
@@ -343,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     if code:
         out(f"  AS License  {DIM}{code}{RESET}")
     else:
-        out(f"  AS License  {DIM}not set · Documents/delvek-boot/config.json{RESET}")
+        out(f"  AS License  {DIM}not set · Documents/Delvek/config.json{RESET}")
     out()
 
     while True:

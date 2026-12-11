@@ -1,13 +1,23 @@
-"""Paths and AS License for delvek-boot (a-Shell Documents/)."""
+"""Paths and AS License for delvek-boot.
+
+a-Shell's $HOME is not writable; Documents is. Everything lives under
+Documents/Delvek for Files-app visibility and branding compatibility:
+  Documents/Delvek/app/     importable build zips + `current`
+  Documents/Delvek/config.json
+  Documents/Delvek/cache/
+  Documents/Delvek/out/
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
-VERSION = "0.2.0"
+from . import VERSION
+
 DEFAULT_REPO_URL = "https://delvek.net/repo.json"
 DEFAULT_LICENSE_API = os.environ.get("UNL_API_BASE") or os.environ.get(
     "DELVEK_BOOT_LICENSE_API", "https://airshare.lol"
@@ -25,26 +35,58 @@ def documents_dir() -> Path:
     return docs if docs.is_dir() else home
 
 
+def delvek_dir() -> Path:
+    """Branded home: Documents/Delvek (or $DELVEK_HOME)."""
+    env = (os.environ.get("DELVEK_HOME") or os.environ.get("DELVEK_BOOT_HOME") or "").strip()
+    if env:
+        d = Path(env)
+    else:
+        d = documents_dir() / "Delvek"
+    d.mkdir(parents=True, exist_ok=True)
+    _migrate_legacy(d)
+    return d
+
+
+# Back-compat alias used elsewhere in the package.
 def boot_dir() -> Path:
-    d = documents_dir() / "delvek-boot"
+    return delvek_dir()
+
+
+def app_dir() -> Path:
+    d = delvek_dir() / "app"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
 def cache_dir() -> Path:
-    d = boot_dir() / "cache"
+    d = delvek_dir() / "cache"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
 def out_dir() -> Path:
-    d = boot_dir() / "out"
+    d = delvek_dir() / "out"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
 def config_path() -> Path:
-    return boot_dir() / "config.json"
+    return delvek_dir() / "config.json"
+
+
+def _migrate_legacy(target: Path) -> None:
+    """Pull config/sources from older Documents/delvek-boot if Delvek is empty."""
+    cfg = target / "config.json"
+    if cfg.is_file():
+        return
+    docs = documents_dir()
+    for old in (docs / "delvek-boot" / "config.json", docs / ".delvek-boot" / "config.json"):
+        if old.is_file():
+            try:
+                shutil.copy2(old, cfg)
+            except OSError:
+                pass
+            return
 
 
 def load_config() -> dict[str, Any]:
