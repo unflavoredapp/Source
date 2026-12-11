@@ -1,39 +1,47 @@
 # delvek-boot
 
-iOS 27 bootstrapper that runs **inside a-Shell** (or a-Shell mini) and installs **DELvEK** — our stack, not iLoader / SideStore.
+iOS 27 bootstrapper that runs **inside a-Shell** and uses **DELvEK’s Browse stack** — not a one-shot “install DELvEK” tool, and not iLoader/SideStore.
 
-## Product
+## Flow (mirrors in-app Browse)
+
+```
+sources  →  repo apps  →  app metadata  →  choose
+                                              ├─ Install (sign lane + native)
+                                              ├─ Versions…
+                                              └─ Back
+```
+
+1. **Sources** — same idea as Browse (`SourceStore`): locked `DELvEK.net` (`https://delvek.net/repo.json`) plus any `repo.json` URLs you add.
+2. **Apps** — parsed feed list (name, bundle, version, size, updated).
+3. **Metadata** — detail for the selected app (bundle id, version, size, source, description).
+4. **Choose** — install that IPA with our tunnel / pair / InstallationProxy path.
+
+DELvEK (`bot.delvek.app`) can appear in a feed like any other app; it is not the only target.
+
+## Sign lanes (at Install)
 
 | | Lane 1 — staff-signed | Lane 2 — user `.p12` |
 |---|---|---|
-| IPA source | Pre-signed release from updates feed | Unsigned `delvek.ipa` |
-| Signing | Already done (staff / CI) | Local uN signer + your provision |
-| Tunnel entitlements | Must be in that signed IPA | Profile must include `packet-tunnel-provider` for `bot.delvek.app` + `.tunnel` |
-| After install | Same: open DELvEK; in-app native owns the rest | Same |
+| IPA | Already signed in the feed / release | Unsigned download + local uN sign |
+| Certs | — | `Documents/delvek-boot/` (`.p12` + provision) |
 
-Shared path after signing: **WireGuard loopback `10.7.0.1` → iOS 27 self-pair → AFC → InstallationProxy**.
-
-This tool does **not** embed FairPlay decrypt, free Apple ID signing, or the SwiftUI app. It only gets `bot.delvek.app` onto the Home Screen.
+Shared after signing: **WireGuard loopback `10.7.0.1` → iOS 27 self-pair → AFC → InstallationProxy**.
 
 ## Terminal UX demo
 
 ```bash
-python3 Tools/delvek-boot/demo.py            # pick lane
-python3 Tools/delvek-boot/demo.py --lane 1
-python3 Tools/delvek-boot/demo.py --lane 2 --fast
-```
-
-Paste target (once packaged):
-
-```sh
-curl -fsSL https://delvek.bot/boot/install.sh | sh
+python3 Tools/delvek-boot/demo.py
+python3 Tools/delvek-boot/demo.py --fast
+# non-interactive: source, app, action, lane
+python3 Tools/delvek-boot/demo.py --fast --script 1,3,1,1   # DELvEK.app, staff-signed
+python3 Tools/delvek-boot/demo.py --fast --script 1,1,1,2   # Free Streaming¹, user p12
 ```
 
 ## Status
 
-- [x] Dual-lane terminal mock (`demo.py`)
-- [ ] Real download + SHA verify
+- [x] Dual-lane + Browse-shaped terminal mock (`demo.py`)
+- [ ] Live `repo.json` fetch / parse (port `RepoParser`)
 - [ ] WireGuard loopback host for a-Shell
-- [ ] Remotepairing + InstallationProxy port
-- [ ] Lane 2: ship/port uN signer binary for a-Shell
+- [ ] Remotepairing + InstallationProxy
+- [ ] Lane 2: uN signer binary for a-Shell
 - [ ] `install.sh` + zip release artifact

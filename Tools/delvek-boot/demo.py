@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """DELvEK boot — terminal UX mock for the iOS 27 a-Shell bootstrapper.
 
-Both signing lanes:
-  1  Staff-signed IPA  (download → loopback → pair → install)
-  2  User .p12         (download → sign → loopback → pair → install)
+Flow mirrors in-app Browse (not “install DELvEK only”):
+  sources → repo apps → app metadata → choose (sign lane + install)
 
 Usage:
-  python3 Tools/delvek-boot/demo.py            # interactive lane pick
-  python3 Tools/delvek-boot/demo.py --lane 1
-  python3 Tools/delvek-boot/demo.py --lane 2 --fast
+  python3 Tools/delvek-boot/demo.py
+  python3 Tools/delvek-boot/demo.py --fast
+  python3 Tools/delvek-boot/demo.py --script 1,3,1,1   # source, app, action, lane
 """
 
 from __future__ import annotations
@@ -33,7 +32,86 @@ ASCII = [
     "   /==|____/==/     |==|____/   |==|____\\    \\====/         |==|____/     |==|   \\==\\  ",
 ]
 
+# Demo fixtures — shapes match SourceStore / SourceApp (not live fetch).
+SOURCES = [
+    {
+        "id": "delvek",
+        "name": "DELvEK.net",
+        "url": "https://delvek.net/repo.json",
+        "apps": 4607,
+        "locked": True,
+        "desc": "DELvEK.net repo",
+    },
+    {
+        "id": "community",
+        "name": "community.example",
+        "url": "https://community.example/repo.json",
+        "apps": 128,
+        "locked": False,
+        "desc": "Added source (demo)",
+    },
+]
+
+APPS = {
+    "delvek": [
+        {
+            "n": 1,
+            "name": "Free Streaming¹",
+            "bundle": "Tv.DELvEK.NET",
+            "version": "9.9.9",
+            "size": "84.2 MB",
+            "updated": "2026-12-08",
+            "subtitle": "IPTV · DELvEK",
+            "desc": "Streaming client from the DELvEK.net feed.",
+        },
+        {
+            "n": 2,
+            "name": "iDELvEK (Downloads)",
+            "bundle": "app.idelvek.net",
+            "version": "2.0.1",
+            "size": "12.1 MB",
+            "updated": "2026-12-07",
+            "subtitle": "Downloads helper",
+            "desc": "Companion downloader listed on DELvEK.net.",
+        },
+        {
+            "n": 3,
+            "name": "DELvEK",
+            "bundle": "bot.delvek.app",
+            "version": "3.8.8",
+            "size": "18.4 MB",
+            "updated": "2026-12-10",
+            "subtitle": "FairPlay · native install",
+            "desc": "The DELvEK app itself — optional; not the only target.",
+        },
+        {
+            "n": 4,
+            "name": "AudioMack+",
+            "bundle": "com.audiomack.iphone",
+            "version": "8.12.1",
+            "size": "96.0 MB",
+            "updated": "2026-12-05",
+            "subtitle": "Music",
+            "desc": "Repo IPA with store-version metadata.",
+        },
+    ],
+    "community": [
+        {
+            "n": 1,
+            "name": "Example Tool",
+            "bundle": "com.example.tool",
+            "version": "1.0.0",
+            "size": "4.2 MB",
+            "updated": "2026-11-01",
+            "subtitle": "Demo",
+            "desc": "Placeholder app from an added repo.json.",
+        },
+    ],
+}
+
 FAST = False
+SCRIPT: list[str] = []
+SCRIPT_I = 0
 
 
 def pause(seconds: float) -> None:
@@ -52,17 +130,30 @@ def stamp(t: float) -> str:
 
 def ok(label: str, trailing: str = "Ok") -> None:
     out(f"  {GREEN}[✓]{RESET} {WHITE}{label}{RESET}  {DIM}{trailing}{RESET}")
-    pause(0.08)
+    pause(0.06)
 
 
-def step(t: float, msg: str, hold: float = 0.12) -> None:
+def step(t: float, msg: str, hold: float = 0.10) -> None:
     out(stamp(t) + f"{WHITE}{msg}{RESET}")
     pause(hold)
 
 
-def prompt_line(text: str) -> None:
-    out(f"  {CYAN}>{RESET} {DIM}{text}{RESET}")
-    pause(0.15)
+def ask(prompt: str, default: str = "1") -> str:
+    global SCRIPT_I
+    out(f"  {CYAN}>{RESET} ", end="")
+    if SCRIPT_I < len(SCRIPT):
+        val = SCRIPT[SCRIPT_I]
+        SCRIPT_I += 1
+        out(f"{WHITE}{val}{RESET}")
+        out()
+        return val
+    try:
+        raw = input().strip()
+    except EOFError:
+        raw = default
+        out(default)
+    out()
+    return raw or default
 
 
 def banner() -> None:
@@ -71,10 +162,10 @@ def banner() -> None:
     out()
     for line in ASCII:
         out(f"{CYAN}{line}{RESET}")
-        pause(0.02)
+        pause(0.015)
     out()
     out(f"  {WHITE}{BOLD}iOS 27 BOOTSTRAPPER{RESET}")
-    out(f"  {DIM}— from a-Shell —{RESET}")
+    out(f"  {DIM}— from a-Shell · Browse · install —{RESET}")
     out()
 
 
@@ -82,106 +173,172 @@ def host_probe() -> None:
     step(0.110002, "Host: a-Shell · arm64")
     step(0.210004, "Device: iPhone17,2 · Apple A18 Pro")
     step(0.310006, "iOS: 27.0 (Build 23A341)")
-    step(0.420009, "Developer Mode: enabled")
-    step(0.552010, "Local Network: granted")
     out()
     for label in (
         "Shell sandbox",
         "Loopback contract 10.7.0.1",
         "Remotepairing host",
         "InstallationProxy",
+        "repo.json parser",
     ):
         ok(label)
     out()
 
 
-def choose_lane(forced: int | None) -> int:
-    if forced in (1, 2):
-        out(f"  {DIM}Sign lane:{RESET} {WHITE}{forced}{RESET}")
+def pick_source() -> dict:
+    step(0.702018, "Loading sources…", 0.12)
+    out(f"  {WHITE}Sources{RESET}  {DIM}(same list as Browse){RESET}")
+    out()
+    for i, s in enumerate(SOURCES, 1):
+        lock = f" {DIM}locked{RESET}" if s["locked"] else ""
+        out(f"  {CYAN}[{i}]{RESET}  {WHITE}{s['name']}{RESET}{lock}")
+        out(f"      {DIM}{s['url']}{RESET}")
+        out(f"      {DIM}{s['apps']} apps · {s['desc']}{RESET}")
         out()
-        return forced
-
-    out(f"  {WHITE}How should DELvEK be signed?{RESET}")
+    out(f"  {CYAN}[a]{RESET}  {DIM}Add repo.json URL…{RESET}")
     out()
-    out(f"  {CYAN}[1]{RESET}  Staff-signed IPA")
-    out(f"      {DIM}Download a release already signed for bot.delvek.app{RESET}")
-    out(f"      {DIM}+ tunnel. Fastest first install.{RESET}")
-    out()
-    out(f"  {CYAN}[2]{RESET}  Your .p12 + provision")
-    out(f"      {DIM}Drop certs in Documents/delvek-boot/, we sign the{RESET}")
-    out(f"      {DIM}unsigned IPA with the same uN model as the app.{RESET}")
-    out()
-    out(f"  {CYAN}>{RESET} ", end="")
+    out(f"  {DIM}Open a source:{RESET}")
+    choice = ask("source", "1")
+    if choice.lower() == "a":
+        out(f"  {DIM}Paste URL:{RESET}")
+        ask("url", "https://example.com/repo.json")
+        out(f"  {DIM}(demo) would append to sources — using DELvEK.net{RESET}")
+        out()
+        return SOURCES[0]
     try:
-        raw = input().strip()
-    except EOFError:
-        raw = "1"
-        out("1")
+        idx = int(choice) - 1
+    except ValueError:
+        idx = 0
+    if idx < 0 or idx >= len(SOURCES):
+        idx = 0
+    return SOURCES[idx]
+
+
+def pick_app(source: dict) -> dict:
+    apps = APPS[source["id"]]
+    step(1.102018, f"Fetching {source['url']} …", 0.18)
+    ok(f"{source['name']}", f"{source['apps']} apps")
     out()
-    if raw == "2":
-        return 2
-    return 1
+    out(f"  {WHITE}Apps{RESET}  {DIM}showing {len(apps)} of {source['apps']} · sort: updated{RESET}")
+    out()
+    for a in apps:
+        out(f"  {CYAN}[{a['n']}]{RESET}  {WHITE}{a['name']}{RESET}")
+        out(f"      {DIM}{a['bundle']} · v{a['version']} · {a['size']} · {a['updated']}{RESET}")
+        out()
+    out(f"  {DIM}/  search   n  next page   q  back{RESET}")
+    out()
+    out(f"  {DIM}Open an app:{RESET}")
+    choice = ask("app", "3")
+    try:
+        n = int(choice)
+    except ValueError:
+        n = apps[0]["n"]
+    for a in apps:
+        if a["n"] == n:
+            return a
+    return apps[0]
 
 
-def lane_staff_signed() -> None:
-    step(1.102018, "Lane 1 — staff-signed IPA")
-    step(1.210022, "Fetching https://airshare.lol/updates …", 0.22)
-    step(1.340028, "Mirror hit · delvek 3.8.8 (388)", 0.14)
-    ok("delvek.ipa", "18.4 MB")
+def show_metadata(source: dict, app: dict) -> None:
+    step(1.602028, "App metadata", 0.08)
+    out()
+    out(f"  {WHITE}{BOLD}{app['name']}{RESET}")
+    out(f"  {DIM}{app['subtitle']}{RESET}")
+    out()
+    rows = [
+        ("bundle", app["bundle"]),
+        ("version", app["version"]),
+        ("size", app["size"]),
+        ("updated", app["updated"]),
+        ("source", source["name"]),
+        ("ipa", f"repo → {app['bundle']}.ipa"),
+    ]
+    width = max(len(k) for k, _ in rows)
+    for k, v in rows:
+        out(f"  {DIM}{k:<{width}}{RESET}  {WHITE}{v}{RESET}")
+    out()
+    out(f"  {DIM}{app['desc']}{RESET}")
     out()
 
 
-def lane_user_p12() -> None:
-    step(1.102018, "Lane 2 — user certificate")
-    step(1.210022, "Fetching unsigned delvek.ipa …", 0.22)
-    ok("delvek.ipa (unsigned)", "18.4 MB")
-    step(1.402030, "Scanning Documents/delvek-boot/ …", 0.16)
-    ok("identity.p12")
-    ok("bot.delvek.app.mobileprovision")
-    step(1.610040, "Signing with uN · entitlements packet-tunnel-provider …", 0.28)
-    ok("Signed bot.delvek.app + bot.delvek.app.tunnel")
+def choose_action() -> str:
+    out(f"  {WHITE}Choose{RESET}")
     out()
+    out(f"  {CYAN}[1]{RESET}  Install (sign + native)")
+    out(f"  {CYAN}[2]{RESET}  Versions…")
+    out(f"  {CYAN}[3]{RESET}  Back to apps")
+    out()
+    return ask("action", "1")
 
 
-def pair_and_install() -> None:
-    step(2.102018, "Bringing up loopback 10.7.0.2 → 10.7.0.1 …", 0.20)
+def choose_lane() -> int:
+    out(f"  {WHITE}Sign lane{RESET}")
+    out()
+    out(f"  {CYAN}[1]{RESET}  Staff-signed IPA  {DIM}(when the feed already ships a signed build){RESET}")
+    out(f"  {CYAN}[2]{RESET}  Your .p12 + provision  {DIM}(uN · Documents/delvek-boot/){RESET}")
+    out()
+    raw = ask("lane", "1")
+    return 2 if raw == "2" else 1
+
+
+def sign_and_install(app: dict, lane: int) -> None:
+    if lane == 1:
+        step(2.102018, "Lane 1 — staff-signed IPA", 0.12)
+        step(2.210022, f"Fetching signed IPA for {app['bundle']} …", 0.18)
+        ok(f"{app['name']} {app['version']}", app["size"])
+    else:
+        step(2.102018, "Lane 2 — user certificate", 0.12)
+        step(2.210022, f"Fetching unsigned IPA for {app['bundle']} …", 0.18)
+        ok(f"{app['name']} (unsigned)", app["size"])
+        step(2.402030, "Scanning Documents/delvek-boot/ …", 0.12)
+        ok("identity.p12")
+        ok("matching.mobileprovision")
+        step(2.610040, "Signing with uN …", 0.20)
+        ok(f"Signed {app['bundle']}")
+    out()
+    step(3.102018, "Bringing up loopback 10.7.0.2 → 10.7.0.1 …", 0.14)
     ok("WireGuard loopback", "up")
-    step(2.310024, "Advertising _remotepairing-pairable-host._tcp. …", 0.18)
-    out(f"  {DIM}On this iPhone:{RESET}")
-    out(f"  {DIM}Settings › Privacy & Security › Developer Mode › Pair with Mac / Device{RESET}")
-    out(f"  {DIM}Enter the PIN shown there:{RESET}")
-    prompt_line("••••")
-    pause(0.25)
+    step(3.310024, "Advertising _remotepairing-pairable-host._tcp. …", 0.12)
+    out(f"  {DIM}Enter PIN from Developer Mode › Pair:{RESET}")
+    out(f"  {CYAN}>{RESET} {DIM}••••{RESET}")
+    pause(0.15)
+    out()
     ok("DEVICE PASS pairing sealed")
     out()
-    step(3.102018, "Staging IPA over AFC → /PublicStaging/ …", 0.22)
-    step(3.280030, "InstallationProxy · bot.delvek.app …", 0.28)
-    ok("DELvEK installed")
-    ok("Tunnel appex registered")
+    step(4.102018, "Staging IPA over AFC → /PublicStaging/ …", 0.16)
+    step(4.280030, f"InstallationProxy · {app['bundle']} …", 0.20)
+    ok(f"{app['name']} installed")
     out()
-    step(3.510040, "Handoff — open DELvEK to finish onboarding.", 0.12)
-    out()
-    out(f"  {GREEN}{BOLD}[✓] Bootstrap complete{RESET}")
-    out(f"  {DIM}In-app native install takes over from here.{RESET}")
+    out(f"  {GREEN}{BOLD}[✓] Install complete{RESET}")
+    out(f"  {DIM}Pick another app, or open DELvEK when you want the full UI.{RESET}")
     out()
 
 
 def main() -> int:
-    global FAST
+    global FAST, SCRIPT
     parser = argparse.ArgumentParser(description="DELvEK a-Shell bootstrapper UX demo")
-    parser.add_argument("--lane", type=int, choices=(1, 2), help="Skip the menu")
-    parser.add_argument("--fast", action="store_true", help="No animation delay")
+    parser.add_argument("--fast", action="store_true")
+    parser.add_argument(
+        "--script",
+        help="Comma choices: source,app,action,lane  e.g. 1,3,1,2",
+    )
     args = parser.parse_args()
     FAST = args.fast
+    if args.script:
+        SCRIPT = [p.strip() for p in args.script.split(",") if p.strip()]
 
     banner()
     host_probe()
-    lane = choose_lane(args.lane)
-    if lane == 2:
-        lane_user_p12()
-    else:
-        lane_staff_signed()
-    pair_and_install()
+    source = pick_source()
+    app = pick_app(source)
+    show_metadata(source, app)
+    action = choose_action()
+    if action != "1":
+        out(f"  {DIM}(demo) only Install is wired — re-run with action 1{RESET}")
+        out()
+        return 0
+    lane = choose_lane()
+    sign_and_install(app, lane)
     return 0
 
 
