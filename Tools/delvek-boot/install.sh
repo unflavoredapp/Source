@@ -1,6 +1,6 @@
 #!/bin/sh
 # DELvEK boot for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
-#   curl -fsSL https://delvek.net/boot/install.sh | sh
+#   curl -fsSL https://delvek.bot/boot/install.sh | sh
 #
 # Hosted on DELvEK.net (and mirrored on airshare.lol / GitHub). Advanced
 # installer: SHA-256 checks the zip, Python *imports* the package from it,
@@ -14,12 +14,12 @@
 # (sticky), no python3 -c (args get re-split). Start the app on the last
 # line only. DELVEK_BOOT_NO_START=1 installs without launching.
 
-SHA256=189c89ac84d734a11c52ee963a6e64b2d7417ebd03a1596361d0ee28fb344fe7
+SHA256=d86152a9b1f568f8ce79db98a62b4927c6a5d863c036b7e1a66214a77aa26c79
 VERSION=0.3.2
 BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-real-1017}"
 # Full zip URLs — site first, then VPS, then GitHub / jsDelivr.
-ZIPS="${DELVEK_BOOT_ZIPS:-https://delvek.net/boot/delvek-boot.zip https://airshare.lol/boot/delvek-boot.zip https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/bin/delvek-boot.zip https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip}"
-INSTALL_HINT="https://delvek.net/boot/install.sh"
+ZIPS="${DELVEK_BOOT_ZIPS:-https://delvek.bot/boot/delvek-boot.zip https://delvek.net/boot/delvek-boot.zip https://airshare.lol/boot/delvek-boot.zip https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/bin/delvek-boot.zip https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip}"
+INSTALL_HINT="https://delvek.bot/boot/install.sh"
 
 DOCS="$HOME/Documents"
 ROOT="$DOCS/Delvek"
@@ -88,7 +88,7 @@ if [ "$ok" = 1 ]; then
     echo "  (alias: delvek-boot)"
     echo ""
     echo "Home: Documents/Delvek  ·  commands: Documents/bin"
-    echo "Hosted at: https://delvek.net/boot/"
+    echo "Hosted at: https://delvek.bot/boot/"
     echo "Flow: sources → apps → metadata → Install / Decrypt"
     echo "AS License: Documents/Delvek/config.json"
     echo ""

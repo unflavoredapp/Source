@@ -2,10 +2,10 @@
 
 Upload everything in this `boot/` folder to Hostinger so these URLs work:
 
-- https://delvek.net/boot/
-- https://delvek.net/boot/install.sh
-- https://delvek.net/boot/delvek-boot.zip
-- https://delvek.net/boot/latest.json
+- https://delvek.bot/boot/
+- https://delvek.bot/boot/install.sh
+- https://delvek.bot/boot/delvek-boot.zip
+- https://delvek.bot/boot/latest.json
 
 Rebuild with:
 

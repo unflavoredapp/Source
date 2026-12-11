@@ -88,9 +88,10 @@ def publish_site(sha: str, ver: str, size: int) -> None:
         "version": ver,
         "sha256": sha,
         "bytes": size,
-        "install": "https://delvek.net/boot/install.sh",
-        "zip": "https://delvek.net/boot/delvek-boot.zip",
+        "install": "https://delvek.bot/boot/install.sh",
+        "zip": "https://delvek.bot/boot/delvek-boot.zip",
         "mirrors": [
+            "https://delvek.bot/boot/delvek-boot.zip",
             "https://delvek.net/boot/delvek-boot.zip",
             "https://airshare.lol/boot/delvek-boot.zip",
         ],

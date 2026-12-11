@@ -4,10 +4,10 @@ Real **a-Shell** Browse client for DELvEK feeds — live `repo.json`, Safari OTA
 
 ## Install (a-Shell)
 
-Hosted on **DELvEK.net** (VPS mirror on airshare.lol):
+Hosted on **DELvEK.bot** (mirrors: delvek.net, airshare.lol):
 
 ```sh
-curl -fsSL https://delvek.net/boot/install.sh | sh
+curl -fsSL https://delvek.bot/boot/install.sh | sh
 ```
 
 Fallback if the site is catching up: `https://airshare.lol/boot/install.sh`
@@ -56,13 +56,14 @@ Documents/bin/delvek          ← launcher (also: delvek-boot)
 
 | URL | Role |
 |---|---|
-| `https://delvek.net/boot/` | Public brand host (Hostinger) — upload `Tools/delvek-boot/site/boot/*` |
-| `https://airshare.lol/boot/` | Live VPS copy from `Tools/unl-license-api/public/boot/` |
+| `https://delvek.bot/boot/` | Primary VPS host (Apache → unl-license-api) |
+| `https://delvek.net/boot/` | Hostinger mirror — upload `Tools/delvek-boot/site/boot/*` |
+| `https://airshare.lol/boot/` | Same VPS API on the AirShare vhost |
 | GitHub / jsDelivr | Last-resort mirrors of `bin/delvek-boot.zip` |
 
 After `python3 Tools/delvek-boot/build_zip.py`:
 
-1. **VPS** — pull + `pm2 restart unl-license-api` (and proxy `/boot` — see apache example)
+1. **VPS** — deploy `unl-license-api`, apply `apache-delvek.bot.conf.example`, `pm2 restart unl-license-api`
 2. **DELvEK.net** — upload `Tools/delvek-boot/site/boot/` into Hostinger `public_html/boot/`
 
 ## Flow

@@ -23,6 +23,7 @@ def zip_urls() -> list[str]:
         # Legacy: base + /bin/delvek-boot.zip
         return [b.rstrip("/") + "/bin/delvek-boot.zip" for b in os.environ["DELVEK_BOOT_BASE"].split()]
     return [
+        "https://delvek.bot/boot/delvek-boot.zip",
         "https://delvek.net/boot/delvek-boot.zip",
         "https://airshare.lol/boot/delvek-boot.zip",
         f"https://raw.githubusercontent.com/{REPOSITORY}/{BRANCH}/bin/delvek-boot.zip",
