@@ -1,0 +1,12 @@
+{
+  "name": "delvek-boot",
+  "version": "0.3.0",
+  "sha256": "57b07ba336e7fc4b53e5f4d76dc46d2559715962fb78e47e9cef72bc3fa92707",
+  "bytes": 14766,
+  "install": "https://delvek.net/boot/install.sh",
+  "zip": "https://delvek.net/boot/delvek-boot.zip",
+  "mirrors": [
+    "https://delvek.net/boot/delvek-boot.zip",
+    "https://airshare.lol/boot/delvek-boot.zip"
+  ]
+}

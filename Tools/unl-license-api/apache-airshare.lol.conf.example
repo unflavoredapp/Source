@@ -44,6 +44,9 @@
     ProxyPassReverse /v1           http://127.0.0.1:3010/v1
     ProxyPass        /panel        http://127.0.0.1:3010/panel
     ProxyPassReverse /panel        http://127.0.0.1:3010/panel
+    # DELvEK boot installer (install.sh + zip) for a-Shell
+    ProxyPass        /boot         http://127.0.0.1:3010/boot
+    ProxyPassReverse /boot         http://127.0.0.1:3010/boot
     ProxyPass        /heartbeat    http://127.0.0.1:3010/heartbeat
     ProxyPassReverse /heartbeat    http://127.0.0.1:3010/heartbeat
     ProxyPass        /appleid      http://127.0.0.1:3010/appleid
