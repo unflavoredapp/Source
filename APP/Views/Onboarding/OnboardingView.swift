@@ -590,23 +590,6 @@ struct OnboardingView: View {
                 }
                 .scaleEffect(logoScale)
                 .opacity(logoOpacity)
-
-                Text(AirShareBrand.displayName)
-                    .font(.system(size: 42, weight: .bold)).foregroundColor(.white)
-                    .opacity(logoOpacity)
-
-                // Guest-mode badge — sets expectations from the very first screen
-                HStack(spacing: 6) {
-                    Circle().fill(accent).frame(width: 6, height: 6)
-                    Text("GUEST MODE READY")
-                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                        .foregroundColor(accent)
-                        .tracking(0.8)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 5)
-                .background(Capsule().fill(accent.opacity(0.12)))
-                .overlay(Capsule().stroke(accent.opacity(0.3), lineWidth: 1))
-                .opacity(logoOpacity)
             }
             .padding(.bottom, 48)
 
@@ -632,11 +615,15 @@ struct OnboardingView: View {
             // ── Bottom CTA ───────────────────────────────────────────────
             VStack(spacing: 16) {
                 VStack(spacing: 4) {
-                    Text("\(AirShareBrand.domain) | Trusted Daily for Sideloaders")
+                    Text("\(AirShareBrand.delvekDomain) | Trusted Daily for Sideloaders")
                         .font(.system(size: 13)).foregroundColor(.gray)
                     HStack(spacing: 4) {
                         Text("connect with us at").foregroundColor(.gray)
-                        Text(AirShareBrand.domain).foregroundColor(accent)
+                        Link(AirShareBrand.domain, destination: AirShareBrand.siteURL)
+                            .foregroundColor(accent)
+                        Text("|").foregroundColor(.gray)
+                        Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
+                            .foregroundColor(accent)
                     }
                     .font(.system(size: 13, weight: .semibold))
                 }
