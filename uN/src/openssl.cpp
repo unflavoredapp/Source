@@ -311,9 +311,19 @@ bool GetCMSContent(const string &strCMSDataInput, string &strContentOutput)
 		return false;
 	}
 
+	// Never OPENSSL_assert here — a failed BIO_write would abort the whole app mid-sign.
 	BIO *in = BIO_new(BIO_s_mem());
-	OPENSSL_assert((size_t)BIO_write(in, strCMSDataInput.data(), (int)strCMSDataInput.size()) == strCMSDataInput.size());
+	if (!in)
+	{
+		return false;
+	}
+	if ((size_t)BIO_write(in, strCMSDataInput.data(), (int)strCMSDataInput.size()) != strCMSDataInput.size())
+	{
+		BIO_free(in);
+		return false;
+	}
 	CMS_ContentInfo *cms = d2i_CMS_bio(in, NULL);
+	BIO_free(in);
 	if (!cms)
 	{
 		return CMSError();
@@ -322,17 +332,21 @@ bool GetCMSContent(const string &strCMSDataInput, string &strContentOutput)
 	ASN1_OCTET_STRING **pos = CMS_get0_content(cms);
 	if (!pos)
 	{
+		CMS_ContentInfo_free(cms);
 		return CMSError();
 	}
 
 	if (!(*pos))
 	{
+		CMS_ContentInfo_free(cms);
 		return CMSError();
 	}
 
 	strContentOutput.clear();
 	strContentOutput.append((const char *)(*pos)->data, (*pos)->length);
-	return (!strContentOutput.empty());
+	const bool ok = !strContentOutput.empty();
+	CMS_ContentInfo_free(cms);
+	return ok;
 }
 
 bool GetCertSubjectCN(X509 *cert, string &strSubjectCN)
@@ -475,9 +489,23 @@ bool GetCertInfo(X509 *cert, JValue &jvCertInfo)
 
 bool GetCMSInfo(uint8_t *pCMSData, uint32_t uCMSLength, JValue &jvOutput)
 {
+	// Never OPENSSL_assert here — a failed BIO_write would abort the whole app mid-sign.
+	if (!pCMSData || uCMSLength == 0)
+	{
+		return false;
+	}
 	BIO *in = BIO_new(BIO_s_mem());
-	OPENSSL_assert((size_t)BIO_write(in, pCMSData, uCMSLength) == uCMSLength);
+	if (!in)
+	{
+		return false;
+	}
+	if ((size_t)BIO_write(in, pCMSData, (int)uCMSLength) != (size_t)uCMSLength)
+	{
+		BIO_free(in);
+		return false;
+	}
 	CMS_ContentInfo *cms = d2i_CMS_bio(in, NULL);
+	BIO_free(in);
 	if (!cms)
 	{
 		return CMSError();
