@@ -753,7 +753,9 @@ struct OnboardingView: View {
                     }.font(.system(size: 13))
                     HStack(spacing: 6) {
                         Text("Trusted by").font(.system(size: 12)).foregroundColor(.gray)
-                        Text(AirShareBrand.domain).font(.system(size: 12, weight: .bold)).foregroundColor(accent)
+                        Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(accent)
                     }
                 }
                 .padding(.top, 16)
