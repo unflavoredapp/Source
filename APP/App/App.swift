@@ -153,8 +153,10 @@ struct App: SwiftUI.App {
                 await CertRefresher.shared.refreshIfNeeded()
                 await AirMailStore.shared.requestNotificationPermission()
                 await AirMailStore.shared.sync(force: true)
-                // Website decrypt queue — arms background keep-alive so jobs poll
-                // while AirShare stays open in the background (not only on-screen).
+                // Website decrypt queue — delay past first-frame / VPN settle.
+                // Immediate arm + a queued job can hit FairPlay mremap on cold
+                // launch; that path has caused device restarts on some builds.
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
                 RemoteDecryptWorker.shared.start()
             }
         }
