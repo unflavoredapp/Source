@@ -14,11 +14,11 @@ enum AppChangelog {
     static let releases: [Release] = [
         Release(
             version: "4.3.29",
-            title: "Version 0.2.0 release train",
+            title: "Version 3.8.8 (PR #388)",
             dateLabel: "2026-12-11",
             notes: [
-                "Bump marketing version to 0.2.0 (build 11) across app / widget / tunnel",
-                "Welcome FairPlay initializer: clean boot log, username license, SYSTEM INITIALIZED",
+                "Bump marketing version to 3.8.8 (build 388) across app / widget / tunnel",
+                "Welcome FairPlay initializer: clean boot log, username license, User access licensed",
             ]
         ),
         Release(
@@ -609,12 +609,13 @@ enum AppChangelog {
             ]
         ),
         Release(
-            version: "0.2.0",
+            version: "3.8.8",
             title: "DELvEK FairPlay train",
             dateLabel: "2026-12-11",
             notes: [
-                "Marketing version 0.2.0 (build 11)",
+                "Marketing version 3.8.8 (build 388) — matches PR #388",
                 "DELvEK.Bot FairPlay initializer welcome + username license seal",
+                "Checklist: User access licensed",
                 "decrypt.team phone-worker CLI / web decrypt stack",
             ]
         ),
