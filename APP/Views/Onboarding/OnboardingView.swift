@@ -561,11 +561,9 @@ struct OnboardingView: View {
     // MARK: - 2b. Welcome Screen — FairPlay initializer (terminal mock)
     // ═══════════════════════════════════════════════════════════════════
 
-    /// Block-letter DELvEK wordmark (no `#` glyphs).
+    /// Readable DELvEK wordmark (no `#` mosaic) — matches the FairPlay initializer mock.
     private static let delvekAsciiArt: [String] = [
-        "█▀▀▄ █▀▀ █   ▄█▄ █▀▀ █▄▀",
-        "█  █ █▀▀ █    █  █▀▀ █▀▄",
-        "▀▀▀  ▀▀▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀"
+        "DELvEK"
     ]
 
     private static let bootGreen = Color(red: 0.22, green: 0.95, blue: 0.35)
@@ -696,7 +694,7 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(AirShareBrand.domain)
+                    Text("DELvEK.Bot")
                         .font(.system(size: 14, weight: .bold, design: .monospaced))
                     Spacer(minLength: 8)
                     Text(welcomeAppVersion)
@@ -776,7 +774,7 @@ struct OnboardingView: View {
     private func welcomeLogRow(_ line: WelcomeCliLine) -> some View {
         let monoSize: CGFloat = {
             switch line.level {
-            case .art: return 15
+            case .art: return 34
             case .title: return 13
             case .loginCode: return 13
             default: return 12
