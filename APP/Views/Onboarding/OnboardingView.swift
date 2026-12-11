@@ -561,9 +561,14 @@ struct OnboardingView: View {
     // MARK: - 2b. Welcome Screen — FairPlay initializer (terminal mock)
     // ═══════════════════════════════════════════════════════════════════
 
-    /// Readable DELvEK wordmark (no `#` mosaic) — matches the FairPlay initializer mock.
+    /// Doom-style slanted DELvEK wordmark (no `#` glyphs) — ripped from the mock header.
     private static let delvekAsciiArt: [String] = [
-        "DELvEK"
+        "______ _____ _          _____ _   __",
+        "|  _  \\  ___| |        |  ___| | / /",
+        "| | | | |__ | |  __   _| |__ | |/ / ",
+        "| | | |  __|| |  \\ \\ / /  __||    \\ ",
+        "| |/ /| |___| |___\\ V /| |___| |\\  \\",
+        "|___/ \\____/\\_____/\\_/ \\____/\\_| \\_/"
     ]
 
     private static let bootGreen = Color(red: 0.22, green: 0.95, blue: 0.35)
@@ -605,6 +610,56 @@ struct OnboardingView: View {
             return String(raw[open.upperBound..<close.lowerBound])
         }
         return ""
+    }
+
+    /// Circled mock header: fieldset with DELvEK.Bot / version legends + slanted ASCII.
+    private var welcomeBrandHeader: some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 8) {
+                VStack(spacing: 1) {
+                    ForEach(Array(Self.delvekAsciiArt.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(accent)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.45)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                }
+                .padding(.top, 6)
+
+                Text("FAIRPLAY INITIALIZER")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+
+                Text("— from the device —")
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundColor(Color.white.opacity(0.55))
+            }
+            .padding(.top, 18)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 14)
+            .frame(maxWidth: .infinity)
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(accent.opacity(0.9), lineWidth: 1)
+            )
+
+            HStack(spacing: 0) {
+                Text(" DELvEK.Bot ")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundColor(accent)
+                    .background(Color.black)
+                Spacer(minLength: 8)
+                Text(" \(welcomeAppVersion) ")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundColor(accent)
+                    .background(Color.black)
+            }
+            .padding(.horizontal, 10)
+            .offset(y: -7)
+        }
+        .padding(.top, 10)
     }
 
     private var welcomeCliScript: [WelcomeCliStep] {
@@ -650,12 +705,8 @@ struct OnboardingView: View {
             String(format: "[%.6f] ", secs)
         }
 
-        for line in Self.delvekAsciiArt {
-            push(line, .art, pause: 0.04)
-        }
-        push("", .blank, pause: 0.06)
-        push("FAIRPLAY INITIALIZER", .title, pause: 0.10)
-        push("— from the device —", .tag, pause: 0.12)
+        // Header card is static — logs start under it.
+        push("_ Loading, please wait…", .loading, pause: 0.28)
         push("", .blank, pause: 0.08)
 
         push(stamp(0.210004) + "Device: \(deviceLabel)", .kernel, pause: 0.10)
@@ -666,7 +717,7 @@ struct OnboardingView: View {
         push(stamp(0.702018) + "Bundle: \(bundle)", .kernel, pause: 0.10)
         push("", .blank, pause: 0.08)
 
-        // Capability / subsystem checks (the three slides, expanded)
+        push("> Initializing subsystems…", .title, pause: 0.14)
         let checks: [(String, Double)] = [
             ("Hardware fingerprint", 0.14),
             ("FairPlay environment", 0.14),
@@ -693,17 +744,9 @@ struct OnboardingView: View {
     var welcomeScreen: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("DELvEK.Bot")
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    Spacer(minLength: 8)
-                    Text(welcomeAppVersion)
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                }
-                .foregroundColor(accent)
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
+                welcomeBrandHeader
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
 
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -722,7 +765,8 @@ struct OnboardingView: View {
 
                             Color.clear.frame(height: 8).id("welcome-cli-bottom")
                         }
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 14)
                         .padding(.bottom, 12)
                     }
                     .onChangeCompat(of: welcomeLogLines.count) { _ in
@@ -768,8 +812,8 @@ struct OnboardingView: View {
     private func welcomeLogRow(_ line: WelcomeCliLine) -> some View {
         let monoSize: CGFloat = {
             switch line.level {
-            case .art: return 34
-            case .title: return 13
+            case .art: return 9.5
+            case .title: return 12
             case .loginCode: return 13
             default: return 12
             }
@@ -808,9 +852,9 @@ struct OnboardingView: View {
                 .foregroundColor(welcomeBodyColor(for: line.level))
                 .frame(
                     maxWidth: .infinity,
-                    alignment: (line.level == .art || line.level == .title || line.level == .tag) ? .center : .leading
+                    alignment: (line.level == .art || line.level == .tag) ? .center : .leading
                 )
-                .minimumScaleFactor(line.level == .art ? 0.55 : 0.8)
+                .minimumScaleFactor(line.level == .art ? 0.45 : 0.8)
                 .lineLimit(line.level == .art ? 1 : 3)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -821,12 +865,12 @@ struct OnboardingView: View {
         case .art: return accent
         case .title: return Color.white.opacity(0.95)
         case .tag: return Color.white.opacity(0.45)
-        case .kernel: return Color.white.opacity(0.88)
+        case .kernel, .loading: return Color.white.opacity(0.88)
         case .check: return Color.white.opacity(0.9)
         case .login: return Color.white.opacity(0.9)
         case .loginCode: return Self.bootGreen
         case .blank: return .clear
-        case .loading, .started, .statusOk, .dots, .wordmark: return Color.white.opacity(0.88)
+        case .started, .statusOk, .dots, .wordmark: return Color.white.opacity(0.88)
         }
     }
 
