@@ -180,6 +180,7 @@ def host_probe() -> None:
         "Remotepairing host",
         "InstallationProxy",
         "repo.json parser",
+        "FairPlay decrypt",
     ):
         ok(label)
     out()
@@ -265,8 +266,9 @@ def choose_action() -> str:
     out(f"  {WHITE}Choose{RESET}")
     out()
     out(f"  {CYAN}[1]{RESET}  Install (sign + native)")
-    out(f"  {CYAN}[2]{RESET}  Versions…")
-    out(f"  {CYAN}[3]{RESET}  Back to apps")
+    out(f"  {CYAN}[2]{RESET}  Decrypt latest & inject  {DIM}(FairPlay · Store IPA){RESET}")
+    out(f"  {CYAN}[3]{RESET}  Versions…")
+    out(f"  {CYAN}[4]{RESET}  Back to apps")
     out()
     return ask("action", "1")
 
@@ -281,8 +283,56 @@ def choose_lane() -> int:
     return 2 if raw == "2" else 1
 
 
-def sign_and_install(app: dict, lane: int) -> None:
-    if lane == 1:
+def decrypt_flow(app: dict) -> None:
+    """Mirrors RepoAppDetailSheet 'Decrypt latest & inject' stages."""
+    step(2.102018, "Decrypt latest & inject", 0.10)
+    step(2.180020, f"Probing App Store for {app['bundle']} …", 0.16)
+    ok("Store listing", f"{app['version']} → newer build available")
+    step(2.310028, "Downloading Store IPA …", 0.22)
+    ok("Store IPA", "142.0 MB")
+    step(2.510040, "FairPlay decrypt …", 0.28)
+    for label, trailing in (
+        ("Request license", "Ok"),
+        ("CKC / SPC", "Ok"),
+        ("Decrypt segments", "100%"),
+        ("Repack IPA", "Ok"),
+    ):
+        ok(label, trailing)
+    out()
+    step(2.810050, "Injecting repo dylibs / patches …", 0.18)
+    ok("Inject complete", app["name"])
+    out()
+    out(f"  {GREEN}{BOLD}[✓] Decrypt complete{RESET}")
+    out(f"  {DIM}IPA ready in Documents/delvek-boot/out/{RESET}")
+    out()
+    out(f"  {WHITE}Next{RESET}")
+    out()
+    out(f"  {CYAN}[1]{RESET}  Install decrypted IPA (sign + native)")
+    out(f"  {CYAN}[2]{RESET}  Keep file only")
+    out()
+    nxt = ask("next", "1")
+    if nxt == "1":
+        lane = choose_lane()
+        sign_and_install(app, lane, from_decrypt=True)
+    else:
+        out(f"  {DIM}Left decrypted IPA on disk — open Choose › Install later.{RESET}")
+        out()
+
+
+def sign_and_install(app: dict, lane: int, from_decrypt: bool = False) -> None:
+    if from_decrypt:
+        step(3.102018, "Using decrypted IPA from out/", 0.10)
+        ok(f"{app['name']} (decrypted)", "ready")
+        if lane == 2:
+            step(3.210022, "Scanning Documents/delvek-boot/ …", 0.10)
+            ok("identity.p12")
+            ok("matching.mobileprovision")
+            step(3.310028, "Signing with uN …", 0.16)
+            ok(f"Signed {app['bundle']}")
+        else:
+            step(3.210022, "Lane 1 — staff resign skipped · already decrypted build", 0.10)
+            ok(f"Signed {app['bundle']}")
+    elif lane == 1:
         step(2.102018, "Lane 1 — staff-signed IPA", 0.12)
         step(2.210022, f"Fetching signed IPA for {app['bundle']} …", 0.18)
         ok(f"{app['name']} {app['version']}", app["size"])
@@ -296,17 +346,18 @@ def sign_and_install(app: dict, lane: int) -> None:
         step(2.610040, "Signing with uN …", 0.20)
         ok(f"Signed {app['bundle']}")
     out()
-    step(3.102018, "Bringing up loopback 10.7.0.2 → 10.7.0.1 …", 0.14)
+    t0 = 4.102018 if from_decrypt else 3.102018
+    step(t0, "Bringing up loopback 10.7.0.2 → 10.7.0.1 …", 0.14)
     ok("WireGuard loopback", "up")
-    step(3.310024, "Advertising _remotepairing-pairable-host._tcp. …", 0.12)
+    step(t0 + 0.208006, "Advertising _remotepairing-pairable-host._tcp. …", 0.12)
     out(f"  {DIM}Enter PIN from Developer Mode › Pair:{RESET}")
     out(f"  {CYAN}>{RESET} {DIM}••••{RESET}")
     pause(0.15)
     out()
     ok("DEVICE PASS pairing sealed")
     out()
-    step(4.102018, "Staging IPA over AFC → /PublicStaging/ …", 0.16)
-    step(4.280030, f"InstallationProxy · {app['bundle']} …", 0.20)
+    step(t0 + 1.0, "Staging IPA over AFC → /PublicStaging/ …", 0.16)
+    step(t0 + 1.178012, f"InstallationProxy · {app['bundle']} …", 0.20)
     ok(f"{app['name']} installed")
     out()
     out(f"  {GREEN}{BOLD}[✓] Install complete{RESET}")
@@ -320,7 +371,8 @@ def main() -> int:
     parser.add_argument("--fast", action="store_true")
     parser.add_argument(
         "--script",
-        help="Comma choices: source,app,action,lane  e.g. 1,3,1,2",
+        help="Comma choices: source,app,action[,lane|next,lane]  "
+        "e.g. 1,3,1,2  or decrypt then install: 1,4,2,1,2",
     )
     args = parser.parse_args()
     FAST = args.fast
@@ -333,8 +385,11 @@ def main() -> int:
     app = pick_app(source)
     show_metadata(source, app)
     action = choose_action()
+    if action == "2":
+        decrypt_flow(app)
+        return 0
     if action != "1":
-        out(f"  {DIM}(demo) only Install is wired — re-run with action 1{RESET}")
+        out(f"  {DIM}(demo) Install [1] and Decrypt [2] are wired — re-run with those{RESET}")
         out()
         return 0
     lane = choose_lane()

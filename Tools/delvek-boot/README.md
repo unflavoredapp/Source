@@ -7,6 +7,7 @@ iOS 27 bootstrapper that runs **inside a-Shell** and uses **DELvEK’s Browse st
 ```
 sources  →  repo apps  →  app metadata  →  choose
                                               ├─ Install (sign lane + native)
+                                              ├─ Decrypt latest & inject (FairPlay)
                                               ├─ Versions…
                                               └─ Back
 ```
@@ -14,7 +15,7 @@ sources  →  repo apps  →  app metadata  →  choose
 1. **Sources** — same idea as Browse (`SourceStore`): locked `DELvEK.net` (`https://delvek.net/repo.json`) plus any `repo.json` URLs you add.
 2. **Apps** — parsed feed list (name, bundle, version, size, updated).
 3. **Metadata** — detail for the selected app (bundle id, version, size, source, description).
-4. **Choose** — install that IPA with our tunnel / pair / InstallationProxy path.
+4. **Choose** — Install and/or **Decrypt** (Store IPA → FairPlay → inject repo patches), then optional native install.
 
 DELvEK (`bot.delvek.app`) can appear in a feed like any other app; it is not the only target.
 
