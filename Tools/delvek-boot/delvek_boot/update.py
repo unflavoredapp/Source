@@ -16,15 +16,32 @@ from pathlib import Path
 from . import BRANCH, REPOSITORY, VERSION, config
 
 
-def bases() -> list[str]:
+def zip_urls() -> list[str]:
+    if os.environ.get("DELVEK_BOOT_ZIPS"):
+        return os.environ["DELVEK_BOOT_ZIPS"].split()
     if os.environ.get("DELVEK_BOOT_BASE"):
-        return os.environ["DELVEK_BOOT_BASE"].split()
+        # Legacy: base + /bin/delvek-boot.zip
+        return [b.rstrip("/") + "/bin/delvek-boot.zip" for b in os.environ["DELVEK_BOOT_BASE"].split()]
     return [
-        f"https://raw.githubusercontent.com/{REPOSITORY}/{BRANCH}",
-        f"https://cdn.jsdelivr.net/gh/{REPOSITORY}@{BRANCH}",
-        f"https://fastly.jsdelivr.net/gh/{REPOSITORY}@{BRANCH}",
-        f"https://gcore.jsdelivr.net/gh/{REPOSITORY}@{BRANCH}",
+        "https://delvek.net/boot/delvek-boot.zip",
+        "https://airshare.lol/boot/delvek-boot.zip",
+        f"https://raw.githubusercontent.com/{REPOSITORY}/{BRANCH}/bin/delvek-boot.zip",
+        f"https://cdn.jsdelivr.net/gh/{REPOSITORY}@{BRANCH}/bin/delvek-boot.zip",
+        f"https://fastly.jsdelivr.net/gh/{REPOSITORY}@{BRANCH}/bin/delvek-boot.zip",
     ]
+
+
+def bases() -> list[str]:
+    """Directory bases derived from zip_urls (for update checks)."""
+    out: list[str] = []
+    for url in zip_urls():
+        if url.endswith("/delvek-boot.zip"):
+            out.append(url[: -len("/delvek-boot.zip")])
+        elif url.endswith("/bin/delvek-boot.zip"):
+            out.append(url[: -len("/bin/delvek-boot.zip")])
+        else:
+            out.append(url.rsplit("/", 1)[0])
+    return out
 
 
 def app_dir() -> Path:

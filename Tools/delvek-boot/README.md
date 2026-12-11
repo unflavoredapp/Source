@@ -4,11 +4,15 @@ Real **a-Shell** Browse client for DELvEK feeds — live `repo.json`, Safari OTA
 
 ## Install (a-Shell)
 
+Hosted on **DELvEK.net** (VPS mirror on airshare.lol):
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/cursor/delvek-boot-real-1017/Tools/delvek-boot/install.sh | sh
+curl -fsSL https://delvek.net/boot/install.sh | sh
 ```
 
-That line is an **advanced installer**: it downloads a pinned zip, SHA-256 checks it, then Python **imports the package from the zip** and places it under a branded home:
+Fallback if the site is catching up: `https://airshare.lol/boot/install.sh`
+
+That line SHA-checks the zip, Python **imports** the package from it, and places it under:
 
 ```
 Documents/Delvek/
@@ -20,14 +24,24 @@ Documents/Delvek/
 Documents/bin/delvek          ← launcher (also: delvek-boot)
 ```
 
-No extract-to-site-packages fight with a-Shell — same zip-import pattern as siboot X, under **Delvek** for Files-app / branding compatibility.
-
 | Knob | Effect |
 |---|---|
 | `DELVEK_BOOT_NO_START=1` | Install only, don’t launch |
-| `DELVEK_BOOT_BRANCH=…` | Pull from another git branch |
-| `DELVEK_BOOT_BASE=…` | Override download mirrors |
+| `DELVEK_BOOT_ZIPS=…` | Override zip mirror list |
 | `DELVEK_HOME=…` | Override Documents/Delvek |
+
+## Site hosting
+
+| URL | Role |
+|---|---|
+| `https://delvek.net/boot/` | Public brand host (Hostinger) — upload `Tools/delvek-boot/site/boot/*` |
+| `https://airshare.lol/boot/` | Live VPS copy from `Tools/unl-license-api/public/boot/` |
+| GitHub / jsDelivr | Last-resort mirrors of `bin/delvek-boot.zip` |
+
+After `python3 Tools/delvek-boot/build_zip.py`:
+
+1. **VPS** — pull + `pm2 restart unl-license-api` (and proxy `/boot` — see apache example)
+2. **DELvEK.net** — upload `Tools/delvek-boot/site/boot/` into Hostinger `public_html/boot/`
 
 ## Flow
 
@@ -38,26 +52,11 @@ sources  →  repo apps  →  app metadata  →  choose
                                               └─ Decrypt + stage OTA
 ```
 
-1. **Sources** — locked `https://delvek.net/repo.json` plus extras in `Documents/Delvek/config.json`
-2. **Apps** — dialect parse matching `RepoModels.swift`
-3. **Install** — HTTPS IPA → `api.palera.in/genPlist` + `itms-services`; else `PUT /v1/boot/stage` on your VPS
-4. **Decrypt** — `decrypt.team` search → versions → `/v1/web/decrypt` poll → download; optional VPS stage
-
 **AS License:** `Documents/Delvek/config.json` (`as_code`), or `delvek --set-code AS-…`.
 
 ## Dev
 
 ```bash
 python3 Tools/delvek-boot/boot.py
-python3 Tools/delvek-boot/build_zip.py   # refreshes bin/delvek-boot.zip + stamps SHA into install.sh
+python3 Tools/delvek-boot/build_zip.py   # zip + stamp SHA + publish site/boot + public/boot
 ```
-
-## Status
-
-- [x] Zip-import install into Documents/Delvek
-- [x] Live `repo.json` fetch / dialect parse
-- [x] HTTPS feed IPA → palera genPlist → itms-services
-- [x] Non-HTTPS / local IPA → VPS `/v1/boot/stage` + manifest
-- [x] decrypt.team store search / versions / web decrypt poll / download
-- [ ] WireGuard + InstallationProxy native install (stays in-app)
-- [ ] Lane 2 uN signer inside a-Shell

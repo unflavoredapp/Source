@@ -2224,6 +2224,32 @@ app.get(['/panel', '/panel/'], (_req, res) => {
   res.sendFile(path.join(PANEL_DIR, 'index.html'));
 });
 
+// DELvEK boot — a-Shell installer + importable zip (site-hosted).
+// Prefer https://delvek.net/boot/… (Hostinger mirror of the same files);
+// airshare.lol/boot is the live VPS copy from this tree.
+const BOOT_PUBLIC_DIR = path.join(__dirname, 'public', 'boot');
+app.use(
+  '/boot',
+  express.static(BOOT_PUBLIC_DIR, {
+    index: 'index.html',
+    setHeaders(res, filePath) {
+      const base = path.basename(filePath);
+      if (base === 'install.sh') {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+      } else if (base.endsWith('.zip')) {
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Cache-Control', 'public, max-age=60');
+      } else if (base === 'latest.json') {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+    }
+  })
+);
+app.get(['/boot', '/boot/'], (_req, res) => {
+  res.sendFile(path.join(BOOT_PUBLIC_DIR, 'index.html'));
+});
+
 // App lookup: GET /license/AS-xxxxx-xxx-xx (legacy UnL-… still works).
 app.get('/license/:code', (req, res) => {
   return sendLicenseLookup(res, req.params.code);

@@ -1,10 +1,10 @@
 #!/bin/sh
 # DELvEK boot for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
-#   curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/cursor/delvek-boot-real-1017/Tools/delvek-boot/install.sh | sh
+#   curl -fsSL https://delvek.net/boot/install.sh | sh
 #
-# Advanced installer: downloads a versioned zip, SHA-256 checks it, then
-# Python *imports* the package straight from that zip (sys.path) and places
-# the build under Documents/Delvek for branding / a-Shell compatibility:
+# Hosted on DELvEK.net (and mirrored on airshare.lol / GitHub). Advanced
+# installer: SHA-256 checks the zip, Python *imports* the package from it,
+# and places the build under Documents/Delvek:
 #
 #   Documents/Delvek/app/delvek-boot-<sha>.zip   ← importable package + deps
 #   Documents/Delvek/config.json · cache/ · out/
@@ -14,11 +14,12 @@
 # (sticky), no python3 -c (args get re-split). Start the app on the last
 # line only. DELVEK_BOOT_NO_START=1 installs without launching.
 
-SHA256=556b577dcfdb84450c081942d533979ff8926a2d24473429ffc49cc60f53fb06
+SHA256=57b07ba336e7fc4b53e5f4d76dc46d2559715962fb78e47e9cef72bc3fa92707
 VERSION=0.3.0
 BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-real-1017}"
-FILE=bin/delvek-boot.zip
-BASES="${DELVEK_BOOT_BASE:-https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH https://gcore.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH}"
+# Full zip URLs — site first, then VPS, then GitHub / jsDelivr.
+ZIPS="${DELVEK_BOOT_ZIPS:-https://delvek.net/boot/delvek-boot.zip https://airshare.lol/boot/delvek-boot.zip https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/bin/delvek-boot.zip https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip}"
+INSTALL_HINT="https://delvek.net/boot/install.sh"
 
 DOCS="$HOME/Documents"
 ROOT="$DOCS/Delvek"
@@ -29,7 +30,7 @@ installed=0
 if [ "$TERM_PROGRAM" != "a-Shell" ]; then
   echo "DELvEK boot runs in a-Shell or a-Shell mini, free on the"
   echo "App Store. Open one of them and paste this line there:"
-  echo "  curl -fsSL https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/Tools/delvek-boot/install.sh | sh"
+  echo "  curl -fsSL $INSTALL_HINT | sh"
   ok=0
 fi
 
@@ -50,8 +51,8 @@ if [ "$ok" = 1 ]; then
     'import hashlib' \
     'import sys' \
     '' \
-    'path, want, done, base = sys.argv[1:5]' \
-    'host = base.split("://")[-1].split("/")[0]' \
+    'path, want, done, url = sys.argv[1:5]' \
+    'host = url.split("://")[-1].split("/")[0]' \
     'try:' \
     '    with open(path, "rb") as f:' \
     '        data = f.read()' \
@@ -73,11 +74,11 @@ if [ "$ok" = 1 ]; then
     > "$WORK/check.py"
 
   echo "Downloading DELvEK boot $VERSION into Documents/Delvek…"
-  for base in $BASES; do
+  for url in $ZIPS; do
     if [ ! -f "$WORK/done" ]; then
       rm -f "$WORK/delvek-boot.zip"
-      curl -fsSL --connect-timeout 20 -o "$WORK/delvek-boot.zip" "$base/$FILE"
-      python3 "$WORK/check.py" "$WORK/delvek-boot.zip" "$SHA256" "$WORK/done" "$base"
+      curl -fsSL --connect-timeout 20 -o "$WORK/delvek-boot.zip" "$url"
+      python3 "$WORK/check.py" "$WORK/delvek-boot.zip" "$SHA256" "$WORK/done" "$url"
     fi
   done
 
@@ -87,12 +88,14 @@ if [ "$ok" = 1 ]; then
     echo "  (alias: delvek-boot)"
     echo ""
     echo "Home: Documents/Delvek  ·  commands: Documents/bin"
+    echo "Hosted at: https://delvek.net/boot/"
     echo "Flow: sources → apps → metadata → Install / Decrypt"
     echo "AS License: Documents/Delvek/config.json"
     echo ""
   else
     echo "Couldn't download DELvEK boot. Check the internet"
-    echo "connection, wait a few minutes, and paste the line again."
+    echo "connection, wait a few minutes, and paste the line again:"
+    echo "  curl -fsSL $INSTALL_HINT | sh"
   fi
   rm -rf "$WORK"
 fi

@@ -3,7 +3,11 @@
 
 The zip is the `delvek_boot` package only — Python imports dependencies
 straight from it (sys.path entry). Reproducible bytes, then stamp SHA-256
-and VERSION into Tools/delvek-boot/install.sh.
+and VERSION into install.sh and publish site copies:
+
+  bin/delvek-boot.zip
+  Tools/unl-license-api/public/boot/{install.sh,delvek-boot.zip,latest.json}
+  Tools/delvek-boot/site/boot/   ← drop onto Hostinger DELvEK.net /boot/
 
     python3 Tools/delvek-boot/build_zip.py
 """
@@ -11,18 +15,23 @@ and VERSION into Tools/delvek-boot/install.sh.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
 PACKAGE = HERE / "delvek_boot"
-OUT = HERE.parents[1] / "bin" / "delvek-boot.zip"
+OUT = REPO / "bin" / "delvek-boot.zip"
 MIRROR = HERE / "bin" / "delvek-boot.zip"
 INSTALL = HERE / "install.sh"
+VPS_BOOT = REPO / "Tools" / "unl-license-api" / "public" / "boot"
+SITE_BOOT = HERE / "site" / "boot"
 DATE = (2026, 1, 1, 0, 0, 0)
 
 
@@ -72,6 +81,32 @@ def stamp(sha: str, ver: str) -> None:
     INSTALL.write_text(text, encoding="utf-8")
 
 
+def publish_site(sha: str, ver: str, size: int) -> None:
+    """Mirror installer + zip onto VPS public/boot and Hostinger site/boot."""
+    latest = {
+        "name": "delvek-boot",
+        "version": ver,
+        "sha256": sha,
+        "bytes": size,
+        "install": "https://delvek.net/boot/install.sh",
+        "zip": "https://delvek.net/boot/delvek-boot.zip",
+        "mirrors": [
+            "https://delvek.net/boot/delvek-boot.zip",
+            "https://airshare.lol/boot/delvek-boot.zip",
+        ],
+    }
+    for dest in (VPS_BOOT, SITE_BOOT):
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(OUT, dest / "delvek-boot.zip")
+        shutil.copy2(INSTALL, dest / "install.sh")
+        (dest / "latest.json").write_text(json.dumps(latest, indent=2) + "\n", encoding="utf-8")
+        index_src = VPS_BOOT / "index.html"
+        if dest is SITE_BOOT and index_src.is_file():
+            shutil.copy2(index_src, dest / "index.html")
+        elif dest is VPS_BOOT and not (dest / "index.html").is_file():
+            pass  # keep committed index.html
+
+
 def check(sha: str, ver: str) -> None:
     """Zip alone on the path imports and reports VERSION."""
     probe = (
@@ -89,23 +124,18 @@ def check(sha: str, ver: str) -> None:
         sys.exit("the zip doesn't import:\n" + got.stderr)
     if got.stdout.strip() != ver:
         sys.exit(f"zip version {got.stdout.strip()!r} != {ver!r}")
-    # Smoke place() into a temp Delvek home
-    import tempfile
 
-    with tempfile.TemporaryDirectory() as td:
-        env = {**os.environ, "DELVEK_HOME": td, "HOME": td}
+    with __import__("tempfile").TemporaryDirectory() as td:
         place = (
-            "import sys, os; "
+            "import sys; "
             "sys.path[:0]=[sys.argv[1]]; "
             "from delvek_boot import update; "
             "print(update.place(sys.argv[1], sys.argv[2]))"
         )
-        # Documents/bin expected under HOME/Documents
         docs = Path(td) / "Documents"
         docs.mkdir()
         (docs / "Delvek").mkdir()
-        env["HOME"] = td
-        env["DELVEK_HOME"] = str(docs / "Delvek")
+        env = {**os.environ, "HOME": td, "DELVEK_HOME": str(docs / "Delvek")}
         r = subprocess.run(
             [sys.executable, "-I", "-c", place, str(OUT), sha],
             capture_output=True,
@@ -122,6 +152,8 @@ if __name__ == "__main__":
     sha, size = build()
     ver = version()
     stamp(sha, ver)
+    publish_site(sha, ver, size)
     check(sha, ver)
-    print(f"DELvEK boot {ver}: {OUT.relative_to(HERE.parents[1])}, {size} bytes")
+    print(f"DELvEK boot {ver}: {OUT.relative_to(REPO)}, {size} bytes")
     print(f"SHA-256 {sha} (stamped into install.sh)")
+    print(f"Published → {VPS_BOOT.relative_to(REPO)} and {SITE_BOOT.relative_to(REPO)}")

@@ -96,7 +96,9 @@ pm2 start start.sh --name unl-license-api
 pm2 save
 ```
 
-Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `airshare.lol` to `127.0.0.1:3010`.
+Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/boot`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `airshare.lol` to `127.0.0.1:3010`.
+
+**DELvEK boot (a-Shell):** `GET /boot/` serves `public/boot/` (`install.sh`, `delvek-boot.zip`, `latest.json`). Public install line prefers `https://delvek.net/boot/install.sh` (Hostinger mirror of `Tools/delvek-boot/site/boot/`); this host is the live fallback at `https://airshare.lol/boot/install.sh`.
 
 Use `apache-airshare.lol.conf.example` as the vhost template, then issue TLS:
 
