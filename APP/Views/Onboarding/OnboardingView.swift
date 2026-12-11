@@ -734,13 +734,7 @@ struct OnboardingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Color.black)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(accent.opacity(0.85), lineWidth: 1.5)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
+            .padding(.top, 4)
 
             Button(action: handleGetStarted) {
                 HStack(spacing: 8) {
