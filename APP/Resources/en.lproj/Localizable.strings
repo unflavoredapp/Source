@@ -110,6 +110,7 @@
 "floating_chrome_fill_brightness" = "Fill Brightness";
 "floating_chrome_tint_opacity" = "Tint Opacity";
 "floating_chrome_tint_color" = "Tint Color";
+"floating_chrome_match_accent" = "Match Accent";
 "floating_chrome_border_opacity" = "Border Opacity";
 "floating_chrome_shadow_opacity" = "Shadow Opacity";
 "floating_chrome_shadow_radius" = "Shadow Radius";

@@ -26,11 +26,11 @@ final class SourceStore: ObservableObject {
     static let defaults: [RepoSource] = [
         RepoSource(
             id: "delvek",
-            name: "DELvEK.bot",
-            url: URL(string: "https://delvek.bot/repo.json")!,
-            iconURL: URL(string: "https://delvek.bot/img/delvek4.png"),
-            description: "DELvEK.bot repo",
-            author: "DELvEK.bot"
+            name: "DELvEK.net",
+            url: URL(string: "https://delvek.net/repo.json")!,
+            iconURL: URL(string: "https://delvek.net/img/delvek4.png"),
+            description: "DELvEK.net repo",
+            author: "DELvEK.net"
         ),
     ]
 
