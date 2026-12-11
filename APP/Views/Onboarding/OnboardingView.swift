@@ -153,6 +153,8 @@ struct OnboardingView: View {
     @State private var buttonOpacity: Double = 0
     @State private var welcomeIntroRunning = false
     @State private var welcomeCursorTimer: Timer?
+    /// 0…1 — advances only as real boot steps complete.
+    @State private var welcomeProgress: Double = 0
 
     private let maxRetries = 3
 
@@ -694,7 +696,7 @@ struct OnboardingView: View {
             String(format: "[%.6f] ", secs)
         }
 
-        // Clean FairPlay initializer body — device facts, checklist, ready + license.
+        // Diagnostics — device facts + subsystem checks (progress advances in animateWelcomeScreen).
         push(stamp(0.210004) + "Device: \(deviceLabel)", .kernel, pause: 0.09)
         push(stamp(0.310006) + "iOS: \(iosLabel)", .kernel, pause: 0.09)
         push(stamp(0.420009) + "CPU: \(cores) cores · \(chip)", .kernel, pause: 0.09)
@@ -718,10 +720,35 @@ struct OnboardingView: View {
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
         push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
         push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.12)
-        push(stamp(1.702032) + "\(code) username license", .loginCode, pause: 0.14)
-        push("SYSTEM INITIALIZED SUCCESSFULLY", .success, pause: 0.16, highlight: "[✓] ")
+        // Identity / DEVICE PASS / boot signature appended after diagnostics in animateWelcomeScreen.
+        _ = code // keep mint path warm for identity finale
 
         return steps
+    }
+
+    /// Compact monospace progress line: `[████░░░░░░░░░░░░░░░░] 20%`
+    private var welcomeProgressBarLine: String {
+        let total = 20
+        let filled = max(0, min(total, Int((welcomeProgress * Double(total)).rounded(.down))))
+        let bar = String(repeating: "█", count: filled) + String(repeating: "░", count: total - filled)
+        let pct = max(0, min(100, Int((welcomeProgress * 100).rounded())))
+        return "[\(bar)] \(pct)%"
+    }
+
+    private var welcomeProgressBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("INITIALIZATION PROGRESS")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundColor(Color.white.opacity(0.45))
+            Text(welcomeProgressBarLine)
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .foregroundColor(welcomeProgress >= 0.999 ? Self.bootGreen : accent)
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
     }
 
     var welcomeScreen: some View {
@@ -737,6 +764,11 @@ struct OnboardingView: View {
                                     .id(line.id)
                             }
 
+                            if welcomeIntroRunning || welcomeProgress > 0 {
+                                welcomeProgressBlock
+                                    .id("welcome-cli-progress")
+                            }
+
                             if welcomeIntroRunning {
                                 Text(welcomeCursorVisible ? "_" : " ")
                                     .font(.system(size: 12, weight: .regular, design: .monospaced))
@@ -744,8 +776,8 @@ struct OnboardingView: View {
                                     .id("welcome-cli-cursor")
                             }
 
-                            // Keep final license / SYSTEM INITIALIZED lines above the Continue dock.
-                            Color.clear.frame(height: 28).id("welcome-cli-bottom")
+                            // Keep signature / final lines above the Continue dock — leave black space.
+                            Color.clear.frame(height: 36).id("welcome-cli-bottom")
                         }
                         .padding(.horizontal, 18)
                         .padding(.top, 14)
@@ -827,7 +859,7 @@ struct OnboardingView: View {
             .font(mono)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if line.level == .success, let mark = line.highlight {
-            // Final boot seal — green `[✓] SYSTEM INITIALIZED SUCCESSFULLY`
+            // Final boot seal — green `[✓] …`
             HStack(spacing: 0) {
                 Text(mark)
                     .foregroundColor(Self.bootGreen)
@@ -836,6 +868,17 @@ struct OnboardingView: View {
             }
             .font(mono)
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else if line.level == .signature {
+            Text(line.text)
+                .font(mono)
+                .foregroundColor(
+                    line.text.hasPrefix("─")
+                        ? Color.white.opacity(0.28)
+                        : (line.text.contains("DELvEK") ? accent : Self.bootGreen)
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         } else if line.text.isEmpty {
             Text(" ")
                 .font(mono)
@@ -857,18 +900,20 @@ struct OnboardingView: View {
 
     private func welcomeBodyColor(for level: WelcomeCliLevel) -> Color {
         switch level {
-        case .art, .wordmark: return accent
+        case .art, .wordmark, .signature: return accent
         case .title: return Color.white.opacity(0.95)
         case .tag: return Color.white.opacity(0.45)
         case .kernel, .loading, .info: return Color.white.opacity(0.88)
         case .detail: return Color.white.opacity(0.45)
         case .phase: return .cyan
         case .success: return Self.bootGreen
+        case .warning: return Color(red: 1.0, green: 0.84, blue: 0.2)
+        case .failure: return Color(red: 1.0, green: 0.32, blue: 0.32)
         case .check: return Color.white.opacity(0.9)
         case .login: return Color.white.opacity(0.9)
         case .loginCode: return Self.bootGreen
         case .blank: return .clear
-        case .started, .statusOk, .dots: return Color.white.opacity(0.88)
+        case .started, .statusOk, .dots, .progress: return Color.white.opacity(0.88)
         }
     }
 
@@ -1129,6 +1174,7 @@ struct OnboardingView: View {
         guard !welcomeIntroRunning else { return }
         welcomeIntroRunning = true
         welcomeLogLines = []
+        welcomeProgress = 0
         footerOpacity = 0
         buttonScale = 0.92
         buttonOpacity = 0
@@ -1141,39 +1187,116 @@ struct OnboardingView: View {
 
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
 
-        var elapsed = 0.06
-        let script = welcomeCliScript
-        for (index, step) in script.enumerated() {
-            elapsed += step.pause
-            let delay = elapsed
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                welcomeLogLines.append(
-                    WelcomeCliLine(
-                        text: step.text,
-                        level: step.level,
-                        highlight: step.highlight,
-                        trailing: step.trailing
-                    )
+        Task { @MainActor in
+            let diagnostics = welcomeCliScript
+            await playWelcomeSteps(diagnostics, progressStart: 0.0, progressEnd: 0.70)
+
+            let code: String = {
+                let c = effectiveMDID.isEmpty ? fingerprint.log.code : effectiveMDID
+                return c.isEmpty ? "DB-······-··" : c
+            }()
+
+            // Identity milestone
+            await appendWelcomeStep(
+                WelcomeCliStep(text: String(format: "[%.6f] Identity: \(code)", 1.702032), level: .loginCode, pause: 0.14),
+                progress: 0.78
+            )
+
+            // DEVICE PASS auth only when the API confirms registration.
+            let authenticated = fingerprint.isRegisteredWithAPI
+                || await fingerprint.registerWithServerIfNeeded()
+            if authenticated {
+                await appendWelcomeStep(
+                    WelcomeCliStep(
+                        text: "DEVICE PASS authenticated",
+                        level: .check,
+                        pause: 0.12,
+                        highlight: "[✓] ",
+                        trailing: ""
+                    ),
+                    progress: 0.86
                 )
-                if step.level == .check || step.level == .phase || step.level == .success || step.level == .loginCode {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-                if index == script.count - 1 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-                        welcomeCursorTimer?.invalidate()
-                        welcomeCursorTimer = nil
-                        welcomeIntroRunning = false
-                        withAnimation(.easeOut(duration: 0.35)) {
-                            footerOpacity = 1
-                        }
-                        withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) {
-                            buttonScale = 1
-                            buttonOpacity = 1
-                        }
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    }
-                }
             }
+
+            await appendWelcomeStep(
+                WelcomeCliStep(
+                    text: "Identity persisted",
+                    level: .check,
+                    pause: 0.12,
+                    highlight: "[✓] ",
+                    trailing: ""
+                ),
+                progress: 0.92
+            )
+
+            await appendWelcomeStep(
+                WelcomeCliStep(text: "SYSTEM INITIALIZED SUCCESSFULLY", level: .success, pause: 0.14, highlight: "[✓] "),
+                progress: 0.96
+            )
+
+            // Tiny boot signature — leave black space below.
+            let rule = String(repeating: "─", count: 28)
+            let seal: [WelcomeCliStep] = [
+                WelcomeCliStep(text: "", level: .blank, pause: 0.08),
+                WelcomeCliStep(text: rule, level: .signature, pause: 0.06),
+                WelcomeCliStep(text: "DELvEK SYSTEM", level: .signature, pause: 0.08),
+                WelcomeCliStep(text: "DEVICE PASS · INITIALIZED", level: .signature, pause: 0.08),
+                WelcomeCliStep(text: "SESSION: READY", level: .signature, pause: 0.10),
+                WelcomeCliStep(text: rule, level: .signature, pause: 0.08)
+            ]
+            await playWelcomeSteps(seal, progressStart: 0.96, progressEnd: 1.0)
+
+            withAnimation(.easeOut(duration: 0.2)) {
+                welcomeProgress = 1.0
+            }
+
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            welcomeCursorTimer?.invalidate()
+            welcomeCursorTimer = nil
+            welcomeCursorVisible = false
+            welcomeIntroRunning = false
+            withAnimation(.easeOut(duration: 0.35)) {
+                footerOpacity = 1
+            }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) {
+                buttonScale = 1
+                buttonOpacity = 1
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+    }
+
+    @MainActor
+    private func playWelcomeSteps(_ steps: [WelcomeCliStep], progressStart: Double, progressEnd: Double) async {
+        guard !steps.isEmpty else {
+            welcomeProgress = progressEnd
+            return
+        }
+        for (index, step) in steps.enumerated() {
+            let pauseNs = UInt64(max(0.02, step.pause) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: pauseNs)
+            let t = Double(index + 1) / Double(steps.count)
+            let progress = progressStart + (progressEnd - progressStart) * t
+            await appendWelcomeStep(step, progress: progress)
+        }
+    }
+
+    @MainActor
+    private func appendWelcomeStep(_ step: WelcomeCliStep, progress: Double) async {
+        welcomeLogLines.append(
+            WelcomeCliLine(
+                text: step.text,
+                level: step.level,
+                highlight: step.highlight,
+                trailing: step.trailing
+            )
+        )
+        withAnimation(.easeOut(duration: 0.15)) {
+            welcomeProgress = min(1.0, max(welcomeProgress, progress))
+        }
+        if step.level == .check || step.level == .phase || step.level == .success
+            || step.level == .loginCode || step.level == .signature {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
     }
 
@@ -1273,6 +1396,8 @@ enum WelcomeCliLevel {
     case detail
     case phase
     case success
+    case warning
+    case failure
     case started
     case statusOk
     case check
@@ -1280,6 +1405,8 @@ enum WelcomeCliLevel {
     case loginCode
     case dots
     case blank
+    case progress
+    case signature
 }
 
 struct WelcomeCliStep {
