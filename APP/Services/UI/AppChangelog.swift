@@ -13,6 +13,15 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.29",
+            title: "Version 0.2.0 release train",
+            dateLabel: "2026-12-11",
+            notes: [
+                "Bump marketing version to 0.2.0 (build 11) across app / widget / tunnel",
+                "Welcome FairPlay initializer: clean boot log, username license, SYSTEM INITIALIZED",
+            ]
+        ),
+        Release(
             version: "4.3.28",
             title: "Library IPA import that actually opens",
             dateLabel: "2026-12-06",
@@ -597,6 +606,16 @@ enum AppChangelog {
                 "#37 DELvEK icon + name + app count on sharp card headers",
                 "#38 Official DELvEK icon for sharp card headers",
                 "#39 New UNlicense.cc primary app icon",
+            ]
+        ),
+        Release(
+            version: "0.2.0",
+            title: "DELvEK FairPlay train",
+            dateLabel: "2026-12-11",
+            notes: [
+                "Marketing version 0.2.0 (build 11)",
+                "DELvEK.Bot FairPlay initializer welcome + username license seal",
+                "decrypt.team phone-worker CLI / web decrypt stack",
             ]
         ),
         Release(

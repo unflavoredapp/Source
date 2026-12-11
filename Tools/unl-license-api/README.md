@@ -141,13 +141,13 @@ curl -sS -X PUT "https://airshare.lol/admin/updates" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "version": "0.1.0",
-    "build": "10",
+    "version": "0.2.0",
+    "build": "11",
     "name": "AirShare",
     "bundle_id": "cc.unlicense.app",
     "icon": "https://airshare.lol/icon.png",
     "changelog": "- Install census\n- Premium cert attach",
-    "ipa": "https://airshare.lol/releases/AirShare-0.1.0.ipa",
+    "ipa": "https://airshare.lol/releases/AirShare-0.2.0.ipa",
     "size": 48234496
   }'
 
