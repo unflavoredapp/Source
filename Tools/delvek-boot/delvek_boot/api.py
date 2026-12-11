@@ -89,6 +89,15 @@ def download_file(url: str, dest: Path, *, timeout: float = 600.0, progress=None
     return dest
 
 
+def license_lookup(as_code: str | None = None) -> dict[str, Any]:
+    """GET /license/:code on the VPS — confirms the AS License exists."""
+    code = (as_code or config.get_as_code() or "").strip().upper()
+    if not code:
+        raise APIError("AS License required")
+    base = config.license_api_base()
+    return _request("GET", f"{base}/license/{urllib.parse.quote(code)}", headers=_headers(code))
+
+
 def stage_ipa(
     ipa_path: Path,
     *,

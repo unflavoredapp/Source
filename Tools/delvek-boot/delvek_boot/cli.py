@@ -27,6 +27,8 @@ ASCII = [
     "   /==|____/==/     |==|____/   |==|____\\    \\====/         |==|____/     |==|   \\==\\  ",
 ]
 
+AS_CODE_RE = re.compile(r"^(AS|UNL)-[0-9A-Fa-f]{5}-[0-9A-Fa-f]{3}-[0-9A-Fa-f]{2}$")
+
 
 def out(msg: str = "") -> None:
     print(msg, flush=True)
@@ -66,17 +68,106 @@ def pick_index(label: str, n: int, script: list[str] | None) -> int | None:
     return i - 1
 
 
-def ensure_as_code(script: list[str] | None) -> str:
-    code = config.get_as_code()
-    if code:
-        return code
-    out(f"{CYAN}AS License{RESET} is stored in Documents/Delvek/config.json")
-    out(f"{DIM}Needed for VPS IPA stage and decrypt.team jobs.{RESET}")
-    raw = prompt("Paste AS-… code (or Enter to skip): ", script)
-    if raw:
-        config.set_as_code(raw)
-        return config.get_as_code()
-    return ""
+def session_label() -> str:
+    if config.is_logged_in():
+        return f"Login · {config.get_as_code()}"
+    return "Guest"
+
+
+def require_login(script: list[str] | None, *, why: str) -> bool:
+    if config.is_logged_in():
+        return True
+    out(f"{DIM}{why} needs Login (AS License).{RESET}")
+    raw = prompt("Switch to Login now? [y/N]: ", script)
+    if raw.lower() in ("y", "yes", "1"):
+        return do_login(script)
+    return False
+
+
+def do_login(script: list[str] | None) -> bool:
+    existing = config.get_as_code()
+    if existing:
+        out(f"Saved code  {DIM}{existing}{RESET}")
+        raw = prompt("AS License (Enter keeps saved): ", script)
+        code = raw or existing
+    else:
+        out(f"{CYAN}Login{RESET}  {DIM}AS License unlocks decrypt.team + VPS stage{RESET}")
+        code = prompt("Paste AS-… code: ", script)
+    if not code:
+        out(f"{RED}No code entered{RESET}")
+        return False
+    if not AS_CODE_RE.match(code.strip().upper()):
+        out(f"{RED}Code shape looks wrong (expected AS-XXXXX-XXX-XX){RESET}")
+        return False
+    code = code.strip().upper()
+    out(f"Checking {code} on {config.license_api_base()}…")
+    try:
+        info = api.license_lookup(code)
+    except api.APIError as e:
+        out(f"{RED}Login failed: {e}{RESET}")
+        # Still allow saving if the VPS is down but shape is right — user choice.
+        raw = prompt("Save code anyway and continue? [y/N]: ", script)
+        if raw.lower() not in ("y", "yes"):
+            return False
+        config.set_as_code(code)
+        config.set_mode("login")
+        out(f"{GREEN}Saved{RESET}  {DIM}(offline){RESET}")
+        return True
+
+    config.set_as_code(code)
+    config.set_mode("login")
+    role = ""
+    if isinstance(info, dict):
+        role = str(info.get("role") or (info.get("license") or {}).get("role") or "")
+        user = str(
+            info.get("username")
+            or info.get("dbid")
+            or (info.get("license") or {}).get("username")
+            or ""
+        )
+        bits = [b for b in (user, role) if b]
+        if bits:
+            out(f"{GREEN}Logged in{RESET}  {WHITE}{' · '.join(bits)}{RESET}")
+        else:
+            out(f"{GREEN}Logged in{RESET}  {DIM}{code}{RESET}")
+    else:
+        out(f"{GREEN}Logged in{RESET}  {DIM}{code}{RESET}")
+    return True
+
+
+def do_guest() -> None:
+    config.set_mode("guest")
+    out(f"{GREEN}Guest{RESET}  {DIM}Browse + HTTPS OTA · Login for decrypt / VPS stage{RESET}")
+
+
+def screen_auth(script: list[str] | None) -> bool:
+    """Return False to quit before Browse."""
+    while True:
+        out(f"{BOLD}Welcome{RESET}")
+        saved = config.get_as_code()
+        if saved and config.get_mode() == "login":
+            out(f"  {CYAN}[1]{RESET}  Login     {DIM}continue as {saved}{RESET}")
+        else:
+            out(f"  {CYAN}[1]{RESET}  Login     {DIM}AS License · decrypt + VPS{RESET}")
+        out(f"  {CYAN}[2]{RESET}  Guest     {DIM}browse + HTTPS install only{RESET}")
+        if saved:
+            out(f"  {CYAN}[x]{RESET}  Sign out  {DIM}clear saved license{RESET}")
+        out(f"  {CYAN}[q]{RESET}  Quit")
+        raw = prompt("> ", script)
+        if not raw or raw.lower() in ("q", "quit"):
+            return False
+        if raw == "1":
+            if do_login(script):
+                return True
+            continue
+        if raw == "2":
+            do_guest()
+            return True
+        if raw.lower() in ("x", "signout", "logout") and saved:
+            config.clear_as_code()
+            out(f"{DIM}Signed out{RESET}")
+            continue
+        out(f"{RED}Pick 1 (Login) or 2 (Guest){RESET}")
 
 
 def list_sources() -> list[dict]:
@@ -95,14 +186,14 @@ def list_sources() -> list[dict]:
 
 def screen_sources(script: list[str] | None) -> dict | None:
     while True:
-        out(f"{BOLD}Sources{RESET}  {DIM}(locked DELvEK.net + extras){RESET}")
+        out(f"{BOLD}Sources{RESET}  {DIM}{session_label()}{RESET}")
         sources = list_sources()
         for i, s in enumerate(sources, 1):
             lock = " 🔒" if s.get("locked") else ""
             out(f"  {CYAN}[{i}]{RESET}  {s['name']}{lock}")
             out(f"       {DIM}{s['url']}{RESET}")
         out(f"  {CYAN}[a]{RESET}  Add repo.json URL")
-        out(f"  {CYAN}[c]{RESET}  Set / show AS License")
+        out(f"  {CYAN}[m]{RESET}  Login / Guest")
         out(f"  {CYAN}[q]{RESET}  Quit")
         raw = prompt("> ", script)
         if not raw or raw.lower() in ("q", "quit"):
@@ -112,12 +203,9 @@ def screen_sources(script: list[str] | None) -> dict | None:
             if url:
                 config.add_source(url)
             continue
-        if raw.lower() == "c":
-            current = config.get_as_code()
-            out(f"Current: {current or '(none)'}")
-            nxt = prompt("New AS-… code (Enter keeps): ", script)
-            if nxt:
-                config.set_as_code(nxt)
+        if raw.lower() in ("m", "c"):
+            if not screen_auth(script):
+                return None
             continue
         if raw.isdigit():
             i = int(raw)
@@ -135,7 +223,6 @@ def screen_apps(source: dict, script: list[str] | None) -> SourceApp | None:
         return None
     groups = repo.group_by_bundle(parsed.apps)
     out(f"{BOLD}{parsed.name}{RESET}  {DIM}{len(groups)} apps · {len(parsed.apps)} versions{RESET}")
-    # Cap list for terminal usability
     shown = groups[:80]
     for i, (_bundle, versions) in enumerate(shown, 1):
         app = versions[0]
@@ -174,7 +261,14 @@ def screen_meta(app: SourceApp) -> None:
 
 
 def do_install(app: SourceApp, script: list[str] | None) -> None:
-    ensure_as_code(script)
+    # Guest may only take the HTTPS feed path (no VPS stage).
+    if not ota.is_https(app.download_url) and not require_login(
+        script, why="Non-HTTPS / VPS stage install"
+    ):
+        return
+    if config.is_logged_in() and not config.get_as_code():
+        if not do_login(script):
+            return
     try:
         plan = ota.prepare_install(app, progress=lambda m: out(f"  {DIM}{m}{RESET}") if m else None)
     except Exception as e:
@@ -192,7 +286,9 @@ def do_install(app: SourceApp, script: list[str] | None) -> None:
 
 
 def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
-    code = ensure_as_code(script)
+    if not require_login(script, why="Decrypt"):
+        return
+    code = config.get_as_code()
     if not code:
         out(f"{RED}Decrypt needs an AS License{RESET}")
         return
@@ -298,10 +394,15 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
 def screen_choose(app: SourceApp, script: list[str] | None) -> None:
     while True:
         screen_meta(app)
-        out(f"{BOLD}Choose{RESET}")
+        guest = not config.is_logged_in()
+        out(f"{BOLD}Choose{RESET}  {DIM}{session_label()}{RESET}")
         out(f"  {CYAN}[1]{RESET}  Install (HTTPS genPlist / VPS stage → itms-services)")
-        out(f"  {CYAN}[2]{RESET}  Decrypt latest via decrypt.team (poll + download)")
-        out(f"  {CYAN}[3]{RESET}  Decrypt + stage OTA")
+        if guest:
+            out(f"  {CYAN}[2]{RESET}  Decrypt…          {DIM}Login required{RESET}")
+            out(f"  {CYAN}[3]{RESET}  Decrypt + stage…  {DIM}Login required{RESET}")
+        else:
+            out(f"  {CYAN}[2]{RESET}  Decrypt latest via decrypt.team (poll + download)")
+            out(f"  {CYAN}[3]{RESET}  Decrypt + stage OTA")
         out(f"  {CYAN}[b]{RESET}  Back")
         raw = prompt("> ", script)
         if not raw or raw.lower() in ("b", "back"):
@@ -317,20 +418,19 @@ def screen_choose(app: SourceApp, script: list[str] | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="delvek-boot", description="DELvEK Browse / OTA / decrypt client")
+    parser = argparse.ArgumentParser(prog="delvek", description="DELvEK Browse / OTA / decrypt client")
     parser.add_argument("--version", action="store_true")
-    parser.add_argument(
-        "--script",
-        help="Comma-separated non-interactive choices",
-    )
+    parser.add_argument("--script", help="Comma-separated non-interactive choices")
     parser.add_argument("--set-code", metavar="AS-…", help="Write AS License to config.json and exit")
+    parser.add_argument("--guest", action="store_true", help="Start in Guest mode (skip auth screen)")
+    parser.add_argument("--login", action="store_true", help="Start in Login mode (skip auth screen if code set)")
     args = parser.parse_args(argv)
 
     if args.version:
         out(__version__)
         return 0
     if args.set_code:
-        if not re.match(r"^(AS|UNL)-[0-9A-Fa-f]{5}-[0-9A-Fa-f]{3}-[0-9A-Fa-f]{2}$", args.set_code):
+        if not AS_CODE_RE.match(args.set_code):
             out(f"{RED}Code shape looks wrong (expected AS-XXXXX-XXX-XX){RESET}")
             return 2
         config.set_as_code(args.set_code)
@@ -339,11 +439,18 @@ def main(argv: list[str] | None = None) -> int:
 
     script = [p for p in (args.script or "").split(",") if p] or None
     banner()
-    code = config.get_as_code()
-    if code:
-        out(f"  AS License  {DIM}{code}{RESET}")
+
+    if args.guest:
+        do_guest()
+    elif args.login:
+        if not config.get_as_code() and not do_login(script):
+            return 1
+        config.set_mode("login")
     else:
-        out(f"  AS License  {DIM}not set · Documents/Delvek/config.json{RESET}")
+        if not screen_auth(script):
+            return 0
+
+    out(f"  Session  {DIM}{session_label()}{RESET}")
     out()
 
     while True:
