@@ -692,13 +692,8 @@ struct OnboardingView: View {
         func stamp(_ secs: Double) -> String {
             String(format: "[%.6f] ", secs)
         }
-        func padCenter(_ text: String, width: Int) -> String {
-            let w = max(width, text.count)
-            let left = max(0, (w - text.count) / 2)
-            return String(repeating: " ", count: left) + text
-        }
 
-        // Clean mock body — device facts, checklist, ready. No extra chrome.
+        // Clean FairPlay initializer body — device facts, checklist, ready + license.
         push(stamp(0.210004) + "Device: \(deviceLabel)", .kernel, pause: 0.09)
         push(stamp(0.310006) + "iOS: \(iosLabel)", .kernel, pause: 0.09)
         push(stamp(0.420009) + "CPU: \(cores) cores · \(chip)", .kernel, pause: 0.09)
@@ -719,71 +714,11 @@ struct OnboardingView: View {
         }
         push("", .blank, pause: 0.10)
 
-        // Exact decrypt.team CLI help sheet from Tools/unl-license-api/workerCliBanner.js
-        // (HANDLE_ART + DECRYPT.TEAM + fairplay from the web + cliCommands).
-        let cliArt: [String] = [
-            "#   # ####  ##### ##### ##### #   #",
-            "## ## #   #    #  #     #     #   #",
-            "# # # ####    #   ####  ####  #   #",
-            "#   # #  #   #    #     #      # # ",
-            "#   # #   # ##### ##### #       #  "
-        ]
-        let cliWidth = cliArt.map(\.count).max() ?? 35
-        push("", .blank, pause: 0.06)
-        for line in cliArt {
-            push(line, .art, pause: 0.04)
-        }
-        push(padCenter("DECRYPT.TEAM", width: cliWidth), .wordmark, pause: 0.08)
-        push(padCenter("fairplay from the web", width: cliWidth), .tag, pause: 0.10)
-        push("", .blank, pause: 0.06)
-        push("Base  https://decrypt.team", .info, pause: 0.08)
-        push("", .blank, pause: 0.04)
-        push("CLI   ./scripts/phone-worker.sh <cmd>", .info, pause: 0.06)
-        push("      ./scripts/decrypt <cmd>          (branded alias)", .info, pause: 0.08)
-        push("", .blank, pause: 0.04)
-        push("Commands", .title, pause: 0.08)
-        for (cmd, pause) in [
-            ("  online                         Public capacity (online / busy / armed / idle)", 0.05),
-            ("  stats                          Platform stats (+ phone worker counts)", 0.05),
-            ("  list                           Admin list of installs with worker beats", 0.05),
-            ("  status <code>                  Worker status + pending count", 0.05),
-            ("  beat <code> [options]          Heartbeat (armed / busy / status / job)", 0.05),
-            ("  pending <code>                 Pending web-decrypt jobs", 0.05),
-            ("  queue <code> --adam ID --version-id EVID [--name] [--version]", 0.05),
-            ("  job <id>                       Poll job / download path", 0.05),
-            ("  claim <code> <id>              Claim a pending job", 0.05),
-            ("  listen <code>                  SSE wake stream", 0.05),
-            ("  download <id> [file.ipa]       Download completed IPA", 0.05),
-            ("  watch [seconds] [--workers|--stats]", 0.05)
-        ] as [(String, Double)] {
-            push(cmd, .info, pause: pause)
-        }
-        push("", .blank, pause: 0.04)
-        push("HTTP (same host)", .title, pause: 0.08)
-        for (cmd, pause) in [
-            ("  GET  /cli  or  /v1/worker/help     this banner (text/plain)", 0.05),
-            ("  GET  /v1/worker/online             capacity JSON", 0.05),
-            ("  GET  /v1/platform/stats            landing counters JSON", 0.05),
-            ("  POST /v1/worker/heartbeat          phone keep-alive", 0.05),
-            ("  GET  /v1/worker?code=AS-…          this phone’s status", 0.05),
-            ("  GET  /v1/jobs/pending?code=AS-…    pending jobs", 0.05),
-            ("  GET  /v1/jobs/pending/stream       SSE wake", 0.05),
-            ("  POST /v1/web/decrypt               queue a decrypt", 0.05),
-            ("  GET  /v1/web/decrypt/:id           poll / download path", 0.05),
-            ("  GET  /admin/workers                admin list (bearer)", 0.05)
-        ] as [(String, Double)] {
-            push(cmd, .info, pause: pause)
-        }
-        push("", .blank, pause: 0.04)
-        push("Env   UNL_API_BASE  UNL_ADMIN_TOKEN  UNL_ENV_FILE", .detail, pause: 0.06)
-        push("Tip   curl -sS https://decrypt.team/cli", .detail, pause: 0.08)
-        // Live device code as a worked queue example (same CLI, this phone).
-        push("CLI   ./scripts/decrypt queue \(code) --adam 644831106 --version-id 0", .info, pause: 0.10)
-        push("", .blank, pause: 0.08)
-
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
         push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
         push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.12)
+        push(stamp(1.702032) + "\(code) license code for the account.", .loginCode, pause: 0.14)
+        push("SYSTEM INITIALIZED SUCCESSFULLY", .success, pause: 0.16, highlight: "[✓] ")
 
         return steps
     }
@@ -808,16 +743,25 @@ struct OnboardingView: View {
                                     .id("welcome-cli-cursor")
                             }
 
-                            Color.clear.frame(height: 8).id("welcome-cli-bottom")
+                            // Keep final license / SYSTEM INITIALIZED lines above the Continue dock.
+                            Color.clear.frame(height: 28).id("welcome-cli-bottom")
                         }
                         .padding(.horizontal, 18)
-                        .padding(.top, 18)
-                        .padding(.bottom, 12)
+                        .padding(.top, 14)
+                        .padding(.bottom, 24)
                     }
                 }
                 .onChangeCompat(of: welcomeLogLines.count) { _ in
                     withAnimation(.easeOut(duration: 0.1)) {
                         proxy.scrollTo("welcome-cli-bottom", anchor: .bottom)
+                    }
+                }
+                .onChangeCompat(of: welcomeIntroRunning) { running in
+                    guard !running else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            proxy.scrollTo("welcome-cli-bottom", anchor: .bottom)
+                        }
                     }
                 }
             }
@@ -874,7 +818,19 @@ struct OnboardingView: View {
                 Text(line.text)
                     .foregroundColor(Color.white.opacity(0.9))
                 Spacer(minLength: 8)
-                Text(line.trailing ?? "Ok")
+                if let trailing = line.trailing, !trailing.isEmpty {
+                    Text(trailing)
+                        .foregroundColor(Self.bootGreen)
+                }
+            }
+            .font(mono)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if line.level == .success, let mark = line.highlight {
+            // Final boot seal — green `[✓] SYSTEM INITIALIZED SUCCESSFULLY`
+            HStack(spacing: 0) {
+                Text(mark)
+                    .foregroundColor(Self.bootGreen)
+                Text(line.text)
                     .foregroundColor(Self.bootGreen)
             }
             .font(mono)
