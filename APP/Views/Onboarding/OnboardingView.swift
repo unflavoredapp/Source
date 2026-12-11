@@ -5,12 +5,11 @@
 //  Onboarding flow with hardware fingerprint auto-detect + guest-mode setup.
 //
 //  Phases:
-//    1. detecting     — scanning hardware via AVXIDManager + querying backend
+//    1. detecting     — reserved (first launch skips straight to welcome)
 //    2a. autoDetected — backend recognised this hardware → recover existing MDID
-//    2b. welcome      — first-time launch → show guest-account intro
-//    3. registering   — POSTing the device to /api/register (creates guest entry)
+//    2b. welcome      — app icon glitches into center → bounces to top → features
+//    3. registering   — local guest identity confirm
 //    4. success       — registered as a guest. User can use the app fully now.
-//                       Optionally tap "Link forum account" to bind to a username.
 //    5. error         — registration failed
 //
 //  GUEST ACCOUNT MODEL:
@@ -148,15 +147,22 @@ struct OnboardingView: View {
     // Pulse for the device-scan icon
     @State private var fpIconScale: CGFloat = 1.0
 
-    // Welcome animation
-    @State private var logoScale:       CGFloat = 0.8
-    @State private var logoOpacity:     Double  = 0
-    @State private var featuresOffset:  CGFloat = 50
-    @State private var featuresOpacity: Double  = 0
-    @State private var buttonScale:     CGFloat = 0.9
-    @State private var buttonOpacity:   Double  = 0
+    // Welcome intro choreography — glitch center → bounce top → features → CTA
+    @State private var logoOpacity: Double = 0
+    @State private var logoScale: CGFloat = 0.72
+    @State private var logoVerticalBias: CGFloat = 0.50   // 0.5 = dead center, ~0.16 = top
+    @State private var logoGlitchSplit: CGFloat = 0
+    @State private var logoGlitchJitter: CGSize = .zero
+    @State private var logoGlitchFlash: Double = 0
+    @State private var featureVisible: [Bool] = [false, false, false]
+    @State private var footerOpacity: Double = 0
+    @State private var buttonScale: CGFloat = 0.92
+    @State private var buttonOpacity: Double = 0
+    @State private var welcomeIntroRunning = false
 
     private let maxRetries = 3
+    private let welcomeLogoSize: CGFloat = 148
+    private let welcomeTopBias: CGFloat = 0.18
 
     /// Bumped so existing installs see this guest-mode onboarding once.
     static let completedKey = "MSign.onboarding.completed.v2"
@@ -557,91 +563,147 @@ struct OnboardingView: View {
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // MARK: - 2b. Welcome Screen — uses msign_logo.jpg
+    // MARK: - 2b. Welcome Screen — icon glitch → top bounce → features
     // ═══════════════════════════════════════════════════════════════════
 
+    private var welcomeFeatures: [(icon: String, title: String, subtitle: String)] {
+        [
+            ("lock.open.fill", "Decrypt apps", "FairPlay + Store versions, on-device or worker"),
+            ("arrow.down.app.fill", "Sign + Install", "Full app features, no account required"),
+            ("touchid", "\(AirShareBrand.deviceIdLabel) · \(AirShareBrand.licenseName)", "Device identity with no email or password")
+        ]
+    }
+
     var welcomeScreen: some View {
-        VStack(spacing: 0) {
-            Spacer()
+        GeometryReader { geo in
+            let midX = geo.size.width * 0.5
+            let logoY = geo.size.height * logoVerticalBias
+            let contentTop = geo.size.height * welcomeTopBias + welcomeLogoSize * 0.55 + 28
 
-            // ── Brand image (MS / DELvEK split) ─────────────────────────
-            VStack(spacing: 16) {
-                Group {
-                    if let img = UIImage(named: "msign_logo") {
-                        Image(uiImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 180, height: 180)
-                            .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 36, style: .continuous)
-                                    .strokeBorder(accent.opacity(0.3), lineWidth: 1)
+            ZStack {
+                // Scanline flash during glitch
+                if logoGlitchFlash > 0.02 {
+                    Color.white.opacity(logoGlitchFlash * 0.08)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+
+                // Features + footer live under the settled logo
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: max(0, contentTop))
+
+                    VStack(spacing: 22) {
+                        ForEach(Array(welcomeFeatures.enumerated()), id: \.offset) { index, item in
+                            FeatureRow(
+                                icon: item.icon,
+                                title: item.title,
+                                subtitle: item.subtitle,
+                                accent: accent
                             )
-                            .shadow(color: accent.opacity(0.4), radius: 24, x: 0, y: 8)
-                    } else {
-                        // Fallback if asset missing
-                        Image(systemName: "signature.zh")
-                            .font(.system(size: 80, weight: .bold))
-                            .foregroundColor(accent)
-                            .frame(width: 180, height: 180)
-                            .background(RoundedRectangle(cornerRadius: 36).fill(accent.opacity(0.2)))
+                            .opacity(featureVisible[index] ? 1 : 0)
+                            .offset(y: featureVisible[index] ? 0 : 28)
+                        }
                     }
-                }
-                .scaleEffect(logoScale)
-                .opacity(logoOpacity)
-            }
-            .padding(.bottom, 48)
+                    .padding(.horizontal, 36)
 
-            // ── Features (same top/bottom chrome; updated middle capabilities) ─
-            VStack(spacing: 26) {
-                // `touchid` — `fingerprint` is not a reliable SF Symbol and rendered blank.
-                FeatureRow(icon: "lock.open.fill",
-                           title: "Decrypt apps",
-                           subtitle: "FairPlay + Store versions, on-device or worker")
-                FeatureRow(icon: "arrow.down.app.fill",
-                           title: "Sign + Install",
-                           subtitle: "Full app features, no account required")
-                FeatureRow(icon: "touchid",
-                           title: "\(AirShareBrand.deviceIdLabel) · \(AirShareBrand.licenseName)",
-                           subtitle: "Device identity with no email or password")
-            }
-            .offset(y: featuresOffset)
-            .opacity(featuresOpacity)
-            .padding(.horizontal, 36)
+                    Spacer(minLength: 16)
 
-            Spacer()
+                    VStack(spacing: 16) {
+                        VStack(spacing: 4) {
+                            Text("\(AirShareBrand.delvekDomain) | Trusted Daily for Sideloaders")
+                                .font(.system(size: 13)).foregroundColor(.gray)
+                            HStack(spacing: 4) {
+                                Text("connect with us at").foregroundColor(.gray)
+                                Link(AirShareBrand.domain, destination: AirShareBrand.siteURL)
+                                    .foregroundColor(accent)
+                                Text("|").foregroundColor(.gray)
+                                Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
+                                    .foregroundColor(accent)
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                        }
+                        .opacity(footerOpacity)
 
-            // ── Bottom CTA ───────────────────────────────────────────────
-            VStack(spacing: 16) {
-                VStack(spacing: 4) {
-                    Text("\(AirShareBrand.delvekDomain) | Trusted Daily for Sideloaders")
-                        .font(.system(size: 13)).foregroundColor(.gray)
-                    HStack(spacing: 4) {
-                        Text("connect with us at").foregroundColor(.gray)
-                        Link(AirShareBrand.domain, destination: AirShareBrand.siteURL)
-                            .foregroundColor(accent)
-                        Text("|").foregroundColor(.gray)
-                        Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
-                            .foregroundColor(accent)
+                        Button(action: handleGetStarted) {
+                            HStack(spacing: 8) {
+                                Text("Continue")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 16, weight: .semibold))
+                            }
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 56)
+                            .background(
+                                LinearGradient(
+                                    colors: [accent, accent.opacity(0.8)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                        }
+                        .scaleEffect(buttonScale)
+                        .opacity(buttonOpacity)
+                        .padding(.horizontal, 32)
                     }
-                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.bottom, 36)
                 }
 
-                Button(action: handleGetStarted) {
-                    HStack(spacing: 8) {
-                        Text("Continue")
-                            .font(.system(size: 18, weight: .semibold))
-                        Image(systemName: "arrow.right").font(.system(size: 16, weight: .semibold))
-                    }
-                    .foregroundColor(.white).frame(maxWidth: .infinity).frame(height: 56)
-                    .background(LinearGradient(colors: [accent, accent.opacity(0.8)],
-                                              startPoint: .leading, endPoint: .trailing))
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                }
-                .scaleEffect(buttonScale).opacity(buttonOpacity)
-                .padding(.horizontal, 32)
+                // App icon — free-floating so it can glitch in the center then bounce up.
+                welcomeBrandMark
+                    .frame(width: welcomeLogoSize, height: welcomeLogoSize)
+                    .scaleEffect(logoScale)
+                    .opacity(logoOpacity)
+                    .offset(x: logoGlitchJitter.width, y: logoGlitchJitter.height)
+                    .position(x: midX, y: logoY)
+                    .allowsHitTesting(false)
             }
-            .padding(.bottom, 36)
+        }
+    }
+
+    /// App mark with RGB-split glitch layers during the center intro.
+    @ViewBuilder
+    private var welcomeBrandMark: some View {
+        let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        ZStack {
+            if logoGlitchSplit > 0.5 {
+                welcomeBrandImage
+                    .opacity(0.55)
+                    .colorMultiply(Color(red: 1, green: 0.15, blue: 0.25))
+                    .offset(x: -logoGlitchSplit, y: logoGlitchSplit * 0.15)
+                    .blendMode(.screen)
+                welcomeBrandImage
+                    .opacity(0.55)
+                    .colorMultiply(Color(red: 0.15, green: 0.85, blue: 1))
+                    .offset(x: logoGlitchSplit, y: -logoGlitchSplit * 0.12)
+                    .blendMode(.screen)
+            }
+
+            welcomeBrandImage
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(accent.opacity(0.35), lineWidth: 1))
+                .shadow(color: accent.opacity(logoOpacity * 0.45), radius: 22, x: 0, y: 8)
+        }
+    }
+
+    @ViewBuilder
+    private var welcomeBrandImage: some View {
+        if UIImage(named: "AppLogo") != nil {
+            Image("AppLogo")
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+        } else if let img = UIImage(named: "msign_logo") {
+            Image(uiImage: img)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+        } else {
+            ZStack {
+                accent.opacity(0.2)
+                Image(systemName: "app.fill")
+                    .font(.system(size: 64, weight: .bold))
+                    .foregroundColor(accent)
+            }
         }
     }
 
@@ -874,19 +936,13 @@ struct OnboardingView: View {
     // ═══════════════════════════════════════════════════════════════════
 
     func startDetection() {
-        startDotAnimation()
         let log = fingerprint.log
         deviceDescription = "\(log.deviceModel) · iOS \(log.systemVersion)"
-
-        // Identity is fully local — mint/confirm MDID via InstallFingerprintStore
-        // and go straight to the welcome screen (exact pasted guest-mode path).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-            dotTimer?.invalidate()
-            detectedAVXID = fingerprint.code
-            detectedTierEmoji = ""
-            withAnimation { phase = .welcome }
-            animateWelcomeScreen()
-        }
+        detectedAVXID = fingerprint.code
+        detectedTierEmoji = ""
+        // First paint is the welcome glitch intro — no detecting splash.
+        phase = .welcome
+        animateWelcomeScreen()
     }
 
     func confirmAutoDetect() {
@@ -905,14 +961,84 @@ struct OnboardingView: View {
     // MARK: - Welcome animation
 
     func animateWelcomeScreen() {
-        withAnimation(.spring(response: 0.8, dampingFraction: 0.7).delay(0.15)) {
-            logoScale = 1.0; logoOpacity = 1.0
+        guard !welcomeIntroRunning else { return }
+        welcomeIntroRunning = true
+
+        // Reset choreography for re-entry (e.g. proceedAsNew).
+        logoOpacity = 0
+        logoScale = 0.62
+        logoVerticalBias = 0.50
+        logoGlitchSplit = 0
+        logoGlitchJitter = .zero
+        logoGlitchFlash = 0
+        featureVisible = [false, false, false]
+        footerOpacity = 0
+        buttonScale = 0.92
+        buttonOpacity = 0
+
+        // 1) Glitch into the center frame
+        withAnimation(.easeOut(duration: 0.18)) {
+            logoOpacity = 1
+            logoScale = 1.08
+            logoGlitchSplit = 10
+            logoGlitchFlash = 1
         }
-        withAnimation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.4)) {
-            featuresOffset = 0; featuresOpacity = 1.0
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+
+        // Chromatic / jitter pulses
+        let glitchBeats: [(Double, CGFloat, CGSize, Double)] = [
+            (0.10, 14, CGSize(width: -5, height: 2), 0.85),
+            (0.20, 4,  CGSize(width: 6, height: -3), 0.25),
+            (0.30, 12, CGSize(width: -3, height: 4), 0.70),
+            (0.42, 3,  CGSize(width: 2, height: -1), 0.15),
+            (0.52, 8,  CGSize(width: -4, height: 1), 0.45),
+            (0.64, 0,  .zero, 0)
+        ]
+        for beat in glitchBeats {
+            DispatchQueue.main.asyncAfter(deadline: .now() + beat.0) {
+                withAnimation(.easeInOut(duration: 0.07)) {
+                    logoGlitchSplit = beat.1
+                    logoGlitchJitter = beat.2
+                    logoGlitchFlash = beat.3
+                    logoScale = beat.1 == 0 ? 1.0 : 1.04
+                }
+                if beat.1 > 6 {
+                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                }
+            }
         }
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.7)) {
-            buttonScale = 1.0; buttonOpacity = 1.0
+
+        // 2) Bounce from center up to the top
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.78) {
+            withAnimation(.spring(response: 0.62, dampingFraction: 0.68, blendDuration: 0.1)) {
+                logoVerticalBias = welcomeTopBias
+                logoScale = 1.0
+                logoGlitchSplit = 0
+                logoGlitchJitter = .zero
+                logoGlitchFlash = 0
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+
+        // 3) Feature rows stagger in under the settled mark
+        for index in 0..<welcomeFeatures.count {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.12 + Double(index) * 0.14) {
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.82)) {
+                    featureVisible[index] = true
+                }
+            }
+        }
+
+        // 4) Footer + Continue
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
+            withAnimation(.easeOut(duration: 0.35)) {
+                footerOpacity = 1
+            }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) {
+                buttonScale = 1
+                buttonOpacity = 1
+            }
+            welcomeIntroRunning = false
         }
     }
 
@@ -992,21 +1118,26 @@ struct AutoDetectRow: View {
 }
 
 struct FeatureRow: View {
-    let icon: String; let title: String; let subtitle: String
+    let icon: String
+    let title: String
+    let subtitle: String
+    var accent: Color = .orange
+
     var body: some View {
         HStack(spacing: 18) {
             Image(systemName: icon)
                 .font(.system(size: 24, weight: .semibold))
-                .foregroundColor(.orange)
+                .foregroundColor(accent)
                 .frame(width: 50, height: 50)
-                .background(Circle().fill(Color.orange.opacity(0.15)))
+                .background(Circle().fill(accent.opacity(0.15)))
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
                 Text(subtitle)
-                    .font(.system(size: 13)).foregroundColor(.gray).lineLimit(2)
+                    .font(.system(size: 13)).foregroundColor(.gray)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
     }
 }
