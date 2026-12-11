@@ -575,7 +575,29 @@ struct OnboardingView: View {
         let brand = AirShareBrand.displayName
         let dbidLabel = AirShareBrand.deviceIdLabel
         let license = AirShareBrand.licenseName
-        let code = effectiveMDID.isEmpty ? "DB-······-··" : effectiveMDID
+        let log = fingerprint.log
+        let model = log.deviceModel.isEmpty ? UIDevice.current.model : log.deviceModel
+        let ios = log.systemVersion.isEmpty ? UIDevice.current.systemVersion : log.systemVersion
+        let code = {
+            let c = effectiveMDID.isEmpty ? log.code : effectiveMDID
+            return c.isEmpty ? "DB-······-··" : c
+        }()
+        let bundle = log.bundleID.isEmpty
+            ? (Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID)
+            : log.bundleID
+        let version = log.version.isEmpty ? "0" : log.version
+        let build = log.build.isEmpty ? "0" : log.build
+        let memBytes = ProcessInfo.processInfo.physicalMemory
+        let memEnd = memBytes > 0x00100000
+            ? String(format: "0x%08llX", memBytes - 1)
+            : "0x0DEFAFFF"
+        let memGB = String(format: "%.1f", Double(memBytes) / 1_073_741_824.0)
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        let vendorShort: String = {
+            let v = log.vendorID.replacingOccurrences(of: "-", with: "")
+            guard v.count >= 8 else { return v.isEmpty ? "unknown" : v }
+            return String(v.prefix(8)).uppercased()
+        }()
         var steps: [WelcomeCliStep] = []
 
         func push(_ text: String, _ level: WelcomeCliLevel, pause: Double, highlight: String? = nil) {
@@ -596,13 +618,14 @@ struct OnboardingView: View {
         push(padCenter("fairplay from the device", width: 35), .tag, pause: 0.10)
         push("", .blank, pause: 0.08)
 
-        push(stamp(0.210004) + "fairplay0 [\(brand)] Assuming SINF cache: write through", .kernel, pause: 0.10)
-        push(stamp(0.310006) + "Logical Volume \"guest\" contains a filesystem of type fairplay.", .kernel, pause: 0.10)
-        push(stamp(0.884012) + "init_memory_mapping: [mem 0x00100000-0x0defafff]", .kernel, pause: 0.10)
-        push(stamp(0.910014) + "FairPlay-DMA: Using software bounce buffering for io-tlb", .kernel, pause: 0.10)
+        push(stamp(0.210004) + "fairplay0 [\(model)] Assuming SINF cache: write through", .kernel, pause: 0.10)
+        push(stamp(0.310006) + "Logical Volume \"guest\" contains a filesystem of type fairplay (iOS \(ios)).", .kernel, pause: 0.10)
+        push(stamp(0.884012) + "init_memory_mapping: [mem 0x00100000-\(memEnd)] · \(memGB) GB", .kernel, pause: 0.10)
+        push(stamp(0.910014) + "FairPlay-DMA: \(cores) cores · software bounce buffering for io-tlb", .kernel, pause: 0.10)
+        push(stamp(0.982016) + "vendor \(vendorShort) · \(bundle)", .kernel, pause: 0.10)
         push("", .blank, pause: 0.06)
 
-        push(" Attempting to mount FairPlay decrypt fuse.", .started, pause: 0.16, highlight: "Started:")
+        push(" Attempting to mount FairPlay decrypt fuse on \(model).", .started, pause: 0.16, highlight: "Started:")
         push("", .blank, pause: 0.06)
 
         // Three capability slides as status: Ok lines
@@ -611,12 +634,12 @@ struct OnboardingView: View {
         push(" \(dbidLabel) · \(license) — device identity, no email or password", .statusOk, pause: 0.18, highlight: "status: Ok")
         push("", .blank, pause: 0.08)
 
-        push(stamp(1.442018) + "Scanning FairPlay capabilities for guest shell…", .kernel, pause: 0.10)
+        push(stamp(1.442018) + "Scanning FairPlay capabilities on \(model)…", .kernel, pause: 0.10)
         push(stamp(1.510022) + "Monitoring of \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
-        push(stamp(1.602028) + "cli    \(brand) — fairplay from the device", .kernel, pause: 0.10)
+        push(stamp(1.602028) + "cli    \(brand) \(version) (\(build)) — fairplay from the device", .kernel, pause: 0.10)
         push("", .blank, pause: 0.08)
 
-        push("Mounted device FairPlay: delvek00 login:", .login, pause: 0.14)
+        push("Mounted device FairPlay: \(model) login:", .login, pause: 0.14)
         push(code, .loginCode, pause: 0.16)
         push("_ _ _ _ _ _ _ _ _ _ _ _", .dots, pause: 0.12)
 
@@ -974,7 +997,7 @@ struct OnboardingView: View {
         deviceDescription = "\(log.deviceModel) · iOS \(log.systemVersion)"
         detectedAVXID = fingerprint.code
         detectedTierEmoji = ""
-        // First paint is the welcome glitch intro — no detecting splash.
+        // First paint is the FairPlay boot welcome — no detecting splash.
         phase = .welcome
         animateWelcomeScreen()
     }
