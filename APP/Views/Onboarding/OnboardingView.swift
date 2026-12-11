@@ -7,21 +7,18 @@
 //  Phases:
 //    1. detecting     — reserved (first launch skips straight to welcome)
 //    2a. autoDetected — backend recognised this hardware → recover existing MDID
-//    2b. welcome      — app icon glitches into center → bounces to top → features
+//    2b. welcome      — terminal CLI mock (DELvEK ASCII + decrypt-style logs)
 //    3. registering   — local guest identity confirm
 //    4. success       — registered as a guest. User can use the app fully now.
 //    5. error         — registration failed
 //
 //  GUEST ACCOUNT MODEL:
-//  Every device gets an MDID (MS-XXXXXX-XX) at first launch. That MDID is
+//  Every device gets a DBID (DB-XXXXXX-XX) at first launch. That DBID is
 //  the user's guest identity — no email, no username, no password. They
-//  can use every feature of the app immediately. If they later want to
-//  post on the forum or sync across devices, they tap "Link forum account"
-//  which opens msign.party/register.php?mdid=... — the existing custom
-//  register page captures the MDID and binds it to a new forum username.
+//  can use every feature of the app immediately.
 //
 //  ASSETS REQUIRED IN BUNDLE:
-//    msign_logo.jpg  — the MS / DELvEK split image (1024x1024)
+//    msign_logo.jpg  — brand mark (1024x1024)
 //    msign_anim.mp4  — the looping animation (476x464)
 //
 
@@ -147,22 +144,16 @@ struct OnboardingView: View {
     // Pulse for the device-scan icon
     @State private var fpIconScale: CGFloat = 1.0
 
-    // Welcome intro choreography — glitch center → bounce top → features → CTA
-    @State private var logoOpacity: Double = 0
-    @State private var logoScale: CGFloat = 0.72
-    @State private var logoVerticalBias: CGFloat = 0.50   // 0.5 = dead center, ~0.16 = top
-    @State private var logoGlitchSplit: CGFloat = 0
-    @State private var logoGlitchJitter: CGSize = .zero
-    @State private var logoGlitchFlash: Double = 0
-    @State private var featureVisible: [Bool] = [false, false, false]
+    // Welcome intro — terminal CLI mock (ASCII + typed decrypt logs)
+    @State private var welcomeLogLines: [WelcomeCliLine] = []
+    @State private var welcomeCursorVisible = true
     @State private var footerOpacity: Double = 0
     @State private var buttonScale: CGFloat = 0.92
     @State private var buttonOpacity: Double = 0
     @State private var welcomeIntroRunning = false
+    @State private var welcomeCursorTimer: Timer?
 
     private let maxRetries = 3
-    private let welcomeLogoSize: CGFloat = 148
-    private let welcomeTopBias: CGFloat = 0.18
 
     /// Bumped so existing installs see this guest-mode onboarding once.
     static let completedKey = "MSign.onboarding.completed.v2"
@@ -203,7 +194,10 @@ struct OnboardingView: View {
             .animation(.spring(response: 0.5, dampingFraction: 0.8), value: phase)
         }
         .onAppear { startDetection() }
-        .onDisappear { dotTimer?.invalidate() }
+        .onDisappear {
+            dotTimer?.invalidate()
+            welcomeCursorTimer?.invalidate()
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -563,147 +557,186 @@ struct OnboardingView: View {
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // MARK: - 2b. Welcome Screen — icon glitch → top bounce → features
+    // MARK: - 2b. Welcome Screen — decrypt CLI terminal mock
     // ═══════════════════════════════════════════════════════════════════
 
-    private var welcomeFeatures: [(icon: String, title: String, subtitle: String)] {
-        [
-            ("lock.open.fill", "Decrypt apps", "FairPlay + Store versions, on-device or worker"),
-            ("arrow.down.app.fill", "Sign + Install", "Full app features, no account required"),
-            ("touchid", "\(AirShareBrand.deviceIdLabel) · \(AirShareBrand.licenseName)", "Device identity with no email or password")
-        ]
+    /// Same # glyph style as `Tools/unl-license-api/workerCliBanner.js` HANDLE_ART.
+    private static let delvekAsciiArt: [String] = [
+        "####  ##### #     #   # ##### #   #",
+        "#   # #     #     #   # #     #  # ",
+        "#   # ####  #     #   # ####  ###  ",
+        "#   # #     #      # #  #     #  # ",
+        "####  ##### #####   #   ##### #   #"
+    ]
+
+    private var welcomeCliScript: [(text: String, level: WelcomeCliLevel, pause: Double)] {
+        let brand = AirShareBrand.displayName
+        let dbid = AirShareBrand.deviceIdLabel
+        let license = AirShareBrand.licenseName
+        var steps: [(String, WelcomeCliLevel, Double)] = []
+
+        for line in Self.delvekAsciiArt {
+            steps.append((line, .art, 0.04))
+        }
+        steps.append(("", .detail, 0.06))
+        steps.append((padCenter(brand.uppercased(), width: 35), .wordmark, 0.10))
+        steps.append((padCenter("fairplay · sign · install", width: 35), .tag, 0.12))
+        steps.append(("───────────────────────────────────", .detail, 0.12))
+        steps.append(("▸ BOOT  \(brand) guest shell", .phase, 0.16))
+        steps.append(("mode   on-device decrypt · terminal-parity", .info, 0.12))
+        steps.append(("cli    \(brand) — fairplay from the device", .info, 0.12))
+        steps.append(("note   loading capabilities…", .info, 0.18))
+        steps.append(("", .detail, 0.08))
+
+        // The three former feature slides — as decrypt log lines.
+        steps.append(("ok     Decrypt apps", .success, 0.14))
+        steps.append(("       FairPlay + Store versions, on-device or worker", .detail, 0.14))
+        steps.append(("ok     Sign + Install", .success, 0.14))
+        steps.append(("       Full app features, no account required", .detail, 0.14))
+        steps.append(("ok     \(dbid) · \(license)", .success, 0.14))
+        steps.append(("       Device identity with no email or password", .detail, 0.16))
+        steps.append(("", .detail, 0.08))
+        steps.append(("▸ READY  \(brand) · continue when ready", .phase, 0.14))
+
+        return steps.map { ($0.0, $0.1, $0.2) }
+    }
+
+    private func padCenter(_ text: String, width: Int) -> String {
+        let w = max(width, text.count)
+        let left = max(0, (w - text.count) / 2)
+        return String(repeating: " ", count: left) + text
     }
 
     var welcomeScreen: some View {
-        GeometryReader { geo in
-            let midX = geo.size.width * 0.5
-            let logoY = geo.size.height * logoVerticalBias
-            let contentTop = geo.size.height * welcomeTopBias + welcomeLogoSize * 0.55 + 28
+        VStack(spacing: 0) {
+            welcomeTerminalChrome
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
 
-            ZStack {
-                // Scanline flash during glitch
-                if logoGlitchFlash > 0.02 {
-                    Color.white.opacity(logoGlitchFlash * 0.08)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
+            Spacer(minLength: 12)
 
-                // Features + footer live under the settled logo
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: max(0, contentTop))
-
-                    VStack(spacing: 22) {
-                        ForEach(Array(welcomeFeatures.enumerated()), id: \.offset) { index, item in
-                            FeatureRow(
-                                icon: item.icon,
-                                title: item.title,
-                                subtitle: item.subtitle,
-                                accent: accent
-                            )
-                            .opacity(featureVisible[index] ? 1 : 0)
-                            .offset(y: featureVisible[index] ? 0 : 28)
-                        }
+            VStack(spacing: 14) {
+                VStack(spacing: 4) {
+                    Text("\(AirShareBrand.delvekDomain) | Trusted Daily for Sideloaders")
+                        .font(.system(size: 13))
+                        .foregroundColor(.gray)
+                    HStack(spacing: 4) {
+                        Text("connect with us at").foregroundColor(.gray)
+                        Link(AirShareBrand.domain, destination: AirShareBrand.siteURL)
+                            .foregroundColor(accent)
+                        Text("|").foregroundColor(.gray)
+                        Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
+                            .foregroundColor(accent)
                     }
-                    .padding(.horizontal, 36)
-
-                    Spacer(minLength: 16)
-
-                    VStack(spacing: 16) {
-                        VStack(spacing: 4) {
-                            Text("\(AirShareBrand.delvekDomain) | Trusted Daily for Sideloaders")
-                                .font(.system(size: 13)).foregroundColor(.gray)
-                            HStack(spacing: 4) {
-                                Text("connect with us at").foregroundColor(.gray)
-                                Link(AirShareBrand.domain, destination: AirShareBrand.siteURL)
-                                    .foregroundColor(accent)
-                                Text("|").foregroundColor(.gray)
-                                Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
-                                    .foregroundColor(accent)
-                            }
-                            .font(.system(size: 13, weight: .semibold))
-                        }
-                        .opacity(footerOpacity)
-
-                        Button(action: handleGetStarted) {
-                            HStack(spacing: 8) {
-                                Text("Continue")
-                                    .font(.system(size: 18, weight: .semibold))
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 16, weight: .semibold))
-                            }
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 56)
-                            .background(
-                                LinearGradient(
-                                    colors: [accent, accent.opacity(0.8)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                        }
-                        .scaleEffect(buttonScale)
-                        .opacity(buttonOpacity)
-                        .padding(.horizontal, 32)
-                    }
-                    .padding(.bottom, 36)
+                    .font(.system(size: 13, weight: .semibold))
                 }
+                .opacity(footerOpacity)
 
-                // App icon — free-floating so it can glitch in the center then bounce up.
-                welcomeBrandMark
-                    .frame(width: welcomeLogoSize, height: welcomeLogoSize)
-                    .scaleEffect(logoScale)
-                    .opacity(logoOpacity)
-                    .offset(x: logoGlitchJitter.width, y: logoGlitchJitter.height)
-                    .position(x: midX, y: logoY)
-                    .allowsHitTesting(false)
+                Button(action: handleGetStarted) {
+                    HStack(spacing: 8) {
+                        Text("Continue")
+                            .font(.system(size: 18, weight: .semibold))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .background(
+                        LinearGradient(
+                            colors: [accent, accent.opacity(0.8)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                }
+                .scaleEffect(buttonScale)
+                .opacity(buttonOpacity)
+                .disabled(buttonOpacity < 0.5)
+                .padding(.horizontal, 32)
             }
+            .padding(.bottom, 36)
         }
     }
 
-    /// App mark with RGB-split glitch layers during the center intro.
-    @ViewBuilder
-    private var welcomeBrandMark: some View {
-        let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
-        ZStack {
-            if logoGlitchSplit > 0.5 {
-                welcomeBrandImage
-                    .opacity(0.55)
-                    .colorMultiply(Color(red: 1, green: 0.15, blue: 0.25))
-                    .offset(x: -logoGlitchSplit, y: logoGlitchSplit * 0.15)
-                    .blendMode(.screen)
-                welcomeBrandImage
-                    .opacity(0.55)
-                    .colorMultiply(Color(red: 0.15, green: 0.85, blue: 1))
-                    .offset(x: logoGlitchSplit, y: -logoGlitchSplit * 0.12)
-                    .blendMode(.screen)
+    private var welcomeTerminalChrome: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Circle().fill(Color.red.opacity(0.75)).frame(width: 8, height: 8)
+                Circle().fill(Color.yellow.opacity(0.75)).frame(width: 8, height: 8)
+                Circle().fill(Color.green.opacity(0.75)).frame(width: 8, height: 8)
+                Spacer(minLength: 8)
+                Text("decrypt · \(AirShareBrand.displayName)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.45))
+                Spacer(minLength: 8)
+                Color.clear.frame(width: 36, height: 8)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.04))
 
-            welcomeBrandImage
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(accent.opacity(0.35), lineWidth: 1))
-                .shadow(color: accent.opacity(logoOpacity * 0.45), radius: 22, x: 0, y: 8)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(welcomeLogLines) { line in
+                            Text(line.text.isEmpty ? " " : line.text)
+                                .font(.system(size: line.level == .art || line.level == .wordmark ? 9.5 : 11,
+                                              weight: line.level == .wordmark ? .bold : .regular,
+                                              design: .monospaced))
+                                .foregroundColor(welcomeColor(for: line.level))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.55)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(line.id)
+                        }
+
+                        if welcomeIntroRunning {
+                            HStack(spacing: 0) {
+                                Text("█")
+                                    .font(.system(size: 11, weight: .regular, design: .monospaced))
+                                    .foregroundColor(accent.opacity(welcomeCursorVisible ? 0.95 : 0.15))
+                                Spacer(minLength: 0)
+                            }
+                            .id("welcome-cli-cursor")
+                        }
+
+                        Color.clear.frame(height: 4).id("welcome-cli-bottom")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                }
+                .onChangeCompat(of: welcomeLogLines.count) { _ in
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        proxy.scrollTo("welcome-cli-bottom", anchor: .bottom)
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
         }
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(white: 0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(accent.opacity(0.28), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: accent.opacity(0.18), radius: 18, x: 0, y: 8)
     }
 
-    @ViewBuilder
-    private var welcomeBrandImage: some View {
-        if UIImage(named: "AppLogo") != nil {
-            Image("AppLogo")
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } else if let img = UIImage(named: "msign_logo") {
-            Image(uiImage: img)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } else {
-            ZStack {
-                accent.opacity(0.2)
-                Image(systemName: "app.fill")
-                    .font(.system(size: 64, weight: .bold))
-                    .foregroundColor(accent)
-            }
+    private func welcomeColor(for level: WelcomeCliLevel) -> Color {
+        switch level {
+        case .art: return accent
+        case .wordmark: return accent
+        case .tag: return Color(white: 0.55)
+        case .phase: return .cyan
+        case .info: return Color.white.opacity(0.82)
+        case .detail: return Color.white.opacity(0.42)
+        case .success: return .green
+        case .warning: return .orange
         }
     }
 
@@ -958,87 +991,50 @@ struct OnboardingView: View {
         animateWelcomeScreen()
     }
 
-    // MARK: - Welcome animation
+    // MARK: - Welcome animation (CLI terminal mock)
 
     func animateWelcomeScreen() {
         guard !welcomeIntroRunning else { return }
         welcomeIntroRunning = true
-
-        // Reset choreography for re-entry (e.g. proceedAsNew).
-        logoOpacity = 0
-        logoScale = 0.62
-        logoVerticalBias = 0.50
-        logoGlitchSplit = 0
-        logoGlitchJitter = .zero
-        logoGlitchFlash = 0
-        featureVisible = [false, false, false]
+        welcomeLogLines = []
         footerOpacity = 0
         buttonScale = 0.92
         buttonOpacity = 0
+        welcomeCursorVisible = true
 
-        // 1) Glitch into the center frame
-        withAnimation(.easeOut(duration: 0.18)) {
-            logoOpacity = 1
-            logoScale = 1.08
-            logoGlitchSplit = 10
-            logoGlitchFlash = 1
+        welcomeCursorTimer?.invalidate()
+        welcomeCursorTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { _ in
+            welcomeCursorVisible.toggle()
         }
+
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
 
-        // Chromatic / jitter pulses
-        let glitchBeats: [(Double, CGFloat, CGSize, Double)] = [
-            (0.10, 14, CGSize(width: -5, height: 2), 0.85),
-            (0.20, 4,  CGSize(width: 6, height: -3), 0.25),
-            (0.30, 12, CGSize(width: -3, height: 4), 0.70),
-            (0.42, 3,  CGSize(width: 2, height: -1), 0.15),
-            (0.52, 8,  CGSize(width: -4, height: 1), 0.45),
-            (0.64, 0,  .zero, 0)
-        ]
-        for beat in glitchBeats {
-            DispatchQueue.main.asyncAfter(deadline: .now() + beat.0) {
-                withAnimation(.easeInOut(duration: 0.07)) {
-                    logoGlitchSplit = beat.1
-                    logoGlitchJitter = beat.2
-                    logoGlitchFlash = beat.3
-                    logoScale = beat.1 == 0 ? 1.0 : 1.04
+        var elapsed = 0.08
+        let script = welcomeCliScript
+        for (index, step) in script.enumerated() {
+            elapsed += step.pause
+            let delay = elapsed
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                welcomeLogLines.append(WelcomeCliLine(text: step.text, level: step.level))
+                if step.level == .success || step.level == .phase {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
-                if beat.1 > 6 {
-                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-                }
-            }
-        }
-
-        // 2) Bounce from center up to the top
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.78) {
-            withAnimation(.spring(response: 0.62, dampingFraction: 0.68, blendDuration: 0.1)) {
-                logoVerticalBias = welcomeTopBias
-                logoScale = 1.0
-                logoGlitchSplit = 0
-                logoGlitchJitter = .zero
-                logoGlitchFlash = 0
-            }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
-
-        // 3) Feature rows stagger in under the settled mark
-        for index in 0..<welcomeFeatures.count {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.12 + Double(index) * 0.14) {
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.82)) {
-                    featureVisible[index] = true
+                if index == script.count - 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                        welcomeCursorTimer?.invalidate()
+                        welcomeCursorTimer = nil
+                        welcomeIntroRunning = false
+                        withAnimation(.easeOut(duration: 0.35)) {
+                            footerOpacity = 1
+                        }
+                        withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) {
+                            buttonScale = 1
+                            buttonOpacity = 1
+                        }
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
                 }
             }
-        }
-
-        // 4) Footer + Continue
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
-            withAnimation(.easeOut(duration: 0.35)) {
-                footerOpacity = 1
-            }
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) {
-                buttonScale = 1
-                buttonOpacity = 1
-            }
-            welcomeIntroRunning = false
         }
     }
 
@@ -1117,29 +1113,21 @@ struct AutoDetectRow: View {
     }
 }
 
-struct FeatureRow: View {
-    let icon: String
-    let title: String
-    let subtitle: String
-    var accent: Color = .orange
+enum WelcomeCliLevel {
+    case art
+    case wordmark
+    case tag
+    case phase
+    case info
+    case detail
+    case success
+    case warning
+}
 
-    var body: some View {
-        HStack(spacing: 18) {
-            Image(systemName: icon)
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundColor(accent)
-                .frame(width: 50, height: 50)
-                .background(Circle().fill(accent.opacity(0.15)))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
-                Text(subtitle)
-                    .font(.system(size: 13)).foregroundColor(.gray)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-    }
+struct WelcomeCliLine: Identifiable {
+    let id = UUID()
+    let text: String
+    let level: WelcomeCliLevel
 }
 
 struct ConfettiPiece: Identifiable {
