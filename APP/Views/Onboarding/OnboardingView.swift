@@ -1231,24 +1231,8 @@ struct OnboardingView: View {
 
             await appendWelcomeStep(
                 WelcomeCliStep(text: "SYSTEM INITIALIZED SUCCESSFULLY", level: .success, pause: 0.14, highlight: "[✓] "),
-                progress: 0.96
+                progress: 1.0
             )
-
-            // Tiny boot signature — leave black space below.
-            let rule = String(repeating: "─", count: 28)
-            let seal: [WelcomeCliStep] = [
-                WelcomeCliStep(text: "", level: .blank, pause: 0.08),
-                WelcomeCliStep(text: rule, level: .signature, pause: 0.06),
-                WelcomeCliStep(text: "DELvEK SYSTEM", level: .signature, pause: 0.08),
-                WelcomeCliStep(text: "DEVICE PASS · INITIALIZED", level: .signature, pause: 0.08),
-                WelcomeCliStep(text: "SESSION: READY", level: .signature, pause: 0.10),
-                WelcomeCliStep(text: rule, level: .signature, pause: 0.08)
-            ]
-            await playWelcomeSteps(seal, progressStart: 0.96, progressEnd: 1.0)
-
-            withAnimation(.easeOut(duration: 0.2)) {
-                welcomeProgress = 1.0
-            }
 
             try? await Task.sleep(nanoseconds: 280_000_000)
             welcomeCursorTimer?.invalidate()
