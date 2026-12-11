@@ -703,21 +703,22 @@ struct OnboardingView: View {
         push(stamp(0.702018) + "Bundle: \(bundle)", .kernel, pause: 0.09)
         push("", .blank, pause: 0.10)
 
+        // Timing texture — local checks snap; network-ish ones breathe a beat.
         for (label, pause) in [
-            ("Hardware fingerprint", 0.12),
-            ("FairPlay environment", 0.12),
-            ("Decrypt engine", 0.12),
-            ("Signing subsystem", 0.12),
-            ("Worker link", 0.12),
-            ("User access licensed", 0.12)
+            ("Hardware fingerprint", 0.07),
+            ("FairPlay environment", 0.09),
+            ("Decrypt engine", 0.11),
+            ("Signing subsystem", 0.13),
+            ("Worker link", 0.20),
+            ("User access licensed", 0.16)
         ] as [(String, Double)] {
             push(label, .check, pause: pause, highlight: "[✓] ", trailing: "Ok")
         }
         push("", .blank, pause: 0.10)
 
-        push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
-        push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
-        push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.12)
+        push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.11)
+        push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.18)
+        push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.10)
         // Identity / DEVICE PASS appended after diagnostics in animateWelcomeScreen.
         _ = code // keep mint path warm for identity finale
 
