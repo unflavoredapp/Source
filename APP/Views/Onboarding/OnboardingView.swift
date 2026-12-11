@@ -647,7 +647,8 @@ struct OnboardingView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.top, 14)
+        // Clear status bar / Dynamic Island — previous 14pt sat too tight and clipped.
+        .padding(.top, 28)
     }
 
     private var welcomeCliScript: [WelcomeCliStep] {
