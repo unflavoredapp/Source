@@ -50,22 +50,25 @@ struct FloatingChromeAppearance: Equatable {
     var tintGreen: CGFloat
     var tintBlue: CGFloat
     var tintOpacity: CGFloat
+    /// When true, overlay tint follows the app accent (same role the old navy/blue wash had).
+    var matchAccent: Bool
     /// Border / stroke opacity.
     var borderOpacity: CGFloat
     /// Drop shadow opacity.
     var shadowOpacity: CGFloat
     var shadowRadius: CGFloat
 
-    /// Default chrome fill — deep navy (~#0E2B5A) so top/bottom bars match the app base.
+    /// Default chrome — black glass; turn on Match Accent for a palette-colored overlay.
     static let `default` = FloatingChromeAppearance(
         useMaterial: true,
-        fillBrightness: 0.06,
-        fillOpacity: 0.22,
-        tintRed: 14.0 / 255.0,
-        tintGreen: 43.0 / 255.0,
-        tintBlue: 90.0 / 255.0,
-        tintOpacity: 0.42,
-        borderOpacity: 0.32,
+        fillBrightness: 0.0,
+        fillOpacity: 0.55,
+        tintRed: 0,
+        tintGreen: 0,
+        tintBlue: 0,
+        tintOpacity: 0.0,
+        matchAccent: false,
+        borderOpacity: 0.28,
         shadowOpacity: 0.45,
         shadowRadius: 14
     )
@@ -77,6 +80,15 @@ struct FloatingChromeAppearance: Equatable {
             blue: Double(tintBlue),
             opacity: Double(max(0, min(1, tintOpacity)))
         )
+    }
+
+    /// Resolved overlay fill — accent wash when `matchAccent`, otherwise the manual tint.
+    func resolvedTintColor(accent: Color) -> Color {
+        if matchAccent {
+            let opacity = tintOpacity < 0.05 ? 0.42 : tintOpacity
+            return accent.opacity(Double(max(0, min(1, opacity))))
+        }
+        return tintColor
     }
 
     var fillColor: Color {
@@ -93,6 +105,7 @@ struct FloatingChromeAppearance: Equatable {
         tintRed = r
         tintGreen = g
         tintBlue = b
+        matchAccent = false
         if tintOpacity < 0.05 { tintOpacity = 0.45 }
     }
 }
@@ -253,6 +266,7 @@ struct AccountDropdownConfig: Equatable {
             tintGreen: 0,
             tintBlue: 0,
             tintOpacity: 0,
+            matchAccent: false,
             borderOpacity: 0.12,
             shadowOpacity: 0.50,
             shadowRadius: 18
@@ -278,6 +292,7 @@ struct ThemePanelConfig: Equatable {
             tintGreen: 0,
             tintBlue: 0,
             tintOpacity: 0,
+            matchAccent: false,
             borderOpacity: 0.30,
             shadowOpacity: 0.50,
             shadowRadius: 18
@@ -352,18 +367,18 @@ final class TabBarStyleManager: ObservableObject {
 
         var tab = Self.loadTabConfig(prefix: "FloatingTabBar", fallback: .floatingPill)
         var top = Self.loadTopConfig(prefix: "FloatingTopBar", fallback: .default)
-        var migratedNavy = false
-        // One-shot: adopt navy chrome base when the user still has the old untinted black fill.
-        if UserDefaults.standard.object(forKey: "APP.chromeNavyBase.v1") == nil {
-            if Self.isLegacyUntintedChrome(tab.appearance) {
+        var migratedBlack = false
+        // One-shot: drop the navy chrome wash back to black glass (Accent Match is optional).
+        if UserDefaults.standard.object(forKey: "APP.chromeBlackBase.v1") == nil {
+            if Self.isLegacyNavyChrome(tab.appearance) {
                 tab.appearance = .default
-                migratedNavy = true
+                migratedBlack = true
             }
-            if Self.isLegacyUntintedChrome(top.appearance) {
+            if Self.isLegacyNavyChrome(top.appearance) {
                 top.appearance = .default
-                migratedNavy = true
+                migratedBlack = true
             }
-            UserDefaults.standard.set(true, forKey: "APP.chromeNavyBase.v1")
+            UserDefaults.standard.set(true, forKey: "APP.chromeBlackBase.v1")
         }
 
         self.floatingConfig = tab
@@ -377,18 +392,19 @@ final class TabBarStyleManager: ObservableObject {
         self.accountDropdownConfig = Self.loadAccountDropdownConfig(prefix: "AccountDropdown", fallback: .default)
         self.themePanelConfig = Self.loadThemePanelConfig(prefix: "ThemePanel", fallback: .default)
 
-        if migratedNavy {
+        if migratedBlack {
             saveTabConfig(floatingConfig, prefix: "FloatingTabBar")
             saveTopConfig(topBarConfig, prefix: "FloatingTopBar")
         }
     }
 
-    /// Old default: no tint, near-black fill — safe to replace with navy base.
-    private static func isLegacyUntintedChrome(_ appearance: FloatingChromeAppearance) -> Bool {
-        appearance.tintOpacity < 0.05
-            && appearance.tintRed < 0.02
-            && appearance.tintGreen < 0.02
-            && appearance.tintBlue < 0.02
+    /// Previous navy default (~#0E2B5A tint) — safe to replace with black base.
+    private static func isLegacyNavyChrome(_ appearance: FloatingChromeAppearance) -> Bool {
+        !appearance.matchAccent
+            && appearance.tintOpacity > 0.2
+            && appearance.tintRed > 0.03 && appearance.tintRed < 0.10
+            && appearance.tintGreen > 0.10 && appearance.tintGreen < 0.22
+            && appearance.tintBlue > 0.25 && appearance.tintBlue < 0.45
     }
 
     func resetActiveConfig() {
@@ -471,6 +487,9 @@ final class TabBarStyleManager: ObservableObject {
             appearance.tintBlue = CGFloat(defaults.float(forKey: "\(prefix)_tintBlue"))
             appearance.tintOpacity = CGFloat(defaults.float(forKey: "\(prefix)_tintOpacity"))
         }
+        if defaults.object(forKey: "\(prefix)_matchAccent") != nil {
+            appearance.matchAccent = defaults.bool(forKey: "\(prefix)_matchAccent")
+        }
         if defaults.object(forKey: "\(prefix)_borderOpacity") != nil {
             appearance.borderOpacity = CGFloat(defaults.float(forKey: "\(prefix)_borderOpacity"))
         }
@@ -535,6 +554,7 @@ final class TabBarStyleManager: ObservableObject {
         defaults.set(Float(appearance.tintGreen), forKey: "\(prefix)_tintGreen")
         defaults.set(Float(appearance.tintBlue), forKey: "\(prefix)_tintBlue")
         defaults.set(Float(appearance.tintOpacity), forKey: "\(prefix)_tintOpacity")
+        defaults.set(appearance.matchAccent, forKey: "\(prefix)_matchAccent")
         defaults.set(Float(appearance.borderOpacity), forKey: "\(prefix)_borderOpacity")
         defaults.set(Float(appearance.shadowOpacity), forKey: "\(prefix)_shadowOpacity")
         defaults.set(Float(appearance.shadowRadius), forKey: "\(prefix)_shadowRadius")

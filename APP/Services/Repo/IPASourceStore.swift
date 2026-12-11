@@ -22,7 +22,7 @@ struct IPASource: Identifiable, Codable, Hashable {
     static let defaults: [IPASource] = [
         IPASource(
             id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000001")!,
-            name: "DELvEK.bot",
+            name: "DELvEK.net",
             subtitle: "Trusted IPA Daily Uploads!",
             iconAsset: "DelvekIcon",
             monogram: nil,
@@ -60,8 +60,8 @@ final class IPASourceStore: ObservableObject {
             var changed = false
             for i in decoded.indices where decoded[i].name == "DELvEK"
                 || decoded[i].name == "Delvek"
-                || decoded[i].name == "DELvEK.net" {
-                decoded[i].name = "DELvEK.bot"
+                || decoded[i].name == "DELvEK.bot" {
+                decoded[i].name = "DELvEK.net"
                 changed = true
             }
             sources = decoded

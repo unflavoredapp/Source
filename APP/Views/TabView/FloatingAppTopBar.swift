@@ -9,6 +9,7 @@ struct FloatingGlassChrome: ViewModifier {
     var capsule: Bool = false
     /// Optional per-bar GIF fill (independent top / bottom).
     var gifMedia: ChromeBarGiphyStore.Media? = nil
+    @EnvironmentObject private var themeManager: ThemeManager
 
     func body(content: Content) -> some View {
         Group {
@@ -36,6 +37,7 @@ struct FloatingGlassChrome: ViewModifier {
 
     @ViewBuilder
     private func fillStack<S: Shape>(_ shape: S) -> some View {
+        let tint = appearance.resolvedTintColor(accent: themeManager.accentColor)
         ZStack {
             if appearance.useMaterial {
                 shape.fill(.ultraThinMaterial)
@@ -45,8 +47,8 @@ struct FloatingGlassChrome: ViewModifier {
                 ChromeBarGIFFill(media: media)
                     .clipShape(shape)
             }
-            if appearance.tintOpacity > 0.01 {
-                shape.fill(appearance.tintColor)
+            if appearance.matchAccent || appearance.tintOpacity > 0.01 {
+                shape.fill(tint)
             }
         }
     }

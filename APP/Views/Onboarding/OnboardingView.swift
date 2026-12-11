@@ -156,8 +156,7 @@ struct OnboardingView: View {
     @State private var buttonScale:     CGFloat = 0.9
     @State private var buttonOpacity:   Double  = 0
 
-    private let maxRetries       = 3
-    private let autoDismissDelay = 5.0  // longer so user can read + tap "link account"
+    private let maxRetries = 3
 
     /// Bumped so existing installs see this guest-mode onboarding once.
     static let completedKey = "MSign.onboarding.completed.v2"
@@ -590,23 +589,6 @@ struct OnboardingView: View {
                 }
                 .scaleEffect(logoScale)
                 .opacity(logoOpacity)
-
-                Text(AirShareBrand.displayName)
-                    .font(.system(size: 42, weight: .bold)).foregroundColor(.white)
-                    .opacity(logoOpacity)
-
-                // Guest-mode badge — sets expectations from the very first screen
-                HStack(spacing: 6) {
-                    Circle().fill(accent).frame(width: 6, height: 6)
-                    Text("GUEST MODE READY")
-                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                        .foregroundColor(accent)
-                        .tracking(0.8)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 5)
-                .background(Capsule().fill(accent.opacity(0.12)))
-                .overlay(Capsule().stroke(accent.opacity(0.3), lineWidth: 1))
-                .opacity(logoOpacity)
             }
             .padding(.bottom, 48)
 
@@ -632,18 +614,22 @@ struct OnboardingView: View {
             // ── Bottom CTA ───────────────────────────────────────────────
             VStack(spacing: 16) {
                 VStack(spacing: 4) {
-                    Text("\(AirShareBrand.domain) | Trusted Daily for Sideloaders")
+                    Text("\(AirShareBrand.delvekDomain) | Trusted Daily for Sideloaders")
                         .font(.system(size: 13)).foregroundColor(.gray)
                     HStack(spacing: 4) {
                         Text("connect with us at").foregroundColor(.gray)
-                        Text(AirShareBrand.domain).foregroundColor(accent)
+                        Link(AirShareBrand.domain, destination: AirShareBrand.siteURL)
+                            .foregroundColor(accent)
+                        Text("|").foregroundColor(.gray)
+                        Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
+                            .foregroundColor(accent)
                     }
                     .font(.system(size: 13, weight: .semibold))
                 }
 
                 Button(action: handleGetStarted) {
                     HStack(spacing: 8) {
-                        Text("Continue as Guest")
+                        Text("Continue")
                             .font(.system(size: 18, weight: .semibold))
                         Image(systemName: "arrow.right").font(.system(size: 16, weight: .semibold))
                     }
@@ -736,46 +722,60 @@ struct OnboardingView: View {
                 Text("You're all set!")
                     .font(.system(size: 30, weight: .bold)).foregroundColor(.white)
 
-                // ── Local identity note ───────────────────────────────
-                VStack(spacing: 10) {
-                    Text("Your identity is stored on this device and restores automatically if you reinstall.")
-                        .font(.system(size: 13)).foregroundColor(.gray)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                }
+                Text("Your identity is stored on this device and restores automatically if you reinstall.")
+                    .font(.system(size: 13)).foregroundColor(.gray)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 32)
 
-                // Continue button — finishes onboarding without linking
-                Button(action: dismissOnboarding) {
-                    Text("Continue to app")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.7))
-                }
-                .padding(.top, 8)
-
-                // Keep the original top chrome (logo → Continue) and bottom
-                // footer; only fill the empty stretch with the MDID explainer.
                 Spacer(minLength: 12)
 
                 mdidWhyCard
                     .padding(.horizontal, 28)
 
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text("Made by").foregroundColor(.gray)
-                        Text(AirShareBrand.maker).foregroundColor(.white)
-                    }.font(.system(size: 13))
-                    HStack(spacing: 6) {
-                        Text("Trusted by").font(.system(size: 12)).foregroundColor(.gray)
-                        Text(AirShareBrand.domain).font(.system(size: 12, weight: .bold)).foregroundColor(accent)
+                Spacer(minLength: 12)
+
+                VStack(spacing: 16) {
+                    VStack(spacing: 4) {
+                        HStack(spacing: 4) {
+                            Text("Made by").foregroundColor(.gray)
+                            Text(AirShareBrand.maker).foregroundColor(.white)
+                        }.font(.system(size: 13))
+                        HStack(spacing: 6) {
+                            Text("Trusted by").font(.system(size: 12)).foregroundColor(.gray)
+                            Link(AirShareBrand.delvekDomain, destination: AirShareBrand.delvekURL)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(accent)
+                        }
                     }
+
+                    Button(action: dismissOnboarding) {
+                        HStack(spacing: 8) {
+                            Text("Continue to app")
+                                .font(.system(size: 18, weight: .semibold))
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 16, weight: .semibold))
+                        }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .background(
+                            LinearGradient(
+                                colors: [accent, accent.opacity(0.8)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    }
+                    .padding(.horizontal, 32)
                 }
-                .padding(.top, 16)
-                .padding(.bottom, 32)
+                .padding(.bottom, 36)
             }
         }
     }
 
-    /// AirShare-style identity explainer — why this device has an MDID.
+    /// Identity explainer — DBID is the on-device username / DEVICE PASS.
     private var mdidWhyCard: some View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
@@ -792,10 +792,11 @@ struct OnboardingView: View {
                     .foregroundColor(.gray)
             }
 
-            Text("Why you have an \(AirShareBrand.deviceIdLabel)")
+            Text("Your \(AirShareBrand.deviceIdLabel) is your username")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
 
             Text(effectiveMDID)
                 .font(.system(size: 14, weight: .heavy, design: .monospaced))
@@ -807,7 +808,7 @@ struct OnboardingView: View {
                         .fill(accent.opacity(0.12))
                 )
 
-            Text("This \(AirShareBrand.licenseName) code is minted on-device from hardware signals. It unlocks decrypt jobs, signing privileges, and mail — and it comes back after a reinstall. No email, username, or password.")
+            Text("This \(AirShareBrand.deviceIdLabel) is minted on-device from hardware signals — it’s your username for \(AirShareBrand.displayName). Your \(AirShareBrand.licenseName) unlocks decrypt jobs, signing privileges, and mail, and it comes back after a reinstall. No email or password.")
                 .font(.system(size: 13))
                 .foregroundColor(.white.opacity(0.7))
                 .multilineTextAlignment(.leading)
@@ -933,14 +934,12 @@ struct OnboardingView: View {
             return
         }
 
-        // Fully local — MDID already lives in InstallFingerprintStore / Keychain.
+        // Fully local — DBID already lives in InstallFingerprintStore / Keychain.
+        // Stay on success until the user taps Continue to app.
         withAnimation { phase = .success }
         generateConfetti()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         UserDefaults.standard.set(true, forKey: Self.completedKey)
-        DispatchQueue.main.asyncAfter(deadline: .now() + autoDismissDelay) {
-            dismissOnboarding()
-        }
     }
 
     private func dismissOnboarding() {

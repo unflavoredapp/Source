@@ -7,9 +7,9 @@ enum AirShareBrand {
     /// Display domain (brand casing). Use `siteURL` for network calls.
     static let domain = "DELvEK.bot"
     static let siteURL = URL(string: "https://delvek.bot")!
-    /// Same origin as the product site (legacy `delvek.net` still accepted in repo locks).
-    static let delvekURL = URL(string: "https://delvek.bot")!
-    static let delvekDomain = "DELvEK.bot"
+    /// Partner / repo site (trusted daily uploads).
+    static let delvekURL = URL(string: "https://delvek.net")!
+    static let delvekDomain = "DELvEK.net"
     /// AS License / update / admin API origin (still served from airshare.lol infra).
     static let apiBaseURL = URL(string: "https://airshare.lol")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
