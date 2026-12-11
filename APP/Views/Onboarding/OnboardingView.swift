@@ -680,6 +680,10 @@ struct OnboardingView: View {
             guard v.count >= 8 else { return v.isEmpty ? "unknown" : v }
             return String(v.prefix(8)).uppercased()
         }()
+        let code: String = {
+            let c = effectiveMDID.isEmpty ? log.code : effectiveMDID
+            return c.isEmpty ? "DB-······-··" : c
+        }()
 
         var steps: [WelcomeCliStep] = []
         func push(_ text: String, _ level: WelcomeCliLevel, pause: Double, highlight: String? = nil, trailing: String? = nil) {
@@ -687,6 +691,11 @@ struct OnboardingView: View {
         }
         func stamp(_ secs: Double) -> String {
             String(format: "[%.6f] ", secs)
+        }
+        func padCenter(_ text: String, width: Int) -> String {
+            let w = max(width, text.count)
+            let left = max(0, (w - text.count) / 2)
+            return String(repeating: " ", count: left) + text
         }
 
         // Clean mock body — device facts, checklist, ready. No extra chrome.
@@ -710,24 +719,55 @@ struct OnboardingView: View {
         }
         push("", .blank, pause: 0.10)
 
-        // Real decrypt CLI parity — show off the on-device FairPlay pipeline.
-        push("cli    decrypt — fairplay from the device", .info, pause: 0.12)
-        push("mode   on-device · terminal-parity", .info, pause: 0.10)
-        push("▸ FAIRPLAY  \(bundle)", .phase, pause: 0.14)
-        push("note   Store CDN + FairPlay unwrap on \(model)", .info, pause: 0.12)
-        push("▸ EXTRACT", .phase, pause: 0.10)
+        // Exact decrypt.team CLI banner from Tools/unl-license-api/workerCliBanner.js
+        // (HANDLE_ART / DECRYPT.TEAM / fairplay from the web) + FairPlayDecryptor emit order.
+        let cliArt: [String] = [
+            "#   # ####  ##### ##### ##### #   #",
+            "## ## #   #    #  #     #     #   #",
+            "# # # ####    #   ####  ####  #   #",
+            "#   # #  #   #    #     #      # # ",
+            "#   # #   # ##### ##### #       #  "
+        ]
+        let cliWidth = cliArt.map(\.count).max() ?? 35
+        let family = model.localizedCaseInsensitiveContains("iPad") ? "iPad" : "iPhone"
+        push("", .blank, pause: 0.06)
+        for line in cliArt {
+            push(line, .art, pause: 0.04)
+        }
+        push(padCenter("DECRYPT.TEAM", width: cliWidth), .wordmark, pause: 0.08)
+        push(padCenter("fairplay from the web", width: cliWidth), .tag, pause: 0.10)
+        push("", .blank, pause: 0.06)
+        push("Base  https://decrypt.team", .info, pause: 0.08)
+        push("CLI   ./scripts/phone-worker.sh <cmd>", .info, pause: 0.08)
+        push("      ./scripts/decrypt <cmd>          (branded alias)", .info, pause: 0.08)
+        push("CLI   ./scripts/decrypt queue \(code) --adam 644831106 --version-id 0", .info, pause: 0.12)
+        push("", .blank, pause: 0.06)
+
+        push("▸ EXTRACT", .phase, pause: 0.12)
+        push("root    FairPlayedWork", .info, pause: 0.08)
+        push("source  Demo.app.ipa  186.4 MB", .info, pause: 0.08)
+        push("payload  Demo.app", .info, pause: 0.08)
         push("▸ SINF", .phase, pause: 0.10)
+        push("FairPlay profile: \(family) (skip nested Watch)", .info, pause: 0.10)
+        push("replicated to 12 paths", .info, pause: 0.08)
         push("▸ DECRYPT", .phase, pause: 0.12)
-        push("⏱ FairPlay 2.41s", .detail, pause: 0.10)
+        push("48 Mach-O found  142.1 MB", .info, pause: 0.10)
+        push("12 encrypted path(s) before decrypt", .detail, pause: 0.08)
         push("▸ VERIFY", .phase, pause: 0.10)
+        push("verify: Mach-O 48, decrypted 36, encrypted remaining 0 · entropy 7.91/7.88/7.85", .success, pause: 0.12)
         push("▸ PACK", .phase, pause: 0.10)
-        push("▸ DONE  \(brand).ipa", .success, pause: 0.14)
-        push(
-            "⏱ Store 0.82s · FairPlay 2.41s · Verify 0.28s · Pack 0.55s · Total 4.06s",
-            .detail,
-            pause: 0.12
-        )
-        push("", .blank, pause: 0.10)
+        push("wrote Demo-decrypted.ipa  141.8 MB", .success, pause: 0.12)
+        push("▸ DONE", .phase, pause: 0.12)
+        // emitPerformanceBlock: summary first, then 📊/📦, then per-stage ⏱ detail.
+        push("⏱ Extract 0.42s · SINF 0.18s · FairPlay 2.41s · Verify 0.28s · Pack 0.55s · Total 3.84s", .info, pause: 0.12)
+        push("📊 36 decrypted · 48 binaries", .info, pause: 0.10)
+        push("📦 186.4 MB → 141.8 MB", .info, pause: 0.10)
+        push("⏱ Extract 0.42s", .detail, pause: 0.05)
+        push("⏱ SINF 0.18s", .detail, pause: 0.05)
+        push("⏱ FairPlay 2.41s", .detail, pause: 0.05)
+        push("⏱ Verify 0.28s", .detail, pause: 0.05)
+        push("⏱ Pack 0.55s", .detail, pause: 0.05)
+        push("", .blank, pause: 0.08)
 
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
         push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
@@ -802,9 +842,16 @@ struct OnboardingView: View {
 
     @ViewBuilder
     private func welcomeLogRow(_ line: WelcomeCliLine) -> some View {
+        let monoSize: CGFloat = {
+            switch line.level {
+            case .art: return 9
+            case .wordmark: return 11
+            default: return 12
+            }
+        }()
         let mono = Font.system(
-            size: 12,
-            weight: line.level == .loginCode ? .bold : .regular,
+            size: monoSize,
+            weight: (line.level == .loginCode || line.level == .wordmark || line.level == .art) ? .bold : .regular,
             design: .monospaced
         )
 
@@ -829,16 +876,19 @@ struct OnboardingView: View {
             Text(line.text)
                 .font(mono)
                 .foregroundColor(welcomeBodyColor(for: line.level))
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(
+                    maxWidth: .infinity,
+                    alignment: (line.level == .art || line.level == .wordmark || line.level == .tag) ? .center : .leading
+                )
                 .fixedSize(horizontal: false, vertical: true)
-                .minimumScaleFactor(0.75)
-                .lineLimit(3)
+                .minimumScaleFactor(line.level == .art ? 0.45 : 0.75)
+                .lineLimit(line.level == .art ? 1 : 3)
         }
     }
 
     private func welcomeBodyColor(for level: WelcomeCliLevel) -> Color {
         switch level {
-        case .art: return accent
+        case .art, .wordmark: return accent
         case .title: return Color.white.opacity(0.95)
         case .tag: return Color.white.opacity(0.45)
         case .kernel, .loading, .info: return Color.white.opacity(0.88)
@@ -849,7 +899,7 @@ struct OnboardingView: View {
         case .login: return Color.white.opacity(0.9)
         case .loginCode: return Self.bootGreen
         case .blank: return .clear
-        case .started, .statusOk, .dots, .wordmark: return Color.white.opacity(0.88)
+        case .started, .statusOk, .dots: return Color.white.opacity(0.88)
         }
     }
 
