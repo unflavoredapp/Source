@@ -39,18 +39,18 @@ struct SettingsAboutView: View {
             Credit(
                 id: "mrzefv",
                 title: "MRZefv",
-                detail: "Built MSign. Sign anything, keep it local.",
+                detail: "Built DELvEK. Sign anything, keep it local.",
                 assetImage: "AppLogo",
                 systemImage: nil,
                 url: AirShareBrand.siteURL
             ),
             Credit(
                 id: "delvek",
-                title: "DELvEK",
-                detail: "Trusted partner. Respected, protected apps updated daily with signed builds.",
+                title: "DELvEK.bot",
+                detail: "Official site. Respected, protected apps updated daily with signed builds.",
                 assetImage: "DelvekIcon",
                 systemImage: nil,
-                url: URL(string: "https://delvek.net")
+                url: AirShareBrand.delvekURL
             )
         ]
     }
@@ -59,7 +59,7 @@ struct SettingsAboutView: View {
         [
             Sponsor(id: "mykall", name: "MYKALL", color: Color(red: 0.35, green: 0.95, blue: 0.45), url: nil),
             Sponsor(id: "jimedude", name: "JIMEDUDE.", color: Color(red: 0.45, green: 0.78, blue: 1.0), url: nil),
-            Sponsor(id: "delvek", name: "DELvEK", color: Color(red: 0.72, green: 0.45, blue: 1.0), url: URL(string: "https://delvek.net"))
+            Sponsor(id: "delvek", name: "DELvEK", color: Color(red: 0.72, green: 0.45, blue: 1.0), url: AirShareBrand.delvekURL)
         ]
     }
 

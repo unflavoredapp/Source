@@ -250,7 +250,7 @@ struct OnboardingView: View {
 
             Spacer()
 
-            Text("\(AirShareBrand.domain) | DELvEK.net | \(AirShareBrand.maker)")
+            Text("\(AirShareBrand.domain) | \(AirShareBrand.maker)")
                 .font(.system(size: 12)).foregroundColor(.gray.opacity(0.5))
                 .padding(.bottom, 40)
         }
@@ -432,38 +432,36 @@ struct OnboardingView: View {
         case 2:    return "Good to see you again."
         case 3, 4: return "Always great to have you back."
         case 5...9:return "You're becoming a regular — thank you!"
-        default:   return "You're a true MSign veteran. Thank you for sticking with us."
+        default:   return "You're a true DELvEK veteran. Thank you for sticking with us."
         }
     }
 
     /// Donate nudge that appears after 3+ visits.
     @ViewBuilder
     private var donateNudge: some View {
-        let url = URL(string: "https://\(AirShareBrand.domain)/donate.php")
+        let url = AirShareBrand.siteURL.appendingPathComponent("donate.php")
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "heart.fill").foregroundColor(.pink)
-                Text("Enjoying MSign?")
+                Text("Enjoying \(AirShareBrand.displayName)?")
                     .font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
             }
-            Text("MSign is run by one person and funded by personal time. If it's saved you a few dollars on apps, consider tossing a coffee back.")
+            Text("\(AirShareBrand.displayName) is run by one person and funded by personal time. If it's saved you a few dollars on apps, consider tossing a coffee back.")
                 .font(.system(size: 12))
                 .foregroundColor(.gray)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 8)
 
-            if let url = url {
-                Link(destination: url) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "heart.circle.fill")
-                        Text("Donate to MSign").font(.system(size: 13, weight: .semibold))
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                    .background(LinearGradient(colors: [.pink, .pink.opacity(0.7)],
-                                              startPoint: .leading, endPoint: .trailing))
-                    .clipShape(Capsule())
+            Link(destination: url) {
+                HStack(spacing: 6) {
+                    Image(systemName: "heart.circle.fill")
+                    Text("Donate to \(AirShareBrand.displayName)").font(.system(size: 13, weight: .semibold))
                 }
+                .foregroundColor(.white)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(LinearGradient(colors: [.pink, .pink.opacity(0.7)],
+                                          startPoint: .leading, endPoint: .trailing))
+                .clipShape(Capsule())
             }
         }
         .padding(.vertical, 16)
@@ -634,13 +632,11 @@ struct OnboardingView: View {
             // ── Bottom CTA ───────────────────────────────────────────────
             VStack(spacing: 16) {
                 VStack(spacing: 4) {
-                    Text("DELvEK.net | Trusted Daily for Sideloaders")
+                    Text("\(AirShareBrand.domain) | Trusted Daily for Sideloaders")
                         .font(.system(size: 13)).foregroundColor(.gray)
                     HStack(spacing: 4) {
                         Text("connect with us at").foregroundColor(.gray)
                         Text(AirShareBrand.domain).foregroundColor(accent)
-                        Text("|").foregroundColor(.gray)
-                        Text(AirShareBrand.delvekDomain).foregroundColor(accent)
                     }
                     .font(.system(size: 13, weight: .semibold))
                 }
@@ -770,7 +766,7 @@ struct OnboardingView: View {
                     }.font(.system(size: 13))
                     HStack(spacing: 6) {
                         Text("Trusted by").font(.system(size: 12)).foregroundColor(.gray)
-                        Text("DELvEK.net").font(.system(size: 12, weight: .bold)).foregroundColor(accent)
+                        Text(AirShareBrand.domain).font(.system(size: 12, weight: .bold)).foregroundColor(accent)
                     }
                 }
                 .padding(.top, 16)

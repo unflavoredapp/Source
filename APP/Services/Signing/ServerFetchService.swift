@@ -2,7 +2,7 @@
 //  ServerFetchService.swift
 //  SIPA / msign
 //
-//  Tells the MSign signing origin to download an IPA at datacenter speed.
+//  Tells the DELvEK signing origin to download an IPA at datacenter speed.
 //  Poll progress → get back a server-side local_path → pass to signing.
 //
 

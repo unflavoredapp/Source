@@ -1,13 +1,15 @@
 import CryptoKit
 import Foundation
 
-/// Canonical MSign brand + build integrity material.
+/// Canonical DELvEK brand + build integrity material.
 enum AirShareBrand {
-    static let displayName = "MSign"
-    static let domain = "msign.city"
-    static let siteURL = URL(string: "https://msign.city")!
-    static let delvekURL = URL(string: "https://delvek.net")!
-    static let delvekDomain = "delvek.net"
+    static let displayName = "DELvEK"
+    /// Display domain (brand casing). Use `siteURL` for network calls.
+    static let domain = "DELvEK.bot"
+    static let siteURL = URL(string: "https://delvek.bot")!
+    /// Same origin as the product site (legacy `delvek.net` still accepted in repo locks).
+    static let delvekURL = URL(string: "https://delvek.bot")!
+    static let delvekDomain = "DELvEK.bot"
     /// AS License / update / admin API origin (still served from airshare.lol infra).
     static let apiBaseURL = URL(string: "https://airshare.lol")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
@@ -22,24 +24,24 @@ enum AirShareBrand {
     /// Stylized maker credit used in watermarks / footers.
     static let maker = "ᴍƦᴢᴇꜰΛ"
     static let creditLine = "Made by ᴍƦᴢᴇꜰΛ"
-    static let poweredLine = "Powered by MSign.City"
+    static let poweredLine = "Powered by DELvEK.bot"
     static let bundleID = "city.msign.app"
-    static let userAgentPrefix = "MSign"
+    static let userAgentPrefix = "DELvEK"
     /// Product name for the install license / DEVICE PASS.
-    static let licenseName = "MS License"
+    static let licenseName = "DELvEK License"
     /// Public code prefix — `MS-XXXXXX-XX` e.g. `MS-3BXVVV-TY` (legacy `AS-…` / `UnL-…` still accepted).
     static let licenseCodePrefix = "MS"
     /// Exact public code shape length including dashes (`MS-3BXVVV-TY` → 12).
     static let licenseCodeLength = 12
-    static let adminName = "MS Admin"
+    static let adminName = "DELvEK Admin"
     /// Device install id label shown in Settings support footer.
     static let deviceIdLabel = "MDID"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
-    static let sealMaterial = Data("msign.city/MSign-seal/v1".utf8)
+    static let sealMaterial = Data("delvek.bot/DELvEK-seal/v1".utf8)
 
     /// Brand mark embedded into integrity hashes so stripped/rebranded builds diverge.
-    static let tamperMark = "MSign.City|ᴍƦᴢᴇꜰΛ|v1"
+    static let tamperMark = "DELvEK.bot|ᴍƦᴢᴇꜰΛ|v1"
 
     /// Attach MS (+ legacy AS / UnL) license code headers on API requests.
     static func applyLicenseHeaders(to request: inout URLRequest, code: String) {

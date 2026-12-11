@@ -35,10 +35,10 @@ function render() {
     <div class="cta">
       <a class="btn" href="/v1/decrypt">Decrypt</a>
       <a class="btn ghost" href="/team">Decrypt.team</a>
-      <a class="btn ghost" href="https://delvek.net">DELvEK.NET</a>
+      <a class="btn ghost" href="https://delvek.bot">DELvEK.bot</a>
       <a class="btn ghost" href="/panel/">AS Admin</a>
     </div>
-    <footer>Powered by DELvEK.net</footer>
+    <footer>Powered by DELvEK.bot</footer>
   </main>
 </body>
 </html>`;

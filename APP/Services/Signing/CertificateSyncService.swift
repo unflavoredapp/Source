@@ -2,7 +2,7 @@
 //  CertificateSyncService.swift
 //  SIPA / msign
 //
-//  Talks to /certificates.php?action=api_* on the MSign web origin.
+//  Talks to /certificates.php?action=api_* on the DELvEK web origin.
 //  All endpoints are MDID-authenticated via the X-MDID header — the MS License
 //  code from InstallFingerprintStore is the device MDID.
 //
@@ -28,7 +28,7 @@ final class CertificateSyncService {
         self.session = URLSession(configuration: cfg)
     }
 
-    /// Always points to /certificates.php on the MSign site origin.
+    /// Always points to /certificates.php on the DELvEK site origin.
     private var endpointBase: String {
         AirShareBrand.siteURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             + "/certificates.php"
