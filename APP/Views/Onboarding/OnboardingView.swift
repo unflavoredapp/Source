@@ -710,6 +710,25 @@ struct OnboardingView: View {
         }
         push("", .blank, pause: 0.10)
 
+        // Real decrypt CLI parity — show off the on-device FairPlay pipeline.
+        push("cli    decrypt — fairplay from the device", .info, pause: 0.12)
+        push("mode   on-device · terminal-parity", .info, pause: 0.10)
+        push("▸ FAIRPLAY  \(bundle)", .phase, pause: 0.14)
+        push("note   Store CDN + FairPlay unwrap on \(model)", .info, pause: 0.12)
+        push("▸ EXTRACT", .phase, pause: 0.10)
+        push("▸ SINF", .phase, pause: 0.10)
+        push("▸ DECRYPT", .phase, pause: 0.12)
+        push("⏱ FairPlay 2.41s", .detail, pause: 0.10)
+        push("▸ VERIFY", .phase, pause: 0.10)
+        push("▸ PACK", .phase, pause: 0.10)
+        push("▸ DONE  \(brand).ipa", .success, pause: 0.14)
+        push(
+            "⏱ Store 0.82s · FairPlay 2.41s · Verify 0.28s · Pack 0.55s · Total 4.06s",
+            .detail,
+            pause: 0.12
+        )
+        push("", .blank, pause: 0.10)
+
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
         push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
         push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.12)
@@ -822,7 +841,10 @@ struct OnboardingView: View {
         case .art: return accent
         case .title: return Color.white.opacity(0.95)
         case .tag: return Color.white.opacity(0.45)
-        case .kernel, .loading: return Color.white.opacity(0.88)
+        case .kernel, .loading, .info: return Color.white.opacity(0.88)
+        case .detail: return Color.white.opacity(0.45)
+        case .phase: return .cyan
+        case .success: return Self.bootGreen
         case .check: return Color.white.opacity(0.9)
         case .login: return Color.white.opacity(0.9)
         case .loginCode: return Self.bootGreen
@@ -1114,7 +1136,7 @@ struct OnboardingView: View {
                         trailing: step.trailing
                     )
                 )
-                if step.level == .check || step.level == .loginCode {
+                if step.level == .check || step.level == .phase || step.level == .success || step.level == .loginCode {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
                 if index == script.count - 1 {
@@ -1218,6 +1240,10 @@ enum WelcomeCliLevel {
     case title
     case tag
     case kernel
+    case info
+    case detail
+    case phase
+    case success
     case started
     case statusOk
     case check
