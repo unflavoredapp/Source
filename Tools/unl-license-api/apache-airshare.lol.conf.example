@@ -20,6 +20,8 @@
 
     ProxyPreserveHost On
     ProxyRequests Off
+    # delvek-boot IPA stage uploads can be large / slow on cellular.
+    ProxyTimeout 3600
     RequestHeader set X-Forwarded-Proto "http" early
 
     ProxyPass        /license      http://127.0.0.1:3010/license
