@@ -709,7 +709,7 @@ struct OnboardingView: View {
             ("Decrypt engine", 0.12),
             ("Signing subsystem", 0.12),
             ("Worker link", 0.12),
-            ("Guest access", 0.12)
+            ("User access licensed", 0.12)
         ] as [(String, Double)] {
             push(label, .check, pause: pause, highlight: "[✓] ", trailing: "Ok")
         }
