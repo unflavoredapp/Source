@@ -3,11 +3,11 @@
 //  SIPA / msign
 //
 //  Talks to /certificates.php?action=api_* on the DELvEK web origin.
-//  All endpoints are MDID-authenticated via the X-MDID header — the MS License
-//  code from InstallFingerprintStore is the device MDID.
+//  All endpoints are DBID-authenticated via the X-DBID header — the DB License
+//  code from InstallFingerprintStore is the device DBID.
 //
 //  Server-side stores encrypted P12 + mobileprovision blobs keyed by the
-//  forum/account linked to that MDID. This service is stateless — call sites
+//  forum/account linked to that DBID. This service is stateless — call sites
 //  (SigningStore / Settings certificates) own the local mirror logic.
 //
 
@@ -165,9 +165,9 @@ final class CertificateSyncService {
         let mdid = try await resolveMDID()
         var req = try makeRequest(path: path)
         req.httpMethod = "GET"
-        req.setValue(mdid, forHTTPHeaderField: "X-MDID")
+        AirShareBrand.applyDeviceIdHeaders(to: &req, code: mdid)
         AirShareBrand.applyLicenseHeaders(to: &req, code: mdid)
-        print("[CertSync] → GET \(req.url?.absoluteString ?? "?") (X-MDID: \(mdid))")
+        print("[CertSync] → GET \(req.url?.absoluteString ?? "?") (X-DBID: \(mdid))")
         return try await perform(req)
     }
 
@@ -175,10 +175,10 @@ final class CertificateSyncService {
         let mdid = try await resolveMDID()
         var req = try makeRequest(path: path)
         req.httpMethod = "POST"
-        req.setValue(mdid, forHTTPHeaderField: "X-MDID")
+        AirShareBrand.applyDeviceIdHeaders(to: &req, code: mdid)
         AirShareBrand.applyLicenseHeaders(to: &req, code: mdid)
         req.httpBody   = body
-        print("[CertSync] → POST \(req.url?.absoluteString ?? "?") (X-MDID: \(mdid))")
+        print("[CertSync] → POST \(req.url?.absoluteString ?? "?") (X-DBID: \(mdid))")
         return try await perform(req)
     }
 
@@ -189,7 +189,7 @@ final class CertificateSyncService {
         let mdid = try await resolveMDID()
         var req = try makeRequest(path: path)
         req.httpMethod = "POST"
-        req.setValue(mdid, forHTTPHeaderField: "X-MDID")
+        AirShareBrand.applyDeviceIdHeaders(to: &req, code: mdid)
         AirShareBrand.applyLicenseHeaders(to: &req, code: mdid)
 
         let boundary = "Boundary-\(UUID().uuidString)"

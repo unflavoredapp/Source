@@ -796,7 +796,7 @@ struct SettingsAccountChip: View {
         fingerprint.code
     }
 
-    /// Longer roles (e.g. Administration) start smaller so the full word fits.
+    /// Longer roles (e.g. Administrator) start smaller so the full word fits.
     private var roleBadgeFontSize: CGFloat {
         let count = fingerprint.privilege.title.count
         if count > 12 { return 6 }

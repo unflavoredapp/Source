@@ -168,7 +168,7 @@ struct OnboardingView: View {
 
     var accent: Color { themeManager.accentColor }
 
-    /// Effective MDID — from InstallFingerprintStore (MS License / DEVICE PASS).
+    /// Effective DBID — from InstallFingerprintStore (DB License / DEVICE PASS).
     var effectiveMDID: String {
         let code = detectedAVXID ?? fingerprint.code
         return code.isEmpty ? fingerprint.code : code

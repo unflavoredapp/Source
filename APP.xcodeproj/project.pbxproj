@@ -96,7 +96,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		851FD95F2E578774002136BA /* DELvEK.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DELvEK.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		851FD95F2E578774002136BA /* delvek.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = delvek.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		939B39DEA649D26C724F3B39 /* APPWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = APPWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1D100000000000000000001 /* APP/InAppPurchase.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; path = APP/InAppPurchase.dylib; sourceTree = SOURCE_ROOT; };
 		C7D2CC66CF54D893E941BEA7 /* IslandActivityTypes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IslandActivityTypes.swift; sourceTree = "<group>"; };
@@ -230,7 +230,7 @@
 		851FD9602E578774002136BA /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				851FD95F2E578774002136BA /* DELvEK.app */,
+				851FD95F2E578774002136BA /* delvek.app */,
 				939B39DEA649D26C724F3B39 /* APPWidgetExtension.appex */,
 				TNL10000000000000000001 /* APPDeviceTunnel.appex */,
 				DFT10000000000000000002 /* APPTests.xctest */,
@@ -339,7 +339,7 @@
 				IDE10000000000000000005 /* IDevice */,
 			);
 			productName = APP;
-			productReference = 851FD95F2E578774002136BA /* DELvEK.app */;
+			productReference = 851FD95F2E578774002136BA /* delvek.app */;
 			productType = "com.apple.product-type.application";
 		};
 		DFT10000000000000000001 /* APPTests */ = {
@@ -709,9 +709,9 @@
 				);
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = city.msign.app;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app;
 				INFOPLIST_KEY_CFBundleDisplayName = DELvEK;
-				PRODUCT_NAME = DELvEK;
+				PRODUCT_NAME = delvek;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				STRIP_BITCODE_FROM_COPIED_FILES = NO;
@@ -777,9 +777,9 @@
 				);
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = city.msign.app;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app;
 				INFOPLIST_KEY_CFBundleDisplayName = DELvEK;
-				PRODUCT_NAME = DELvEK;
+				PRODUCT_NAME = delvek;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				STRIP_BITCODE_FROM_COPIED_FILES = NO;
@@ -814,7 +814,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = city.msign.app.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -846,7 +846,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = city.msign.app.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -877,7 +877,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = city.msign.app.tunnel;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app.tunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -909,7 +909,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = city.msign.app.tunnel;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app.tunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -936,7 +936,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DELvEK.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DELvEK";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/delvek.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/delvek";
 			};
 			name = Debug;
 		};
@@ -955,7 +955,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DELvEK.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DELvEK";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/delvek.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/delvek";
 			};
 			name = Release;
 		};
