@@ -561,14 +561,14 @@ struct OnboardingView: View {
     // MARK: - 2b. Welcome Screen — FairPlay initializer (terminal mock)
     // ═══════════════════════════════════════════════════════════════════
 
-    /// Clean slanted DELvEK wordmark (no `#`) — matches the mock’s glowing ASCII.
+    /// Exact DELvEK banner ASCII from the provided art (no `#`).
     private static let delvekAsciiArt: [String] = [
-        "______ _____ _          _____ _   __",
-        "|  _  \\  ___| |        |  ___| | / /",
-        "| | | | |__ | |  __   _| |__ | |/ / ",
-        "| | | |  __|| |  \\ \\ / /  __||    \\ ",
-        "| |/ /| |___| |___\\ V /| |___| |\\  \\",
-        "|___/ \\____/\\_____/\\_/ \\____/\\_| \\_/"
+        "      /========\\      ========\\  ==\\       (==)     (==)      ========\\     ==\\      ,==\\",
+        "     |==----===\\    |==----==/  |==|      |==|     |==|     |==----==/    |==|    /==/ ",
+        "     |==|    \\==|   |==|---     |==|      |==|    /==/      |==|---       |==|  ,==/'  ",
+        "     |==|     |==|  |==|----    |==|       \\==\\  /==/       |==|----      |==| ===='   ",
+        "    /==|    ,/==/   |==|____\\   |==|        \\==\\/==/        |==|____\\     |==|  \\==\\   ",
+        "   /==|____/==/     |==|____/   |==|____\\    \\====/         |==|____/     |==|   \\==\\  "
     ]
 
     private static let bootGreen = Color(red: 0.22, green: 0.95, blue: 0.35)
@@ -626,15 +626,16 @@ struct OnboardingView: View {
             VStack(spacing: 0) {
                 ForEach(Array(Self.delvekAsciiArt.enumerated()), id: \.offset) { _, line in
                     Text(line)
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .font(.system(size: 6.5, weight: .bold, design: .monospaced))
                         .foregroundColor(accent)
-                        .shadow(color: accent.opacity(0.55), radius: 6, x: 0, y: 0)
+                        .shadow(color: accent.opacity(0.55), radius: 5, x: 0, y: 0)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.4)
+                        .minimumScaleFactor(0.35)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
             .padding(.top, 4)
+            .padding(.horizontal, -6)
 
             VStack(spacing: 4) {
                 Text("FAIRPLAY INITIALIZER")
