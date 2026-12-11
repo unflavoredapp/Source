@@ -33,15 +33,18 @@ Shared after signing: **WireGuard loopback `10.7.0.1` → iOS 27 self-pair → A
 ```bash
 python3 Tools/delvek-boot/demo.py
 python3 Tools/delvek-boot/demo.py --fast
-# non-interactive: source, app, action, lane
-python3 Tools/delvek-boot/demo.py --fast --script 1,3,1,1   # DELvEK.app, staff-signed
-python3 Tools/delvek-boot/demo.py --fast --script 1,1,1,2   # Free Streaming¹, user p12
+# non-interactive: source, app, action[, …]
+python3 Tools/delvek-boot/demo.py --fast --script 1,3,1,1       # Install DELvEK, staff-signed
+python3 Tools/delvek-boot/demo.py --fast --script 1,1,1,2       # Install Streaming, user p12
+python3 Tools/delvek-boot/demo.py --fast --script 1,4,2,1,2     # Decrypt AudioMack+ → Install lane 2
 ```
 
 ## Status
 
 - [x] Dual-lane + Browse-shaped terminal mock (`demo.py`)
+- [x] Decrypt option in Choose (FairPlay stages mock)
 - [ ] Live `repo.json` fetch / parse (port `RepoParser`)
+- [ ] Real FairPlay decrypt host for a-Shell (phone-worker / local)
 - [ ] WireGuard loopback host for a-Shell
 - [ ] Remotepairing + InstallationProxy
 - [ ] Lane 2: uN signer binary for a-Shell
