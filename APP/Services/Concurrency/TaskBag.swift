@@ -1,7 +1,9 @@
 import Foundation
 
+/// Per-view async job bag. ObservableObject so SwiftUI views can own it with
+/// `@StateObject` (a reference type in `@State` remounts unsafely with sheets).
 @MainActor
-final class TaskBag {
+final class TaskBag: ObservableObject {
     private struct Entry {
         let token: UUID
         let task: Task<Void, Never>
@@ -45,6 +47,7 @@ final class TaskBag {
     }
 
     deinit {
+        // Tasks are cancelled from a nonisolated deinit; Token cancellation is thread-safe.
         for entry in entries.values {
             entry.task.cancel()
         }

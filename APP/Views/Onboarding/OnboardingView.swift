@@ -584,14 +584,20 @@ struct OnboardingView: View {
     ]
 
     private var welcomeAppVersion: String {
-        let log = fingerprint.log
-        let version = log.version.isEmpty
-            ? (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0")
-            : log.version
-        let build = log.build.isEmpty
-            ? (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0")
-            : log.build
+        // Always Bundle — fingerprint.log can stay stuck on an old mint (e.g. 0.1.0).
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         return "v\(version) (\(build))"
+    }
+
+    /// Status-bar / Dynamic Island clearance for the FairPlay header.
+    private var welcomeTopInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let top = scenes.first?.keyWindow?.safeAreaInsets.top
+            ?? scenes.first?.windows.first(where: \.isKeyWindow)?.safeAreaInsets.top
+            ?? scenes.first?.windows.first?.safeAreaInsets.top
+            ?? 47
+        return top + 12
     }
 
     private var welcomeBoardID: String {
@@ -615,7 +621,7 @@ struct OnboardingView: View {
     private var welcomeBrandHeader: some View {
         VStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("DELvEK.Bot")
+                Text(AirShareBrand.domain)
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                 Spacer(minLength: 8)
                 Text(welcomeAppVersion)
@@ -626,16 +632,16 @@ struct OnboardingView: View {
             VStack(spacing: 0) {
                 ForEach(Array(Self.delvekAsciiArt.enumerated()), id: \.offset) { _, line in
                     Text(line)
-                        .font(.system(size: 6.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 5.5, weight: .bold, design: .monospaced))
                         .foregroundColor(accent)
                         .shadow(color: accent.opacity(0.55), radius: 5, x: 0, y: 0)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.35)
+                        .minimumScaleFactor(0.25)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
-            .padding(.top, 4)
-            .padding(.horizontal, -6)
+            .padding(.top, 6)
+            .padding(.horizontal, 2)
 
             VStack(spacing: 4) {
                 Text("FAIRPLAY INITIALIZER")
@@ -647,8 +653,8 @@ struct OnboardingView: View {
             }
         }
         .padding(.horizontal, 18)
-        // Clear status bar / Dynamic Island — previous 14pt sat too tight and clipped.
-        .padding(.top, 28)
+        // Clear status bar / Dynamic Island — use live safe-area, not a fixed guess.
+        .padding(.top, welcomeTopInset)
     }
 
     private var welcomeCliScript: [WelcomeCliStep] {
@@ -663,12 +669,8 @@ struct OnboardingView: View {
         let bundle = log.bundleID.isEmpty
             ? (Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID)
             : log.bundleID
-        let version = log.version.isEmpty
-            ? (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0")
-            : log.version
-        let build = log.build.isEmpty
-            ? (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0")
-            : log.build
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         let memBytes = ProcessInfo.processInfo.physicalMemory
         let memEnd = memBytes > 0x00100000
             ? String(format: "0x%08llX", memBytes - 1)
@@ -794,8 +796,17 @@ struct OnboardingView: View {
             .disabled(buttonOpacity < 0.5)
             .padding(.horizontal, 32)
             .padding(.top, 12)
-            .padding(.bottom, 36)
+            .padding(.bottom, max(welcomeBottomInset, 24))
         }
+    }
+
+    private var welcomeBottomInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let bottom = scenes.first?.keyWindow?.safeAreaInsets.bottom
+            ?? scenes.first?.windows.first(where: \.isKeyWindow)?.safeAreaInsets.bottom
+            ?? scenes.first?.windows.first?.safeAreaInsets.bottom
+            ?? 34
+        return bottom + 16
     }
 
     @ViewBuilder

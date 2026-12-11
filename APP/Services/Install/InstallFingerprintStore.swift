@@ -92,6 +92,37 @@ struct InstallFingerprintLog: Codable, Equatable {
         )
     }
 
+    /// Update mutable device/app fields without reminting the DEVICE PASS code.
+    func refreshingRuntimeFields() -> InstallFingerprintLog {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? version
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? build
+        let bundleID = Bundle.main.bundleIdentifier ?? bundleID
+        let systemVersion = UIDevice.current.systemVersion
+        if version == self.version,
+           build == self.build,
+           bundleID == self.bundleID,
+           systemVersion == self.systemVersion {
+            return self
+        }
+        return InstallFingerprintLog(
+            code: code,
+            core: core,
+            mintedAt: mintedAt,
+            bundleID: bundleID,
+            version: version,
+            build: build,
+            vendorID: vendorID,
+            deviceModel: deviceModel,
+            systemVersion: systemVersion,
+            localeIdentifier: localeIdentifier,
+            timezone: timezone,
+            seedA: seedA,
+            seedB: seedB,
+            sealA: sealA,
+            sealB: sealB
+        )
+    }
+
     static func shortCode(from value: String) -> String? {
         let parts = value.split(separator: "-").map(String.init)
         guard parts.count >= 3 else { return nil }
@@ -181,7 +212,10 @@ final class InstallFingerprintStore: ObservableObject {
 
     private init() {
         if let existing = Self.loadLog() {
-            let normalized = existing.normalized()
+            var normalized = existing.normalized()
+            // Keep DEVICE PASS code stable, but refresh version/build from the running binary
+            // so UI (welcome boot, etc.) does not stay stuck on an old mint like 0.1.0.
+            normalized = normalized.refreshingRuntimeFields()
             if normalized != existing {
                 Self.saveLog(normalized)
             }
