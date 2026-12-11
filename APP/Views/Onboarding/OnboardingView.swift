@@ -719,8 +719,8 @@ struct OnboardingView: View {
         }
         push("", .blank, pause: 0.10)
 
-        // Exact decrypt.team CLI banner from Tools/unl-license-api/workerCliBanner.js
-        // (HANDLE_ART / DECRYPT.TEAM / fairplay from the web) + FairPlayDecryptor emit order.
+        // Exact decrypt.team CLI help sheet from Tools/unl-license-api/workerCliBanner.js
+        // (HANDLE_ART + DECRYPT.TEAM + fairplay from the web + cliCommands).
         let cliArt: [String] = [
             "#   # ####  ##### ##### ##### #   #",
             "## ## #   #    #  #     #     #   #",
@@ -729,7 +729,6 @@ struct OnboardingView: View {
             "#   # #   # ##### ##### #       #  "
         ]
         let cliWidth = cliArt.map(\.count).max() ?? 35
-        let family = model.localizedCaseInsensitiveContains("iPad") ? "iPad" : "iPhone"
         push("", .blank, pause: 0.06)
         for line in cliArt {
             push(line, .art, pause: 0.04)
@@ -738,35 +737,48 @@ struct OnboardingView: View {
         push(padCenter("fairplay from the web", width: cliWidth), .tag, pause: 0.10)
         push("", .blank, pause: 0.06)
         push("Base  https://decrypt.team", .info, pause: 0.08)
-        push("CLI   ./scripts/phone-worker.sh <cmd>", .info, pause: 0.08)
+        push("", .blank, pause: 0.04)
+        push("CLI   ./scripts/phone-worker.sh <cmd>", .info, pause: 0.06)
         push("      ./scripts/decrypt <cmd>          (branded alias)", .info, pause: 0.08)
-        push("CLI   ./scripts/decrypt queue \(code) --adam 644831106 --version-id 0", .info, pause: 0.12)
-        push("", .blank, pause: 0.06)
-
-        push("▸ EXTRACT", .phase, pause: 0.12)
-        push("root    FairPlayedWork", .info, pause: 0.08)
-        push("source  Demo.app.ipa  186.4 MB", .info, pause: 0.08)
-        push("payload  Demo.app", .info, pause: 0.08)
-        push("▸ SINF", .phase, pause: 0.10)
-        push("FairPlay profile: \(family) (skip nested Watch)", .info, pause: 0.10)
-        push("replicated to 12 paths", .info, pause: 0.08)
-        push("▸ DECRYPT", .phase, pause: 0.12)
-        push("48 Mach-O found  142.1 MB", .info, pause: 0.10)
-        push("12 encrypted path(s) before decrypt", .detail, pause: 0.08)
-        push("▸ VERIFY", .phase, pause: 0.10)
-        push("verify: Mach-O 48, decrypted 36, encrypted remaining 0 · entropy 7.91/7.88/7.85", .success, pause: 0.12)
-        push("▸ PACK", .phase, pause: 0.10)
-        push("wrote Demo-decrypted.ipa  141.8 MB", .success, pause: 0.12)
-        push("▸ DONE", .phase, pause: 0.12)
-        // emitPerformanceBlock: summary first, then 📊/📦, then per-stage ⏱ detail.
-        push("⏱ Extract 0.42s · SINF 0.18s · FairPlay 2.41s · Verify 0.28s · Pack 0.55s · Total 3.84s", .info, pause: 0.12)
-        push("📊 36 decrypted · 48 binaries", .info, pause: 0.10)
-        push("📦 186.4 MB → 141.8 MB", .info, pause: 0.10)
-        push("⏱ Extract 0.42s", .detail, pause: 0.05)
-        push("⏱ SINF 0.18s", .detail, pause: 0.05)
-        push("⏱ FairPlay 2.41s", .detail, pause: 0.05)
-        push("⏱ Verify 0.28s", .detail, pause: 0.05)
-        push("⏱ Pack 0.55s", .detail, pause: 0.05)
+        push("", .blank, pause: 0.04)
+        push("Commands", .title, pause: 0.08)
+        for (cmd, pause) in [
+            ("  online                         Public capacity (online / busy / armed / idle)", 0.05),
+            ("  stats                          Platform stats (+ phone worker counts)", 0.05),
+            ("  list                           Admin list of installs with worker beats", 0.05),
+            ("  status <code>                  Worker status + pending count", 0.05),
+            ("  beat <code> [options]          Heartbeat (armed / busy / status / job)", 0.05),
+            ("  pending <code>                 Pending web-decrypt jobs", 0.05),
+            ("  queue <code> --adam ID --version-id EVID [--name] [--version]", 0.05),
+            ("  job <id>                       Poll job / download path", 0.05),
+            ("  claim <code> <id>              Claim a pending job", 0.05),
+            ("  listen <code>                  SSE wake stream", 0.05),
+            ("  download <id> [file.ipa]       Download completed IPA", 0.05),
+            ("  watch [seconds] [--workers|--stats]", 0.05)
+        ] as [(String, Double)] {
+            push(cmd, .info, pause: pause)
+        }
+        push("", .blank, pause: 0.04)
+        push("HTTP (same host)", .title, pause: 0.08)
+        for (cmd, pause) in [
+            ("  GET  /cli  or  /v1/worker/help     this banner (text/plain)", 0.05),
+            ("  GET  /v1/worker/online             capacity JSON", 0.05),
+            ("  GET  /v1/platform/stats            landing counters JSON", 0.05),
+            ("  POST /v1/worker/heartbeat          phone keep-alive", 0.05),
+            ("  GET  /v1/worker?code=AS-…          this phone’s status", 0.05),
+            ("  GET  /v1/jobs/pending?code=AS-…    pending jobs", 0.05),
+            ("  GET  /v1/jobs/pending/stream       SSE wake", 0.05),
+            ("  POST /v1/web/decrypt               queue a decrypt", 0.05),
+            ("  GET  /v1/web/decrypt/:id           poll / download path", 0.05),
+            ("  GET  /admin/workers                admin list (bearer)", 0.05)
+        ] as [(String, Double)] {
+            push(cmd, .info, pause: pause)
+        }
+        push("", .blank, pause: 0.04)
+        push("Env   UNL_API_BASE  UNL_ADMIN_TOKEN  UNL_ENV_FILE", .detail, pause: 0.06)
+        push("Tip   curl -sS https://decrypt.team/cli", .detail, pause: 0.08)
+        // Live device code as a worked queue example (same CLI, this phone).
+        push("CLI   ./scripts/decrypt queue \(code) --adam 644831106 --version-id 0", .info, pause: 0.10)
         push("", .blank, pause: 0.08)
 
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
