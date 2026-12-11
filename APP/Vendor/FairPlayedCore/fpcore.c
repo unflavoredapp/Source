@@ -49,6 +49,9 @@ static int raw_mremap_encrypted(void *addr, size_t len, uint32_t cryptid, uint32
 
 static mremap_encrypted_fn g_mremap_encrypted;
 static pthread_once_t g_mremap_once = PTHREAD_ONCE_INIT;
+// fairplayd / XNU have been observed to hard-fault the device under concurrent
+// mremap_encrypted; serialize every caller (tree workers, UI decrypt, remote worker).
+static pthread_mutex_t g_mremap_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void resolve_mremap_encrypted(void) {
     g_mremap_encrypted = (mremap_encrypted_fn)dlsym(RTLD_DEFAULT, "mremap_encrypted");
@@ -56,8 +59,12 @@ static void resolve_mremap_encrypted(void) {
 
 static int do_mremap_encrypted(void *addr, size_t len, uint32_t cryptid, uint32_t cputype, uint32_t cpusubtype) {
     pthread_once(&g_mremap_once, resolve_mremap_encrypted);
-    if (g_mremap_encrypted) return g_mremap_encrypted(addr, len, cryptid, cputype, cpusubtype);
-    return raw_mremap_encrypted(addr, len, cryptid, cputype, cpusubtype);
+    pthread_mutex_lock(&g_mremap_lock);
+    int rc;
+    if (g_mremap_encrypted) rc = g_mremap_encrypted(addr, len, cryptid, cputype, cpusubtype);
+    else rc = raw_mremap_encrypted(addr, len, cryptid, cputype, cpusubtype);
+    pthread_mutex_unlock(&g_mremap_lock);
+    return rc;
 }
 
 #pragma mark - helpers

@@ -115,7 +115,9 @@ typedef struct {
     int cancelled;
 } fp_tree_pool_t;
 
-#define FP_TREE_WORKERS 2
+// Serialize mremap_encrypted across Mach-Os. Concurrent remaps (workers=2)
+// have been implicated in device freezes / kernel panics under fairplayd stress.
+#define FP_TREE_WORKERS 1
 
 static void *fp_tree_worker(void *arg) {
     fp_tree_pool_t *pool = (fp_tree_pool_t *)arg;
