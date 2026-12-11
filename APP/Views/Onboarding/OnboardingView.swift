@@ -694,7 +694,7 @@ struct OnboardingView: View {
             String(format: "[%.6f] ", secs)
         }
 
-        // Clean FairPlay initializer body — device facts, checklist, ready + license.
+        // Diagnostics — device facts + subsystem checks.
         push(stamp(0.210004) + "Device: \(deviceLabel)", .kernel, pause: 0.09)
         push(stamp(0.310006) + "iOS: \(iosLabel)", .kernel, pause: 0.09)
         push(stamp(0.420009) + "CPU: \(cores) cores · \(chip)", .kernel, pause: 0.09)
@@ -718,8 +718,8 @@ struct OnboardingView: View {
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
         push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
         push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.12)
-        push(stamp(1.702032) + "\(code) username license", .loginCode, pause: 0.14)
-        push("SYSTEM INITIALIZED SUCCESSFULLY", .success, pause: 0.16, highlight: "[✓] ")
+        // Identity / DEVICE PASS appended after diagnostics in animateWelcomeScreen.
+        _ = code // keep mint path warm for identity finale
 
         return steps
     }
@@ -744,8 +744,8 @@ struct OnboardingView: View {
                                     .id("welcome-cli-cursor")
                             }
 
-                            // Keep final license / SYSTEM INITIALIZED lines above the Continue dock.
-                            Color.clear.frame(height: 28).id("welcome-cli-bottom")
+                            // Keep final lines above the Continue dock — leave black space.
+                            Color.clear.frame(height: 36).id("welcome-cli-bottom")
                         }
                         .padding(.horizontal, 18)
                         .padding(.top, 14)
@@ -827,7 +827,7 @@ struct OnboardingView: View {
             .font(mono)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if line.level == .success, let mark = line.highlight {
-            // Final boot seal — green `[✓] SYSTEM INITIALIZED SUCCESSFULLY`
+            // Final boot seal — green `[✓] …`
             HStack(spacing: 0) {
                 Text(mark)
                     .foregroundColor(Self.bootGreen)
@@ -864,6 +864,8 @@ struct OnboardingView: View {
         case .detail: return Color.white.opacity(0.45)
         case .phase: return .cyan
         case .success: return Self.bootGreen
+        case .warning: return Color(red: 1.0, green: 0.84, blue: 0.2)
+        case .failure: return Color(red: 1.0, green: 0.32, blue: 0.32)
         case .check: return Color.white.opacity(0.9)
         case .login: return Color.white.opacity(0.9)
         case .loginCode: return Self.bootGreen
@@ -1141,39 +1143,85 @@ struct OnboardingView: View {
 
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
 
-        var elapsed = 0.06
-        let script = welcomeCliScript
-        for (index, step) in script.enumerated() {
-            elapsed += step.pause
-            let delay = elapsed
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                welcomeLogLines.append(
-                    WelcomeCliLine(
-                        text: step.text,
-                        level: step.level,
-                        highlight: step.highlight,
-                        trailing: step.trailing
+        Task { @MainActor in
+            await playWelcomeSteps(welcomeCliScript)
+
+            let code: String = {
+                let c = effectiveMDID.isEmpty ? fingerprint.log.code : effectiveMDID
+                return c.isEmpty ? "DB-······-··" : c
+            }()
+
+            // Identity milestone
+            await appendWelcomeStep(
+                WelcomeCliStep(text: String(format: "[%.6f] Identity: \(code)", 1.702032), level: .loginCode, pause: 0.14)
+            )
+
+            // DEVICE PASS auth only when the API confirms registration.
+            let authenticated = fingerprint.isRegisteredWithAPI
+                || await fingerprint.registerWithServerIfNeeded()
+            if authenticated {
+                await appendWelcomeStep(
+                    WelcomeCliStep(
+                        text: "DEVICE PASS authenticated",
+                        level: .check,
+                        pause: 0.12,
+                        highlight: "[✓] ",
+                        trailing: ""
                     )
                 )
-                if step.level == .check || step.level == .phase || step.level == .success || step.level == .loginCode {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-                if index == script.count - 1 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-                        welcomeCursorTimer?.invalidate()
-                        welcomeCursorTimer = nil
-                        welcomeIntroRunning = false
-                        withAnimation(.easeOut(duration: 0.35)) {
-                            footerOpacity = 1
-                        }
-                        withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) {
-                            buttonScale = 1
-                            buttonOpacity = 1
-                        }
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    }
-                }
             }
+
+            await appendWelcomeStep(
+                WelcomeCliStep(
+                    text: "Identity persisted",
+                    level: .check,
+                    pause: 0.12,
+                    highlight: "[✓] ",
+                    trailing: ""
+                )
+            )
+
+            await appendWelcomeStep(
+                WelcomeCliStep(text: "SYSTEM INITIALIZED SUCCESSFULLY", level: .success, pause: 0.14, highlight: "[✓] ")
+            )
+
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            welcomeCursorTimer?.invalidate()
+            welcomeCursorTimer = nil
+            welcomeCursorVisible = false
+            welcomeIntroRunning = false
+            withAnimation(.easeOut(duration: 0.35)) {
+                footerOpacity = 1
+            }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.75)) {
+                buttonScale = 1
+                buttonOpacity = 1
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+    }
+
+    @MainActor
+    private func playWelcomeSteps(_ steps: [WelcomeCliStep]) async {
+        for step in steps {
+            let pauseNs = UInt64(max(0.02, step.pause) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: pauseNs)
+            await appendWelcomeStep(step)
+        }
+    }
+
+    @MainActor
+    private func appendWelcomeStep(_ step: WelcomeCliStep) async {
+        welcomeLogLines.append(
+            WelcomeCliLine(
+                text: step.text,
+                level: step.level,
+                highlight: step.highlight,
+                trailing: step.trailing
+            )
+        )
+        if step.level == .check || step.level == .phase || step.level == .success || step.level == .loginCode {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
     }
 
@@ -1273,6 +1321,8 @@ enum WelcomeCliLevel {
     case detail
     case phase
     case success
+    case warning
+    case failure
     case started
     case statusOk
     case check
