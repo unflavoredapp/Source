@@ -119,7 +119,40 @@ def get_as_code() -> str:
 def set_as_code(code: str) -> None:
     cfg = load_config()
     cfg["as_code"] = code.strip().upper()
+    cfg["mode"] = "login"
     save_config(cfg)
+
+
+def clear_as_code() -> None:
+    cfg = load_config()
+    cfg.pop("as_code", None)
+    cfg.pop("code", None)
+    cfg.pop("license", None)
+    cfg["mode"] = "guest"
+    save_config(cfg)
+
+
+def get_mode() -> str:
+    """Session mode: login | guest."""
+    cfg = load_config()
+    mode = str(cfg.get("mode") or "").strip().lower()
+    if mode in ("login", "guest"):
+        return mode
+    return "login" if get_as_code() else "guest"
+
+
+def set_mode(mode: str) -> None:
+    cfg = load_config()
+    cfg["mode"] = "login" if mode == "login" else "guest"
+    save_config(cfg)
+
+
+def is_guest() -> bool:
+    return get_mode() != "login" or not get_as_code()
+
+
+def is_logged_in() -> bool:
+    return get_mode() == "login" and bool(get_as_code())
 
 
 def license_api_base() -> str:
