@@ -172,13 +172,8 @@ bool p12_password_check(NSString *file, NSString *pass) {
 //
 // TODO: FIX
 void password_check_fix_WHAT_THE_FUCK(NSString *path) {
-	string strProvisionFile = [path cStringUsingEncoding:NSUTF8StringEncoding];
-	string strProvisionData;
-	ReadFile(strProvisionFile.c_str(), strProvisionData);
-	
-	BIO *in = BIO_new(BIO_s_mem());
-	OPENSSL_assert((size_t)BIO_write(in, strProvisionData.data(), (int)strProvisionData.size()) == strProvisionData.size());
-	d2i_CMS_bio(in, NULL);
+	// Safe path only — the old OPENSSL_assert version aborted the process on BIO_write failure.
+	password_check_fix_WHAT_THE_FUCK_free(path);
 }
 
 void password_check_fix_WHAT_THE_FUCK_free(NSString *path) {
