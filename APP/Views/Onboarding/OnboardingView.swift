@@ -694,7 +694,7 @@ struct OnboardingView: View {
             String(format: "[%.6f] ", secs)
         }
 
-        // Diagnostics — device facts + subsystem checks (progress advances in animateWelcomeScreen).
+        // Diagnostics — device facts + subsystem checks.
         push(stamp(0.210004) + "Device: \(deviceLabel)", .kernel, pause: 0.09)
         push(stamp(0.310006) + "iOS: \(iosLabel)", .kernel, pause: 0.09)
         push(stamp(0.420009) + "CPU: \(cores) cores · \(chip)", .kernel, pause: 0.09)
@@ -744,7 +744,7 @@ struct OnboardingView: View {
                                     .id("welcome-cli-cursor")
                             }
 
-                            // Keep signature / final lines above the Continue dock — leave black space.
+                            // Keep final lines above the Continue dock — leave black space.
                             Color.clear.frame(height: 36).id("welcome-cli-bottom")
                         }
                         .padding(.horizontal, 18)
@@ -836,17 +836,6 @@ struct OnboardingView: View {
             }
             .font(mono)
             .frame(maxWidth: .infinity, alignment: .leading)
-        } else if line.level == .signature {
-            Text(line.text)
-                .font(mono)
-                .foregroundColor(
-                    line.text.hasPrefix("─")
-                        ? Color.white.opacity(0.28)
-                        : (line.text.contains("DELvEK") ? accent : Self.bootGreen)
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
         } else if line.text.isEmpty {
             Text(" ")
                 .font(mono)
@@ -868,7 +857,7 @@ struct OnboardingView: View {
 
     private func welcomeBodyColor(for level: WelcomeCliLevel) -> Color {
         switch level {
-        case .art, .wordmark, .signature: return accent
+        case .art, .wordmark: return accent
         case .title: return Color.white.opacity(0.95)
         case .tag: return Color.white.opacity(0.45)
         case .kernel, .loading, .info: return Color.white.opacity(0.88)
@@ -1231,8 +1220,7 @@ struct OnboardingView: View {
                 trailing: step.trailing
             )
         )
-        if step.level == .check || step.level == .phase || step.level == .success
-            || step.level == .loginCode || step.level == .signature {
+        if step.level == .check || step.level == .phase || step.level == .success || step.level == .loginCode {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
     }
@@ -1342,7 +1330,6 @@ enum WelcomeCliLevel {
     case loginCode
     case dots
     case blank
-    case signature
 }
 
 struct WelcomeCliStep {
