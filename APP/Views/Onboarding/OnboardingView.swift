@@ -718,7 +718,7 @@ struct OnboardingView: View {
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.10)
         push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.10)
         push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.12)
-        push(stamp(1.702032) + "\(code) license code for the account.", .loginCode, pause: 0.14)
+        push(stamp(1.702032) + "\(code) username license", .loginCode, pause: 0.14)
         push("SYSTEM INITIALIZED SUCCESSFULLY", .success, pause: 0.16, highlight: "[✓] ")
 
         return steps
