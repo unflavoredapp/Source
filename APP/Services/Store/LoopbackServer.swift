@@ -291,9 +291,16 @@ final class LoopbackServer: @unchecked Sendable {
                 let contentLength = Int(headers["content-length"] ?? "0") ?? -1
                 guard contentLength >= 0, contentLength <= 1024 * 1024 else { self.reply(connection, status: 413); return }
                 let start = boundary.upperBound
-                if buffer.count - start >= contentLength {
+                // Data subscript traps (EXC_BREAKPOINT) on an out-of-range slice —
+                // never form the range until both ends are verified in-bounds.
+                let end = start + contentLength
+                if start >= buffer.startIndex,
+                   end <= buffer.endIndex,
+                   start <= end,
+                   buffer.distance(from: start, to: buffer.endIndex) >= contentLength {
+                    let body = Data(buffer[start..<end])
                     self.route(connection, method: String(first[0]), target: String(first[1]),
-                               headers: headers, body: Data(buffer[start..<(start + contentLength)]))
+                               headers: headers, body: body)
                     return
                 }
             }

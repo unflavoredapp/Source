@@ -2,10 +2,9 @@ import Foundation
 
 /// SAP-signed Store session export for a-Shell ``delvek-boot``.
 ///
-/// Boot cannot run ``SAPSigner`` / WebKit Store proof. The app mints a fresh
-/// ``passwordToken`` + ``kbsync`` under the real GUID, writes
-/// ``store-session.json``, and the user saves it into a-Shell
-/// ``Documents/Delvek/store-session.json`` (or FairPlayedWork).
+/// Boot cannot run ``SAPSigner`` / WebKit Store proof. The app writes
+/// ``store-session.json`` (passwordToken + cookies + download GUID + optional
+/// kbsync) for a-Shell ``Documents/Delvek/store-session.json``.
 enum BootStoreSessionExport {
     static let flowVersion = "delvek-boot-store-v1"
     static let fileName = "store-session.json"
@@ -45,28 +44,38 @@ enum BootStoreSessionExport {
         }
     }
 
-    /// Refresh cookies/token when possible, mint kbsync, write a temp JSON file for sharing.
+    /// Export the current Store session. Avoids silent SAP reauth (that path
+    /// spins WebKit + loopback and has trapped during export). kbsync is best-
+    /// effort — token + cookies alone still beat unsigned anisette login.
     @MainActor
     static func exportFile(for account: Account) async throws -> URL {
         var live = account
         AuthenticationManager.shared.hydrateCookies(for: live)
-        if let fresh = try? await AppStore.this.ensureFreshStoreSession(force: false) {
-            live = fresh
+        // Prefer a validated in-memory session; never force reauthenticate here.
+        if await AuthenticationManager.shared.validateAccount(live) {
+            live = AuthenticationManager.shared.refreshCookies(for: live)
         }
-        AuthenticationManager.shared.hydrateCookies(for: live)
 
         let token = live.passwordToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw ExportError.missingToken }
         let dsid = live.dsPersonId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !dsid.isEmpty else { throw ExportError.missingDsid }
 
-        var guid = live.deviceGUID.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        if guid.isEmpty || !MachineIdentityProvider.isValidGUID(guid) {
-            guid = GUIDCache.shared.get()
-        }
+        // Download GUID must match MachineIdentity / GUIDCache — not Account's
+        // UUID-derived deviceGUID (that fails kbsync and mismatches unwrap).
+        let guid = GUIDCache.shared.get()
         guard MachineIdentityProvider.isValidGUID(guid) else { throw ExportError.missingGuid }
 
-        let kbsync = try await SAPSigner.shared.kbsync(guid: guid, dsid: dsid, useCache: true)
+        var kbsync: String?
+        do {
+            kbsync = try await SAPSigner.shared.kbsync(guid: guid, dsid: dsid, useCache: true)
+        } catch {
+            InstallLog.shared.add(
+                "boot session export: kbsync skipped (\(error.localizedDescription))"
+            )
+            kbsync = nil
+        }
+
         let cookies: [String] = {
             if !live.cookies.isEmpty { return live.cookies }
             return AuthCookieCache.shared.get(dsid: dsid)
