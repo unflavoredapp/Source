@@ -54,10 +54,11 @@ def dependency_info() -> dict[str, Any]:
         "runsInShell": False,
         "runsInDelvekApp": False,
         "engine": "FairPlayedCore / mremap_encrypted (on-device folder)",
-        "auth": "Apple ID + password + 2FA",
+        "auth": "GrandSlam SRP + Mac-ADI anisette (trusted-device/SMS 2FA on demand)",
         "note": (
             f"FairPlay lives in Documents/{FOLDER_NAME} on the device. "
-            "The boot script only prepares this folder and queues jobs. "
+            "The boot script signs in via GrandSlam (password only to Apple), "
+            "requests a 2FA code when Apple asks, then queues the job. "
             f"Requires iOS {MIN_IOS}+."
         ),
     }
@@ -89,7 +90,9 @@ def ensure_folder() -> Path:
                 "  work/         — unpack / decrypt staging",
                 "  out/          — decrypted IPAs",
                 "",
-                "Flow: delvek → Decrypt → Apple ID → password → 2FA → job in inbox/",
+                "Flow: delvek → Decrypt → Apple ID → password →",
+                "      GrandSlam sign-in → request 2FA (if needed) → submit code →",
+                "      job in inbox/",
                 "",
             ]
         )

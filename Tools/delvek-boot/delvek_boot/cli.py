@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import __version__, api, certs, config, device, fairplay, ota, repo, update
+from . import __version__, api, certs, config, device, fairplay, ota, repo, storeauth, update
 from .repo import SourceApp
 
 GREEN = "\033[38;2;56;242;89m"
@@ -533,7 +533,7 @@ def _pick_store_hit(app: SourceApp, script: list[str] | None) -> tuple[dict, dic
 
 
 def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | None:
-    """Same steps as native Add Account: Apple ID → password → 2FA."""
+    """Apple ID → password → GrandSlam (request code only if Apple needs 2FA)."""
     out(
         f"{BOLD}Apple ID{RESET}  "
         f"{DIM}Documents/{fairplay.FOLDER_NAME} · iOS {fairplay.MIN_IOS}+{RESET}"
@@ -541,6 +541,10 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
     out(
         f"  {DIM}FairPlay is its own on-device folder — not this script, "
         f"not the DELvEK app.{RESET}"
+    )
+    out(
+        f"  {DIM}Password goes only to Apple (GrandSlam SRP). "
+        f"2FA is requested after sign-in when Apple asks for it.{RESET}"
     )
     email = prompt("Apple ID email: ", script)
     if not email:
@@ -550,8 +554,33 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
     if not password:
         out(f"{RED}No password{RESET}")
         return None
-    out(f"{DIM}Apple will text / prompt a 6-digit code on most accounts.{RESET}")
-    code = prompt("2FA code (Enter skips if not required): ", script)
+    out(f"{DIM}Signing in to Apple…{RESET}")
+    try:
+        session = storeauth.begin_login(email.strip(), password)
+    except storeauth.AuthError as e:
+        out(f"{RED}{e}{RESET}")
+        return None
+    code = ""
+    if session.needs_2fa:
+        out(f"{DIM}{session.message or 'Two-factor required'}{RESET}")
+        try:
+            storeauth.request_code(session)
+        except storeauth.AuthError as e:
+            out(f"{RED}{e}{RESET}")
+            return None
+        out(f"{DIM}Enter the 6-digit code Apple just sent.{RESET}")
+        code = prompt("2FA code: ", script)
+        if not code:
+            out(f"{RED}No 2FA code{RESET}")
+            return None
+        try:
+            storeauth.submit_code(session, code)
+        except storeauth.AuthError as e:
+            out(f"{RED}{e}{RESET}")
+            return None
+        out(f"{GREEN}Apple ID verified{RESET}")
+    else:
+        out(f"{GREEN}Signed in (no 2FA needed){RESET}")
     return email.strip(), password, (code or "").strip()
 
 
