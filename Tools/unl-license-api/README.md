@@ -195,3 +195,29 @@ certbot --apache -d airshare.lol -d www.airshare.lol \
 certbot certificates
 certbot renew --dry-run
 ```
+
+## OTA host: sign.delvek.net
+
+Dedicated HTTPS hostname for delvek-boot IPA staging (`PUT /v1/boot/stage` → `itms-services` manifest/IPA URLs). Use `apache-sign.delvek.net.conf.example` (proxies `/v1`, `/boot`, `/health` → `127.0.0.1:3010`).
+
+1. **DNS** — A record `sign.delvek.net` → the VPS public IP. Must **not** go through Hostinger CDN/proxy (ACME + large IPA uploads need a direct Apache hit).
+2. **Apache + certbot**
+
+```bash
+sudo cp apache-sign.delvek.net.conf.example \
+  /etc/apache2/sites-available/sign.delvek.net.conf
+sudo a2ensite sign.delvek.net
+sudo a2enmod proxy proxy_http headers ssl rewrite
+sudo systemctl reload apache2
+sudo certbot --apache -d sign.delvek.net \
+  --non-interactive --agree-tos --email admin@delvek.net --redirect
+```
+
+3. **Env** — in `/opt/unl-license-api/.env` set `UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net`, then `pm2 restart unl-license-api`. Staged `ipaUrl` / `manifestUrl` / `itms` links will use this base.
+
+Confirm:
+
+```bash
+curl -sS https://sign.delvek.net/health
+# expect: {"ok":true,...}
+```
