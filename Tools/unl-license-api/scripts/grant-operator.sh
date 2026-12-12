@@ -20,7 +20,7 @@ BASE="${UNL_API_BASE:-https://airshare.lol}"
 for code in "$@"; do
   code="$(printf '%s' "$code" | tr '[:lower:]' '[:upper:]')"
   echo "→ operator for $code"
-  curl -sS -X PUT "$BASE/admin/licenses/$code" \
+  curl -fsS -X PUT "$BASE/admin/licenses/$code" \
     -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
     -H "Content-Type: application/json" \
     -H "Accept: application/json" \
