@@ -1,0 +1,2827 @@
+'use strict';
+
+/**
+ * Website decrypt + phone worker routes/helpers ported from main.
+ * Mounted into unl-license-api so delvek.bot /decrypt matches the Delvek app worker.
+ */
+module.exports = function mountWebDecryptWorker(deps) {
+  const {
+    app,
+    fs,
+    path,
+    crypto,
+    execFileSync,
+    storeCatalog,
+    workerCliBanner,
+    ARTIFACTS_DIR,
+    MAX_ARTIFACT_BYTES,
+    DATA_DIR,
+    loadDb,
+    saveDb,
+    normalizeCode,
+    isLicenseCode,
+    licenseCodeFrom,
+    authAdmin,
+    isBanned,
+    resolveFeatures,
+    premiumOf,
+    appendEvent,
+    clientIP,
+    newJobId,
+    upsertInstall,
+  } = deps;
+
+  const pendingJobWakeListeners = new Map();
+  const WORKER_ONLINE_MS = 45 * 1000;
+
+  function publicPlatformStats(db, { session = '', touch = false } = {}) {
+    const platform = ensurePlatform(db);
+    const now = Date.now();
+    const ONLINE_MS = 2 * 60 * 1000;
+    const sid = String(session || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+    if (touch && sid) {
+      const prev = platform.online[sid];
+      const isNew = !prev;
+      platform.online[sid] = now;
+      if (isNew) {
+        platform.totalVisitors = Number(platform.totalVisitors || 0) + 1;
+        const key = dayKey();
+        platform.dayCounts[key] = Number(platform.dayCounts[key] || 0) + 1;
+      }
+    }
+
+    // Prune stale online sessions + old day buckets.
+    for (const [id, seen] of Object.entries(platform.online)) {
+      if (!Number.isFinite(Number(seen)) || now - Number(seen) > ONLINE_MS * 3) {
+        delete platform.online[id];
+      }
+    }
+    const keys = Object.keys(platform.dayCounts).sort();
+    while (keys.length > 40) {
+      delete platform.dayCounts[keys.shift()];
+    }
+
+    let visitors24h = 0;
+    for (let i = 0; i < 2; i += 1) {
+      const d = new Date(now - i * 86400000);
+      visitors24h += Number(platform.dayCounts[dayKey(d)] || 0);
+    }
+
+    let totalDecrypts = 0;
+    for (const job of Object.values(db.jobs || {})) {
+      if (job && job.type === 'decrypt' && job.status === 'completed') totalDecrypts += 1;
+    }
+
+    const onlineNow = Object.values(platform.online)
+      .filter((seen) => Number.isFinite(Number(seen)) && now - Number(seen) <= ONLINE_MS)
+      .length;
+
+    const phoneWorkers = summarizePhoneWorkers(db, now);
+
+    return {
+      ok: true,
+      totalDecrypts,
+      dylibInjections: Number(platform.dylibInjections || 0),
+      totalVisitors: Number(platform.totalVisitors || 0),
+      visitors24h,
+      onlineNow,
+      phoneWorkersOnline: phoneWorkers.online,
+      phoneWorkersBusy: phoneWorkers.busy,
+      live: true
+    };
+  }
+
+  /** How long a phone worker heartbeat stays "online" without a refresh. */
+
+  function ensureWorkerState(install) {
+    if (!install.worker || typeof install.worker !== 'object' || Array.isArray(install.worker)) {
+      install.worker = {
+        lastBeatAt: null,
+        armed: false,
+        busy: false,
+        status: null,
+        link: null,
+        jobId: null,
+        systemVersion: null,
+        version: null,
+        build: null,
+        beatCount: 0
+      };
+    }
+    return install.worker;
+  }
+
+  function workerIsOnline(worker, now = Date.now()) {
+    if (!worker || !worker.lastBeatAt) return false;
+    const t = Date.parse(String(worker.lastBeatAt));
+    return Number.isFinite(t) && (now - t) <= WORKER_ONLINE_MS;
+  }
+
+  function publicWorkerView(worker, now = Date.now()) {
+    if (!worker) {
+      return {
+        online: false,
+        armed: false,
+        busy: false,
+        status: null,
+        link: null,
+        jobId: null,
+        lastBeatAt: null,
+        systemVersion: null,
+        version: null,
+        build: null,
+        beatCount: 0
+      };
+    }
+    const online = workerIsOnline(worker, now);
+    return {
+      online,
+      armed: online && worker.armed === true,
+      busy: online && worker.busy === true,
+      status: worker.status != null ? String(worker.status) : null,
+      link: worker.link != null ? String(worker.link) : null,
+      jobId: worker.jobId != null ? String(worker.jobId) : null,
+      lastBeatAt: worker.lastBeatAt || null,
+      systemVersion: worker.systemVersion || null,
+      version: worker.version || null,
+      build: worker.build || null,
+      beatCount: Number(worker.beatCount || 0)
+    };
+  }
+
+  function summarizePhoneWorkers(db, now = Date.now()) {
+    let online = 0;
+    let busy = 0;
+    let armed = 0;
+    for (const install of Object.values(db.installs || {})) {
+      const worker = install && install.worker;
+      if (!workerIsOnline(worker, now)) continue;
+      online += 1;
+      if (worker.armed) armed += 1;
+      if (worker.busy) busy += 1;
+    }
+    return { online, busy, armed };
+  }
+
+  function touchPhoneWorker(db, code, body = {}, req) {
+    const key = normalizeCode(code);
+    if (!db.installs[key]) {
+      db.installs[key] = {
+        code: key,
+        firstSeenAt: new Date().toISOString(),
+        lastSeenAt: new Date().toISOString(),
+        heartbeatCount: 0
+      };
+    }
+    const install = db.installs[key];
+    const worker = ensureWorkerState(install);
+    const nowIso = new Date().toISOString();
+    worker.lastBeatAt = nowIso;
+    worker.beatCount = Number(worker.beatCount || 0) + 1;
+    if (body.armed != null) worker.armed = Boolean(body.armed);
+    if (body.busy != null) worker.busy = Boolean(body.busy);
+    if (body.status != null) worker.status = String(body.status).slice(0, 240);
+    if (body.link != null) worker.link = String(body.link).slice(0, 40);
+    if (body.jobId != null) {
+      const jid = String(body.jobId || '').trim();
+      worker.jobId = jid || null;
+    }
+    if (body.systemVersion != null) worker.systemVersion = String(body.systemVersion).slice(0, 32);
+    if (body.version != null) worker.version = String(body.version).slice(0, 32);
+    if (body.build != null) worker.build = String(body.build).slice(0, 32);
+    install.lastSeenAt = nowIso;
+    // Soft census touch so admin "last seen" stays fresh while the worker is armed.
+    if (req) {
+      try { upsertInstall(db, key, body, req); } catch (_) {}
+    }
+    return publicWorkerView(worker);
+  }
+
+  app.get(['/v1/platform/stats', '/platform/stats'], (req, res) => {
+    const db = loadDb();
+    const session = String(req.query.session || '');
+    const stats = publicPlatformStats(db, { session, touch: false });
+    res.json(stats);
+  });
+
+  app.post(['/v1/platform/stats', '/platform/stats'], (req, res) => {
+    const db = loadDb();
+    const body = req.body || {};
+    const session = String(body.session || req.query.session || '');
+    const stats = publicPlatformStats(db, { session, touch: true });
+    saveDb(db);
+    res.json(stats);
+  });
+
+
+
+  function artifactPathFor(jobId) {
+    const safe = String(jobId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return path.join(ARTIFACTS_DIR, `${safe}.ipa`);
+  }
+
+  /** Cheap sidecar for live upload % — avoids rewriting licenses.json on every chunk. */
+  function uploadProgressPathFor(jobId) {
+    return `${artifactPathFor(jobId)}.upload-progress.json`;
+  }
+
+  function readUploadProgress(jobId) {
+    try {
+      const raw = fs.readFileSync(uploadProgressPathFor(jobId), 'utf8');
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeUploadProgressRaw(jobId, fields) {
+    const dest = uploadProgressPathFor(jobId);
+    const tmp = `${dest}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString('hex')}`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(fields));
+      fs.renameSync(tmp, dest);
+      return true;
+    } catch (_) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      return false;
+    }
+  }
+
+  /**
+   * Monotonic sidecar write — never let a slower parallel chunk overwrite a newer
+   * received-count / byte total for the same upload session (chunkTotal).
+   */
+  function writeUploadProgressMonotonic(jobId, fields) {
+    const nextReceived = Number(fields && fields.uploadChunksReceived) || 0;
+    const nextTotal = Number(fields && fields.uploadChunkTotal) || 0;
+    const nextBytes = Number(fields && fields.fileBytes) || 0;
+    const prev = readUploadProgress(jobId);
+    if (prev) {
+      const prevReceived = Number(prev.uploadChunksReceived) || 0;
+      const prevTotal = Number(prev.uploadChunkTotal) || 0;
+      const prevBytes = Number(prev.fileBytes) || 0;
+      // Same session: only advance (or refresh equal count with >= bytes).
+      if (prevTotal === nextTotal && nextTotal > 0) {
+        if (nextReceived < prevReceived) return false;
+        if (nextReceived === prevReceived && nextBytes < prevBytes) return false;
+      }
+    }
+    const merged = {
+      ...(prev || {}),
+      ...(fields || {})
+    };
+    // Keep session identity fields if a writer omitted them.
+    if (merged.chunkSize == null && prev && prev.chunkSize != null) merged.chunkSize = prev.chunkSize;
+    if (merged.fileSize == null && prev && prev.fileSize != null) merged.fileSize = prev.fileSize;
+    if (!merged.uploadId && prev && prev.uploadId) merged.uploadId = prev.uploadId;
+    return writeUploadProgressRaw(jobId, merged);
+  }
+
+  function clearUploadProgress(jobId) {
+    try { fs.unlinkSync(uploadProgressPathFor(jobId)); } catch (_) {}
+  }
+
+  /** Finished chunk indexes currently on disk (bare chunk-N only). */
+  function listFinishedChunks(partsDir, chunkTotal) {
+    try {
+      return fs.readdirSync(partsDir)
+        .map((name) => {
+          const m = /^chunk-(\d+)$/.exec(name);
+          return m ? Number(m[1]) : NaN;
+        })
+        .filter((n) => Number.isInteger(n) && n >= 0 && n < chunkTotal)
+        .sort((a, b) => a - b);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /**
+   * Publish a finished part atomically. Unique *.partial.* temps avoid concurrent
+   * writers clobbering the same path. Duplicate submissions with the same byte
+   * length keep the existing chunk (idempotent).
+   */
+  function filesIdenticalSync(aPath, bPath, bytes) {
+    if (!(bytes > 0)) return false;
+    const bufA = Buffer.alloc(Math.min(1024 * 1024, bytes));
+    const bufB = Buffer.alloc(bufA.length);
+    const fdA = fs.openSync(aPath, 'r');
+    const fdB = fs.openSync(bPath, 'r');
+    try {
+      let pos = 0;
+      while (pos < bytes) {
+        const want = Math.min(bufA.length, bytes - pos);
+        const nA = fs.readSync(fdA, bufA, 0, want, pos);
+        const nB = fs.readSync(fdB, bufB, 0, want, pos);
+        if (nA !== nB || nA <= 0) return false;
+        if (Buffer.compare(bufA.subarray(0, nA), bufB.subarray(0, nB)) !== 0) return false;
+        pos += nA;
+      }
+      return pos === bytes;
+    } finally {
+      try { fs.closeSync(fdA); } catch (_) {}
+      try { fs.closeSync(fdB); } catch (_) {}
+    }
+  }
+
+  function publishChunkAtomically(tmpPath, partFinal, bytes) {
+    if (fs.existsSync(partFinal)) {
+      let existing = -1;
+      try { existing = fs.statSync(partFinal).size; } catch (_) {}
+      if (existing === bytes) {
+        // Same length is not enough — keep only when bytes match (idempotent retry).
+        if (filesIdenticalSync(tmpPath, partFinal, bytes)) {
+          try { fs.unlinkSync(tmpPath); } catch (_) {}
+          return { published: false, duplicate: true, bytes: existing };
+        }
+        // Conflicting payload for the same part name — refuse to clobber silently.
+        try { fs.unlinkSync(tmpPath); } catch (_) {}
+        const err = new Error(`Conflicting part bytes for ${path.basename(partFinal)}`);
+        err.code = 'PART_CONTENT_CONFLICT';
+        throw err;
+      }
+    }
+    try {
+      // Prefer replace via rename onto final name (atomic on same filesystem).
+      try { fs.unlinkSync(partFinal); } catch (_) {}
+      fs.renameSync(tmpPath, partFinal);
+    } catch (err) {
+      try { fs.unlinkSync(tmpPath); } catch (_) {}
+      throw err;
+    }
+    let finalSize = bytes;
+    try { finalSize = fs.statSync(partFinal).size; } catch (_) {}
+    if (finalSize !== bytes) {
+      try { fs.unlinkSync(partFinal); } catch (_) {}
+      const err = new Error(`Chunk size mismatch after publish (${finalSize} != ${bytes})`);
+      err.code = 'CHUNK_SIZE_MISMATCH';
+      throw err;
+    }
+    return { published: true, duplicate: false, bytes: finalSize };
+  }
+
+  /** Require every chunk-0..N-1, return per-part sizes. */
+  function requireAllChunks(partsDir, chunkTotal) {
+    const missing = [];
+    const sizes = [];
+    for (let i = 0; i < chunkTotal; i++) {
+      const partPath = path.join(partsDir, `chunk-${i}`);
+      if (!fs.existsSync(partPath)) {
+        missing.push(i);
+        sizes.push(0);
+        continue;
+      }
+      try {
+        sizes.push(fs.statSync(partPath).size);
+      } catch (_) {
+        missing.push(i);
+        sizes.push(0);
+      }
+    }
+    if (missing.length) {
+      const err = new Error(`Missing chunk ${missing[0]} during assemble`);
+      err.code = 'CHUNK_MISSING';
+      err.missing = missing[0];
+      err.missingAll = missing;
+      throw err;
+    }
+    return sizes;
+  }
+
+  /** Concatenate chunk-N part files into one IPA without loading the whole file into RAM. */
+  function assembleChunkPartsSync(partsDir, chunkTotal, assembledPath) {
+    const partSizes = requireAllChunks(partsDir, chunkTotal);
+    const expectedBytes = partSizes.reduce((sum, n) => sum + n, 0);
+    if (expectedBytes <= 0) {
+      const err = new Error('Assembled artifact would be empty');
+      err.code = 'ARTIFACT_EMPTY';
+      throw err;
+    }
+    if (expectedBytes > MAX_ARTIFACT_BYTES) {
+      const err = new Error(`Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`);
+      err.code = 'ARTIFACT_TOO_LARGE';
+      throw err;
+    }
+
+    const outFd = fs.openSync(assembledPath, 'w');
+    const buf = Buffer.alloc(1024 * 1024);
+    let written = 0;
+    try {
+      for (let i = 0; i < chunkTotal; i++) {
+        const partPath = path.join(partsDir, `chunk-${i}`);
+        const inFd = fs.openSync(partPath, 'r');
+        try {
+          let n;
+          while ((n = fs.readSync(inFd, buf, 0, buf.length, null)) > 0) {
+            fs.writeSync(outFd, buf, 0, n);
+            written += n;
+          }
+        } finally {
+          try { fs.closeSync(inFd); } catch (_) {}
+        }
+      }
+    } catch (err) {
+      try { fs.closeSync(outFd); } catch (_) {}
+      try { fs.unlinkSync(assembledPath); } catch (_) {}
+      throw err;
+    }
+    try { fs.closeSync(outFd); } catch (_) {}
+
+    if (written !== expectedBytes) {
+      try { fs.unlinkSync(assembledPath); } catch (_) {}
+      const err = new Error(`Assemble write mismatch (${written} != ${expectedBytes})`);
+      err.code = 'ASSEMBLE_SIZE_MISMATCH';
+      throw err;
+    }
+    verifyAssembledArtifact(assembledPath, expectedBytes);
+    return { bytes: expectedBytes, partSizes };
+  }
+
+  /** Size + ZIP local-file magic check before host cryptid verify. */
+  function verifyAssembledArtifact(assembledPath, expectedBytes) {
+    let st;
+    try {
+      st = fs.statSync(assembledPath);
+    } catch (err) {
+      const e = new Error('Assembled artifact missing');
+      e.code = 'ARTIFACT_MISSING';
+      throw e;
+    }
+    if (!Number.isFinite(expectedBytes) || expectedBytes <= 0) {
+      const err = new Error('Assembled artifact empty');
+      err.code = 'ARTIFACT_EMPTY';
+      throw err;
+    }
+    if (st.size !== expectedBytes) {
+      const err = new Error(`Assembled size mismatch (${st.size} != ${expectedBytes})`);
+      err.code = 'ASSEMBLE_SIZE_MISMATCH';
+      throw err;
+    }
+    if (st.size < 22) {
+      const err = new Error('Assembled artifact too small to be an IPA');
+      err.code = 'ARTIFACT_TOO_SMALL';
+      throw err;
+    }
+    const magic = Buffer.alloc(4);
+    const fd = fs.openSync(assembledPath, 'r');
+    try {
+      fs.readSync(fd, magic, 0, 4, 0);
+    } finally {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+    // ZIP local file header or empty/spanned archive signatures start with PK.
+    if (magic[0] !== 0x50 || magic[1] !== 0x4b) {
+      const err = new Error('Assembled artifact is not a ZIP/IPA (bad magic)');
+      err.code = 'ARTIFACT_BAD_MAGIC';
+      throw err;
+    }
+    // PK magic alone is not enough — truncated/scrambled uploads still start with PK.
+    // Require a readable central directory before host FairPlay verify.
+    if (!zipHasCentralDirectory(assembledPath)) {
+      const err = new Error('Assembled artifact is not a valid ZIP (missing end-of-central-directory)');
+      err.code = 'ARTIFACT_BAD_ZIP';
+      throw err;
+    }
+    return st.size;
+  }
+
+  /** True when the file has a ZIP EOCD (incl. ZIP64 locator) near the end. */
+  function zipHasCentralDirectory(filePath) {
+    let st;
+    try {
+      st = fs.statSync(filePath);
+    } catch (_) {
+      return false;
+    }
+    if (!st || st.size < 22) return false;
+    const maxComment = 0xffff;
+    const scan = Math.min(st.size, 22 + maxComment + 64);
+    const buf = Buffer.alloc(scan);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      fs.readSync(fd, buf, 0, scan, st.size - scan);
+    } finally {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+    // EOCD signature 50 4b 05 06 — search from the end.
+    for (let i = buf.length - 22; i >= 0; i--) {
+      if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x05 && buf[i + 3] === 0x06) {
+        return true;
+      }
+    }
+    // ZIP64 end-of-central-directory locator 50 4b 06 07.
+    for (let i = buf.length - 20; i >= 0; i--) {
+      if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x06 && buf[i + 3] === 0x07) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Apply upload milestone fields only when newer than what is already persisted.
+   * Returns false when skipped (stale, or job already past uploading).
+   */
+  function applyUploadMilestoneIfNewer(liveJob, {
+    chunkTotal,
+    receivedList,
+    uploadFill,
+    uploadMsg,
+    overallPct,
+    fileName,
+    nowUpload
+  }) {
+    if (!liveJob) return false;
+    const status = String(liveJob.status || '');
+    const phase = String(liveJob.phase || '');
+    if (status === 'completed' && liveJob.meta && liveJob.meta.artifactReady) return false;
+    if (phase === 'assembling' || phase === 'verifying' || phase === 'uploaded') return false;
+    if (status === 'failed' && phase === 'verify_failed') return false;
+
+    const prevTotal = Number(liveJob.meta && liveJob.meta.uploadChunkTotal);
+    const prevReceived = Array.isArray(liveJob.meta && liveJob.meta.uploadChunksReceived)
+      ? liveJob.meta.uploadChunksReceived.length
+      : Number(liveJob.meta && liveJob.meta.uploadChunkNext) || 0;
+    const prevPct = Number(liveJob.meta && liveJob.meta.uploadPercent) || 0;
+    if (Number.isFinite(prevTotal) && prevTotal === chunkTotal) {
+      if (receivedList.length < prevReceived) return false;
+      if (receivedList.length === prevReceived && uploadFill < prevPct) return false;
+    }
+
+    liveJob.meta = {
+      ...(liveJob.meta || {}),
+      fileName,
+      uploadChunkTotal: chunkTotal,
+      uploadChunksReceived: receivedList,
+      uploadChunkNext: receivedList.length,
+      uploadPercent: uploadFill,
+      progressMessage: `${uploadMsg} · ${overallPct}%`,
+      progressPercent: overallPct
+    };
+    liveJob.status = 'running';
+    liveJob.phase = 'uploading';
+    liveJob.error = null;
+    liveJob.updatedAt = nowUpload;
+    liveJob.history = Array.isArray(liveJob.history) ? liveJob.history : [];
+    const prevHist = liveJob.history[liveJob.history.length - 1];
+    if (!(prevHist && prevHist.message === uploadMsg && prevHist.phase === 'uploading')) {
+      liveJob.history.push({
+        at: nowUpload,
+        phase: 'uploading',
+        status: 'running',
+        message: uploadMsg,
+        percent: overallPct,
+        uploadPercent: uploadFill
+      });
+    }
+    if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
+    return true;
+  }
+
+  function publicJobLogs(job) {
+    const history = Array.isArray(job && job.history) ? job.history : [];
+    return history.slice(-300).map((row) => {
+      const at = row && row.at ? String(row.at) : null;
+      const phase = row && row.phase != null ? String(row.phase) : null;
+      const status = row && row.status != null ? String(row.status) : null;
+      const message = row && row.message != null
+        ? String(row.message)
+        : (row && row.error ? String(row.error) : null);
+      const percent = row && row.percent != null && Number.isFinite(Number(row.percent))
+        ? Number(row.percent)
+        : null;
+      const uploadPercent = row && row.uploadPercent != null && Number.isFinite(Number(row.uploadPercent))
+        ? Number(row.uploadPercent)
+        : null;
+      return { at, phase, status, message, percent, uploadPercent };
+    });
+  }
+
+  function appendHistoryMessages(job, now, messages, opts = {}) {
+    const list = Array.isArray(messages) ? messages : [];
+    if (!list.length) return 0;
+    job.history = Array.isArray(job.history) ? job.history : [];
+    let added = 0;
+    for (const raw of list) {
+      const message = String(raw == null ? '' : raw).trim();
+      if (!message) continue;
+      const prev = job.history[job.history.length - 1];
+      if (prev && prev.message === message && prev.phase === (opts.phase || job.phase)) {
+        prev.at = now;
+        continue;
+      }
+      job.history.push({
+        at: now,
+        phase: opts.phase || job.phase || null,
+        status: opts.status || job.status || null,
+        message,
+        percent: opts.percent != null && Number.isFinite(Number(opts.percent))
+          ? Number(opts.percent)
+          : null,
+        error: opts.error != null ? String(opts.error) : null
+      });
+      added += 1;
+    }
+    if (job.history.length > 500) job.history = job.history.slice(-500);
+    return added;
+  }
+
+  function publicJobView(job) {
+    if (!job) return null;
+    const meta = job.meta && typeof job.meta === 'object' ? job.meta : {};
+    const live = (job.phase === 'uploading' || job.status === 'running')
+      ? readUploadProgress(job.id)
+      : null;
+    return {
+      id: job.id,
+      type: job.type,
+      status: job.status,
+      phase: job.phase,
+      error: job.error || null,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+      source: job.source || null,
+      logs: publicJobLogs(job),
+      meta: {
+        adamId: meta.adamId || null,
+        bundleId: meta.bundleId || null,
+        trackName: meta.trackName || null,
+        versionString: meta.versionString || null,
+        versionId: meta.versionId || null,
+        progressMessage: (live && live.progressMessage) || meta.progressMessage || null,
+        progressPercent: meta.progressPercent != null ? meta.progressPercent : null,
+        uploadPercent: live && live.uploadPercent != null
+          ? live.uploadPercent
+          : (meta.uploadPercent != null ? meta.uploadPercent : null),
+        fileName: (live && live.fileName) || meta.fileName || null,
+        fileBytes: live && live.fileBytes != null
+          ? live.fileBytes
+          : (meta.fileBytes != null ? meta.fileBytes : null),
+        artworkUrl: meta.artworkUrl || null,
+        verification: meta.verification || null,
+        verificationSummary: meta.verificationSummary || null,
+        encryptedRemaining: meta.encryptedRemaining != null ? meta.encryptedRemaining : null
+      }
+    };
+  }
+
+  /** Host-side cryptid check after the phone uploads a decrypted IPA. */
+  function hostVerifyIpa(ipaPath) {
+    const script = path.join(__dirname, 'scripts', 'fp_ipa_check.py');
+    if (!fs.existsSync(script) || !fs.existsSync(ipaPath)) {
+      return { ok: null, skipped: true, summary: 'fp_ipa_check unavailable' };
+    }
+    try {
+      const out = execFileSync('python3', [script, ipaPath], {
+        encoding: 'utf8',
+        timeout: 120000,
+        maxBuffer: 12 * 1024 * 1024
+      });
+      const lines = String(out || '').trim().split(/\n/);
+      const summary = lines[lines.length - 1] || 'summary: plain';
+      return { ok: true, skipped: false, summary, output: out, reason: null };
+    } catch (err) {
+      const stdout = String((err && err.stdout) || '');
+      const stderr = String((err && err.stderr) || '');
+      const combined = (stdout || stderr || String((err && err.message) || err)).trim();
+      const lines = combined.split(/\n/).filter(Boolean);
+      const summary = lines[lines.length - 1] || combined;
+      const status = err && Number(err.status);
+      // Exit 1 = encrypted Mach-O remained. Exit 2 = not a readable IPA/zip.
+      if (status === 1) {
+        return { ok: false, skipped: false, summary, output: stdout, reason: 'encrypted' };
+      }
+      if (status === 2 || /BadZipFile|not a zip|bad_zip|damaged/i.test(combined)) {
+        return { ok: false, skipped: false, summary, output: combined, reason: 'damaged' };
+      }
+      // Missing python / crash — do not fail the job on tooling problems.
+      return { ok: null, skipped: true, summary: 'host verify skipped · ' + summary, reason: null };
+    }
+  }
+
+  /** Website → queue decrypt for a phone AS License. */
+  app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
+    const body = req.body || {};
+    const code = normalizeCode(body.code || body.license || '');
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({
+        error: 'invalid_code',
+        message: 'Provide the AS License from AirShare Settings on your phone'
+      });
+    }
+    const adamId = storeCatalog.extractAdamID(body.adamId || body.id || body.url || '')
+      || String(body.adamId || body.id || '').trim();
+    if (!adamId) {
+      return res.status(400).json({ error: 'missing_adam_id', message: 'Pick an App Store app first' });
+    }
+    const db = loadDb();
+    // Require a known install so we don't queue into the void.
+    if (!db.installs[code] && !db.licenses[code]) {
+      return res.status(404).json({
+        error: 'install_not_found',
+        message: 'That AS License has not checked in yet — open AirShare on the phone first'
+      });
+    }
+    if (isBanned(db, code)) {
+      return res.status(403).json({ error: 'banned', message: 'This AS License is banned' });
+    }
+    const features = resolveFeatures(db, code, premiumOf(db, code));
+    if (features.decrypt === false) {
+      return res.status(403).json({ error: 'decrypt_disabled', message: 'Decrypt is disabled for this license' });
+    }
+    const id = newJobId();
+    const now = new Date().toISOString();
+    const trackName = body.trackName != null ? String(body.trackName) : null;
+    const versionString = body.versionString != null ? String(body.versionString).trim() : null;
+    const versionId = body.versionId != null ? String(body.versionId).trim() : null;
+    if (!versionId) {
+      return res.status(400).json({
+        error: 'missing_version_id',
+        message: 'Pick a specific App Store version (evid) before decrypting'
+      });
+    }
+    const queueLabel = `Queued · ${trackName || adamId}`
+      + (versionString ? ` · ${versionString}` : '')
+      + ` · evid ${versionId}`;
+    const job = {
+      id,
+      code,
+      type: 'decrypt',
+      status: 'pending',
+      phase: 'queued',
+      source: 'web',
+      checkpoint: {},
+      meta: {
+        adamId: String(adamId),
+        bundleId: body.bundleId != null ? String(body.bundleId) : null,
+        trackName,
+        versionString,
+        versionId,
+        artworkUrl: body.artworkUrl != null ? String(body.artworkUrl) : null,
+        web: true
+      },
+      history: [{
+        at: now,
+        phase: 'queued',
+        status: 'pending',
+        message: queueLabel
+      }],
+      createdAt: now,
+      updatedAt: now
+    };
+    db.jobs[id] = job;
+    appendEvent(db, code, {
+      kind: 'decrypt',
+      message: `Web decrypt queued · ${trackName || adamId}${versionString ? ` · ${versionString}` : ''}`,
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: { jobId: id, adamId, versionId, source: 'web' }
+    });
+    saveDb(db);
+    // Nudge any phone SSE wake listeners so claim is near-instant.
+    wakePendingJobListeners(code, { jobId: id, reason: 'queued' });
+    res.status(201).json({
+      ok: true,
+      job: publicJobView(job),
+      pollPath: `/v1/web/decrypt/${id}`,
+      downloadPath: `/v1/web/decrypt/${id}/download`
+    });
+  });
+
+  /** Recent web decrypt jobs for this AS License (history strip on Decrypt.team). */
+  app.get(['/v1/web/decrypt/history', '/web/decrypt/history'], (req, res) => {
+    const code = normalizeCode(
+      licenseCodeFrom(req, req.query || {}) || req.query.code || req.query.license || ''
+    );
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({
+        error: 'invalid_code',
+        message: 'Provide the AS License from AirShare Settings on your phone'
+      });
+    }
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 20));
+    const db = loadDb();
+    const items = Object.values(db.jobs || {})
+      .filter((j) => j
+        && normalizeCode(j.code) === code
+        && j.type === 'decrypt'
+        && j.source === 'web')
+      .sort((a, b) => String(b.updatedAt || b.createdAt || '')
+        .localeCompare(String(a.updatedAt || a.createdAt || '')))
+      .slice(0, limit)
+      .map((j) => {
+        const view = publicJobView(j);
+        const hasArtifact = Boolean(j.meta && j.meta.artifactReady) || fs.existsSync(artifactPathFor(j.id));
+        return {
+          ...view,
+          downloadPath: hasArtifact && j.status === 'completed'
+            ? `/v1/web/decrypt/${j.id}/download`
+            : null
+        };
+      });
+    res.json({ ok: true, count: items.length, items });
+  });
+
+  app.get(['/v1/web/decrypt/:id', '/web/decrypt/:id'], (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+    const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
+    res.json({
+      ok: true,
+      job: publicJobView(job),
+      downloadPath: hasArtifact && job.status === 'completed'
+        ? `/v1/web/decrypt/${id}/download`
+        : null
+    });
+  });
+
+  /** Live decrypt log stream (SSE) — phone progress patches appear as they land. */
+  app.get(['/v1/web/decrypt/:id/stream', '/web/decrypt/:id/stream'], (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const db0 = loadDb();
+    const job0 = db0.jobs[id];
+    if (!job0 || job0.source !== 'web') return res.status(404).json({ error: 'not_found' });
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    let closed = false;
+    let lastStamp = '';
+    const write = (payload) => {
+      if (closed) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+    const tick = () => {
+      if (closed) return;
+      const db = loadDb();
+      const job = db.jobs[id];
+      if (!job || job.source !== 'web') {
+        write({ ok: false, error: 'not_found' });
+        closed = true;
+        clearInterval(timer);
+        return res.end();
+      }
+      const view = publicJobView(job);
+      const stamp = `${job.updatedAt || ''}|${(view.logs || []).length}|${job.status}|${job.phase}`;
+      if (stamp !== lastStamp) {
+        lastStamp = stamp;
+        const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
+        write({
+          ok: true,
+          job: view,
+          downloadPath: hasArtifact && job.status === 'completed'
+            ? `/v1/web/decrypt/${id}/download`
+            : null
+        });
+      }
+      if (['completed', 'failed', 'cancelled'].includes(String(job.status || ''))) {
+        closed = true;
+        clearInterval(timer);
+        return res.end();
+      }
+    };
+    const timer = setInterval(tick, 700);
+    tick();
+    req.on('close', () => {
+      closed = true;
+      clearInterval(timer);
+    });
+  });
+
+  app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+    if (job.status !== 'completed') {
+      return res.status(409).json({ error: 'not_ready', status: job.status, phase: job.phase });
+    }
+    const file = artifactPathFor(id);
+    if (!fs.existsSync(file)) return res.status(404).json({ error: 'artifact_missing' });
+    const name = (job.meta && job.meta.fileName)
+      ? String(job.meta.fileName).replace(/[^\w.\-]+/g, '_')
+      : `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.download(file, name);
+  });
+
+  // ─── Phone worker API (website decrypt / FairPlay job runners) ──────────────
+  // Phones armed for decrypt.team report here so the site + admin can see capacity.
+
+  function publicApiBase(req) {
+    const host = String(req.get('x-forwarded-host') || req.get('host') || 'decrypt.team')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (host.includes('decrypt.team')) return `${proto}://decrypt.team`;
+    if (host) return `${proto}://${host}`;
+    return 'https://decrypt.team';
+  }
+
+  function sendWorkerCliHelp(req, res, { status = 200 } = {}) {
+    const base = publicApiBase(req);
+    const color = String(req.query.color || '') === '1' || String(req.query.color || '') === 'true';
+    const body = workerCliBanner.helpText(base, { color });
+    res.status(status);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.send(body);
+  }
+
+  /** Branded CLI / curl splash — snail ASCII + command sheet. */
+  app.get(['/cli', '/v1/cli', '/v1/worker/help', '/worker/help'], (req, res) => {
+    sendWorkerCliHelp(req, res);
+  });
+
+  /** Phone worker heartbeat — keep-alive while the website decrypt worker is armed. */
+  app.post(['/v1/worker/heartbeat', '/worker/heartbeat'], (req, res) => {
+    const body = req.body || {};
+    const code = licenseCodeFrom(req, body);
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code or body.code required' });
+    }
+    const db = loadDb();
+    const worker = touchPhoneWorker(db, code, body, req);
+    const pending = pendingDecryptItemsForCode(db, normalizeCode(code));
+    saveDb(db);
+    res.json({
+      ok: true,
+      worker,
+      pendingCount: pending.length,
+      nextJobId: pending[0] ? pending[0].id : null,
+      pollHintMs: 4000,
+      onlineWindowMs: WORKER_ONLINE_MS
+    });
+  });
+
+  /** Phone worker self-status (same AS License). Bare GET → branded CLI help for curl. */
+  app.get(['/v1/worker', '/worker', '/v1/worker/status', '/worker/status'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      // curl https://decrypt.team/v1/worker  → snail + commands
+      const accept = String(req.get('accept') || '').toLowerCase();
+      if (accept.includes('application/json') && !accept.includes('text/plain')) {
+        return res.status(400).json({
+          error: 'invalid_code',
+          message: 'X-AS-Code required — or GET /cli for the branded help sheet'
+        });
+      }
+      return sendWorkerCliHelp(req, res);
+    }
+    const db = loadDb();
+    const key = normalizeCode(code);
+    const install = db.installs[key] || null;
+    const worker = publicWorkerView(install && install.worker);
+    const pending = pendingDecryptItemsForCode(db, key);
+    res.json({
+      ok: true,
+      worker,
+      pendingCount: pending.length,
+      nextJobId: pending[0] ? pending[0].id : null,
+      onlineWindowMs: WORKER_ONLINE_MS
+    });
+  });
+
+  /** Public capacity snapshot for decrypt.team (no codes leaked). */
+  app.get(['/v1/worker/online', '/worker/online'], (_req, res) => {
+    const db = loadDb();
+    const now = Date.now();
+    const summary = summarizePhoneWorkers(db, now);
+    res.json({
+      ok: true,
+      online: summary.online,
+      busy: summary.busy,
+      armed: summary.armed,
+      idle: Math.max(0, summary.armed - summary.busy),
+      onlineWindowMs: WORKER_ONLINE_MS,
+      at: new Date(now).toISOString()
+    });
+  });
+
+  /** Admin: every phone worker with a recent beat. */
+  app.get('/admin/workers', (req, res) => {
+    if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+    const db = loadDb();
+    const now = Date.now();
+    const items = Object.values(db.installs || {})
+      .map((install) => {
+        const worker = publicWorkerView(install && install.worker, now);
+        if (!worker.lastBeatAt) return null;
+        return {
+          code: install.code,
+          deviceModel: install.deviceModel || null,
+          systemVersion: install.systemVersion || worker.systemVersion || null,
+          lastSeenAt: install.lastSeenAt || null,
+          worker
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => String(b.worker.lastBeatAt || '').localeCompare(String(a.worker.lastBeatAt || '')));
+    res.json({
+      ok: true,
+      count: items.length,
+      online: items.filter((row) => row.worker.online).length,
+      items
+    });
+  });
+
+  /** In-memory SSE listeners keyed by AS License — wake phones when a web job is queued. */
+  function pendingDecryptItemsForCode(db, code) {
+    return Object.values(db.jobs || {})
+      .filter((j) => j
+        && j.code === code
+        && j.type === 'decrypt'
+        && (j.status === 'pending' || (j.status === 'claimed' && j.claimedBy === code)))
+      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+      .slice(0, 10)
+      .map((j) => ({
+        id: j.id,
+        type: j.type,
+        status: j.status,
+        phase: j.phase,
+        source: j.source || null,
+        meta: j.meta || {},
+        createdAt: j.createdAt,
+        updatedAt: j.updatedAt
+      }));
+  }
+
+  function wakePendingJobListeners(code, extra) {
+    const key = normalizeCode(code || '');
+    if (!key) return;
+    const set = pendingJobWakeListeners.get(key);
+    if (!set || set.size === 0) return;
+    const db = loadDb();
+    const items = pendingDecryptItemsForCode(db, key);
+    const payload = JSON.stringify({
+      ok: true,
+      wake: true,
+      count: items.length,
+      items,
+      ...(extra && typeof extra === 'object' ? extra : {})
+    });
+    for (const res of set) {
+      try {
+        res.write(`data: ${payload}\n\n`);
+      } catch (_) {
+        set.delete(res);
+      }
+    }
+    if (set.size === 0) pendingJobWakeListeners.delete(key);
+  }
+
+  /** Phone worker: list pending web decrypt jobs for this AS License. */
+  app.get(['/v1/jobs/pending', '/jobs/pending'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const db = loadDb();
+    const items = pendingDecryptItemsForCode(db, code);
+    res.json({ ok: true, count: items.length, items });
+  });
+
+  /**
+   * Phone worker wake channel (SSE).
+   * Stays open while the website decrypt worker is armed; server pushes when a job is queued.
+   * Polling remains as a fallback on the client.
+   */
+  app.get(['/v1/jobs/pending/stream', '/jobs/pending/stream'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const key = normalizeCode(code);
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    let closed = false;
+    let lastStamp = '';
+    const write = (payload) => {
+      if (closed) return;
+      try {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      } catch (_) {
+        closed = true;
+      }
+    };
+    const snapshot = () => {
+      if (closed) return;
+      const db = loadDb();
+      const items = pendingDecryptItemsForCode(db, key);
+      const stamp = items.map((j) => `${j.id}:${j.status}:${j.updatedAt || ''}`).join('|');
+      if (stamp !== lastStamp) {
+        lastStamp = stamp;
+        write({ ok: true, wake: items.length > 0, count: items.length, items });
+      } else {
+        // Comment keepalive so proxies don't idle-drop the socket.
+        try { res.write(`: ping\n\n`); } catch (_) { closed = true; }
+      }
+    };
+
+    if (!pendingJobWakeListeners.has(key)) pendingJobWakeListeners.set(key, new Set());
+    pendingJobWakeListeners.get(key).add(res);
+
+    const timer = setInterval(snapshot, 15000);
+    snapshot();
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer);
+      const set = pendingJobWakeListeners.get(key);
+      if (set) {
+        set.delete(res);
+        if (set.size === 0) pendingJobWakeListeners.delete(key);
+      }
+    };
+    req.on('close', cleanup);
+    req.on('error', cleanup);
+  });
+
+  app.post(['/v1/jobs/:id/claim', '/jobs/:id/claim'], (req, res) => {
+    const code = licenseCodeFrom(req, req.body || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    if (!['pending', 'claimed'].includes(job.status)) {
+      return res.status(409).json({ error: 'not_claimable', status: job.status });
+    }
+    const now = new Date().toISOString();
+    job.status = 'claimed';
+    job.phase = 'claimed';
+    job.claimedBy = code;
+    job.claimedAt = now;
+    job.updatedAt = now;
+    job.history = Array.isArray(job.history) ? job.history : [];
+    job.history.push({ at: now, phase: 'claimed', status: 'claimed', message: 'Claimed by phone · ' + code });
+    db.jobs[id] = job;
+    saveDb(db);
+    res.json({ ok: true, job });
+  });
+
+  function finalizeArtifactUpload(db, job, id, code, dest, tmp, bytes, fileName, req) {
+    // Never mark complete until rename + size/magic + host verify all succeed.
+    if (!Number.isFinite(bytes) || bytes <= 0) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      return { error: 'artifact_empty', message: 'Uploaded artifact is empty', status: 422 };
+    }
+    try {
+      fs.renameSync(tmp, dest);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      return { error: 'write_failed', message: String(err && err.message || err), status: 500 };
+    }
+    try {
+      verifyAssembledArtifact(dest, bytes);
+    } catch (err) {
+      try { fs.unlinkSync(dest); } catch (_) {}
+      clearUploadProgress(id);
+      return {
+        error: 'artifact_integrity',
+        message: String(err && err.message || err),
+        status: 422
+      };
+    }
+    clearUploadProgress(id);
+    const now = new Date().toISOString();
+    const safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_');
+    job.history = Array.isArray(job.history) ? job.history : [];
+    job.status = 'running';
+    job.phase = 'verifying';
+    job.error = null;
+    job.updatedAt = now;
+    job.meta = {
+      ...(job.meta || {}),
+      artifactReady: false,
+      fileName: safeName,
+      fileBytes: bytes,
+      uploadPercent: 100,
+      progressPercent: 99,
+      progressMessage: `Verifying uploaded IPA · ${safeName}`
+    };
+    job.history.push({
+      at: now,
+      phase: 'verifying',
+      status: 'running',
+      message: `Verifying uploaded IPA · ${safeName}`,
+      percent: 99,
+      uploadPercent: 100
+    });
+    db.jobs[id] = job;
+    saveDb(db);
+
+    const verify = hostVerifyIpa(dest);
+
+    if (verify.ok === false) {
+      try { fs.unlinkSync(dest); } catch (_) {}
+      const damaged = verify.reason === 'damaged'
+        || /bad_zip|BadZipFile|not a zip|damaged/i.test(String(verify.summary || ''));
+      const failMsg = damaged
+        ? 'Host verification found a damaged IPA (not a valid zip) · ' + verify.summary
+        : 'Host verification found encrypted Mach-O remaining · ' + verify.summary;
+      job.meta = {
+        ...(job.meta || {}),
+        artifactReady: false,
+        fileName: safeName,
+        fileBytes: bytes,
+        uploadedAt: now,
+        uploadChunkNext: null,
+        uploadPercent: 100,
+        progressPercent: 99,
+        progressMessage: damaged
+          ? 'Host verify failed · IPA looks damaged'
+          : 'Host verify failed · encrypted Mach-O remaining',
+        verification: 'failed',
+        verificationSummary: verify.summary,
+        verifyReason: damaged ? 'damaged' : 'encrypted'
+      };
+      job.status = 'failed';
+      job.phase = 'verify_failed';
+      job.error = failMsg;
+      job.updatedAt = now;
+      job.history.push({
+        at: now,
+        phase: 'verify_failed',
+        status: 'failed',
+        message: job.error,
+        percent: 99
+      });
+      db.jobs[id] = job;
+      appendEvent(db, code, {
+        kind: 'decrypt',
+        message: `Web decrypt verify failed · ${safeName}`,
+        ip: clientIP(req),
+        deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+        meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web', verification: 'failed' }
+      });
+      saveDb(db);
+      return {
+        error: 'verify_failed',
+        message: job.error,
+        status: 422,
+        job: publicJobView(job)
+      };
+    }
+
+    const verification = verify.ok === true ? 'clean' : (verify.skipped ? 'skipped' : 'clean');
+    job.meta = {
+      ...(job.meta || {}),
+      artifactReady: true,
+      fileName: safeName,
+      fileBytes: bytes,
+      uploadedAt: now,
+      uploadChunkNext: null,
+      uploadPercent: 100,
+      progressPercent: 100,
+      progressMessage: `IPA ready · ${safeName}`,
+      verification,
+      verificationSummary: verify.summary || null
+    };
+    job.status = 'completed';
+    job.phase = 'uploaded';
+    job.error = null;
+    job.updatedAt = now;
+    job.history.push({
+      at: now,
+      phase: 'uploaded',
+      status: 'completed',
+      message: `IPA ready · ${safeName} · ${bytes} bytes`
+        + (verify.ok === true ? ` · ${verify.summary}` : (verify.skipped ? ' · host verify skipped' : '')),
+      percent: 100,
+      uploadPercent: 100,
+      bytes
+    });
+    db.jobs[id] = job;
+    appendEvent(db, code, {
+      kind: 'decrypt',
+      message: `Web decrypt uploaded · ${safeName} · ${bytes} bytes`,
+      ip: clientIP(req),
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web', verification }
+    });
+    saveDb(db);
+    return {
+      ok: true,
+      job: publicJobView(job),
+      downloadPath: `/v1/web/decrypt/${id}/download`,
+      bytes
+    };
+  }
+
+  /** Resume / progress snapshot for a chunked artifact upload (filesystem truth). */
+  function buildChunkAckPayload({
+    id,
+    chunkIndex = null,
+    chunkTotal,
+    receivedList,
+    totalBytes,
+    skippedBody = false,
+    assembling = false,
+    fileName = null,
+    chunkSize = null,
+    fileSize = null,
+    extra = null
+  }) {
+    const receivedIndexes = Array.isArray(receivedList) ? receivedList.slice() : [];
+    const missing = [];
+    for (let i = 0; i < chunkTotal; i++) {
+      if (!receivedIndexes.includes(i)) missing.push(i);
+    }
+    const uploadId = `${id}:${chunkTotal}`;
+    const payload = {
+      ok: true,
+      uploadId,
+      chunk: chunkIndex,
+      received: receivedIndexes.length,
+      receivedIndexes,
+      missing,
+      total: chunkTotal,
+      bytes: totalBytes,
+      ackBytes: totalBytes,
+      fileName: fileName || null,
+      chunkSize: chunkSize != null ? Number(chunkSize) : null,
+      fileSize: fileSize != null ? Number(fileSize) : null,
+      duplicate: !!skippedBody,
+      assembling: !!assembling
+    };
+    if (extra && typeof extra === 'object') Object.assign(payload, extra);
+    return payload;
+  }
+
+  function inferChunkTotalFromParts(partsDir) {
+    try {
+      let max = -1;
+      for (const name of fs.readdirSync(partsDir)) {
+        const m = /^chunk-(\d+)$/.exec(name);
+        if (!m) continue;
+        const n = Number(m[1]);
+        if (Number.isInteger(n) && n > max) max = n;
+      }
+      return max >= 0 ? max + 1 : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  // --- Sparse / offset-based upload (preferred) ---------------------------------
+
+  function sparsePartsDirFor(dest) {
+    return `${dest}.sparse.parts`;
+  }
+
+  function sparseSegmentName(offset, length) {
+    return `off-${offset}-len-${length}`;
+  }
+
+  /** Merge half-open byte ranges [start, end). */
+  function mergeByteRanges(ranges) {
+    const sorted = (Array.isArray(ranges) ? ranges : [])
+      .map((r) => [Number(r[0]), Number(r[1])])
+      .filter((r) => Number.isFinite(r[0]) && Number.isFinite(r[1]) && r[1] > r[0])
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (!sorted.length) return [];
+    const out = [sorted[0].slice()];
+    for (let i = 1; i < sorted.length; i++) {
+      const cur = sorted[i];
+      const last = out[out.length - 1];
+      if (cur[0] <= last[1]) {
+        last[1] = Math.max(last[1], cur[1]);
+      } else {
+        out.push(cur.slice());
+      }
+    }
+    return out;
+  }
+
+  function coveredBytes(ranges) {
+    return mergeByteRanges(ranges).reduce((sum, r) => sum + (r[1] - r[0]), 0);
+  }
+
+  function holesFromRanges(fileSize, ranges) {
+    const merged = mergeByteRanges(ranges);
+    const holes = [];
+    let cursor = 0;
+    for (const [start, end] of merged) {
+      if (start > cursor) holes.push([cursor, start]);
+      cursor = Math.max(cursor, end);
+    }
+    if (cursor < fileSize) holes.push([cursor, fileSize]);
+    return holes;
+  }
+
+  function listSparseSegments(partsDir) {
+    const out = [];
+    try {
+      for (const name of fs.readdirSync(partsDir)) {
+        const m = /^off-(\d+)-len-(\d+)$/.exec(name);
+        if (!m) continue;
+        const offset = Number(m[1]);
+        const length = Number(m[2]);
+        if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length <= 0) continue;
+        const full = path.join(partsDir, name);
+        let size = 0;
+        try { size = fs.statSync(full).size; } catch (_) { continue; }
+        if (size !== length) continue;
+        out.push({ offset, length, path: full, end: offset + length });
+      }
+    } catch (_) {}
+    out.sort((a, b) => a.offset - b.offset || a.length - b.length);
+    return out;
+  }
+
+  function byteRangesOverlap(a0, a1, b0, b1) {
+    return a0 < b1 && b0 < a1;
+  }
+
+  function readFileSliceSync(filePath, offset, length) {
+    const buf = Buffer.alloc(length);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      let got = 0;
+      while (got < length) {
+        const n = fs.readSync(fd, buf, got, length - got, offset + got);
+        if (n <= 0) break;
+        got += n;
+      }
+      if (got !== length) {
+        const err = new Error(`Short read ${got}/${length} from ${filePath}`);
+        err.code = 'SHORT_READ';
+        throw err;
+      }
+    } finally {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+    return buf;
+  }
+
+  /**
+   * Overlaps are only allowed when the overlapping bytes are identical to an
+   * already-published segment (idempotent retry / exact duplicate).
+   */
+  function evaluateSparseOverlap(partsDir, offset, length, incomingPath) {
+    const end = offset + length;
+    const overlaps = listSparseSegments(partsDir).filter((seg) =>
+      byteRangesOverlap(offset, end, seg.offset, seg.end)
+    );
+    if (!overlaps.length) return { ok: true, duplicate: false };
+
+    for (const seg of overlaps) {
+      const ovStart = Math.max(offset, seg.offset);
+      const ovEnd = Math.min(end, seg.end);
+      const ovLen = ovEnd - ovStart;
+      if (ovLen <= 0) continue;
+      let incomingSlice;
+      let existingSlice;
+      try {
+        incomingSlice = readFileSliceSync(incomingPath, ovStart - offset, ovLen);
+        existingSlice = readFileSliceSync(seg.path, ovStart - seg.offset, ovLen);
+      } catch (err) {
+        return {
+          ok: false,
+          error: 'range_overlap_unreadable',
+          message: String(err && err.message || err)
+        };
+      }
+      if (!incomingSlice.equals(existingSlice)) {
+        return {
+          ok: false,
+          error: 'range_overlap',
+          message: `Conflicting sparse range overlapping [${seg.offset},${seg.end})`,
+          overlap: [ovStart, ovEnd]
+        };
+      }
+    }
+    // Covered by identical existing bytes — safe to skip republish if fully covered.
+    const covered = overlaps.some((seg) => seg.offset <= offset && seg.end >= end);
+    return { ok: true, duplicate: covered };
+  }
+
+  /** Durable mirror of committed sparse ranges (filesystem parts remain source of truth). */
+  function writeSparseCommittedManifest(partsDir, fileSize) {
+    const segments = listSparseSegments(partsDir);
+    const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
+    const holes = holesFromRanges(fileSize, ranges);
+    const payload = {
+      at: new Date().toISOString(),
+      fileSize,
+      ackBytes: coveredBytes(ranges),
+      ranges,
+      holes,
+      segments: segments.map((s) => ({ offset: s.offset, length: s.length }))
+    };
+    const dest = path.join(partsDir, 'committed.json');
+    const tmp = `${dest}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString('hex')}`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(payload));
+      fs.renameSync(tmp, dest);
+    } catch (_) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+    }
+    return payload;
+  }
+
+  function assembleLockPath(dest) {
+    return `${dest}.assemble.lock`;
+  }
+
+  function isAssembleLocked(dest) {
+    try {
+      return fs.existsSync(assembleLockPath(dest));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Shared completion gate for sparse + chunked transports.
+   * Only finalizeArtifactUpload sets artifactReady after integrity + host verify.
+   */
+  function completeAssembledArtifactTransfer({
+    liveDb,
+    liveJob,
+    id,
+    code,
+    dest,
+    assembledPath,
+    bytes,
+    fileName,
+    req,
+    mode
+  }) {
+    const done = finalizeArtifactUpload(
+      liveDb,
+      liveJob,
+      id,
+      code,
+      dest,
+      assembledPath,
+      bytes,
+      fileName,
+      req
+    );
+    if (done && !done.error && mode) done.mode = mode;
+    return done;
+  }
+
+  function sparseSnapshot(dest, fileSizeHint) {
+    const partsDir = sparsePartsDirFor(dest);
+    const segments = listSparseSegments(partsDir);
+    const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
+    const ackBytes = coveredBytes(ranges);
+    const fileSize = Number(fileSizeHint) > 0
+      ? Number(fileSizeHint)
+      : (ranges.length ? ranges[ranges.length - 1][1] : 0);
+    const holes = fileSize > 0 ? holesFromRanges(fileSize, ranges) : [];
+    const complete = fileSize > 0
+      && ranges.length === 1
+      && ranges[0][0] === 0
+      && ranges[0][1] === fileSize;
+    return { partsDir, segments, ranges, holes, ackBytes, fileSize, complete };
+  }
+
+  /**
+   * Prefer a non-overlapping covering set so identical overlap retries cannot
+   * double-write during concat. Segments are applied by file offset.
+   */
+  function selectSparseCoveringSegments(segments, fileSize) {
+    const sorted = (segments || []).slice().sort((a, b) => a.offset - b.offset || b.length - a.length);
+    const chosen = [];
+    let cursor = 0;
+    for (const seg of sorted) {
+      if (seg.end <= cursor) continue; // fully covered already
+      if (seg.offset > cursor) {
+        // Gap — cannot cover.
+        return { ok: false, chosen, cursor };
+      }
+      // Overlap into already-covered prefix is fine; write will seek to offset.
+      chosen.push(seg);
+      cursor = Math.max(cursor, seg.end);
+      if (cursor >= fileSize) break;
+    }
+    return { ok: cursor >= fileSize, chosen, cursor };
+  }
+
+  function assembleSparsePartsSync(partsDir, fileSize, assembledPath) {
+    const segments = listSparseSegments(partsDir);
+    const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
+    if (!(ranges.length === 1 && ranges[0][0] === 0 && ranges[0][1] === fileSize)) {
+      const holes = holesFromRanges(fileSize, ranges);
+      const err = new Error(`Sparse assemble incomplete · holes=${JSON.stringify(holes.slice(0, 8))}`);
+      err.code = 'SPARSE_INCOMPLETE';
+      err.holes = holes;
+      throw err;
+    }
+    const cover = selectSparseCoveringSegments(segments, fileSize);
+    if (!cover.ok || !cover.chosen.length) {
+      const err = new Error('Sparse assemble could not select a covering segment set');
+      err.code = 'SPARSE_INCOMPLETE';
+      err.holes = holesFromRanges(fileSize, ranges);
+      throw err;
+    }
+    const expectedBytes = fileSize;
+    // Pre-size the file, then write each segment at its absolute offset.
+    // This stays correct even when idempotent overlap retries left extra parts.
+    const outFd = fs.openSync(assembledPath, 'w');
+    try {
+      fs.ftruncateSync(outFd, expectedBytes);
+      const buf = Buffer.alloc(1024 * 1024);
+      for (const seg of cover.chosen) {
+        const inFd = fs.openSync(seg.path, 'r');
+        try {
+          let got = 0;
+          while (got < seg.length) {
+            const n = fs.readSync(inFd, buf, 0, Math.min(buf.length, seg.length - got), got);
+            if (n <= 0) break;
+            fs.writeSync(outFd, buf, 0, n, seg.offset + got);
+            got += n;
+          }
+          if (got !== seg.length) {
+            const err = new Error(`Sparse segment short read ${got}/${seg.length} @${seg.offset}`);
+            err.code = 'SHORT_READ';
+            throw err;
+          }
+        } finally {
+          try { fs.closeSync(inFd); } catch (_) {}
+        }
+      }
+    } catch (err) {
+      try { fs.closeSync(outFd); } catch (_) {}
+      try { fs.unlinkSync(assembledPath); } catch (_) {}
+      throw err;
+    }
+    try { fs.closeSync(outFd); } catch (_) {}
+    let written = 0;
+    try { written = fs.statSync(assembledPath).size; } catch (_) {}
+    if (written !== expectedBytes) {
+      try { fs.unlinkSync(assembledPath); } catch (_) {}
+      const err = new Error(`Sparse assemble size mismatch (${written} != ${expectedBytes})`);
+      err.code = 'ASSEMBLE_SIZE_MISMATCH';
+      throw err;
+    }
+    verifyAssembledArtifact(assembledPath, expectedBytes);
+    return { bytes: expectedBytes };
+  }
+
+  function buildSparseAckPayload({
+    id,
+    fileSize,
+    ackBytes,
+    holes,
+    ranges,
+    fileName = null,
+    segmentSize = null,
+    skippedBody = false,
+    assembling = false,
+    extra = null
+  }) {
+    const uploadFill = fileSize > 0
+      ? Math.max(1, Math.min(100, Math.round((ackBytes / fileSize) * 100)))
+      : 0;
+    const payload = {
+      ok: true,
+      mode: 'sparse',
+      uploadId: `${id}:sparse:${fileSize}`,
+      fileSize,
+      bytes: ackBytes,
+      ackBytes,
+      holes,
+      ranges,
+      fileName: fileName || null,
+      segmentSize: segmentSize != null ? Number(segmentSize) : null,
+      uploadPercent: uploadFill,
+      duplicate: !!skippedBody,
+      assembling: !!assembling,
+      // Compatibility with chunked clients probing resume.
+      received: null,
+      receivedIndexes: null,
+      missing: null,
+      total: null,
+      chunkSize: segmentSize != null ? Number(segmentSize) : null
+    };
+    if (extra && typeof extra === 'object') Object.assign(payload, extra);
+    return payload;
+  }
+
+  /**
+   * Finish one sparse offset segment: progress ACK, or assemble when complete.
+   */
+  function finishSparseUpload({
+    id,
+    code,
+    dest,
+    partsDir,
+    offset,
+    length,
+    fileSize,
+    fileName,
+    job,
+    res,
+    req,
+    segmentSize = null,
+    skippedBody = false
+  }) {
+    if (res.headersSent) return;
+    try {
+      const earlyDb = loadDb();
+      const earlyJob = earlyDb.jobs[id];
+      if (earlyJob && earlyJob.status === 'completed' && earlyJob.meta && earlyJob.meta.artifactReady
+          && fs.existsSync(dest)) {
+        clearUploadProgress(id);
+        return res.json({
+          ok: true,
+          mode: 'sparse',
+          already: true,
+          job: publicJobView(earlyJob),
+          downloadPath: `/v1/web/decrypt/${id}/download`,
+          bytes: earlyJob.meta.fileBytes || 0,
+          ackBytes: earlyJob.meta.fileBytes || 0,
+          fileSize,
+          duplicate: !!skippedBody
+        });
+      }
+    } catch (_) {}
+
+    // Holes/ranges always derived from published parts on disk (not client claims).
+    const segments = listSparseSegments(partsDir);
+    const ranges = mergeByteRanges(segments.map((s) => [s.offset, s.end]));
+    const ackBytes = coveredBytes(ranges);
+    if (ackBytes > MAX_ARTIFACT_BYTES || fileSize > MAX_ARTIFACT_BYTES) {
+      try {
+        for (const name of fs.readdirSync(partsDir)) {
+          try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+        }
+        fs.rmdirSync(partsDir);
+      } catch (_) {}
+      clearUploadProgress(id);
+      return res.status(413).json({
+        error: 'too_large',
+        message: `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`
+      });
+    }
+    const holes = holesFromRanges(fileSize, ranges);
+    writeSparseCommittedManifest(partsDir, fileSize);
+    const uploadFill = Math.max(1, Math.min(100, Math.round((ackBytes / Math.max(fileSize, 1)) * 100)));
+    const nowUpload = new Date().toISOString();
+    const uploadMsg = `Uploading sparse ${ackBytes}/${fileSize} · upload ${uploadFill}%`;
+    writeUploadProgressMonotonic(id, {
+      at: nowUpload,
+      mode: 'sparse',
+      fileName,
+      fileBytes: ackBytes,
+      fileSize,
+      uploadPercent: uploadFill,
+      progressMessage: `${uploadMsg} · 99%`,
+      progressPercent: 99,
+      segmentSize: segmentSize != null ? segmentSize : undefined,
+      ranges,
+      holes,
+      uploadId: `${id}:sparse:${fileSize}`
+    });
+
+    const ack = buildSparseAckPayload({
+      id,
+      fileSize,
+      ackBytes,
+      holes,
+      ranges,
+      fileName,
+      segmentSize,
+      skippedBody,
+      extra: { offset, length }
+    });
+
+    const complete = holes.length === 0 && ackBytes === fileSize;
+    if (!complete) {
+      const liveProgress = readUploadProgress(id);
+      const lastSavedPct = Number((liveProgress && liveProgress.uploadPercent) || 0);
+      const milestone = ackBytes === length
+        || uploadFill >= lastSavedPct + 10
+        || (fileSize - ackBytes) <= Math.max(length, 1);
+      if (milestone) {
+        setImmediate(() => {
+          try {
+            const liveDb = loadDb();
+            const liveJob = liveDb.jobs[id] || job;
+            if (String(liveJob.phase || '') === 'assembling'
+                || String(liveJob.phase || '') === 'verifying'
+                || (liveJob.status === 'completed' && liveJob.meta && liveJob.meta.artifactReady)) {
+              return;
+            }
+            const prevBytes = Number(liveJob.meta && liveJob.meta.fileBytes) || 0;
+            if (ackBytes < prevBytes && Number(liveJob.meta && liveJob.meta.fileSize) === fileSize) return;
+            liveJob.meta = {
+              ...(liveJob.meta || {}),
+              fileName,
+              fileBytes: ackBytes,
+              fileSize,
+              uploadPercent: uploadFill,
+              progressMessage: `${uploadMsg} · 99%`,
+              progressPercent: 99,
+              uploadMode: 'sparse'
+            };
+            liveJob.status = 'running';
+            liveJob.phase = 'uploading';
+            liveJob.error = null;
+            liveJob.updatedAt = nowUpload;
+            liveJob.history = Array.isArray(liveJob.history) ? liveJob.history : [];
+            const prevHist = liveJob.history[liveJob.history.length - 1];
+            if (!(prevHist && prevHist.message === uploadMsg)) {
+              liveJob.history.push({
+                at: nowUpload,
+                phase: 'uploading',
+                status: 'running',
+                message: uploadMsg,
+                percent: 99,
+                uploadPercent: uploadFill
+              });
+            }
+            if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
+            liveDb.jobs[id] = liveJob;
+            saveDb(liveDb);
+          } catch (_) {}
+        });
+      }
+      return res.json(ack);
+    }
+
+    const lockPath = assembleLockPath(dest);
+    try {
+      fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        return res.json(buildSparseAckPayload({
+          id, fileSize, ackBytes, holes, ranges, fileName, segmentSize, skippedBody, assembling: true
+        }));
+      }
+      return res.status(500).json({
+        error: 'assemble_lock_failed',
+        message: String(err && err.message || err)
+      });
+    }
+
+    const liveDb = loadDb();
+    const liveJob = liveDb.jobs[id] || job;
+    if (liveJob.status === 'completed' && liveJob.meta && liveJob.meta.artifactReady && fs.existsSync(dest)) {
+      try { fs.unlinkSync(lockPath); } catch (_) {}
+      clearUploadProgress(id);
+      return res.json({
+        ok: true,
+        mode: 'sparse',
+        already: true,
+        job: publicJobView(liveJob),
+        downloadPath: `/v1/web/decrypt/${id}/download`,
+        bytes: liveJob.meta.fileBytes || ackBytes,
+        ackBytes: liveJob.meta.fileBytes || ackBytes
+      });
+    }
+
+    // Re-check coverage under the lock before assemble (incoming writes are refused while locked).
+    const lockedSegments = listSparseSegments(partsDir);
+    const lockedRanges = mergeByteRanges(lockedSegments.map((s) => [s.offset, s.end]));
+    const lockedHoles = holesFromRanges(fileSize, lockedRanges);
+    if (lockedHoles.length || coveredBytes(lockedRanges) !== fileSize) {
+      try { fs.unlinkSync(lockPath); } catch (_) {}
+      return res.json(buildSparseAckPayload({
+        id,
+        fileSize,
+        ackBytes: coveredBytes(lockedRanges),
+        holes: lockedHoles,
+        ranges: lockedRanges,
+        fileName,
+        segmentSize,
+        skippedBody
+      }));
+    }
+
+    liveJob.status = 'running';
+    liveJob.phase = 'assembling';
+    liveJob.error = null;
+    liveJob.updatedAt = nowUpload;
+    liveJob.meta = {
+      ...(liveJob.meta || {}),
+      fileName,
+      fileBytes: fileSize,
+      fileSize,
+      uploadPercent: 100,
+      progressPercent: 99,
+      progressMessage: `Assembling IPA · sparse ${fileSize} bytes`,
+      artifactReady: false,
+      uploadMode: 'sparse'
+    };
+    liveJob.history = Array.isArray(liveJob.history) ? liveJob.history : [];
+    liveJob.history.push({
+      at: nowUpload,
+      phase: 'assembling',
+      status: 'running',
+      message: `Assembling IPA · sparse ${fileSize} bytes`,
+      percent: 99,
+      uploadPercent: 100
+    });
+    liveDb.jobs[id] = liveJob;
+    saveDb(liveDb);
+
+    const assembled = `${dest}.assembled-${process.pid}-${Date.now()}`;
+    let assembledBytesFinal = fileSize;
+    try {
+      const info = assembleSparsePartsSync(partsDir, fileSize, assembled);
+      assembledBytesFinal = info.bytes;
+      try {
+        for (const name of fs.readdirSync(partsDir)) {
+          try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+        }
+        fs.rmdirSync(partsDir);
+      } catch (_) {}
+    } catch (err) {
+      try { fs.unlinkSync(assembled); } catch (_) {}
+      try { fs.unlinkSync(lockPath); } catch (_) {}
+      liveJob.status = 'running';
+      liveJob.phase = 'uploading';
+      liveJob.meta = {
+        ...(liveJob.meta || {}),
+        progressMessage: `Sparse assemble retry · ${String(err && err.message || err)}`,
+        artifactReady: false
+      };
+      liveDb.jobs[id] = liveJob;
+      saveDb(liveDb);
+      const integrity = err && [
+        'ARTIFACT_BAD_MAGIC',
+        'ARTIFACT_BAD_ZIP',
+        'ASSEMBLE_SIZE_MISMATCH',
+        'SHORT_READ'
+      ].includes(err.code);
+      const incomplete = err && err.code === 'SPARSE_INCOMPLETE';
+      return res.status(incomplete ? 409 : (integrity ? 422 : 500)).json({
+        error: incomplete ? 'sparse_incomplete' : (integrity ? 'assemble_integrity' : 'assemble_failed'),
+        message: String(err && err.message || err),
+        holes: err && err.holes ? err.holes : null
+      });
+    }
+
+    const done = completeAssembledArtifactTransfer({
+      liveDb,
+      liveJob,
+      id,
+      code,
+      dest,
+      assembledPath: assembled,
+      bytes: assembledBytesFinal,
+      fileName,
+      req,
+      mode: 'sparse'
+    });
+    try { fs.unlinkSync(lockPath); } catch (_) {}
+    if (done.error) return res.status(done.status || 500).json(done);
+    return res.json(done);
+  }
+
+  /**
+   * GET resume state — sparse holes or chunk indexes the server has acknowledged.
+   */
+  app.get(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+
+    const dest = artifactPathFor(id);
+    if (job.status === 'completed' && job.meta && job.meta.artifactReady && fs.existsSync(dest)) {
+      return res.json({
+        ok: true,
+        already: true,
+        status: 'completed',
+        phase: job.phase || 'uploaded',
+        bytes: job.meta.fileBytes || 0,
+        ackBytes: job.meta.fileBytes || 0,
+        downloadPath: `/v1/web/decrypt/${id}/download`,
+        job: publicJobView(job)
+      });
+    }
+
+    const live = readUploadProgress(id) || {};
+    const sparseDir = sparsePartsDirFor(dest);
+    const hasSparse = (live.mode === 'sparse')
+      || (fs.existsSync(sparseDir) && listSparseSegments(sparseDir).length > 0);
+    if (hasSparse) {
+      const fileSize = Number(req.query.fileSize || live.fileSize || (job.meta && job.meta.fileSize) || 0) || 0;
+      const snap = {
+        segments: listSparseSegments(sparseDir),
+        get ranges() { return mergeByteRanges(this.segments.map((s) => [s.offset, s.end])); },
+        get ackBytes() { return coveredBytes(this.ranges); },
+        get holes() { return fileSize > 0 ? holesFromRanges(fileSize, this.ranges) : []; }
+      };
+      return res.json(buildSparseAckPayload({
+        id,
+        fileSize: fileSize || snap.ackBytes,
+        ackBytes: snap.ackBytes,
+        holes: snap.holes,
+        ranges: snap.ranges,
+        fileName: live.fileName || (job.meta && job.meta.fileName) || null,
+        segmentSize: live.segmentSize != null ? live.segmentSize : null,
+        extra: {
+          status: job.status || null,
+          phase: job.phase || null,
+          progressMessage: live.progressMessage || (job.meta && job.meta.progressMessage) || null,
+          supportsSparse: true
+        }
+      }));
+    }
+
+    const partsDir = `${dest}.parts`;
+    let chunkTotal = Number(req.query.total || live.uploadChunkTotal || (job.meta && job.meta.uploadChunkTotal) || 0);
+    if (!Number.isInteger(chunkTotal) || chunkTotal < 1) {
+      chunkTotal = inferChunkTotalFromParts(partsDir);
+    }
+    const receivedList = chunkTotal > 0 ? listFinishedChunks(partsDir, chunkTotal) : [];
+    let ackBytes = 0;
+    for (const idx of receivedList) {
+      try { ackBytes += fs.statSync(path.join(partsDir, `chunk-${idx}`)).size; } catch (_) {}
+    }
+    const payload = buildChunkAckPayload({
+      id,
+      chunkTotal: Math.max(chunkTotal, 1),
+      receivedList,
+      totalBytes: ackBytes,
+      fileName: live.fileName || (job.meta && job.meta.fileName) || null,
+      chunkSize: live.chunkSize != null ? live.chunkSize : null,
+      fileSize: live.fileSize != null ? live.fileSize : null,
+      extra: {
+        mode: 'chunked',
+        supportsSparse: true,
+        status: job.status || null,
+        phase: job.phase || null,
+        progressMessage: (live.progressMessage) || (job.meta && job.meta.progressMessage) || null,
+        uploadPercent: live.uploadPercent != null
+          ? live.uploadPercent
+          : (job.meta && job.meta.uploadPercent != null ? job.meta.uploadPercent : null)
+      }
+    });
+    return res.json(payload);
+  });
+
+  /**
+   * Phone uploads decrypted IPA bytes (raw body).
+   * Supports one-shot uploads and chunked uploads (X-AS-Chunk-Index / X-AS-Chunk-Total)
+   * so large IPAs survive Apache's short ProxyTimeout.
+   *
+   * Chunk receiver responds from filesystem + sidecar immediately. Durable
+   * licenses.json persistence runs on milestones without blocking the ACK when possible.
+   */
+  app.post(['/v1/jobs/:id/artifact', '/jobs/:id/artifact'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    // Allow retry after a timed-out / failed upload attempt.
+    const status = String(job.status || '');
+    if (!['pending', 'claimed', 'running', 'failed'].includes(status) && status !== 'completed') {
+      return res.status(409).json({ error: 'not_uploadable', status });
+    }
+    if (status === 'completed' && job.meta && job.meta.artifactReady && fs.existsSync(artifactPathFor(id))) {
+      return res.json({
+        ok: true,
+        job: publicJobView(job),
+        downloadPath: `/v1/web/decrypt/${id}/download`,
+        bytes: job.meta.fileBytes || 0,
+        already: true
+      });
+    }
+
+    if (!fs.existsSync(ARTIFACTS_DIR)) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+    const dest = artifactPathFor(id);
+    const chunkIndexRaw = req.get('x-as-chunk-index');
+    const chunkTotalRaw = req.get('x-as-chunk-total');
+    const chunked = chunkIndexRaw != null && String(chunkIndexRaw).trim() !== ''
+      && chunkTotalRaw != null && String(chunkTotalRaw).trim() !== '';
+    const chunkIndex = chunked ? Number(chunkIndexRaw) : 0;
+    const chunkTotal = chunked ? Number(chunkTotalRaw) : 1;
+    if (chunked && (!Number.isInteger(chunkIndex) || !Number.isInteger(chunkTotal)
+        || chunkTotal < 1 || chunkIndex < 0 || chunkIndex >= chunkTotal)) {
+      return res.status(400).json({ error: 'invalid_chunk', message: 'Bad X-AS-Chunk-Index / X-AS-Chunk-Total' });
+    }
+
+    const fileName = String(
+      req.get('x-as-filename')
+      || req.query.fileName
+      || `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`
+    ).replace(/[^\w.\-]+/g, '_');
+    const declaredChunkSize = Number(req.get('x-as-chunk-size') || req.query.chunkSize || 0) || null;
+    const declaredFileSize = Number(req.get('x-as-file-size') || req.query.fileSize || 0) || null;
+    const uploadIdHeader = String(req.get('x-as-upload-id') || '').trim() || null;
+    const offsetRaw = req.get('x-as-file-offset');
+    const sparseRequested = !chunked
+      && offsetRaw != null && String(offsetRaw).trim() !== ''
+      && Number.isFinite(declaredFileSize) && declaredFileSize > 0;
+    const fileOffset = sparseRequested ? Number(offsetRaw) : NaN;
+    if (sparseRequested) {
+      if (!Number.isInteger(fileOffset) || fileOffset < 0 || fileOffset >= declaredFileSize) {
+        return res.status(400).json({
+          error: 'invalid_offset',
+          message: 'Bad X-AS-File-Offset / X-AS-File-Size'
+        });
+      }
+    }
+
+    // --- Sparse offset mode (preferred): off-{offset}-len-{length} segments -----
+    if (sparseRequested) {
+      // Refuse new range writes while assemble/verify holds the lock.
+      if (isAssembleLocked(dest)) {
+        const snapParts = sparsePartsDirFor(dest);
+        const snap = sparseSnapshot(dest, declaredFileSize);
+        let drained = false;
+        const afterDrain = () => {
+          if (drained || res.headersSent) return;
+          drained = true;
+          return res.json(buildSparseAckPayload({
+            id,
+            fileSize: declaredFileSize,
+            ackBytes: snap.ackBytes,
+            holes: snap.holes,
+            ranges: snap.ranges,
+            fileName,
+            segmentSize: declaredChunkSize,
+            assembling: true,
+            extra: { status: 'assembling' }
+          }));
+        };
+        req.on('end', afterDrain);
+        req.on('error', afterDrain);
+        req.resume();
+        return;
+      }
+
+      const partsDir = sparsePartsDirFor(dest);
+      if (!fs.existsSync(partsDir)) fs.mkdirSync(partsDir, { recursive: true });
+      // Switching into sparse from a prior chunked session — drop old chunk parts.
+      try {
+        const legacyParts = `${dest}.parts`;
+        if (fs.existsSync(legacyParts)) {
+          for (const name of fs.readdirSync(legacyParts)) {
+            try { fs.unlinkSync(path.join(legacyParts, name)); } catch (_) {}
+          }
+          try { fs.rmdirSync(legacyParts); } catch (_) {}
+        }
+      } catch (_) {}
+      const live = readUploadProgress(id);
+      if (live && live.mode === 'sparse' && Number(live.fileSize) > 0
+          && Number(live.fileSize) !== declaredFileSize) {
+        try {
+          for (const name of fs.readdirSync(partsDir)) {
+            try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+          }
+        } catch (_) {}
+        clearUploadProgress(id);
+      }
+
+      const contentLen = Number(req.get('content-length'));
+      if (Number.isFinite(contentLen) && contentLen > 0) {
+        if (fileOffset + contentLen > declaredFileSize) {
+          return res.status(400).json({
+            error: 'invalid_offset',
+            message: 'X-AS-File-Offset + Content-Length exceeds X-AS-File-Size'
+          });
+        }
+      }
+      // Exact same offset+length may already exist — still read the body and
+      // verify bytes before treating the retry as an idempotent duplicate.
+      const tmp = path.join(
+        partsDir,
+        `${sparseSegmentName(fileOffset, Number.isFinite(contentLen) ? contentLen : 0)}.partial.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`
+      );
+      let bytes = 0;
+      let settled = false;
+      const fail = (statusCode, error, message) => {
+        if (settled) return;
+        settled = true;
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        if (!res.headersSent) res.status(statusCode).json({ error, message });
+      };
+      const out = fs.createWriteStream(tmp, { flags: 'wx' });
+      req.on('data', (chunk) => {
+        bytes += chunk.length;
+        if (fileOffset + bytes > declaredFileSize || bytes > MAX_ARTIFACT_BYTES) {
+          req.destroy();
+          out.destroy();
+          fail(413, 'too_large', `Segment exceeds file bounds or ${MAX_ARTIFACT_BYTES} bytes`);
+        }
+      });
+      req.on('error', () => fail(400, 'upload_failed', 'Request stream error'));
+      out.on('error', () => fail(500, 'write_failed', 'Could not write artifact'));
+      out.on('finish', () => {
+        if (settled) return;
+        settled = true;
+        if (bytes <= 0 || fileOffset + bytes > declaredFileSize) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          return res.status(400).json({
+            error: 'invalid_offset',
+            message: 'Segment empty or extends past X-AS-File-Size'
+          });
+        }
+        // Truncated / padded bodies must not publish — client will retry the range.
+        if (Number.isFinite(contentLen) && contentLen > 0 && bytes !== contentLen) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          return res.status(400).json({
+            error: 'length_mismatch',
+            message: `Received ${bytes} bytes but Content-Length was ${contentLen}`
+          });
+        }
+        // Reject conflicting overlaps; allow identical / exact duplicates.
+        const overlap = evaluateSparseOverlap(partsDir, fileOffset, bytes, tmp);
+        if (!overlap.ok) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          return res.status(409).json({
+            error: overlap.error || 'range_overlap',
+            message: overlap.message || 'Conflicting sparse range',
+            overlap: overlap.overlap || null
+          });
+        }
+        if (overlap.duplicate) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          return finishSparseUpload({
+            id,
+            code,
+            dest,
+            partsDir,
+            offset: fileOffset,
+            length: bytes,
+            fileSize: declaredFileSize,
+            fileName,
+            job,
+            res,
+            req,
+            segmentSize: declaredChunkSize,
+            skippedBody: true
+          });
+        }
+        if (isAssembleLocked(dest)) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          const snap = sparseSnapshot(dest, declaredFileSize);
+          return res.json(buildSparseAckPayload({
+            id,
+            fileSize: declaredFileSize,
+            ackBytes: snap.ackBytes,
+            holes: snap.holes,
+            ranges: snap.ranges,
+            fileName,
+            segmentSize: declaredChunkSize,
+            assembling: true
+          }));
+        }
+        const partFinal = path.join(partsDir, sparseSegmentName(fileOffset, bytes));
+        try {
+          publishChunkAtomically(tmp, partFinal, bytes);
+        } catch (err) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          const conflict = err && err.code === 'PART_CONTENT_CONFLICT';
+          return res.status(conflict ? 409 : 500).json({
+            error: conflict ? 'range_overlap' : 'segment_publish_failed',
+            message: String(err && err.message || err)
+          });
+        }
+        writeSparseCommittedManifest(partsDir, declaredFileSize);
+        return finishSparseUpload({
+          id,
+          code,
+          dest,
+          partsDir,
+          offset: fileOffset,
+          length: bytes,
+          fileSize: declaredFileSize,
+          fileName,
+          job,
+          res,
+          req,
+          segmentSize: declaredChunkSize,
+          skippedBody: false
+        });
+      });
+      req.pipe(out);
+      return;
+    }
+
+    // Chunked uploads land in per-index part files so phones can post several
+    // chunks in parallel (out of order). One-shot uploads still write a tmp.
+    // Unique *.partial.* temps — createWriteStream creates the path immediately,
+    // and concurrent writers must not share one partial file.
+    const partsDir = chunked ? `${dest}.parts` : null;
+    const partFinal = chunked ? path.join(partsDir, `chunk-${chunkIndex}`) : null;
+    const tmp = chunked
+      ? path.join(
+        partsDir,
+        `chunk-${chunkIndex}.partial.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`
+      )
+      : `${dest}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+
+    if (chunked) {
+      // Refuse new chunk publishes while assemble/verify holds the lock.
+      if (isAssembleLocked(dest)) {
+        let drained = false;
+        const afterDrain = () => {
+          if (drained || res.headersSent) return;
+          drained = true;
+          const receivedList = listFinishedChunks(partsDir, chunkTotal);
+          return res.json(buildChunkAckPayload({
+            id,
+            chunkTotal,
+            receivedList,
+            totalBytes: 0,
+            fileName,
+            chunkSize: declaredChunkSize,
+            fileSize: declaredFileSize,
+            assembling: true,
+            extra: { mode: 'chunked', status: 'assembling' }
+          }));
+        };
+        req.on('end', afterDrain);
+        req.on('error', afterDrain);
+        req.resume();
+        return;
+      }
+
+      const liveProgress = readUploadProgress(id);
+      const priorTotal = (job.meta && job.meta.uploadChunkTotal != null)
+        ? Number(job.meta.uploadChunkTotal)
+        : (liveProgress && liveProgress.uploadChunkTotal != null
+          ? Number(liveProgress.uploadChunkTotal)
+          : null);
+      if (!fs.existsSync(partsDir)) fs.mkdirSync(partsDir, { recursive: true });
+      // New chunk total means a fresh upload session — drop stale parts.
+      if (priorTotal != null && priorTotal !== chunkTotal) {
+        try {
+          for (const name of fs.readdirSync(partsDir)) {
+            try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+          }
+        } catch (_) {}
+        clearUploadProgress(id);
+        job.meta = {
+          ...(job.meta || {}),
+          uploadChunkTotal: chunkTotal,
+          uploadChunksReceived: [],
+          uploadPercent: 0
+        };
+        db.jobs[id] = job;
+        saveDb(db);
+      }
+
+      // Idempotent short-circuit: identical chunk already on disk — drain body,
+      // skip rewrite, continue to progress / assemble from filesystem truth.
+      if (fs.existsSync(partFinal)) {
+        let existingSize = -1;
+        try { existingSize = fs.statSync(partFinal).size; } catch (_) {}
+        const declared = Number(req.get('content-length'));
+        if (existingSize > 0 && Number.isFinite(declared) && declared === existingSize) {
+          let drained = false;
+          const afterDrain = () => {
+            if (drained) return;
+            drained = true;
+            finishChunkedUpload({
+              id,
+              code,
+              dest,
+              partsDir,
+              chunkIndex,
+              chunkTotal,
+              fileName,
+              job,
+              res,
+              req,
+              bytesHint: existingSize,
+              skippedBody: true,
+              chunkSize: declaredChunkSize,
+              fileSize: declaredFileSize,
+              uploadId: uploadIdHeader
+            });
+          };
+          req.on('end', afterDrain);
+          req.on('error', afterDrain);
+          req.resume();
+          return;
+        }
+      }
+    }
+
+    let bytes = 0;
+    let settled = false;
+    const fail = (statusCode, error, message) => {
+      if (settled) return;
+      settled = true;
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      if (!res.headersSent) res.status(statusCode).json({ error, message });
+    };
+    const out = fs.createWriteStream(tmp, { flags: 'wx' });
+    req.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (bytes > MAX_ARTIFACT_BYTES) {
+        req.destroy();
+        out.destroy();
+        fail(413, 'too_large', `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`);
+      }
+    });
+    req.on('error', () => fail(400, 'upload_failed', 'Request stream error'));
+    out.on('error', () => fail(500, 'write_failed', 'Could not write artifact'));
+    out.on('finish', () => {
+      if (settled) return;
+      settled = true;
+      if (chunked) {
+        const declaredLen = Number(req.get('content-length'));
+        if (Number.isFinite(declaredLen) && declaredLen > 0 && bytes !== declaredLen) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          return res.status(400).json({
+            error: 'length_mismatch',
+            message: `Received ${bytes} bytes but Content-Length was ${declaredLen}`
+          });
+        }
+        if (isAssembleLocked(dest)) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          const receivedList = listFinishedChunks(partsDir, chunkTotal);
+          return res.json(buildChunkAckPayload({
+            id,
+            chunkTotal,
+            receivedList,
+            totalBytes: 0,
+            fileName,
+            chunkSize: declaredChunkSize,
+            fileSize: declaredFileSize,
+            assembling: true,
+            extra: { mode: 'chunked', status: 'assembling' }
+          }));
+        }
+        try {
+          publishChunkAtomically(tmp, partFinal, bytes);
+        } catch (err) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          const conflict = err && err.code === 'PART_CONTENT_CONFLICT';
+          return res.status(conflict ? 409 : 500).json({
+            error: conflict ? 'chunk_conflict' : 'chunk_publish_failed',
+            message: String(err && err.message || err)
+          });
+        }
+        return finishChunkedUpload({
+          id,
+          code,
+          dest,
+          partsDir,
+          chunkIndex,
+          chunkTotal,
+          fileName,
+          job,
+          res,
+          req,
+          bytesHint: bytes,
+          skippedBody: false,
+          chunkSize: declaredChunkSize,
+          fileSize: declaredFileSize,
+          uploadId: uploadIdHeader
+        });
+      }
+      const done = completeAssembledArtifactTransfer({
+        liveDb: db,
+        liveJob: job,
+        id,
+        code,
+        dest,
+        assembledPath: tmp,
+        bytes,
+        fileName,
+        req,
+        mode: 'oneshot'
+      });
+      if (done.error) return res.status(done.status || 500).json(done);
+      return res.json(done);
+    });
+    req.pipe(out);
+  });
+
+  /**
+   * After a chunk is on disk (new or duplicate), update monotonic progress and
+   * assemble only when every expected part is present. Completion happens only
+   * inside finalizeArtifactUpload after integrity + host verify.
+   */
+  function finishChunkedUpload({
+    id,
+    code,
+    dest,
+    partsDir,
+    chunkIndex,
+    chunkTotal,
+    fileName,
+    job,
+    res,
+    req,
+    bytesHint,
+    skippedBody,
+    chunkSize = null,
+    fileSize = null,
+    uploadId = null
+  }) {
+    if (res.headersSent) return;
+    // Already finalized — do not re-assemble from leftover parts.
+    try {
+      const earlyDb = loadDb();
+      const earlyJob = earlyDb.jobs[id];
+      if (earlyJob && earlyJob.status === 'completed' && earlyJob.meta && earlyJob.meta.artifactReady
+          && fs.existsSync(dest)) {
+        clearUploadProgress(id);
+        return res.json({
+          ok: true,
+          job: publicJobView(earlyJob),
+          downloadPath: `/v1/web/decrypt/${id}/download`,
+          bytes: earlyJob.meta.fileBytes || 0,
+          ackBytes: earlyJob.meta.fileBytes || 0,
+          already: true,
+          duplicate: !!skippedBody,
+          uploadId: uploadId || `${id}:${chunkTotal}`
+        });
+      }
+    } catch (_) {}
+
+    // Filesystem is source of truth for parallel posts.
+    let receivedList = listFinishedChunks(partsDir, chunkTotal);
+    if (!receivedList.includes(chunkIndex)) {
+      receivedList = [...receivedList, chunkIndex].sort((a, b) => a - b);
+    }
+    let assembledBytes = 0;
+    for (const idx of receivedList) {
+      try {
+        assembledBytes += fs.statSync(path.join(partsDir, `chunk-${idx}`)).size;
+      } catch (_) {}
+    }
+    if (assembledBytes > MAX_ARTIFACT_BYTES) {
+      try {
+        for (const name of fs.readdirSync(partsDir)) {
+          try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+        }
+        fs.rmdirSync(partsDir);
+      } catch (_) {}
+      clearUploadProgress(id);
+      return res.status(413).json({
+        error: 'too_large',
+        message: `Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes`
+      });
+    }
+    const totalBytes = assembledBytes || Number(bytesHint) || 0;
+    const uploadFill = Math.max(
+      1,
+      Math.min(100, Math.round((receivedList.length / chunkTotal) * 100))
+    );
+    const prevPct = Number(job.meta && job.meta.progressPercent);
+    const overallPct = Math.max(Number.isFinite(prevPct) ? prevPct : 0, 99);
+    const uploadMsg = `Uploading chunk ${receivedList.length}/${chunkTotal} · upload ${uploadFill}%`;
+    const nowUpload = new Date().toISOString();
+    writeUploadProgressMonotonic(id, {
+      at: nowUpload,
+      fileName,
+      fileBytes: totalBytes,
+      uploadChunkTotal: chunkTotal,
+      uploadChunksReceived: receivedList.length,
+      uploadPercent: uploadFill,
+      progressMessage: `${uploadMsg} · ${overallPct}%`,
+      progressPercent: overallPct,
+      chunkSize: chunkSize != null ? chunkSize : undefined,
+      fileSize: fileSize != null ? fileSize : undefined,
+      uploadId: uploadId || `${id}:${chunkTotal}`
+    });
+
+    const ackBase = {
+      id,
+      chunkIndex,
+      chunkTotal,
+      receivedList,
+      totalBytes,
+      skippedBody,
+      fileName,
+      chunkSize,
+      fileSize
+    };
+
+    const allPresent = receivedList.length >= chunkTotal
+      && receivedList.length === chunkTotal
+      && receivedList.every((n, i) => n === i);
+
+    if (!allPresent) {
+      // Persist DB only on milestones — never block the chunk ACK on licenses.json I/O.
+      const liveProgress = readUploadProgress(id);
+      const lastSavedPct = Number(
+        (liveProgress && liveProgress.uploadPercent)
+        || (job.meta && job.meta.uploadPercent)
+        || 0
+      );
+      const milestone = receivedList.length === 1
+        || uploadFill >= lastSavedPct + 10
+        || receivedList.length === chunkTotal - 1;
+      if (milestone) {
+        const milestoneArgs = {
+          chunkTotal,
+          receivedList: receivedList.slice(),
+          uploadFill,
+          uploadMsg,
+          overallPct,
+          fileName,
+          nowUpload
+        };
+        setImmediate(() => {
+          try {
+            const liveDb = loadDb();
+            const liveJob = liveDb.jobs[id] || job;
+            if (applyUploadMilestoneIfNewer(liveJob, milestoneArgs)) {
+              liveDb.jobs[id] = liveJob;
+              saveDb(liveDb);
+            }
+          } catch (_) {}
+        });
+      }
+      return res.json(buildChunkAckPayload(ackBase));
+    }
+
+    // Only one request may assemble when the final parallel chunks land together.
+    const lockPath = assembleLockPath(dest);
+    try {
+      fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' });
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        return res.json(buildChunkAckPayload({
+          ...ackBase,
+          assembling: true
+        }));
+      }
+      return res.status(500).json({
+        error: 'assemble_lock_failed',
+        message: String(err && err.message || err)
+      });
+    }
+
+    const liveDb = loadDb();
+    const liveJob = liveDb.jobs[id] || job;
+    // Another request may have finished while we waited for the lock.
+    if (liveJob.status === 'completed' && liveJob.meta && liveJob.meta.artifactReady
+        && fs.existsSync(dest)) {
+      try { fs.unlinkSync(lockPath); } catch (_) {}
+      clearUploadProgress(id);
+      return res.json({
+        ok: true,
+        mode: 'chunked',
+        job: publicJobView(liveJob),
+        downloadPath: `/v1/web/decrypt/${id}/download`,
+        bytes: liveJob.meta.fileBytes || totalBytes,
+        already: true
+      });
+    }
+
+    // Re-list under the lock before assemble (incoming writes are refused while locked).
+    receivedList = listFinishedChunks(partsDir, chunkTotal);
+    if (receivedList.length !== chunkTotal) {
+      try { fs.unlinkSync(lockPath); } catch (_) {}
+      return res.json(buildChunkAckPayload({
+        ...ackBase,
+        receivedList,
+        received: receivedList.length
+      }));
+    }
+
+    liveJob.status = 'running';
+    liveJob.phase = 'assembling';
+    liveJob.error = null;
+    liveJob.updatedAt = nowUpload;
+    liveJob.meta = {
+      ...(liveJob.meta || {}),
+      fileName,
+      uploadChunkTotal: chunkTotal,
+      uploadChunksReceived: receivedList,
+      uploadChunkNext: receivedList.length,
+      uploadPercent: 100,
+      progressPercent: 99,
+      progressMessage: `Assembling IPA · ${receivedList.length}/${chunkTotal} chunks`,
+      artifactReady: false,
+      uploadMode: 'chunked'
+    };
+    liveJob.history = Array.isArray(liveJob.history) ? liveJob.history : [];
+    liveJob.history.push({
+      at: nowUpload,
+      phase: 'assembling',
+      status: 'running',
+      message: `Assembling IPA · ${receivedList.length}/${chunkTotal} chunks`,
+      percent: 99,
+      uploadPercent: 100
+    });
+    if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
+    liveDb.jobs[id] = liveJob;
+    saveDb(liveDb);
+    writeUploadProgressMonotonic(id, {
+      at: nowUpload,
+      mode: 'chunked',
+      fileName,
+      fileBytes: totalBytes,
+      uploadChunkTotal: chunkTotal,
+      uploadChunksReceived: chunkTotal,
+      uploadPercent: 100,
+      progressMessage: `Assembling IPA · ${chunkTotal}/${chunkTotal} chunks`,
+      progressPercent: 99
+    });
+
+    const assembled = `${dest}.assembled-${process.pid}-${Date.now()}`;
+    let assembledBytesFinal = totalBytes;
+    try {
+      // Re-list and require every index immediately before concat.
+      receivedList = listFinishedChunks(partsDir, chunkTotal);
+      requireAllChunks(partsDir, chunkTotal);
+      const assembledInfo = assembleChunkPartsSync(partsDir, chunkTotal, assembled);
+      assembledBytesFinal = assembledInfo.bytes;
+      try {
+        for (const name of fs.readdirSync(partsDir)) {
+          try { fs.unlinkSync(path.join(partsDir, name)); } catch (_) {}
+        }
+        fs.rmdirSync(partsDir);
+      } catch (_) {}
+    } catch (err) {
+      try { fs.unlinkSync(assembled); } catch (_) {}
+      try { fs.unlinkSync(lockPath); } catch (_) {}
+      liveJob.status = 'running';
+      liveJob.phase = 'uploading';
+      liveJob.error = null;
+      liveJob.meta = {
+        ...(liveJob.meta || {}),
+        progressMessage: `Upload assemble retry · ${String(err && err.message || err)}`,
+        artifactReady: false
+      };
+      liveDb.jobs[id] = liveJob;
+      saveDb(liveDb);
+      if (err && err.code === 'CHUNK_MISSING') {
+        return res.status(409).json({
+          error: 'chunk_missing',
+          message: String(err.message || err),
+          missing: err.missing,
+          missingAll: err.missingAll || null
+        });
+      }
+      const integrity = err && [
+        'ARTIFACT_EMPTY',
+        'ARTIFACT_TOO_LARGE',
+        'ARTIFACT_TOO_SMALL',
+        'ARTIFACT_BAD_MAGIC',
+        'ARTIFACT_BAD_ZIP',
+        'ASSEMBLE_SIZE_MISMATCH'
+      ].includes(err.code);
+      return res.status(integrity ? 422 : 500).json({
+        error: integrity ? 'assemble_integrity' : 'assemble_failed',
+        message: String(err && err.message || err)
+      });
+    }
+
+    liveJob.meta = {
+      ...(liveJob.meta || {}),
+      uploadChunksReceived: null,
+      uploadChunkTotal: null
+    };
+    liveDb.jobs[id] = liveJob;
+    const done = completeAssembledArtifactTransfer({
+      liveDb,
+      liveJob,
+      id,
+      code,
+      dest,
+      assembledPath: assembled,
+      bytes: assembledBytesFinal,
+      fileName,
+      req,
+      mode: 'chunked'
+    });
+    try { fs.unlinkSync(lockPath); } catch (_) {}
+    if (done.error) return res.status(done.status || 500).json(done);
+    return res.json(done);
+  }
+
+
+};

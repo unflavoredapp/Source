@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import UIKit
 
 /// Talks to the AS License API for install census, Apple ID binding, and premium cert sync.
@@ -47,6 +48,8 @@ enum UnLAPIClient {
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
         let note: String?
+        /// Stackable AS Staff flag — independent of VIP / premium / role.
+        let staff: Bool?
         let uniqueInstalls: Int?
         let registered: Bool?
         let firstRegistration: Bool?
@@ -69,6 +72,7 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        let staff: Bool?
         let banned: Bool?
         let banReason: String?
         let features: FeatureFlags?
@@ -111,6 +115,8 @@ enum UnLAPIClient {
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
         let remainingSeconds: Int?
+        /// Stackable AS Staff — not a role; can sit on standard/VIP/licensed/etc.
+        let staff: Bool?
         let banned: Bool?
         let banReason: String?
         let bannedAt: String?
@@ -122,6 +128,8 @@ enum UnLAPIClient {
         let activity: AdminActivity?
         let events: [AdminEvent]?
         let logs: [AdminEvent]?
+
+        var isStaff: Bool { staff == true }
 
         /// Prefer `events`, fall back to `logs`.
         var timeline: [AdminEvent] {
@@ -269,6 +277,7 @@ enum UnLAPIClient {
         let ok: Bool?
         let code: String?
         let role: String?
+        let staff: Bool?
         let premium: Bool?
         let premiumLifetime: Bool?
         let premiumExpiresAt: String?
@@ -447,7 +456,7 @@ enum UnLAPIClient {
         code: String,
         role: String,
         note: String? = nil,
-        notifyMail: Bool = true,
+        notifyMail: Bool = false,
         notifyPopup: Bool = true
     ) async throws -> AdminPremiumResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)"))
@@ -475,6 +484,39 @@ enum UnLAPIClient {
         return payload
     }
 
+    /// Toggle stackable AS Staff flag without changing role / premium.
+    @discardableResult
+    static func adminSetStaff(
+        token: String,
+        code: String,
+        staff: Bool,
+        notifyMail: Bool = false,
+        notifyPopup: Bool = true
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/licenses/\(code)"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = [
+            "staff": staff,
+            "notifyMail": notifyMail,
+            "notifyPopup": notifyPopup,
+            "notify": notifyMail || notifyPopup
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
     /// Grant timed / lifetime premium by AS License code or bound Apple ID email.
     @discardableResult
     static func adminGrantPremium(
@@ -485,7 +527,7 @@ enum UnLAPIClient {
         unit: String? = nil,
         lifetime: Bool = false,
         revoke: Bool = false,
-        notifyMail: Bool = true,
+        notifyMail: Bool = false,
         notifyPopup: Bool = true
     ) async throws -> AdminPremiumResponse {
         var request = URLRequest(url: baseURL.appendingPathComponent("admin/premium"))
@@ -545,6 +587,46 @@ enum UnLAPIClient {
         let payload = try JSONDecoder().decode(AdminPremiumResponse.self, from: data)
         guard (200...299).contains(http.statusCode) else {
             throw AdminAPIError.server(payload.error ?? "HTTP \(http.statusCode)")
+        }
+        return payload
+    }
+
+    /// Permanently remove an AS License install from the census (install + role + Apple IDs + certs).
+    @discardableResult
+    static func adminDeleteAccount(
+        token: String,
+        code: String
+    ) async throws -> AdminPremiumResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/users/\(code)"))
+        request.httpMethod = "DELETE"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let payload = (try? JSONDecoder().decode(AdminPremiumResponse.self, from: data))
+            ?? AdminPremiumResponse(
+                ok: (200...299).contains(http.statusCode),
+                code: code,
+                role: nil,
+                staff: nil,
+                premium: nil,
+                premiumLifetime: nil,
+                premiumExpiresAt: nil,
+                remainingSeconds: nil,
+                banned: nil,
+                banReason: nil,
+                features: nil,
+                featureOverrides: nil,
+                error: nil
+            )
+        guard (200...299).contains(http.statusCode) else {
+            let message = payload.error
+                ?? (try? JSONSerialization.jsonObject(with: data) as? [String: Any]).flatMap { $0["message"] as? String }
+                ?? "HTTP \(http.statusCode)"
+            throw AdminAPIError.server(message)
         }
         return payload
     }
@@ -813,6 +895,7 @@ enum UnLAPIClient {
             ok: true,
             code: nil,
             role: nil,
+            staff: nil,
             premium: nil,
             premiumLifetime: nil,
             premiumExpiresAt: nil,
@@ -859,6 +942,8 @@ enum UnLAPIClient {
         var createdAt: String?
         var vendorID: String?
         var from: String?
+        var admin: Bool?
+        var isAdmin: Bool { admin == true }
     }
 
     struct AdminMailMessage: Codable, Identifiable {
@@ -892,6 +977,38 @@ enum UnLAPIClient {
 
     static func adminListMail(token: String) async throws -> AdminMailListResponse {
         try await adminGET("admin/mail", token: token, as: AdminMailListResponse.self)
+    }
+
+    @discardableResult
+    static func adminReplyMail(
+        token: String,
+        messageId: String,
+        body: String,
+        code: String? = nil,
+        from: String = "AirShare"
+    ) async throws -> AdminMailSendResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/mail/\(messageId)/reply"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var payload: [String: Any] = [
+            "body": body,
+            "from": from
+        ]
+        if let code, !code.isEmpty {
+            payload["code"] = code.uppercased()
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let decoded = try JSONDecoder().decode(AdminMailSendResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server(decoded.error ?? "HTTP \(http.statusCode)")
+        }
+        return decoded
     }
 
     @discardableResult
@@ -1017,13 +1134,208 @@ enum UnLAPIClient {
         }
     }
 
+    struct PendingDecryptMeta: Decodable {
+        var adamId: String?
+        var bundleId: String?
+        var trackName: String?
+        var versionString: String?
+        var versionId: String?
+        var artworkUrl: String?
+    }
+
+    struct PendingDecryptJob: Decodable, Identifiable {
+        var id: String
+        var type: String?
+        var status: String?
+        var phase: String?
+        var source: String?
+        var meta: PendingDecryptMeta?
+        var createdAt: String?
+        var updatedAt: String?
+    }
+
+    struct PendingJobsResponse: Decodable {
+        var ok: Bool?
+        var items: [PendingDecryptJob]?
+    }
+
+    static func fetchPendingJobs(code: String) async -> [PendingDecryptJob]? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/pending"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(PendingJobsResponse.self, from: data).items
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - Phone worker API
+
+    struct WorkerState: Decodable {
+        var online: Bool?
+        var armed: Bool?
+        var busy: Bool?
+        var status: String?
+        var link: String?
+        var jobId: String?
+        var lastBeatAt: String?
+        var systemVersion: String?
+        var version: String?
+        var build: String?
+        var beatCount: Int?
+    }
+
+    struct WorkerHeartbeatResponse: Decodable {
+        var ok: Bool?
+        var worker: WorkerState?
+        var pendingCount: Int?
+        var nextJobId: String?
+        var pollHintMs: Int?
+        var onlineWindowMs: Int?
+    }
+
+    /// Keep the website decrypt worker visible to decrypt.team / admin capacity APIs.
+    @discardableResult
+    static func workerHeartbeat(
+        code: String,
+        armed: Bool,
+        busy: Bool,
+        status: String? = nil,
+        link: String? = nil,
+        jobId: String? = nil
+    ) async -> WorkerHeartbeatResponse? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/worker/heartbeat"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        let info = Bundle.main.infoDictionary
+        var body: [String: Any] = [
+            "code": code,
+            "armed": armed,
+            "busy": busy,
+            "systemVersion": UIDevice.current.systemVersion,
+            "version": info?["CFBundleShortVersionString"] as? String ?? "",
+            "build": info?["CFBundleVersion"] as? String ?? ""
+        ]
+        if let status { body["status"] = status }
+        if let link { body["link"] = link }
+        if let jobId { body["jobId"] = jobId }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(WorkerHeartbeatResponse.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Long-lived SSE wake channel for pending website decrypt jobs.
+    /// Calls `onWake` whenever the server pushes a pending snapshot (or keepalive reconnect).
+    /// Returns when the stream ends or throws — caller should reconnect.
+    static func listenPendingJobWake(
+        code: String,
+        onWake: @escaping @MainActor (_ items: [PendingDecryptJob]) async -> Void
+    ) async {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/pending/stream"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        // Stay open for hours; URLSession still renews TCP with idle pings from the server.
+        request.timeoutInterval = 60 * 60 * 6
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60 * 60 * 6
+        config.timeoutIntervalForResource = 60 * 60 * 12
+        config.waitsForConnectivity = true
+        config.networkServiceType = .responsiveData
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return }
+            var dataBuf = ""
+            for try await line in bytes.lines {
+                if Task.isCancelled { return }
+                if line.hasPrefix(":") {
+                    // comment / keepalive
+                    continue
+                }
+                if line.hasPrefix("data:") {
+                    let raw = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    dataBuf = raw
+                    // SSE events end at blank line; many servers send one-line events — flush now.
+                    if let payload = dataBuf.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+                       obj["ok"] as? Bool == true {
+                        let count = (obj["count"] as? Int) ?? 0
+                        let wake = (obj["wake"] as? Bool) ?? (count > 0)
+                        if wake || count > 0 {
+                            // Prefer decoding items when present; otherwise just signal a tick.
+                            var items: [PendingDecryptJob] = []
+                            if let arr = obj["items"],
+                               let itemData = try? JSONSerialization.data(withJSONObject: arr),
+                               let decoded = try? JSONDecoder().decode([PendingDecryptJob].self, from: itemData) {
+                                items = decoded
+                            }
+                            await onWake(items)
+                        }
+                    }
+                    dataBuf = ""
+                }
+            }
+        } catch {
+            // Caller reconnects.
+        }
+    }
+
+    @discardableResult
+    static func claimJob(id: String, code: String) async -> JobRecord? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/claim"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["code": code])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(JobResponse.self, from: data).job
+        } catch {
+            return nil
+        }
+    }
+
     @discardableResult
     static func patchJob(
         id: String,
         phase: String? = nil,
         status: String? = nil,
         checkpoint: [String: Any]? = nil,
-        error: String? = nil
+        error: String? = nil,
+        meta: [String: Any]? = nil
     ) async -> JobRecord? {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)"))
         request.httpMethod = "PATCH"
@@ -1035,11 +1347,740 @@ enum UnLAPIClient {
         if let status { body["status"] = status }
         if let checkpoint { body["checkpoint"] = checkpoint }
         if let error { body["error"] = error }
+        if let meta { body["meta"] = meta }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
             return try JSONDecoder().decode(JobResponse.self, from: data).job
+        } catch {
+            return nil
+        }
+    }
+
+    /// Dedicated upload session — responsive QoS + enough parallel host slots for chunk posts.
+    private static let artifactUploadSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 180
+        config.timeoutIntervalForResource = 3600
+        config.waitsForConnectivity = true
+        config.allowsCellularAccess = true
+        config.networkServiceType = .responsiveData
+        // Headroom for adaptive concurrency up to 8 workers.
+        config.httpMaximumConnectionsPerHost = 8
+        config.tlsMinimumSupportedProtocolVersion = .TLSv12
+        return URLSession(configuration: config)
+    }()
+
+    private static let lastUploadMbpsKey = "APP.artifactUpload.lastMbps"
+
+    private struct ArtifactByteHole: Decodable, Sendable {
+        let start: Int
+        let end: Int
+
+        init(start: Int, end: Int) {
+            self.start = start
+            self.end = end
+        }
+
+        init(from decoder: Decoder) throws {
+            var container = try decoder.unkeyedContainer()
+            start = try container.decode(Int.self)
+            end = try container.decode(Int.self)
+        }
+    }
+
+    private struct ArtifactChunkAck: Decodable {
+        let ok: Bool?
+        let already: Bool?
+        let assembling: Bool?
+        let downloadPath: String?
+        let mode: String?
+        let supportsSparse: Bool?
+        let chunk: Int?
+        let received: Int?
+        let receivedIndexes: [Int]?
+        let missing: [Int]?
+        let total: Int?
+        let bytes: Int?
+        let ackBytes: Int?
+        let uploadId: String?
+        let chunkSize: Int?
+        let segmentSize: Int?
+        let fileSize: Int?
+        let duplicate: Bool?
+        let holes: [ArtifactByteHole]?
+    }
+
+    private struct ChunkUploadOutcome: Sendable {
+        let index: Int
+        let ok: Bool
+        let elapsed: TimeInterval
+        let byteCount: Int
+        let ackBytes: Int
+        let finished: Bool
+    }
+
+    private struct SparseSegmentOutcome: Sendable {
+        let offset: Int
+        let ok: Bool
+        let elapsed: TimeInterval
+        let byteCount: Int
+        let ackBytes: Int
+        let finished: Bool
+    }
+
+    /// Shared transfer selector — sparse or indexed; server verification/completion is identical.
+    private enum ArtifactTransport: String {
+        case sparse
+        case chunked
+
+        static func select(resume: ArtifactChunkAck?) -> ArtifactTransport {
+            if resume?.mode == "chunked", resume?.receivedIndexes?.isEmpty == false {
+                return .chunked
+            }
+            if resume?.mode == "sparse"
+                || resume?.supportsSparse == true
+                || resume?.mode == nil {
+                return .sparse
+            }
+            return .chunked
+        }
+    }
+
+    /// Upload decrypted IPA via one shared entry point.
+    /// Transport (sparse/chunked) is selected here; VPS assemble+verify stays the same.
+    /// Progress uses server-acknowledged bytes (`ackBytes`), not local send progress.
+    static func uploadJobArtifact(
+        id: String,
+        code: String,
+        fileURL: URL,
+        fileName: String
+    ) async -> Bool {
+        guard
+            let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+            let fileSizeNumber = attrs[.size] as? NSNumber
+        else { return false }
+        let fileSize64 = fileSizeNumber.int64Value
+        guard fileSize64 >= 0, fileSize64 <= Int64(Int.max) else { return false }
+        let fileSize = Int(fileSize64)
+
+        let resume = await fetchArtifactUploadStatus(id: id, code: code, totalHint: nil, fileSizeHint: fileSize)
+        if resume?.already == true { return true }
+
+        switch ArtifactTransport.select(resume: resume) {
+        case .sparse:
+            let sparseOK = await uploadJobArtifactSparse(
+                id: id,
+                code: code,
+                fileURL: fileURL,
+                fileName: fileName,
+                fileSize: fileSize,
+                resume: resume
+            )
+            if sparseOK { return true }
+            // Fall back to indexed chunks on sparse transport failure.
+            return await uploadJobArtifactChunked(
+                id: id,
+                code: code,
+                fileURL: fileURL,
+                fileName: fileName,
+                fileSize: fileSize,
+                resume: resume
+            )
+        case .chunked:
+            return await uploadJobArtifactChunked(
+                id: id,
+                code: code,
+                fileURL: fileURL,
+                fileName: fileName,
+                fileSize: fileSize,
+                resume: resume
+            )
+        }
+    }
+
+    /// Offset-based segments (`X-AS-File-Offset`) — fewer round trips than index chunks.
+    private static func uploadJobArtifactSparse(
+        id: String,
+        code: String,
+        fileURL: URL,
+        fileName: String,
+        fileSize: Int,
+        resume: ArtifactChunkAck?
+    ) async -> Bool {
+        var segmentSize = initialSparseSegmentSizeBytes(fileSize: fileSize)
+        if let prior = resume?.segmentSize ?? resume?.chunkSize, prior > 0,
+           resume?.mode == "sparse",
+           resume?.fileSize == fileSize {
+            segmentSize = prior
+        }
+
+        var holes: [(Int, Int)] = []
+        if let remoteHoles = resume?.holes, resume?.mode == "sparse", resume?.fileSize == fileSize {
+            holes = remoteHoles.map { ($0.start, $0.end) }.filter { $0.1 > $0.0 }
+        }
+        if holes.isEmpty {
+            let ack = max(0, resume?.ackBytes ?? resume?.bytes ?? 0)
+            if resume?.mode == "sparse", ack >= fileSize {
+                let again = await fetchArtifactUploadStatus(id: id, code: code, totalHint: nil, fileSizeHint: fileSize)
+                return again?.already == true
+            }
+            // Fresh sparse session (or unknown prior): upload the whole file.
+            if ack > 0, ack < fileSize, resume?.mode == "sparse" {
+                holes = [(ack, fileSize)]
+            } else {
+                holes = [(0, fileSize)]
+            }
+        }
+
+        var queue: [(offset: Int, length: Int)] = []
+        for (start, end) in holes.sorted(by: { $0.0 < $1.0 }) {
+            var cursor = start
+            while cursor < end {
+                let length = min(segmentSize, end - cursor)
+                queue.append((cursor, length))
+                cursor += length
+            }
+        }
+        if queue.isEmpty { return true }
+
+        var concurrency = min(4, max(1, queue.count))
+        let minConcurrency = 2
+        let maxConcurrency = 8
+        var ackBytes = max(0, resume?.ackBytes ?? resume?.bytes ?? 0)
+        var recentMbps: [Double] = []
+        if let stored = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double, stored > 0 {
+            recentMbps.append(stored)
+        }
+
+        return await withTaskGroup(of: SparseSegmentOutcome.self) { group in
+            var inFlight = 0
+            var failed = false
+            var pending = queue
+
+            func enqueueNext() {
+                guard !failed, !pending.isEmpty, inFlight < concurrency else { return }
+                let next = pending.removeFirst()
+                inFlight += 1
+                let capturedSegment = segmentSize
+                group.addTask {
+                    await uploadJobArtifactSparseSegment(
+                        id: id,
+                        code: code,
+                        fileName: fileName,
+                        fileURL: fileURL,
+                        fileSize: fileSize,
+                        offset: next.offset,
+                        length: next.length,
+                        segmentSize: capturedSegment
+                    )
+                }
+            }
+
+            while inFlight < concurrency && !pending.isEmpty {
+                enqueueNext()
+            }
+
+            for await outcome in group {
+                inFlight -= 1
+                if !outcome.ok {
+                    failed = true
+                    group.cancelAll()
+                    continue
+                }
+                ackBytes = max(ackBytes, outcome.ackBytes)
+                if outcome.elapsed > 0.05, outcome.byteCount > 0 {
+                    let mbps = Double(outcome.byteCount) / outcome.elapsed / (1024.0 * 1024.0)
+                    recentMbps.append(mbps)
+                    if recentMbps.count > 8 { recentMbps.removeFirst(recentMbps.count - 8) }
+                    let avg = recentMbps.reduce(0, +) / Double(recentMbps.count)
+                    UserDefaults.standard.set(avg, forKey: lastUploadMbpsKey)
+                    if outcome.elapsed < 2.2 && avg >= 3.5 {
+                        concurrency = min(maxConcurrency, concurrency + 1)
+                    } else if outcome.elapsed > 10.0 || avg < 0.85 {
+                        concurrency = max(minConcurrency, concurrency - 1)
+                    }
+                    concurrency = min(concurrency, max(1, pending.count + inFlight))
+                }
+                if outcome.finished {
+                    group.cancelAll()
+                    return true
+                }
+                enqueueNext()
+            }
+            if failed { return false }
+            if ackBytes < fileSize {
+                let finalStatus = await fetchArtifactUploadStatus(
+                    id: id, code: code, totalHint: nil, fileSizeHint: fileSize
+                )
+                if finalStatus?.already == true { return true }
+                if let holes = finalStatus?.holes, !holes.isEmpty { return false }
+            }
+            return true
+        }
+    }
+
+    /// Legacy indexed chunks — fallback when sparse is unavailable.
+    private static func uploadJobArtifactChunked(
+        id: String,
+        code: String,
+        fileURL: URL,
+        fileName: String,
+        fileSize: Int,
+        resume: ArtifactChunkAck?
+    ) async -> Bool {
+        var chunkSize = initialChunkSizeBytes(fileSize: fileSize)
+        if let priorSize = resume?.chunkSize, priorSize > 0,
+           let priorFile = resume?.fileSize, priorFile == fileSize,
+           resume?.mode != "sparse" {
+            chunkSize = priorSize
+        } else if let total = resume?.total, total > 0, (resume?.receivedIndexes?.isEmpty == false) {
+            chunkSize = Int(ceil(Double(max(fileSize, 1)) / Double(total)))
+            chunkSize = min(32 * 1024 * 1024, max(4 * 1024 * 1024, chunkSize))
+        }
+
+        let totalChunks = max(1, Int(ceil(Double(max(fileSize, 1)) / Double(chunkSize))))
+        let uploadId = "\(id):\(fileSize):\(totalChunks)"
+
+        var pending = IndexSet(integersIn: 0..<totalChunks)
+        if let received = resume?.receivedIndexes {
+            for idx in received where pending.contains(idx) {
+                pending.remove(idx)
+            }
+        } else if let missing = resume?.missing, !(resume?.receivedIndexes == nil && missing.isEmpty) {
+            if resume?.total == totalChunks {
+                pending = IndexSet(missing.filter { $0 >= 0 && $0 < totalChunks })
+            }
+        }
+        if pending.isEmpty {
+            let again = await fetchArtifactUploadStatus(id: id, code: code, totalHint: totalChunks, fileSizeHint: fileSize)
+            return again?.already == true || again?.missing?.isEmpty == true
+        }
+
+        var concurrency = min(4, max(1, pending.count))
+        let minConcurrency = 2
+        let maxConcurrency = 8
+        var ackBytes = max(0, resume?.ackBytes ?? resume?.bytes ?? 0)
+        var recentMbps: [Double] = []
+        if let stored = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double, stored > 0 {
+            recentMbps.append(stored)
+        }
+
+        return await withTaskGroup(of: ChunkUploadOutcome.self) { group in
+            var inFlight = 0
+            var failed = false
+            var queue = Array(pending).sorted()
+
+            func enqueueNext() {
+                guard !failed, !queue.isEmpty, inFlight < concurrency else { return }
+                let index = queue.removeFirst()
+                inFlight += 1
+                let capturedChunkSize = chunkSize
+                let capturedUploadId = uploadId
+                group.addTask {
+                    await uploadJobArtifactChunkAtOffset(
+                        id: id,
+                        code: code,
+                        fileName: fileName,
+                        fileURL: fileURL,
+                        fileSize: fileSize,
+                        chunkSize: capturedChunkSize,
+                        index: index,
+                        total: totalChunks,
+                        uploadId: capturedUploadId
+                    )
+                }
+            }
+
+            while inFlight < concurrency && !queue.isEmpty {
+                enqueueNext()
+            }
+
+            for await outcome in group {
+                inFlight -= 1
+                if outcome.ok {
+                    ackBytes = max(ackBytes, outcome.ackBytes)
+                    if outcome.elapsed > 0.05, outcome.byteCount > 0 {
+                        let mbps = Double(outcome.byteCount) / outcome.elapsed / (1024.0 * 1024.0)
+                        recentMbps.append(mbps)
+                        if recentMbps.count > 8 { recentMbps.removeFirst(recentMbps.count - 8) }
+                        let avg = recentMbps.reduce(0, +) / Double(recentMbps.count)
+                        UserDefaults.standard.set(avg, forKey: lastUploadMbpsKey)
+                        if outcome.elapsed < 1.8 && avg >= 3.5 {
+                            concurrency = min(maxConcurrency, concurrency + 1)
+                        } else if outcome.elapsed > 8.0 || avg < 0.85 {
+                            concurrency = max(minConcurrency, concurrency - 1)
+                        }
+                        concurrency = min(concurrency, max(1, queue.count + inFlight))
+                    }
+                    if outcome.finished {
+                        group.cancelAll()
+                        return true
+                    }
+                } else {
+                    failed = true
+                    group.cancelAll()
+                    continue
+                }
+                enqueueNext()
+            }
+            if failed { return false }
+            if ackBytes < fileSize {
+                let finalStatus = await fetchArtifactUploadStatus(id: id, code: code, totalHint: totalChunks, fileSizeHint: fileSize)
+                if finalStatus?.already == true { return true }
+                if let missing = finalStatus?.missing, !missing.isEmpty { return false }
+            }
+            return true
+        }
+    }
+
+    private static func initialSparseSegmentSizeBytes(fileSize: Int) -> Int {
+        // Larger segments than indexed chunks — fewer POSTs. Cap at 64 MiB for proxy safety.
+        let lastMbps = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double ?? 0
+        if lastMbps >= 10 { return 64 * 1024 * 1024 }
+        if lastMbps >= 5 { return 48 * 1024 * 1024 }
+        if lastMbps >= 2 { return 32 * 1024 * 1024 }
+        if lastMbps >= 1 { return 16 * 1024 * 1024 }
+        if lastMbps > 0 { return 8 * 1024 * 1024 }
+
+        let path = currentNetworkPath()
+        if let path {
+            if path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular) {
+                return 8 * 1024 * 1024
+            }
+            if path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
+                return fileSize >= 400 * 1024 * 1024 ? 48 * 1024 * 1024 : 32 * 1024 * 1024
+            }
+        }
+        return 32 * 1024 * 1024
+    }
+
+    private static func initialChunkSizeBytes(fileSize: Int) -> Int {
+        // Session-locked size. Prefer last measured Mbps, then path class.
+        let lastMbps = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double ?? 0
+        if lastMbps >= 8 { return 24 * 1024 * 1024 }
+        if lastMbps >= 3 { return 16 * 1024 * 1024 }
+        if lastMbps >= 1 { return 8 * 1024 * 1024 }
+        if lastMbps > 0 { return 4 * 1024 * 1024 }
+
+        let path = currentNetworkPath()
+        if let path {
+            if path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular) {
+                return 4 * 1024 * 1024
+            }
+            if path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
+                return fileSize >= 400 * 1024 * 1024 ? 24 * 1024 * 1024 : 16 * 1024 * 1024
+            }
+        }
+        return 16 * 1024 * 1024
+    }
+
+    private static func currentNetworkPath() -> NWPath? {
+        let monitor = NWPathMonitor()
+        let queue = DispatchQueue(label: "app.artifact.upload.path")
+        let semaphore = DispatchSemaphore(value: 0)
+        var path: NWPath?
+        monitor.pathUpdateHandler = { value in
+            path = value
+            semaphore.signal()
+        }
+        monitor.start(queue: queue)
+        _ = semaphore.wait(timeout: .now() + 0.35)
+        monitor.cancel()
+        return path
+    }
+
+    private static func fetchArtifactUploadStatus(
+        id: String,
+        code: String,
+        totalHint: Int?,
+        fileSizeHint: Int? = nil
+    ) async -> ArtifactChunkAck? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
+            resolvingAgainstBaseURL: false
+        )
+        var items = [URLQueryItem(name: "code", value: code)]
+        if let totalHint, totalHint > 0 {
+            items.append(URLQueryItem(name: "total", value: String(totalHint)))
+        }
+        if let fileSizeHint, fileSizeHint > 0 {
+            items.append(URLQueryItem(name: "fileSize", value: String(fileSizeHint)))
+        }
+        components?.queryItems = items
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await artifactUploadSession.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return try JSONDecoder().decode(ArtifactChunkAck.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func uploadJobArtifactSparseSegment(
+        id: String,
+        code: String,
+        fileName: String,
+        fileURL: URL,
+        fileSize: Int,
+        offset: Int,
+        length: Int,
+        segmentSize: Int
+    ) async -> SparseSegmentOutcome {
+        let started = Date()
+        guard length > 0, offset >= 0, offset + length <= fileSize else {
+            return SparseSegmentOutcome(offset: offset, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            return SparseSegmentOutcome(offset: offset, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+        } catch {
+            return SparseSegmentOutcome(offset: offset, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+        let data = handle.readData(ofLength: length)
+        if data.count != length {
+            return SparseSegmentOutcome(offset: offset, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+
+        let uploadId = "\(id):sparse:\(fileSize)"
+        for attempt in 0..<3 {
+            if Task.isCancelled {
+                return SparseSegmentOutcome(
+                    offset: offset,
+                    ok: false,
+                    elapsed: Date().timeIntervalSince(started),
+                    byteCount: data.count,
+                    ackBytes: 0,
+                    finished: false
+                )
+            }
+            let attemptStarted = Date()
+            if let ack = await uploadJobArtifactSparsePOST(
+                id: id,
+                code: code,
+                fileName: fileName,
+                chunk: data,
+                offset: offset,
+                fileSize: fileSize,
+                segmentSize: segmentSize,
+                uploadId: uploadId
+            ) {
+                // Sparse rejected → signal failure so caller can fall back to chunked.
+                if ack.mode == "chunked" && ack.ok != true {
+                    return SparseSegmentOutcome(
+                        offset: offset,
+                        ok: false,
+                        elapsed: Date().timeIntervalSince(attemptStarted),
+                        byteCount: data.count,
+                        ackBytes: 0,
+                        finished: false
+                    )
+                }
+                let elapsed = Date().timeIntervalSince(attemptStarted)
+                let ackBytes = max(ack.ackBytes ?? 0, ack.bytes ?? 0)
+                let finished = ack.already == true || ack.downloadPath != nil
+                return SparseSegmentOutcome(
+                    offset: offset,
+                    ok: true,
+                    elapsed: elapsed,
+                    byteCount: data.count,
+                    ackBytes: ackBytes,
+                    finished: finished
+                )
+            }
+            let delay = UInt64((attempt + 1) * 700_000_000)
+            try? await Task.sleep(nanoseconds: delay)
+        }
+        return SparseSegmentOutcome(
+            offset: offset,
+            ok: false,
+            elapsed: Date().timeIntervalSince(started),
+            byteCount: data.count,
+            ackBytes: 0,
+            finished: false
+        )
+    }
+
+    private static func uploadJobArtifactSparsePOST(
+        id: String,
+        code: String,
+        fileName: String,
+        chunk: Data,
+        offset: Int,
+        fileSize: Int,
+        segmentSize: Int,
+        uploadId: String
+    ) async -> ArtifactChunkAck? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "code", value: code),
+            URLQueryItem(name: "fileName", value: fileName)
+        ]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 180
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
+        request.setValue(String(offset), forHTTPHeaderField: "X-AS-File-Offset")
+        request.setValue(String(fileSize), forHTTPHeaderField: "X-AS-File-Size")
+        request.setValue(String(segmentSize), forHTTPHeaderField: "X-AS-Chunk-Size")
+        request.setValue(uploadId, forHTTPHeaderField: "X-AS-Upload-Id")
+        request.setValue("bytes \(offset)-\(offset + chunk.count - 1)/\(fileSize)", forHTTPHeaderField: "Content-Range")
+        request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await artifactUploadSession.upload(for: request, from: chunk)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                #if DEBUG
+                if let body = String(data: data, encoding: .utf8) {
+                    print("artifact sparse \(offset)+\(chunk.count) failed: \(body)")
+                }
+                #endif
+                return nil
+            }
+            return try? JSONDecoder().decode(ArtifactChunkAck.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func uploadJobArtifactChunkAtOffset(
+        id: String,
+        code: String,
+        fileName: String,
+        fileURL: URL,
+        fileSize: Int,
+        chunkSize: Int,
+        index: Int,
+        total: Int,
+        uploadId: String
+    ) async -> ChunkUploadOutcome {
+        let offset = Int64(index) * Int64(chunkSize)
+        let remaining = max(0, Int64(fileSize) - offset)
+        let length = Int(min(Int64(chunkSize), remaining))
+        let started = Date()
+        guard length > 0 || (fileSize == 0 && index == 0) else {
+            return ChunkUploadOutcome(index: index, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            return ChunkUploadOutcome(index: index, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+        } catch {
+            return ChunkUploadOutcome(index: index, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+        let data = length == 0 ? Data() : handle.readData(ofLength: length)
+        if data.count != length {
+            return ChunkUploadOutcome(index: index, ok: false, elapsed: 0, byteCount: 0, ackBytes: 0, finished: false)
+        }
+
+        // Retry only this failed chunk (3 attempts).
+        for attempt in 0..<3 {
+            if Task.isCancelled {
+                return ChunkUploadOutcome(index: index, ok: false, elapsed: Date().timeIntervalSince(started), byteCount: data.count, ackBytes: 0, finished: false)
+            }
+            let attemptStarted = Date()
+            if let ack = await uploadJobArtifactChunk(
+                id: id,
+                code: code,
+                fileName: fileName,
+                chunk: data,
+                index: index,
+                total: total,
+                chunkSize: chunkSize,
+                fileSize: fileSize,
+                uploadId: uploadId
+            ) {
+                let elapsed = Date().timeIntervalSince(attemptStarted)
+                let ackBytes = max(ack.ackBytes ?? 0, ack.bytes ?? 0)
+                // Only treat as fully done when the server finalized (not merely assembling).
+                let finished = ack.already == true || ack.downloadPath != nil
+                return ChunkUploadOutcome(
+                    index: index,
+                    ok: true,
+                    elapsed: elapsed,
+                    byteCount: data.count,
+                    ackBytes: ackBytes,
+                    finished: finished
+                )
+            }
+            let delay = UInt64((attempt + 1) * 700_000_000)
+            try? await Task.sleep(nanoseconds: delay)
+        }
+        return ChunkUploadOutcome(
+            index: index,
+            ok: false,
+            elapsed: Date().timeIntervalSince(started),
+            byteCount: data.count,
+            ackBytes: 0,
+            finished: false
+        )
+    }
+
+    private static func uploadJobArtifactChunk(
+        id: String,
+        code: String,
+        fileName: String,
+        chunk: Data,
+        index: Int,
+        total: Int,
+        chunkSize: Int,
+        fileSize: Int,
+        uploadId: String
+    ) async -> ArtifactChunkAck? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/artifact"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "code", value: code),
+            URLQueryItem(name: "fileName", value: fileName)
+        ]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 180
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(fileName, forHTTPHeaderField: "X-AS-Filename")
+        request.setValue(String(index), forHTTPHeaderField: "X-AS-Chunk-Index")
+        request.setValue(String(total), forHTTPHeaderField: "X-AS-Chunk-Total")
+        request.setValue(String(chunkSize), forHTTPHeaderField: "X-AS-Chunk-Size")
+        request.setValue(String(fileSize), forHTTPHeaderField: "X-AS-File-Size")
+        request.setValue(uploadId, forHTTPHeaderField: "X-AS-Upload-Id")
+        request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await artifactUploadSession.upload(for: request, from: chunk)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                #if DEBUG
+                if let body = String(data: data, encoding: .utf8) {
+                    print("artifact chunk \(index)/\(total) failed: \(body)")
+                }
+                #endif
+                return nil
+            }
+            return try? JSONDecoder().decode(ArtifactChunkAck.self, from: data)
         } catch {
             return nil
         }

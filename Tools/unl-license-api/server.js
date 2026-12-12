@@ -13,12 +13,20 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const storeCatalog = require('./storeCatalog');
 const anisetteProxy = require('./anisetteProxy');
+const workerCliBanner = require('./workerCliBanner');
+const mountWebDecryptWorker = require('./webDecryptWorker');
 
 const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
 const BOOT_DIR = path.join(DATA_DIR, 'boot');
+const ARTIFACTS_DIR = path.join(DATA_DIR, 'artifacts');
+const MAX_ARTIFACT_BYTES = Math.max(
+  64 * 1024 * 1024,
+  Number(process.env.UNL_MAX_ARTIFACT_BYTES || 1800 * 1024 * 1024) || (1800 * 1024 * 1024)
+);
 const BOOT_PUBLIC_BASE = String(process.env.UNL_BOOT_PUBLIC_BASE || 'https://airshare.lol').replace(/\/$/, '');
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
@@ -140,6 +148,13 @@ function emptyDb() {
     grants: {},
     // Durable decrypt/sign/install jobs (client-driven checkpoints).
     jobs: {},
+    // Decrypt.team / delvek.bot landing counters + online presence.
+    platform: {
+      totalVisitors: 0,
+      dayCounts: {},
+      online: {},
+      dylibInjections: 0
+    },
     // In-app mail: messages[] + receipts[code][messageId]
     mail: { messages: [], receipts: {} }
   };
@@ -170,6 +185,18 @@ function loadDb() {
         policies: parsed.policies || {},
         grants: parsed.grants || {},
         jobs: parsed.jobs || {},
+        platform: parsed.platform && typeof parsed.platform === 'object'
+          ? {
+              totalVisitors: Number(parsed.platform.totalVisitors || 0) || 0,
+              dayCounts: parsed.platform.dayCounts && typeof parsed.platform.dayCounts === 'object'
+                ? parsed.platform.dayCounts
+                : {},
+              online: parsed.platform.online && typeof parsed.platform.online === 'object'
+                ? parsed.platform.online
+                : {},
+              dylibInjections: Number(parsed.platform.dylibInjections || 0) || 0
+            }
+          : emptyDb().platform,
         mail
       };
     }
@@ -3300,6 +3327,34 @@ app.post(['/v1/grants/redeem', '/grants/redeem'], (req, res) => {
   });
 });
 
+// Website decrypt + phone worker (pending/claim/artifact/heartbeat).
+// Register BEFORE /v1/jobs/:id so "pending" is not captured as an id.
+mountWebDecryptWorker({
+  app,
+  fs,
+  path,
+  crypto,
+  execFileSync,
+  storeCatalog,
+  workerCliBanner,
+  ARTIFACTS_DIR,
+  MAX_ARTIFACT_BYTES,
+  DATA_DIR,
+  loadDb,
+  saveDb,
+  normalizeCode,
+  isLicenseCode,
+  licenseCodeFrom,
+  authAdmin,
+  isBanned,
+  resolveFeatures,
+  premiumOf,
+  appendEvent,
+  clientIP,
+  newJobId,
+  upsertInstall
+});
+
 // Durable jobs — client reports decrypt/sign/install checkpoints for resume.
 // POST /v1/jobs  { code, type, phase?, checkpoint?, meta? }
 app.post(['/v1/jobs', '/jobs'], (req, res) => {
@@ -3345,7 +3400,37 @@ app.get(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   res.json({ ok: true, job });
 });
 
-// PATCH /v1/jobs/:id  { phase, status, checkpoint, meta, error }
+/** Append phone/website progress lines into job.history (dedupe consecutive). */
+function appendHistoryMessages(job, now, messages, opts = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length) return 0;
+  job.history = Array.isArray(job.history) ? job.history : [];
+  let added = 0;
+  for (const raw of list) {
+    const message = String(raw == null ? '' : raw).trim();
+    if (!message) continue;
+    const prev = job.history[job.history.length - 1];
+    if (prev && prev.message === message && prev.phase === (opts.phase || job.phase)) {
+      prev.at = now;
+      continue;
+    }
+    job.history.push({
+      at: now,
+      phase: opts.phase || job.phase || null,
+      status: opts.status || job.status || null,
+      message,
+      percent: opts.percent != null && Number.isFinite(Number(opts.percent))
+        ? Number(opts.percent)
+        : null,
+      error: opts.error != null ? String(opts.error) : null
+    });
+    added += 1;
+  }
+  if (job.history.length > 500) job.history = job.history.slice(-500);
+  return added;
+}
+
+// PATCH /v1/jobs/:id  { phase, status, checkpoint, meta, error, logLines }
 app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   const id = String(req.params.id || '').trim();
   const db = loadDb();
@@ -3353,6 +3438,8 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   if (!job) return res.status(404).json({ error: 'job_not_found' });
   const body = req.body || {};
   const now = new Date().toISOString();
+  // Capture before meta merge — otherwise a backward client % overwrites and can't clamp.
+  const prevProgress = Number(job.meta && job.meta.progressPercent);
   if (body.phase != null) job.phase = String(body.phase);
   if (body.status != null) job.status = String(body.status);
   if (body.checkpoint && typeof body.checkpoint === 'object') {
@@ -3360,17 +3447,53 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   }
   if (body.meta && typeof body.meta === 'object') {
     job.meta = { ...(job.meta || {}), ...body.meta };
+    // logLines are streamed into history — don't keep the batch on meta forever.
+    if (job.meta && Object.prototype.hasOwnProperty.call(job.meta, 'logLines')) {
+      delete job.meta.logLines;
+    }
   }
   if (body.error != null) job.error = String(body.error);
   job.updatedAt = now;
   job.history = Array.isArray(job.history) ? job.history : [];
-  job.history.push({
-    at: now,
+
+  const rawLogLines = []
+    .concat(Array.isArray(body.logLines) ? body.logLines : [])
+    .concat(body.meta && Array.isArray(body.meta.logLines) ? body.meta.logLines : []);
+  const appendedLogs = appendHistoryMessages(job, now, rawLogLines, {
     phase: job.phase,
-    status: job.status,
-    error: job.error || null
+    status: job.status
   });
-  if (job.history.length > 100) job.history = job.history.slice(-100);
+
+  const progressMessage = (body.meta && body.meta.progressMessage != null)
+    ? String(body.meta.progressMessage)
+    : (body.checkpoint && body.checkpoint.message != null
+      ? String(body.checkpoint.message)
+      : null);
+  let progressPercent = (body.meta && body.meta.progressPercent != null)
+    ? Number(body.meta.progressPercent)
+    : (body.checkpoint && body.checkpoint.percent != null
+      ? Number(body.checkpoint.percent)
+      : null);
+  // Progress only moves forward — never jump backward (upload used to reset 98 → 90).
+  if (Number.isFinite(progressPercent) && Number.isFinite(prevProgress) && progressPercent < prevProgress) {
+    progressPercent = prevProgress;
+  }
+  if (Number.isFinite(progressPercent)) {
+    job.meta = { ...(job.meta || {}), progressPercent };
+  }
+  if (progressMessage || body.error != null || !appendedLogs) {
+    const logMessage = progressMessage
+      || (body.error != null ? String(body.error) : null)
+      || (!appendedLogs ? `${job.phase || 'update'} · ${job.status || 'running'}` : null);
+    if (logMessage) {
+      appendHistoryMessages(job, now, [logMessage], {
+        phase: job.phase,
+        status: job.status,
+        percent: Number.isFinite(progressPercent) ? progressPercent : null,
+        error: job.error || null
+      });
+    }
+  }
   db.jobs[id] = job;
   if (['failed', 'completed', 'cancelled'].includes(job.status)) {
     appendEvent(db, job.code, {
@@ -3656,30 +3779,9 @@ app.get(['/v1/boot/manifest/:id', '/boot/manifest/:id'], (req, res) => {
   res.send(plist);
 });
 
-// Website decrypt job APIs — stubs until the full phone-worker queue from main
-// is re-ported onto navy. Detail + versions already work via store lookup.
-app.get(['/v1/web/decrypt/history', '/web/decrypt/history'], (_req, res) => {
-  res.json({ ok: true, items: [] });
-});
-app.post(['/v1/web/decrypt', '/web/decrypt'], (_req, res) => {
-  res.status(503).json({
-    error: 'worker_unavailable',
-    message:
-      'App detail and versions work. Phone decrypt queue is being restored on this host — retry Decrypt shortly.'
-  });
-});
-app.get(['/v1/web/decrypt/:id', '/web/decrypt/:id'], (req, res) => {
-  res.status(404).json({ error: 'job_not_found', id: String(req.params.id || '') });
-});
-app.get(['/v1/web/decrypt/:id/stream', '/web/decrypt/:id/stream'], (req, res) => {
-  res.status(404).json({ error: 'job_not_found', id: String(req.params.id || '') });
-});
-app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
-  res.status(404).json({ error: 'job_not_found', id: String(req.params.id || '') });
-});
-
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BOOT_DIR, { recursive: true });
+fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
 if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
 
 const server = http.createServer(app);
