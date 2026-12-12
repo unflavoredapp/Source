@@ -228,6 +228,7 @@ def process_job(
     job: dict[str, Any],
     *,
     progress: ProgressFn | None = None,
+    otp_prompt: Callable[[], str] | None = None,
 ) -> Path:
     """Store login/download → build fp-run → unpack/decrypt/pack → out/*.ipa."""
     email = str(job.get("appleId") or "").strip()
@@ -276,6 +277,7 @@ def process_job(
             version_id=evid,
             dest=enc_ipa,
             progress=progress,
+            otp_prompt=otp_prompt,
         )
     except storefetch.StoreFetchError:
         raise

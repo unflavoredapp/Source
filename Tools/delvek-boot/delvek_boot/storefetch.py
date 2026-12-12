@@ -259,6 +259,22 @@ def _cookie_jar(headers: dict[str, str]) -> str:
     return "; ".join(parts)
 
 
+def _merge_cookies(existing: str, headers: dict[str, str]) -> str:
+    """Merge Set-Cookie into a Cookie header (last write wins per name)."""
+    jar: dict[str, str] = {}
+    for part in (existing or "").split(";"):
+        part = part.strip()
+        if "=" in part:
+            n, _, v = part.partition("=")
+            jar[n.strip()] = v.strip()
+    for part in _cookie_jar(headers).split(";"):
+        part = part.strip()
+        if "=" in part:
+            n, _, v = part.partition("=")
+            jar[n.strip()] = v.strip()
+    return "; ".join(f"{k}={v}" for k, v in jar.items() if k)
+
+
 def _parse_session(
     email: str,
     guid: str,
@@ -283,6 +299,7 @@ def _parse_session(
     )
     cookies = _cookie_jar(headers)
     pod = _header(headers, "X-Apple-Pod")
+    # Prefer merged Cookie if caller already accumulated a jar on the session path.
     return StoreSession(
         email=apple_id,
         dsid=dsid,
@@ -337,17 +354,16 @@ def login(
     code: str = "",
     *,
     progress: ProgressFn | None = None,
+    otp_prompt: Callable[[], str] | None = None,
 ) -> StoreSession:
     """iTunes Store login with anisette proofs.
 
     Flow:
       1. POST attempt=1 with password only (never a stale GrandSlam OTP).
-      2. On Configurator / -5000 → ask for Store 2FA (caller prompts).
-      3. With a Store OTP: attempt=1 then attempt=2 (password+code) on the
-         same endpoint before moving on — a fresh attempt=1 alone would burn
-         the code Apple just pushed.
-      4. If ``native/fast`` answers 404/204/empty (Apple patches this), fall
-         through to legacy ``buy…/authenticate`` and keep POST across 302 pods.
+      2. On Configurator / -5000 → prompt Store 2FA **inside this login**
+         (same host + cookies). A second login() burns the pushed code.
+      3. attempt=2 with password+StoreOTP on that same endpoint.
+      4. Empty 204/403 escalates to delvek.bot/anisette; burned OTPs fall bare.
     """
     email = (email or "").strip()
     if not email or "@" not in email:
@@ -359,6 +375,7 @@ def login(
     # Start bare Configurator; escalate to delvek.bot/anisette on AMD or empty
     # 204/403/404 (common without device headers). Burned OTPs fall back to bare.
     ani: dict[str, str] = {}
+    cookies = ""
     if progress:
         progress("Store login (Configurator; escalate to delvek.bot/anisette)…")
 
@@ -410,7 +427,7 @@ def login(
         allow_anisette: bool = True,
     ) -> tuple[str, StoreSession | None]:
         """Returns (kind, session) where kind is ok|needs_2fa|reject|wrong_2fa."""
-        nonlocal last, ani, amd_refreshed
+        nonlocal last, ani, amd_refreshed, cookies
         endpoint = _normalize_login_url(endpoint)
         if progress:
             host = urllib.parse.urlsplit(endpoint).hostname or endpoint
@@ -418,10 +435,14 @@ def login(
             mode = "anisette" if (use_anisette and ani) else "bare"
             progress(f"Store login {host} ({kind}, {mode}, attempt {attempt})…")
         body = _auth_body(email, password, otp, guid, attempt)
-        headers = _store_headers(ani, use_anisette=use_anisette and bool(ani))
+        extra = {"Cookie": cookies} if cookies else None
+        headers = _store_headers(
+            ani, use_anisette=use_anisette and bool(ani), extra=extra
+        )
         status, resp_headers, raw = _http(
             "POST", endpoint, headers=headers, body=body, timeout=60
         )
+        cookies = _merge_cookies(cookies, resp_headers)
         plist = _loads_plist(raw)
         customer = str(plist.get("customerMessage") or "")
         failure = str(plist.get("failureType") or "")
@@ -435,7 +456,10 @@ def login(
 
         if status == 200 and (plist.get("passwordToken") or plist.get("dsPersonId")):
             try:
-                return ("ok", _parse_session(email, guid, plist, resp_headers))
+                session = _parse_session(email, guid, plist, resp_headers)
+                if cookies:
+                    session.cookies = cookies
+                return ("ok", session)
             except StoreFetchError as e:
                 last = e
                 return ("reject", None)
@@ -532,34 +556,68 @@ def login(
         )
         return ("reject", None)
 
-    def _try_endpoint(endpoint: str, otp: str) -> tuple[str, StoreSession | None]:
-        """Password-only, or resume with attempt=2 when a Store OTP is set."""
-        if not otp:
-            return _post(endpoint, 1, "")
-        # Caller already finished attempt=1 (Configurator) in a prior login().
-        # Re-doing attempt=1 here pushes a new code and burns the one typed in.
+    def _finish_with_otp(
+        endpoint: str,
+        otp: str,
+        *,
+        use_anisette: bool,
+    ) -> tuple[str, StoreSession | None]:
+        """attempt=2 only — never attempt=1 once Apple has pushed a code."""
         if progress:
-            progress("Store login with 2FA code…")
-        kind, session = _post(endpoint, 2, otp)
-        if kind == "ok" and session is not None:
-            return kind, session
+            progress("Store login with 2FA code (attempt 2, same session)…")
+        kind, session = _post(
+            endpoint,
+            2,
+            otp,
+            use_anisette=use_anisette and bool(ani),
+            allow_bare=not use_anisette,
+            allow_anisette=not use_anisette,
+        )
         if kind in ("needs_2fa", "wrong_2fa"):
             return ("wrong_2fa", None)
-        # native/fast 404/empty → legacy authenticate needs a cold attempt=1
-        # on that host, then attempt=2 with the same OTP.
-        if "native/fast" in endpoint:
-            return kind, session
-        kind1, session1 = _post(endpoint, 1, "")
-        if kind1 == "ok" and session1 is not None:
-            return kind1, session1
-        kind2, session2 = _post(endpoint, 2, otp)
-        if kind2 == "needs_2fa":
-            return ("wrong_2fa", None)
-        return kind2, session2
+        return kind, session
 
-    for endpoint in endpoints:
+    def _try_endpoint(endpoint: str) -> tuple[str, StoreSession | None]:
+        """Password-only attempt=1; on 2FA challenge, prompt and attempt=2 here."""
+        nonlocal digits
+        # Pre-supplied OTP (legacy retry path): attempt=2 only, never re-push.
+        if digits:
+            if not ani:
+                _mint_gateway(why="2FA resume")
+            return _finish_with_otp(endpoint, digits, use_anisette=True)
+
+        kind, session = _post(endpoint, 1, "")
+        if kind == "ok" and session is not None:
+            return kind, session
+        if kind != "needs_2fa":
+            return kind, session
+
+        # Apple pushed a Store code on THIS host — stay here with cookies.
+        otp = digits
+        if not otp and otp_prompt is not None:
+            if progress:
+                progress(
+                    "Apple needs a Store 2FA code "
+                    "(trusted-device / SMS — not the GrandSlam setup code)…"
+                )
+            raw = otp_prompt() or ""
+            otp = "".join(ch for ch in raw if ch.isascii() and ch.isdigit())
+            digits = otp
+        if not otp:
+            return ("needs_2fa", None)
+        if not ani:
+            _mint_gateway(why="2FA")
+        return _finish_with_otp(endpoint, otp, use_anisette=True)
+
+    # With a pre-typed OTP prefer legacy authenticate (Configurator challenge host).
+    order = list(endpoints)
+    if digits:
+        legacy = _normalize_login_url(AUTHENTICATE)
+        order = [legacy] + [e for e in endpoints if e != legacy]
+
+    for endpoint in order:
         try:
-            kind, session = _try_endpoint(endpoint, digits)
+            kind, session = _try_endpoint(endpoint)
         except StoreFetchError as e:
             last = e
             continue
@@ -567,8 +625,8 @@ def login(
             return session
         if kind == "wrong_2fa":
             raise StoreFetchError("That Store 2FA code was wrong")
-        if kind == "needs_2fa" and not digits:
-            # Apple pushed a code — stop hopping hosts so we don't send two.
+        if kind == "needs_2fa":
+            # No prompt available / empty code — stop hopping (don't push two codes).
             raise last
         # reject → try next endpoint (native 404 → legacy authenticate + 302 pod)
 
@@ -840,9 +898,12 @@ def fetch_ipa(
     version_id: str,
     dest: Path,
     progress: ProgressFn | None = None,
+    otp_prompt: Callable[[], str] | None = None,
 ) -> Path:
     """Convenience: Store login + download into ``dest``."""
-    session = login(email, password, code, progress=progress)
+    session = login(
+        email, password, code, progress=progress, otp_prompt=otp_prompt
+    )
     return download_ipa(
         session, adam_id, version_id, dest, progress=progress
     )
