@@ -71,9 +71,13 @@ After `python3 Tools/delvek-boot/build_zip.py`:
 ```
 sources  →  repo apps  →  app metadata  →  choose
                                               ├─ Install (HTTPS genPlist / VPS stage → itms-services)
-                                              ├─ Decrypt (store search → versions → web/decrypt poll → download)
-                                              └─ Decrypt + stage OTA
+                                              ├─ Decrypt on-device (iOS 27+) → Documents/Delvek/fairplay
+                                              │     Apple ID + password + 2FA → DELvEK runs FairPlay
+                                              │     (FairPlay does **not** run in a-Shell)
+                                              └─ Decrypt remote (pre-iOS 27) → decrypt.team worker
 ```
+
+**FairPlay folder:** `Documents/Delvek/fairplay/` (`manifest.json`, `inbox/`, `out/`). The shell only drops jobs there; native DELvEK on iOS 27+ performs Store auth + FairPlay.
 
 **AS License:** `Documents/Delvek/config.json` (`as_code`), or `delvek --set-code AS-…`.
 

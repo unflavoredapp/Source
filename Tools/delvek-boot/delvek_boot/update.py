@@ -121,6 +121,12 @@ def place(zip_path: str | Path, sha256: str) -> str:
             pass
         tmp.replace(cmd)
     _write_private(app / "current", (name + "\n").encode())
+    try:
+        from . import fairplay as _fairplay
+
+        _fairplay.write_dependency_marker()
+    except Exception:
+        pass
     for other in app.iterdir():
         if (
             other.name.startswith("delvek-boot-")

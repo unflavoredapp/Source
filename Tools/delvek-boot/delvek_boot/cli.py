@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import __version__, api, certs, config, ota, repo
+from . import __version__, api, certs, config, device, fairplay, ota, repo
 from .repo import SourceApp
 
 GREEN = "\033[38;2;56;242;89m"
@@ -433,24 +433,19 @@ def do_install(app: SourceApp, script: list[str] | None) -> None:
         out(plan.itms)
 
 
-def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
-    if not require_login(script, why="Decrypt"):
-        return
-    code = config.get_as_code()
-    if not code:
-        out(f"{RED}Decrypt needs an AS License{RESET}")
-        return
+def _pick_store_hit(app: SourceApp, script: list[str] | None) -> tuple[dict, dict, str, str] | None:
+    """Search decrypt.team catalog → (hit, version_row, adam, evid)."""
     q = prompt(f"App Store search [{app.name} / {app.bundle}]: ", script) or app.bundle or app.name
-    out("Searching decrypt.team store…")
+    out("Searching App Store catalog…")
     try:
         found = api.store_search(q)
     except api.APIError as e:
         out(f"{RED}Search failed: {e}{RESET}")
-        return
+        return None
     items = found.get("items") or []
     if not items:
         out(f"{RED}No App Store hits{RESET}")
-        return
+        return None
     for i, item in enumerate(items[:12], 1):
         out(
             f"  {CYAN}[{i}]{RESET}  {item.get('trackName')}  "
@@ -458,7 +453,7 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
         )
     idx = pick_index("Pick app> ", min(12, len(items)), script)
     if idx is None:
-        return
+        return None
     hit = items[idx]
     adam = str(hit.get("trackId") or "")
     out("Loading versions…")
@@ -466,18 +461,18 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
         vers = api.store_versions(adam)
     except api.APIError as e:
         out(f"{RED}Versions failed: {e}{RESET}")
-        return
+        return None
     versions = vers.get("versions") or []
     if not versions:
         out(f"{RED}No version history{RESET}")
-        return
+        return None
     for i, v in enumerate(versions[:20], 1):
         evid = v.get("versionId") or v.get("evid") or v.get("externalId") or v.get("id") or "?"
         label = v.get("versionString") or v.get("version") or "?"
         out(f"  {CYAN}[{i}]{RESET}  {label}  {DIM}evid {evid}{RESET}")
     vidx = pick_index("Pick version> ", min(20, len(versions)), script)
     if vidx is None:
-        return
+        return None
     chosen = versions[vidx]
     evid = str(
         chosen.get("versionId")
@@ -486,8 +481,88 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
         or chosen.get("id")
         or ""
     )
+    return hit, chosen, adam, evid
+
+
+def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | None:
+    """Same steps as native Add Account: Apple ID → password → 2FA."""
+    out(f"{BOLD}Apple ID{RESET}  {DIM}on-device FairPlay folder · iOS {fairplay.MIN_IOS}+{RESET}")
+    out(
+        f"  {DIM}FairPlay will not run in this shell — job goes to "
+        f"Documents/Delvek/fairplay for DELvEK.{RESET}"
+    )
+    email = prompt("Apple ID email: ", script)
+    if not email:
+        out(f"{RED}No Apple ID{RESET}")
+        return None
+    password = prompt("Password: ", script)
+    if not password:
+        out(f"{RED}No password{RESET}")
+        return None
+    out(f"{DIM}Apple will text / prompt a 6-digit code on most accounts.{RESET}")
+    code = prompt("2FA code (Enter skips if not required): ", script)
+    return email.strip(), password, (code or "").strip()
+
+
+def _decrypt_on_device(
+    app: SourceApp,
+    script: list[str] | None,
+    *,
+    then_stage: bool,
+    ios_major: int,
+) -> None:
+    picked = _pick_store_hit(app, script)
+    if not picked:
+        return
+    hit, chosen, adam, evid = picked
     vstr = str(chosen.get("versionString") or chosen.get("version") or "")
-    out("Queuing web decrypt…")
+    acct = _prompt_apple_account(script)
+    if not acct:
+        return
+    email, password, code = acct
+    try:
+        job = fairplay.build_job(
+            apple_id=email,
+            password=password,
+            code=code,
+            adam_id=adam,
+            version_id=evid,
+            version_string=vstr,
+            bundle_id=str(hit.get("bundleId") or app.bundle),
+            track_name=str(hit.get("trackName") or app.name),
+        )
+        path, opened = fairplay.handoff(job)
+    except fairplay.FairPlayError as e:
+        out(f"{RED}{e}{RESET}")
+        return
+    out(
+        f"{GREEN}Job in on-device FairPlay folder{RESET}  "
+        f"{DIM}iOS {ios_major} · Documents/Delvek/fairplay{RESET}"
+    )
+    if opened:
+        out(f"  Opened  {DIM}{opened}{RESET}")
+    out(f"  Inbox   {DIM}{path}{RESET}")
+    out(
+        f"  {DIM}DELvEK (not this shell) signs in, downloads the IPA, "
+        f"runs FairPlay from that folder.{RESET}"
+    )
+    if then_stage:
+        out(f"  {DIM}After DELvEK finishes, stage the decrypted IPA with Install / VPS.{RESET}")
+
+
+def _decrypt_remote(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
+    if not require_login(script, why="Remote decrypt"):
+        return
+    code = config.get_as_code()
+    if not code:
+        out(f"{RED}Remote decrypt needs an AS License{RESET}")
+        return
+    picked = _pick_store_hit(app, script)
+    if not picked:
+        return
+    hit, chosen, adam, evid = picked
+    vstr = str(chosen.get("versionString") or chosen.get("version") or "")
+    out("Queuing decrypt.team (remote phone worker)…")
     try:
         queued = api.web_decrypt(
             adam_id=adam,
@@ -539,18 +614,66 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
         ota.try_open(plan.itms)
 
 
+def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
+    """Decrypt: on-device FairPlay on iOS 27+ (Apple ID + 2FA); else remote decrypt.team."""
+    if not require_login(script, why="Decrypt"):
+        return
+
+    maj = device.ios_major()
+    if maj is None:
+        raw = prompt(
+            f"On-device FairPlay needs iOS {fairplay.MIN_IOS}+. Is this device on "
+            f"iOS {fairplay.MIN_IOS}+? [y/N]: ",
+            script,
+        )
+        if raw.lower() in ("y", "yes"):
+            maj = fairplay.MIN_IOS
+        else:
+            maj = 0
+
+    if maj >= fairplay.MIN_IOS:
+        out(
+            f"{GREEN}On-device FairPlay{RESET}  "
+            f"{DIM}iOS {maj} · Apple ID + password + 2FA → DELvEK{RESET}"
+        )
+        fairplay.write_dependency_marker()
+        _decrypt_on_device(app, script, then_stage=then_stage, ios_major=maj)
+        return
+
+    out(
+        f"{DIM}On-device FairPlay is iOS {fairplay.MIN_IOS}+ only"
+        + (f" (this device: iOS {maj})" if maj else "")
+        + f". Falling back to decrypt.team remote.{RESET}"
+    )
+    _decrypt_remote(app, script, then_stage=then_stage)
+
+
 def screen_choose(app: SourceApp, script: list[str] | None) -> None:
     while True:
         screen_meta(app)
         guest = not config.is_logged_in()
+        maj = device.ios_major()
+        on_device = maj is None or maj >= fairplay.MIN_IOS
         out(f"{BOLD}Choose{RESET}  {DIM}{session_label()}{RESET}")
         out(f"  {CYAN}[1]{RESET}  Install (HTTPS genPlist / VPS stage → itms-services)")
         if guest:
             out(f"  {CYAN}[2]{RESET}  Decrypt…          {DIM}Login required{RESET}")
             out(f"  {CYAN}[3]{RESET}  Decrypt + stage…  {DIM}Login required{RESET}")
+        elif on_device:
+            out(
+                f"  {CYAN}[2]{RESET}  Decrypt on-device   "
+                f"{DIM}Delvek/fairplay folder · iOS {fairplay.MIN_IOS}+ · Apple ID + 2FA{RESET}"
+            )
+            out(
+                f"  {CYAN}[3]{RESET}  Decrypt + stage    "
+                f"{DIM}FairPlay folder then OTA{RESET}"
+            )
         else:
-            out(f"  {CYAN}[2]{RESET}  Decrypt latest via decrypt.team (poll + download)")
-            out(f"  {CYAN}[3]{RESET}  Decrypt + stage OTA")
+            out(
+                f"  {CYAN}[2]{RESET}  Decrypt (remote)   "
+                f"{DIM}decrypt.team · on-device needs iOS {fairplay.MIN_IOS}+{RESET}"
+            )
+            out(f"  {CYAN}[3]{RESET}  Decrypt + stage OTA {DIM}remote worker{RESET}")
         out(f"  {CYAN}[b]{RESET}  Back")
         raw = prompt("> ", script)
         if not raw or raw.lower() in ("b", "back"):
