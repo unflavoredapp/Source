@@ -27,7 +27,11 @@ ASCII = [
     "   /==|____/==/     |==|____/   |==|____\\    \\====/         |==|____/     |==|   \\==\\  ",
 ]
 
-AS_CODE_RE = re.compile(r"^(AS|UNL)-[0-9A-Fa-f]{5}-[0-9A-Fa-f]{3}-[0-9A-Fa-f]{2}$")
+# Delvek.bot identity: DB-EGXLBK-00 · legacy AS-/UnL- still accepted.
+DB_CODE_RE = re.compile(
+    r"^(?:DB-[0-9A-Za-z]{6}-[0-9A-Za-z]{2}|(?:AS|UNL)-[0-9A-Fa-f]{5}-[0-9A-Fa-f]{3}-[0-9A-Fa-f]{2})$"
+)
+AS_CODE_RE = DB_CODE_RE  # back-compat alias
 
 
 def out(msg: str = "") -> None:
@@ -96,7 +100,7 @@ def session_label() -> str:
 def require_login(script: list[str] | None, *, why: str) -> bool:
     if config.is_logged_in():
         return True
-    out(f"{DIM}{why} needs Login (AS License).{RESET}")
+    out(f"{DIM}{why} needs Login (DB Identity).{RESET}")
     raw = prompt("Switch to Login now? [y/N]: ", script)
     if raw.lower() in ("y", "yes", "1"):
         return do_login(script)
@@ -106,17 +110,17 @@ def require_login(script: list[str] | None, *, why: str) -> bool:
 def do_login(script: list[str] | None) -> bool:
     existing = config.get_as_code()
     if existing:
-        out(f"Saved code  {DIM}{existing}{RESET}")
-        raw = prompt("AS License (Enter keeps saved): ", script)
+        out(f"Saved identity  {DIM}{existing}{RESET}")
+        raw = prompt("DB Identity (Enter keeps saved): ", script)
         code = raw or existing
     else:
-        out(f"{CYAN}Login{RESET}  {DIM}AS License unlocks decrypt.team + VPS stage{RESET}")
-        code = prompt("Paste AS-… code: ", script)
+        out(f"{CYAN}Login{RESET}  {DIM}DB Identity (delvek.bot) unlocks decrypt + VPS stage{RESET}")
+        code = prompt("Paste DB-… code (e.g. DB-EGXLBK-00): ", script)
     if not code:
         out(f"{RED}No code entered{RESET}")
         return False
-    if not AS_CODE_RE.match(code.strip().upper()):
-        out(f"{RED}Code shape looks wrong (expected AS-XXXXX-XXX-XX){RESET}")
+    if not DB_CODE_RE.match(code.strip().upper()):
+        out(f"{RED}Code shape looks wrong (expected DB-XXXXXX-XX, e.g. DB-EGXLBK-00){RESET}")
         return False
     code = code.strip().upper()
     out(f"Checking {code} on {config.license_api_base()}…")
@@ -221,7 +225,7 @@ def screen_certs(script: list[str] | None) -> None:
             f"(.zip or .p12 + .mobileprovision/.mp + password.txt){RESET}"
         )
         if logged:
-            out(f"  {DIM}Account certs persist on your AS License.{RESET}")
+            out(f"  {DIM}Account certs persist on your DB Identity.{RESET}")
             items = certs.list_account_certs()
         else:
             out(f"  {DIM}Guest certs stay in this session only — not saved.{RESET}")
@@ -312,7 +316,7 @@ def screen_auth(script: list[str] | None) -> bool:
         if saved and config.get_mode() == "login":
             out(f"  {CYAN}[1]{RESET}  Login     {DIM}continue as {saved}{RESET}")
         else:
-            out(f"  {CYAN}[1]{RESET}  Login     {DIM}AS License · decrypt + VPS{RESET}")
+            out(f"  {CYAN}[1]{RESET}  Login     {DIM}DB Identity · decrypt + VPS{RESET}")
         out(f"  {CYAN}[2]{RESET}  Guest     {DIM}browse + HTTPS install only{RESET}")
         if saved:
             out(f"  {CYAN}[x]{RESET}  Sign out  {DIM}clear saved license{RESET}")
@@ -593,7 +597,7 @@ def _decrypt_remote(app: SourceApp, script: list[str] | None, *, then_stage: boo
         return
     code = config.get_as_code()
     if not code:
-        out(f"{RED}Remote decrypt needs an AS License{RESET}")
+        out(f"{RED}Remote decrypt needs a DB Identity{RESET}")
         return
     picked = _pick_store_hit(app, script)
     if not picked:
@@ -730,7 +734,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="delvek", description="DELvEK Browse / OTA / decrypt client")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("--script", help="Comma-separated non-interactive choices")
-    parser.add_argument("--set-code", metavar="AS-…", help="Write AS License to config.json and exit")
+    parser.add_argument("--set-code", metavar="DB-…", help="Write DB Identity to config.json and exit")
     parser.add_argument("--guest", action="store_true", help="Start in Guest mode (skip auth screen)")
     parser.add_argument("--login", action="store_true", help="Start in Login mode (skip auth screen if code set)")
     args = parser.parse_args(argv)
@@ -739,11 +743,11 @@ def main(argv: list[str] | None = None) -> int:
         out(__version__)
         return 0
     if args.set_code:
-        if not AS_CODE_RE.match(args.set_code):
-            out(f"{RED}Code shape looks wrong (expected AS-XXXXX-XXX-XX){RESET}")
+        if not DB_CODE_RE.match(args.set_code.strip().upper()):
+            out(f"{RED}Code shape looks wrong (expected DB-XXXXXX-XX, e.g. DB-EGXLBK-00){RESET}")
             return 2
-        config.set_as_code(args.set_code)
-        out(f"Saved AS License to {config.config_path()}")
+        config.set_as_code(args.set_code.strip().upper())
+        out(f"Saved DB Identity to {config.config_path()}")
         return 0
 
     script = [p for p in (args.script or "").split(",") if p] or None

@@ -36,7 +36,7 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
 /// Local install fingerprint + license code minted once per sideload.
 /// Never includes Apple ID or password.
 struct InstallFingerprintLog: Codable, Equatable {
-    /// Public license / tracking code — `AS-xxxxx-xxx-xx` (legacy `UnL-…` still valid).
+    /// Public identity / tracking code — `DB-XXXXXX-XX` (legacy `AS-…` / `UnL-…` still valid).
     let code: String
     /// Same as `code` (kept for older payloads that stored a separate core).
     let core: String
@@ -69,7 +69,7 @@ struct InstallFingerprintLog: Codable, Equatable {
         ]
     }
 
-    /// Collapse any longer minted form down to `AS-xxxxx-xxx-xx` (or legacy `UnL-…`).
+    /// Collapse any longer minted form down to `DB-XXXXXX-XX` (or legacy `AS-…` / `UnL-…`).
     func normalized() -> InstallFingerprintLog {
         let short = Self.shortCode(from: code) ?? code
         guard short != code || short != core else { return self }
@@ -124,14 +124,25 @@ struct InstallFingerprintLog: Codable, Equatable {
     }
 
     static func shortCode(from value: String) -> String? {
-        // AS-XXXXX-XXX-XX or legacy UnL-XXXXX-XXX-XX (optional trailing junk trimmed)
+        // DB-XXXXXX-XX (current) · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX
         let parts = value.split(separator: "-").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let rawPrefix = parts[0].uppercased()
+
+        if rawPrefix == "DB" {
+            // DB-EGXLBK-00
+            guard parts.count >= 3 else { return nil }
+            let a = String(parts[1].prefix(6)).uppercased()
+            let b = String(parts[2].prefix(2)).uppercased()
+            guard a.count == 6, b.count == 2 else { return nil }
+            return "DB-\(a)-\(b)"
+        }
+
         guard parts.count >= 4 else { return nil }
-        let rawPrefix = parts[0]
         let prefix: String
-        switch rawPrefix.uppercased() {
+        switch rawPrefix {
         case "AS":
-            prefix = AirShareBrand.licenseCodePrefix
+            prefix = "AS"
         case "UNL":
             // Preserve legacy casing for already-minted DEVICE PASS codes.
             prefix = "UnL"
@@ -663,10 +674,10 @@ final class InstallFingerprintStore: ObservableObject {
     // MARK: - Mint
 
     private static func mint() -> InstallFingerprintLog {
-        // Two random seeds → encrypted into the trailing xxx-xx of AS-xxxxx-xxx-xx.
+        // Two random seeds → sealed into DB-XXXXXX-XX (e.g. DB-EGXLBK-00).
         let seedA = randomHex(bytes: 4)
         let seedB = randomHex(bytes: 4)
-        let head = String(randomHex(bytes: 3).prefix(5)) // xxxxx
+        let head = String(randomHex(bytes: 3).prefix(6)) // XXXXXX
 
         let bundleID = Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -695,10 +706,8 @@ final class InstallFingerprintStore: ObservableObject {
         ].joined(separator: "|")
 
         let (sealA, sealB) = sealedHexPair(material: material, seedA: seedA, seedB: seedB)
-        // Public code ends at the 2-char hex (e.g. …-9E) — no longer trailing blocks.
-        let mid = String(sealA.prefix(3))
         let tail = String(sealB.prefix(2))
-        let code = "\(AirShareBrand.licenseCodePrefix)-\(head)-\(mid)-\(tail)"
+        let code = "\(AirShareBrand.licenseCodePrefix)-\(head)-\(tail)"
 
         return InstallFingerprintLog(
             code: code,

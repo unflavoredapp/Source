@@ -14,8 +14,8 @@
 # (sticky), no python3 -c (args get re-split). Start the app on the last
 # line only. DELVEK_BOOT_NO_START=1 installs without launching.
 
-SHA256=b20df7f9c9b0bd4c678aedfdbc38922e0a2d48b7a14aa882eaba3be199f3850a
-VERSION=0.3.6
+SHA256=a738f7c2bc72bfe894258a7897ead359013f29177a1402ec1261590bfe7fad78
+VERSION=0.3.8
 BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-real-1017}"
 # Full zip URLs — site first, then VPS, then GitHub / jsDelivr.
 ZIPS="${DELVEK_BOOT_ZIPS:-https://delvek.bot/boot/delvek-boot.zip https://delvek.net/boot/delvek-boot.zip https://airshare.lol/boot/delvek-boot.zip https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/bin/delvek-boot.zip https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip}"
@@ -90,7 +90,7 @@ if [ "$ok" = 1 ]; then
     echo "Home: Documents/Delvek  ·  commands: Documents/bin"
     echo "Hosted at: https://delvek.bot/boot/"
     echo "Flow: sources → apps → metadata → Install / Decrypt"
-    echo "AS License: Documents/Delvek/config.json"
+    echo "DB Identity: Documents/Delvek/config.json"
     echo ""
   else
     echo "Couldn't download DELvEK boot. Check the internet"
