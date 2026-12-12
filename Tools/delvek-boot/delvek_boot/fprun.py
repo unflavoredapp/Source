@@ -269,10 +269,13 @@ def process_job(
     _progress(progress, f"boot v{VERSION} · anisette → delvek.bot/anisette")
     _progress(progress, "Store login / download…")
     try:
+        # When otp_prompt is live, never forward job["code"] (often a GrandSlam
+        # leftover) — Store OTP must come from the mid-login prompt.
+        store_code = "" if otp_prompt is not None else code
         storefetch.fetch_ipa(
             email=email,
             password=password,
-            code=code,
+            code=store_code,
             adam_id=adam,
             version_id=evid,
             dest=enc_ipa,

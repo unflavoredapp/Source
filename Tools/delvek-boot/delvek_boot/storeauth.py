@@ -213,8 +213,13 @@ def anisette_server_list() -> tuple[str, ...]:
         norm = _normalize_anisette_url(u)
         if norm and norm not in out:
             out.append(norm)
-    # Soft-rotate only among public mirrors after our gateways.
-    gw_n = len([u for u in out if u in gateways or u in extra[:1]])
+    # Soft-rotate only among public mirrors after env overrides + gateways.
+    gw_n = 0
+    for u in out:
+        if u in extra or u in gateways:
+            gw_n += 1
+        else:
+            break
     rest = out[gw_n:]
     if len(rest) > 1:
         head = min(8, len(rest))
