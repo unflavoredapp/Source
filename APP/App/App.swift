@@ -151,6 +151,11 @@ struct App: SwiftUI.App {
                 await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: nil)
                 await AirMailStore.shared.requestNotificationPermission()
                 await AirMailStore.shared.sync(force: true)
+                // Website decrypt queue — delay past first-frame / VPN settle.
+                // Immediate arm + a queued job can hit FairPlay mremap on cold
+                // launch; that path has caused device restarts on some builds.
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                RemoteDecryptWorker.shared.start()
             }
         }
 
