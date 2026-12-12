@@ -1,13 +1,25 @@
 {
   "name": "delvek-boot",
   "version": "0.3.13",
-  "sha256": "23fc3b5a7399d375322cfa708b479ec1591d166e4d6dd0014a38cb0a5b86a785",
-  "bytes": 47797,
+  "sha256": "2ed5c7cf0c718c812ca486faa41c678dfa92f4640a72861e3e6cf8bc82315f88",
+  "bytes": 455263,
   "install": "https://delvek.bot/boot/install.sh",
   "zip": "https://delvek.bot/boot/delvek-boot.zip",
   "mirrors": [
     "https://delvek.bot/boot/delvek-boot.zip",
     "https://delvek.net/boot/delvek-boot.zip",
     "https://airshare.lol/boot/delvek-boot.zip"
-  ]
+  ],
+  "deps": {
+    "InAppPurchase.dylib": {
+      "sha256": "74e6ea78541858bccc84a8742286bba57b78e1820ca5110f03fe04cc5afb4b2a",
+      "bytes": 1036848,
+      "path": "deps/InAppPurchase.dylib",
+      "mirrors": [
+        "https://delvek.bot/boot/deps/InAppPurchase.dylib",
+        "https://delvek.net/boot/deps/InAppPurchase.dylib",
+        "https://airshare.lol/boot/deps/InAppPurchase.dylib"
+      ]
+    }
+  }
 }

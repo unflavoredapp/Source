@@ -648,6 +648,12 @@ def _decrypt_on_device(
     except fairplay.FairPlayError as e:
         out(f"{RED}{e}{RESET}")
         return
+    inject = (job.get("inject") or [{}])[0] if isinstance(job.get("inject"), list) else {}
+    inject_path = str(
+        inject.get("localPath")
+        or inject.get("path")
+        or f"Documents/{fairplay.FOLDER_NAME}/deps/{fairplay.IAP_DYLIB}"
+    )
     out(
         f"{GREEN}Queued in FairPlay folder{RESET}  "
         f"{DIM}iOS {ios_major} · Documents/{fairplay.FOLDER_NAME}{RESET}"
@@ -655,6 +661,7 @@ def _decrypt_on_device(
     out(f"  Inbox   {DIM}{path}{RESET}")
     out(f"  Work    {DIM}Documents/{fairplay.FOLDER_NAME}/work{RESET}")
     out(f"  Out     {DIM}Documents/{fairplay.FOLDER_NAME}/out{RESET}")
+    out(f"  Inject  {DIM}{inject_path}{RESET}")
     out(
         f"  {DIM}Decrypt runs from that folder on-device — not in this shell, "
         f"not via the DELvEK app.{RESET}"

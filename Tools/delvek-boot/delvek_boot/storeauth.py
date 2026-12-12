@@ -835,6 +835,21 @@ def _account_phones(gs: _GrandSlam, spd: dict[str, Any]) -> list[tuple[int, str,
 # ---------------------------------------------------------------------------
 
 
+def dependency_info() -> dict[str, Any]:
+    """Describe GrandSlam auth as a boot dependency (mirrors fairplay.dependency_info)."""
+    return {
+        "name": "storeauth-grandslam",
+        "engine": "GrandSlam SRP-6a + Mac-ADI anisette",
+        "passwordDestination": "Apple only (SRP proof)",
+        "anisetteMirrors": list(ANISETTE_SERVERS),
+        "flows": ["begin_login", "request_code", "submit_code"],
+        "note": (
+            "Signs in through Mac-ADI anisette mirrors + GrandSlam SRP. "
+            "2FA is requested only when Apple asks for it."
+        ),
+    }
+
+
 @dataclass
 class LoginSession:
     """In-flight GrandSlam login. Password is not retained after begin_login."""

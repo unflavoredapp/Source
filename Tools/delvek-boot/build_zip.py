@@ -81,8 +81,18 @@ def stamp(sha: str, ver: str) -> None:
     INSTALL.write_text(text, encoding="utf-8")
 
 
+IAP_NAME = "InAppPurchase.dylib"
+IAP_SHA256 = "74e6ea78541858bccc84a8742286bba57b78e1820ca5110f03fe04cc5afb4b2a"
+
+
 def publish_site(sha: str, ver: str, size: int) -> None:
     """Mirror installer + zip onto VPS public/boot and Hostinger site/boot."""
+    iap_src = PACKAGE / "assets" / IAP_NAME
+    if not iap_src.is_file():
+        sys.exit(f"missing bundled {iap_src.relative_to(REPO)}")
+    iap_digest = hashlib.sha256(iap_src.read_bytes()).hexdigest()
+    if iap_digest != IAP_SHA256:
+        sys.exit(f"{IAP_NAME} sha256 {iap_digest} != {IAP_SHA256}")
     latest = {
         "name": "delvek-boot",
         "version": ver,
@@ -95,11 +105,26 @@ def publish_site(sha: str, ver: str, size: int) -> None:
             "https://delvek.net/boot/delvek-boot.zip",
             "https://airshare.lol/boot/delvek-boot.zip",
         ],
+        "deps": {
+            IAP_NAME: {
+                "sha256": IAP_SHA256,
+                "bytes": iap_src.stat().st_size,
+                "path": f"deps/{IAP_NAME}",
+                "mirrors": [
+                    f"https://delvek.bot/boot/deps/{IAP_NAME}",
+                    f"https://delvek.net/boot/deps/{IAP_NAME}",
+                    f"https://airshare.lol/boot/deps/{IAP_NAME}",
+                ],
+            }
+        },
     }
     for dest in (VPS_BOOT, SITE_BOOT):
         dest.mkdir(parents=True, exist_ok=True)
         shutil.copy2(OUT, dest / "delvek-boot.zip")
         shutil.copy2(INSTALL, dest / "install.sh")
+        deps_dir = dest / "deps"
+        deps_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(iap_src, deps_dir / IAP_NAME)
         (dest / "latest.json").write_text(json.dumps(latest, indent=2) + "\n", encoding="utf-8")
         index_src = VPS_BOOT / "index.html"
         if dest is SITE_BOOT and index_src.is_file():
