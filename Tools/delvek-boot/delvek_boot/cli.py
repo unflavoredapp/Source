@@ -964,11 +964,36 @@ def do_decrypt(script: list[str] | None) -> None:
     _decrypt_remote(script)
 
 
+def _reexec_delvek() -> None:
+    """Replace this process with Documents/bin/delvek so the new zip loads.
+
+    Update rewrites the zip on disk, but already-imported ``delvek_boot.*``
+    modules stay in memory — Decrypt would keep using SideStore anisette etc.
+    """
+    import os
+
+    launcher = update.command_paths()[0]
+    out(f"{CYAN}Reloading{RESET}  {DIM}{launcher.name} (boot must leave memory)…{RESET}")
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if launcher.is_file():
+        try:
+            os.execv(sys.executable, [sys.executable, str(launcher), *sys.argv[1:]])
+        except OSError as e:
+            out(f"{RED}Reload failed: {e}{RESET}")
+    out(f"Type:  {WHITE}{BOLD}delvek{RESET}")
+    raise SystemExit(0)
+
+
 def do_self_update(
     script: list[str] | None,
     *,
     force: bool = False,
     confirm: bool = True,
+    reexec: bool = True,
 ) -> bool:
     """Check latest.json mirrors and replace the installed zip when newer."""
     out(f"{BOLD}Update{RESET}  {DIM}installed v{__version__}{RESET}")
@@ -984,7 +1009,7 @@ def do_self_update(
     if source:
         out(f"  Mirror   {DIM}{source}{RESET}")
     if not force and not update.needs_update(latest):
-        out(f"{GREEN}Already up to date{RESET}")
+        out(f"{GREEN}Already up to date{RESET}  {DIM}(live process = v{__version__}){RESET}")
         return True
     if confirm and not force:
         raw = prompt(f"Install {remote}? [Y/n]: ", script)
@@ -1001,6 +1026,8 @@ def do_self_update(
         out(f"{RED}Update failed: {e}{RESET}")
         return False
     out(f"{GREEN}Updated to {ver}{RESET}")
+    if reexec:
+        _reexec_delvek()
     out(f"  {DIM}Restart with:  delvek{RESET}")
     return True
 
