@@ -474,7 +474,7 @@ def do_install(app: SourceApp, script: list[str] | None) -> None:
 
 
 def _pick_store_hit(app: SourceApp, script: list[str] | None) -> tuple[dict, dict, str, str] | None:
-    """Search decrypt.team catalog → (hit, version_row, adam, evid)."""
+    """Search iTunes + version mirrors → (hit, version_row, adam, evid)."""
     q = prompt(f"App Store search [{app.name} / {app.bundle}]: ", script) or app.bundle or app.name
     out("Searching App Store catalog…")
     try:

@@ -1,16 +1,38 @@
-"""HTTP client for airshare.lol boot stage + decrypt.team store/decrypt."""
+"""HTTP client for airshare.lol boot stage + decrypt.team decrypt.
+
+App Store search/versions use iTunes + Agzy/Bilin/iosdump mirrors directly —
+decrypt.team has no /v1/store/search or /v1/store/versions.
+"""
 
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
 from . import config
+
+_ITUNES_UA = "iTunes/12.12.0 (Macintosh; OS X 10.15.7) AppleWebKit/605.1.15"
+_MIRROR_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+)
+
+# Same mirrors as APP/Services/Store/VersionSources.swift (Agzy / Bilin / iosdump).
+_VERSION_MIRRORS: tuple[tuple[str, str, str], ...] = (
+    ("iosdump", "https://iosdump.apdoilaan.work/history/{id}", "data"),
+    ("Agzy", "https://app.agzy.cn/searchVersion?appid={id}", "data"),
+    ("Bilin", "https://apis.bilin.eu.org/history/{id}", "data"),
+)
+
+_ADAM_RE = re.compile(r"^\d{4,}$")
+_BUNDLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9][A-Za-z0-9.-]*$")
 
 
 class APIError(RuntimeError):
@@ -165,16 +187,164 @@ def stage_ipa(
     return _request("PUT", url, headers=headers, data=data, timeout=600.0)
 
 
+def _itunes_get(url: str, *, timeout: float = 20.0) -> dict[str, Any]:
+    headers = {
+        "User-Agent": _ITUNES_UA,
+        "Accept": "application/json",
+    }
+    return _request("GET", url, headers=headers, timeout=timeout)
+
+
+def _itunes_item(raw: dict[str, Any]) -> dict[str, Any] | None:
+    track_id = raw.get("trackId")
+    if track_id is None:
+        return None
+    # software results only (lookup can return artist wrappers)
+    kind = str(raw.get("kind") or raw.get("wrapperType") or "")
+    if kind and kind not in ("software", "mobileSoftware"):
+        if not raw.get("bundleId"):
+            return None
+    return {
+        "trackId": track_id,
+        "trackName": raw.get("trackName") or raw.get("trackCensoredName") or "",
+        "bundleId": raw.get("bundleId") or "",
+        "version": raw.get("version") or "",
+        "artistName": raw.get("artistName") or "",
+        "artworkUrl60": raw.get("artworkUrl60") or "",
+        "artworkUrl100": raw.get("artworkUrl100") or "",
+        "artworkUrl512": raw.get("artworkUrl512") or "",
+        "trackViewUrl": raw.get("trackViewUrl") or "",
+        "primaryGenreName": raw.get("primaryGenreName") or "",
+        "minimumOsVersion": raw.get("minimumOsVersion") or "",
+        "formattedPrice": raw.get("formattedPrice") or "",
+        "country": raw.get("country") or "",
+    }
+
+
 def store_search(query: str, *, country: str = "us", limit: int = 12) -> dict[str, Any]:
-    base = config.decrypt_api_base()
-    qs = urllib.parse.urlencode({"q": query, "country": country, "limit": limit})
-    return _request("GET", f"{base}/v1/store/search?{qs}", headers=_headers())
+    """Search/lookup App Store via iTunes; return `{items:[trackId,trackName,bundleId,…]}`."""
+    q = (query or "").strip()
+    if not q:
+        return {"items": []}
+    country = (country or "us").strip().lower() or "us"
+    limit = max(1, min(int(limit or 12), 50))
+
+    if _ADAM_RE.match(q):
+        qs = urllib.parse.urlencode({"id": q, "country": country, "entity": "software"})
+        data = _itunes_get(f"https://itunes.apple.com/lookup?{qs}")
+    elif _BUNDLE_RE.match(q):
+        qs = urllib.parse.urlencode({"bundleId": q, "country": country})
+        data = _itunes_get(f"https://itunes.apple.com/lookup?{qs}")
+    else:
+        qs = urllib.parse.urlencode(
+            {"term": q, "country": country, "entity": "software", "limit": limit}
+        )
+        data = _itunes_get(f"https://itunes.apple.com/search?{qs}")
+
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in data.get("results") or []:
+        if not isinstance(raw, dict):
+            continue
+        item = _itunes_item(raw)
+        if not item:
+            continue
+        key = str(item["trackId"])
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(item)
+        if len(items) >= limit:
+            break
+    return {"items": items}
+
+
+def _first_str(record: dict[str, Any], keys: tuple[str, ...]) -> str:
+    for key in keys:
+        val = record.get(key)
+        if val is None:
+            continue
+        s = str(val).strip()
+        if s:
+            return s
+    return ""
+
+
+def _parse_version_records(payload: Any, container_key: str) -> list[dict[str, Any]]:
+    value: Any = payload
+    if container_key and isinstance(payload, dict):
+        value = payload.get(container_key)
+    if not isinstance(value, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for record in value:
+        if not isinstance(record, dict):
+            continue
+        evid = _first_str(record, ("external_identifier", "versionid", "versionId", "evid"))
+        if not evid or not evid.isdigit():
+            continue
+        version = _first_str(record, ("bundle_version", "version", "versionString"))
+        created = _first_str(record, ("created_at", "createTime", "releaseDate"))
+        size = record.get("size")
+        out.append(
+            {
+                "versionId": evid,
+                "evid": evid,
+                "versionString": version or "unknown",
+                "version": version or "unknown",
+                "createdAt": created or None,
+                "size": size,
+            }
+        )
+    return out
+
+
+def _fetch_version_mirror(adam_id: str, name: str, template: str, container_key: str) -> list[dict[str, Any]]:
+    url = template.replace("{id}", urllib.parse.quote(str(adam_id), safe=""))
+    headers = {
+        "User-Agent": _MIRROR_UA,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+    try:
+        payload = _request("GET", url, headers=headers, timeout=12.0)
+    except APIError:
+        return []
+    rows = _parse_version_records(payload, container_key)
+    for row in rows:
+        row["source"] = name
+    return rows
 
 
 def store_versions(adam_id: str, *, country: str = "us") -> dict[str, Any]:
-    base = config.decrypt_api_base()
-    qs = urllib.parse.urlencode({"id": adam_id, "country": country})
-    return _request("GET", f"{base}/v1/store/versions?{qs}", headers=_headers())
+    """Fetch evid history from Agzy/Bilin/iosdump; `{versions:[{versionId,evid,versionString,…}]}`."""
+    del country  # mirrors are country-agnostic; kept for call-site compatibility
+    adam = str(adam_id or "").strip()
+    if not adam or not adam.isdigit():
+        return {"versions": []}
+
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    with ThreadPoolExecutor(max_workers=len(_VERSION_MIRRORS)) as pool:
+        futures = [
+            pool.submit(_fetch_version_mirror, adam, name, template, key)
+            for name, template, key in _VERSION_MIRRORS
+        ]
+        for fut in as_completed(futures):
+            try:
+                rows = fut.result()
+            except Exception:
+                continue
+            for row in rows:
+                dedupe = f"{row.get('versionString')}|{row.get('versionId')}"
+                if dedupe in seen:
+                    continue
+                seen.add(dedupe)
+                merged.append(row)
+
+    # Newest-looking first: prefer rows whose versionId is larger (evid grows).
+    merged.sort(key=lambda r: int(str(r.get("versionId") or "0")), reverse=True)
+    return {"versions": merged}
 
 
 def web_decrypt(
