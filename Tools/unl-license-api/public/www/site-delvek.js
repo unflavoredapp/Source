@@ -87,49 +87,41 @@ function render() {
       letter-spacing: 0.14em;
       margin: 0 0 0.55rem;
     }
-    .install-zone pre {
+
+    button.cmd {
+      display: block;
+      width: 100%;
       margin: 0;
       padding: 1rem 1.1rem;
       border-radius: 10px;
       background: #0c0c10;
       border: 1px solid #24242c;
       color: var(--neon);
+      font: inherit;
       font-size: clamp(0.78rem, 2.8vw, 0.92rem);
-      overflow-x: auto;
+      text-align: left;
       white-space: pre-wrap;
       word-break: break-all;
+      cursor: pointer;
+      position: relative;
       box-shadow: 0 0 0 1px rgba(56, 242, 89, 0.04), 0 18px 40px rgba(0, 0, 0, 0.45);
+      transition: border-color 160ms ease, box-shadow 160ms ease;
     }
-
-    .links {
-      margin-top: 1.1rem;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.55rem;
+    button.cmd:hover,
+    button.cmd:focus-visible {
+      border-color: var(--neon-dim);
+      outline: none;
+      box-shadow: 0 0 0 1px rgba(56, 242, 89, 0.12), 0 18px 40px rgba(0, 0, 0, 0.45);
     }
-    .links a {
-      display: inline-block;
-      padding: 0.5rem 0.85rem;
-      border-radius: 8px;
-      text-decoration: none;
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: #0a0a0b;
-      background: var(--neon);
+    button.cmd .hint {
+      display: block;
+      margin-top: 0.55rem;
+      font-size: 0.68rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
     }
-    .links a.ghost {
-      background: transparent;
-      color: #c8c8d0;
-      border: 1px solid #2e2e38;
-      font-weight: 500;
-    }
-
-    footer {
-      margin-top: 1.75rem;
-      font-size: 0.72rem;
-      color: #4a4a54;
-      text-align: center;
-    }
+    button.cmd.copied .hint { color: var(--neon); }
 
     @keyframes rise {
       from { opacity: 0; transform: translateY(14px); }
@@ -194,14 +186,54 @@ function render() {
 
   <section class="install-zone">
     <label>Install</label>
-    <pre id="line">curl -fsSL https://delvek.bot/boot/install.sh | sh</pre>
-    <div class="links">
-      <a href="/boot/install.sh">install.sh</a>
-      <a class="ghost" href="/boot/delvek-boot.zip">delvek-boot.zip</a>
-      <a class="ghost" href="/boot/latest.json">latest.json</a>
-    </div>
-    <footer>Paste into a-Shell or a-Shell mini · DB Identity · FairPlayedWork · certificates drop</footer>
+    <button type="button" class="cmd" id="cmd" aria-label="Copy install command">
+      curl -fsSL https://delvek.bot/boot/install.sh | sh
+      <span class="hint" id="hint">Copy</span>
+    </button>
   </section>
+  <script>
+    (function () {
+      var CMD = 'curl -fsSL https://delvek.bot/boot/install.sh | sh';
+      var btn = document.getElementById('cmd');
+      var hint = document.getElementById('hint');
+      var timer = null;
+
+      function fallbackCopy(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(ta);
+      }
+
+      function showCopied() {
+        btn.classList.add('copied');
+        hint.textContent = 'Copied';
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(function () {
+          btn.classList.remove('copied');
+          hint.textContent = 'Copy';
+          timer = null;
+        }, 1600);
+      }
+
+      btn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(CMD).then(showCopied).catch(function () {
+            fallbackCopy(CMD);
+            showCopied();
+          });
+        } else {
+          fallbackCopy(CMD);
+          showCopied();
+        }
+      });
+    })();
+  </script>
 </body>
 </html>`;
 }
