@@ -1059,18 +1059,18 @@ def _probe_anisette_servers(
         futs = [pool.submit(_one, s) for s in servers]
         for fut in as_completed(futs):
             server, result = fut.result()
-            host = server.removeprefix("https://").removeprefix("http://").split("/", 1)[0]
+            label = _anisette_label(server)
             if isinstance(result, Exception):
                 skips += 1
                 if progress and skips <= 6:
-                    progress(f"  skip {host} ({result})")
+                    progress(f"  skip {label} ({result})")
                 continue
             if _android_adi(result.get("client_info") or ""):
                 other.append((server, result))
             else:
                 mac.append((server, result))
                 if progress:
-                    progress(f"  live {host} (Mac-ADI)")
+                    progress(f"  live {label} (Mac-ADI)")
     if progress:
         progress(
             f"anisette alive {len(mac) + len(other)}/{len(servers)} "
@@ -1106,42 +1106,81 @@ def _headers_from_server(
     raise last if isinstance(last, AuthError) else AuthError(str(last))
 
 
+def _anisette_label(server: str) -> str:
+    """Human label — keep ``/anisette`` so logs show our VPS gateway."""
+    u = (server or "").removeprefix("https://").removeprefix("http://").rstrip("/")
+    return u or server
+
+
 def anisette_pairs(
     *,
     progress: Callable[[str], None] | None = None,
 ) -> dict[str, str]:
     """Fresh Mac-ADI anisette headers for iTunes Store (native/fast + downloads).
 
-    Returns ``X-Mme-Device-Id`` / ``X-Apple-I-MD`` / ``X-Apple-I-MD-M`` (and
-    routing info when present). Probes the bulk mirror list in parallel so
-    one dead host cannot stall Decrypt.
+    Tries the DELvEK VPS gateway first (``https://delvek.bot/anisette``), then
+    falls back to parallel public-mirror probes.
     """
+    try:
+        from . import fairplay as _fp
+
+        _fp.ensure_anisette(progress=progress)
+    except Exception:
+        pass
+
     servers = anisette_server_list()
     last: Exception = AuthError("no anisette server answered")
-    alive = _probe_anisette_servers(servers, progress=progress)
-    if not alive:
-        # Serial fallback with a slightly longer timeout (cellular blips).
-        for server in servers[:12]:
-            host = server.removeprefix("https://").split("/", 1)[0]
+
+    # --- Prefer our VPS gateway before any public mirror ---
+    gateways: list[str] = []
+    for g in (*DELVEK_ANISETTE_GATEWAYS, *_local_anisette_dep_servers()):
+        norm = _normalize_anisette_url(g)
+        if norm and norm not in gateways:
+            gateways.append(norm)
+    for server in gateways:
+        label = _anisette_label(server)
+        if progress:
+            progress(f"anisette {label}…")
+        try:
+            adv = _advertised(server, timeout=8.0)
+            if _android_adi(adv.get("client_info") or ""):
+                if progress:
+                    progress(f"  skip {label} (Android-ADI)")
+                continue
             if progress:
-                progress(f"anisette retry {host}…")
+                progress(f"anisette mint {label}…")
+            return _headers_from_server(server, adv)
+        except (AuthError, _HttpError) as e:
+            last = e if isinstance(e, AuthError) else AuthError(f"{label}: {e}")
+            if progress:
+                progress(f"  skip {label} ({e})")
+            continue
+
+    # --- Public mirrors (skip gateways already tried) ---
+    rest = tuple(s for s in servers if s not in gateways)
+    alive = _probe_anisette_servers(rest, progress=progress) if rest else []
+    if not alive:
+        for server in rest[:12]:
+            label = _anisette_label(server)
+            if progress:
+                progress(f"anisette retry {label}…")
             try:
                 adv = _advertised(server, timeout=10.0)
             except (AuthError, _HttpError) as e:
-                last = e if isinstance(e, AuthError) else AuthError(f"{host}: {e}")
+                last = e if isinstance(e, AuthError) else AuthError(f"{label}: {e}")
                 continue
             alive.append((server, adv))
             break
     for server, adv in alive:
-        host = server.removeprefix("https://").split("/", 1)[0]
+        label = _anisette_label(server)
         if progress:
-            progress(f"anisette mint {host}…")
+            progress(f"anisette mint {label}…")
         try:
             return _headers_from_server(server, adv)
         except AuthError as e:
             last = e
             if progress:
-                progress(f"  skip mint {host} ({e})")
+                progress(f"  skip mint {label} ({e})")
             continue
     raise AuthError(str(last))
 

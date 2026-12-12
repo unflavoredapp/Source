@@ -1205,6 +1205,9 @@ const app = express();
 app.disable('x-powered-by');
 // Nginx / Cloudflare terminate TLS in front of this process.
 app.set('trust proxy', true);
+// Mac-ADI anisette-v3 failover — MUST be before express.json so POST bodies
+// (get_headers / provisioning) are not consumed as empty JSON.
+anisetteProxy.mountRoutes(app);
 // Admin cert attach can include base64 p12 + mobileprovision.
 app.use(express.json({ limit: '12mb' }));
 
@@ -2425,10 +2428,6 @@ app.use(
 app.get(['/boot', '/boot/'], (_req, res) => {
   res.sendFile(path.join(BOOT_PUBLIC_DIR, 'index.html'));
 });
-
-// Mac-ADI anisette-v3 failover gateway (FairPlayedWork / delvek-boot dependency).
-// Must register before the bare `/:code` license catch-all.
-anisetteProxy.mountRoutes(app);
 
 // App lookup: GET /license/AS-xxxxx-xxx-xx (legacy UnL-… still works).
 app.get('/license/:code', (req, res) => {
