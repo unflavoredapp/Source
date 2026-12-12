@@ -8,6 +8,10 @@ struct AccountSheetView: View {
     @State private var showAddAccount = false
     @State private var showCreateFreeAppleID = false
     @State private var selectedAccountForDetail: Account?
+    @State private var exportingBootSession = false
+    @State private var bootSessionShareURL: URL?
+    @State private var showBootSessionShare = false
+    @State private var bootSessionExportError: String?
 
     var body: some View {
         NavigationView {
@@ -297,6 +301,38 @@ struct AccountSheetView: View {
             }
 
             if appStore.selectedAccount != nil {
+                Button(action: {
+                    Task { await exportBootStoreSession() }
+                }) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.and.arrow.up.on.square.fill")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(
+                                exportingBootSession
+                                    ? "export_boot_session_busy".localized
+                                    : "export_boot_session".localized
+                            )
+                            .font(.system(size: 15))
+                            .foregroundColor(.primary)
+                            Text("export_boot_session_hint".localized)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                                .lineLimit(3)
+                        }
+                        Spacer()
+                        if exportingBootSession {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary.opacity(0.6))
+                        }
+                    }
+                }
+                .disabled(exportingBootSession)
+
                 Button(role: .destructive, action: {
                     logoutAccount()
                 }) {
@@ -312,12 +348,48 @@ struct AccountSheetView: View {
                 }
             }
         }
+        .sheet(isPresented: $showBootSessionShare) {
+            if let bootSessionShareURL {
+                ActivityView(items: [bootSessionShareURL])
+            }
+        }
+        .alert(
+            "export_boot_session".localized,
+            isPresented: Binding(
+                get: { bootSessionExportError != nil },
+                set: { if !$0 { bootSessionExportError = nil } }
+            )
+        ) {
+            Button("ok".localized, role: .cancel) { bootSessionExportError = nil }
+        } message: {
+            Text(bootSessionExportError ?? "")
+        }
     }
 
     private func logoutAccount() {
         SoundEffects.play(.dismiss)
         appStore.logoutAccount()
         dismiss()
+    }
+
+    @MainActor
+    private func exportBootStoreSession() async {
+        guard let account = appStore.selectedAccount else {
+            bootSessionExportError = BootStoreSessionExport.ExportError.noAccount.localizedDescription
+            return
+        }
+        exportingBootSession = true
+        defer { exportingBootSession = false }
+        do {
+            let url = try await BootStoreSessionExport.exportFile(for: account)
+            bootSessionShareURL = url
+            showBootSessionShare = true
+        } catch {
+            bootSessionExportError = String(
+                format: "export_boot_session_failed".localized,
+                error.localizedDescription
+            )
+        }
     }
 
     private func flag(country: String) -> String {

@@ -64,6 +64,7 @@ class StoreSession:
     cookies: str = ""
     pod: str = ""
     guid: str = ""
+    kbsync: str = ""
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
@@ -1171,24 +1172,28 @@ def request_download(
     evid = str(version_id or "").strip()
     if evid:
         body["externalVersionId"] = evid
+    # App SAP export includes kbsync — DownloadDispatch expects it (ipatool / phone).
+    if session.kbsync:
+        body["kbsync"] = session.kbsync
 
     last = StoreFetchError("no download endpoint answered")
     for url in _download_urls(session):
         if progress:
             host = urllib.parse.urlsplit(url).hostname or url
-            progress(f"Store download bag {host}…")
+            kb = " +kbsync" if session.kbsync else ""
+            progress(f"Store download bag {host}{kb}…")
         try:
             ani = storeauth.anisette_pairs(progress=progress)
         except (storeauth.AuthError, Exception) as e:
             raise StoreFetchError(f"anisette: {e}") from e
         headers = _session_headers(session, ani)
-        # volumeStore prefers apple-plist; classic dispatch uses form-urlencoded.
-        if "volumeStoreDownloadProduct" in url:
+        # App SAP + DownloadDispatch use apple-plist; legacy volume often same.
+        # Unsigned thin clients historically posted form-urlencoded + plist body.
+        if session.kbsync or "volumeStoreDownloadProduct" in url:
             headers["Content-Type"] = "application/x-apple-plist"
-            payload = _plist_body(body)
         else:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
-            payload = _plist_body(body)
+        payload = _plist_body(body)
         status, _, raw = _http("POST", url, headers=headers, body=payload, timeout=90)
         plist = _loads_plist(raw)
         failure = str(plist.get("failureType") or "")
@@ -1289,14 +1294,57 @@ def fetch_ipa(
     dest: Path,
     progress: ProgressFn | None = None,
     otp_prompt: Callable[[], str] | None = None,
+    prefer_app_session: bool = True,
 ) -> Path:
-    """Convenience: Store login + download into ``dest``."""
-    session = login(
-        email, password, code, progress=progress, otp_prompt=otp_prompt
-    )
-    return download_ipa(
-        session, adam_id, version_id, dest, progress=progress
-    )
+    """Download into ``dest``.
+
+    Prefer a SAP session exported by the DELvEK app
+    (``Documents/Delvek/store-session.json``) — that path matches the app.
+    Fall back to unsigned anisette login only when no usable export exists.
+    """
+    session: StoreSession | None = None
+    if prefer_app_session:
+        try:
+            from . import storesession
+
+            session, path, _raw = storesession.load_session()
+            if email and session.email.lower() != email.strip().lower():
+                if progress:
+                    progress(
+                        f"App Store session is {session.email}; "
+                        f"job wants {email} — ignoring export"
+                    )
+                session = None
+            elif progress:
+                kb = " +kbsync" if session.kbsync else ""
+                progress(
+                    f"Using app SAP session ({session.email}{kb}) "
+                    f"from {path.name} — skip unsigned login"
+                )
+        except Exception as e:
+            if progress and "No store-session" not in str(e):
+                progress(f"App Store session unused ({e})")
+            session = None
+
+    if session is None:
+        session = login(
+            email, password, code, progress=progress, otp_prompt=otp_prompt
+        )
+    try:
+        return download_ipa(
+            session, adam_id, version_id, dest, progress=progress
+        )
+    except StoreFetchError as e:
+        # Expired app export — clear hint so the user re-exports from the app.
+        msg = str(e).lower()
+        if session.kbsync and (
+            "expired" in msg or "2034" in msg or "2042" in msg
+        ):
+            raise StoreFetchError(
+                f"{e} — re-export from DELvEK app "
+                f"(Account → Export for a-Shell Decrypt)"
+            ) from e
+        raise
 
 
 def sha256_file(path: Path) -> str:
