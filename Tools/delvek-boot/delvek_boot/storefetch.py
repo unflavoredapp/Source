@@ -733,7 +733,9 @@ def login(
                     )
 
             if status in (301, 302, 303, 307, 308) and not plist:
-                loc = _header(resp_headers, "Location")
+                loc = _header(resp_headers, "Location") or _header(
+                    resp_headers, "URI"
+                )
                 if loc:
                     next_url = urllib.parse.urljoin(endpoint, loc)
                     key = next_url.rstrip("/")
@@ -758,9 +760,44 @@ def login(
                             allow_anisette=allow_anisette,
                             allow_mirrors=allow_mirrors,
                         )
-                if "authenticate" in endpoint and allow_mirrors:
-                    # Poisoned jar can make buy answer 301 with no Location.
+                # Blank Location (poisoned jar / Apple quirk) on buy *or*
+                # native/fast — clear cookies and finish on authenticate mirrors.
+                if allow_mirrors:
                     cookies = ""
+                    if use_anisette and ani and not otp_ani_refreshed:
+                        otp_ani_refreshed = True
+                        _refresh_same_identity(why=f"HTTP {status} no Location")
+                    # native/fast slash twin once before hopping to buy.
+                    if "native/fast" in endpoint:
+                        alt_native = (
+                            NATIVE_FAST_SLASH
+                            if not endpoint.endswith("/")
+                            else NATIVE_FAST
+                        )
+                        alt_key = alt_native.rstrip("/")
+                        if alt_key not in visited:
+                            visited.add(alt_key)
+                            if progress:
+                                progress(
+                                    f"Store login HTTP {status} (no Location) → "
+                                    f"native slash retry…"
+                                )
+                            kind, session, used = _post(
+                                alt_native,
+                                attempt,
+                                otp,
+                                use_anisette=use_anisette and bool(ani),
+                                allow_bare=False,
+                                allow_anisette=False,
+                                allow_mirrors=False,
+                            )
+                            if kind in (
+                                "ok",
+                                "needs_2fa",
+                                "wrong_2fa",
+                                "rate_limited",
+                            ):
+                                return kind, session, used
                     for mirror in AUTHENTICATE_MIRRORS:
                         m = _normalize_login_url(mirror)
                         if m.rstrip("/") == endpoint.rstrip("/") or m in visited:
@@ -768,19 +805,24 @@ def login(
                         visited.add(m)
                         if progress:
                             progress(
-                                f"Store login 301 (no Location) → "
+                                f"Store login HTTP {status} (no Location) → "
                                 f"{urllib.parse.urlsplit(m).hostname}…"
                             )
                         kind, session, used = _post(
                             m,
                             attempt,
                             otp,
-                            use_anisette=use_anisette,
+                            use_anisette=use_anisette and bool(ani),
                             allow_bare=False,
                             allow_anisette=allow_anisette,
                             allow_mirrors=False,
                         )
-                        if kind in ("ok", "needs_2fa", "wrong_2fa"):
+                        if kind in (
+                            "ok",
+                            "needs_2fa",
+                            "wrong_2fa",
+                            "rate_limited",
+                        ):
                             return kind, session, used
                 last = StoreFetchError(
                     f"Store login refused: HTTP {status} on "
