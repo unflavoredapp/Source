@@ -22,43 +22,65 @@ enum StoreFetchDecryptJobs {
     }
 
     /// Resolve bundle id, numeric adam/track id, or App Store URL → iTunes result
-    /// using the signed-in account’s session storefront and device family entity.
+    /// using signed-in Apple ID storefronts (link country preferred when available).
     static func resolveApp(
         _ target: String,
         deviceFamily: DeviceFamily = .phone
     ) async throws -> iTunesSearchResult {
         let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        let region = AppStore.this.sessionStorefrontCountry
+        let store = AppStore.this
+        _ = store.activateStorefrontMatchingInput(trimmed)
+        let preferred = store.sessionStorefrontCountry
+        var regions = store.searchStorefrontCountries
+        if !regions.contains(where: { $0.caseInsensitiveCompare(preferred) == .orderedSame }) {
+            regions.insert(preferred, at: 0)
+        }
 
         if let trackId = AppStoreLink.extractAdamID(from: trimmed) {
-            if let hit = try await iTunesClient.shared.lookup(
-                trackId: trackId,
-                countryCode: region,
-                deviceFamily: deviceFamily
-            ) {
-                return hit
+            for country in regions {
+                if let hit = try await iTunesClient.shared.lookup(
+                    trackId: trackId,
+                    countryCode: country,
+                    deviceFamily: deviceFamily
+                ) {
+                    if country.caseInsensitiveCompare(preferred) != .orderedSame {
+                        _ = store.selectAccountMatching(countryCode: country)
+                    }
+                    return hit
+                }
             }
         }
 
         if trimmed.contains("."),
            !trimmed.contains(" "),
-           !AppStoreLink.looksLikeStoreURL(trimmed),
-           let hit = try await iTunesClient.shared.lookup(
-            bundleIdentifier: trimmed,
-            countryCode: region,
-            deviceFamily: deviceFamily
-           ) {
-            return hit
+           !AppStoreLink.looksLikeStoreURL(trimmed) {
+            for country in regions {
+                if let hit = try await iTunesClient.shared.lookup(
+                    bundleIdentifier: trimmed,
+                    countryCode: country,
+                    deviceFamily: deviceFamily
+                ) {
+                    if country.caseInsensitiveCompare(preferred) != .orderedSame {
+                        _ = store.selectAccountMatching(countryCode: country)
+                    }
+                    return hit
+                }
+            }
         }
 
-        if let results = try await iTunesClient.shared.search(
-            term: trimmed,
-            limit: 5,
-            countryCode: region,
-            deviceFamily: deviceFamily
-        ),
-           let first = results.first {
-            return first
+        for country in regions {
+            if let results = try await iTunesClient.shared.search(
+                term: trimmed,
+                limit: 5,
+                countryCode: country,
+                deviceFamily: deviceFamily
+            ),
+               let first = results.first {
+                if country.caseInsensitiveCompare(preferred) != .orderedSame {
+                    _ = store.selectAccountMatching(countryCode: country)
+                }
+                return first
+            }
         }
 
         throw JobError.notFound(trimmed)

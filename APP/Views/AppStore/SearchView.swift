@@ -1638,8 +1638,10 @@ struct SearchView: SwiftUI.View {
 
         AnalyticsManager.shared.track("search", properties: ["keyword": term])
 
-        // Always fetch against the Apple ID currently selected in the user session.
+        // Prefer a pasted App Store URL country when that storefront has a signed-in Apple ID.
+        _ = appStore.activateStorefrontMatchingInput(term)
         let regionToUse = appStore.sessionStorefrontCountry
+        let storefronts = appStore.searchStorefrontCountries
 
         let family = searchType
         withAnimation(.easeInOut) {
@@ -1651,23 +1653,27 @@ struct SearchView: SwiftUI.View {
         }
         addToSearchHistory(term)
 
-        // App Store link / adam id → lookup in the session storefront (ignore link country path).
+        // App Store link / adam id → lookup on matching logged-in storefronts.
         if let trackId = AppStoreLink.extractAdamID(from: term),
            AppStoreLink.looksLikeStoreURL(term) || Int(term) != nil {
-            if let hit = try? await iTunesClient.shared.lookup(
+            if let resolved = await lookupTrackAcrossLoggedInStorefronts(
                 trackId: trackId,
-                countryCode: regionToUse,
-                deviceFamily: family
+                preferred: regionToUse,
+                storefronts: storefronts,
+                family: family
             ) {
                 await MainActor.run {
                     guard term == searchKey.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
                     withAnimation(.spring()) {
-                        searchResult = [hit]
+                        searchResult = [resolved.hit]
                         searching = false
                         catalogEmptyState = nil
-                        SearchResultCache.shared.set([hit], for: "\(term)_\(family.rawValue)_\(regionToUse)")
-                        updateSearchSuggestions(from: [hit])
-                        AppDirectory.shared.record(apps: [hit])
+                        SearchResultCache.shared.set(
+                            [resolved.hit],
+                            for: "\(term)_\(family.rawValue)_\(resolved.country)"
+                        )
+                        updateSearchSuggestions(from: [resolved.hit])
+                        AppDirectory.shared.record(apps: [resolved.hit])
                     }
                 }
                 return
@@ -1676,7 +1682,7 @@ struct SearchView: SwiftUI.View {
 
         let curatedHits = await fetchCuratedApps(term: term, country: regionToUse)
 
-        let cacheKey = "\(term)_\(family.rawValue)_\(regionToUse)"
+        let cacheKey = "\(term)_\(family.rawValue)_\(storefronts.joined(separator: "-"))"
         if let cachedResult = SearchResultCache.shared.get(cacheKey) {
             let curatedIds = Set(curatedHits.map(\.trackId))
             let merged = curatedHits + cachedResult.filter { !curatedIds.contains($0.trackId) }
@@ -1703,42 +1709,23 @@ struct SearchView: SwiftUI.View {
         }
 
         do {
-            let catalog = try await iTunesClient.shared.searchCatalog(
+            let catalogHits = try await searchNameAcrossLoggedInStorefronts(
                 term: term,
-                limit: pageSize,
-                countryCode: regionToUse,
-                deviceFamily: family
+                preferred: regionToUse,
+                storefronts: storefronts,
+                family: family,
+                limit: pageSize
             )
 
-            switch catalog {
-            case .familyUnavailable:
-                let hits = await fetchLegacyApps(term: term, exclude: [])
-                await MainActor.run {
-                    withAnimation(.easeInOut) {
-                        searching = false
-                        searchResult = []
-                        legacyResults = hits
-                        catalogEmptyState = .familyUnsupported(family: family)
-                        searchError = nil
-                    }
-                }
-                return
-
-            case .emptyCatalog, .results:
-                break
-            }
-
-            var finalResults: [iTunesSearchResult] = {
-                if case .results(let hits) = catalog { return hits }
-                return []
-            }()
+            var finalResults = catalogHits
             if finalResults.isEmpty, term.contains("."), !term.contains(" "),
-               case .some(let hit) = try? await iTunesClient.shared.lookup(
-                bundleIdentifier: term,
-                countryCode: regionToUse,
-                deviceFamily: family
+               let resolved = await lookupBundleAcrossLoggedInStorefronts(
+                bundleId: term,
+                preferred: regionToUse,
+                storefronts: storefronts,
+                family: family
                ) {
-                finalResults = [hit]
+                finalResults = [resolved.hit]
             }
             let curatedIds = Set(curatedHits.map(\.trackId))
             let merged = curatedHits + finalResults.filter { !curatedIds.contains($0.trackId) }
@@ -1794,6 +1781,118 @@ struct SearchView: SwiftUI.View {
                 }
             }
         }
+    }
+
+    private struct StorefrontHit {
+        let hit: iTunesSearchResult
+        let country: String
+    }
+
+    /// Lookup by adam ID across signed-in storefronts; switches account when a non-active country wins.
+    private func lookupTrackAcrossLoggedInStorefronts(
+        trackId: Int,
+        preferred: String,
+        storefronts: [String],
+        family: DeviceFamily
+    ) async -> StorefrontHit? {
+        var ordered = [preferred.uppercased()]
+        for code in storefronts where code.uppercased() != preferred.uppercased() {
+            ordered.append(code.uppercased())
+        }
+        for country in ordered {
+            guard let hit = try? await iTunesClient.shared.lookup(
+                trackId: trackId,
+                countryCode: country,
+                deviceFamily: family
+            ) else { continue }
+            if country != preferred.uppercased() {
+                _ = appStore.selectAccountMatching(countryCode: country)
+            }
+            return StorefrontHit(hit: hit, country: country)
+        }
+        return nil
+    }
+
+    private func lookupBundleAcrossLoggedInStorefronts(
+        bundleId: String,
+        preferred: String,
+        storefronts: [String],
+        family: DeviceFamily
+    ) async -> StorefrontHit? {
+        var ordered = [preferred.uppercased()]
+        for code in storefronts where code.uppercased() != preferred.uppercased() {
+            ordered.append(code.uppercased())
+        }
+        for country in ordered {
+            guard let hit = try? await iTunesClient.shared.lookup(
+                bundleIdentifier: bundleId,
+                countryCode: country,
+                deviceFamily: family
+            ) else { continue }
+            if country != preferred.uppercased() {
+                _ = appStore.selectAccountMatching(countryCode: country)
+            }
+            return StorefrontHit(hit: hit, country: country)
+        }
+        return nil
+    }
+
+    /// Name search across every signed-in Apple ID storefront; de-dupe by trackId (active first).
+    private func searchNameAcrossLoggedInStorefronts(
+        term: String,
+        preferred: String,
+        storefronts: [String],
+        family: DeviceFamily,
+        limit: Int
+    ) async throws -> [iTunesSearchResult] {
+        var ordered = [preferred.uppercased()]
+        for code in storefronts where code.uppercased() != preferred.uppercased() {
+            ordered.append(code.uppercased())
+        }
+
+        var collected: [(country: String, hits: [iTunesSearchResult])] = []
+        var sawFamilyUnavailable = false
+        var lastError: Error?
+
+        for country in ordered {
+            do {
+                let catalog = try await iTunesClient.shared.searchCatalog(
+                    term: term,
+                    limit: limit,
+                    countryCode: country,
+                    deviceFamily: family
+                )
+                switch catalog {
+                case .familyUnavailable:
+                    sawFamilyUnavailable = true
+                case .emptyCatalog:
+                    continue
+                case .results(let hits):
+                    if !hits.isEmpty {
+                        collected.append((country, hits))
+                    }
+                }
+            } catch {
+                lastError = error
+            }
+        }
+
+        if collected.isEmpty {
+            if sawFamilyUnavailable, ordered.count == 1 {
+                throw SearchError.deviceFamilyUnavailable(family)
+            }
+            if let lastError { throw lastError }
+            return []
+        }
+
+        var seen = Set<Int>()
+        var merged: [iTunesSearchResult] = []
+        for batch in collected {
+            for hit in batch.hits where seen.insert(hit.trackId).inserted {
+                merged.append(hit)
+            }
+        }
+        return merged
     }
     func updateSearchSuggestions(from results: [iTunesSearchResult]) {
         let suggestions = results.compactMap { result -> String? in
@@ -3784,10 +3883,12 @@ struct SearchView: SwiftUI.View {
     private func resolveDirect() {
         let input = directInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
+        _ = appStore.activateStorefrontMatchingInput(input)
         let region = appStore.sessionStorefrontCountry
+        let storefronts = appStore.searchStorefrontCountries
 
         if let trackId = AppStoreLink.extractAdamID(from: input) {
-            openTrackId(trackId)
+            openTrackId(trackId, preferred: region, storefronts: storefronts)
             return
         }
 
@@ -3800,14 +3901,28 @@ struct SearchView: SwiftUI.View {
 
         let bundleId = input
         Task {
-            // Prefer session storefront; fallback only for metadata if missing there.
             let family = await MainActor.run { self.searchType }
-            let hit = await Self.lookupAcrossRegions(
+            if let resolved = await lookupBundleAcrossLoggedInStorefronts(
+                bundleId: bundleId,
+                preferred: region,
+                storefronts: storefronts,
+                family: family
+            ) {
+                await MainActor.run {
+                    AppDirectory.shared.record(apps: [resolved.hit])
+                    reloadDelistedHistory()
+                    searchResult.insert(resolved.hit, at: 0)
+                    showDirectSheet = false
+                    directInput = ""
+                }
+                return
+            }
+            // Metadata-only fallback outside signed-in storefronts.
+            if let hit = await Self.lookupAcrossRegions(
                 bundleId: bundleId,
                 accountRegion: region,
                 deviceFamily: family
-            )
-            if let hit {
+            ) {
                 await MainActor.run {
                     AppDirectory.shared.record(apps: [hit])
                     reloadDelistedHistory()
@@ -3829,16 +3944,31 @@ struct SearchView: SwiftUI.View {
         }
     }
 
-    private func openTrackId(_ trackId: Int) {
+    private func openTrackId(
+        _ trackId: Int,
+        preferred: String? = nil,
+        storefronts: [String]? = nil
+    ) {
         guard trackId > 0 else { return }
-        let region = appStore.sessionStorefrontCountry
+        let region = preferred ?? appStore.sessionStorefrontCountry
+        let regions = storefronts ?? appStore.searchStorefrontCountries
         let family = searchType
         Task {
-            var result = await Self.lookupAcrossRegions(
+            var result: iTunesSearchResult?
+            if let resolved = await lookupTrackAcrossLoggedInStorefronts(
                 trackId: trackId,
-                accountRegion: region,
-                deviceFamily: family
-            )
+                preferred: region,
+                storefronts: regions,
+                family: family
+            ) {
+                result = resolved.hit
+            } else {
+                result = await Self.lookupAcrossRegions(
+                    trackId: trackId,
+                    accountRegion: region,
+                    deviceFamily: family
+                )
+            }
             if result == nil {
                 let enriched = await Self.resolveDelistedApp(Self.placeholderResult(trackId: trackId))
                 if !enriched.trackName.isEmpty { result = enriched }

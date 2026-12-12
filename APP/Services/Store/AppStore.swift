@@ -337,7 +337,8 @@ class AppStore: ObservableObject {
         return selectedAccount?.countryCode ?? ""
     }
 
-    /// Country code for iTunes/App Store fetch from the signed-in session (not the pasted link’s path).
+    /// Country code for iTunes/App Store fetch from the signed-in session.
+    /// Call `activateStorefrontMatchingInput` first when the input includes a storefront country.
     var sessionStorefrontCountry: String {
         if let cc = selectedAccount?.countryCode.trimmingCharacters(in: .whitespacesAndNewlines),
            !cc.isEmpty {
@@ -401,6 +402,30 @@ class AppStore: ObservableObject {
     var hasMultipleStorefronts: Bool {
         loggedInStorefrontCountries.count > 1
     }
+
+    /// Switch to a signed-in Apple ID for `countryCode` when one exists.
+    @discardableResult
+    func activateStorefrontIfAvailable(countryCode: String?) -> Bool {
+        guard let raw = countryCode?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return false }
+        let code = raw.uppercased()
+        guard loggedInStorefrontCountries.contains(code) else { return false }
+        return selectAccountMatching(countryCode: code)
+    }
+
+    /// Prefer a link’s country when that storefront is covered by a signed-in Apple ID.
+    @discardableResult
+    func activateStorefrontMatchingInput(_ input: String) -> Bool {
+        activateStorefrontIfAvailable(countryCode: AppStoreLink.extractCountryCode(from: input))
+    }
+
+    /// Storefronts available for search/lookup from signed-in Apple IDs (active first).
+    var searchStorefrontCountries: [String] {
+        let loggedIn = loggedInStorefrontCountries
+        if !loggedIn.isEmpty { return loggedIn }
+        let session = sessionStorefrontCountry
+        return session.isEmpty ? ["US"] : [session]
+    }
 }
 
 /// Parses App Store / iTunes links and raw adam IDs for session-storefront lookup.
@@ -412,6 +437,34 @@ enum AppStoreLink {
            let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
            let range = Range(match.range(at: 1), in: trimmed) {
             return Int(trimmed[range])
+        }
+        return nil
+    }
+
+    /// ISO country from App Store / iTunes URLs (`/gb/app/…`, `?country=jp`).
+    static func extractCountryCode(from input: String) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let patterns = [
+            #"(?:apps\.apple\.com|itunes\.apple\.com)/([a-z]{2})(?:/|$|\?)"#,
+            #"[?&](?:country|gl)=([a-z]{2})\b"#
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+                continue
+            }
+            let range = NSRange(trimmed.startIndex..., in: trimmed)
+            guard let match = regex.firstMatch(in: trimmed, range: range),
+                  let codeRange = Range(match.range(at: 1), in: trimmed) else {
+                continue
+            }
+            let code = String(trimmed[codeRange]).uppercased()
+            guard code.count == 2,
+                  code.unicodeScalars.allSatisfy({ CharacterSet.uppercaseLetters.contains($0) }) else {
+                continue
+            }
+            return code
         }
         return nil
     }
