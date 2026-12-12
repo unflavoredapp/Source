@@ -18,15 +18,6 @@ RESET = "\033[0m"
 BOLD = "\033[1m"
 RED = "\033[38;2;255;90;90m"
 
-ASCII = [
-    "      /========\\      ========\\  ==\\       (==)     (==)      ========\\     ==\\      ,==\\",
-    "     |==----===\\    |==----==/  |==|      |==|     |==|     |==----==/    |==|    /==/ ",
-    "     |==|    \\==|   |==|---     |==|      |==|    /==/      |==|---       |==|  ,==/'  ",
-    "     |==|     |==|  |==|----    |==|       \\==\\  /==/       |==|----      |==| ===='   ",
-    "    /==|    ,/==/   |==|____\\   |==|        \\==\\/==/        |==|____\\     |==|  \\==\\   ",
-    "   /==|____/==/     |==|____/   |==|____\\    \\====/         |==|____/     |==|   \\==\\  ",
-]
-
 # Delvek.bot identity: DB-EGXLBK-00 · legacy AS-/UnL- still accepted.
 DB_CODE_RE = re.compile(
     r"^(?:DB-[0-9A-Za-z]{6}-[0-9A-Za-z]{2}|(?:AS|UNL)-[0-9A-Fa-f]{5}-[0-9A-Fa-f]{3}-[0-9A-Fa-f]{2})$"
@@ -58,10 +49,6 @@ def ensure_tty() -> bool:
 
 
 def banner() -> None:
-    out(GREEN + BOLD)
-    for line in ASCII:
-        out(line)
-    out(RESET)
     out(f"  {WHITE}{BOLD}DELvEK boot{RESET}  {DIM}v{__version__} · Browse → OTA · Decrypt{RESET}")
     out()
 
