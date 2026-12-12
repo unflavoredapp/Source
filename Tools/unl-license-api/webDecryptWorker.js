@@ -219,6 +219,11 @@ module.exports = function mountWebDecryptWorker(deps) {
         heartbeatCount: 0
       };
     }
+    // Census upsert first (preserves install.worker). Then apply beat fields on the
+    // install object that will actually be saved — never mutate then replace.
+    if (req) {
+      try { upsertInstall(db, key, body, req); } catch (_) {}
+    }
     const install = db.installs[key];
     const worker = ensureWorkerState(install);
     const nowIso = new Date().toISOString();
@@ -236,10 +241,6 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (body.version != null) worker.version = String(body.version).slice(0, 32);
     if (body.build != null) worker.build = String(body.build).slice(0, 32);
     install.lastSeenAt = nowIso;
-    // Soft census touch so admin "last seen" stays fresh while the worker is armed.
-    if (req) {
-      try { upsertInstall(db, key, body, req); } catch (_) {}
-    }
     return publicWorkerView(worker);
   }
 
