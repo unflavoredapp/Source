@@ -1989,10 +1989,10 @@ body {
   const uploadMeterPct = $('uploadMeterPct');
   const uploadMeterLabel = $('uploadMeterLabel');
   // Delvek.bot targets the Delvek app DB-… identity — never inherit the old AirShare AS- pin.
-  const LEGACY_OWNER_AS_CODE = isDelvekBot ? '' : 'AS-A914F-5A4-51';
-  const CODE_STORAGE_KEY = isDelvekBot
-    ? 'delvek.bot.phoneCode'
-    : (isDecryptTeam ? 'decrypt.team.phoneCode' : 'airshare.lol.phoneCode');
+  const LEGACY_OWNER_AS_CODE = ${isDelvekBot ? "''" : "'AS-A914F-5A4-51'"};
+  const CODE_STORAGE_KEY = ${JSON.stringify(
+    delvekBot ? 'delvek.bot.phoneCode' : (decryptTeam ? 'decrypt.team.phoneCode' : 'airshare.lol.phoneCode')
+  )};
   function normalizePhoneCode(raw) {
     return String(raw || '').trim().toUpperCase();
   }
