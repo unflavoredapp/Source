@@ -239,8 +239,14 @@ def dependency_info() -> dict[str, Any]:
         "runsInShell": True,
         "runsInDelvekApp": False,
         "engine": "FairPlayedCore / mremap_encrypted via deps/fp-run",
-        "auth": "GrandSlam SRP + Mac-ADI anisette (trusted-device/SMS 2FA on demand)",
-        "store": "iTunes native/fast + volumeStoreDownloadProduct (storefetch)",
+        "auth": (
+            "Prefer DELvEK app SAP export (store-session.json + kbsync); "
+            "fallback GrandSlam + Mac-ADI anisette"
+        ),
+        "store": (
+            "App SAP session → DownloadDispatch/volumeStore; "
+            "else unsigned native/fast + anisette"
+        ),
         "inject": [inject_spec()],
         "deps": {
             IAP_DYLIB: {
@@ -305,17 +311,20 @@ def ensure_folder() -> Path:
                 "                      password never stored here)",
                 "  credentials.json  — Apple ID email + password (chmod 600)",
                 "                     from home → Apple ID; reused by Decrypt",
+                "  ../Delvek/store-session.json — SAP export from DELvEK app",
+                "                     (passwordToken + kbsync; preferred Store path)",
                 f"  deps/             — {IAP_DYLIB} + fp-run (FairPlayedCore)",
                 "  inbox/            — decrypt jobs from `delvek`",
                 "  work/             — Store IPA + unpack / decrypt staging",
                 "  out/              — decrypted IPAs",
                 "",
-                "Flow: home → Apple ID (optional) → save credentials.json",
-                "      → Decrypt → reuse credentials if present →",
-                "      GrandSlam sign-in → request 2FA (if needed) → submit code →",
-                "      save session to account.json → job in inbox/ →",
-                "      storefetch (native/fast) → build deps/fp-run →",
-                "      unpack / mremap decrypt / pack → out/*.ipa",
+                "Preferred: DELvEK app → Account → Export for a-Shell Decrypt",
+                "      → save store-session.json into Documents/Delvek/",
+                "      → Decrypt uses SAP token + kbsync (same as the app)",
+                "",
+                "Fallback: home → Apple ID → credentials.json →",
+                "      GrandSlam + unsigned anisette Store login →",
+                "      storefetch → fp-run → out/*.ipa",
                 "",
                 "FairPlay runs from this folder via deps/fp-run (runsInShell).",
                 "delvek does not call decrypt.team or open DELvEK after queue.",

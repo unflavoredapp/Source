@@ -314,10 +314,23 @@ def screen_home(script: list[str] | None) -> str | None:
     while True:
         saved = fairplay.saved_apple_id()
         apple_label = saved if saved else "add account"
+        try:
+            from . import storesession
+
+            sap = storesession.describe_session()
+        except Exception:
+            sap = ""
         out(f"What would you like to do?  {DIM}boot v{__version__}{RESET}")
         out("[1] Decrypt")
         out(f"[2] Apple ID  {DIM}{apple_label}{RESET}")
         out(f"[3] Update   {DIM}→ latest (anisette: delvek.bot){RESET}")
+        if sap:
+            out(f"  {DIM}SAP session  {sap}{RESET}")
+        else:
+            out(
+                f"  {DIM}No store-session.json — export from DELvEK app "
+                f"(Account → Export for a-Shell Decrypt){RESET}"
+            )
         out("[q] Quit")
         raw = prompt("> ", script)
         if raw.lower() in ("q", "quit"):
@@ -400,17 +413,33 @@ def screen_apple_id(script: list[str] | None) -> None:
     """Add/Replace or Remove the FairPlayedWork Apple ID account."""
     while True:
         saved = fairplay.saved_apple_id()
+        try:
+            from . import storesession
+
+            sap = storesession.describe_session()
+        except Exception:
+            sap = ""
         out(
             f"{BOLD}Apple ID{RESET}  "
             f"{DIM}Documents/{fairplay.FOLDER_NAME}{RESET}"
         )
+        if sap:
+            out(f"  SAP     {WHITE}{sap}{RESET}")
+        else:
+            out(
+                f"  {DIM}No store-session.json (preferred). "
+                f"DELvEK app → Account → Export for a-Shell Decrypt "
+                f"→ save into Documents/Delvek/{RESET}"
+            )
         if saved:
             out(f"  Saved  {WHITE}{saved}{RESET}")
             out(f"  {CYAN}[1]{RESET}  Replace account")
             out(f"  {CYAN}[2]{RESET}  Remove account")
+            out(f"  {CYAN}[3]{RESET}  Clear SAP store-session.json")
         else:
             out(f"  {DIM}No Apple ID saved yet{RESET}")
             out(f"  {CYAN}[1]{RESET}  Add account")
+            out(f"  {CYAN}[3]{RESET}  Clear SAP store-session.json")
         out(f"  {CYAN}[b]{RESET}  Back")
         raw = prompt("> ", script)
         if raw.lower() in ("b", "back", "q", "quit"):
@@ -447,6 +476,17 @@ def screen_apple_id(script: list[str] | None) -> None:
                 out(f"{RED}{e}{RESET}")
                 continue
             out(f"{GREEN}Removed{RESET}  {DIM}account.json + credentials.json{RESET}")
+            continue
+        if raw == "3":
+            try:
+                from . import storesession
+
+                if storesession.clear_session_files():
+                    out(f"{GREEN}Cleared{RESET}  {DIM}store-session.json{RESET}")
+                else:
+                    out(f"{DIM}No store-session.json to clear{RESET}")
+            except Exception as e:
+                out(f"{RED}{e}{RESET}")
             continue
         out(f"{RED}Pick an option{RESET}")
 
