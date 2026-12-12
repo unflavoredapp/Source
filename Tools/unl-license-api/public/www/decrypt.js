@@ -1700,17 +1700,6 @@ body {
 
     <section id="browseView">
       ${heroHtml}
-      <div class="phone-license" id="phoneLicensePanel">
-        <label for="phoneCode">Your phone license</label>
-        <div class="row">
-          <input id="phoneCode" type="text" spellcheck="false" autocomplete="off" autocapitalize="characters"
-            placeholder="${delvekBot ? 'DB-XXXXXX-XX from Delvek Settings' : 'DB-… / AS-… from the phone app'}" />
-          <button class="btn" id="phoneCodeSave" type="button">Save</button>
-        </div>
-        <p class="hint" id="phoneCodeHint">${delvekBot
-    ? 'Anyone can decrypt from the web — paste <strong>your</strong> Delvek license from Settings so jobs run on <strong>your</strong> phone.'
-    : 'Paste <strong>your</strong> phone license from Settings. Each person uses their own code — nothing is shared or hardcoded.'}</p>
-      </div>
       <div class="search-panel">
         <label for="query">Find an app</label>
         <div class="row">
@@ -1988,39 +1977,11 @@ body {
   const uploadMeterFill = $('uploadMeterFill');
   const uploadMeterPct = $('uploadMeterPct');
   const uploadMeterLabel = $('uploadMeterLabel');
-  // Per-browser only — every visitor pastes their own phone license. No shared/hardcoded code.
-  const CODE_STORAGE_KEY = ${JSON.stringify(
-    delvekBot ? 'delvek.bot.phoneCode' : (decryptTeam ? 'decrypt.team.phoneCode' : 'airshare.lol.phoneCode')
-  )};
-  function normalizePhoneCode(raw) {
-    return String(raw || '').trim().toUpperCase();
-  }
-  function isValidPhoneCode(code) {
-    const c = normalizePhoneCode(code);
-    if (/^DB-[0-9A-Z]{6}-[0-9A-Z]{2}$/.test(c)) return true;
-    return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/.test(c);
-  }
-  function loadPhoneCode() {
-    try {
-      const saved = normalizePhoneCode(localStorage.getItem(CODE_STORAGE_KEY) || '');
-      if (isValidPhoneCode(saved)) return saved;
-    } catch (_) {}
-    return '';
-  }
-  function savePhoneCode(code) {
-    const c = normalizePhoneCode(code);
-    try {
-      if (isValidPhoneCode(c)) localStorage.setItem(CODE_STORAGE_KEY, c);
-      else localStorage.removeItem(CODE_STORAGE_KEY);
-    } catch (_) {}
-    return c;
-  }
-  function getPhoneCode() {
-    const input = $('phoneCode');
-    const typed = normalizePhoneCode(input && input.value);
-    if (isValidPhoneCode(typed)) return typed;
-    return loadPhoneCode();
-  }
+  // Site owner phone worker — same model as decrypt.team.
+  // Every visitor queues to this license; the owner's Delvek/AirShare phone claims jobs.
+  const OWNER_WORKER_CODE = ${delvekBot
+    ? "'DB-EGXLBK-00'"
+    : "'AS-A914F-5A4-51'"};
   const STAGE_ORDER = ['prepare', 'decrypt', 'pack', 'verify'];
   const STAGE_LABELS = {
     prepare: 'Preparing package',
@@ -2180,7 +2141,7 @@ body {
       setTimeout(() => { if (btn) btn.textContent = 'Copy'; }, 1200);
       return;
     }
-    const secrets = [getPhoneCode(), jobId].filter(Boolean);
+    const secrets = [OWNER_WORKER_CODE, jobId].filter(Boolean);
     const clean = redactDiagnosticText(raw, secrets);
     try {
       await navigator.clipboard.writeText(clean);
@@ -2271,14 +2232,9 @@ body {
     });
   }
   async function refreshHistoryFromServer() {
-    const code = getPhoneCode();
-    if (!isValidPhoneCode(code)) {
-      renderHistory(readHistory());
-      return;
-    }
     try {
       const data = await api(
-        '/v1/web/decrypt/history?code=' + encodeURIComponent(code) + '&limit=' + HISTORY_LIMIT
+        '/v1/web/decrypt/history?code=' + encodeURIComponent(OWNER_WORKER_CODE) + '&limit=' + HISTORY_LIMIT
       );
       const items = (data && data.items) || [];
       const mapped = items.map((job) => ({
@@ -3260,22 +3216,7 @@ body {
       showVersionsList();
       return;
     }
-    const code = getPhoneCode();
-    if (!isValidPhoneCode(code)) {
-      showErr('syncErr', isDelvekBot
-        ? 'Paste your Delvek license (DB-…) from Settings first'
-        : 'Paste your phone license (DB-… / AS-…) first');
-      appendLogLines([{
-        at: new Date().toISOString(),
-        message: 'Missing phone license — each person pastes their own code from the app Settings'
-      }]);
-      const panel = $('phoneLicensePanel');
-      const input = $('phoneCode');
-      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      if (input) input.focus();
-      return;
-    }
-    savePhoneCode(code);
+    const code = OWNER_WORKER_CODE;
     const versionString = (selectedVersion && selectedVersion.versionString)
       || selectedApp.version
       || null;
@@ -3333,31 +3274,6 @@ body {
       updateDock();
     }
   }
-
-  (function initPhoneLicense() {
-    const input = $('phoneCode');
-    const saveBtn = $('phoneCodeSave');
-    if (!input) return;
-    const saved = loadPhoneCode();
-    if (saved) input.value = saved;
-    function persist() {
-      const c = savePhoneCode(input.value);
-      input.value = c;
-      if (!isValidPhoneCode(c)) {
-        showErr('searchErr', 'Need a valid license from your phone app Settings (DB-… or AS-…)');
-        return;
-      }
-      showErr('searchErr', '');
-      refreshHistoryFromServer();
-    }
-    if (saveBtn) saveBtn.addEventListener('click', persist);
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        persist();
-      }
-    });
-  })();
 
   $('searchBtn').addEventListener('click', doSearch);
   $('query').addEventListener('keydown', (e) => {
