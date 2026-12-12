@@ -452,10 +452,12 @@ def login(
             )
             return ("needs_2fa", None)
 
-        # Instant 403 with anisette is a common public-mirror burn — drop MD/AMD.
-        if status == 403 and use_anisette and ani and allow_bare:
+        # Instant 403/204 with anisette is a common public-mirror burn — drop MD/AMD.
+        if status in (204, 403) and use_anisette and ani and allow_bare:
             if progress:
-                progress("Store login HTTP 403 — retrying without anisette…")
+                progress(
+                    f"Store login HTTP {status} — retrying without anisette…"
+                )
             return _post(
                 endpoint, attempt, otp, use_anisette=False, allow_bare=False
             )

@@ -32,17 +32,62 @@ from ._vendor import pysrp as srp
 srp.rfc5054_enable()
 srp.no_username_in_x()
 
-# Mac-ADI anisette mirrors (siboot / SideInstaller Auto order). Android-ADI
-# servers are refused by Apple (-80046).
+# Mac-ADI first (siboot / iloader / SideStore), then Windows-ADI, then extra
+# public v3 HTTPS mirrors from servers.sidestore.io. Android-ADI hosts often
+# get -80046 / instant Store 403 — keep them last so dead Mac mirrors can
+# still rotate before we burn time on them. HTTP-only hosts are skipped
+# (a-Shell TLS / ATS). Override with DELVEK_ANISETTE (comma-separated URLs).
 ANISETTE_SERVERS: tuple[str, ...] = (
+    # --- Mac-ADI (preferred) ---
     "https://new.ani.sidestore.io",
     "https://mac-ani.jkcoxson.com",
     "https://ani.iloader.app",
     "https://ani3.stikstore.app",
+    "https://anisette.lillq.me",
+    # --- Windows-ADI ---
     "https://ani.jkcoxson.com",
     "https://ani2.stikstore.app",
     "https://win.ani.sidestore.io",
+    # --- Extra public v3 mirrors (last resort) ---
+    "https://ani.sidestore.io",
+    "https://ani.sidestore.app",
+    "https://ani.sidestore.zip",
+    "https://ani.846969.xyz",
+    "https://ani.npeg.us",
+    "https://anisette.wedotstud.io",
+    "https://ani.idevicehacked.com",
+    "https://ani.neoarz.com",
+    "https://ani.owoellen.rocks",
+    "https://ani.xu30.top",
+    "https://ani3server.fly.dev",
+    "https://ani.jaydenha.uk",
+    "https://anisette.crystall1ne.dev",
+    "https://omni.ethxn.xyz",
+    "https://ani.uwucloud.fun",
+    "https://ani.sjwon0368.dpdns.org",
 )
+
+
+def anisette_server_list() -> tuple[str, ...]:
+    """Builtin mirrors plus optional ``DELVEK_ANISETTE`` overrides (prepended)."""
+    extra: list[str] = []
+    raw = (os.environ.get("DELVEK_ANISETTE") or "").strip()
+    if raw:
+        for part in raw.replace(";", ",").split(","):
+            u = part.strip().rstrip("/")
+            if u.startswith("https://") and u not in extra:
+                extra.append(u)
+    out: list[str] = []
+    for u in (*extra, *ANISETTE_SERVERS):
+        u = u.rstrip("/")
+        if u.startswith("https://") and u not in out:
+            out.append(u)
+    # Soft-rotate the head every 10 minutes so one dead preferred host
+    # does not always eat the first advertise timeout for everyone.
+    if len(out) > 1:
+        off = int(time.time() // 600) % min(5, len(out))
+        out = out[off:] + out[:off]
+    return tuple(out)
 
 URL_BAG = "https://gsa.apple.com/grandslam/GsService2/lookup"
 GSA_SERVICE = "https://gsa.apple.com/grandslam/GsService2"
@@ -847,7 +892,7 @@ def dependency_info() -> dict[str, Any]:
         "name": "storeauth-grandslam",
         "engine": "GrandSlam SRP-6a + Mac-ADI anisette",
         "passwordDestination": "Apple only (SRP proof)",
-        "anisetteMirrors": list(ANISETTE_SERVERS),
+        "anisetteMirrors": list(anisette_server_list()),
         "flows": ["begin_login", "request_code", "submit_code", "anisette_pairs"],
         "note": (
             "Signs in through Mac-ADI anisette mirrors + GrandSlam SRP. "
@@ -867,12 +912,13 @@ def anisette_pairs(
     Timeouts / dead mirrors are skipped so one slow host cannot crash Decrypt.
     """
     last: Exception = AuthError("no anisette server answered")
-    for server in ANISETTE_SERVERS:
+    for server in anisette_server_list():
         host = server.removeprefix("https://").removeprefix("http://").split("/", 1)[0]
         if progress:
             progress(f"anisette {host}…")
         try:
-            adv = _advertised(server, timeout=12.0)
+            # Shorter advertise probe — many fallbacks; don't burn 12s each.
+            adv = _advertised(server, timeout=8.0)
         except (AuthError, _HttpError) as e:
             last = e if isinstance(e, AuthError) else AuthError(f"{host}: {e}")
             if progress:
@@ -925,9 +971,9 @@ def begin_login(email: str, password: str) -> LoginSession:
         raise AuthError("Apple ID password required")
 
     last: Exception = AuthError("no anisette server answered")
-    for server in ANISETTE_SERVERS:
+    for server in anisette_server_list():
         try:
-            adv = _advertised(server)
+            adv = _advertised(server, timeout=8.0)
         except (AuthError, _HttpError) as e:
             last = e if isinstance(e, AuthError) else AuthError(str(e))
             continue
