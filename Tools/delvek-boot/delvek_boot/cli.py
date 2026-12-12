@@ -7,7 +7,20 @@ import re
 import sys
 from pathlib import Path
 
-from . import __version__, api, certs, config, device, fairplay, ota, repo, storeauth, update
+from . import (
+    __version__,
+    api,
+    certs,
+    config,
+    device,
+    fairplay,
+    fprun,
+    ota,
+    repo,
+    storeauth,
+    storefetch,
+    update,
+)
 from .repo import SourceApp
 
 GREEN = "\033[38;2;56;242;89m"
@@ -641,7 +654,7 @@ def _decrypt_on_device(
     then_stage: bool,
     ios_major: int,
 ) -> None:
-    """Queue FairPlay inbox job only — no decrypt.team, no DELvEK open (iOS 27+)."""
+    """Queue FairPlay inbox job, then run FairPlayedWork/deps/fp-run (no DELvEK)."""
     picked = _pick_store_hit(app, script)
     if not picked:
         return
@@ -682,12 +695,18 @@ def _decrypt_on_device(
     out(f"  Out     {DIM}Documents/{fairplay.FOLDER_NAME}/out{RESET}")
     out(f"  Inject  {DIM}{inject_path}{RESET}")
     out(
-        f"  {DIM}FairPlay runs only from Documents/{fairplay.FOLDER_NAME} — "
-        f"not this shell, not decrypt.team, not the DELvEK app.{RESET}"
+        f"  {DIM}Running FairPlayedWork/deps/fp-run "
+        f"(Store download + FairPlayedCore; not DELvEK / not decrypt.team)…{RESET}"
     )
+    try:
+        out_ipa = fprun.process_job(job, progress=lambda m: out(f"  {DIM}{m}{RESET}"))
+    except (storefetch.StoreFetchError, fprun.FPRunError) as e:
+        out(f"{RED}FairPlay folder run failed: {e}{RESET}")
+        return
+    out(f"{GREEN}Decrypted IPA{RESET}  {DIM}{out_ipa}{RESET}")
     if then_stage:
         out(
-            f"  {DIM}When the IPA lands in FairPlayedWork/out, use Install / VPS to stage OTA.{RESET}"
+            f"  {DIM}Use Install / VPS to stage OTA from FairPlayedWork/out.{RESET}"
         )
 
 
