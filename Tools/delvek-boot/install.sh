@@ -18,8 +18,8 @@
 # (sticky), no python3 -c (args get re-split). Start the app on the last
 # line only. DELVEK_BOOT_NO_START=1 installs without launching.
 
-SHA256=cdccf9f6f84daa272a4230477d948899ad39720cabc6e10416ae8a14aa1bc001
-VERSION=0.3.14
+SHA256=3f2826b9e7b6065f95eaa42e26bf415e3f899bafd5bfa513b773e3926e9d17c1
+VERSION=0.3.16
 BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-real-1017}"
 # Full zip URLs — site first, then VPS, then GitHub / jsDelivr.
 ZIPS="${DELVEK_BOOT_ZIPS:-https://delvek.bot/boot/delvek-boot.zip https://delvek.net/boot/delvek-boot.zip https://airshare.lol/boot/delvek-boot.zip https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/bin/delvek-boot.zip https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip}"

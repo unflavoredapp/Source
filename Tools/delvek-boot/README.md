@@ -81,12 +81,13 @@ sources  →  repo apps  →  app metadata  →  choose
                                               ├─ Install (HTTPS genPlist / VPS stage → itms-services)
                                               ├─ Decrypt on-device (iOS 27+) → Documents/FairPlayedWork
                                               │     Apple ID → GrandSlam SRP → request 2FA if needed
-                                              │     → job in that folder (password only to Apple)
-                                              │     (separate from this script and from the DELvEK app)
+                                              │     → save session (adsid/GsIdmsToken) → inbox job
+                                              │     → FairPlay runs only from that folder
+                                              │     (no decrypt.team / no DELvEK open after queue)
                                               └─ Decrypt remote (pre-iOS 27) → decrypt.team worker
 ```
 
-**FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency (`account.json`, `inbox/`, `work/`, `out/`). Not the a-Shell script and not the DELvEK app.
+**FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency. `account.json` keeps the Apple ID plus GrandSlam session tokens (`adsid` / `GsIdmsToken`) like a mini keychain — password is never stored there. On iOS 27+, after the inbox queue, FairPlay decrypt runs **only** from that folder (delvek does not call decrypt.team or open DELvEK). Pre-iOS 27 falls back to decrypt.team. Not the a-Shell script and not the DELvEK app.
 
 **Certificates drop folder:** `Documents/Delvek/certificates/` — drop a `.zip` (or `.p12` + `.mobileprovision`/`.mp` + `password.txt`), then Certificates → **[r] Refresh**. Login saves to the DB Identity account; Guest attaches for the session only.
 

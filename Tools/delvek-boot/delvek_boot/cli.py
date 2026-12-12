@@ -578,7 +578,13 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
         f"  {DIM}Password goes only to Apple (GrandSlam SRP). "
         f"2FA is requested after sign-in when Apple asks for it.{RESET}"
     )
-    email = prompt("Apple ID email: ", script)
+    saved = fairplay.saved_apple_id()
+    if saved:
+        out(f"Saved Apple ID  {DIM}{saved}{RESET}")
+        raw = prompt("Apple ID email (Enter keeps saved): ", script)
+        email = (raw or saved).strip()
+    else:
+        email = prompt("Apple ID email: ", script).strip()
     if not email:
         out(f"{RED}No Apple ID{RESET}")
         return None
@@ -588,7 +594,7 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
         return None
     out(f"{DIM}Signing in to Apple…{RESET}")
     try:
-        session = storeauth.begin_login(email.strip(), password)
+        session = storeauth.begin_login(email, password)
     except storeauth.AuthError as e:
         out(f"{RED}{e}{RESET}")
         return None
@@ -613,7 +619,19 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
         out(f"{GREEN}Apple ID verified{RESET}")
     else:
         out(f"{GREEN}Signed in (no 2FA needed){RESET}")
-    return email.strip(), password, (code or "").strip()
+    snap = storeauth.session_snapshot(session)
+    try:
+        acct_path = fairplay.save_account(
+            apple_id=email,
+            password=password,
+            code=(code or "").strip(),
+            session=snap,
+        )
+    except fairplay.FairPlayError as e:
+        out(f"{RED}Could not save Apple ID session: {e}{RESET}")
+        return None
+    out(f"  Session  {DIM}{acct_path}{RESET}")
+    return email, password, (code or "").strip()
 
 
 def _decrypt_on_device(
@@ -623,6 +641,7 @@ def _decrypt_on_device(
     then_stage: bool,
     ios_major: int,
 ) -> None:
+    """Queue FairPlay inbox job only — no decrypt.team, no DELvEK open (iOS 27+)."""
     picked = _pick_store_hit(app, script)
     if not picked:
         return
@@ -663,8 +682,8 @@ def _decrypt_on_device(
     out(f"  Out     {DIM}Documents/{fairplay.FOLDER_NAME}/out{RESET}")
     out(f"  Inject  {DIM}{inject_path}{RESET}")
     out(
-        f"  {DIM}Decrypt runs from that folder on-device — not in this shell, "
-        f"not via the DELvEK app.{RESET}"
+        f"  {DIM}FairPlay runs only from Documents/{fairplay.FOLDER_NAME} — "
+        f"not this shell, not decrypt.team, not the DELvEK app.{RESET}"
     )
     if then_stage:
         out(
@@ -672,17 +691,23 @@ def _decrypt_on_device(
         )
 
 
-def _decrypt_remote(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
+def _run_remote_decrypt(
+    app: SourceApp,
+    script: list[str] | None,
+    *,
+    then_stage: bool,
+    hit: dict,
+    chosen: dict,
+    adam: str,
+    evid: str,
+) -> None:
+    """Queue decrypt.team for an already-picked adam/evid (pre-iOS-27 fallback only)."""
     if not require_login(script, why="Remote decrypt"):
         return
     code = config.get_as_code()
     if not code:
         out(f"{RED}Remote decrypt needs a DB Identity{RESET}")
         return
-    picked = _pick_store_hit(app, script)
-    if not picked:
-        return
-    hit, chosen, adam, evid = picked
     vstr = str(chosen.get("versionString") or chosen.get("version") or "")
     out("Queuing decrypt.team (remote phone worker)…")
     try:
@@ -736,8 +761,30 @@ def _decrypt_remote(app: SourceApp, script: list[str] | None, *, then_stage: boo
         ota.try_open(plan.itms)
 
 
+def _decrypt_remote(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
+    """Pre-iOS-27 fallback: pick Store hit then queue decrypt.team."""
+    if not require_login(script, why="Remote decrypt"):
+        return
+    if not config.get_as_code():
+        out(f"{RED}Remote decrypt needs a DB Identity{RESET}")
+        return
+    picked = _pick_store_hit(app, script)
+    if not picked:
+        return
+    hit, chosen, adam, evid = picked
+    _run_remote_decrypt(
+        app,
+        script,
+        then_stage=then_stage,
+        hit=hit,
+        chosen=chosen,
+        adam=adam,
+        evid=evid,
+    )
+
+
 def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
-    """Decrypt: on-device FairPlay on iOS 27+ (Apple ID + 2FA); else remote decrypt.team."""
+    """Decrypt: FairPlay folder on iOS 27+ (no decrypt.team); else remote fallback."""
     if not require_login(script, why="Decrypt"):
         return
 
