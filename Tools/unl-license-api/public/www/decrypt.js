@@ -2566,19 +2566,19 @@ body {
     return data;
   }
 
-  /** Delvek: app name + version + [DELvEK.BoT]decrypted.ipa (no bundle id). */
+  /** Delvek: uN + app + version + [DELvEK.BoT].ipa (no “decrypted”, no bundle id). */
   function ipaDownloadName(jobOrMeta) {
     // Double-escape regexes: this script is emitted from a Node template string.
     const meta = (jobOrMeta && jobOrMeta.meta) ? jobOrMeta.meta : (jobOrMeta || {});
     const app = String(meta.trackName || '').replace(/[^\\w.\\-]+/g, '').replace(/\\.+$/g, '');
     const version = String(meta.versionString || '').replace(/[^\\w.\\-]+/g, '');
-    ${delvekBot ? `return app + version + '[DELvEK.BoT]decrypted.ipa';` : `
-    let name = String(meta.fileName || ((app || 'app') + (version ? ('_' + version) : '') + '-decrypted.ipa'))
+    ${delvekBot ? `return 'uN' + app + version + '[DELvEK.BoT].ipa';` : `
+    let name = String(meta.fileName || ((app || 'app') + (version ? ('_' + version) : '') + '.ipa'))
       .replace(/\\[DELvEK\\.BoT\\]/gi, '')
       .replace(/[^\\w.\\[\\]\\-]+/g, '_')
       .replace(/\\.json$/i, '');
     if (!/\\.ipa$/i.test(name)) name += '.ipa';
-    return name.replace(/(\\.ipa)+$/i, '.ipa') || 'decrypted.ipa';
+    return name.replace(/(\\.ipa)+$/i, '.ipa') || 'app.ipa';
     `}
   }
 
