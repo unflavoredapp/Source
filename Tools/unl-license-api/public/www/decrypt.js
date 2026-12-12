@@ -542,6 +542,47 @@ main.decrypt {
   background: var(--accent);
   transition: width 0.25s ease-out;
 }
+.decrypt .phone-license {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255,255,255,0.03);
+  padding: 12px 14px;
+  margin: 0 0 14px;
+}
+.decrypt .phone-license label {
+  display: block;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted, #8f8a82);
+  margin-bottom: 8px;
+}
+.decrypt .phone-license .row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.decrypt .phone-license input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0a0a0b;
+  color: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92rem;
+  padding: 10px 12px;
+}
+.decrypt .phone-license .hint {
+  margin: 8px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted, #8f8a82);
+  line-height: 1.4;
+}
+.decrypt .phone-license .hint strong {
+  color: #d7d2c8;
+  font-weight: 600;
+}
 .decrypt .license-card {
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -1659,6 +1700,17 @@ body {
 
     <section id="browseView">
       ${heroHtml}
+      <div class="phone-license" id="phoneLicensePanel">
+        <label for="phoneCode">${delvekBot ? 'Delvek app license' : 'Phone license'}</label>
+        <div class="row">
+          <input id="phoneCode" type="text" spellcheck="false" autocomplete="off" autocapitalize="characters"
+            placeholder="${delvekBot ? 'DB-XXXXXX-XX from Delvek Settings' : 'AS-… / DB-… from the phone app'}" />
+          <button class="btn" id="phoneCodeSave" type="button">Save</button>
+        </div>
+        <p class="hint" id="phoneCodeHint">${delvekBot
+    ? 'Jobs go to the <strong>Delvek</strong> app on your phone — paste the <strong>DB-…</strong> code from Settings (not an old AirShare AS- code).'
+    : 'Paste the license from the phone app Settings so Call Phone arms that install.'}</p>
+      </div>
       <div class="search-panel">
         <label for="query">Find an app</label>
         <div class="row">
@@ -1936,8 +1988,42 @@ body {
   const uploadMeterFill = $('uploadMeterFill');
   const uploadMeterPct = $('uploadMeterPct');
   const uploadMeterLabel = $('uploadMeterLabel');
-  // Fixed phone AS License for this site — no UI prompt.
-  const HARDCODED_AS_CODE = 'AS-A914F-5A4-51';
+  // Delvek.bot targets the Delvek app DB-… identity — never inherit the old AirShare AS- pin.
+  const LEGACY_OWNER_AS_CODE = isDelvekBot ? '' : 'AS-A914F-5A4-51';
+  const CODE_STORAGE_KEY = isDelvekBot
+    ? 'delvek.bot.phoneCode'
+    : (isDecryptTeam ? 'decrypt.team.phoneCode' : 'airshare.lol.phoneCode');
+  function normalizePhoneCode(raw) {
+    return String(raw || '').trim().toUpperCase();
+  }
+  function isValidPhoneCode(code) {
+    const c = normalizePhoneCode(code);
+    if (/^DB-[0-9A-Z]{6}-[0-9A-Z]{2}$/.test(c)) return true;
+    return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/.test(c);
+  }
+  function loadPhoneCode() {
+    try {
+      const saved = normalizePhoneCode(localStorage.getItem(CODE_STORAGE_KEY) || '');
+      if (isValidPhoneCode(saved)) return saved;
+    } catch (_) {}
+    // decrypt.team / airshare may still default to the owner phone; delvek never does.
+    if (LEGACY_OWNER_AS_CODE && isValidPhoneCode(LEGACY_OWNER_AS_CODE)) return LEGACY_OWNER_AS_CODE;
+    return '';
+  }
+  function savePhoneCode(code) {
+    const c = normalizePhoneCode(code);
+    try {
+      if (isValidPhoneCode(c)) localStorage.setItem(CODE_STORAGE_KEY, c);
+      else localStorage.removeItem(CODE_STORAGE_KEY);
+    } catch (_) {}
+    return c;
+  }
+  function getPhoneCode() {
+    const input = $('phoneCode');
+    const typed = normalizePhoneCode(input && input.value);
+    if (isValidPhoneCode(typed)) return typed;
+    return loadPhoneCode();
+  }
   const STAGE_ORDER = ['prepare', 'decrypt', 'pack', 'verify'];
   const STAGE_LABELS = {
     prepare: 'Preparing package',
@@ -2097,7 +2183,7 @@ body {
       setTimeout(() => { if (btn) btn.textContent = 'Copy'; }, 1200);
       return;
     }
-    const secrets = [HARDCODED_AS_CODE, jobId].filter(Boolean);
+    const secrets = [getPhoneCode(), jobId].filter(Boolean);
     const clean = redactDiagnosticText(raw, secrets);
     try {
       await navigator.clipboard.writeText(clean);
@@ -2188,9 +2274,14 @@ body {
     });
   }
   async function refreshHistoryFromServer() {
+    const code = getPhoneCode();
+    if (!isValidPhoneCode(code)) {
+      renderHistory(readHistory());
+      return;
+    }
     try {
       const data = await api(
-        '/v1/web/decrypt/history?code=' + encodeURIComponent(HARDCODED_AS_CODE) + '&limit=' + HISTORY_LIMIT
+        '/v1/web/decrypt/history?code=' + encodeURIComponent(code) + '&limit=' + HISTORY_LIMIT
       );
       const items = (data && data.items) || [];
       const mapped = items.map((job) => ({
@@ -3172,7 +3263,34 @@ body {
       showVersionsList();
       return;
     }
-    const code = HARDCODED_AS_CODE;
+    const code = getPhoneCode();
+    if (!isValidPhoneCode(code)) {
+      showErr('syncErr', isDelvekBot
+        ? 'Paste your Delvek DB-… license from the app Settings first'
+        : 'Paste the phone license (DB-… / AS-…) first');
+      appendLogLines([{
+        at: new Date().toISOString(),
+        message: isDelvekBot
+          ? 'Missing Delvek license — open Delvek → Settings, copy DB-…, Save on this page'
+          : 'Missing phone license — paste DB-/AS- code, then Decrypt'
+      }]);
+      const panel = $('phoneLicensePanel');
+      const input = $('phoneCode');
+      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (input) input.focus();
+      return;
+    }
+    if (isDelvekBot && !/^DB-/.test(code)) {
+      showErr('syncErr', 'Use the Delvek app DB-… code, not an old AirShare AS- code');
+      appendLogLines([{
+        at: new Date().toISOString(),
+        message: 'Refusing AS-/UnL- on delvek.bot — queue targets the Delvek app (DB-EGXLBK-00 style)'
+      }]);
+      const input = $('phoneCode');
+      if (input) input.focus();
+      return;
+    }
+    savePhoneCode(code);
     const versionString = (selectedVersion && selectedVersion.versionString)
       || selectedApp.version
       || null;
@@ -3230,6 +3348,33 @@ body {
       updateDock();
     }
   }
+
+  (function initPhoneLicense() {
+    const input = $('phoneCode');
+    const saveBtn = $('phoneCodeSave');
+    if (!input) return;
+    const saved = loadPhoneCode();
+    if (saved) input.value = saved;
+    function persist() {
+      const c = savePhoneCode(input.value);
+      input.value = c;
+      if (!isValidPhoneCode(c)) {
+        showErr('searchErr', isDelvekBot
+          ? 'Need a Delvek DB-XXXXXX-XX code from the app Settings'
+          : 'Need a valid DB-… / AS-… phone license');
+        return;
+      }
+      showErr('searchErr', '');
+      refreshHistoryFromServer();
+    }
+    if (saveBtn) saveBtn.addEventListener('click', persist);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        persist();
+      }
+    });
+  })();
 
   $('searchBtn').addEventListener('click', doSearch);
   $('query').addEventListener('keydown', (e) => {
