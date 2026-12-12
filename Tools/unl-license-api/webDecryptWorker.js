@@ -966,23 +966,29 @@ module.exports = function mountWebDecryptWorker(deps) {
   }
 
   /**
-   * Always a single .ipa suffix — strip accidental .ipa.json (Safari MIME quirk).
-   * Delvek downloads are `[DELvEK.BoT]<name>-decrypted.ipa`.
+   * Delvek: `YouTube21.49.5[DELvEK.BoT]decrypted.ipa` (app name + version, no bundle id).
+   * Other hosts: keep a sanitized .ipa name (no JSON suffix).
    */
   function artifactDownloadName(job, brandTag = '') {
-    let name = (job && job.meta && job.meta.fileName)
-      ? String(job.meta.fileName)
-      : `${(job && job.meta && job.meta.bundleId) || 'app'}-${(job && job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
+    const meta = (job && job.meta) || {};
+    const app = String(meta.trackName || '')
+      .replace(/[^\w.\-]+/g, '')
+      .replace(/\.+$/g, '');
+    const version = String(meta.versionString || '').replace(/[^\w.\-]+/g, '');
+    const tag = String(brandTag || '');
+    if (tag) {
+      // e.g. YouTube21.49.5[DELvEK.BoT]decrypted.ipa
+      return `${app}${version}${tag}decrypted.ipa`;
+    }
+    let name = meta.fileName
+      ? String(meta.fileName)
+      : `${app || 'app'}${version ? `_${version}` : ''}-decrypted.ipa`;
     name = name
-      .replace(/^\[DELvEK\.BoT\]/i, '')
+      .replace(/\[DELvEK\.BoT\]/gi, '')
       .replace(/[^\w.\[\]\-]+/g, '_')
       .replace(/\.json$/i, '');
     if (!/\.ipa$/i.test(name)) name += '.ipa';
-    // Collapse foo.ipa.ipa from double-append.
-    name = name.replace(/(\.ipa)+$/i, '.ipa');
-    const tag = String(brandTag || '');
-    if (tag && !name.startsWith(tag)) name = tag + name;
-    return name || (tag ? `${tag}decrypted.ipa` : 'decrypted.ipa');
+    return name.replace(/(\.ipa)+$/i, '.ipa') || 'decrypted.ipa';
   }
 
   app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
