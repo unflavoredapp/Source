@@ -288,6 +288,8 @@ struct SearchView: SwiftUI.View {
     @State private var decryptConsoleJob: DecryptJob?
     @State private var showDecryptImporter = false
     @State private var decryptShareItem: ShareFile?
+    /// Sign after decrypt/CTL cover dismisses (avoid stacking fullScreenCovers).
+    @State private var pendingDecryptSignURL: URL?
     /// Jailbreak AppStoreCTL install → decrypted IPA session.
     @State private var appStoreCtlSession: AppStoreCtlSession?
     /// App waiting to start CTL after the version sheet dismisses (fullScreenCover can't stack on sheet).
@@ -521,29 +523,43 @@ struct SearchView: SwiftUI.View {
                     Task { await importAndPresentDecryptConsole(url: url) }
                 }
             }
-            .fullScreenCover(item: $decryptConsoleJob) { job in
+            .fullScreenCover(item: $decryptConsoleJob, onDismiss: {
+                guard let url = pendingDecryptSignURL else { return }
+                pendingDecryptSignURL = nil
+                SigningHandoff.shared.send(url, presentSheet: true)
+            }) { job in
                 SearchDecryptConsoleCover(
                     job: job,
                     accent: themeManager.accentColor,
                     onCancel: { DecryptInboxStore.shared.cancel(job) },
                     onShare: { url in decryptShareItem = ShareFile(url: url) },
-                    onClose: { decryptConsoleJob = nil },
-                    onSign: { url in
+                    onClose: {
+                        pendingDecryptSignURL = nil
                         decryptConsoleJob = nil
-                        SigningHandoff.shared.send(url, presentSheet: true)
+                    },
+                    onSign: { url in
+                        pendingDecryptSignURL = url
+                        decryptConsoleJob = nil
                     }
                 )
                 .environmentObject(themeManager)
             }
-            .fullScreenCover(item: $appStoreCtlSession) { session in
+            .fullScreenCover(item: $appStoreCtlSession, onDismiss: {
+                guard let url = pendingDecryptSignURL else { return }
+                pendingDecryptSignURL = nil
+                SigningHandoff.shared.send(url, presentSheet: true)
+            }) { session in
                 AppStoreCtlConsoleCover(
                     session: session,
                     accent: themeManager.accentColor,
                     onShare: { url in decryptShareItem = ShareFile(url: url) },
-                    onClose: { appStoreCtlSession = nil },
-                    onSign: { url in
+                    onClose: {
+                        pendingDecryptSignURL = nil
                         appStoreCtlSession = nil
-                        SigningHandoff.shared.send(url, presentSheet: true)
+                    },
+                    onSign: { url in
+                        pendingDecryptSignURL = url
+                        appStoreCtlSession = nil
                     }
                 )
                 .environmentObject(themeManager)

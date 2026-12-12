@@ -15,6 +15,8 @@ struct DecryptView: SwiftUI.View {
     @State private var importFailures: [String] = []
     @State private var logJob: DecryptJob?
     @State private var terminalJob: DecryptJob?
+    /// Sign after terminal cover dismisses (avoid stacking fullScreenCovers).
+    @State private var pendingSignURL: URL?
     @State private var showClearConfirm = false
 
     private var floatingTop: Bool { tabBarStyleManager.currentStyle.usesFloatingTopBar }
@@ -145,18 +147,25 @@ struct DecryptView: SwiftUI.View {
             DecryptLogSheet(log: job.log, title: job.displayName)
                 .environmentObject(themeManager)
         }
-        .fullScreenCover(item: $terminalJob) { job in
+        .fullScreenCover(item: $terminalJob, onDismiss: {
+            guard let url = pendingSignURL else { return }
+            pendingSignURL = nil
+            SigningHandoff.shared.send(url, presentSheet: true)
+        }) { job in
             DecryptTerminalCover(
                 job: job,
                 accent: themeManager.accentColor,
                 onCancel: { store.cancel(job) },
                 onShare: { url in shareItem = ShareFile(url: url) },
-                onClose: { terminalJob = nil },
-                onSign: { url in
+                onClose: {
+                    pendingSignURL = nil
                     terminalJob = nil
+                },
+                onSign: { url in
                     guard url.pathExtension.lowercased() != "pkg" else { return }
-                    // Open signing sheet with the decrypted IPA (OTA / native after sign).
-                    SigningHandoff.shared.send(url, presentSheet: true)
+                    // Dismiss terminal first; Sign sheet presents from onDismiss.
+                    pendingSignURL = url
+                    terminalJob = nil
                 }
             )
             .environmentObject(themeManager)
@@ -289,7 +298,8 @@ struct DecryptView: SwiftUI.View {
                     onShare: { url in shareItem = ShareFile(url: url) },
                     onSign: { url in
                         guard url.pathExtension.lowercased() != "pkg" else { return }
-                        SigningHandoff.shared.send(url, presentSheet: true)
+                        // Job cards may be under an open terminal; settle presentation first.
+                        SigningHandoff.shared.sendAfterPresentationSettles(url, presentSheet: true)
                     },
                     onLog: { logJob = job },
                     onOpenTerminal: { terminalJob = job }
