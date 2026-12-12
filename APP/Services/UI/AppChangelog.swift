@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.30",
+            title: "Version 3.8.9 (build 389)",
+            dateLabel: "2026-12-12",
+            notes: [
+                "Bump marketing version to 3.8.9 (build 389) across app / widget / tunnel",
+                "Fix Sign/decrypt EXC_BREAKPOINT on zip store Data slices (machOIsEncrypted)",
+                "Website decrypt: worker heartbeat persist, queue const fix, uN…[DELvEK.BoT].ipa names",
+            ]
+        ),
+        Release(
             version: "4.3.29",
             title: "Version 3.8.8 (PR #388)",
             dateLabel: "2026-12-11",
@@ -606,6 +616,16 @@ enum AppChangelog {
                 "#37 DELvEK icon + name + app count on sharp card headers",
                 "#38 Official DELvEK icon for sharp card headers",
                 "#39 New UNlicense.cc primary app icon",
+            ]
+        ),
+        Release(
+            version: "3.8.9",
+            title: "DELvEK crash + website decrypt train",
+            dateLabel: "2026-12-12",
+            notes: [
+                "Marketing version 3.8.9 (build 389)",
+                "Sign/decrypt zip-slice Data.subscript crash fixed",
+                "delvek.bot worker sync, queue, branded IPA download names",
             ]
         ),
         Release(
