@@ -1,13 +1,17 @@
 import CryptoKit
 import Foundation
 
-/// Canonical AirShare brand + build integrity material.
+/// Canonical DELvEK brand + build integrity material.
 enum AirShareBrand {
-    static let displayName = "AirShare"
-    static let domain = "airshare.lol"
-    static let siteURL = URL(string: "https://airshare.lol")!
-    /// AS License / update / admin API origin (DNS + TLS on airshare.lol).
-    static let apiBaseURL = URL(string: "https://airshare.lol")!
+    static let displayName = "DELvEK"
+    /// Display domain (brand casing). Use `siteURL` for network calls.
+    static let domain = "DELvEK.bot"
+    static let siteURL = URL(string: "https://delvek.bot")!
+    /// Partner / repo site (trusted daily uploads).
+    static let delvekURL = URL(string: "https://delvek.net")!
+    static let delvekDomain = "DELvEK.net"
+    /// License / update / admin / website-decrypt worker API (same host as web decrypt).
+    static let apiBaseURL = URL(string: "https://delvek.bot")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
     static var updatesURL: URL { apiBaseURL.appendingPathComponent("updates") }
     /// AirGuide on-device help pack (`GET /guide`).
@@ -19,21 +23,23 @@ enum AirShareBrand {
     static var adminPanelURL: URL { apiBaseURL.appendingPathComponent("panel/") }
     /// Stylized maker credit used in watermarks / footers.
     static let maker = "ᴍƦᴢᴇꜰΛ"
-    static let creditLine = "AirShare.lol Made by ᴍƦᴢᴇꜰΛ"
-    static let poweredLine = "Powered by DELvEK.net"
-    static let bundleID = "lol.airshare.app"
-    static let userAgentPrefix = "AirShare"
-    /// Product name for the install identity / DEVICE PASS (Delvek.bot).
-    static let licenseName = "DB Identity"
+    static let creditLine = "Made by ᴍƦᴢᴇꜰΛ"
+    static let poweredLine = "Powered by DELvEK.bot"
+    static let bundleID = "bot.delvek.app"
+    static let userAgentPrefix = "DELvEK"
+    /// Product name for the install license / DEVICE PASS.
+    static let licenseName = "DB License"
     /// Public code prefix — `DB-XXXXXX-XX` (legacy `AS-…` / `UnL-…` still accepted).
     static let licenseCodePrefix = "DB"
+    /// Exact public code shape length including dashes (`DB-EGXLBK-00` → 12).
+    static let licenseCodeLength = 12
     static let adminName = "DB Admin"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
-    static let sealMaterial = Data("airshare.lol/AirShare-seal/v1".utf8)
+    static let sealMaterial = Data("delvek.bot/DELvEK-seal/v1".utf8)
 
     /// Brand mark embedded into integrity hashes so stripped/rebranded builds diverge.
-    static let tamperMark = "AirShare.lol|ᴍƦᴢᴇꜰΛ|v1"
+    static let tamperMark = "DELvEK.bot|ᴍƦᴢᴇꜰΛ|v1"
 
     /// Attach DB (+ legacy AS / UnL) identity headers on API requests.
     static func applyLicenseHeaders(to request: inout URLRequest, code: String) {

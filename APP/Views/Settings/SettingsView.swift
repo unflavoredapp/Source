@@ -473,11 +473,11 @@ struct SettingsView: View {
         case .failed(let message):
             return message
         case .available(let version, _):
-            return "airshare.lol/updates · v\(version)"
+            return "delvek.bot/updates · v\(version)"
         case .upToDate(let version):
-            return "airshare.lol/updates · v\(version)"
+            return "delvek.bot/updates · v\(version)"
         default:
-            return "airshare.lol/updates"
+            return "delvek.bot/updates"
         }
     }
 

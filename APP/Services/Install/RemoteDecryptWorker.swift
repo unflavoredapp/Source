@@ -3,7 +3,7 @@ import Network
 import UIKit
 import UserNotifications
 
-/// Polls airshare.lol for website-queued decrypt jobs, runs the same
+/// Polls delvek.bot for website-queued decrypt jobs, runs the same
 /// Store → native grab/decrypt pipeline as the app, then uploads the IPA.
 ///
 /// When armed, holds `BackgroundKeepAlive` (silent audio) so the process
