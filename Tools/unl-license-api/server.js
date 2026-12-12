@@ -2476,7 +2476,10 @@ app.get([
   '/panel/decrypt/index.html'
 ], (req, res) => {
   res.type('html').send(airshareDecrypt.render({
-    decryptTeam: isDecryptTeamHost(req) || isDelvekHost(req)
+    // delvek.bot gets its own brand — do not reuse Decrypt.TEAM chrome.
+    brand: isDelvekHost(req)
+      ? 'delvek'
+      : (isDecryptTeamHost(req) ? 'decryptTeam' : 'airshare')
   }));
 });
 
