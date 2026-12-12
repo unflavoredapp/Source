@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -32,23 +33,24 @@ from ._vendor import pysrp as srp
 srp.rfc5054_enable()
 srp.no_username_in_x()
 
-# Mac-ADI first (siboot / iloader / SideStore), then Windows-ADI, then extra
-# public v3 HTTPS mirrors from servers.sidestore.io. Android-ADI hosts often
-# get -80046 / instant Store 403 — keep them last so dead Mac mirrors can
-# still rotate before we burn time on them. HTTP-only hosts are skipped
-# (a-Shell TLS / ATS). Override with DELVEK_ANISETTE (comma-separated URLs).
+# Bulk HTTPS anisette-v3 mirrors. Mac-ADI / iloader / SideStore preferred at
+# the front; everything else is last-resort. HTTP-only hosts skipped (ATS).
+# Live lists are merged at runtime from SideStore. Override / prepend with
+# DELVEK_ANISETTE (comma-separated HTTPS URLs).
 ANISETTE_SERVERS: tuple[str, ...] = (
-    # --- Mac-ADI (preferred) ---
+    # --- Preferred Mac-ADI / current SideStore "new" ---
     "https://new.ani.sidestore.io",
     "https://mac-ani.jkcoxson.com",
     "https://ani.iloader.app",
+    "https://ani2.iloader.app",
     "https://ani3.stikstore.app",
+    "https://ani.stikstore.app",
     "https://anisette.lillq.me",
     # --- Windows-ADI ---
     "https://ani.jkcoxson.com",
     "https://ani2.stikstore.app",
     "https://win.ani.sidestore.io",
-    # --- Extra public v3 mirrors (last resort) ---
+    # --- SideStore / community bulk ---
     "https://ani.sidestore.io",
     "https://ani.sidestore.app",
     "https://ani.sidestore.zip",
@@ -57,6 +59,7 @@ ANISETTE_SERVERS: tuple[str, ...] = (
     "https://anisette.wedotstud.io",
     "https://ani.idevicehacked.com",
     "https://ani.neoarz.com",
+    "https://ani.neoarz.xyz",
     "https://ani.owoellen.rocks",
     "https://ani.xu30.top",
     "https://ani3server.fly.dev",
@@ -67,26 +70,102 @@ ANISETTE_SERVERS: tuple[str, ...] = (
     "https://ani.sjwon0368.dpdns.org",
 )
 
+_ANISETTE_REMOTE_SOURCES: tuple[str, ...] = (
+    "https://servers.sidestore.io/servers.json",
+    "https://raw.githubusercontent.com/SideStore/anisette-servers/main/servers.json",
+)
+
+_remote_anisette_lock = threading.Lock()
+_remote_anisette_cache: tuple[float, tuple[str, ...]] | None = None
+
+
+def _normalize_anisette_url(url: str) -> str | None:
+    u = (url or "").strip().rstrip("/")
+    if not u.startswith("https://"):
+        return None
+    # Drop path junk beyond the origin when lists include /v3/...
+    parts = urllib.parse.urlsplit(u)
+    if not parts.hostname:
+        return None
+    return f"https://{parts.hostname}" + (f":{parts.port}" if parts.port else "")
+
+
+def _parse_anisette_server_json(raw: bytes) -> list[str]:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return []
+    rows: Any
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        rows = data.get("servers") or data.get("anisette") or data.get("urls") or []
+    else:
+        return []
+    out: list[str] = []
+    if not isinstance(rows, list):
+        return out
+    for row in rows:
+        if isinstance(row, str):
+            addr = row
+        elif isinstance(row, dict):
+            addr = str(row.get("address") or row.get("url") or row.get("server") or "")
+        else:
+            continue
+        norm = _normalize_anisette_url(addr)
+        if norm and norm not in out:
+            out.append(norm)
+    return out
+
+
+def _fetch_remote_anisette_servers() -> tuple[str, ...]:
+    """Merge SideStore’s live servers.json (cached ~1h). Best-effort."""
+    global _remote_anisette_cache
+    now = time.time()
+    with _remote_anisette_lock:
+        if _remote_anisette_cache and now - _remote_anisette_cache[0] < 3600:
+            return _remote_anisette_cache[1]
+    found: list[str] = []
+    for url in _ANISETTE_REMOTE_SOURCES:
+        try:
+            status, _, body = _http_request("GET", url, timeout=6.0)
+        except Exception:
+            continue
+        if status >= 400 or not body:
+            continue
+        for u in _parse_anisette_server_json(body):
+            if u not in found:
+                found.append(u)
+        if found:
+            break  # one live source is enough
+    result = tuple(found)
+    with _remote_anisette_lock:
+        _remote_anisette_cache = (now, result)
+    return result
+
 
 def anisette_server_list() -> tuple[str, ...]:
-    """Builtin mirrors plus optional ``DELVEK_ANISETTE`` overrides (prepended)."""
+    """Builtin bulk list + live SideStore JSON + ``DELVEK_ANISETTE`` overrides."""
     extra: list[str] = []
     raw = (os.environ.get("DELVEK_ANISETTE") or "").strip()
     if raw:
         for part in raw.replace(";", ",").split(","):
-            u = part.strip().rstrip("/")
-            if u.startswith("https://") and u not in extra:
-                extra.append(u)
+            norm = _normalize_anisette_url(part)
+            if norm and norm not in extra:
+                extra.append(norm)
+    remote = list(_fetch_remote_anisette_servers())
+    # Prefer known-good Mac/iloader order, then remote discoveries, then rest.
+    preferred = [u for u in ANISETTE_SERVERS if _normalize_anisette_url(u)]
     out: list[str] = []
-    for u in (*extra, *ANISETTE_SERVERS):
-        u = u.rstrip("/")
-        if u.startswith("https://") and u not in out:
-            out.append(u)
-    # Soft-rotate the head every 10 minutes so one dead preferred host
-    # does not always eat the first advertise timeout for everyone.
+    for u in (*extra, *preferred, *remote):
+        norm = _normalize_anisette_url(u)
+        if norm and norm not in out:
+            out.append(norm)
+    # Soft-rotate among the first few preferred hosts.
     if len(out) > 1:
-        off = int(time.time() // 600) % min(5, len(out))
-        out = out[off:] + out[:off]
+        head = min(8, len(out))
+        off = int(time.time() // 300) % head
+        out = out[off:head] + out[:off] + out[head:]
     return tuple(out)
 
 URL_BAG = "https://gsa.apple.com/grandslam/GsService2/lookup"
@@ -901,6 +980,77 @@ def dependency_info() -> dict[str, Any]:
     }
 
 
+def _probe_anisette_servers(
+    servers: tuple[str, ...],
+    *,
+    progress: Callable[[str], None] | None = None,
+    workers: int = 10,
+    timeout: float = 5.0,
+) -> list[tuple[str, dict[str, str]]]:
+    """Parallel ``/v3/client_info`` probes. Mac-ADI answers sorted first."""
+    if progress:
+        progress(f"anisette probing {len(servers)} mirrors…")
+
+    def _one(server: str) -> tuple[str, dict[str, str] | Exception]:
+        try:
+            return server, _advertised(server, timeout=timeout)
+        except Exception as e:  # noqa: BLE001 — collect skip reasons
+            return server, e
+
+    mac: list[tuple[str, dict[str, str]]] = []
+    other: list[tuple[str, dict[str, str]]] = []
+    skips = 0
+    with ThreadPoolExecutor(max_workers=max(2, min(workers, len(servers) or 1))) as pool:
+        futs = [pool.submit(_one, s) for s in servers]
+        for fut in as_completed(futs):
+            server, result = fut.result()
+            host = server.removeprefix("https://").removeprefix("http://").split("/", 1)[0]
+            if isinstance(result, Exception):
+                skips += 1
+                if progress and skips <= 6:
+                    progress(f"  skip {host} ({result})")
+                continue
+            if _android_adi(result.get("client_info") or ""):
+                other.append((server, result))
+            else:
+                mac.append((server, result))
+                if progress:
+                    progress(f"  live {host} (Mac-ADI)")
+    if progress:
+        progress(
+            f"anisette alive {len(mac) + len(other)}/{len(servers)} "
+            f"(Mac {len(mac)}, other {len(other)})"
+        )
+    return mac + other
+
+
+def _headers_from_server(
+    server: str, adv: dict[str, str]
+) -> dict[str, str]:
+    last: Exception = AuthError("anisette identity refused")
+    for claim in (CLAIM_CURRENT, CLAIM_ADVERTISED):
+        try:
+            gs = _GrandSlam(server, adv, claim)
+        except (AuthError, _HttpError) as e:
+            last = e if isinstance(e, AuthError) else AuthError(str(e))
+            continue
+        try:
+            headers = gs.anisette_headers()
+            out = headers.pairs()
+            if headers.routing_info:
+                out["X-Apple-I-MD-RINFO"] = headers.routing_info
+            return out
+        except AuthError as e:
+            last = e
+            if "refused the sign-in identity" in str(e) or "-45061" in str(e):
+                gs.anisette.forget()
+            continue
+        except _HttpError as e:
+            last = AuthError(str(e))
+            continue
+    raise last if isinstance(last, AuthError) else AuthError(str(last))
+
+
 def anisette_pairs(
     *,
     progress: Callable[[str], None] | None = None,
@@ -908,42 +1058,36 @@ def anisette_pairs(
     """Fresh Mac-ADI anisette headers for iTunes Store (native/fast + downloads).
 
     Returns ``X-Mme-Device-Id`` / ``X-Apple-I-MD`` / ``X-Apple-I-MD-M`` (and
-    routing info when present). Used by ``storefetch`` — not GrandSlam login.
-    Timeouts / dead mirrors are skipped so one slow host cannot crash Decrypt.
+    routing info when present). Probes the bulk mirror list in parallel so
+    one dead host cannot stall Decrypt.
     """
+    servers = anisette_server_list()
     last: Exception = AuthError("no anisette server answered")
-    for server in anisette_server_list():
-        host = server.removeprefix("https://").removeprefix("http://").split("/", 1)[0]
-        if progress:
-            progress(f"anisette {host}…")
-        try:
-            # Shorter advertise probe — many fallbacks; don't burn 12s each.
-            adv = _advertised(server, timeout=8.0)
-        except (AuthError, _HttpError) as e:
-            last = e if isinstance(e, AuthError) else AuthError(f"{host}: {e}")
+    alive = _probe_anisette_servers(servers, progress=progress)
+    if not alive:
+        # Serial fallback with a slightly longer timeout (cellular blips).
+        for server in servers[:12]:
+            host = server.removeprefix("https://").split("/", 1)[0]
             if progress:
-                progress(f"  skip {host} ({last})")
-            continue
-        for claim in (CLAIM_CURRENT, CLAIM_ADVERTISED):
+                progress(f"anisette retry {host}…")
             try:
-                gs = _GrandSlam(server, adv, claim)
+                adv = _advertised(server, timeout=10.0)
             except (AuthError, _HttpError) as e:
-                last = e if isinstance(e, AuthError) else AuthError(str(e))
+                last = e if isinstance(e, AuthError) else AuthError(f"{host}: {e}")
                 continue
-            try:
-                headers = gs.anisette_headers()
-                out = headers.pairs()
-                if headers.routing_info:
-                    out["X-Apple-I-MD-RINFO"] = headers.routing_info
-                return out
-            except AuthError as e:
-                last = e
-                if "refused the sign-in identity" in str(e) or "-45061" in str(e):
-                    gs.anisette.forget()
-                continue
-            except _HttpError as e:
-                last = AuthError(str(e))
-                continue
+            alive.append((server, adv))
+            break
+    for server, adv in alive:
+        host = server.removeprefix("https://").split("/", 1)[0]
+        if progress:
+            progress(f"anisette mint {host}…")
+        try:
+            return _headers_from_server(server, adv)
+        except AuthError as e:
+            last = e
+            if progress:
+                progress(f"  skip mint {host} ({e})")
+            continue
     raise AuthError(str(last))
 
 
@@ -971,12 +1115,16 @@ def begin_login(email: str, password: str) -> LoginSession:
         raise AuthError("Apple ID password required")
 
     last: Exception = AuthError("no anisette server answered")
-    for server in anisette_server_list():
-        try:
-            adv = _advertised(server, timeout=8.0)
-        except (AuthError, _HttpError) as e:
-            last = e if isinstance(e, AuthError) else AuthError(str(e))
-            continue
+    alive = _probe_anisette_servers(anisette_server_list())
+    if not alive:
+        # Last ditch: serial advertise on the preferred head.
+        for server in anisette_server_list()[:8]:
+            try:
+                alive.append((server, _advertised(server, timeout=10.0)))
+                break
+            except (AuthError, _HttpError) as e:
+                last = e if isinstance(e, AuthError) else AuthError(str(e))
+    for server, adv in alive:
         claims = [CLAIM_CURRENT, CLAIM_ADVERTISED]
         for claim in claims:
             try:
