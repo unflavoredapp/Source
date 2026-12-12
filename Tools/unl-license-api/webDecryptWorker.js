@@ -751,7 +751,8 @@ module.exports = function mountWebDecryptWorker(deps) {
   app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
     const body = req.body || {};
     const copy = licenseCopyForReq(req);
-    const code = normalizeCode(body.code || body.license || '');
+    // May be reassigned when routing to an armed online worker.
+    let code = normalizeCode(body.code || body.license || '');
     if (!isLicenseCode(code)) {
       return res.status(400).json({
         error: 'invalid_code',
