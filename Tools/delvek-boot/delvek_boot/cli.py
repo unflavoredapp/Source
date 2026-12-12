@@ -314,10 +314,10 @@ def screen_home(script: list[str] | None) -> str | None:
     while True:
         saved = fairplay.saved_apple_id()
         apple_label = saved if saved else "add account"
-        out("What would you like to do?")
+        out(f"What would you like to do?  {DIM}boot v{__version__}{RESET}")
         out("[1] Decrypt")
         out(f"[2] Apple ID  {DIM}{apple_label}{RESET}")
-        out("[3] Update")
+        out(f"[3] Update   {DIM}→ latest (anisette: delvek.bot){RESET}")
         out("[q] Quit")
         raw = prompt("> ", script)
         if raw.lower() in ("q", "quit"):
@@ -802,7 +802,7 @@ def _decrypt_on_device(
     out(f"  Inject  {DIM}{inject_path}{RESET}")
     out(
         f"  {DIM}Running FairPlayedWork/deps/fp-run "
-        f"(Store download + FairPlayedCore; not DELvEK / not decrypt.team)…{RESET}"
+        f"(boot v{__version__}; Store + FairPlayedCore; not DELvEK)…{RESET}"
     )
     def _run(current: dict) -> Path:
         return fprun.process_job(

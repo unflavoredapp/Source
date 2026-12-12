@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import fairplay, storefetch
+from . import VERSION, fairplay, storefetch
 
 ProgressFn = Callable[[str], None]
 
@@ -265,6 +265,7 @@ def process_job(
         shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True, exist_ok=True)
 
+    _progress(progress, f"boot v{VERSION} · anisette → delvek.bot/anisette")
     _progress(progress, "Store login / download…")
     try:
         storefetch.fetch_ipa(
