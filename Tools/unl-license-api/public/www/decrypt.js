@@ -2566,6 +2566,51 @@ body {
     return data;
   }
 
+  /** Keep a single .ipa suffix — Safari often saves as .ipa.json when MIME is JSON. */
+  function ipaDownloadName(raw) {
+    let name = String(raw || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_').replace(/\.json$/i, '');
+    if (!/\.ipa$/i.test(name)) name += '.ipa';
+    return name.replace(/(\.ipa)+$/i, '.ipa') || 'decrypted.ipa';
+  }
+
+  async function triggerIpaDownload(downloadPath, rawName) {
+    const fileName = ipaDownloadName(rawName);
+    const res = await fetch(downloadPath, {
+      headers: { Accept: 'application/octet-stream' },
+      credentials: 'same-origin'
+    });
+    if (!res.ok) {
+      let message = 'HTTP ' + res.status;
+      try {
+        const errBody = await res.clone().json();
+        message = errBody.message || errBody.error || message;
+      } catch (_) {}
+      throw new Error(message);
+    }
+    const type = String(res.headers.get('content-type') || '').toLowerCase();
+    if (type.includes('application/json') || type.includes('text/')) {
+      throw new Error('Download returned JSON/text instead of an IPA — retry');
+    }
+    const buf = await res.arrayBuffer();
+    if (!buf || buf.byteLength < 4) throw new Error('Download was empty');
+    const bytes = new Uint8Array(buf);
+    // ZIP local header / empty archive — real IPAs start with PK.
+    if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+      throw new Error('Download was not a zip/IPA');
+    }
+    const blob = new Blob([buf], { type: 'application/octet-stream' });
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.setAttribute('download', fileName);
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(objectUrl); } catch (_) {} }, 30_000);
+    return fileName;
+  }
+
   function formatBytes(n) {
     const num = Number(n);
     if (!Number.isFinite(num) || num <= 0) return '—';
@@ -2941,10 +2986,11 @@ body {
     }
 
     if (job.status === 'completed' && data.downloadPath) {
-      const fileName = (job.meta && job.meta.fileName) || 'decrypted.ipa';
+      const fileName = ipaDownloadName((job.meta && job.meta.fileName) || 'decrypted.ipa');
       downloadBtn.hidden = true;
       downloadBtn.href = data.downloadPath;
       downloadBtn.setAttribute('download', fileName);
+      downloadBtn.dataset.fileName = fileName;
       jobReady = true;
       setUploadMeter(100, 'Upload complete');
       monotonicPercent(100);
@@ -2952,14 +2998,16 @@ body {
       rememberHistory(job, data.downloadPath);
       if (!didAutoDownload) {
         didAutoDownload = true;
-        const a = document.createElement('a');
-        a.href = data.downloadPath;
-        a.setAttribute('download', fileName);
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — use Download in the dock' }]);
+        triggerIpaDownload(data.downloadPath, fileName)
+          .then(() => {
+            appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — use Download in the dock' }]);
+          })
+          .catch((err) => {
+            appendLogLines([{
+              at: new Date().toISOString(),
+              message: 'Auto-download failed · ' + (err && err.message ? err.message : err) + ' — tap Download'
+            }]);
+          });
       }
       logTotalTime('done');
       stopPoll();
@@ -3322,7 +3370,21 @@ body {
   });
   dockDownload.addEventListener('click', () => {
     if (!jobReady || !downloadBtn.href || downloadBtn.href === '#') return;
-    downloadBtn.click();
+    const href = downloadBtn.getAttribute('href') || downloadBtn.href;
+    const name = downloadBtn.dataset.fileName || downloadBtn.getAttribute('download') || 'decrypted.ipa';
+    dockDownload.disabled = true;
+    triggerIpaDownload(href, name)
+      .catch((err) => {
+        showErr('syncErr', err && err.message ? err.message : 'Download failed');
+        appendLogLines([{
+          at: new Date().toISOString(),
+          message: 'Download failed · ' + (err && err.message ? err.message : err)
+        }]);
+      })
+      .finally(() => {
+        dockDownload.disabled = false;
+        updateDock();
+      });
   });
   updateDock();
   refreshHistoryFromServer();

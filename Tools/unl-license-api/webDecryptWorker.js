@@ -953,6 +953,18 @@ module.exports = function mountWebDecryptWorker(deps) {
     });
   });
 
+  /** Always a single .ipa suffix — strip accidental .ipa.json (Safari MIME quirk). */
+  function artifactDownloadName(job) {
+    let name = (job && job.meta && job.meta.fileName)
+      ? String(job.meta.fileName)
+      : `${(job && job.meta && job.meta.bundleId) || 'app'}-${(job && job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
+    name = name.replace(/[^\w.\-]+/g, '_').replace(/\.json$/i, '');
+    if (!/\.ipa$/i.test(name)) name += '.ipa';
+    // Collapse foo.ipa.ipa from double-append.
+    name = name.replace(/(\.ipa)+$/i, '.ipa');
+    return name || 'decrypted.ipa';
+  }
+
   app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
     const id = String(req.params.id || '').trim();
     const db = loadDb();
@@ -963,12 +975,20 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
     const file = artifactPathFor(id);
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'artifact_missing' });
-    const name = (job.meta && job.meta.fileName)
-      ? String(job.meta.fileName).replace(/[^\w.\-]+/g, '_')
-      : `${(job.meta && job.meta.bundleId) || 'app'}-${(job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
+    const name = artifactDownloadName(job);
+    // Avoid res.download() mime guessing — iOS Safari appends .json when it sees
+    // application/json (e.g. JSON error bodies behind <a download="….ipa">).
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.download(file, name);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${name.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`
+    );
+    res.sendFile(path.resolve(file), (err) => {
+      if (err && !res.headersSent) {
+        res.status(500).json({ error: 'send_failed', message: String(err && err.message || err) });
+      }
+    });
   });
 
   // ─── Phone worker API (website decrypt / FairPlay job runners) ──────────────
@@ -1305,7 +1325,9 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
     clearUploadProgress(id);
     const now = new Date().toISOString();
-    const safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_');
+    let safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_').replace(/\.json$/i, '');
+    if (!/\.ipa$/i.test(safeName)) safeName += '.ipa';
+    safeName = safeName.replace(/(\.ipa)+$/i, '.ipa');
     job.history = Array.isArray(job.history) ? job.history : [];
     job.status = 'running';
     job.phase = 'verifying';
