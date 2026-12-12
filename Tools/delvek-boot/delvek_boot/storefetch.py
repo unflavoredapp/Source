@@ -315,8 +315,11 @@ def login(
     if progress:
         progress("Store anisette…")
     try:
-        ani = storeauth.anisette_pairs()
+        ani = storeauth.anisette_pairs(progress=progress)
     except storeauth.AuthError as e:
+        raise StoreFetchError(f"anisette: {e}") from e
+    except Exception as e:
+        # Never let raw socket timeouts crash the CLI.
         raise StoreFetchError(f"anisette: {e}") from e
 
     guid = device_guid()
@@ -340,9 +343,9 @@ def login(
                 progress(f"Store login {host}…")
             try:
                 # Refresh anisette between attempts (OTP rotates).
-                ani = storeauth.anisette_pairs()
+                ani = storeauth.anisette_pairs(progress=progress)
                 headers = _store_headers(ani)
-            except storeauth.AuthError:
+            except (storeauth.AuthError, Exception):
                 pass
             status, resp_headers, raw = _http(
                 "POST", endpoint, headers=headers, body=body, timeout=60
@@ -375,8 +378,8 @@ def login(
                     "retry after anisette refreshes"
                 )
                 try:
-                    ani = storeauth.anisette_pairs()
-                except storeauth.AuthError as e:
+                    ani = storeauth.anisette_pairs(progress=progress)
+                except (storeauth.AuthError, Exception) as e:
                     raise StoreFetchError(f"anisette: {e}") from e
                 continue
 
@@ -484,8 +487,8 @@ def _purchase_free(
             host = urllib.parse.urlsplit(url).hostname or url
             progress(f"Store buyProduct {host}…")
         try:
-            ani = storeauth.anisette_pairs()
-        except storeauth.AuthError as e:
+            ani = storeauth.anisette_pairs(progress=progress)
+        except (storeauth.AuthError, Exception) as e:
             raise StoreFetchError(f"anisette: {e}") from e
         headers = _session_headers(session, ani)
         headers["Content-Type"] = "application/x-apple-plist"
@@ -544,8 +547,8 @@ def request_download(
             host = urllib.parse.urlsplit(url).hostname or url
             progress(f"Store download bag {host}…")
         try:
-            ani = storeauth.anisette_pairs()
-        except storeauth.AuthError as e:
+            ani = storeauth.anisette_pairs(progress=progress)
+        except (storeauth.AuthError, Exception) as e:
             raise StoreFetchError(f"anisette: {e}") from e
         headers = _session_headers(session, ani)
         # volumeStore prefers apple-plist; classic dispatch uses form-urlencoded.
