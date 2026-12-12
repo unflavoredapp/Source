@@ -1147,7 +1147,8 @@ def anisette_pairs(
         if progress:
             progress(f"anisette {label}…")
         try:
-            adv = _advertised(server, timeout=8.0)
+            # Cellular → VPS gateway often needs >8s for client_info + provision.
+            adv = _advertised(server, timeout=20.0)
             if _android_adi(adv.get("client_info") or ""):
                 if progress:
                     progress(f"  skip {label} (Android-ADI)")
@@ -1155,7 +1156,7 @@ def anisette_pairs(
             if progress:
                 progress(f"anisette mint {label}…")
             return _headers_from_server(server, adv)
-        except (AuthError, _HttpError) as e:
+        except (AuthError, _HttpError, TimeoutError, OSError) as e:
             last = e if isinstance(e, AuthError) else AuthError(f"{label}: {e}")
             if progress:
                 progress(f"  skip {label} ({e})")

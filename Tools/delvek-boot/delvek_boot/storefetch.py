@@ -223,10 +223,14 @@ def _store_headers(
     use_anisette: bool = True,
 ) -> dict[str, str]:
     """Build Store headers. Anisette is optional — burned public OTPs often 403."""
+    # Match ipatool + decryptipa classic: plist body + Configurator UA.
+    # decryptipa notes empty HTTP 403 usually means an unsigned / unattested
+    # request — stripping anisette on attempt=2 is therefore a last resort.
     headers = {
         "Content-Type": "application/x-apple-plist",
-        "Accept": "*/*",
+        "Accept": "application/xml",
         "User-Agent": USER_AGENT,
+        "X-Apple-Client-Application": "Software",
         "X-Apple-Store-Front": store_front,
     }
     if use_anisette and anisette:
@@ -234,6 +238,7 @@ def _store_headers(
         mdm = anisette.get("X-Apple-I-MD-M") or anisette.get("X-Apple-AMD-M") or ""
         headers["X-Apple-I-MD"] = md
         headers["X-Apple-I-MD-M"] = mdm
+        # ipatool maps I-MD → AMD for Store authenticate.
         headers["X-Apple-AMD"] = md
         headers["X-Apple-AMD-M"] = mdm
         headers["X-Mme-Device-Id"] = anisette.get("X-Mme-Device-Id") or ""
@@ -246,13 +251,15 @@ def _store_headers(
 
 
 def _auth_body(email: str, password: str, code: str, guid: str, attempt: int) -> bytes:
+    # ipatool / blacktop / decryptipa classic: no createSession on Configurator
+    # plist authenticate — only appleId, attempt, guid, password(+code), rmp, why.
+    digits = "".join(ch for ch in (code or "") if ch.isascii() and ch.isdigit())
     return _plist_body(
         {
             "appleId": email,
             "attempt": str(attempt),
-            "createSession": "true",
             "guid": guid,
-            "password": password + (code or ""),
+            "password": password + digits,
             "rmp": "0",
             "why": "signIn",
         }
@@ -383,11 +390,12 @@ def login(
 ) -> StoreSession:
     """iTunes Store login with anisette proofs.
 
-    Flow:
-      1. attempt=1 password-only on native/fast, then buy authenticate.
+    Flow (ipatool / blacktop / decryptipa classic):
+      1. attempt=1 password-only on buy authenticate, then native/fast.
       2. On Configurator / -5000 → prompt Store 2FA **in this login** on the
          same host (cookies kept). Never hop hosts with a live OTP.
-      3. attempt=2 with password+OTP. Empty 204 escalates to delvek.bot/anisette.
+      3. attempt=2 with password+OTP + **same** ADI identity (fresh OTP OK;
+         reminting a new identity after the challenge → empty HTTP 403).
     """
     email = (email or "").strip()
     if not email or "@" not in email:
@@ -405,6 +413,7 @@ def login(
     post_depth = 0
     amd_refreshed = False
     reminted = False
+    otp_ani_refreshed = False
     last = StoreFetchError("Store login failed")
 
     if progress:
@@ -431,6 +440,38 @@ def login(
             ani = {}
             return False
 
+    def _refresh_same_identity(*, why: str) -> bool:
+        """Fresh anisette OTP for the same X-Apple-I-MD-M (ipatool ADI reuse).
+
+        Reminting a *new* ADI after Configurator challenge burns the session;
+        rotating only the short-lived OTP from the persisted identity is fine.
+        """
+        nonlocal ani
+        old_mdm = (ani.get("X-Apple-I-MD-M") or ani.get("X-Apple-AMD-M") or "").strip()
+        if not old_mdm:
+            return False
+        if progress:
+            progress(f"Store {why} — refresh anisette OTP (same ADI)…")
+        try:
+            try:
+                from . import fairplay as _fp
+
+                _fp.ensure_anisette(progress=progress)
+            except Exception:
+                pass
+            fresh = storeauth.anisette_pairs(progress=progress)
+        except (storeauth.AuthError, Exception) as e:
+            if progress:
+                progress(f"  anisette refresh failed ({e})")
+            return False
+        new_mdm = (fresh.get("X-Apple-I-MD-M") or fresh.get("X-Apple-AMD-M") or "").strip()
+        if new_mdm != old_mdm:
+            if progress:
+                progress("  anisette refresh skipped (ADI identity changed)")
+            return False
+        ani = fresh
+        return True
+
     def _read_otp() -> str:
         if otp_prompt is None:
             return ""
@@ -454,7 +495,7 @@ def login(
         allow_mirrors: bool = True,
     ) -> tuple[str, StoreSession | None, str]:
         """Returns (kind, session, endpoint_used)."""
-        nonlocal last, ani, amd_refreshed, cookies, reminted, post_depth
+        nonlocal last, ani, amd_refreshed, cookies, reminted, otp_ani_refreshed, post_depth
         endpoint = _normalize_login_url(endpoint)
         post_depth += 1
         try:
@@ -546,7 +587,38 @@ def login(
                     )
 
             if status in (204, 403) and use_anisette and ani:
-                if not reminted:
+                # During Store 2FA: never remint a new ADI identity. Refresh the
+                # short-lived OTP from the *same* MD-M, then bare as last resort
+                # (decryptipa: empty 403 often means unattested request).
+                if otp:
+                    if not otp_ani_refreshed:
+                        otp_ani_refreshed = True
+                        if _refresh_same_identity(why=f"HTTP {status} OTP"):
+                            return _post(
+                                endpoint,
+                                attempt,
+                                otp,
+                                use_anisette=True,
+                                allow_bare=allow_bare,
+                                allow_anisette=False,
+                                allow_mirrors=allow_mirrors,
+                            )
+                    if allow_bare:
+                        if progress:
+                            progress(
+                                f"Store login HTTP {status} with OTP — "
+                                f"retry bare (keep session cookies)…"
+                            )
+                        return _post(
+                            endpoint,
+                            attempt,
+                            otp,
+                            use_anisette=False,
+                            allow_bare=False,
+                            allow_anisette=False,
+                            allow_mirrors=allow_mirrors,
+                        )
+                elif not reminted:
                     reminted = True
                     cookies = ""
                     ani = {}
@@ -592,6 +664,7 @@ def login(
                                 f"Store login redirect → "
                                 f"{urllib.parse.urlsplit(next_url).hostname}…"
                             )
+                        # ipatool: redirects keep the same attempt payload.
                         return _post(
                             next_url,
                             attempt,
@@ -648,25 +721,31 @@ def login(
     def _finish_with_otp(endpoint: str, otp: str) -> tuple[str, StoreSession | None]:
         if progress:
             progress("Store login with 2FA code (attempt 2, same session)…")
-        if not ani:
-            _mint_gateway(why="2FA")
-        kind, session, _used = _post(
-            endpoint,
-            2,
-            otp,
-            use_anisette=bool(ani),
-            allow_bare=True,
-            allow_anisette=False,
-            allow_mirrors=False,
-        )
-        if kind in ("needs_2fa", "wrong_2fa"):
-            return ("wrong_2fa", None)
-        if kind == "ok":
-            return kind, session
+        # ipatool / decryptipa: keep the SAME anisette ADI across attempt=1→2.
+        # Refresh only the short-lived OTP when MD-M stays identical.
+        _refresh_same_identity(why="2FA")
+        modes: list[bool] = []
+        if ani:
+            modes.append(True)
+        modes.append(False)
+        kind: str = "reject"
+        session: StoreSession | None = None
+        for use_ani in modes:
+            kind, session, _used = _post(
+                endpoint,
+                2,
+                otp,
+                use_anisette=use_ani,
+                allow_bare=False,
+                allow_anisette=False,
+                allow_mirrors=False,
+            )
+            if kind in ("needs_2fa", "wrong_2fa"):
+                return ("wrong_2fa", None)
+            if kind == "ok":
+                return kind, session
 
-        # native/fast often challenges but only buy…/authenticate completes
-        # attempt=2. Retry once on the other primary host with the SAME cookies
-        # + OTP (no attempt=1 — that would burn the code).
+        # native/fast often challenges; buy…/authenticate completes attempt=2.
         alt = _normalize_login_url(
             AUTHENTICATE if "native/fast" in endpoint else NATIVE_FAST
         )
@@ -674,20 +753,23 @@ def login(
             if progress:
                 progress(
                     f"Store 2FA retry on {urllib.parse.urlsplit(alt).hostname} "
-                    f"(same OTP/cookies)…"
+                    f"(same OTP/cookies, anisette first)…"
                 )
-            kind2, session2, _u2 = _post(
-                alt,
-                2,
-                otp,
-                use_anisette=bool(ani),
-                allow_bare=True,
-                allow_anisette=False,
-                allow_mirrors=True,
-            )
-            if kind2 in ("needs_2fa", "wrong_2fa"):
-                return ("wrong_2fa", None)
-            return kind2, session2
+            for use_ani in modes:
+                kind2, session2, _u2 = _post(
+                    alt,
+                    2,
+                    otp,
+                    use_anisette=use_ani,
+                    allow_bare=False,
+                    allow_anisette=False,
+                    allow_mirrors=True,
+                )
+                if kind2 in ("needs_2fa", "wrong_2fa"):
+                    return ("wrong_2fa", None)
+                if kind2 == "ok":
+                    return kind2, session2
+                kind, session = kind2, session2
         return kind, session
 
     # Configurator 2FA completes most reliably on buy…/authenticate.
