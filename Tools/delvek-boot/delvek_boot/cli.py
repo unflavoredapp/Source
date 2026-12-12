@@ -656,12 +656,13 @@ def _pick_store_target(script: list[str] | None) -> tuple[dict, dict, str, str] 
     for i, item in enumerate(shown, 1):
         name = str(item.get("trackName") or "").strip() or "?"
         adam = item.get("trackId") or "?"
-        bundle = str(item.get("bundleId") or "").strip() or "?"
         ver = str(item.get("version") or "").strip()
         ver_bit = f"v{ver.lstrip('v')}" if ver else "v?"
-        # Name + adam id on one row; bundle + version below; no seller/company.
-        out(f"  {CYAN}[{i}]{RESET}  {name}  {DIM}id {adam}{RESET}")
-        out(f"      {DIM}{bundle} · {ver_bit}{RESET}")
+        # Compact single row: name · id · version (no bundle / seller).
+        out(
+            f"  {CYAN}[{i}]{RESET}  {name}  "
+            f"{DIM}id {adam} · {ver_bit}{RESET}"
+        )
     hit = _exact_store_hit(shown, q)
     if hit is not None:
         out(f"{DIM}Matched → {hit.get('trackName')}{RESET}")
