@@ -115,8 +115,38 @@ def publish_site(sha: str, ver: str, size: int) -> None:
                     f"https://delvek.net/boot/deps/{IAP_NAME}",
                     f"https://airshare.lol/boot/deps/{IAP_NAME}",
                 ],
-            }
+            },
+            "anisette.json": {
+                "path": "deps/anisette.json",
+                "base": "https://delvek.bot/anisette",
+                "gateways": [
+                    "https://delvek.bot/anisette",
+                    "https://airshare.lol/anisette",
+                    "https://delvek.net/anisette",
+                ],
+                "mirrors": [
+                    "https://delvek.bot/boot/deps/anisette.json",
+                    "https://airshare.lol/boot/deps/anisette.json",
+                    "https://delvek.net/boot/deps/anisette.json",
+                ],
+            },
         },
+    }
+    anisette_blob = {
+        "name": "delvek-anisette",
+        "protocol": "anisette-v3",
+        "base": "https://delvek.bot/anisette",
+        "servers": [
+            "https://delvek.bot/anisette",
+            "https://airshare.lol/anisette",
+            "https://delvek.net/anisette",
+        ],
+        "gateways": [
+            "https://delvek.bot/anisette",
+            "https://airshare.lol/anisette",
+            "https://delvek.net/anisette",
+        ],
+        "note": "DELvEK VPS Mac-ADI failover gateway for FairPlayedWork.",
     }
     for dest in (VPS_BOOT, SITE_BOOT):
         dest.mkdir(parents=True, exist_ok=True)
@@ -125,6 +155,9 @@ def publish_site(sha: str, ver: str, size: int) -> None:
         deps_dir = dest / "deps"
         deps_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(iap_src, deps_dir / IAP_NAME)
+        (deps_dir / "anisette.json").write_text(
+            json.dumps(anisette_blob, indent=2) + "\n", encoding="utf-8"
+        )
         (dest / "latest.json").write_text(json.dumps(latest, indent=2) + "\n", encoding="utf-8")
         index_src = VPS_BOOT / "index.html"
         if dest is SITE_BOOT and index_src.is_file():

@@ -9,10 +9,12 @@
  */
 
 const express = require('express');
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const storeCatalog = require('./storeCatalog');
+const anisetteProxy = require('./anisetteProxy');
 
 const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
@@ -2424,6 +2426,10 @@ app.get(['/boot', '/boot/'], (_req, res) => {
   res.sendFile(path.join(BOOT_PUBLIC_DIR, 'index.html'));
 });
 
+// Mac-ADI anisette-v3 failover gateway (FairPlayedWork / delvek-boot dependency).
+// Must register before the bare `/:code` license catch-all.
+anisetteProxy.mountRoutes(app);
+
 // App lookup: GET /license/AS-xxxxx-xxx-xx (legacy UnL-… still works).
 app.get('/license/:code', (req, res) => {
   return sendLicenseLookup(res, req.params.code);
@@ -3585,6 +3591,11 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BOOT_DIR, { recursive: true });
 if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
 
-app.listen(PORT, '127.0.0.1', () => {
+const server = http.createServer(app);
+anisetteProxy.attachUpgrade(server);
+server.listen(PORT, '127.0.0.1', () => {
   console.log(`unl-license-api listening on 127.0.0.1:${PORT}`);
+  console.log(
+    `anisette gateway /anisette → ${anisetteProxy.BACKENDS.length} Mac-ADI backends`
+  );
 });

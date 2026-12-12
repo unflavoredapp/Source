@@ -1,8 +1,8 @@
 {
   "name": "delvek-boot",
-  "version": "0.3.28",
-  "sha256": "725ba52443770e4136359c596e21235a377292dfb940ac5b6d0e67bd151c5b85",
-  "bytes": 489935,
+  "version": "0.3.29",
+  "sha256": "d6de3ce6ea8bc49c88020eecfa43c1abcda227023b766b5a204b3d27a42f955d",
+  "bytes": 491001,
   "install": "https://delvek.bot/boot/install.sh",
   "zip": "https://delvek.bot/boot/delvek-boot.zip",
   "mirrors": [
@@ -19,6 +19,20 @@
         "https://delvek.bot/boot/deps/InAppPurchase.dylib",
         "https://delvek.net/boot/deps/InAppPurchase.dylib",
         "https://airshare.lol/boot/deps/InAppPurchase.dylib"
+      ]
+    },
+    "anisette.json": {
+      "path": "deps/anisette.json",
+      "base": "https://delvek.bot/anisette",
+      "gateways": [
+        "https://delvek.bot/anisette",
+        "https://airshare.lol/anisette",
+        "https://delvek.net/anisette"
+      ],
+      "mirrors": [
+        "https://delvek.bot/boot/deps/anisette.json",
+        "https://airshare.lol/boot/deps/anisette.json",
+        "https://delvek.net/boot/deps/anisette.json"
       ]
     }
   }

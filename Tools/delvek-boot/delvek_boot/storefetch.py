@@ -356,16 +356,12 @@ def login(
         raise StoreFetchError("Apple ID password required")
     digits = "".join(ch for ch in (code or "") if ch.isascii() and ch.isdigit())
 
-    # Anisette helps some cohorts; burned public OTPs also cause instant HTTP 403.
-    # Login itself works with bare Configurator headers — treat anisette as optional.
+    # Prefer bare Configurator first. Public / even gateway anisette OTPs often
+    # earn an instant HTTP 403; mint anisette only when Apple asks (AMD) or
+    # bare login fails open.
     ani: dict[str, str] = {}
     if progress:
-        progress("Store anisette…")
-    try:
-        ani = storeauth.anisette_pairs(progress=progress)
-    except (storeauth.AuthError, Exception) as e:
-        if progress:
-            progress(f"  anisette skipped ({e}) — trying bare Configurator login")
+        progress("Store login (Configurator, anisette on demand)…")
 
     guid = device_guid()
     endpoints: list[str] = []
@@ -388,7 +384,7 @@ def login(
         attempt: int,
         otp: str,
         *,
-        use_anisette: bool = True,
+        use_anisette: bool = False,
         allow_bare: bool = True,
     ) -> tuple[str, StoreSession | None]:
         """Returns (kind, session) where kind is ok|needs_2fa|reject|wrong_2fa."""
@@ -424,26 +420,34 @@ def login(
 
         action = _header(resp_headers, "X-Apple-AMD-Action").upper()
         if action in ("SP", "RP") or customer.startswith("AMD-Action"):
-            if use_anisette and ani and not amd_refreshed:
+            if not amd_refreshed:
                 if progress:
-                    progress("Store AMD — refreshing anisette…")
+                    progress("Store AMD — minting anisette via DELvEK gateway…")
                 try:
+                    # Prefer FairPlay deps/anisette.json → delvek.bot/anisette.
+                    try:
+                        from . import fairplay as _fp
+
+                        _fp.ensure_anisette(progress=progress)
+                    except Exception:
+                        pass
                     ani = storeauth.anisette_pairs(progress=progress)
                 except (storeauth.AuthError, Exception) as e:
                     if progress:
-                        progress(f"  anisette refresh failed ({e})")
+                        progress(f"  anisette mint failed ({e})")
                     ani = {}
                 amd_refreshed = True
-                return _post(
-                    endpoint,
-                    attempt,
-                    otp,
-                    use_anisette=bool(ani),
-                    allow_bare=allow_bare,
-                )
+                if ani:
+                    return _post(
+                        endpoint,
+                        attempt,
+                        otp,
+                        use_anisette=True,
+                        allow_bare=False,
+                    )
             last = StoreFetchError(
                 "Apple asked for Store device verification (AMD); "
-                "trying without anisette headers"
+                "anisette gateway could not satisfy it"
             )
 
         if failure == "-5000" and attempt == 1 and not otp:

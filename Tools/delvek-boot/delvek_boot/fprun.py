@@ -246,11 +246,15 @@ def process_job(
     work.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Ensure inject dylib is present (best-effort).
+    # Ensure inject dylib + anisette gateway dep are present (best-effort).
     try:
         fairplay.ensure_iap_dylib(progress=progress)
     except fairplay.FairPlayError as e:
         _progress(progress, f"inject warn: {e}")
+    try:
+        fairplay.ensure_anisette(progress=progress)
+    except fairplay.FairPlayError as e:
+        _progress(progress, f"anisette dep warn: {e}")
 
     name = _safe_name(job)
     enc_ipa = work / f"{name}.encrypted.ipa"
