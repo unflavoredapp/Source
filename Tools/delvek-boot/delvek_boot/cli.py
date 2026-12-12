@@ -816,12 +816,12 @@ def _decrypt_on_device(
             current,
             progress=lambda m: out(f"  {DIM}{m}{RESET}"),
             # Prompt inside the same Store login so cookies/host survive.
-            otp_prompt=_otp_prompt if not (code or "").strip() else None,
+            otp_prompt=_otp_prompt,
         )
 
     try:
         out_ipa = _run(job)
-    except (storefetch.StoreFetchError, fprun.FPRunError, Exception) as e:
+    except (storefetch.StoreFetchError, fprun.FPRunError) as e:
         out(f"{RED}FairPlay folder run failed: {e}{RESET}")
         return
     out(f"{GREEN}Decrypted IPA{RESET}  {DIM}{out_ipa}{RESET}")

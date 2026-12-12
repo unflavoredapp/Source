@@ -198,7 +198,8 @@ function proxyWebSocket(req, socket, head) {
       }
       lines.push('', '');
       socket.write(lines.join('\r\n'));
-      if (upHead && upHead.length) socket.write(upHead);
+      if (upHead && upHead.length) upSocket.write(upHead);
+      if (head && head.length) upSocket.write(head);
       upSocket.pipe(socket);
       socket.pipe(upSocket);
       const kill = () => {
@@ -213,13 +214,23 @@ function proxyWebSocket(req, socket, head) {
       socket.on('error', kill);
     });
 
+    upstream.setTimeout(12000, () => {
+      try {
+        upstream.destroy(new Error('timeout'));
+      } catch (_) {}
+    });
+
     upstream.on('response', (upRes) => {
       // Non-upgrade response — try next backend.
       upRes.resume();
+      try {
+        upstream.destroy();
+      } catch (_) {}
       tryNext();
     });
     upstream.on('error', () => tryNext());
-    if (head && head.length) upstream.write(head);
+    // Upgrade `head` is early WebSocket frame data — do NOT write it as an
+    // HTTP request body. Forward it on the upgraded socket instead.
     upstream.end();
   };
 

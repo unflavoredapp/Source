@@ -127,13 +127,28 @@ def _http(
         method=method.upper(),
         headers=hdrs,
     )
+    def _pack_headers(msg) -> dict[str, Any]:
+        """Preserve every Set-Cookie (dict collapse would keep only the last)."""
+        out: dict[str, Any] = {}
+        cookies: list[str] = []
+        if msg is None:
+            return out
+        items = msg.items() if hasattr(msg, "items") else []
+        for k, v in items:
+            if str(k).lower() == "set-cookie":
+                cookies.append(str(v))
+            else:
+                out[str(k)] = v
+        if cookies:
+            out["Set-Cookie"] = cookies
+        return out
+
     try:
         with _opener().open(req, timeout=timeout) as resp:
-            raw_headers = {k: v for k, v in resp.headers.items()}
-            return int(resp.status), raw_headers, resp.read()
+            return int(resp.status), _pack_headers(resp.headers), resp.read()
     except urllib.error.HTTPError as e:
         raw = e.read() if hasattr(e, "read") else b""
-        hdrs_out = {k: v for k, v in (e.headers.items() if e.headers else [])}
+        hdrs_out = _pack_headers(e.headers)
         code = int(e.code)
         # Redirect handler may still raise (e.g. hop limit); follow Location
         # manually while preserving method + body for Apple pods.
@@ -170,10 +185,12 @@ def _loads_plist(raw: bytes) -> dict[str, Any]:
     return obj if isinstance(obj, dict) else {}
 
 
-def _header(headers: dict[str, str], name: str) -> str:
+def _header(headers: dict[str, Any], name: str) -> str:
     want = name.lower()
     for k, v in headers.items():
         if k.lower() == want:
+            if isinstance(v, (list, tuple)):
+                return str(v[0]).strip() if v else ""
             return str(v).strip()
     return ""
 
@@ -254,20 +271,20 @@ def _normalize_login_url(url: str) -> str:
     return u
 
 
-def _cookie_jar(headers: dict[str, str]) -> str:
+def _cookie_jar(headers: dict[str, Any]) -> str:
     parts: list[str] = []
     for k, v in headers.items():
         if k.lower() != "set-cookie":
             continue
-        # One Set-Cookie value; take name=value before first ';'
-        chunk = v.split(";", 1)[0].strip()
-        if chunk and "=" in chunk:
-            parts.append(chunk)
-    # urllib may collapse multiple Set-Cookie; also try Cookie already present.
+        values = v if isinstance(v, (list, tuple)) else [v]
+        for raw in values:
+            chunk = str(raw).split(";", 1)[0].strip()
+            if chunk and "=" in chunk:
+                parts.append(chunk)
     return "; ".join(parts)
 
 
-def _merge_cookies(existing: str, headers: dict[str, str]) -> str:
+def _merge_cookies(existing: str, headers: dict[str, Any]) -> str:
     """Merge Set-Cookie into a Cookie header (last write wins per name)."""
     jar: dict[str, str] = {}
     for part in (existing or "").split(";"):
@@ -367,47 +384,41 @@ def login(
     """iTunes Store login with anisette proofs.
 
     Flow:
-      1. POST attempt=1 with password only (never a stale GrandSlam OTP).
-      2. On Configurator / -5000 → prompt Store 2FA **inside this login**
-         (same host + cookies). A second login() burns the pushed code.
-      3. attempt=2 with password+StoreOTP on that same endpoint.
-      4. Empty 204/403 escalates to delvek.bot/anisette; burned OTPs fall bare.
+      1. attempt=1 password-only on native/fast, then buy authenticate.
+      2. On Configurator / -5000 → prompt Store 2FA **in this login** on the
+         same host (cookies kept). Never hop hosts with a live OTP.
+      3. attempt=2 with password+OTP. Empty 204 escalates to delvek.bot/anisette.
     """
     email = (email or "").strip()
     if not email or "@" not in email:
         raise StoreFetchError("Apple ID email looks empty")
     if not password:
         raise StoreFetchError("Apple ID password required")
-    digits = "".join(ch for ch in (code or "") if ch.isascii() and ch.isdigit())
+    # Pre-supplied digits only when no live prompt — and only exact 6 digits
+    # (avoids stuffing a GrandSlam / account code into Store attempt=2).
+    raw_code = "".join(ch for ch in (code or "") if ch.isascii() and ch.isdigit())
+    preset_otp = raw_code if len(raw_code) == 6 and otp_prompt is None else ""
 
-    # Start bare Configurator; escalate to delvek.bot/anisette on AMD or empty
-    # 204/403/404 (common without device headers). Burned OTPs fall back to bare.
     ani: dict[str, str] = {}
     cookies = ""
+    visited: set[str] = set()
+    post_depth = 0
+    amd_refreshed = False
+    reminted = False
+    last = StoreFetchError("Store login failed")
+
     if progress:
         progress("Store login (Configurator; escalate to delvek.bot/anisette)…")
 
     guid = device_guid()
-    endpoints: list[str] = []
-    # Prefer native/fast first; then legacy authenticate (+ pod mirrors).
-    for ep in (NATIVE_FAST, *AUTHENTICATE_MIRRORS):
-        ep = _normalize_login_url(ep)
-        if ep not in endpoints:
-            endpoints.append(ep)
-    try:
-        bag_ep = _normalize_login_url(_login_endpoint(guid))
-        if bag_ep.startswith("https://") and bag_ep not in endpoints:
-            endpoints.append(bag_ep)
-    except StoreFetchError:
-        pass
-
-    last = StoreFetchError("Store login failed")
-    amd_refreshed = False
-    gateway_minted = False
-    reminted = False
+    # Outer list: one native + one legacy. Pod mirrors only on 301-no-Location.
+    endpoints = [
+        _normalize_login_url(NATIVE_FAST),
+        _normalize_login_url(AUTHENTICATE),
+    ]
 
     def _mint_gateway(*, why: str) -> bool:
-        nonlocal ani, gateway_minted
+        nonlocal ani
         if progress:
             progress(f"Store {why} — minting delvek.bot/anisette…")
         try:
@@ -418,13 +429,24 @@ def login(
             except Exception:
                 pass
             ani = storeauth.anisette_pairs(progress=progress)
-            gateway_minted = bool(ani)
-            return gateway_minted
+            return bool(ani)
         except (storeauth.AuthError, Exception) as e:
             if progress:
                 progress(f"  anisette mint failed ({e})")
             ani = {}
             return False
+
+    def _read_otp() -> str:
+        if otp_prompt is None:
+            return ""
+        for _ in range(3):
+            raw = otp_prompt() or ""
+            digits = "".join(ch for ch in raw if ch.isascii() and ch.isdigit())
+            if len(digits) == 6:
+                return digits
+            if progress:
+                progress("Store 2FA needs a 6-digit code…")
+        return ""
 
     def _post(
         endpoint: str,
@@ -434,101 +456,90 @@ def login(
         use_anisette: bool = False,
         allow_bare: bool = True,
         allow_anisette: bool = True,
-    ) -> tuple[str, StoreSession | None]:
-        """Returns (kind, session) where kind is ok|needs_2fa|reject|wrong_2fa."""
-        nonlocal last, ani, amd_refreshed, cookies
+        allow_mirrors: bool = True,
+    ) -> tuple[str, StoreSession | None, str]:
+        """Returns (kind, session, endpoint_used)."""
+        nonlocal last, ani, amd_refreshed, cookies, reminted, post_depth
         endpoint = _normalize_login_url(endpoint)
-        if progress:
-            host = urllib.parse.urlsplit(endpoint).hostname or endpoint
-            kind = "native" if "native/fast" in endpoint else "legacy"
-            mode = "anisette" if (use_anisette and ani) else "bare"
-            progress(f"Store login {host} ({kind}, {mode}, attempt {attempt})…")
-        body = _auth_body(email, password, otp, guid, attempt)
-        extra = {"Cookie": cookies} if cookies else None
-        headers = _store_headers(
-            ani, use_anisette=use_anisette and bool(ani), extra=extra
-        )
-        status, resp_headers, raw = _http(
-            "POST", endpoint, headers=headers, body=body, timeout=60
-        )
-        plist = _loads_plist(raw)
-        customer = str(plist.get("customerMessage") or "")
-        failure = str(plist.get("failureType") or "")
-        # Only keep cookies from useful answers — empty 204/301 jars poison
-        # the next mode switch into "HTTP 301 (no Location)".
-        if status == 200 or customer or failure or plist:
-            cookies = _merge_cookies(cookies, resp_headers)
-
-        if customer == "MZFinance.BadLogin.Configurator_message":
-            last = StoreFetchError(
-                "Apple needs a 2FA code for Store login "
-                "(trusted-device / SMS code — not the GrandSlam one from Apple ID setup)"
+        post_depth += 1
+        try:
+            if post_depth > 12:
+                last = StoreFetchError("Store login redirect loop")
+                return ("reject", None, endpoint)
+            if progress:
+                host = urllib.parse.urlsplit(endpoint).hostname or endpoint
+                kind = "native" if "native/fast" in endpoint else "legacy"
+                mode = "anisette" if (use_anisette and ani) else "bare"
+                progress(f"Store login {host} ({kind}, {mode}, attempt {attempt})…")
+            body = _auth_body(email, password, otp, guid, attempt)
+            extra = {"Cookie": cookies} if cookies else None
+            headers = _store_headers(
+                ani, use_anisette=use_anisette and bool(ani), extra=extra
             )
-            return ("wrong_2fa" if otp else "needs_2fa", None)
-
-        if status == 200 and (plist.get("passwordToken") or plist.get("dsPersonId")):
-            try:
-                session = _parse_session(email, guid, plist, resp_headers)
-                if cookies:
-                    session.cookies = cookies
-                return ("ok", session)
-            except StoreFetchError as e:
-                last = e
-                return ("reject", None)
-
-        action = _header(resp_headers, "X-Apple-AMD-Action").upper()
-        if action in ("SP", "RP") or customer.startswith("AMD-Action"):
-            if not amd_refreshed:
-                amd_refreshed = True
-                cookies = ""
-                if _mint_gateway(why="AMD"):
-                    return _post(
-                        endpoint,
-                        attempt,
-                        otp,
-                        use_anisette=True,
-                        allow_bare=False,
-                        allow_anisette=False,
-                    )
-            last = StoreFetchError(
-                "Apple asked for Store device verification (AMD); "
-                "anisette gateway could not satisfy it"
+            status, resp_headers, raw = _http(
+                "POST", endpoint, headers=headers, body=body, timeout=60
             )
+            plist = _loads_plist(raw)
+            customer = str(plist.get("customerMessage") or "")
+            failure = str(plist.get("failureType") or "")
+            # Keep cookies only from useful answers on this host.
+            if status == 200 or customer or (failure and failure != "-5000") or (
+                plist and status not in (204, 301, 302, 303, 404)
+            ):
+                cookies = _merge_cookies(cookies, resp_headers)
 
-        if failure == "-5000" and attempt == 1 and not otp:
-            last = StoreFetchError(
-                "Store login soft-failed (-5000); a fresh 2FA code may be required"
-            )
-            return ("needs_2fa", None)
-
-        # Bare empty 204/403/404 → escalate to gateway anisette on this host.
-        if (
-            status in (204, 403, 404)
-            and not plist
-            and not use_anisette
-            and allow_anisette
-        ):
-            cookies = ""
-            if not ani and not _mint_gateway(why=f"HTTP {status}"):
-                pass
-            elif ani:
-                return _post(
-                    endpoint,
-                    attempt,
-                    otp,
-                    use_anisette=True,
-                    allow_bare=allow_bare,
-                    allow_anisette=False,
+            if customer == "MZFinance.BadLogin.Configurator_message":
+                last = StoreFetchError(
+                    "Apple needs a 2FA code for Store login "
+                    "(trusted-device / SMS code — not the GrandSlam one from Apple ID setup)"
                 )
+                return (("wrong_2fa" if otp else "needs_2fa"), None, endpoint)
 
-        # Instant 403/204 with anisette — remint once via gateway, then bare.
-        if status in (204, 403) and use_anisette and ani:
-            nonlocal reminted
-            if not reminted:
-                reminted = True
+            if status == 200 and (plist.get("passwordToken") or plist.get("dsPersonId")):
+                try:
+                    session = _parse_session(email, guid, plist, resp_headers)
+                    if cookies:
+                        session.cookies = cookies
+                    return ("ok", session, endpoint)
+                except StoreFetchError as e:
+                    last = e
+                    return ("reject", None, endpoint)
+
+            action = _header(resp_headers, "X-Apple-AMD-Action").upper()
+            if action in ("SP", "RP") or customer.startswith("AMD-Action"):
+                if not amd_refreshed:
+                    amd_refreshed = True
+                    cookies = ""
+                    if _mint_gateway(why="AMD"):
+                        return _post(
+                            endpoint,
+                            attempt,
+                            otp,
+                            use_anisette=True,
+                            allow_bare=False,
+                            allow_anisette=False,
+                            allow_mirrors=allow_mirrors,
+                        )
+                last = StoreFetchError(
+                    "Apple asked for Store device verification (AMD); "
+                    "anisette gateway could not satisfy it"
+                )
+                return ("reject", None, endpoint)
+
+            if failure == "-5000" and attempt == 1 and not otp:
+                last = StoreFetchError(
+                    "Store login soft-failed (-5000); a fresh 2FA code may be required"
+                )
+                return ("needs_2fa", None, endpoint)
+
+            if (
+                status in (204, 403, 404)
+                and not plist
+                and not use_anisette
+                and allow_anisette
+            ):
                 cookies = ""
-                ani = {}
-                if _mint_gateway(why=f"HTTP {status} remint"):
+                if ani or _mint_gateway(why=f"HTTP {status}"):
                     return _post(
                         endpoint,
                         attempt,
@@ -536,154 +547,168 @@ def login(
                         use_anisette=True,
                         allow_bare=allow_bare,
                         allow_anisette=False,
+                        allow_mirrors=allow_mirrors,
                     )
-            if allow_bare:
-                if progress:
-                    progress(
-                        f"Store login HTTP {status} — retrying without anisette…"
-                    )
-                cookies = ""
-                return _post(
-                    endpoint,
-                    attempt,
-                    otp,
-                    use_anisette=False,
-                    allow_bare=False,
-                    allow_anisette=False,
-                )
 
-        # Unfollowed 301/302 — hop Location, else clear jar + try authenticate mirrors.
-        if status in (301, 302, 303, 307, 308) and not plist:
-            loc = _header(resp_headers, "Location")
-            if loc and loc.rstrip("/") != endpoint.rstrip("/"):
-                if progress:
-                    progress(f"Store login redirect → {urllib.parse.urlsplit(loc).hostname}…")
-                return _post(
-                    loc,
-                    attempt,
-                    otp,
-                    use_anisette=use_anisette,
-                    allow_bare=allow_bare,
-                    allow_anisette=allow_anisette,
-                )
-            # 301 with no Location is often a poisoned cookie / dead buy front.
-            if "authenticate" in endpoint and allow_bare:
-                cookies = ""
-                for mirror in AUTHENTICATE_MIRRORS:
-                    if mirror.rstrip("/") == endpoint.rstrip("/"):
-                        continue
+            if status in (204, 403) and use_anisette and ani:
+                if not reminted:
+                    reminted = True
+                    cookies = ""
+                    ani = {}
+                    if _mint_gateway(why=f"HTTP {status} remint"):
+                        return _post(
+                            endpoint,
+                            attempt,
+                            otp,
+                            use_anisette=True,
+                            allow_bare=allow_bare,
+                            allow_anisette=False,
+                            allow_mirrors=allow_mirrors,
+                        )
+                if allow_bare:
                     if progress:
                         progress(
-                            f"Store login 301 (no Location) → "
-                            f"{urllib.parse.urlsplit(mirror).hostname}…"
+                            f"Store login HTTP {status} — retrying without anisette…"
                         )
-                    kind, session = _post(
-                        mirror,
+                    cookies = ""
+                    return _post(
+                        endpoint,
                         attempt,
                         otp,
-                        use_anisette=use_anisette,
+                        use_anisette=False,
                         allow_bare=False,
-                        allow_anisette=allow_anisette,
+                        allow_anisette=False,
+                        allow_mirrors=allow_mirrors,
                     )
-                    if kind == "ok" and session is not None:
-                        return kind, session
-                    if kind in ("needs_2fa", "wrong_2fa"):
-                        return kind, session
+
+            if status in (301, 302, 303, 307, 308) and not plist:
+                loc = _header(resp_headers, "Location")
+                if loc:
+                    next_url = urllib.parse.urljoin(endpoint, loc)
+                    key = next_url.rstrip("/")
+                    if (
+                        key != endpoint.rstrip("/")
+                        and key not in visited
+                        and len(visited) < _MAX_REDIRECTS
+                    ):
+                        visited.add(key)
+                        if progress:
+                            progress(
+                                f"Store login redirect → "
+                                f"{urllib.parse.urlsplit(next_url).hostname}…"
+                            )
+                        return _post(
+                            next_url,
+                            attempt,
+                            otp,
+                            use_anisette=use_anisette,
+                            allow_bare=allow_bare,
+                            allow_anisette=allow_anisette,
+                            allow_mirrors=allow_mirrors,
+                        )
+                if "authenticate" in endpoint and allow_mirrors:
+                    cookies = ""
+                    for mirror in AUTHENTICATE_MIRRORS:
+                        m = _normalize_login_url(mirror)
+                        if m.rstrip("/") == endpoint.rstrip("/") or m in visited:
+                            continue
+                        visited.add(m)
+                        if progress:
+                            progress(
+                                f"Store login 301 (no Location) → "
+                                f"{urllib.parse.urlsplit(m).hostname}…"
+                            )
+                        kind, session, used = _post(
+                            m,
+                            attempt,
+                            otp,
+                            use_anisette=use_anisette,
+                            allow_bare=False,
+                            allow_anisette=allow_anisette,
+                            allow_mirrors=False,
+                        )
+                        if kind in ("ok", "needs_2fa", "wrong_2fa"):
+                            return kind, session, used
+                last = StoreFetchError(
+                    f"Store login refused: HTTP {status} on "
+                    f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
+                    + (f" → {loc}" if loc else " (no Location)")
+                )
+                return ("reject", None, endpoint)
+
+            if status in (204, 403, 404, 503) and not plist:
+                last = StoreFetchError(
+                    f"Store login refused: HTTP {status} on "
+                    f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
+                )
+                return ("reject", None, endpoint)
+
             last = StoreFetchError(
-                f"Store login refused: HTTP {status} on "
-                f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
-                + (f" → {loc}" if loc else " (no Location)")
+                f"Store login refused: {_login_refuse_detail(status, plist, resp_headers)}"
             )
-            return ("reject", None)
+            return ("reject", None, endpoint)
+        finally:
+            post_depth -= 1
 
-        # native/fast often 404/204 after Apple patches — caller tries legacy.
-        if status in (204, 403, 404, 503) and not plist:
-            last = StoreFetchError(
-                f"Store login refused: HTTP {status} on "
-                f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
-            )
-            return ("reject", None)
-
-        last = StoreFetchError(
-            f"Store login refused: {_login_refuse_detail(status, plist, resp_headers)}"
-        )
-        return ("reject", None)
-
-    def _finish_with_otp(
-        endpoint: str,
-        otp: str,
-        *,
-        use_anisette: bool,
-    ) -> tuple[str, StoreSession | None]:
-        """attempt=2 only — never attempt=1 once Apple has pushed a code."""
+    def _finish_with_otp(endpoint: str, otp: str) -> tuple[str, StoreSession | None]:
         if progress:
             progress("Store login with 2FA code (attempt 2, same session)…")
-        kind, session = _post(
+        # Prefer anisette for attempt=2; one bare fallback on the SAME host.
+        if not ani:
+            _mint_gateway(why="2FA")
+        kind, session, _used = _post(
             endpoint,
             2,
             otp,
-            use_anisette=use_anisette and bool(ani),
-            allow_bare=not use_anisette,
-            allow_anisette=not use_anisette,
+            use_anisette=bool(ani),
+            allow_bare=True,
+            allow_anisette=False,
+            allow_mirrors=False,
         )
         if kind in ("needs_2fa", "wrong_2fa"):
             return ("wrong_2fa", None)
         return kind, session
 
-    def _try_endpoint(endpoint: str) -> tuple[str, StoreSession | None]:
-        """Password-only attempt=1; on 2FA challenge, prompt and attempt=2 here."""
-        nonlocal digits
-        # Pre-supplied OTP (legacy retry path): attempt=2 only, never re-push.
-        if digits:
-            if not ani:
-                _mint_gateway(why="2FA resume")
-            return _finish_with_otp(endpoint, digits, use_anisette=True)
-
-        kind, session = _post(endpoint, 1, "")
-        if kind == "ok" and session is not None:
-            return kind, session
-        if kind != "needs_2fa":
-            return kind, session
-
-        # Apple pushed a Store code on THIS host — stay here with cookies.
-        otp = digits
-        if not otp and otp_prompt is not None:
-            if progress:
-                progress(
-                    "Apple needs a Store 2FA code "
-                    "(trusted-device / SMS — not the GrandSlam setup code)…"
-                )
-            raw = otp_prompt() or ""
-            otp = "".join(ch for ch in raw if ch.isascii() and ch.isdigit())
-            digits = otp
-        if not otp:
-            return ("needs_2fa", None)
-        if not ani:
-            _mint_gateway(why="2FA")
-        return _finish_with_otp(endpoint, otp, use_anisette=True)
-
-    # With a pre-typed OTP prefer legacy authenticate (Configurator challenge host).
-    order = list(endpoints)
-    if digits:
-        legacy = _normalize_login_url(AUTHENTICATE)
-        order = [legacy] + [e for e in endpoints if e != legacy]
-
-    for endpoint in order:
-        try:
-            kind, session = _try_endpoint(endpoint)
-        except StoreFetchError as e:
-            last = e
-            continue
+    # Preset OTP (rare): attempt=2 only on legacy authenticate.
+    if preset_otp:
+        if progress:
+            progress("Store login with pre-supplied 2FA (attempt 2 only)…")
+        _mint_gateway(why="2FA resume")
+        kind, session = _finish_with_otp(
+            _normalize_login_url(AUTHENTICATE), preset_otp
+        )
         if kind == "ok" and session is not None:
             return session
         if kind == "wrong_2fa":
             raise StoreFetchError("That Store 2FA code was wrong")
-        if kind == "needs_2fa":
-            # No prompt available / empty code — stop hopping (don't push two codes).
-            raise last
-        # reject → try next endpoint (native 404 → legacy authenticate + 302 pod)
+        raise last
 
-    if not digits and "2FA" in str(last):
+    for endpoint in endpoints:
+        cookies = ""  # never carry a failed host's jar into the next
+        visited.clear()
+        kind, session, used = _post(endpoint, 1, "")
+        if kind == "ok" and session is not None:
+            return session
+        if kind == "wrong_2fa":
+            raise StoreFetchError("That Store 2FA code was wrong")
+        if kind != "needs_2fa":
+            continue
+
+        # Challenge happened on `used` — stay there for attempt=2.
+        otp = _read_otp()
+        if not otp:
+            raise last
+        kind2, session2 = _finish_with_otp(used, otp)
+        if kind2 == "ok" and session2 is not None:
+            return session2
+        if kind2 == "wrong_2fa":
+            raise StoreFetchError("That Store 2FA code was wrong")
+        # Do not hop hosts with a live OTP — it burns the code.
+        raise last if "2FA" in str(last) else StoreFetchError(
+            f"Store login with 2FA failed on {urllib.parse.urlsplit(used).hostname}"
+        )
+
+    if "2FA" in str(last):
         raise last
     raise last
 
