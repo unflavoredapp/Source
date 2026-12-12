@@ -117,11 +117,34 @@ def fetch_latest(*, timeout: float = 20.0) -> dict[str, Any]:
     raise RuntimeError(f"could not fetch latest.json ({detail})")
 
 
+def local_sha256() -> str | None:
+    """SHA-256 of the currently installed zip, or None if missing."""
+    path = current()
+    if path is None:
+        return None
+    try:
+        return sha256_of(path)
+    except OSError:
+        return None
+
+
 def needs_update(latest: dict[str, Any] | None = None) -> bool:
-    """True when the published version is newer than this build."""
+    """True when published version is newer, or the zip SHA differs.
+
+    Matches install.sh’s verified-package rule: same version with a new
+    zip hash still updates.
+    """
     info = latest if latest is not None else fetch_latest()
     remote = str(info.get("version") or "")
-    return _version_key(remote) > _version_key(VERSION)
+    if _version_key(remote) > _version_key(VERSION):
+        return True
+    want = str(info.get("sha256") or "").strip().lower()
+    got = local_sha256()
+    if not got:
+        return True
+    if want and got != want:
+        return True
+    return False
 
 
 def _download_urls(latest: dict[str, Any]) -> list[str]:

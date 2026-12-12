@@ -805,8 +805,6 @@ def main(argv: list[str] | None = None) -> int:
         out(f"Saved DB Identity to {config.config_path()}")
         return 0
     if args.update or args.force_update:
-        ensure_tty()
-        banner()
         ok = do_self_update(None, force=bool(args.force_update), confirm=False)
         return 0 if ok else 1
 
