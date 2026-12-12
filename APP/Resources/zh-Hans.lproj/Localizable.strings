@@ -171,6 +171,10 @@
 "apple_id" = "Apple ID";
 "add_account" = "添加 Apple ID";
 "apple_id_more_storefronts_hint" = "想添加账号以覆盖更多店面？";
+"storefronts_from_accounts" = "店面";
+"storefronts_from_accounts_header" = "你的店面";
+"storefronts_from_accounts_hint" = "显示本机已登录 Apple ID 的全部国家/地区。点按即可切换到对应店面。";
+"storefronts_from_accounts_a11y" = "店面：%@";
 "sign_in" = "登录";
 "apple_id_login_chip" = "Apple ID 登录";
 "settings_use_topbar_title" = "使用顶栏";

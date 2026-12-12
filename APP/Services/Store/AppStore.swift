@@ -366,8 +366,40 @@ class AppStore: ObservableObject {
         return savedAccounts.map { $0.countryCode }
     }
 
+    /// Unique ISO country codes from every signed-in Apple ID (active storefront first).
+    var loggedInStorefrontCountries: [String] {
+        var seen = Set<String>()
+        var codes: [String] = []
+        for account in savedAccounts {
+            let cc = account.countryCode
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased()
+            guard cc.count == 2, seen.insert(cc).inserted else { continue }
+            codes.append(cc)
+        }
+        let active = sessionStorefrontCountry
+        return codes.sorted { lhs, rhs in
+            if lhs == active { return true }
+            if rhs == active { return false }
+            return lhs < rhs
+        }
+    }
+
+    /// Compact “🇺🇸 US · 🇬🇧 GB” label for chrome / search strips.
+    var loggedInStorefrontsSummary: String {
+        let codes = loggedInStorefrontCountries
+        guard !codes.isEmpty else { return "" }
+        return codes
+            .map { "\(CountryHelpers.flag(country: $0)) \($0)" }
+            .joined(separator: " · ")
+    }
+
     var hasMultipleAccounts: Bool {
         return savedAccounts.count > 1
+    }
+
+    var hasMultipleStorefronts: Bool {
+        loggedInStorefrontCountries.count > 1
     }
 }
 

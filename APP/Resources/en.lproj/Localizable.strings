@@ -212,6 +212,10 @@
 "apple_id" = "Apple ID";
 "add_account" = "Add Apple ID";
 "apple_id_more_storefronts_hint" = "Want to add an account for more storefronts?";
+"storefronts_from_accounts" = "Storefronts";
+"storefronts_from_accounts_header" = "Your storefronts";
+"storefronts_from_accounts_hint" = "Every country from Apple IDs signed in on this device. Tap one to switch to that storefront.";
+"storefronts_from_accounts_a11y" = "Storefronts: %@";
 "sign_in" = "Sign in";
 "apple_id_login_chip" = "Apple ID Login";
 "settings_use_topbar_title" = "Use the top bar";

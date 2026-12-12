@@ -231,6 +231,10 @@
 "account_identifier_header" = "帳戶標識";
 "country_region" = "國家/地區";
 "region_header" = "地區";
+"storefronts_from_accounts" = "店面";
+"storefronts_from_accounts_header" = "你的店面";
+"storefronts_from_accounts_hint" = "顯示本機已登入 Apple ID 的全部國家／地區。點一下即可切換到對應店面。";
+"storefronts_from_accounts_a11y" = "店面：%@";
 "sign_out" = "退出登入";
 "login_your_account" = "登入您的帳戶";
 "enter_apple_id" = "輸入您的 Apple ID";

@@ -194,23 +194,66 @@ struct AccountSheetView: View {
     }
 
     private func regionSection(account: Account) -> some View {
-        Section {
-            HStack {
-                Text("country_region".localized)
-                    .font(.system(size: 15))
-                    .foregroundColor(.primary)
-                Spacer()
-                HStack(spacing: 6) {
-                    Text(flag(country: account.countryCode))
+        let storefronts = appStore.loggedInStorefrontCountries
+        return Section {
+            if storefronts.isEmpty {
+                HStack {
+                    Text("country_region".localized)
                         .font(.system(size: 15))
-                    Text(countryName(account.countryCode))
-                        .font(.system(size: 15))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Text(flag(country: account.countryCode))
+                            .font(.system(size: 15))
+                        Text(countryName(account.countryCode))
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .padding(.vertical, 10)
+            } else {
+                ForEach(storefronts, id: \.self) { code in
+                    let isActive = code == appStore.sessionStorefrontCountry
+                    Button {
+                        if !isActive {
+                            appStore.selectAccountMatching(countryCode: code)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(flag(country: code))
+                                .font(.system(size: 18))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(countryName(code))
+                                    .font(.system(size: 15))
+                                    .foregroundColor(.primary)
+                                Text(code)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            if isActive {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(themeManager.accentColor)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isActive)
                 }
             }
-            .padding(.vertical, 10)
         } header: {
-            Text("region_header".localized)
+            Text(
+                storefronts.count > 1
+                    ? "storefronts_from_accounts_header".localized
+                    : "region_header".localized
+            )
+        } footer: {
+            if storefronts.count > 1 {
+                Text("storefronts_from_accounts_hint".localized)
+            }
         }
     }
 
