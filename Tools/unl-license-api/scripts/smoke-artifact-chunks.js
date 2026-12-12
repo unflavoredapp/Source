@@ -163,6 +163,13 @@ function postSparse(jobId, fileName, offset, fileSize, slice) {
     const dl = await req('GET', `/v1/web/decrypt/${JOB}/download`);
     if (dl.status !== 200) throw new Error('download failed ' + dl.status);
     if (dl.buf.length !== payload.length) throw new Error(`size mismatch ${dl.buf.length} != ${payload.length}`);
+    const ctype = String(dl.headers['content-type'] || '');
+    const cdisp = String(dl.headers['content-disposition'] || '');
+    if (!/octet-stream/i.test(ctype)) throw new Error('download Content-Type not octet-stream: ' + ctype);
+    if (/application\/json/i.test(ctype)) throw new Error('download must not be JSON');
+    if (!/\.ipa"/i.test(cdisp) || /\.ipa\.json/i.test(cdisp)) {
+      throw new Error('download Content-Disposition must end with .ipa: ' + cdisp);
+    }
 
     // Out-of-order parallel parts (new phone path).
     const JOB2 = 'job_smoke_chunk_ooo';
