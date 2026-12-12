@@ -127,6 +127,12 @@ def place(zip_path: str | Path, sha256: str) -> str:
         _fairplay.write_dependency_marker()
     except Exception:
         pass
+    try:
+        from . import certs as _certs
+
+        _certs.ensure_certificates_folder()
+    except Exception:
+        pass
     for other in app.iterdir():
         if (
             other.name.startswith("delvek-boot-")

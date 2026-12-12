@@ -170,24 +170,56 @@ def do_guest() -> None:
 
 
 def _prompt_cert_files(script: list[str] | None) -> tuple[Path, Path | None, str, str] | None:
-    out(f"{DIM}Put .p12 / .mobileprovision in Documents or Documents/Delvek, then paste paths.{RESET}")
+    drop = certs.ensure_certificates_folder()
+    out(
+        f"{DIM}Prefer drop folder: Documents/Delvek/{certs.FOLDER_NAME} "
+        f"(.zip or .p12 + .mp + password.txt) then [r] Refresh.{RESET}"
+    )
+    out(f"{DIM}Or paste paths (Documents / Delvek also searched).{RESET}")
+    out(f"  {DIM}{drop}{RESET}")
     p12_raw = prompt("path to .p12: ", script)
     p12 = certs.resolve_path(p12_raw) if p12_raw else None
     if not p12:
         out(f"{RED}p12 not found{RESET}")
         return None
-    prof_raw = prompt("path to .mobileprovision (Enter skips): ", script)
+    prof_raw = prompt("path to .mobileprovision / .mp (Enter skips): ", script)
     profile = certs.resolve_path(prof_raw) if prof_raw else None
     password = prompt("p12 password (Enter if none): ", script)
     name = prompt(f"display name [{p12.name}]: ", script) or p12.name
     return p12, profile, password, name
 
 
+def _refresh_certs(*, logged: bool) -> None:
+    """Scan drop folder, then (Login) reload account list."""
+    drop = certs.ensure_certificates_folder()
+    out(f"Scanning  {DIM}{drop}{RESET}")
+    imported = certs.import_from_drop(login=logged)
+    if not imported:
+        out(f"  {DIM}No new .zip / .p12 drops.{RESET}")
+    for row in imported:
+        if row.get("ok"):
+            where = "account" if row.get("login") else "session"
+            out(f"  {GREEN}+{RESET} {row.get('displayName')}  {DIM}{where}{RESET}")
+        else:
+            out(f"  {RED}x{RESET} {row.get('displayName')}: {row.get('error')}")
+    if logged:
+        n = len(certs.list_account_certs())
+        out(f"  Account now has {n} certificate(s)")
+    else:
+        n = len(certs.session_certs())
+        out(f"  Session now has {n} certificate(s)")
+
+
 def screen_certs(script: list[str] | None) -> None:
     """Login: account certs (persistent). Guest: session certs (not saved)."""
+    certs.ensure_certificates_folder()
     while True:
         logged = config.is_logged_in()
         out(f"{BOLD}Certificates{RESET}  {DIM}{session_label()}{RESET}")
+        out(
+            f"  {DIM}Drop folder: Documents/Delvek/{certs.FOLDER_NAME} "
+            f"(.zip or .p12 + .mobileprovision/.mp + password.txt){RESET}"
+        )
         if logged:
             out(f"  {DIM}Account certs persist on your AS License.{RESET}")
             items = certs.list_account_certs()
@@ -196,7 +228,7 @@ def screen_certs(script: list[str] | None) -> None:
             items = certs.session_certs()
 
         if not items:
-            out(f"  {DIM}(none){RESET}")
+            out(f"  {DIM}(none) — drop files then [r] Refresh{RESET}")
         else:
             active = certs.active_id()
             for i, c in enumerate(items, 1):
@@ -207,16 +239,20 @@ def screen_certs(script: list[str] | None) -> None:
                     f"{DIM}{persist} · {c.get('id', '')[:8]}{RESET}"
                 )
 
-        out(f"  {CYAN}[a]{RESET}  Attach .p12 (+ optional provision)")
+        out(f"  {CYAN}[r]{RESET}  Refresh (scan drop folder"
+            + ("; reload account" if logged else "")
+            + ")")
+        out(f"  {CYAN}[a]{RESET}  Attach .p12 by path (optional)")
         if items:
             out(f"  {CYAN}[s]{RESET}  Select active cert")
             out(f"  {CYAN}[d]{RESET}  Detach / remove")
-        if logged:
-            out(f"  {CYAN}[r]{RESET}  Refresh from account")
         out(f"  {CYAN}[b]{RESET}  Back")
         raw = prompt("> ", script)
         if not raw or raw.lower() in ("b", "back", "q"):
             return
+        if raw.lower() == "r":
+            _refresh_certs(logged=logged)
+            continue
         if raw.lower() == "a":
             picked = _prompt_cert_files(script)
             if not picked:
@@ -243,10 +279,6 @@ def screen_certs(script: list[str] | None) -> None:
                     out(f"  {DIM}Guest — not saved to any account{RESET}")
             except (api.APIError, OSError, ValueError) as e:
                 out(f"{RED}Attach failed: {e}{RESET}")
-            continue
-        if raw.lower() == "r" and logged:
-            n = len(certs.list_account_certs())
-            out(f"{DIM}{n} certificate(s) on account{RESET}")
             continue
         if raw.lower() == "s" and items:
             idx = pick_index("Select> ", len(items), script)
