@@ -411,11 +411,6 @@ def login(
         progress("Store login (Configurator; escalate to delvek.bot/anisette)…")
 
     guid = device_guid()
-    # Outer list: one native + one legacy. Pod mirrors only on 301-no-Location.
-    endpoints = [
-        _normalize_login_url(NATIVE_FAST),
-        _normalize_login_url(AUTHENTICATE),
-    ]
 
     def _mint_gateway(*, why: str) -> bool:
         nonlocal ani
@@ -653,7 +648,6 @@ def login(
     def _finish_with_otp(endpoint: str, otp: str) -> tuple[str, StoreSession | None]:
         if progress:
             progress("Store login with 2FA code (attempt 2, same session)…")
-        # Prefer anisette for attempt=2; one bare fallback on the SAME host.
         if not ani:
             _mint_gateway(why="2FA")
         kind, session, _used = _post(
@@ -667,13 +661,47 @@ def login(
         )
         if kind in ("needs_2fa", "wrong_2fa"):
             return ("wrong_2fa", None)
+        if kind == "ok":
+            return kind, session
+
+        # native/fast often challenges but only buy…/authenticate completes
+        # attempt=2. Retry once on the other primary host with the SAME cookies
+        # + OTP (no attempt=1 — that would burn the code).
+        alt = _normalize_login_url(
+            AUTHENTICATE if "native/fast" in endpoint else NATIVE_FAST
+        )
+        if alt.rstrip("/") != endpoint.rstrip("/"):
+            if progress:
+                progress(
+                    f"Store 2FA retry on {urllib.parse.urlsplit(alt).hostname} "
+                    f"(same OTP/cookies)…"
+                )
+            kind2, session2, _u2 = _post(
+                alt,
+                2,
+                otp,
+                use_anisette=bool(ani),
+                allow_bare=True,
+                allow_anisette=False,
+                allow_mirrors=True,
+            )
+            if kind2 in ("needs_2fa", "wrong_2fa"):
+                return ("wrong_2fa", None)
+            return kind2, session2
         return kind, session
+
+    # Configurator 2FA completes most reliably on buy…/authenticate.
+    # Pre-mint gateway anisette — bare native almost always 204s first.
+    _mint_gateway(why="login")
+    endpoints = [
+        _normalize_login_url(AUTHENTICATE),
+        _normalize_login_url(NATIVE_FAST),
+    ]
 
     # Preset OTP (rare): attempt=2 only on legacy authenticate.
     if preset_otp:
         if progress:
             progress("Store login with pre-supplied 2FA (attempt 2 only)…")
-        _mint_gateway(why="2FA resume")
         kind, session = _finish_with_otp(
             _normalize_login_url(AUTHENTICATE), preset_otp
         )
@@ -684,9 +712,17 @@ def login(
         raise last
 
     for endpoint in endpoints:
-        cookies = ""  # never carry a failed host's jar into the next
+        # Fresh jar per host for attempt=1; challenge cookies stay for attempt=2.
+        cookies = ""
         visited.clear()
-        kind, session, used = _post(endpoint, 1, "")
+        kind, session, used = _post(
+            endpoint,
+            1,
+            "",
+            use_anisette=bool(ani),
+            allow_bare=True,
+            allow_anisette=not bool(ani),
+        )
         if kind == "ok" and session is not None:
             return session
         if kind == "wrong_2fa":
@@ -694,7 +730,6 @@ def login(
         if kind != "needs_2fa":
             continue
 
-        # Challenge happened on `used` — stay there for attempt=2.
         otp = _read_otp()
         if not otp:
             raise last
@@ -703,9 +738,10 @@ def login(
             return session2
         if kind2 == "wrong_2fa":
             raise StoreFetchError("That Store 2FA code was wrong")
-        # Do not hop hosts with a live OTP — it burns the code.
-        raise last if "2FA" in str(last) else StoreFetchError(
-            f"Store login with 2FA failed on {urllib.parse.urlsplit(used).hostname}"
+        detail = str(last) if last else "refused"
+        raise StoreFetchError(
+            f"Store login with 2FA failed on "
+            f"{urllib.parse.urlsplit(used).hostname}: {detail}"
         )
 
     if "2FA" in str(last):
