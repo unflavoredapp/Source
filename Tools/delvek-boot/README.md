@@ -1,0 +1,103 @@
+# delvek-boot
+
+Real **a-Shell** Decrypt client for DELvEK — App Store URL/name search, on-device FairPlay (iOS 27+), and decrypt.team fallback.
+
+## Install (a-Shell)
+
+Hosted on **DELvEK.bot** (mirrors: delvek.net, airshare.lol):
+
+```sh
+curl -fsSL https://delvek.bot/boot/install.sh | sh
+```
+
+Fallback if the site is catching up: `https://airshare.lol/boot/install.sh`
+
+That line SHA-checks the zip, Python **imports** the package from it, and places it under Documents/Delvek.
+
+`curl | sh` is a **one-time bootstrap**. After that, update in place:
+
+```sh
+delvek --update
+```
+
+Or from the home menu → **[3] Update**. Force a reinstall of the published build: `delvek --force-update`.
+
+## Home
+
+| Option | Access |
+|---|---|
+| **1 · Decrypt** | DB Identity · App Store URL or name → versions → FairPlay / decrypt.team |
+| **2 · Apple ID** | Add/Replace / Remove · GrandSlam · `FairPlayedWork/credentials.json` |
+| **3 · Update** | Self-update delvek-boot from latest.json |
+| **q · Quit** | Exit |
+
+`delvek --guest` / `delvek --login` set the session mode before the home menu. Decrypt always asks you to Login when needed. Saved Apple ID credentials are reused for FairPlay when present.
+
+### Certificates
+
+From a Login session, certificates attach to the DB Identity account via the API when decrypt staging needs them. Guest mode keeps certs session-only.
+
+Install lands under:
+
+```
+Documents/Delvek/
+  app/delvek-boot-<sha>.zip   ← importable package (deps stay inside)
+  app/current
+  config.json
+  cache/
+  out/
+Documents/bin/delvek          ← launcher (also: delvek-boot)
+```
+
+| Knob | Effect |
+|---|---|
+| `DELVEK_BOOT_NO_START=1` | Install only, don’t launch |
+| `DELVEK_BOOT_ZIPS=…` | Override zip mirror list |
+| `DELVEK_HOME=…` | Override Documents/Delvek |
+
+## Site hosting
+
+| URL | Role |
+|---|---|
+| `https://delvek.bot/boot/` | Primary VPS host (Apache → unl-license-api) |
+| `https://delvek.net/boot/` | Hostinger mirror — upload `Tools/delvek-boot/site/boot/*` |
+| `https://airshare.lol/boot/` | Same VPS API on the AirShare vhost |
+| GitHub / jsDelivr | Last-resort mirrors of `bin/delvek-boot.zip` |
+
+After `python3 Tools/delvek-boot/build_zip.py`:
+
+1. **VPS** — deploy `unl-license-api`, apply `apache-delvek.bot.conf.example`, `pm2 restart unl-license-api`
+2. **DELvEK.net** — upload `Tools/delvek-boot/site/boot/` into Hostinger `public_html/boot/`
+
+## Flow
+
+```
+home  →  Apple ID (optional)
+            └─ Add/Replace → GrandSlam → account.json + credentials.json (chmod 600)
+            └─ Remove → clear account.json + credentials.json
+
+home  →  Decrypt
+            ├─ App Store URL or app name → search → pick app (exact match skips)
+            ├─ pick version
+            ├─ On-device FairPlay (iOS 27+) → Documents/FairPlayedWork
+            │     reuse credentials.json if present (else prompt)
+            │     → GrandSlam SRP → request 2FA if needed
+            │     → save session (adsid/GsIdmsToken) → inbox job
+            │     → storefetch (native/fast) + build deps/fp-run
+            │     → unpack / mremap decrypt / pack → out/*.ipa
+            │     (no decrypt.team / no DELvEK app)
+            └─ Decrypt remote (pre-iOS 27) → decrypt.team worker
+```
+
+**FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency (not the DELvEK app). `account.json` keeps the Apple ID plus GrandSlam session tokens (`adsid` / `GsIdmsToken`). `credentials.json` stores email + password (chmod 600) from the home **Apple ID** screen and is reused by Decrypt. On iOS 27+, after the inbox queue, delvek runs **`deps/fp-run`** from that folder (`runsInShell`): Store login/download via anisette, then FairPlayedCore unpack/decrypt/pack into `out/`. Pre-iOS 27 falls back to decrypt.team.
+
+**Certificates drop folder:** `Documents/Delvek/certificates/` — drop a `.zip` (or `.p12` + `.mobileprovision`/`.mp` + `password.txt`), then use Certificates refresh when attaching.
+
+**DB Identity:** `Documents/Delvek/config.json` (`as_code` key), or `delvek --set-code DB-EGXLBK-00`.
+
+## Dev
+
+```bash
+python3 Tools/delvek-boot/boot.py
+python3 Tools/delvek-boot/build_zip.py   # zip + stamp SHA + publish site/boot + public/boot
+```

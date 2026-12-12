@@ -602,7 +602,7 @@ struct InstallMethodSettingsView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Finish installs in background").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-                Text("Leave AirShare mid-install. Progress shows as a notification.").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Leave Delvek mid-install. Progress shows as a notification.").font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
             Toggle("", isOn: $keepAlive).labelsHidden().tint(accent)
@@ -627,7 +627,7 @@ struct InstallMethodSettingsView: View {
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Website decrypt worker").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-                    Text("Keep AirShare open in the background so airshare.lol jobs poll without staying on-screen.")
+                    Text("Keep Delvek open in the background so delvek.bot jobs poll without staying on-screen.")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)

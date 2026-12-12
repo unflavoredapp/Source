@@ -1,0 +1,49 @@
+# Example Apache *:80 vhost for sign.delvek.net (OTA / itms-services TLS)
+#
+# DNS: create an A record for sign.delvek.net → this VPS public IP.
+# Do NOT point it at Hostinger CDN / proxy — ACME HTTP-01 and large IPA
+# uploads need a direct hit on Apache on the VPS.
+#
+# Copy + enable, then let certbot add the *:443 vhost + redirect:
+#   sudo cp apache-sign.delvek.net.conf.example \
+#     /etc/apache2/sites-available/sign.delvek.net.conf
+#   sudo a2ensite sign.delvek.net
+#   sudo a2enmod proxy proxy_http headers ssl rewrite
+#   sudo systemctl reload apache2
+#   sudo certbot --apache -d sign.delvek.net \
+#     --non-interactive --agree-tos --email admin@delvek.net --redirect
+#
+# After TLS works, point OTA staging URLs at this host in the API .env:
+#   UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net
+# then: pm2 restart unl-license-api
+#
+# Proxies only the paths delvek-boot IPA staging needs (/v1/boot/*, /boot,
+# /health) onto unl-license-api at 127.0.0.1:3010.
+
+<VirtualHost *:80>
+    ServerName sign.delvek.net
+    DocumentRoot /var/www/sign.delvek.net
+
+    <Directory /var/www/sign.delvek.net>
+        Options -Indexes +FollowSymLinks
+        AllowOverride None
+        Require all granted
+    </Directory>
+
+    ProxyPreserveHost On
+    ProxyRequests Off
+    # Staged IPA PUT bodies can be large / slow on cellular.
+    ProxyTimeout 3600
+    LimitRequestBody 0
+    RequestHeader set X-Forwarded-Proto "http" early
+
+    ProxyPass        /v1           http://127.0.0.1:3010/v1
+    ProxyPassReverse /v1           http://127.0.0.1:3010/v1
+    ProxyPass        /boot         http://127.0.0.1:3010/boot
+    ProxyPassReverse /boot         http://127.0.0.1:3010/boot
+    ProxyPass        /health       http://127.0.0.1:3010/health
+    ProxyPassReverse /health       http://127.0.0.1:3010/health
+
+    ErrorLog ${APACHE_LOG_DIR}/sign.delvek.net-error.log
+    CustomLog ${APACHE_LOG_DIR}/sign.delvek.net-access.log combined
+</VirtualHost>

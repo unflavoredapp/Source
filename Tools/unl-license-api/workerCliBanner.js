@@ -1,14 +1,41 @@
 'use strict';
 
 /**
- * Shared Decrypt.team phone-worker CLI / curl banner.
+ * Shared phone-worker CLI / curl banner.
  * Used by scripts/phone-worker.sh (via node -e) and Express GET /cli.
+ * Brands: delvek (delvek.bot) · decryptTeam (decrypt.team) · airshare
  */
 
 // Plain strings only (avoid template literals — ASCII may include backticks).
 const HANDLE = 'Mrzefv';
-const WORDMARK = 'DECRYPT.TEAM';
-const TAGLINE = 'fairplay from the web';
+const BRANDS = {
+  delvek: {
+    wordmark: 'DELVEK.BOT',
+    tagline: 'fairplay from the web',
+    defaultBase: 'https://delvek.bot'
+  },
+  decryptTeam: {
+    wordmark: 'DECRYPT.TEAM',
+    tagline: 'fairplay from the web',
+    defaultBase: 'https://decrypt.team'
+  },
+  airshare: {
+    wordmark: 'AIRSHARE.LOL',
+    tagline: 'fairplay from the web',
+    defaultBase: 'https://airshare.lol'
+  }
+};
+
+// Back-compat defaults (decrypt.team historical).
+const WORDMARK = BRANDS.decryptTeam.wordmark;
+const TAGLINE = BRANDS.decryptTeam.tagline;
+
+function resolveBrand(brand) {
+  const key = String(brand || 'decryptTeam');
+  if (key === 'delvek' || key === 'delvek.bot' || key === 'delvekBot') return BRANDS.delvek;
+  if (key === 'airshare' || key === 'airshare.lol') return BRANDS.airshare;
+  return BRANDS.decryptTeam;
+}
 
 // Big monospace “Mrzefv” wordmark (# only — survives curl / log panels).
 const HANDLE_ART = [
@@ -29,45 +56,50 @@ function padCenter(text, width) {
   return ' '.repeat(left) + s;
 }
 
-function brandWidth() {
-  return HANDLE_ART.reduce((n, line) => Math.max(n, line.length), Math.max(WORDMARK.length, TAGLINE.length));
+function brandWidth(wordmark, tagline) {
+  const wm = wordmark || WORDMARK;
+  const tg = tagline || TAGLINE;
+  return HANDLE_ART.reduce((n, line) => Math.max(n, line.length), Math.max(wm.length, tg.length));
 }
 
-function snailBrandHtml() {
+function snailBrandHtml(opts = {}) {
+  const b = resolveBrand(opts.brand);
   const esc = (s) => String(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-  const width = brandWidth();
+  const width = brandWidth(b.wordmark, b.tagline);
   const rule = '─'.repeat(Math.max(20, width));
-  const markPad = ' '.repeat(Math.max(0, Math.floor((width - WORDMARK.length) / 2)));
-  const tagPad = ' '.repeat(Math.max(0, Math.floor((width - TAGLINE.length) / 2)));
+  const markPad = ' '.repeat(Math.max(0, Math.floor((width - b.wordmark.length) / 2)));
+  const tagPad = ' '.repeat(Math.max(0, Math.floor((width - b.tagline.length) / 2)));
   return [
     '<span class="art">' + HANDLE_ART.map(esc).join('\n') + '</span>',
     '',
-    markPad + '<span class="wordmark">' + esc(WORDMARK) + '</span>',
-    tagPad + '<span class="tag">' + esc(TAGLINE) + '</span>',
+    markPad + '<span class="wordmark">' + esc(b.wordmark) + '</span>',
+    tagPad + '<span class="tag">' + esc(b.tagline) + '</span>',
     '<span class="rule">' + rule + '</span>'
   ].join('\n');
 }
 
-function snailArt({ color = false } = {}) {
+function snailArt({ color = false, brand } = {}) {
+  const b = resolveBrand(brand);
   const orange = color ? '\u001b[38;2;255;122;40m' : '';
   const dim = color ? '\u001b[38;2;143;138;130m' : '';
   const bold = color ? '\u001b[1m' : '';
   const reset = color ? '\u001b[0m' : '';
-  const width = brandWidth();
+  const width = brandWidth(b.wordmark, b.tagline);
   return [
     '',
     orange + HANDLE_ART.join('\n') + reset,
-    `${bold}${orange}${padCenter(WORDMARK, width)}${reset}`,
-    `${dim}${padCenter(TAGLINE, width)}${reset}`,
+    `${bold}${orange}${padCenter(b.wordmark, width)}${reset}`,
+    `${dim}${padCenter(b.tagline, width)}${reset}`,
     ''
   ].join('\n');
 }
 
-function cliCommands(base = 'https://decrypt.team') {
-  const b = String(base || 'https://decrypt.team').replace(/\/$/, '');
+function cliCommands(base, brand) {
+  const bBrand = resolveBrand(brand);
+  const b = String(base || bBrand.defaultBase).replace(/\/$/, '');
   return [
     `Base  ${b}`,
     '',
@@ -106,8 +138,8 @@ function cliCommands(base = 'https://decrypt.team') {
   ].join('\n');
 }
 
-function helpText(base, { color = false } = {}) {
-  return snailArt({ color }) + '\n' + cliCommands(base);
+function helpText(base, { color = false, brand } = {}) {
+  return snailArt({ color, brand }) + '\n' + cliCommands(base, brand);
 }
 
 function wantsPlainText(req) {
@@ -129,6 +161,8 @@ module.exports = {
   SNAIL_LINES,
   WORDMARK,
   TAGLINE,
+  BRANDS,
+  resolveBrand,
   snailArt,
   snailBrandHtml,
   cliCommands,

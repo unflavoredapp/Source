@@ -310,6 +310,8 @@ module.exports = {
   looksLikeStoreURL,
   searchCatalog,
   lookupById,
+  lookupByBundle,
+
   resolveApp,
   getAppVersions
 };

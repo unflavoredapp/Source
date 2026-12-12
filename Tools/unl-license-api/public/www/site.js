@@ -34,8 +34,10 @@ function render() {
     <p class="tag">DEVICE PASS · AS License · sign, decrypt, and install on your terms.</p>
     <div class="cta">
       <a class="btn" href="/v1/decrypt">Decrypt</a>
-      <a class="btn ghost" href="/team">Decrypt.team</a>
+      <a class="btn ghost" href="/boot/">a-Shell boot</a>
+      <a class="btn ghost" href="https://delvek.net">DELvEK.NET</a>
       <a class="btn ghost" href="https://delvek.bot">DELvEK.bot</a>
+      <a class="btn ghost" href="/team">Decrypt.team</a>
       <a class="btn ghost" href="/panel/">AS Admin</a>
     </div>
     <footer>Powered by DELvEK.bot</footer>

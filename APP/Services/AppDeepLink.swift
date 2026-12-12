@@ -3,7 +3,8 @@ import Foundation
 @MainActor
 enum AppDeepLink {
     static func handle(_ url: URL) {
-        guard url.scheme == "bambooapp", url.host == "tab" else { return }
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard ["bambooapp", "airshare", "delvek"].contains(scheme), url.host == "tab" else { return }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard let name = items.first(where: { $0.name == "name" })?.value,
               let tab = TabEnum(rawValue: name) else { return }

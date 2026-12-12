@@ -22,7 +22,7 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// Accent for role chips — Administrator renders in red.
+    /// Accent for role chips — Administration renders in red.
     var titleColor: Color {
         switch self {
         case .operatorRole: return .red
@@ -36,7 +36,7 @@ enum UnLPrivilege: String, Codable, CaseIterable, Identifiable {
 /// Local install fingerprint + license code minted once per sideload.
 /// Never includes Apple ID or password.
 struct InstallFingerprintLog: Codable, Equatable {
-    /// Public license / tracking code — `DB-XXXXXX-XX` (e.g. `DB-3BXVVV-TY`; legacy `MS-…` / `AS-…` / `UnL-…` still valid).
+    /// Public identity / tracking code — `DB-XXXXXX-XX` (legacy `AS-…` / `UnL-…` still valid).
     let code: String
     /// Same as `code` (kept for older payloads that stored a separate core).
     let core: String
@@ -51,7 +51,7 @@ struct InstallFingerprintLog: Codable, Equatable {
     let timezone: String
     let seedA: String
     let seedB: String
-    /// Internal sealed hex (not shown in the public DB License code).
+    /// Internal sealed hex (not shown in the public AS License code).
     let sealA: String
     let sealB: String
 
@@ -124,44 +124,36 @@ struct InstallFingerprintLog: Codable, Equatable {
     }
 
     static func shortCode(from value: String) -> String? {
+        // DB-XXXXXX-XX (current) · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX
         let parts = value.split(separator: "-").map(String.init)
-        guard parts.count >= 3 else { return nil }
-        switch parts[0].uppercased() {
-        case "DB", "MS":
-            // Current DB-XXXXXX-XX (exactly 12 chars); legacy MS-… remaps to DB-.
-            let body = String(parts[1].prefix(6)).uppercased()
-            let tail = String(parts[2].prefix(2)).uppercased()
-            guard body.count == 6, tail.count == 2,
-                  body.unicodeScalars.allSatisfy(isLicenseCodeScalar),
-                  tail.unicodeScalars.allSatisfy(isLicenseCodeScalar)
-            else { return nil }
-            let code = "\(AirShareBrand.licenseCodePrefix)-\(body)-\(tail)"
-            guard code.count == AirShareBrand.licenseCodeLength else { return nil }
-            return code
+        guard parts.count >= 2 else { return nil }
+        let rawPrefix = parts[0].uppercased()
+
+        if rawPrefix == "DB" {
+            // DB-EGXLBK-00
+            guard parts.count >= 3 else { return nil }
+            let a = String(parts[1].prefix(6)).uppercased()
+            let b = String(parts[2].prefix(2)).uppercased()
+            guard a.count == 6, b.count == 2 else { return nil }
+            return "DB-\(a)-\(b)"
+        }
+
+        guard parts.count >= 4 else { return nil }
+        let prefix: String
+        switch rawPrefix {
         case "AS":
-            // Legacy AS-XXXXX-XXX-XX — keep prefix so server census matches.
-            guard parts.count >= 4 else { return nil }
-            let a = String(parts[1].prefix(5)).uppercased()
-            let b = String(parts[2].prefix(3)).uppercased()
-            let c = String(parts[3].prefix(2)).uppercased()
-            guard a.count == 5, b.count == 3, c.count == 2 else { return nil }
-            return "AS-\(a)-\(b)-\(c)"
+            prefix = "AS"
         case "UNL":
-            // Legacy UnL-XXXXX-XXX-XX
-            guard parts.count >= 4 else { return nil }
-            let a = String(parts[1].prefix(5)).uppercased()
-            let b = String(parts[2].prefix(3)).uppercased()
-            let c = String(parts[3].prefix(2)).uppercased()
-            guard a.count == 5, b.count == 3, c.count == 2 else { return nil }
-            return "UnL-\(a)-\(b)-\(c)"
+            // Preserve legacy casing for already-minted DEVICE PASS codes.
+            prefix = "UnL"
         default:
             return nil
         }
-    }
-
-    /// A–Z / 0–9 for the compact DB code body (matches `DB-3BXVVV-TY`).
-    private static func isLicenseCodeScalar(_ scalar: UnicodeScalar) -> Bool {
-        (scalar >= "0" && scalar <= "9") || (scalar >= "A" && scalar <= "Z")
+        let a = String(parts[1].prefix(5)).uppercased()
+        let b = String(parts[2].prefix(3)).uppercased()
+        let c = String(parts[3].prefix(2)).uppercased()
+        guard a.count == 5, b.count == 3, c.count == 2 else { return nil }
+        return "\(prefix)-\(a)-\(b)-\(c)"
     }
 }
 
@@ -297,10 +289,7 @@ final class InstallFingerprintStore: ObservableObject {
 
     func copyFullLog() {
         let text = log.displayLines.map { "\($0.0): \($0.1)" }.joined(separator: "\n")
-        UIPasteboard.general.string = DiagnosticRedactor.sanitize(
-            text,
-            secrets: [log.code].filter { !$0.isEmpty }
-        )
+        UIPasteboard.general.string = text
         SoundEffects.play(.copy)
     }
 
@@ -701,9 +690,10 @@ final class InstallFingerprintStore: ObservableObject {
     // MARK: - Mint
 
     private static func mint() -> InstallFingerprintLog {
-        // Two random seeds → sealed into DB-XXXXXX-XX (exactly 12 chars, e.g. DB-3BXVVV-TY).
+        // Two random seeds → sealed into DB-XXXXXX-XX (e.g. DB-EGXLBK-00).
         let seedA = randomHex(bytes: 4)
         let seedB = randomHex(bytes: 4)
+        let head = String(randomHex(bytes: 3).prefix(6)) // XXXXXX
 
         let bundleID = Bundle.main.bundleIdentifier ?? AirShareBrand.bundleID
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -717,6 +707,7 @@ final class InstallFingerprintStore: ObservableObject {
 
         // Payload used for the seal — never Apple ID / password.
         let material = [
+            head,
             seedA,
             seedB,
             bundleID,
@@ -730,13 +721,9 @@ final class InstallFingerprintStore: ObservableObject {
             String(Int(mintedAt.timeIntervalSince1970))
         ].joined(separator: "|")
 
-        let sealBytes = sealedBytes(material: material, seedA: seedA, seedB: seedB)
-        let sealA = sealBytes.prefix(4).map { String(format: "%02X", $0) }.joined()
-        let sealB = sealBytes.dropFirst(4).prefix(4).map { String(format: "%02X", $0) }.joined()
-        let body = base36Segment(from: sealBytes, offset: 0, length: 6)
-        let tail = base36Segment(from: sealBytes, offset: 6, length: 2)
-        let code = "\(AirShareBrand.licenseCodePrefix)-\(body)-\(tail)"
-        precondition(code.count == AirShareBrand.licenseCodeLength)
+        let (sealA, sealB) = sealedHexPair(material: material, seedA: seedA, seedB: seedB)
+        let tail = String(sealB.prefix(2))
+        let code = "\(AirShareBrand.licenseCodePrefix)-\(head)-\(tail)"
 
         return InstallFingerprintLog(
             code: code,
@@ -757,25 +744,17 @@ final class InstallFingerprintStore: ObservableObject {
         )
     }
 
-    /// Encrypt/HMAC the two random seeds into seal bytes for the public MS segments.
-    private static func sealedBytes(material: String, seedA: String, seedB: String) -> [UInt8] {
+    /// Encrypt/HMAC the two random seeds; truncated into the xxx / xx public segments.
+    private static func sealedHexPair(material: String, seedA: String, seedB: String) -> (String, String) {
         let key = SymmetricKey(data: SHA256.hash(data: sealMaterial))
         var payload = Data(material.utf8)
         payload.append(Data(seedA.utf8))
         payload.append(Data(seedB.utf8))
         let mac = HMAC<SHA256>.authenticationCode(for: payload, using: key)
-        return Array(mac)
-    }
-
-    private static let licenseAlphabet = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-
-    /// Map seal bytes into A–Z0–9 segments (`DB-3BXVVV-TY` shape).
-    private static func base36Segment(from bytes: [UInt8], offset: Int, length: Int) -> String {
-        guard !bytes.isEmpty, length > 0 else { return String(repeating: "0", count: length) }
-        return String((0..<length).map { i in
-            let b = bytes[(offset + i) % bytes.count]
-            return licenseAlphabet[Int(b) % licenseAlphabet.count]
-        })
+        let bytes = Array(mac)
+        let a = bytes.prefix(4).map { String(format: "%02X", $0) }.joined()
+        let b = bytes.dropFirst(4).prefix(4).map { String(format: "%02X", $0) }.joined()
+        return (a, b)
     }
 
     private static func randomHex(bytes: Int) -> String {

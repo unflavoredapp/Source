@@ -10,8 +10,8 @@ enum AirShareBrand {
     /// Partner / repo site (trusted daily uploads).
     static let delvekURL = URL(string: "https://delvek.net")!
     static let delvekDomain = "DELvEK.net"
-    /// AS License / update / admin API origin (still served from airshare.lol infra).
-    static let apiBaseURL = URL(string: "https://airshare.lol")!
+    /// License / update / admin / website-decrypt worker API (same host as web decrypt).
+    static let apiBaseURL = URL(string: "https://delvek.bot")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
     static var updatesURL: URL { apiBaseURL.appendingPathComponent("updates") }
     /// AirGuide on-device help pack (`GET /guide`).
@@ -29,12 +29,11 @@ enum AirShareBrand {
     static let userAgentPrefix = "DELvEK"
     /// Product name for the install license / DEVICE PASS.
     static let licenseName = "DB License"
-    /// Public code prefix — `DB-XXXXXX-XX` e.g. `DB-3BXVVV-TY` (legacy `MS-…` / `AS-…` / `UnL-…` still accepted).
+    /// Public code prefix — `DB-XXXXXX-XX` (legacy `MS-…` / `AS-…` / `UnL-…` still accepted).
     static let licenseCodePrefix = "DB"
-    /// Exact public code shape length including dashes (`DB-3BXVVV-TY` → 12).
+    /// Exact public code shape length including dashes (`DB-EGXLBK-00` → 12).
     static let licenseCodeLength = 12
-    /// Settings console label — plain role name, no brand prefix.
-    static let adminName = "Admin"
+    static let adminName = "DB Admin"
     /// Device install id label shown in Settings support footer.
     static let deviceIdLabel = "DBID"
 

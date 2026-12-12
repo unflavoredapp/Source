@@ -542,6 +542,47 @@ main.decrypt {
   background: var(--accent);
   transition: width 0.25s ease-out;
 }
+.decrypt .phone-license {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255,255,255,0.03);
+  padding: 12px 14px;
+  margin: 0 0 14px;
+}
+.decrypt .phone-license label {
+  display: block;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted, #8f8a82);
+  margin-bottom: 8px;
+}
+.decrypt .phone-license .row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.decrypt .phone-license input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0a0a0b;
+  color: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92rem;
+  padding: 10px 12px;
+}
+.decrypt .phone-license .hint {
+  margin: 8px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted, #8f8a82);
+  line-height: 1.4;
+}
+.decrypt .phone-license .hint strong {
+  color: #d7d2c8;
+  font-weight: 600;
+}
 .decrypt .license-card {
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -1573,14 +1614,26 @@ const ICON_DECRYPT = `
 </svg>`.trim();
 
 function render(opts = {}) {
-  const decryptTeam = opts.decryptTeam === true;
-  const pageTitle = decryptTeam ? 'Decrypt · Decrypt.team' : 'Decrypt · AirShare.lol';
-  const brandHtml = decryptTeam
-    ? 'Decrypt<span>.team</span>'
-    : 'Air<span>Share</span>.lol';
-  const editionLabel = decryptTeam ? 'Decrypt.team edition' : 'AirShare edition';
-  const themeColor = decryptTeam ? '#000000' : '#0a0a0b';
-  const teamBlack = decryptTeam
+  // brand: 'delvek' | 'decryptTeam' | 'airshare' (legacy decryptTeam bool still honored)
+  const brand = opts.brand
+    || (opts.decryptTeam === true ? 'decryptTeam' : 'airshare');
+  const decryptTeam = brand === 'decryptTeam';
+  const delvekBot = brand === 'delvek';
+  const teamBrowse = decryptTeam || delvekBot;
+  const pageTitle = delvekBot
+    ? 'Decrypt · Delvek.bot'
+    : (decryptTeam ? 'Decrypt · Decrypt.team' : 'Decrypt · AirShare.lol');
+  const brandHtml = delvekBot
+    ? 'DELvEK<span>.bot</span>'
+    : (decryptTeam ? 'Decrypt<span>.team</span>' : 'Air<span>Share</span>.lol');
+  const editionLabel = delvekBot
+    ? 'Delvek.bot edition'
+    : (decryptTeam ? 'Decrypt.team edition' : 'AirShare edition');
+  const poweredBy = delvekBot
+    ? 'Powered by Delvek.bot'
+    : (decryptTeam ? 'Powered by Decrypt.Team' : 'Powered by AirShare.lol');
+  const themeColor = teamBrowse ? '#000000' : '#0a0a0b';
+  const teamBlack = teamBrowse
     ? `
 html, body { background: #000 !important; }
 body {
@@ -1596,8 +1649,22 @@ body {
   const markHtml = decryptTeam
     ? '<img src="/assets/decrypt-team-logo.png?v=8" width="42" height="42" alt="Decrypt.team" />'
     : MARK_SVG;
-  const logBrandHtml = snailBrandHtml();
+  const logBrandHtml = snailBrandHtml({ brand });
   const logBrandJson = JSON.stringify(logBrandHtml);
+  const heroHtml = decryptTeam
+    ? `
+      <header class="team-hero">
+        <img src="/assets/decrypt-team-logo.png?v=8" width="320" height="320" alt="Decrypt.team" />
+        <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
+      </header>`
+    : (delvekBot
+      ? `
+      <header class="team-hero">
+        <div class="delvek-hero-mark" aria-hidden="true">${MARK_SVG}</div>
+        <h1 class="delvek-hero-title">DELvEK<span>.bot</span></h1>
+        <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
+      </header>`
+      : '');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1610,28 +1677,36 @@ body {
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
-  <style>${pageStyles}${teamBlack}</style>
+  <style>${pageStyles}${teamBlack}
+.delvek-hero-mark { width: 96px; height: 96px; margin: 0 auto 0.75rem; color: #38f259; }
+.delvek-hero-mark svg { width: 100%; height: 100%; display: block; }
+.delvek-hero-title {
+  margin: 0 0 0.65rem;
+  font-family: "Bebas Neue", Impact, sans-serif;
+  font-size: clamp(2.4rem, 12vw, 3.6rem);
+  letter-spacing: 0.06em;
+  color: #fff;
+  text-align: center;
+}
+.delvek-hero-title span { color: #38f259; }
+</style>
 </head>
 <body>
-  <main class="decrypt${decryptTeam ? ' team-browse' : ''}" id="decryptMain">
+  <main class="decrypt${teamBrowse ? ' team-browse' : ''}" id="decryptMain">
     <div class="top">
       <div class="mark">${markHtml}</div>
       <div class="brand">${brandHtml}</div>
     </div>
 
     <section id="browseView">
-      ${decryptTeam ? `
-      <header class="team-hero">
-        <img src="/assets/decrypt-team-logo.png?v=8" width="320" height="320" alt="Decrypt.team" />
-        <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
-      </header>` : ''}
+      ${heroHtml}
       <div class="search-panel">
         <label for="query">Find an app</label>
         <div class="row">
-          <input id="query" type="search" placeholder="${decryptTeam ? 'Search App Store apps' : 'App name or App Store URL'}" autocomplete="off" />
+          <input id="query" type="search" placeholder="${teamBrowse ? 'Search App Store apps' : 'App name or App Store URL'}" autocomplete="off" />
           <button class="btn" id="searchBtn" type="button">Search</button>
         </div>
-        <p class="hint">${decryptTeam
+        <p class="hint">${teamBrowse
     ? 'Tap an app for versions and decrypt.'
     : 'Shows matching apps — tap one for the full detail page, versions, and decrypt.'}</p>
         <div id="searchErr" class="err" hidden></div>
@@ -1662,7 +1737,7 @@ body {
         </details>
         <details>
           <summary>Upload failed</summary>
-          <p>The phone finished decrypt work but could not ship the IPA. Keep AirShare open on Wi‑Fi and tap Decrypt again.</p>
+          <p>The phone finished decrypt work but could not ship the IPA. Keep ${delvekBot ? 'Delvek' : (decryptTeam ? 'the phone app' : 'AirShare')} open on Wi‑Fi and tap Decrypt again.</p>
         </details>
         <details>
           <summary>Logs &amp; privacy</summary>
@@ -1822,7 +1897,7 @@ body {
           <span class="cap">Decrypt</span>
         </button>
         <div class="dock-center">
-          <div class="powered" id="dockPowered">Powered by Decrypt.Team</div>
+          <div class="powered" id="dockPowered">${poweredBy}</div>
         </div>
         <button type="button" class="dock-btn" id="dockDownload" title="Download" disabled>
           ${ICON_DOWNLOAD}
@@ -1852,6 +1927,9 @@ body {
 
   const $ = (id) => document.getElementById(id);
   const isDecryptTeam = ${decryptTeam ? 'true' : 'false'};
+  const isDelvekBot = ${delvekBot ? 'true' : 'false'};
+  const isTeamBrowse = ${teamBrowse ? 'true' : 'false'};
+  const POWERED_BY = ${JSON.stringify(poweredBy)};
   const browseView = $('browseView');
   const detailView = $('detailView');
   const appsEl = $('apps');
@@ -1899,8 +1977,11 @@ body {
   const uploadMeterFill = $('uploadMeterFill');
   const uploadMeterPct = $('uploadMeterPct');
   const uploadMeterLabel = $('uploadMeterLabel');
-  // Fixed phone AS License for this site — no UI prompt.
-  const HARDCODED_AS_CODE = 'AS-A914F-5A4-51';
+  // Site owner phone worker — same model as decrypt.team.
+  // Every visitor queues to this license; the owner's Delvek/AirShare phone claims jobs.
+  const OWNER_WORKER_CODE = ${delvekBot
+    ? "'DB-EGXLBK-00'"
+    : "'AS-A914F-5A4-51'"};
   const STAGE_ORDER = ['prepare', 'decrypt', 'pack', 'verify'];
   const STAGE_LABELS = {
     prepare: 'Preparing package',
@@ -2060,7 +2141,7 @@ body {
       setTimeout(() => { if (btn) btn.textContent = 'Copy'; }, 1200);
       return;
     }
-    const secrets = [HARDCODED_AS_CODE, jobId].filter(Boolean);
+    const secrets = [OWNER_WORKER_CODE, jobId].filter(Boolean);
     const clean = redactDiagnosticText(raw, secrets);
     try {
       await navigator.clipboard.writeText(clean);
@@ -2153,7 +2234,7 @@ body {
   async function refreshHistoryFromServer() {
     try {
       const data = await api(
-        '/v1/web/decrypt/history?code=' + encodeURIComponent(HARDCODED_AS_CODE) + '&limit=' + HISTORY_LIMIT
+        '/v1/web/decrypt/history?code=' + encodeURIComponent(OWNER_WORKER_CODE) + '&limit=' + HISTORY_LIMIT
       );
       const items = (data && data.items) || [];
       const mapped = items.map((job) => ({
@@ -2215,7 +2296,7 @@ body {
       showErr('syncErr', (err && err.message) || 'Could not reopen that job');
     }
   }
-  dockPowered.textContent = 'Powered by Decrypt.Team';
+  dockPowered.textContent = POWERED_BY;
 
   function parseChunkProgress(msg) {
     const text = String(msg || '');
@@ -2510,7 +2591,7 @@ body {
     const text = String(app.description || '').trim();
     if (!text) {
       return [
-        'Decrypt on your AirShare phone',
+        ${delvekBot ? "'Decrypt on your Delvek phone'," : (decryptTeam ? "'Decrypt on your phone'," : "'Decrypt on your AirShare phone',")}
         'Pick any listed version',
         'IPA uploads back here when finished'
       ];
@@ -2537,7 +2618,7 @@ body {
     exitRunMode();
     browseView.classList.remove('hidden');
     detailView.classList.add('hidden');
-    if (isDecryptTeam) document.getElementById('decryptMain')?.classList.add('team-browse');
+    if (isTeamBrowse) document.getElementById('decryptMain')?.classList.add('team-browse');
     dock.hidden = true;
     pickedVersionEl.hidden = true;
     versionsEl.hidden = false;
@@ -3135,7 +3216,7 @@ body {
       showVersionsList();
       return;
     }
-    const code = HARDCODED_AS_CODE;
+    const code = OWNER_WORKER_CODE;
     const versionString = (selectedVersion && selectedVersion.versionString)
       || selectedApp.version
       || null;

@@ -1,6 +1,6 @@
 # AS License API
 
-Maps minted install IDs (`AS-XXXXX-XXX-XX`, legacy `UnL-…`) to roles for the iOS app, tracks every sideloaded install + bound Apple IDs, publishes the app update feed, and lets you attach signing certificates to premium accounts.
+Maps minted install IDs (`DB-XXXXXX-XX` e.g. `DB-EGXLBK-00`, legacy `AS-…` / `UnL-…`) to roles for the iOS app, tracks every sideloaded install + bound Apple IDs, publishes the app update feed, and lets you attach signing certificates to premium accounts.
 
 Live on the VPS at `127.0.0.1:3010`, proxied as `https://airshare.lol/...`.
 
@@ -28,7 +28,9 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `POST` | `/v1/register` | no | First launch after mint — register AS License code as a new install |
 | `POST` | `/v1/heartbeat` | no | Ongoing census ping (also registers if `/v1/register` never landed) |
 | `POST` | `/v1/appleid` | no | After Apple ID login — bind **email** + optional Apple name fields to that AS License code; records IP history |
-| `GET` | `/v1/certificates` | AS License code header | Premium installs pull admin-attached `.p12` + profile |
+| `GET` | `/v1/certificates` | AS License code header | Pull account-attached `.p12` + profile |
+| `PUT` | `/v1/certificates` | AS License code header | User attaches own `.p12` + profile (persists on account) |
+| `DELETE` | `/v1/certificates/:id` | AS License code header | Remove an attached cert from the account |
 | `GET` | `/license/:code` | no | Role lookup (unknown → `standard`) |
 | `GET` | `/admin/users` | bearer | Full census: installs, Apple IDs, roles, certs, per-code event logs |
 | `GET` | `/admin/users/:code` | bearer | One install summary (+ `events` / `logs`) |
@@ -167,7 +169,11 @@ pm2 start start.sh --name unl-license-api
 pm2 save
 ```
 
-Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/decrypt`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `airshare.lol` to `127.0.0.1:3010`.
+Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/boot`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `airshare.lol` to `127.0.0.1:3010`.
+
+**delvek.bot search → decrypt:** also ProxyPass `/decrypt`, `/assets`, `/team`, `/web`, `/cli`, `/worker`, `/platform`, and `/store` (see `apache-delvek.bot.conf.example`). Without those, `https://delvek.bot/decrypt?id=…` is an Apache filesystem 404 even though Node serves the page — use `/v1/decrypt` / `/panel/decrypt` as a temporary workaround. Apply the same lines to the certbot `*-le-ssl.conf` on `:443`, then `sudo systemctl reload apache2`.
+
+**DELvEK boot (a-Shell):** `GET /boot/` serves `public/boot/` (`install.sh`, `delvek-boot.zip`, `latest.json`). Public install line prefers `https://delvek.net/boot/install.sh` (Hostinger mirror of `Tools/delvek-boot/site/boot/`); this host is the live fallback at `https://airshare.lol/boot/install.sh`.
 
 Use `apache-airshare.lol.conf.example` as the vhost template, then issue TLS:
 
@@ -275,4 +281,30 @@ certbot --apache -d airshare.lol -d www.airshare.lol \
 
 certbot certificates
 certbot renew --dry-run
+```
+
+## OTA host: sign.delvek.net
+
+Dedicated HTTPS hostname for delvek-boot IPA staging (`PUT /v1/boot/stage` → `itms-services` manifest/IPA URLs). Use `apache-sign.delvek.net.conf.example` (proxies `/v1`, `/boot`, `/health` → `127.0.0.1:3010`).
+
+1. **DNS** — A record `sign.delvek.net` → the VPS public IP. Must **not** go through Hostinger CDN/proxy (ACME + large IPA uploads need a direct Apache hit).
+2. **Apache + certbot**
+
+```bash
+sudo cp apache-sign.delvek.net.conf.example \
+  /etc/apache2/sites-available/sign.delvek.net.conf
+sudo a2ensite sign.delvek.net
+sudo a2enmod proxy proxy_http headers ssl rewrite
+sudo systemctl reload apache2
+sudo certbot --apache -d sign.delvek.net \
+  --non-interactive --agree-tos --email admin@delvek.net --redirect
+```
+
+3. **Env** — in `/opt/unl-license-api/.env` set `UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net`, then `pm2 restart unl-license-api`. Staged `ipaUrl` / `manifestUrl` / `itms` links will use this base.
+
+Confirm:
+
+```bash
+curl -sS https://sign.delvek.net/health
+# expect: {"ok":true,...}
 ```

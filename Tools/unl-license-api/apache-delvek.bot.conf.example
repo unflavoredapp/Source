@@ -1,0 +1,85 @@
+# Example Apache vhost for DELvEK.bot
+# Public site + a-Shell boot → unl-license-api (127.0.0.1:3010)
+# Legacy decrypt worker panel API stays on 127.0.0.1:3000 under /api/
+#
+# After editing, copy into BOTH the HTTP and SSL sites (certbot’s
+# delvek.bot-le-ssl.conf is what serves :443). Missing ProxyPass lines
+# for /decrypt|/assets make https://delvek.bot/decrypt return Apache 404
+# even when Node is fine (workaround: /v1/decrypt or /panel/decrypt).
+#
+#   sudo cp apache-delvek.bot.conf.example /etc/apache2/sites-available/delvek.bot.conf
+#   # merge the same ProxyPass block into delvek.bot-le-ssl.conf
+#   sudo systemctl reload apache2
+
+<VirtualHost *:80>
+    ServerName delvek.bot
+    ServerAlias www.delvek.bot
+    DocumentRoot /var/www/delvek.bot
+
+    ProxyPreserveHost On
+    ProxyRequests Off
+    ProxyTimeout 3600
+    RequestHeader set X-Forwarded-Proto "http" early
+    LimitRequestBody 0
+
+    ProxyPass        /api/         http://127.0.0.1:3000/api/
+    ProxyPassReverse /api/         http://127.0.0.1:3000/api/
+    ProxyPass        /panel.css    http://127.0.0.1:3000/panel.css
+    ProxyPassReverse /panel.css    http://127.0.0.1:3000/panel.css
+    ProxyPass        /bot-panel/   http://127.0.0.1:3000/
+    ProxyPassReverse /bot-panel/   http://127.0.0.1:3000/
+
+    ProxyPass        /boot         http://127.0.0.1:3010/boot
+    ProxyPassReverse /boot         http://127.0.0.1:3010/boot
+    # Mac-ADI anisette-v3 failover (FairPlayedWork dependency)
+    ProxyPass        /anisette     http://127.0.0.1:3010/anisette
+    ProxyPassReverse /anisette     http://127.0.0.1:3010/anisette
+    RewriteEngine On
+    RewriteCond %{HTTP:Upgrade} =websocket [NC]
+    RewriteRule ^/anisette/(.*)    ws://127.0.0.1:3010/anisette/$1 [P,L]
+    ProxyPass        /license      http://127.0.0.1:3010/license
+    ProxyPassReverse /license      http://127.0.0.1:3010/license
+    ProxyPass        /admin        http://127.0.0.1:3010/admin
+    ProxyPassReverse /admin        http://127.0.0.1:3010/admin
+    ProxyPass        /updates      http://127.0.0.1:3010/updates
+    ProxyPassReverse /updates      http://127.0.0.1:3010/updates
+    ProxyPass        /health       http://127.0.0.1:3010/health
+    ProxyPassReverse /health       http://127.0.0.1:3010/health
+    ProxyPass        /v1           http://127.0.0.1:3010/v1
+    ProxyPassReverse /v1           http://127.0.0.1:3010/v1
+    ProxyPass        /panel        http://127.0.0.1:3010/panel
+    ProxyPassReverse /panel        http://127.0.0.1:3010/panel
+    # App detail + Call Phone (site-delvek search hits → /decrypt?id=)
+    ProxyPass        /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPassReverse /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPass        /assets       http://127.0.0.1:3010/assets
+    ProxyPassReverse /assets       http://127.0.0.1:3010/assets
+    ProxyPass        /team         http://127.0.0.1:3010/team
+    ProxyPassReverse /team         http://127.0.0.1:3010/team
+    ProxyPass        /web          http://127.0.0.1:3010/web
+    ProxyPassReverse /web          http://127.0.0.1:3010/web
+    ProxyPass        /cli          http://127.0.0.1:3010/cli
+    ProxyPassReverse /cli          http://127.0.0.1:3010/cli
+    ProxyPass        /worker       http://127.0.0.1:3010/worker
+    ProxyPassReverse /worker       http://127.0.0.1:3010/worker
+    ProxyPass        /platform     http://127.0.0.1:3010/platform
+    ProxyPassReverse /platform     http://127.0.0.1:3010/platform
+    ProxyPass        /store        http://127.0.0.1:3010/store
+    ProxyPassReverse /store        http://127.0.0.1:3010/store
+    ProxyPass        /heartbeat    http://127.0.0.1:3010/heartbeat
+    ProxyPassReverse /heartbeat    http://127.0.0.1:3010/heartbeat
+    ProxyPass        /appleid      http://127.0.0.1:3010/appleid
+    ProxyPassReverse /appleid      http://127.0.0.1:3010/appleid
+    ProxyPass        /certificates http://127.0.0.1:3010/certificates
+    ProxyPassReverse /certificates http://127.0.0.1:3010/certificates
+    ProxyPass        /sightings    http://127.0.0.1:3010/sightings
+    ProxyPassReverse /sightings    http://127.0.0.1:3010/sightings
+
+    RewriteEngine On
+    RewriteRule ^/?$ http://127.0.0.1:3010/ [P,L]
+    RewriteRule ^/?index\.html$ http://127.0.0.1:3010/ [P,L]
+    ProxyPassReverse / http://127.0.0.1:3010/
+
+    ErrorLog ${APACHE_LOG_DIR}/delvek.bot-error.log
+    CustomLog ${APACHE_LOG_DIR}/delvek.bot-access.log combined
+</VirtualHost>
