@@ -34,6 +34,34 @@ module.exports = function mountWebDecryptWorker(deps) {
   const pendingJobWakeListeners = new Map();
   const WORKER_ONLINE_MS = 45 * 1000;
 
+  function dayKey(date = new Date()) {
+    const d = date instanceof Date ? date : new Date(date);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function ensurePlatform(db) {
+    if (!db.platform || typeof db.platform !== 'object' || Array.isArray(db.platform)) {
+      db.platform = {
+        totalVisitors: 0,
+        dayCounts: {},
+        online: {},
+        dylibInjections: 0
+      };
+    }
+    if (!db.platform.dayCounts || typeof db.platform.dayCounts !== 'object') {
+      db.platform.dayCounts = {};
+    }
+    if (!db.platform.online || typeof db.platform.online !== 'object') {
+      db.platform.online = {};
+    }
+    db.platform.totalVisitors = Number(db.platform.totalVisitors || 0) || 0;
+    db.platform.dylibInjections = Number(db.platform.dylibInjections || 0) || 0;
+    return db.platform;
+  }
+
   function publicPlatformStats(db, { session = '', touch = false } = {}) {
     const platform = ensurePlatform(db);
     const now = Date.now();
