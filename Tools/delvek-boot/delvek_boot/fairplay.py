@@ -6,6 +6,7 @@ Same idea as the app’s ``Documents/FairPlayedWork`` work area:
       manifest.json
       README.txt
       account.json     ← Apple ID session (email; password kept session-only in job)
+      deps/            ← inject dylibs (InAppPurchase.dylib)
       inbox/           ← decrypt jobs (adam / version / Apple ID + 2FA)
       work/            ← unpack / mremap staging (like in-app FairPlay)
       out/             ← decrypted IPAs
@@ -18,9 +19,12 @@ inside a-Shell, and not by opening the DELvEK app.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +35,9 @@ JOB_KIND = "fairplay-decrypt"
 # Match the native app’s FairPlay work directory name.
 FOLDER_NAME = "FairPlayedWork"
 
+IAP_DYLIB = "InAppPurchase.dylib"
+IAP_SHA256 = "74e6ea78541858bccc84a8742286bba57b78e1820ca5110f03fe04cc5afb4b2a"
+
 
 class FairPlayError(RuntimeError):
     pass
@@ -40,9 +47,123 @@ def fairplay_dir() -> Path:
     """Standalone on-device FairPlay folder (sibling under Documents — not the script)."""
     d = config.documents_dir() / FOLDER_NAME
     d.mkdir(parents=True, exist_ok=True)
-    for sub in ("inbox", "work", "out"):
+    for sub in ("inbox", "work", "out", "deps"):
         (d / sub).mkdir(parents=True, exist_ok=True)
     return d
+
+
+def deps_dir() -> Path:
+    d = fairplay_dir() / "deps"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def iap_dylib_path() -> Path:
+    return deps_dir() / IAP_DYLIB
+
+
+def iap_cdn_urls() -> list[str]:
+    if os.environ.get("DELVEK_IAP_URLS"):
+        return os.environ["DELVEK_IAP_URLS"].split()
+    return [
+        "https://delvek.bot/boot/deps/InAppPurchase.dylib",
+        "https://delvek.net/boot/deps/InAppPurchase.dylib",
+        "https://airshare.lol/boot/deps/InAppPurchase.dylib",
+    ]
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_bundled_iap() -> bytes | None:
+    """Load InAppPurchase.dylib from the package assets (zip or filesystem)."""
+    try:
+        import importlib.resources as resources
+
+        root = resources.files(__package__)
+        ref = root.joinpath("assets", IAP_DYLIB)
+        data = ref.read_bytes()
+        if data:
+            return data
+    except Exception:
+        pass
+    try:
+        path = Path(__file__).resolve().parent / "assets" / IAP_DYLIB
+        if path.is_file():
+            return path.read_bytes()
+    except OSError:
+        pass
+    return None
+
+
+def _write_iap(dest: Path, data: bytes) -> Path:
+    if _sha256_bytes(data) != IAP_SHA256:
+        raise FairPlayError(
+            f"{IAP_DYLIB} sha256 mismatch (expected {IAP_SHA256[:12]}…)"
+        )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(dest)
+    try:
+        os.chmod(dest, 0o644)
+    except OSError:
+        pass
+    return dest
+
+
+def ensure_iap_dylib(*, progress=None) -> Path:
+    """Install InAppPurchase.dylib into FairPlayedWork/deps (bundled asset or CDN)."""
+    dest = iap_dylib_path()
+    if dest.is_file():
+        try:
+            if _sha256_bytes(dest.read_bytes()) == IAP_SHA256:
+                return dest
+        except OSError:
+            pass
+
+    bundled = _read_bundled_iap()
+    if bundled is not None:
+        try:
+            return _write_iap(dest, bundled)
+        except FairPlayError:
+            if progress:
+                progress(f"bundled {IAP_DYLIB} hash mismatch — trying CDN")
+
+    errors: list[str] = []
+    for url in iap_cdn_urls():
+        if progress:
+            progress(f"fetch {url.rsplit('/', 1)[-1]}")
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": config.USER_AGENT, "Accept": "*/*"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = resp.read()
+            return _write_iap(dest, data)
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError, FairPlayError) as e:
+            host = url.split("://", 1)[-1].split("/", 1)[0]
+            errors.append(f"{host}: {e}")
+            continue
+
+    detail = "; ".join(errors[:3]) if errors else "no mirrors"
+    raise FairPlayError(f"could not install {IAP_DYLIB} ({detail})")
+
+
+def inject_spec(*, path: Path | None = None) -> dict[str, Any]:
+    p = path or iap_dylib_path()
+    return {
+        "name": IAP_DYLIB,
+        "path": f"Documents/{FOLDER_NAME}/deps/{IAP_DYLIB}",
+        "localPath": str(p),
+        "sha256": IAP_SHA256,
+        "weak": True,
+        "targets": ["."],
+        "builtin": True,
+    }
 
 
 def dependency_info() -> dict[str, Any]:
@@ -55,10 +176,19 @@ def dependency_info() -> dict[str, Any]:
         "runsInDelvekApp": False,
         "engine": "FairPlayedCore / mremap_encrypted (on-device folder)",
         "auth": "GrandSlam SRP + Mac-ADI anisette (trusted-device/SMS 2FA on demand)",
+        "inject": [inject_spec()],
+        "deps": {
+            IAP_DYLIB: {
+                "sha256": IAP_SHA256,
+                "path": f"Documents/{FOLDER_NAME}/deps/{IAP_DYLIB}",
+                "mirrors": iap_cdn_urls(),
+            }
+        },
         "note": (
             f"FairPlay lives in Documents/{FOLDER_NAME} on the device. "
             "The boot script signs in via GrandSlam (password only to Apple), "
-            "requests a 2FA code when Apple asks, then queues the job. "
+            "requests a 2FA code when Apple asks, then queues the job with "
+            f"{IAP_DYLIB} inject. "
             f"Requires iOS {MIN_IOS}+."
         ),
     }
@@ -67,6 +197,11 @@ def dependency_info() -> dict[str, Any]:
 def ensure_folder() -> Path:
     """Install / refresh the on-device FairPlay folder dependency."""
     root = fairplay_dir()
+    try:
+        ensure_iap_dylib()
+    except FairPlayError:
+        # Folder still usable; inject may be filled later when queuing.
+        pass
     (root / "manifest.json").write_text(
         json.dumps(dependency_info(), indent=2) + "\n", encoding="utf-8"
     )
@@ -86,13 +221,14 @@ def ensure_folder() -> Path:
                 "",
                 "Layout (same role as in-app FairPlayedWork):",
                 "  account.json  — Apple ID used for Store pulls",
+                f"  deps/         — inject ({IAP_DYLIB})",
                 "  inbox/        — decrypt jobs from `delvek`",
                 "  work/         — unpack / decrypt staging",
                 "  out/          — decrypted IPAs",
                 "",
                 "Flow: delvek → Decrypt → Apple ID → password →",
                 "      GrandSlam sign-in → request 2FA (if needed) → submit code →",
-                "      job in inbox/",
+                f"      job in inbox/ (+ {IAP_DYLIB} inject)",
                 "",
             ]
         )
@@ -105,7 +241,8 @@ def ensure_folder() -> Path:
         tip.write_text(
             f"FairPlay is not inside Delvek or the script.\n"
             f"On-device folder: Documents/{FOLDER_NAME}\n"
-            f"iOS {MIN_IOS}+ only.\n",
+            f"iOS {MIN_IOS}+ only.\n"
+            f"Inject: Documents/{FOLDER_NAME}/deps/{IAP_DYLIB}\n",
             encoding="utf-8",
         )
     except OSError:
@@ -180,6 +317,8 @@ def build_job(
         raise FairPlayError("Apple ID password required")
     if not adam_id or not version_id:
         raise FairPlayError("adamId / versionId required")
+    iap = ensure_iap_dylib()
+    inject = [inject_spec(path=iap)]
     return {
         "v": 1,
         "kind": JOB_KIND,
@@ -199,6 +338,7 @@ def build_job(
         "asCode": config.get_as_code() or "",
         "work": f"Documents/{FOLDER_NAME}/work",
         "out": f"Documents/{FOLDER_NAME}/out",
+        "inject": inject,
     }
 
 

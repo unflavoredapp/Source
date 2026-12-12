@@ -295,8 +295,41 @@ def screen_certs(script: list[str] | None) -> None:
         out(f"{RED}Unknown option{RESET}")
 
 
+def screen_home(script: list[str] | None) -> str | None:
+    """Home menu. Returns sideload / decrypt / update, or None to quit."""
+    while True:
+        out("What would you like to do?")
+        out("[1] Sideload")
+        out("[2] Decrypt")
+        out("[3] Update")
+        out("[q] Quit")
+        raw = prompt("> ", script)
+        if raw.lower() in ("q", "quit"):
+            return None
+        if not raw:
+            if script is not None and not script:
+                return None
+            try:
+                tty = sys.stdin.isatty()
+            except Exception:
+                tty = False
+            if script is None and not tty:
+                out(f"{RED}No keyboard yet (install ran from a pipe).{RESET}")
+                out(f"Type:  {WHITE}{BOLD}delvek{RESET}")
+                return None
+            out(f"{RED}Pick 1–3 or q{RESET}")
+            continue
+        if raw == "1":
+            return "sideload"
+        if raw == "2":
+            return "decrypt"
+        if raw == "3":
+            return "update"
+        out(f"{RED}Pick 1–3 or q{RESET}")
+
+
 def screen_auth(script: list[str] | None) -> bool:
-    """Return False to quit before Browse."""
+    """Login / Guest switcher (Sources → [m]). Back returns to Sources."""
     while True:
         out(f"{BOLD}Welcome{RESET}")
         saved = config.get_as_code()
@@ -307,10 +340,10 @@ def screen_auth(script: list[str] | None) -> bool:
         out(f"  {CYAN}[2]{RESET}  Guest     {DIM}browse + HTTPS install only{RESET}")
         if saved:
             out(f"  {CYAN}[x]{RESET}  Sign out  {DIM}clear saved license{RESET}")
-        out(f"  {CYAN}[q]{RESET}  Quit")
+        out(f"  {CYAN}[b]{RESET}  Back")
         raw = prompt("> ", script)
-        if raw.lower() in ("q", "quit"):
-            return False
+        if raw.lower() in ("b", "back", "q", "quit"):
+            return True
         if not raw:
             # Pipe/EOF (curl|sh) — don't treat as quit; tell them to relaunch.
             try:
@@ -379,8 +412,7 @@ def screen_sources(script: list[str] | None) -> dict | None:
             screen_certs(script)
             continue
         if raw.lower() in ("m", "c"):
-            if not screen_auth(script):
-                return None
+            screen_auth(script)
             continue
         if raw.isdigit():
             i = int(raw)
@@ -616,6 +648,12 @@ def _decrypt_on_device(
     except fairplay.FairPlayError as e:
         out(f"{RED}{e}{RESET}")
         return
+    inject = (job.get("inject") or [{}])[0] if isinstance(job.get("inject"), list) else {}
+    inject_path = str(
+        inject.get("localPath")
+        or inject.get("path")
+        or f"Documents/{fairplay.FOLDER_NAME}/deps/{fairplay.IAP_DYLIB}"
+    )
     out(
         f"{GREEN}Queued in FairPlay folder{RESET}  "
         f"{DIM}iOS {ios_major} · Documents/{fairplay.FOLDER_NAME}{RESET}"
@@ -623,6 +661,7 @@ def _decrypt_on_device(
     out(f"  Inbox   {DIM}{path}{RESET}")
     out(f"  Work    {DIM}Documents/{fairplay.FOLDER_NAME}/work{RESET}")
     out(f"  Out     {DIM}Documents/{fairplay.FOLDER_NAME}/out{RESET}")
+    out(f"  Inject  {DIM}{inject_path}{RESET}")
     out(
         f"  {DIM}Decrypt runs from that folder on-device — not in this shell, "
         f"not via the DELvEK app.{RESET}"
@@ -850,30 +889,52 @@ def main(argv: list[str] | None = None) -> int:
         ensure_tty()
     banner()
 
+    def browse() -> None:
+        out(f"  Session  {DIM}{session_label()}{RESET}")
+        out()
+        while True:
+            source = screen_sources(script)
+            if source is None:
+                break
+            while True:
+                app = screen_apps(source, script)
+                if app is None:
+                    break
+                screen_choose(app, script)
+                if script is not None and not script:
+                    return
+
     if args.guest:
         do_guest()
-    elif args.login:
+        browse()
+        return 0
+    if args.login:
         if not config.get_as_code() and not do_login(script):
             return 1
         config.set_mode("login")
-    else:
-        if not screen_auth(script):
-            return 0
-
-    out(f"  Session  {DIM}{session_label()}{RESET}")
-    out()
+        browse()
+        return 0
 
     while True:
-        source = screen_sources(script)
-        if source is None:
-            break
-        while True:
-            app = screen_apps(source, script)
-            if app is None:
-                break
-            screen_choose(app, script)
-            if script is not None and not script:
-                return 0
+        action = screen_home(script)
+        if action is None:
+            return 0
+        if action == "update":
+            do_self_update(script)
+            continue
+        if action == "decrypt":
+            if not config.is_logged_in() and not do_login(script):
+                if script is not None and not script:
+                    return 0
+                continue
+        elif action == "sideload":
+            if not config.is_logged_in():
+                do_guest()
+        else:
+            continue
+        browse()
+        if script is not None and not script:
+            return 0
     return 0
 
 
