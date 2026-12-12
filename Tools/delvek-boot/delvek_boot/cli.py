@@ -30,6 +30,7 @@ WHITE = "\033[97m"
 RESET = "\033[0m"
 BOLD = "\033[1m"
 RED = "\033[38;2;255;90;90m"
+YELLOW = "\033[38;2;255;200;80m"
 
 # Delvek.bot identity: DB-EGXLBK-00 · legacy AS-/UnL- still accepted.
 DB_CODE_RE = re.compile(
@@ -710,9 +711,14 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
         out(f"Using saved Apple ID  {DIM}{saved_email}{RESET}")
         raw = prompt("Use saved credentials? [Y/n]: ", script)
         if raw.lower() not in ("n", "no"):
-            return _grandslam_signin(
-                script, email=saved_email, password=saved_password
+            # Store download needs the password only. Do not re-run GrandSlam
+            # or reuse its one-shot OTP — stuffing that into Store login yields
+            # HTTP 500 and a fake auth/buy loop.
+            out(
+                f"  {DIM}Saved under Documents/{fairplay.FOLDER_NAME} "
+                f"(change via home → Apple ID){RESET}"
             )
+            return saved_email, saved_password, ""
         out(f"{DIM}Enter a different Apple ID…{RESET}")
     else:
         remembered = fairplay.saved_apple_id()
@@ -754,7 +760,10 @@ def _decrypt_on_device(
     acct = _prompt_apple_account(script)
     if not acct:
         return
-    email, password, code = acct
+    email, password, _gs_code = acct
+    # GrandSlam OTP is not valid for iTunes Store login. Start password-only;
+    # prompt for a Store code only if Apple returns the Configurator challenge.
+    code = ""
     try:
         fairplay.ensure_folder()
         job = fairplay.build_job(
@@ -789,11 +798,52 @@ def _decrypt_on_device(
         f"  {DIM}Running FairPlayedWork/deps/fp-run "
         f"(Store download + FairPlayedCore; not DELvEK / not decrypt.team)…{RESET}"
     )
+    def _run(current: dict) -> Path:
+        return fprun.process_job(
+            current, progress=lambda m: out(f"  {DIM}{m}{RESET}")
+        )
+
     try:
-        out_ipa = fprun.process_job(job, progress=lambda m: out(f"  {DIM}{m}{RESET}"))
+        out_ipa = _run(job)
     except (storefetch.StoreFetchError, fprun.FPRunError) as e:
-        out(f"{RED}FairPlay folder run failed: {e}{RESET}")
-        return
+        msg = str(e)
+        wants_otp = (
+            "needs a 2FA code" in msg
+            or "2FA code may be required" in msg
+            or "soft-failed (-5000)" in msg
+        )
+        if wants_otp and not (code or "").strip():
+            out(f"{YELLOW}{e}{RESET}")
+            out(
+                f"{DIM}Apple just pushed a Store login code to your trusted devices "
+                f"(separate from the Apple ID setup code).{RESET}"
+            )
+            fresh = prompt("Store 2FA code: ", script).strip()
+            if not fresh:
+                out(f"{RED}FairPlay folder run failed: no Store 2FA code{RESET}")
+                return
+            try:
+                job = fairplay.build_job(
+                    apple_id=email,
+                    password=password,
+                    code=fresh,
+                    adam_id=adam,
+                    version_id=evid,
+                    version_string=vstr,
+                    bundle_id=str(hit.get("bundleId") or ""),
+                    track_name=str(hit.get("trackName") or ""),
+                )
+                fairplay.queue(job)
+                out_ipa = _run(job)
+            except (storefetch.StoreFetchError, fprun.FPRunError) as e2:
+                out(f"{RED}FairPlay folder run failed: {e2}{RESET}")
+                return
+            except Exception as e2:
+                out(f"{RED}FairPlay folder run failed: {e2}{RESET}")
+                return
+        else:
+            out(f"{RED}FairPlay folder run failed: {e}{RESET}")
+            return
     except Exception as e:
         out(f"{RED}FairPlay folder run failed: {e}{RESET}")
         return

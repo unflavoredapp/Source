@@ -297,6 +297,18 @@ def _login_endpoint(guid: str) -> str:
     return NATIVE_FAST
 
 
+def _login_refuse_detail(
+    status: int, plist: dict[str, Any], resp_headers: dict[str, str]
+) -> str:
+    customer = str(plist.get("customerMessage") or "").strip()
+    failure = str(plist.get("failureType") or "").strip()
+    amd = _header(resp_headers, "X-Apple-AMD-Action")
+    parts = [p for p in (customer, failure and f"failure {failure}", amd and f"AMD {amd}") if p]
+    if parts:
+        return "; ".join(parts)
+    return f"HTTP {status}"
+
+
 def login(
     email: str,
     password: str,
@@ -304,7 +316,13 @@ def login(
     *,
     progress: ProgressFn | None = None,
 ) -> StoreSession:
-    """iTunes native/fast (or bag authenticate) login with anisette proofs."""
+    """iTunes native/fast login with anisette proofs.
+
+    Attempt 1 is always password-only. A GrandSlam / SMS OTP must not be
+    concatenated onto the password until Apple returns the Configurator 2FA
+    challenge — stuffing a stale code there yields HTTP 500 and looks like a
+    login loop across auth/buy hosts.
+    """
     email = (email or "").strip()
     if not email or "@" not in email:
         raise StoreFetchError("Apple ID email looks empty")
@@ -323,74 +341,124 @@ def login(
         raise StoreFetchError(f"anisette: {e}") from e
 
     guid = device_guid()
+    # native/fast is the commerce login. buy authenticate is a legacy fallback
+    # only — trying it on every failure with a bad password+OTP looks like a loop.
     endpoints = [NATIVE_FAST]
     try:
         bag_ep = _login_endpoint(guid)
-        if bag_ep not in endpoints:
-            endpoints.append(bag_ep)
+        if bag_ep.startswith("https://") and bag_ep not in endpoints:
+            # Prefer bag authenticateAccount when it points at native/fast-style auth.
+            if "native/fast" in bag_ep or "authenticate" in bag_ep:
+                endpoints = [bag_ep] if "native/fast" in bag_ep else [NATIVE_FAST, bag_ep]
     except StoreFetchError:
         pass
-    if AUTHENTICATE not in endpoints:
-        endpoints.append(AUTHENTICATE)
 
     last = StoreFetchError("Store login failed")
-    for attempt in (1, 2):
-        body = _auth_body(email, password, digits, guid, attempt)
+    amd_refreshed = False
+    needs_2fa = False
+
+    def _post(endpoint: str, attempt: int, otp: str) -> StoreSession | None:
+        nonlocal last, ani, amd_refreshed, needs_2fa
+        if progress:
+            host = urllib.parse.urlsplit(endpoint).hostname or endpoint
+            progress(f"Store login {host}…")
+        body = _auth_body(email, password, otp, guid, attempt)
         headers = _store_headers(ani)
-        for endpoint in endpoints:
-            if progress:
-                host = urllib.parse.urlsplit(endpoint).hostname or endpoint
-                progress(f"Store login {host}…")
-            try:
-                # Refresh anisette between attempts (OTP rotates).
-                ani = storeauth.anisette_pairs(progress=progress)
-                headers = _store_headers(ani)
-            except (storeauth.AuthError, Exception):
-                pass
-            status, resp_headers, raw = _http(
-                "POST", endpoint, headers=headers, body=body, timeout=60
+        status, resp_headers, raw = _http(
+            "POST", endpoint, headers=headers, body=body, timeout=60
+        )
+        plist = _loads_plist(raw)
+        customer = str(plist.get("customerMessage") or "")
+        failure = str(plist.get("failureType") or "")
+
+        if customer == "MZFinance.BadLogin.Configurator_message":
+            needs_2fa = True
+            last = StoreFetchError(
+                "Apple needs a 2FA code for Store login "
+                "(trusted-device / SMS code — not the GrandSlam one from Apple ID setup)"
             )
-            plist = _loads_plist(raw)
-            customer = str(plist.get("customerMessage") or "")
-            failure = str(plist.get("failureType") or "")
+            return None
 
-            if customer == "MZFinance.BadLogin.Configurator_message":
-                if not digits:
-                    raise StoreFetchError(
-                        "Apple needs a 2FA code for Store login "
-                        "(re-enter the code from trusted devices)"
-                    )
-                last = StoreFetchError("That Store 2FA code was wrong")
-                continue
+        if status == 200 and (plist.get("passwordToken") or plist.get("dsPersonId")):
+            return _parse_session(email, guid, plist, resp_headers)
 
-            if status == 200 and (plist.get("passwordToken") or plist.get("dsPersonId")):
-                try:
-                    return _parse_session(email, guid, plist, resp_headers)
-                except StoreFetchError as e:
-                    last = e
-                    continue
-
-            # AMD challenge — ask anisette again and retry once.
-            action = _header(resp_headers, "X-Apple-AMD-Action").upper()
-            if action in ("SP", "RP") or customer.startswith("AMD-Action"):
+        action = _header(resp_headers, "X-Apple-AMD-Action").upper()
+        if action in ("SP", "RP") or customer.startswith("AMD-Action"):
+            if amd_refreshed:
                 last = StoreFetchError(
-                    "Apple asked for Store device verification (AMD); "
-                    "retry after anisette refreshes"
+                    "Apple asked for Store device verification (AMD) twice; "
+                    "anisette could not satisfy it"
                 )
-                try:
-                    ani = storeauth.anisette_pairs(progress=progress)
-                except (storeauth.AuthError, Exception) as e:
-                    raise StoreFetchError(f"anisette: {e}") from e
-                continue
+                return None
+            if progress:
+                progress("Store AMD — refreshing anisette…")
+            try:
+                ani = storeauth.anisette_pairs(progress=progress)
+            except (storeauth.AuthError, Exception) as e:
+                raise StoreFetchError(f"anisette: {e}") from e
+            amd_refreshed = True
+            # One immediate retry on the same endpoint with fresh anisette.
+            return _post(endpoint, attempt, otp)
 
-            if failure == "-5000" and attempt == 1:
-                last = StoreFetchError("bad Store credentials (retrying)")
-                continue
+        if failure == "-5000" and attempt == 1 and not otp:
+            # Soft miss without Configurator message — treat like credentials/2FA.
+            needs_2fa = True
+            last = StoreFetchError(
+                "Store login soft-failed (-5000); a fresh 2FA code may be required"
+            )
+            return None
 
-            detail = customer or failure or f"HTTP {status}"
-            last = StoreFetchError(f"Store login refused: {detail}")
-        if digits:
+        last = StoreFetchError(
+            f"Store login refused: {_login_refuse_detail(status, plist, resp_headers)}"
+        )
+        return None
+
+    # --- Attempt 1: password only (ignore any stale OTP on the job) ---
+    for endpoint in endpoints:
+        try:
+            session = _post(endpoint, 1, "")
+        except StoreFetchError as e:
+            last = e
+            continue
+        if session is not None:
+            return session
+        if needs_2fa:
             break
+
+    if needs_2fa:
+        if not digits:
+            raise last
+        # --- Attempt 2: password + Store 2FA code (only after Apple asked) ---
+        if progress:
+            progress("Store login with 2FA code…")
+        for endpoint in endpoints:
+            try:
+                session = _post(endpoint, 2, digits)
+            except StoreFetchError as e:
+                last = e
+                continue
+            if session is not None:
+                return session
+            if (
+                "2FA code was wrong" in str(last)
+                or "Configurator" in str(last)
+                or "needs a 2FA" in str(last)
+            ):
+                last = StoreFetchError("That Store 2FA code was wrong")
+        raise last
+
+    # Last resort: legacy buy authenticate once (password only).
+    if AUTHENTICATE not in endpoints:
+        if progress:
+            progress("Store login buy.itunes.apple.com (legacy)…")
+        try:
+            session = _post(AUTHENTICATE, 1, "")
+        except StoreFetchError as e:
+            last = e
+            session = None
+        if session is not None:
+            return session
+
     raise last
 
 
