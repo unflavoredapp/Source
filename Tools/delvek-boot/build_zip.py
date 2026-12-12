@@ -56,6 +56,46 @@ def version() -> str:
     return m.group(1)
 
 
+def git_ref() -> str:
+    """Ref whose bin/delvek-boot.zip must match the stamped SHA256.
+
+    Prefer DELVEK_BOOT_BRANCH, else the current branch name (so GitHub /
+    jsDelivr fallbacks serve this build after push). Detached HEAD → full SHA.
+    """
+    env = (os.environ.get("DELVEK_BOOT_BRANCH") or "").strip()
+    if env:
+        return env
+    got = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    )
+    ref = (got.stdout or "").strip()
+    if got.returncode == 0 and ref and ref != "HEAD":
+        return ref
+    got = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    )
+    ref = (got.stdout or "").strip()
+    if got.returncode != 0 or not ref:
+        sys.exit("cannot resolve git ref to stamp as BRANCH")
+    return ref
+
+
+def stamp_package_branch(ref: str) -> None:
+    """Write BRANCH into the package *before* zipping so updates use the same ref."""
+    init = PACKAGE / "__init__.py"
+    text = init.read_text(encoding="utf-8")
+    text, n = re.subn(r'^BRANCH = "[^"]*"$', f'BRANCH = "{ref}"', text, count=1, flags=re.M)
+    if n != 1:
+        sys.exit("delvek_boot/__init__.py has no BRANCH = \"…\" line to stamp")
+    init.write_text(text, encoding="utf-8")
+
+
 def build() -> tuple[str, int]:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     MIRROR.parent.mkdir(parents=True, exist_ok=True)
@@ -72,12 +112,18 @@ def build() -> tuple[str, int]:
     return hashlib.sha256(data).hexdigest(), len(data)
 
 
-def stamp(sha: str, ver: str) -> None:
+def stamp(sha: str, ver: str, ref: str) -> None:
     text = INSTALL.read_text(encoding="utf-8")
     text, n = re.subn(r"^SHA256=[0-9a-fA-F]{64}$", "SHA256=" + sha, text, flags=re.M)
     text, m = re.subn(r"^VERSION=\S+$", "VERSION=" + ver, text, flags=re.M)
-    if n != 1 or m != 1:
-        sys.exit("install.sh has no SHA256= or VERSION= line to stamp")
+    text, b = re.subn(
+        r'^BRANCH="\$\{DELVEK_BOOT_BRANCH:-[^}]+\}"$',
+        f'BRANCH="${{DELVEK_BOOT_BRANCH:-{ref}}}"',
+        text,
+        flags=re.M,
+    )
+    if n != 1 or m != 1 or b != 1:
+        sys.exit("install.sh has no SHA256=, VERSION=, or BRANCH= line to stamp")
     INSTALL.write_text(text, encoding="utf-8")
 
 
@@ -208,11 +254,14 @@ def check(sha: str, ver: str) -> None:
 
 
 if __name__ == "__main__":
+    ref = git_ref()
+    stamp_package_branch(ref)
     sha, size = build()
     ver = version()
-    stamp(sha, ver)
+    stamp(sha, ver, ref)
     publish_site(sha, ver, size)
     check(sha, ver)
     print(f"DELvEK boot {ver}: {OUT.relative_to(REPO)}, {size} bytes")
     print(f"SHA-256 {sha} (stamped into install.sh)")
+    print(f"BRANCH {ref} (install.sh + package fallbacks)")
     print(f"Published → {VPS_BOOT.relative_to(REPO)} and {SITE_BOOT.relative_to(REPO)}")
