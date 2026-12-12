@@ -794,6 +794,9 @@ def _decrypt_on_device(
     except (storefetch.StoreFetchError, fprun.FPRunError) as e:
         out(f"{RED}FairPlay folder run failed: {e}{RESET}")
         return
+    except Exception as e:
+        out(f"{RED}FairPlay folder run failed: {e}{RESET}")
+        return
     out(f"{GREEN}Decrypted IPA{RESET}  {DIM}{out_ipa}{RESET}")
 
 

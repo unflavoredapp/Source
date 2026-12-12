@@ -24,7 +24,7 @@ import urllib.parse
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import config
 from ._vendor import pysrp as srp
@@ -357,8 +357,13 @@ def _claim_info(claim: str, advertised: dict[str, str]) -> dict[str, str]:
     }
 
 
-def _advertised(server: str) -> dict[str, str]:
-    status, _, raw = _http_request("GET", server.rstrip("/") + "/v3/client_info", timeout=30)
+def _advertised(server: str, *, timeout: float = 12.0) -> dict[str, str]:
+    try:
+        status, _, raw = _http_request(
+            "GET", server.rstrip("/") + "/v3/client_info", timeout=timeout
+        )
+    except _HttpError as e:
+        raise AuthError(f"{server}: {e}") from e
     if status >= 400:
         raise AuthError(f"{server}: HTTP {status}")
     try:
@@ -851,24 +856,33 @@ def dependency_info() -> dict[str, Any]:
     }
 
 
-def anisette_pairs() -> dict[str, str]:
+def anisette_pairs(
+    *,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, str]:
     """Fresh Mac-ADI anisette headers for iTunes Store (native/fast + downloads).
 
     Returns ``X-Mme-Device-Id`` / ``X-Apple-I-MD`` / ``X-Apple-I-MD-M`` (and
     routing info when present). Used by ``storefetch`` — not GrandSlam login.
+    Timeouts / dead mirrors are skipped so one slow host cannot crash Decrypt.
     """
     last: Exception = AuthError("no anisette server answered")
     for server in ANISETTE_SERVERS:
+        host = server.removeprefix("https://").removeprefix("http://").split("/", 1)[0]
+        if progress:
+            progress(f"anisette {host}…")
         try:
-            adv = _advertised(server)
-        except AuthError as e:
-            last = e
+            adv = _advertised(server, timeout=12.0)
+        except (AuthError, _HttpError) as e:
+            last = e if isinstance(e, AuthError) else AuthError(f"{host}: {e}")
+            if progress:
+                progress(f"  skip {host} ({last})")
             continue
         for claim in (CLAIM_CURRENT, CLAIM_ADVERTISED):
             try:
                 gs = _GrandSlam(server, adv, claim)
-            except AuthError as e:
-                last = e
+            except (AuthError, _HttpError) as e:
+                last = e if isinstance(e, AuthError) else AuthError(str(e))
                 continue
             try:
                 headers = gs.anisette_headers()
