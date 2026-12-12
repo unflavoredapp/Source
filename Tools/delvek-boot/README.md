@@ -79,6 +79,8 @@ sources  →  repo apps  →  app metadata  →  choose
 
 **FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency (`account.json`, `inbox/`, `work/`, `out/`). Not the a-Shell script and not the DELvEK app.
 
+**Certificates drop folder:** `Documents/Delvek/certificates/` — drop a `.zip` (or `.p12` + `.mobileprovision`/`.mp` + `password.txt`), then Certificates → **[r] Refresh**. Login saves to the AS account; Guest attaches for the session only.
+
 **AS License:** `Documents/Delvek/config.json` (`as_code`), or `delvek --set-code AS-…`.
 
 ## Dev
