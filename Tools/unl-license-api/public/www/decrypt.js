@@ -2568,9 +2568,15 @@ body {
 
   /** Keep a single .ipa suffix — Safari often saves as .ipa.json when MIME is JSON. */
   function ipaDownloadName(raw) {
-    let name = String(raw || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_').replace(/\.json$/i, '');
-    if (!/\.ipa$/i.test(name)) name += '.ipa';
-    return name.replace(/(\.ipa)+$/i, '.ipa') || 'decrypted.ipa';
+    // Double-escape regexes: this script is emitted from a Node template string.
+    let name = String(raw || 'decrypted.ipa')
+      .replace(/^\\[DELvEK\\.BoT\\]/i, '')
+      .replace(/[^\\w.\\[\\]\\-]+/g, '_')
+      .replace(/\\.json$/i, '');
+    if (!/\\.ipa$/i.test(name)) name += '.ipa';
+    name = name.replace(/(\\.ipa)+$/i, '.ipa') || 'decrypted.ipa';
+    ${delvekBot ? `if (!name.startsWith('[DELvEK.BoT]')) name = '[DELvEK.BoT]' + name;` : ''}
+    return name;
   }
 
   async function triggerIpaDownload(downloadPath, rawName) {

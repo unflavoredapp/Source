@@ -953,16 +953,36 @@ module.exports = function mountWebDecryptWorker(deps) {
     });
   });
 
-  /** Always a single .ipa suffix — strip accidental .ipa.json (Safari MIME quirk). */
-  function artifactDownloadName(job) {
+  /** Brand tag for Safari’s “Do you want to download …” sheet. */
+  function downloadBrandTagForReq(req) {
+    const host = String(
+      (req && (req.get('x-forwarded-host') || req.get('host'))) || ''
+    )
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (host.includes('delvek.bot')) return '[DELvEK.BoT]';
+    return '';
+  }
+
+  /**
+   * Always a single .ipa suffix — strip accidental .ipa.json (Safari MIME quirk).
+   * Delvek downloads are `[DELvEK.BoT]<name>-decrypted.ipa`.
+   */
+  function artifactDownloadName(job, brandTag = '') {
     let name = (job && job.meta && job.meta.fileName)
       ? String(job.meta.fileName)
       : `${(job && job.meta && job.meta.bundleId) || 'app'}-${(job && job.meta && job.meta.versionString) || 'decrypted'}.ipa`;
-    name = name.replace(/[^\w.\-]+/g, '_').replace(/\.json$/i, '');
+    name = name
+      .replace(/^\[DELvEK\.BoT\]/i, '')
+      .replace(/[^\w.\[\]\-]+/g, '_')
+      .replace(/\.json$/i, '');
     if (!/\.ipa$/i.test(name)) name += '.ipa';
     // Collapse foo.ipa.ipa from double-append.
     name = name.replace(/(\.ipa)+$/i, '.ipa');
-    return name || 'decrypted.ipa';
+    const tag = String(brandTag || '');
+    if (tag && !name.startsWith(tag)) name = tag + name;
+    return name || (tag ? `${tag}decrypted.ipa` : 'decrypted.ipa');
   }
 
   app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
@@ -975,7 +995,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
     const file = artifactPathFor(id);
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'artifact_missing' });
-    const name = artifactDownloadName(job);
+    const name = artifactDownloadName(job, downloadBrandTagForReq(req));
     // Avoid res.download() mime guessing — iOS Safari appends .json when it sees
     // application/json (e.g. JSON error bodies behind <a download="….ipa">).
     res.setHeader('Content-Type', 'application/octet-stream');
