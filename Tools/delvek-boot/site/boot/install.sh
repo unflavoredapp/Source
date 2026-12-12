@@ -14,8 +14,8 @@
 # (sticky), no python3 -c (args get re-split). Start the app on the last
 # line only. DELVEK_BOOT_NO_START=1 installs without launching.
 
-SHA256=d86152a9b1f568f8ce79db98a62b4927c6a5d863c036b7e1a66214a77aa26c79
-VERSION=0.3.2
+SHA256=1b2ad7b05ee5a2d1fd2a977459449347ff3acc22215699da533d6fe9db4f043d
+VERSION=0.3.3
 BRANCH="${DELVEK_BOOT_BRANCH:-cursor/delvek-boot-real-1017}"
 # Full zip URLs — site first, then VPS, then GitHub / jsDelivr.
 ZIPS="${DELVEK_BOOT_ZIPS:-https://delvek.bot/boot/delvek-boot.zip https://delvek.net/boot/delvek-boot.zip https://airshare.lol/boot/delvek-boot.zip https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/bin/delvek-boot.zip https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip}"
@@ -100,6 +100,13 @@ if [ "$ok" = 1 ]; then
   rm -rf "$WORK"
 fi
 
+# stdin is the curl pipe when this file is run as `curl … | sh`. Reopen the
+# console so Welcome [1]/[2] can read the keyboard. Fall back to telling
+# the user to type `delvek` if /dev/tty is missing.
 if [ "$installed" = 1 ] && [ -z "$DELVEK_BOOT_NO_START" ]; then
-  python3 "$DOCS/bin/delvek"
+  if [ -r /dev/tty ]; then
+    python3 "$DOCS/bin/delvek" </dev/tty
+  else
+    echo "Installed. Type:  delvek"
+  fi
 fi
