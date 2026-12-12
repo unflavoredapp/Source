@@ -1,4 +1,4 @@
-"""Interactive Browse → Choose CLI for a-Shell."""
+"""Interactive Decrypt CLI for a-Shell."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def ensure_tty() -> bool:
 
 
 def banner() -> None:
-    out(f"  {WHITE}{BOLD}DELvEK boot{RESET}  {DIM}v{__version__} · Browse → OTA · Decrypt{RESET}")
+    out(f"  {WHITE}{BOLD}DELvEK boot{RESET}  {DIM}v{__version__} · Decrypt{RESET}")
     out()
 
 
@@ -170,7 +170,7 @@ def do_guest() -> None:
     config.set_mode("guest")
     # Guest certs never persist — drop any prior session material.
     certs.clear_session()
-    out(f"{GREEN}Guest{RESET}  {DIM}Browse + HTTPS OTA · certs session-only · Login for decrypt / VPS{RESET}")
+    out(f"{GREEN}Guest{RESET}  {DIM}certs session-only · Login required for Decrypt{RESET}")
 
 
 def _prompt_cert_files(script: list[str] | None) -> tuple[Path, Path | None, str, str] | None:
@@ -309,11 +309,13 @@ def screen_certs(script: list[str] | None) -> None:
 
 
 def screen_home(script: list[str] | None) -> str | None:
-    """Home menu. Returns sideload / decrypt / update, or None to quit."""
+    """Home menu. Returns decrypt / apple-id / update, or None to quit."""
     while True:
+        saved = fairplay.saved_apple_id()
+        apple_label = saved if saved else "add account"
         out("What would you like to do?")
-        out("[1] Sideload")
-        out("[2] Decrypt")
+        out("[1] Decrypt")
+        out(f"[2] Apple ID  {DIM}{apple_label}{RESET}")
         out("[3] Update")
         out("[q] Quit")
         raw = prompt("> ", script)
@@ -333,12 +335,119 @@ def screen_home(script: list[str] | None) -> str | None:
             out(f"{RED}Pick 1–3 or q{RESET}")
             continue
         if raw == "1":
-            return "sideload"
-        if raw == "2":
             return "decrypt"
+        if raw == "2":
+            return "apple-id"
         if raw == "3":
             return "update"
         out(f"{RED}Pick 1–3 or q{RESET}")
+
+
+def _grandslam_signin(
+    script: list[str] | None,
+    *,
+    email: str,
+    password: str,
+) -> tuple[str, str, str] | None:
+    """GrandSlam SRP → optional 2FA. Saves account.json + credentials.json."""
+    out(f"{DIM}Signing in to Apple…{RESET}")
+    try:
+        session = storeauth.begin_login(email, password)
+    except storeauth.AuthError as e:
+        out(f"{RED}{e}{RESET}")
+        return None
+    code = ""
+    if session.needs_2fa:
+        out(f"{DIM}{session.message or 'Two-factor required'}{RESET}")
+        try:
+            storeauth.request_code(session)
+        except storeauth.AuthError as e:
+            out(f"{RED}{e}{RESET}")
+            return None
+        out(f"{DIM}Enter the 6-digit code Apple just sent.{RESET}")
+        code = prompt("2FA code: ", script)
+        if not code:
+            out(f"{RED}No 2FA code{RESET}")
+            return None
+        try:
+            storeauth.submit_code(session, code)
+        except storeauth.AuthError as e:
+            out(f"{RED}{e}{RESET}")
+            return None
+        out(f"{GREEN}Apple ID verified{RESET}")
+    else:
+        out(f"{GREEN}Signed in (no 2FA needed){RESET}")
+    snap = storeauth.session_snapshot(session)
+    try:
+        fairplay.ensure_folder()
+        acct_path = fairplay.save_account(
+            apple_id=email,
+            password=password,
+            code=(code or "").strip(),
+            session=snap,
+        )
+        cred_path = fairplay.save_credentials(apple_id=email, password=password)
+    except fairplay.FairPlayError as e:
+        out(f"{RED}Could not save Apple ID: {e}{RESET}")
+        return None
+    out(f"  Account      {DIM}{acct_path}{RESET}")
+    out(f"  Credentials  {DIM}{cred_path}{RESET}")
+    return email, password, (code or "").strip()
+
+
+def screen_apple_id(script: list[str] | None) -> None:
+    """Add/Replace or Remove the FairPlayedWork Apple ID account."""
+    while True:
+        saved = fairplay.saved_apple_id()
+        out(
+            f"{BOLD}Apple ID{RESET}  "
+            f"{DIM}Documents/{fairplay.FOLDER_NAME}{RESET}"
+        )
+        if saved:
+            out(f"  Saved  {WHITE}{saved}{RESET}")
+            out(f"  {CYAN}[1]{RESET}  Replace account")
+            out(f"  {CYAN}[2]{RESET}  Remove account")
+        else:
+            out(f"  {DIM}No Apple ID saved yet{RESET}")
+            out(f"  {CYAN}[1]{RESET}  Add account")
+        out(f"  {CYAN}[b]{RESET}  Back")
+        raw = prompt("> ", script)
+        if raw.lower() in ("b", "back", "q", "quit"):
+            return
+        if not raw:
+            if script is not None and not script:
+                return
+            out(f"{RED}Pick an option{RESET}")
+            continue
+        if raw == "1":
+            out(
+                f"  {DIM}Password goes only to Apple (GrandSlam SRP) and "
+                f"Documents/{fairplay.FOLDER_NAME}/credentials.json (chmod 600).{RESET}"
+            )
+            email = prompt("Apple ID email: ", script).strip()
+            if not email:
+                out(f"{RED}No Apple ID{RESET}")
+                continue
+            password = prompt("Password: ", script)
+            if not password:
+                out(f"{RED}No password{RESET}")
+                continue
+            if _grandslam_signin(script, email=email, password=password):
+                out(f"{GREEN}Apple ID saved{RESET}")
+            continue
+        if raw == "2" and saved:
+            confirm = prompt(f"Remove {saved}? [y/N]: ", script)
+            if confirm.lower() not in ("y", "yes"):
+                out(f"{DIM}Cancelled{RESET}")
+                continue
+            try:
+                fairplay.clear_account()
+            except fairplay.FairPlayError as e:
+                out(f"{RED}{e}{RESET}")
+                continue
+            out(f"{GREEN}Removed{RESET}  {DIM}account.json + credentials.json{RESET}")
+            continue
+        out(f"{RED}Pick an option{RESET}")
 
 
 def screen_auth(script: list[str] | None) -> bool:
@@ -505,49 +614,56 @@ def do_install(app: SourceApp, script: list[str] | None) -> None:
         out(plan.itms)
 
 
-def _pick_store_hit(app: SourceApp, script: list[str] | None) -> tuple[dict, dict, str, str] | None:
-    """Search App Store (proxy → iTunes) → (hit, version_row, adam, evid).
-
-    Auto-looks up ``app.bundle`` before prompting so Browse → Decrypt skips the
-    free-text search when the bundle already resolves.
-    """
-    items: list[dict] = []
-    bundle = (app.bundle or "").strip()
-    if bundle:
-        out(f"Looking up App Store by bundle {DIM}{bundle}{RESET}…")
-        try:
-            found = api.store_search(bundle)
-            items = list(found.get("items") or [])
-        except api.APIError as e:
-            out(f"{DIM}Bundle lookup skipped: {e}{RESET}")
-            items = []
-
+def _exact_store_hit(items: list[dict], query: str) -> dict | None:
+    """Unique or exact name/bundle/URL hit — skip the app picker when set."""
     if not items:
-        q = prompt(f"App Store search [{app.name} / {app.bundle}]: ", script) or app.bundle or app.name
-        out("Searching App Store catalog…")
-        try:
-            found = api.store_search(q)
-        except api.APIError as e:
-            out(f"{RED}Search failed: {e}{RESET}")
-            return None
-        items = list(found.get("items") or [])
+        return None
+    if len(items) == 1:
+        return items[0]
+    ql = (query or "").strip().lower()
+    if not ql:
+        return None
+    exact = [
+        item
+        for item in items
+        if str(item.get("trackName") or "").strip().lower() == ql
+        or str(item.get("bundleId") or "").strip().lower() == ql
+    ]
+    if len(exact) == 1:
+        return exact[0]
+    return None
 
+
+def _pick_store_target(script: list[str] | None) -> tuple[dict, dict, str, str] | None:
+    """App Store URL or app name → search → versions → (hit, version_row, adam, evid)."""
+    q = prompt("App Store URL or app name: ", script)
+    if not q:
+        out(f"{RED}No query{RESET}")
+        return None
+    out("Searching App Store catalog…")
+    try:
+        found = api.store_search(q)
+    except api.APIError as e:
+        out(f"{RED}Search failed: {e}{RESET}")
+        return None
+    items = list(found.get("items") or [])
     if not items:
         out(f"{RED}No App Store hits{RESET}")
         return None
-    for i, item in enumerate(items[:12], 1):
+    shown = items[:12]
+    for i, item in enumerate(shown, 1):
         out(
             f"  {CYAN}[{i}]{RESET}  {item.get('trackName')}  "
             f"{DIM}{item.get('bundleId')} · id {item.get('trackId')}{RESET}"
         )
-    if len(items) == 1 and bundle and str(items[0].get("bundleId") or "").lower() == bundle.lower():
-        idx = 0
-        out(f"{DIM}Matched bundle → {items[0].get('trackName')}{RESET}")
+    hit = _exact_store_hit(shown, q)
+    if hit is not None:
+        out(f"{DIM}Matched → {hit.get('trackName')}{RESET}")
     else:
-        idx = pick_index("Pick app> ", min(12, len(items)), script)
+        idx = pick_index("Pick app> ", len(shown), script)
         if idx is None:
             return None
-    hit = items[idx]
+        hit = shown[idx]
     adam = str(hit.get("trackId") or "")
     out("Loading versions…")
     try:
@@ -578,7 +694,7 @@ def _pick_store_hit(app: SourceApp, script: list[str] | None) -> tuple[dict, dic
 
 
 def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | None:
-    """Apple ID → password → GrandSlam (request code only if Apple needs 2FA)."""
+    """Apple ID → password → GrandSlam; reuse FairPlayedWork credentials when present."""
     out(
         f"{BOLD}Apple ID{RESET}  "
         f"{DIM}Documents/{fairplay.FOLDER_NAME} · iOS {fairplay.MIN_IOS}+{RESET}"
@@ -587,15 +703,31 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
         f"  {DIM}FairPlay is its own on-device folder — not this script, "
         f"not the DELvEK app.{RESET}"
     )
-    out(
-        f"  {DIM}Password goes only to Apple (GrandSlam SRP). "
-        f"2FA is requested after sign-in when Apple asks for it.{RESET}"
-    )
-    saved = fairplay.saved_apple_id()
-    if saved:
-        out(f"Saved Apple ID  {DIM}{saved}{RESET}")
+    creds = fairplay.load_credentials() or {}
+    saved_email = str(creds.get("appleId") or creds.get("email") or "").strip()
+    saved_password = str(creds.get("password") or "")
+    if saved_email and saved_password:
+        out(f"Using saved Apple ID  {DIM}{saved_email}{RESET}")
+        raw = prompt("Use saved credentials? [Y/n]: ", script)
+        if raw.lower() not in ("n", "no"):
+            return _grandslam_signin(
+                script, email=saved_email, password=saved_password
+            )
+        out(f"{DIM}Enter a different Apple ID…{RESET}")
+    else:
+        remembered = fairplay.saved_apple_id()
+        if remembered:
+            out(f"Saved Apple ID  {DIM}{remembered}{RESET}  {DIM}(no password on disk){RESET}")
+        out(
+            f"  {DIM}Password goes to Apple (GrandSlam SRP) and "
+            f"credentials.json (chmod 600). "
+            f"2FA is requested after sign-in when Apple asks for it.{RESET}"
+        )
+
+    remembered = fairplay.saved_apple_id()
+    if remembered and not (saved_email and saved_password):
         raw = prompt("Apple ID email (Enter keeps saved): ", script)
-        email = (raw or saved).strip()
+        email = (raw or remembered).strip()
     else:
         email = prompt("Apple ID email: ", script).strip()
     if not email:
@@ -605,57 +737,16 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
     if not password:
         out(f"{RED}No password{RESET}")
         return None
-    out(f"{DIM}Signing in to Apple…{RESET}")
-    try:
-        session = storeauth.begin_login(email, password)
-    except storeauth.AuthError as e:
-        out(f"{RED}{e}{RESET}")
-        return None
-    code = ""
-    if session.needs_2fa:
-        out(f"{DIM}{session.message or 'Two-factor required'}{RESET}")
-        try:
-            storeauth.request_code(session)
-        except storeauth.AuthError as e:
-            out(f"{RED}{e}{RESET}")
-            return None
-        out(f"{DIM}Enter the 6-digit code Apple just sent.{RESET}")
-        code = prompt("2FA code: ", script)
-        if not code:
-            out(f"{RED}No 2FA code{RESET}")
-            return None
-        try:
-            storeauth.submit_code(session, code)
-        except storeauth.AuthError as e:
-            out(f"{RED}{e}{RESET}")
-            return None
-        out(f"{GREEN}Apple ID verified{RESET}")
-    else:
-        out(f"{GREEN}Signed in (no 2FA needed){RESET}")
-    snap = storeauth.session_snapshot(session)
-    try:
-        acct_path = fairplay.save_account(
-            apple_id=email,
-            password=password,
-            code=(code or "").strip(),
-            session=snap,
-        )
-    except fairplay.FairPlayError as e:
-        out(f"{RED}Could not save Apple ID session: {e}{RESET}")
-        return None
-    out(f"  Session  {DIM}{acct_path}{RESET}")
-    return email, password, (code or "").strip()
+    return _grandslam_signin(script, email=email, password=password)
 
 
 def _decrypt_on_device(
-    app: SourceApp,
     script: list[str] | None,
     *,
-    then_stage: bool,
     ios_major: int,
 ) -> None:
     """Queue FairPlay inbox job, then run FairPlayedWork/deps/fp-run (no DELvEK)."""
-    picked = _pick_store_hit(app, script)
+    picked = _pick_store_target(script)
     if not picked:
         return
     hit, chosen, adam, evid = picked
@@ -673,8 +764,8 @@ def _decrypt_on_device(
             adam_id=adam,
             version_id=evid,
             version_string=vstr,
-            bundle_id=str(hit.get("bundleId") or app.bundle),
-            track_name=str(hit.get("trackName") or app.name),
+            bundle_id=str(hit.get("bundleId") or ""),
+            track_name=str(hit.get("trackName") or ""),
         )
         path = fairplay.queue(job)
     except fairplay.FairPlayError as e:
@@ -704,17 +795,11 @@ def _decrypt_on_device(
         out(f"{RED}FairPlay folder run failed: {e}{RESET}")
         return
     out(f"{GREEN}Decrypted IPA{RESET}  {DIM}{out_ipa}{RESET}")
-    if then_stage:
-        out(
-            f"  {DIM}Use Install / VPS to stage OTA from FairPlayedWork/out.{RESET}"
-        )
 
 
 def _run_remote_decrypt(
-    app: SourceApp,
     script: list[str] | None,
     *,
-    then_stage: bool,
     hit: dict,
     chosen: dict,
     adam: str,
@@ -733,9 +818,9 @@ def _run_remote_decrypt(
         queued = api.web_decrypt(
             adam_id=adam,
             version_id=evid,
-            track_name=str(hit.get("trackName") or app.name),
+            track_name=str(hit.get("trackName") or ""),
             version_string=vstr,
-            bundle_id=str(hit.get("bundleId") or app.bundle),
+            bundle_id=str(hit.get("bundleId") or ""),
             artwork_url=str(hit.get("artworkUrl512") or "") or None,
         )
     except api.APIError as e:
@@ -756,7 +841,7 @@ def _run_remote_decrypt(
     if status != "completed":
         out(f"{RED}Decrypt {status}: {(done.get('job') or {}).get('phase')}{RESET}")
         return
-    dest = config.out_dir() / f"{hit.get('bundleId') or app.bundle}-{vstr or 'decrypted'}.ipa"
+    dest = config.out_dir() / f"{hit.get('bundleId') or adam}-{vstr or 'decrypted'}.ipa"
     out(f"Downloading artifact → {dest.name}")
     try:
         api.download_decrypt_artifact(job_id, dest)
@@ -764,37 +849,21 @@ def _run_remote_decrypt(
         out(f"{RED}Download failed: {e}{RESET}")
         return
     out(f"{GREEN}IPA ready{RESET}  {dest}")
-    if then_stage:
-        try:
-            plan = ota.prepare_local_ipa_install(
-                dest,
-                bundle_id=str(hit.get("bundleId") or app.bundle),
-                version=vstr or "0",
-                name=str(hit.get("trackName") or app.name),
-                progress=lambda m: out(f"  {DIM}{m}{RESET}"),
-            )
-        except Exception as e:
-            out(f"{RED}Stage failed: {e}{RESET}")
-            return
-        out(plan.itms)
-        ota.try_open(plan.itms)
 
 
-def _decrypt_remote(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
+def _decrypt_remote(script: list[str] | None) -> None:
     """Pre-iOS-27 fallback: pick Store hit then queue decrypt.team."""
     if not require_login(script, why="Remote decrypt"):
         return
     if not config.get_as_code():
         out(f"{RED}Remote decrypt needs a DB Identity{RESET}")
         return
-    picked = _pick_store_hit(app, script)
+    picked = _pick_store_target(script)
     if not picked:
         return
     hit, chosen, adam, evid = picked
     _run_remote_decrypt(
-        app,
         script,
-        then_stage=then_stage,
         hit=hit,
         chosen=chosen,
         adam=adam,
@@ -802,7 +871,7 @@ def _decrypt_remote(app: SourceApp, script: list[str] | None, *, then_stage: boo
     )
 
 
-def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
+def do_decrypt(script: list[str] | None) -> None:
     """Decrypt: FairPlay folder on iOS 27+ (no decrypt.team); else remote fallback."""
     if not require_login(script, why="Decrypt"):
         return
@@ -825,7 +894,7 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
             f"{DIM}iOS {maj} · Documents/{fairplay.FOLDER_NAME} · Apple ID + 2FA{RESET}"
         )
         fairplay.write_dependency_marker()
-        _decrypt_on_device(app, script, then_stage=then_stage, ios_major=maj)
+        _decrypt_on_device(script, ios_major=maj)
         return
 
     out(
@@ -833,7 +902,7 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
         + (f" (this device: iOS {maj})" if maj else "")
         + f". Falling back to decrypt.team remote.{RESET}"
     )
-    _decrypt_remote(app, script, then_stage=then_stage)
+    _decrypt_remote(script)
 
 
 def do_self_update(
@@ -877,53 +946,13 @@ def do_self_update(
     return True
 
 
-def screen_choose(app: SourceApp, script: list[str] | None) -> None:
-    while True:
-        screen_meta(app)
-        guest = not config.is_logged_in()
-        maj = device.ios_major()
-        on_device = maj is None or maj >= fairplay.MIN_IOS
-        out(f"{BOLD}Choose{RESET}  {DIM}{session_label()}{RESET}")
-        out(f"  {CYAN}[1]{RESET}  Install (HTTPS genPlist / VPS stage → itms-services)")
-        if guest:
-            out(f"  {CYAN}[2]{RESET}  Decrypt…          {DIM}Login required{RESET}")
-            out(f"  {CYAN}[3]{RESET}  Decrypt + stage…  {DIM}Login required{RESET}")
-        elif on_device:
-            out(
-                f"  {CYAN}[2]{RESET}  Decrypt on-device   "
-                f"{DIM}Documents/{fairplay.FOLDER_NAME} · iOS {fairplay.MIN_IOS}+ · Apple ID + 2FA{RESET}"
-            )
-            out(
-                f"  {CYAN}[3]{RESET}  Decrypt + stage    "
-                f"{DIM}FairPlayedWork then OTA{RESET}"
-            )
-        else:
-            out(
-                f"  {CYAN}[2]{RESET}  Decrypt (remote)   "
-                f"{DIM}decrypt.team · on-device needs iOS {fairplay.MIN_IOS}+{RESET}"
-            )
-            out(f"  {CYAN}[3]{RESET}  Decrypt + stage OTA {DIM}remote worker{RESET}")
-        out(f"  {CYAN}[b]{RESET}  Back")
-        raw = prompt("> ", script)
-        if not raw or raw.lower() in ("b", "back"):
-            return
-        if raw == "1":
-            do_install(app, script)
-        elif raw == "2":
-            do_decrypt(app, script, then_stage=False)
-        elif raw == "3":
-            do_decrypt(app, script, then_stage=True)
-        else:
-            out(f"{RED}Unknown option{RESET}")
-
-
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="delvek", description="DELvEK Browse / OTA / decrypt client")
+    parser = argparse.ArgumentParser(prog="delvek", description="DELvEK Decrypt client")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("--script", help="Comma-separated non-interactive choices")
     parser.add_argument("--set-code", metavar="DB-…", help="Write DB Identity to config.json and exit")
-    parser.add_argument("--guest", action="store_true", help="Start in Guest mode (skip auth screen)")
-    parser.add_argument("--login", action="store_true", help="Start in Login mode (skip auth screen if code set)")
+    parser.add_argument("--guest", action="store_true", help="Start in Guest mode")
+    parser.add_argument("--login", action="store_true", help="Start in Login mode (prompt if code unset)")
     parser.add_argument(
         "--update",
         action="store_true",
@@ -955,31 +984,15 @@ def main(argv: list[str] | None = None) -> int:
         ensure_tty()
     banner()
 
-    def browse() -> None:
-        out(f"  Session  {DIM}{session_label()}{RESET}")
-        out()
-        while True:
-            source = screen_sources(script)
-            if source is None:
-                break
-            while True:
-                app = screen_apps(source, script)
-                if app is None:
-                    break
-                screen_choose(app, script)
-                if script is not None and not script:
-                    return
-
     if args.guest:
         do_guest()
-        browse()
-        return 0
-    if args.login:
+    elif args.login:
         if not config.get_as_code() and not do_login(script):
             return 1
         config.set_mode("login")
-        browse()
-        return 0
+
+    out(f"  Session  {DIM}{session_label()}{RESET}")
+    out()
 
     while True:
         action = screen_home(script)
@@ -988,19 +1001,16 @@ def main(argv: list[str] | None = None) -> int:
         if action == "update":
             do_self_update(script)
             continue
-        if action == "decrypt":
-            if not config.is_logged_in() and not do_login(script):
-                if script is not None and not script:
-                    return 0
-                continue
-        elif action == "sideload":
-            if not config.is_logged_in():
-                do_guest()
-        else:
+        if action == "apple-id":
+            screen_apple_id(script)
+            if script is not None and not script:
+                return 0
             continue
-        browse()
-        if script is not None and not script:
-            return 0
+        if action == "decrypt":
+            do_decrypt(script)
+            if script is not None and not script:
+                return 0
+            continue
     return 0
 
 

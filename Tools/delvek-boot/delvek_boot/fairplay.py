@@ -7,6 +7,7 @@ Same idea as the app’s ``Documents/FairPlayedWork`` work area:
       README.txt
       account.json     ← Apple ID + GrandSlam session (adsid/GsIdmsToken keychain;
                           password never stored here)
+      credentials.json ← Apple ID email + password (chmod 600; home Apple ID screen)
       deps/            ← InAppPurchase.dylib + fp-run (FairPlayedCore CLI)
       inbox/           ← decrypt jobs (adam / version / Apple ID + 2FA)
       work/            ← unpack / mremap staging (like in-app FairPlay)
@@ -35,6 +36,8 @@ MIN_IOS = 27
 JOB_KIND = "fairplay-decrypt"
 # Match the native app’s FairPlay work directory name.
 FOLDER_NAME = "FairPlayedWork"
+ACCOUNT_NAME = "account.json"
+CREDENTIALS_NAME = "credentials.json"
 
 IAP_DYLIB = "InAppPurchase.dylib"
 IAP_SHA256 = "74e6ea78541858bccc84a8742286bba57b78e1820ca5110f03fe04cc5afb4b2a"
@@ -226,15 +229,18 @@ def ensure_folder() -> Path:
                 "  • the DELvEK / AirShare app",
                 "",
                 "Layout (same role as in-app FairPlayedWork):",
-                "  account.json  — Apple ID + GrandSlam session tokens",
-                "                 (adsid / GsIdmsToken — mini keychain;",
-                "                  password never stored here)",
-                f"  deps/         — {IAP_DYLIB} + fp-run (FairPlayedCore)",
-                "  inbox/        — decrypt jobs from `delvek`",
-                "  work/         — Store IPA + unpack / decrypt staging",
-                "  out/          — decrypted IPAs",
+                "  account.json      — Apple ID + GrandSlam session tokens",
+                "                     (adsid / GsIdmsToken — mini keychain;",
+                "                      password never stored here)",
+                "  credentials.json  — Apple ID email + password (chmod 600)",
+                "                     from home → Apple ID; reused by Decrypt",
+                f"  deps/             — {IAP_DYLIB} + fp-run (FairPlayedCore)",
+                "  inbox/            — decrypt jobs from `delvek`",
+                "  work/             — Store IPA + unpack / decrypt staging",
+                "  out/              — decrypted IPAs",
                 "",
-                "Flow: delvek → Decrypt → Apple ID → password →",
+                "Flow: home → Apple ID (optional) → save credentials.json",
+                "      → Decrypt → reuse credentials if present →",
                 "      GrandSlam sign-in → request 2FA (if needed) → submit code →",
                 "      save session to account.json → job in inbox/ →",
                 "      storefetch (native/fast) → build deps/fp-run →",
@@ -284,9 +290,17 @@ def require_ios27(*, known_major: int | None = None) -> int:
     return maj
 
 
+def account_path() -> Path:
+    return config.documents_dir() / FOLDER_NAME / ACCOUNT_NAME
+
+
+def credentials_path() -> Path:
+    return config.documents_dir() / FOLDER_NAME / CREDENTIALS_NAME
+
+
 def load_account() -> dict[str, Any] | None:
     """Load FairPlayedWork/account.json when present."""
-    path = config.documents_dir() / FOLDER_NAME / "account.json"
+    path = account_path()
     if not path.is_file():
         return None
     try:
@@ -297,7 +311,11 @@ def load_account() -> dict[str, Any] | None:
 
 
 def saved_apple_id() -> str:
-    """Return the Apple ID email remembered in account.json (or empty)."""
+    """Return the Apple ID email from credentials.json or account.json (or empty)."""
+    creds = load_credentials() or {}
+    email = str(creds.get("appleId") or creds.get("email") or "").strip()
+    if email:
+        return email
     data = load_account() or {}
     return str(data.get("appleId") or data.get("email") or "").strip()
 
@@ -309,9 +327,9 @@ def save_account(
     code: str = "",
     session: dict[str, Any] | None = None,
 ) -> Path:
-    """Remember Apple ID + optional GrandSlam session (password never on disk)."""
+    """Remember Apple ID + optional GrandSlam session (password never in this file)."""
     root = ensure_folder()
-    path = root / "account.json"
+    path = root / ACCOUNT_NAME
     prev: dict[str, Any] = {}
     if path.is_file():
         try:
@@ -334,10 +352,10 @@ def save_account(
         "hasPasswordSession": bool(password),
         "has2FA": bool(code),
         "hasGrandSlamSession": bool(clean_session),
-        # Password/2FA ride on inbox jobs only. session = GrandSlam keychain
-        # (adsid / GsIdmsToken). Decrypt runs via deps/fp-run in this folder.
+        # Password lives in credentials.json (chmod 600). session = GrandSlam
+        # keychain (adsid / GsIdmsToken). Decrypt runs via deps/fp-run here.
         "note": (
-            "Password/2FA ride on inbox jobs only, not this file. "
+            "Password is stored in credentials.json (chmod 600), not here. "
             "session holds GrandSlam tokens (adsid/GsIdmsToken) like a mini "
             "keychain. FairPlay decrypt runs via Documents/"
             f"{FOLDER_NAME}/deps/fp-run."
@@ -354,6 +372,67 @@ def save_account(
     except OSError:
         pass
     return path
+
+
+def load_credentials() -> dict[str, Any] | None:
+    """Load FairPlayedWork/credentials.json (email + password) when present."""
+    path = credentials_path()
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_credentials(*, apple_id: str, password: str) -> Path:
+    """Persist Apple ID email + password under FairPlayedWork (chmod 600)."""
+    email = apple_id.strip()
+    if not email or "@" not in email:
+        raise FairPlayError("Apple ID email looks empty")
+    if not password:
+        raise FairPlayError("Apple ID password required")
+    root = ensure_folder()
+    path = root / CREDENTIALS_NAME
+    data = {
+        "appleId": email,
+        "email": email,
+        "password": password,
+        "updatedAt": int(time.time()),
+    }
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return path
+
+
+def clear_credentials() -> bool:
+    """Remove credentials.json if present. Returns True when a file was removed."""
+    path = credentials_path()
+    if not path.is_file():
+        return False
+    try:
+        path.unlink()
+    except OSError as e:
+        raise FairPlayError(f"Could not remove credentials: {e}") from e
+    return True
+
+
+def clear_account() -> bool:
+    """Remove account.json + credentials.json. Returns True if anything removed."""
+    removed = False
+    for path in (account_path(), credentials_path()):
+        if not path.is_file():
+            continue
+        try:
+            path.unlink()
+            removed = True
+        except OSError as e:
+            raise FairPlayError(f"Could not remove {path.name}: {e}") from e
+    return removed
 
 
 def build_job(
@@ -417,9 +496,16 @@ def save_job(job: dict[str, Any]) -> Path:
 
 def queue(job: dict[str, Any]) -> Path:
     """Write Apple ID job into the FairPlay folder — no DELvEK app launch."""
+    email = str(job.get("appleId") or "")
+    password = str(job.get("password") or "")
     save_account(
-        apple_id=str(job.get("appleId") or ""),
-        password=str(job.get("password") or ""),
+        apple_id=email,
+        password=password,
         code=str(job.get("code") or ""),
     )
+    if email and password:
+        try:
+            save_credentials(apple_id=email, password=password)
+        except FairPlayError:
+            pass
     return save_job(job)
