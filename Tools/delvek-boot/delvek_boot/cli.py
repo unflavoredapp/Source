@@ -804,53 +804,24 @@ def _decrypt_on_device(
         f"  {DIM}Running FairPlayedWork/deps/fp-run "
         f"(boot v{__version__}; Store + FairPlayedCore; not DELvEK)…{RESET}"
     )
+    def _otp_prompt() -> str:
+        out(
+            f"{YELLOW}Apple needs a Store 2FA code "
+            f"(trusted-device / SMS — not the GrandSlam setup code).{RESET}"
+        )
+        return prompt("Store 2FA code: ", script).strip()
+
     def _run(current: dict) -> Path:
         return fprun.process_job(
-            current, progress=lambda m: out(f"  {DIM}{m}{RESET}")
+            current,
+            progress=lambda m: out(f"  {DIM}{m}{RESET}"),
+            # Prompt inside the same Store login so cookies/host survive.
+            otp_prompt=_otp_prompt if not (code or "").strip() else None,
         )
 
     try:
         out_ipa = _run(job)
-    except (storefetch.StoreFetchError, fprun.FPRunError) as e:
-        msg = str(e)
-        wants_otp = (
-            "needs a 2FA code" in msg
-            or "2FA code may be required" in msg
-            or "soft-failed (-5000)" in msg
-        )
-        if wants_otp and not (code or "").strip():
-            out(f"{YELLOW}{e}{RESET}")
-            out(
-                f"{DIM}Apple just pushed a Store login code to your trusted devices "
-                f"(separate from the Apple ID setup code).{RESET}"
-            )
-            fresh = prompt("Store 2FA code: ", script).strip()
-            if not fresh:
-                out(f"{RED}FairPlay folder run failed: no Store 2FA code{RESET}")
-                return
-            try:
-                job = fairplay.build_job(
-                    apple_id=email,
-                    password=password,
-                    code=fresh,
-                    adam_id=adam,
-                    version_id=evid,
-                    version_string=vstr,
-                    bundle_id=str(hit.get("bundleId") or ""),
-                    track_name=str(hit.get("trackName") or ""),
-                )
-                fairplay.queue(job)
-                out_ipa = _run(job)
-            except (storefetch.StoreFetchError, fprun.FPRunError) as e2:
-                out(f"{RED}FairPlay folder run failed: {e2}{RESET}")
-                return
-            except Exception as e2:
-                out(f"{RED}FairPlay folder run failed: {e2}{RESET}")
-                return
-        else:
-            out(f"{RED}FairPlay folder run failed: {e}{RESET}")
-            return
-    except Exception as e:
+    except (storefetch.StoreFetchError, fprun.FPRunError, Exception) as e:
         out(f"{RED}FairPlay folder run failed: {e}{RESET}")
         return
     out(f"{GREEN}Decrypted IPA{RESET}  {DIM}{out_ipa}{RESET}")
