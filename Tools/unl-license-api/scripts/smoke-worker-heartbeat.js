@@ -154,6 +154,19 @@ function waitReady() {
       throw new Error('disk missing worker: ' + JSON.stringify(diskWorker));
     }
 
+    // Armed+online remaps `code` in the queue handler — must be `let`, not `const`
+    // (Assignment to constant variable → HTTP 500 once heartbeats actually stick).
+    const queued = await req('POST', '/v1/web/decrypt', {
+      code: CODE,
+      adamId: '892783415',
+      trackName: 'Smoke App',
+      versionString: '1.0',
+      versionId: '892783415'
+    });
+    if (queued.status !== 201 || !queued.json?.job?.id) {
+      throw new Error('web decrypt queue failed: ' + JSON.stringify(queued));
+    }
+
     console.log('ok smoke-worker-heartbeat');
     child.kill('SIGTERM');
     process.exit(0);
