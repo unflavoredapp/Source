@@ -172,8 +172,8 @@ function postSparse(jobId, fileName, offset, fileSize, slice) {
     if (!/\.ipa"/i.test(cdisp) || /\.ipa\.json/i.test(cdisp)) {
       throw new Error('download Content-Disposition must end with .ipa: ' + cdisp);
     }
-    if (!/\[DELvEK\.BoT\]/i.test(cdisp)) {
-      throw new Error('download Content-Disposition missing [DELvEK.BoT] brand: ' + cdisp);
+    if (!/1\.0\[DELvEK\.BoT\]decrypted\.ipa/i.test(cdisp) || /com\.example\.app/i.test(cdisp)) {
+      throw new Error('download name must be app/version[DELvEK.BoT]decrypted.ipa (no bundle id): ' + cdisp);
     }
 
     // Out-of-order parallel parts (new phone path).

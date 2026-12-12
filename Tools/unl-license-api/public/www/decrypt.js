@@ -2566,21 +2566,26 @@ body {
     return data;
   }
 
-  /** Keep a single .ipa suffix — Safari often saves as .ipa.json when MIME is JSON. */
-  function ipaDownloadName(raw) {
+  /** Delvek: app name + version + [DELvEK.BoT]decrypted.ipa (no bundle id). */
+  function ipaDownloadName(jobOrMeta) {
     // Double-escape regexes: this script is emitted from a Node template string.
-    let name = String(raw || 'decrypted.ipa')
-      .replace(/^\\[DELvEK\\.BoT\\]/i, '')
+    const meta = (jobOrMeta && jobOrMeta.meta) ? jobOrMeta.meta : (jobOrMeta || {});
+    const app = String(meta.trackName || '').replace(/[^\\w.\\-]+/g, '').replace(/\\.+$/g, '');
+    const version = String(meta.versionString || '').replace(/[^\\w.\\-]+/g, '');
+    ${delvekBot ? `return app + version + '[DELvEK.BoT]decrypted.ipa';` : `
+    let name = String(meta.fileName || ((app || 'app') + (version ? ('_' + version) : '') + '-decrypted.ipa'))
+      .replace(/\\[DELvEK\\.BoT\\]/gi, '')
       .replace(/[^\\w.\\[\\]\\-]+/g, '_')
       .replace(/\\.json$/i, '');
     if (!/\\.ipa$/i.test(name)) name += '.ipa';
-    name = name.replace(/(\\.ipa)+$/i, '.ipa') || 'decrypted.ipa';
-    ${delvekBot ? `if (!name.startsWith('[DELvEK.BoT]')) name = '[DELvEK.BoT]' + name;` : ''}
-    return name;
+    return name.replace(/(\\.ipa)+$/i, '.ipa') || 'decrypted.ipa';
+    `}
   }
 
-  async function triggerIpaDownload(downloadPath, rawName) {
-    const fileName = ipaDownloadName(rawName);
+  async function triggerIpaDownload(downloadPath, jobOrName) {
+    const fileName = (typeof jobOrName === 'string' && jobOrName)
+      ? jobOrName
+      : ipaDownloadName(jobOrName);
     const res = await fetch(downloadPath, {
       headers: { Accept: 'application/octet-stream' },
       credentials: 'same-origin'
@@ -2992,7 +2997,7 @@ body {
     }
 
     if (job.status === 'completed' && data.downloadPath) {
-      const fileName = ipaDownloadName((job.meta && job.meta.fileName) || 'decrypted.ipa');
+      const fileName = ipaDownloadName(job);
       downloadBtn.hidden = true;
       downloadBtn.href = data.downloadPath;
       downloadBtn.setAttribute('download', fileName);
