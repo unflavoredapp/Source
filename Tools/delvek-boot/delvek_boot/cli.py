@@ -652,11 +652,16 @@ def _pick_store_target(script: list[str] | None) -> tuple[dict, dict, str, str] 
         out(f"{RED}No App Store hits{RESET}")
         return None
     shown = items[:12]
+    out(f"Apps  {DIM}{len(shown)} result{'s' if len(shown) != 1 else ''}{RESET}")
     for i, item in enumerate(shown, 1):
-        out(
-            f"  {CYAN}[{i}]{RESET}  {item.get('trackName')}  "
-            f"{DIM}{item.get('bundleId')} · id {item.get('trackId')}{RESET}"
-        )
+        name = str(item.get("trackName") or "").strip() or "?"
+        adam = item.get("trackId") or "?"
+        bundle = str(item.get("bundleId") or "").strip() or "?"
+        ver = str(item.get("version") or "").strip()
+        ver_bit = f"v{ver.lstrip('v')}" if ver else "v?"
+        # Name + adam id on one row; bundle + version below; no seller/company.
+        out(f"  {CYAN}[{i}]{RESET}  {name}  {DIM}id {adam}{RESET}")
+        out(f"      {DIM}{bundle} · {ver_bit}{RESET}")
     hit = _exact_store_hit(shown, q)
     if hit is not None:
         out(f"{DIM}Matched → {hit.get('trackName')}{RESET}")
