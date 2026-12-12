@@ -14,6 +14,14 @@ Fallback if the site is catching up: `https://airshare.lol/boot/install.sh`
 
 That line SHA-checks the zip, Python **imports** the package from it, and places it under Documents/Delvek.
 
+`curl | sh` is a **one-time bootstrap**. After that, update in place:
+
+```sh
+delvek --update
+```
+
+Or from Sources → **[u] Update**. Force a reinstall of the published build: `delvek --force-update`.
+
 ## Login / Guest
 
 On launch:

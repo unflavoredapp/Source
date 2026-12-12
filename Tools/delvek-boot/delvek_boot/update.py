@@ -3,15 +3,23 @@ and write the `delvek` / `delvek-boot` commands into Documents/bin.
 
 Python imports the package straight from the zip (sys.path entry) — no
 extract — so a-Shell never fights sticky cwd or half-written trees.
+
+Self-update reads latest.json mirrors, downloads the zip, requires a
+SHA-256 match, then calls place() — so curl|sh is one-time bootstrap;
+afterwards use `delvek --update`.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Any, Callable
 
 from . import BRANCH, REPOSITORY, VERSION, config
 
@@ -43,6 +51,151 @@ def bases() -> list[str]:
         else:
             out.append(url.rsplit("/", 1)[0])
     return out
+
+
+def latest_urls() -> list[str]:
+    """latest.json mirrors (site /boot first; skip GitHub raw /bin bases)."""
+    if os.environ.get("DELVEK_BOOT_LATEST"):
+        return os.environ["DELVEK_BOOT_LATEST"].split()
+    out: list[str] = []
+    seen: set[str] = set()
+    for base in bases():
+        # GitHub / jsDelivr paths end at repo root or @branch — no latest.json.
+        if "githubusercontent.com" in base or "jsdelivr.net" in base:
+            continue
+        url = base.rstrip("/") + "/latest.json"
+        if url not in seen:
+            seen.add(url)
+            out.append(url)
+    if not out:
+        out = [
+            "https://delvek.bot/boot/latest.json",
+            "https://delvek.net/boot/latest.json",
+            "https://airshare.lol/boot/latest.json",
+        ]
+    return out
+
+
+def _version_key(ver: str) -> tuple[int, ...]:
+    parts = [int(p) for p in re.findall(r"\d+", ver or "")]
+    return tuple(parts) if parts else (0,)
+
+
+def fetch_latest(*, timeout: float = 20.0) -> dict[str, Any]:
+    """Fetch the first readable latest.json from the mirror list."""
+    errors: list[str] = []
+    for url in latest_urls():
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": config.USER_AGENT,
+                "Accept": "application/json",
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+            data = json.loads(raw.decode("utf-8"))
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError, UnicodeDecodeError) as e:
+            host = url.split("://", 1)[-1].split("/", 1)[0]
+            errors.append(f"{host}: {e}")
+            continue
+        if not isinstance(data, dict):
+            errors.append(f"{url}: not an object")
+            continue
+        sha = str(data.get("sha256") or "").strip().lower()
+        ver = str(data.get("version") or "").strip()
+        if len(sha) != 64 or not ver:
+            errors.append(f"{url}: missing version/sha256")
+            continue
+        data["sha256"] = sha
+        data["version"] = ver
+        data["_source"] = url
+        return data
+    detail = "; ".join(errors[:3]) if errors else "no mirrors"
+    raise RuntimeError(f"could not fetch latest.json ({detail})")
+
+
+def needs_update(latest: dict[str, Any] | None = None) -> bool:
+    """True when the published version is newer than this build."""
+    info = latest if latest is not None else fetch_latest()
+    remote = str(info.get("version") or "")
+    return _version_key(remote) > _version_key(VERSION)
+
+
+def _download_urls(latest: dict[str, Any]) -> list[str]:
+    urls: list[str] = []
+    seen: set[str] = set()
+    for candidate in [latest.get("zip"), *(latest.get("mirrors") or []), *zip_urls()]:
+        if not candidate:
+            continue
+        u = str(candidate).strip()
+        if u and u not in seen:
+            seen.add(u)
+            urls.append(u)
+    return urls
+
+
+def self_update(
+    *,
+    force: bool = False,
+    timeout: float = 120.0,
+    progress: Callable[[str], None] | None = None,
+) -> str:
+    """Download the published zip, require SHA-256 match, then place().
+
+    Returns the installed version string. Raises RuntimeError on failure.
+    When force is False and the install is current, returns VERSION without
+    downloading.
+    """
+    def note(msg: str) -> None:
+        if progress:
+            progress(msg)
+
+    latest = fetch_latest()
+    remote = str(latest.get("version") or "")
+    want = str(latest.get("sha256") or "").lower()
+    if len(want) != 64:
+        raise RuntimeError("latest.json has no usable sha256")
+
+    if not force and not needs_update(latest):
+        note(f"already on {VERSION}")
+        return VERSION
+
+    note(f"updating {VERSION} → {remote}")
+    work = config.cache_dir() / "update"
+    work.mkdir(parents=True, exist_ok=True)
+    dest = work / "delvek-boot.zip"
+    last_err = "no mirrors answered"
+    for url in _download_urls(latest):
+        host = url.split("://", 1)[-1].split("/", 1)[0]
+        note(f"downloading from {host}…")
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": config.USER_AGENT, "Accept": "*/*"},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = resp.read()
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+            last_err = f"{host}: {e}"
+            note(f"  skip {host}")
+            continue
+        if not data:
+            last_err = f"{host}: empty body"
+            continue
+        got = hashlib.sha256(data).hexdigest()
+        if got != want:
+            last_err = f"{host}: sha256 mismatch"
+            note(f"  bad checksum from {host}")
+            continue
+        dest.write_bytes(data)
+        note("checksum ok — placing build")
+        return place(dest, want)
+
+    raise RuntimeError(f"could not download a matching zip ({last_err})")
 
 
 def app_dir() -> Path:

@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import __version__, api, certs, config, device, fairplay, ota, repo
+from . import __version__, api, certs, config, device, fairplay, ota, repo, update
 from .repo import SourceApp
 
 GREEN = "\033[38;2;56;242;89m"
@@ -373,6 +373,7 @@ def screen_sources(script: list[str] | None) -> dict | None:
             out(f"  {CYAN}[{i}]{RESET}  {s['name']}{lock}")
             out(f"       {DIM}{s['url']}{RESET}")
         out(f"  {CYAN}[a]{RESET}  Add repo.json URL")
+        out(f"  {CYAN}[u]{RESET}  Update      {DIM}delvek-boot self-update{RESET}")
         out(f"  {CYAN}[t]{RESET}  Certificates  {DIM}{'account' if config.is_logged_in() else 'session-only'}{RESET}")
         out(f"  {CYAN}[m]{RESET}  Login / Guest")
         out(f"  {CYAN}[q]{RESET}  Quit")
@@ -383,6 +384,9 @@ def screen_sources(script: list[str] | None) -> dict | None:
             url = prompt("repo.json URL: ", script)
             if url:
                 config.add_source(url)
+            continue
+        if raw.lower() in ("u", "update"):
+            do_self_update(script)
             continue
         if raw.lower() in ("t", "cert", "certs"):
             screen_certs(script)
@@ -690,6 +694,47 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
     _decrypt_remote(app, script, then_stage=then_stage)
 
 
+def do_self_update(
+    script: list[str] | None,
+    *,
+    force: bool = False,
+    confirm: bool = True,
+) -> bool:
+    """Check latest.json mirrors and replace the installed zip when newer."""
+    out(f"{BOLD}Update{RESET}  {DIM}installed v{__version__}{RESET}")
+    out("Checking latest.json…")
+    try:
+        latest = update.fetch_latest()
+    except Exception as e:
+        out(f"{RED}Update check failed: {e}{RESET}")
+        return False
+    remote = str(latest.get("version") or "?")
+    source = str(latest.get("_source") or "")
+    out(f"  Latest   {WHITE}{remote}{RESET}")
+    if source:
+        out(f"  Mirror   {DIM}{source}{RESET}")
+    if not force and not update.needs_update(latest):
+        out(f"{GREEN}Already up to date{RESET}")
+        return True
+    if confirm and not force:
+        raw = prompt(f"Install {remote}? [Y/n]: ", script)
+        if raw.lower() in ("n", "no"):
+            out(f"{DIM}Cancelled{RESET}")
+            return False
+    out("Downloading…")
+    try:
+        ver = update.self_update(
+            force=True,
+            progress=lambda m: out(f"  {DIM}{m}{RESET}"),
+        )
+    except Exception as e:
+        out(f"{RED}Update failed: {e}{RESET}")
+        return False
+    out(f"{GREEN}Updated to {ver}{RESET}")
+    out(f"  {DIM}Restart with:  delvek{RESET}")
+    return True
+
+
 def screen_choose(app: SourceApp, script: list[str] | None) -> None:
     while True:
         screen_meta(app)
@@ -737,6 +782,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--set-code", metavar="DB-…", help="Write DB Identity to config.json and exit")
     parser.add_argument("--guest", action="store_true", help="Start in Guest mode (skip auth screen)")
     parser.add_argument("--login", action="store_true", help="Start in Login mode (skip auth screen if code set)")
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="Fetch latest.json and install a newer delvek-boot (SHA-checked)",
+    )
+    parser.add_argument(
+        "--force-update",
+        action="store_true",
+        help="Reinstall the published zip even when the version matches",
+    )
     args = parser.parse_args(argv)
 
     if args.version:
@@ -749,6 +804,11 @@ def main(argv: list[str] | None = None) -> int:
         config.set_as_code(args.set_code.strip().upper())
         out(f"Saved DB Identity to {config.config_path()}")
         return 0
+    if args.update or args.force_update:
+        ensure_tty()
+        banner()
+        ok = do_self_update(None, force=bool(args.force_update), confirm=False)
+        return 0 if ok else 1
 
     script = [p for p in (args.script or "").split(",") if p] or None
     if script is None:
