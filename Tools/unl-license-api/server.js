@@ -2376,9 +2376,44 @@ app.delete(['/v1/certificates/:id', '/certificates/:id'], (req, res) => {
   });
 });
 
-// AirShare.lol homepage — Node-rendered from public/www/{site,css}.js (no static .html).
+// AirShare.lol / delvek.bot / decrypt pages — Node-rendered from public/www/*.js.
 const airshareSite = require('./public/www/site');
 const delvekSite = require('./public/www/site-delvek');
+const airshareDecrypt = require('./public/www/decrypt');
+const decryptTeamSite = require('./public/www/decryptTeam');
+const WWW_DIR = path.join(__dirname, 'public', 'www');
+
+function requestHost(req) {
+  const raw = String(req.headers['x-forwarded-host'] || req.headers.host || req.hostname || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return raw.replace(/:\d+$/, '');
+}
+
+function isDecryptTeamHost(req) {
+  const host = requestHost(req);
+  return host === 'decrypt.team'
+    || host === 'www.decrypt.team'
+    || host.endsWith('.decrypt.team');
+}
+
+function isDelvekHost(req) {
+  const host = requestHost(req);
+  return host === 'delvek.bot' || host === 'www.delvek.bot';
+}
+
+// Logo / favicon for Decrypt.team (and shared assets).
+app.use('/assets', express.static(WWW_DIR, {
+  index: false,
+  maxAge: '1h',
+  setHeaders(res, filePath) {
+    if (/\.png$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
+    }
+  }
+}));
+
 // Collapse Apache ProxyPassMatch oddities like "//" before routing.
 app.use((req, _res, next) => {
   if (typeof req.url === 'string' && req.url.startsWith('//')) {
@@ -2387,13 +2422,35 @@ app.use((req, _res, next) => {
   next();
 });
 app.get(['/', '/index', '/index.html'], (req, res) => {
-  const host = String(req.hostname || req.get('host') || '')
-    .toLowerCase()
-    .split(':')[0];
-  const html = host === 'delvek.bot' || host === 'www.delvek.bot'
-    ? delvekSite.render({ hits: bumpDelvekHits(clientIP(req)) })
-    : airshareSite.render();
-  res.type('html').send(html);
+  if (isDecryptTeamHost(req)) {
+    return res.type('html').send(decryptTeamSite.render());
+  }
+  if (isDelvekHost(req)) {
+    return res.type('html').send(delvekSite.render({ hits: bumpDelvekHits(clientIP(req)) }));
+  }
+  res.type('html').send(airshareSite.render());
+});
+
+// Explicit Decrypt.team landing (works while DNS settles).
+app.get(['/team', '/team/', '/decrypt-team', '/decrypt-team/'], (_req, res) => {
+  res.type('html').send(decryptTeamSite.render());
+});
+
+// App detail + versions + Decrypt (search hits land here via /decrypt?id=).
+app.get([
+  '/decrypt',
+  '/decrypt/',
+  '/decrypt/index.html',
+  '/v1/decrypt',
+  '/v1/decrypt/',
+  '/v1/decrypt/index.html',
+  '/panel/decrypt',
+  '/panel/decrypt/',
+  '/panel/decrypt/index.html'
+], (req, res) => {
+  res.type('html').send(airshareDecrypt.render({
+    decryptTeam: isDecryptTeamHost(req) || isDelvekHost(req)
+  }));
 });
 
 // Web admin panel — must be registered before the bare `/:code` license catch-all.
@@ -3421,6 +3478,19 @@ function readBootMeta(id) {
 }
 
 // ─── Public App Store catalog (delvek-boot / website decrypt) ───────────────
+app.get(['/v1/store/lookup', '/store/lookup'], async (req, res) => {
+  const raw = String(req.query.id || req.query.url || req.query.q || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  if (!raw) return res.status(400).json({ error: 'missing_id' });
+  try {
+    const app = await storeCatalog.resolveApp(raw, { country });
+    if (!app) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true, app });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
 app.get(['/v1/store/search', '/store/search'], async (req, res) => {
   const q = String(req.query.q || req.query.term || req.query.url || '').trim();
   const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
@@ -3584,6 +3654,28 @@ app.get(['/v1/boot/manifest/:id', '/boot/manifest/:id'], (req, res) => {
   });
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.send(plist);
+});
+
+// Website decrypt job APIs — stubs until the full phone-worker queue from main
+// is re-ported onto navy. Detail + versions already work via store lookup.
+app.get(['/v1/web/decrypt/history', '/web/decrypt/history'], (_req, res) => {
+  res.json({ ok: true, items: [] });
+});
+app.post(['/v1/web/decrypt', '/web/decrypt'], (_req, res) => {
+  res.status(503).json({
+    error: 'worker_unavailable',
+    message:
+      'App detail and versions work. Phone decrypt queue is being restored on this host — retry Decrypt shortly.'
+  });
+});
+app.get(['/v1/web/decrypt/:id', '/web/decrypt/:id'], (req, res) => {
+  res.status(404).json({ error: 'job_not_found', id: String(req.params.id || '') });
+});
+app.get(['/v1/web/decrypt/:id/stream', '/web/decrypt/:id/stream'], (req, res) => {
+  res.status(404).json({ error: 'job_not_found', id: String(req.params.id || '') });
+});
+app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
+  res.status(404).json({ error: 'job_not_found', id: String(req.params.id || '') });
 });
 
 fs.mkdirSync(DATA_DIR, { recursive: true });

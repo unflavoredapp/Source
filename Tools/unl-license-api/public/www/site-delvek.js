@@ -314,6 +314,11 @@ function render(opts = {}) {
         results.innerHTML = '<li class="status' + (isError ? ' error' : '') + '">' + esc(text) + '</li>';
       }
 
+      /** Same destination as decrypt.team / prior AirShare search → detail. */
+      function decryptHref(id) {
+        return '/decrypt?id=' + encodeURIComponent(String(id));
+      }
+
       function renderItems(items) {
         if (!items || !items.length) {
           showStatus('No apps found');
@@ -326,14 +331,12 @@ function render(opts = {}) {
           var artist = app.artistName || app.sellerName || '';
           var ver = app.version ? ('v' + app.version) : '';
           var art = app.artworkUrl512 || app.artworkUrl100 || '';
-          var href = id
-            ? ('https://apps.apple.com/app/id' + encodeURIComponent(String(id)))
-            : '#';
+          var href = id ? decryptHref(id) : '#';
           var img = art
             ? ('<img src="' + esc(art) + '" alt="" loading="lazy" width="40" height="40" />')
             : '<img alt="" width="40" height="40" />';
           return (
-            '<li><a class="hit" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">'
+            '<li><a class="hit" href="' + esc(href) + '">'
             + img
             + '<span class="meta">'
             + '<span class="name">' + esc(name) + '</span>'
