@@ -253,13 +253,15 @@ def _store_headers(
     # Unsigned Configurator login (decryptipa / blacktop / ipatool-cf):
     # Content-Type is form-urlencoded even though the body is an XML plist.
     # Signed ipatool uses application/x-apple-plist + SAP; we are unsigned.
+    # Accept must be */* for login — application/xml alone can make Apple
+    # answer HTTP 406 Not Acceptable after a challenged / reminted session.
     headers = {
         "Content-Type": (
             "application/x-www-form-urlencoded"
             if for_login
             else "application/x-apple-plist"
         ),
-        "Accept": "application/xml" if for_login else "*/*",
+        "Accept": "*/*",
         "User-Agent": USER_AGENT,
         "X-Apple-Store-Front": store_front,
     }
@@ -499,15 +501,12 @@ def login(
                 _fp.ensure_anisette(progress=progress)
             except Exception:
                 pass
-            fresh = storeauth.anisette_pairs(progress=progress)
+            fresh = storeauth.anisette_refresh_otp(
+                progress=progress, expect_mdm=old_mdm
+            )
         except (storeauth.AuthError, Exception) as e:
             if progress:
                 progress(f"  anisette refresh failed ({e})")
-            return False
-        new_mdm = (fresh.get("X-Apple-I-MD-M") or fresh.get("X-Apple-AMD-M") or "").strip()
-        if new_mdm != old_mdm:
-            if progress:
-                progress("  anisette refresh skipped (ADI identity changed)")
             return False
         ani = fresh
         return True
@@ -627,7 +626,7 @@ def login(
                 return ("needs_2fa", None, endpoint)
 
             if (
-                status in (204, 403, 404)
+                status in (204, 403, 404, 406)
                 and not plist
                 and not use_anisette
                 and allow_anisette
@@ -643,6 +642,29 @@ def login(
                         allow_anisette=False,
                         allow_mirrors=allow_mirrors,
                     )
+
+            # HTTP 406 Not Acceptable: Apple rejected this Accept/session.
+            # Refresh same-ADI OTP once; never remint (that deepens the reject).
+            if status == 406 and use_anisette and ani:
+                if not otp_ani_refreshed:
+                    otp_ani_refreshed = True
+                    if _refresh_same_identity(why="HTTP 406"):
+                        time.sleep(1.5)
+                        return _post(
+                            endpoint,
+                            attempt,
+                            otp,
+                            use_anisette=True,
+                            allow_bare=allow_bare,
+                            allow_anisette=False,
+                            allow_mirrors=allow_mirrors,
+                        )
+                last = StoreFetchError(
+                    "Store login refused: HTTP 406 "
+                    "(Apple rejected this client/session). "
+                    "Wait about a minute, then try Decrypt again"
+                )
+                return ("reject", None, endpoint)
 
             if status in (204, 403) and use_anisette and ani:
                 # Prefer same-ADI OTP refresh over remint (ipatool). Reminting a

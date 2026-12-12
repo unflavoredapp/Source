@@ -1084,11 +1084,32 @@ def _probe_anisette_servers(
     return mac + other
 
 
+_last_anisette_server: str | None = None
+_last_anisette_claim: str | None = None
+
+
+def _claim_order(server: str, adv: dict[str, str]) -> list[str]:
+    """Prefer a claim that already has adi_pb on disk (same-ADI OTP refresh)."""
+    claims = [CLAIM_CURRENT, CLAIM_ADVERTISED]
+    if _last_anisette_claim in claims:
+        claims = [_last_anisette_claim] + [c for c in claims if c != _last_anisette_claim]
+
+    def _has_state(claim: str) -> bool:
+        try:
+            inst = _Anisette.for_claim(server, adv, claim)
+        except Exception:
+            return False
+        return inst is not None and bool(inst.adi_pb)
+
+    return sorted(claims, key=lambda c: 0 if _has_state(c) else 1)
+
+
 def _headers_from_server(
     server: str, adv: dict[str, str]
 ) -> dict[str, str]:
+    global _last_anisette_server, _last_anisette_claim
     last: Exception = AuthError("anisette identity refused")
-    for claim in (CLAIM_CURRENT, CLAIM_ADVERTISED):
+    for claim in _claim_order(server, adv):
         try:
             gs = _GrandSlam(server, adv, claim)
         except (AuthError, _HttpError) as e:
@@ -1099,6 +1120,8 @@ def _headers_from_server(
             out = headers.pairs()
             if headers.routing_info:
                 out["X-Apple-I-MD-RINFO"] = headers.routing_info
+            _last_anisette_server = server
+            _last_anisette_claim = claim
             return out
         except AuthError as e:
             last = e
@@ -1189,6 +1212,51 @@ def anisette_pairs(
                 progress(f"  skip mint {label} ({e})")
             continue
     raise AuthError(str(last))
+
+
+def anisette_refresh_otp(
+    *,
+    progress: Callable[[str], None] | None = None,
+    expect_mdm: str = "",
+) -> dict[str, str]:
+    """Rotate only the short-lived OTP for the persisted ADI identity.
+
+    Prefers the server/claim that last succeeded so Store login can keep the
+    same ``X-Apple-I-MD-M`` across attempt=1 → 2 (ipatool). Falls back to
+    gateway mint when nothing is pinned yet.
+    """
+    expect = (expect_mdm or "").strip()
+    servers: list[str] = []
+    if _last_anisette_server:
+        servers.append(_last_anisette_server)
+    for g in (*DELVEK_ANISETTE_GATEWAYS, *_local_anisette_dep_servers()):
+        norm = _normalize_anisette_url(g)
+        if norm and norm not in servers:
+            servers.append(norm)
+    last: Exception = AuthError("anisette OTP refresh failed")
+    for server in servers:
+        label = _anisette_label(server)
+        if progress:
+            progress(f"anisette OTP refresh {label}…")
+        try:
+            adv = _advertised(server, timeout=20.0)
+            if _android_adi(adv.get("client_info") or ""):
+                continue
+            fresh = _headers_from_server(server, adv)
+        except (AuthError, _HttpError, TimeoutError, OSError) as e:
+            last = e if isinstance(e, AuthError) else AuthError(f"{label}: {e}")
+            if progress:
+                progress(f"  skip {label} ({e})")
+            continue
+        new_mdm = (fresh.get("X-Apple-I-MD-M") or fresh.get("X-Apple-AMD-M") or "").strip()
+        if expect and new_mdm and new_mdm != expect:
+            if progress:
+                progress(f"  skip {label} (ADI identity changed)")
+            continue
+        return fresh
+    if expect:
+        raise AuthError("could not refresh OTP for the same ADI identity")
+    raise last if isinstance(last, AuthError) else AuthError(str(last))
 
 
 @dataclass
