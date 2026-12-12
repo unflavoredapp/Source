@@ -669,8 +669,8 @@ def login(
             if status in (204, 403, 404) and use_anisette and ani and not plist:
                 # Prefer same-ADI OTP refresh over remint (ipatool). Reminting a
                 # new identity + hopping native hosts is what burns HTTP 429.
-                # Empty 404 on attempt=2 authenticate is common after native/fast
-                # 2FA — refresh OTP then hop buy mirrors (below) instead of dying.
+                # Empty 404 is a host/path miss — never remint; fall through to
+                # slash twin + buy mirrors. Empty 204/403: mirrors before remint.
                 if not otp_ani_refreshed:
                     otp_ani_refreshed = True
                     if _refresh_same_identity(why=f"HTTP {status}"):
@@ -700,7 +700,44 @@ def login(
                             allow_anisette=False,
                             allow_mirrors=allow_mirrors,
                         )
+                elif status == 404:
+                    if progress:
+                        progress(
+                            "Store HTTP 404 — skip remint, try other hosts…"
+                        )
                 elif not reminted:
+                    # Try buy mirrors before burning a new ADI identity.
+                    if allow_mirrors:
+                        for mirror in AUTHENTICATE_MIRRORS:
+                            m = _normalize_login_url(mirror)
+                            if (
+                                m.rstrip("/") == endpoint.rstrip("/")
+                                or m in visited
+                            ):
+                                continue
+                            visited.add(m)
+                            if progress:
+                                progress(
+                                    f"Store HTTP {status} → "
+                                    f"{urllib.parse.urlsplit(m).hostname} "
+                                    f"(before remint)…"
+                                )
+                            kind, session, used = _post(
+                                m,
+                                attempt,
+                                otp,
+                                use_anisette=True,
+                                allow_bare=False,
+                                allow_anisette=False,
+                                allow_mirrors=False,
+                            )
+                            if kind in (
+                                "ok",
+                                "needs_2fa",
+                                "wrong_2fa",
+                                "rate_limited",
+                            ):
+                                return kind, session, used
                     reminted = True
                     cookies = ""
                     if progress:
@@ -709,6 +746,7 @@ def login(
                         )
                     time.sleep(2.0)
                     if _mint_gateway(why=f"HTTP {status} remint"):
+                        # Keep mirrors on so a post-remint 204 can still hop buy.
                         return _post(
                             endpoint,
                             attempt,
@@ -716,7 +754,7 @@ def login(
                             use_anisette=True,
                             allow_bare=False,
                             allow_anisette=False,
-                            allow_mirrors=False,
+                            allow_mirrors=True,
                         )
                 if allow_bare and not otp:
                     if progress:
