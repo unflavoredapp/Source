@@ -32,17 +32,39 @@ function loadDelvekHits() {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const n = Number(parsed.hits);
-      if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+      const hits = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+      const seen =
+        parsed.seen && typeof parsed.seen === 'object' && !Array.isArray(parsed.seen)
+          ? parsed.seen
+          : {};
+      return { hits, seen };
     }
   } catch (_) {}
-  return 0;
+  return { hits: 0, seen: {} };
 }
 
-function bumpDelvekHits() {
-  const hits = loadDelvekHits() + 1;
+function bumpDelvekHits(ip) {
+  const now = Date.now();
+  const cutoff = now - 24 * 60 * 60 * 1000;
+  const state = loadDelvekHits();
+  const seen = {};
+  for (const [addr, ts] of Object.entries(state.seen || {})) {
+    const t = Number(ts);
+    if (Number.isFinite(t) && t >= cutoff) seen[addr] = t;
+  }
+  const key = ip == null ? '' : String(ip).trim();
+  if (key && seen[key] != null) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = DELVEK_HITS_PATH + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ hits: state.hits, seen }, null, 2));
+    fs.renameSync(tmp, DELVEK_HITS_PATH);
+    return state.hits;
+  }
+  const hits = state.hits + 1;
+  if (key) seen[key] = now;
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmp = DELVEK_HITS_PATH + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ hits }, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify({ hits, seen }, null, 2));
   fs.renameSync(tmp, DELVEK_HITS_PATH);
   return hits;
 }
@@ -2363,7 +2385,7 @@ app.get(['/', '/index', '/index.html'], (req, res) => {
     .toLowerCase()
     .split(':')[0];
   const html = host === 'delvek.bot' || host === 'www.delvek.bot'
-    ? delvekSite.render({ hits: bumpDelvekHits() })
+    ? delvekSite.render({ hits: bumpDelvekHits(clientIP(req)) })
     : airshareSite.render();
   res.type('html').send(html);
 });
