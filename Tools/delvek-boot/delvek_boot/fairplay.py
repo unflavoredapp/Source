@@ -5,7 +5,8 @@ Same idea as the app’s ``Documents/FairPlayedWork`` work area:
     Documents/FairPlayedWork/
       manifest.json
       README.txt
-      account.json     ← Apple ID session (email; password kept session-only in job)
+      account.json     ← Apple ID + GrandSlam session (adsid/GsIdmsToken keychain;
+                          password never stored here)
       deps/            ← inject dylibs (InAppPurchase.dylib)
       inbox/           ← decrypt jobs (adam / version / Apple ID + 2FA)
       work/            ← unpack / mremap staging (like in-app FairPlay)
@@ -13,8 +14,8 @@ Same idea as the app’s ``Documents/FairPlayedWork`` work area:
 
 This folder is **not** the DELvEK app and **not** the a-Shell script.
 The script only installs the folder layout and writes Apple ID + jobs into it.
-FairPlay decrypt itself runs from that on-device folder on iOS 27+ — never
-inside a-Shell, and not by opening the DELvEK app.
+FairPlay decrypt itself runs only from that on-device folder on iOS 27+ — never
+inside a-Shell, not via decrypt.team, and not by opening the DELvEK app.
 """
 
 from __future__ import annotations
@@ -187,8 +188,9 @@ def dependency_info() -> dict[str, Any]:
         "note": (
             f"FairPlay lives in Documents/{FOLDER_NAME} on the device. "
             "The boot script signs in via GrandSlam (password only to Apple), "
-            "requests a 2FA code when Apple asks, then queues the job with "
-            f"{IAP_DYLIB} inject. "
+            "saves adsid/GsIdmsToken to account.json (mini keychain), then "
+            f"queues the job with {IAP_DYLIB} inject. Decrypt runs only from "
+            f"that folder — not a-Shell, not decrypt.team, not DELvEK. "
             f"Requires iOS {MIN_IOS}+."
         ),
     }
@@ -220,7 +222,9 @@ def ensure_folder() -> Path:
                 "  • the DELvEK / AirShare app",
                 "",
                 "Layout (same role as in-app FairPlayedWork):",
-                "  account.json  — Apple ID used for Store pulls",
+                "  account.json  — Apple ID + GrandSlam session tokens",
+                "                 (adsid / GsIdmsToken — mini keychain;",
+                "                  password never stored here)",
                 f"  deps/         — inject ({IAP_DYLIB})",
                 "  inbox/        — decrypt jobs from `delvek`",
                 "  work/         — unpack / decrypt staging",
@@ -228,7 +232,11 @@ def ensure_folder() -> Path:
                 "",
                 "Flow: delvek → Decrypt → Apple ID → password →",
                 "      GrandSlam sign-in → request 2FA (if needed) → submit code →",
-                f"      job in inbox/ (+ {IAP_DYLIB} inject)",
+                "      save session to account.json → job in inbox/",
+                f"      (+ {IAP_DYLIB} inject)",
+                "",
+                "FairPlay decrypt runs only from this folder on iOS 27+.",
+                "delvek does not call decrypt.team or open DELvEK after queue.",
                 "",
             ]
         )
@@ -241,7 +249,8 @@ def ensure_folder() -> Path:
         tip.write_text(
             f"FairPlay is not inside Delvek or the script.\n"
             f"On-device folder: Documents/{FOLDER_NAME}\n"
-            f"iOS {MIN_IOS}+ only.\n"
+            f"iOS {MIN_IOS}+ only — decrypt runs only from that folder\n"
+            f"(no decrypt.team / no DELvEK open after queue).\n"
             f"Inject: Documents/{FOLDER_NAME}/deps/{IAP_DYLIB}\n",
             encoding="utf-8",
         )
@@ -269,8 +278,32 @@ def require_ios27(*, known_major: int | None = None) -> int:
     return maj
 
 
-def save_account(*, apple_id: str, password: str, code: str = "") -> Path:
-    """Remember Apple ID on the FairPlay folder (password only in the active job)."""
+def load_account() -> dict[str, Any] | None:
+    """Load FairPlayedWork/account.json when present."""
+    path = config.documents_dir() / FOLDER_NAME / "account.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def saved_apple_id() -> str:
+    """Return the Apple ID email remembered in account.json (or empty)."""
+    data = load_account() or {}
+    return str(data.get("appleId") or data.get("email") or "").strip()
+
+
+def save_account(
+    *,
+    apple_id: str,
+    password: str = "",
+    code: str = "",
+    session: dict[str, Any] | None = None,
+) -> Path:
+    """Remember Apple ID + optional GrandSlam session (password never on disk)."""
     root = ensure_folder()
     path = root / "account.json"
     prev: dict[str, Any] = {}
@@ -279,16 +312,34 @@ def save_account(*, apple_id: str, password: str, code: str = "") -> Path:
             prev = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             prev = {}
-    data = {
+    # Strip password/code if a caller accidentally put them in the session dict.
+    clean_session: dict[str, Any] | None = None
+    raw_session = session if session is not None else prev.get("session")
+    if isinstance(raw_session, dict):
+        clean_session = {
+            k: v
+            for k, v in raw_session.items()
+            if str(k).lower() not in ("password", "passwd", "pass", "code", "2fa")
+        }
+    data: dict[str, Any] = {
         "appleId": apple_id.strip(),
         "updatedAt": int(time.time()),
         "minIOS": MIN_IOS,
         "hasPasswordSession": bool(password),
         "has2FA": bool(code),
-        # Do not persist password/code in account.json — only on the job in inbox.
-        "note": "Password/2FA ride on inbox jobs only, not this file.",
+        "hasGrandSlamSession": bool(clean_session),
+        # Password/2FA ride on inbox jobs only. session = GrandSlam keychain
+        # (adsid / GsIdmsToken). Decrypt runs only from this folder on iOS 27+.
+        "note": (
+            "Password/2FA ride on inbox jobs only, not this file. "
+            "session holds GrandSlam tokens (adsid/GsIdmsToken) like a mini "
+            "keychain. FairPlay decrypt runs only from Documents/"
+            f"{FOLDER_NAME}."
+        ),
         **{k: v for k, v in prev.items() if k in ("createdAt",)},
     }
+    if clean_session is not None:
+        data["session"] = clean_session
     if "createdAt" not in data:
         data["createdAt"] = data["updatedAt"]
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

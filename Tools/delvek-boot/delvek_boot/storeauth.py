@@ -1034,3 +1034,60 @@ def submit_code(session: LoginSession, code: str) -> None:
             raise
     session._complete = True
     session.needs_2fa = False
+
+
+def _jsonable(value: Any) -> Any | None:
+    """Convert spd values into JSON-safe forms (skip password-like keys upstream)."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, bytes):
+        return base64.b64encode(value).decode("ascii")
+    if isinstance(value, list):
+        out: list[Any] = []
+        for item in value:
+            converted = _jsonable(item)
+            if converted is None and item is not None:
+                return None
+            out.append(converted)
+        return out
+    if isinstance(value, dict):
+        nested: dict[str, Any] = {}
+        for k, v in value.items():
+            if str(k).lower() in ("password", "passwd", "pass", "code"):
+                continue
+            converted = _jsonable(v)
+            if converted is None and v is not None:
+                continue
+            nested[str(k)] = converted
+        return nested
+    return None
+
+
+def session_snapshot(session: LoginSession) -> dict[str, Any]:
+    """GrandSlam session dict for account.json — adsid/GsIdmsToken etc, no password."""
+    spd = session._spd if isinstance(session._spd, dict) else {}
+    snap: dict[str, Any] = {
+        "email": session.email,
+        "complete": bool(session._complete) or not session.needs_2fa,
+        "channel": session.channel or "",
+    }
+    # Prefer the identity tokens FairPlay / Store pulls need.
+    for key in ("adsid", "GsIdmsToken", "acname", "fn", "ln", "primaryEmailAddress"):
+        if key not in spd:
+            continue
+        converted = _jsonable(spd.get(key))
+        if converted is not None and converted != "":
+            snap[key] = converted
+    # Carry other JSON-safe spd fields (cookies, tokens) without secrets.
+    for key, value in spd.items():
+        if key in snap:
+            continue
+        if str(key).lower() in ("password", "passwd", "pass", "code", "2fa"):
+            continue
+        converted = _jsonable(value)
+        if converted is None and value is not None:
+            continue
+        if converted == "" or converted == {} or converted == []:
+            continue
+        snap[key] = converted
+    return snap
