@@ -28,6 +28,14 @@ NATIVE_FAST = "https://auth.itunes.apple.com/auth/v1/native/fast/"
 AUTHENTICATE = (
     "https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate"
 )
+# Legacy authenticate mirrors — buy.itunes sometimes answers 301 with no Location
+# after a poisoned cookie jar; pods and itunes.apple.com still speak the same API.
+AUTHENTICATE_MIRRORS: tuple[str, ...] = (
+    AUTHENTICATE,
+    "https://p25-buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate",
+    "https://p27-buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate",
+    "https://itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate",
+)
 VOLUME_DOWNLOAD = (
     "/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct"
 )
@@ -381,8 +389,8 @@ def login(
 
     guid = device_guid()
     endpoints: list[str] = []
-    # Prefer native/fast first; bag/legacy often 301/204 without anisette.
-    for ep in (NATIVE_FAST, AUTHENTICATE):
+    # Prefer native/fast first; then legacy authenticate (+ pod mirrors).
+    for ep in (NATIVE_FAST, *AUTHENTICATE_MIRRORS):
         ep = _normalize_login_url(ep)
         if ep not in endpoints:
             endpoints.append(ep)
@@ -396,6 +404,7 @@ def login(
     last = StoreFetchError("Store login failed")
     amd_refreshed = False
     gateway_minted = False
+    reminted = False
 
     def _mint_gateway(*, why: str) -> bool:
         nonlocal ani, gateway_minted
@@ -442,10 +451,13 @@ def login(
         status, resp_headers, raw = _http(
             "POST", endpoint, headers=headers, body=body, timeout=60
         )
-        cookies = _merge_cookies(cookies, resp_headers)
         plist = _loads_plist(raw)
         customer = str(plist.get("customerMessage") or "")
         failure = str(plist.get("failureType") or "")
+        # Only keep cookies from useful answers — empty 204/301 jars poison
+        # the next mode switch into "HTTP 301 (no Location)".
+        if status == 200 or customer or failure or plist:
+            cookies = _merge_cookies(cookies, resp_headers)
 
         if customer == "MZFinance.BadLogin.Configurator_message":
             last = StoreFetchError(
@@ -468,6 +480,7 @@ def login(
         if action in ("SP", "RP") or customer.startswith("AMD-Action"):
             if not amd_refreshed:
                 amd_refreshed = True
+                cookies = ""
                 if _mint_gateway(why="AMD"):
                     return _post(
                         endpoint,
@@ -495,6 +508,7 @@ def login(
             and not use_anisette
             and allow_anisette
         ):
+            cookies = ""
             if not ani and not _mint_gateway(why=f"HTTP {status}"):
                 pass
             elif ani:
@@ -507,22 +521,38 @@ def login(
                     allow_anisette=False,
                 )
 
-        # Instant 403/204 with anisette is a common OTP burn — drop MD/AMD.
-        if status in (204, 403) and use_anisette and ani and allow_bare:
-            if progress:
-                progress(
-                    f"Store login HTTP {status} — retrying without anisette…"
+        # Instant 403/204 with anisette — remint once via gateway, then bare.
+        if status in (204, 403) and use_anisette and ani:
+            nonlocal reminted
+            if not reminted:
+                reminted = True
+                cookies = ""
+                ani = {}
+                if _mint_gateway(why=f"HTTP {status} remint"):
+                    return _post(
+                        endpoint,
+                        attempt,
+                        otp,
+                        use_anisette=True,
+                        allow_bare=allow_bare,
+                        allow_anisette=False,
+                    )
+            if allow_bare:
+                if progress:
+                    progress(
+                        f"Store login HTTP {status} — retrying without anisette…"
+                    )
+                cookies = ""
+                return _post(
+                    endpoint,
+                    attempt,
+                    otp,
+                    use_anisette=False,
+                    allow_bare=False,
+                    allow_anisette=False,
                 )
-            return _post(
-                endpoint,
-                attempt,
-                otp,
-                use_anisette=False,
-                allow_bare=False,
-                allow_anisette=False,
-            )
 
-        # Unfollowed 301/302 (missing/odd Location) — hop once if Apple pointed us.
+        # Unfollowed 301/302 — hop Location, else clear jar + try authenticate mirrors.
         if status in (301, 302, 303, 307, 308) and not plist:
             loc = _header(resp_headers, "Location")
             if loc and loc.rstrip("/") != endpoint.rstrip("/"):
@@ -536,6 +566,29 @@ def login(
                     allow_bare=allow_bare,
                     allow_anisette=allow_anisette,
                 )
+            # 301 with no Location is often a poisoned cookie / dead buy front.
+            if "authenticate" in endpoint and allow_bare:
+                cookies = ""
+                for mirror in AUTHENTICATE_MIRRORS:
+                    if mirror.rstrip("/") == endpoint.rstrip("/"):
+                        continue
+                    if progress:
+                        progress(
+                            f"Store login 301 (no Location) → "
+                            f"{urllib.parse.urlsplit(mirror).hostname}…"
+                        )
+                    kind, session = _post(
+                        mirror,
+                        attempt,
+                        otp,
+                        use_anisette=use_anisette,
+                        allow_bare=False,
+                        allow_anisette=allow_anisette,
+                    )
+                    if kind == "ok" and session is not None:
+                        return kind, session
+                    if kind in ("needs_2fa", "wrong_2fa"):
+                        return kind, session
             last = StoreFetchError(
                 f"Store login refused: HTTP {status} on "
                 f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
