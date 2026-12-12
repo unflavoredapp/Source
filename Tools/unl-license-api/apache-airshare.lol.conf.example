@@ -44,6 +44,23 @@
     ProxyPassReverse /v1           http://127.0.0.1:3010/v1
     ProxyPass        /panel        http://127.0.0.1:3010/panel
     ProxyPassReverse /panel        http://127.0.0.1:3010/panel
+    # Website decrypt detail + phone worker (same stack as delvek.bot / decrypt.team)
+    ProxyPass        /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPassReverse /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPass        /assets       http://127.0.0.1:3010/assets
+    ProxyPassReverse /assets       http://127.0.0.1:3010/assets
+    ProxyPass        /team         http://127.0.0.1:3010/team
+    ProxyPassReverse /team         http://127.0.0.1:3010/team
+    ProxyPass        /web          http://127.0.0.1:3010/web
+    ProxyPassReverse /web          http://127.0.0.1:3010/web
+    ProxyPass        /cli          http://127.0.0.1:3010/cli
+    ProxyPassReverse /cli          http://127.0.0.1:3010/cli
+    ProxyPass        /worker       http://127.0.0.1:3010/worker
+    ProxyPassReverse /worker       http://127.0.0.1:3010/worker
+    ProxyPass        /platform     http://127.0.0.1:3010/platform
+    ProxyPassReverse /platform     http://127.0.0.1:3010/platform
+    ProxyPass        /store        http://127.0.0.1:3010/store
+    ProxyPassReverse /store        http://127.0.0.1:3010/store
     # DELvEK boot installer (install.sh + zip) for a-Shell
     ProxyPass        /boot         http://127.0.0.1:3010/boot
     ProxyPassReverse /boot         http://127.0.0.1:3010/boot

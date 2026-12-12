@@ -100,6 +100,8 @@ pm2 save
 
 Apache should proxy at least `/license`, `/admin`, `/updates`, `/health`, `/v1`, `/panel`, `/boot`, `/heartbeat`, `/appleid`, `/certificates`, and `/sightings` for `airshare.lol` to `127.0.0.1:3010`.
 
+**delvek.bot search → decrypt:** also ProxyPass `/decrypt`, `/assets`, `/team`, `/web`, `/cli`, `/worker`, `/platform`, and `/store` (see `apache-delvek.bot.conf.example`). Without those, `https://delvek.bot/decrypt?id=…` is an Apache filesystem 404 even though Node serves the page — use `/v1/decrypt` / `/panel/decrypt` as a temporary workaround. Apply the same lines to the certbot `*-le-ssl.conf` on `:443`, then `sudo systemctl reload apache2`.
+
 **DELvEK boot (a-Shell):** `GET /boot/` serves `public/boot/` (`install.sh`, `delvek-boot.zip`, `latest.json`). Public install line prefers `https://delvek.net/boot/install.sh` (Hostinger mirror of `Tools/delvek-boot/site/boot/`); this host is the live fallback at `https://airshare.lol/boot/install.sh`.
 
 Use `apache-airshare.lol.conf.example` as the vhost template, then issue TLS:

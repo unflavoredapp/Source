@@ -1,6 +1,15 @@
 # Example Apache vhost for DELvEK.bot
 # Public site + a-Shell boot → unl-license-api (127.0.0.1:3010)
 # Legacy decrypt worker panel API stays on 127.0.0.1:3000 under /api/
+#
+# After editing, copy into BOTH the HTTP and SSL sites (certbot’s
+# delvek.bot-le-ssl.conf is what serves :443). Missing ProxyPass lines
+# for /decrypt|/assets make https://delvek.bot/decrypt return Apache 404
+# even when Node is fine (workaround: /v1/decrypt or /panel/decrypt).
+#
+#   sudo cp apache-delvek.bot.conf.example /etc/apache2/sites-available/delvek.bot.conf
+#   # merge the same ProxyPass block into delvek.bot-le-ssl.conf
+#   sudo systemctl reload apache2
 
 <VirtualHost *:80>
     ServerName delvek.bot
@@ -40,6 +49,23 @@
     ProxyPassReverse /v1           http://127.0.0.1:3010/v1
     ProxyPass        /panel        http://127.0.0.1:3010/panel
     ProxyPassReverse /panel        http://127.0.0.1:3010/panel
+    # App detail + Call Phone (site-delvek search hits → /decrypt?id=)
+    ProxyPass        /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPassReverse /decrypt      http://127.0.0.1:3010/decrypt
+    ProxyPass        /assets       http://127.0.0.1:3010/assets
+    ProxyPassReverse /assets       http://127.0.0.1:3010/assets
+    ProxyPass        /team         http://127.0.0.1:3010/team
+    ProxyPassReverse /team         http://127.0.0.1:3010/team
+    ProxyPass        /web          http://127.0.0.1:3010/web
+    ProxyPassReverse /web          http://127.0.0.1:3010/web
+    ProxyPass        /cli          http://127.0.0.1:3010/cli
+    ProxyPassReverse /cli          http://127.0.0.1:3010/cli
+    ProxyPass        /worker       http://127.0.0.1:3010/worker
+    ProxyPassReverse /worker       http://127.0.0.1:3010/worker
+    ProxyPass        /platform     http://127.0.0.1:3010/platform
+    ProxyPassReverse /platform     http://127.0.0.1:3010/platform
+    ProxyPass        /store        http://127.0.0.1:3010/store
+    ProxyPassReverse /store        http://127.0.0.1:3010/store
     ProxyPass        /heartbeat    http://127.0.0.1:3010/heartbeat
     ProxyPassReverse /heartbeat    http://127.0.0.1:3010/heartbeat
     ProxyPass        /appleid      http://127.0.0.1:3010/appleid
