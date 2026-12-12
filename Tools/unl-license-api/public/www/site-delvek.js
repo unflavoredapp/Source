@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * DELvEK.bot index — app iPhone render → server hero + INSTALL curl.
+ * DELvEK.bot index — phone→server hero + App Store search
+ * (same /v1/store/search worker the DELvEK app / delvek-boot use).
  */
 function render(opts = {}) {
   const hits = Number.isFinite(Number(opts && opts.hits))
@@ -14,7 +15,7 @@ function render(opts = {}) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DELvEK.bot</title>
-  <meta name="description" content="DELvEK.bot — a-Shell boot. Paste the install line into a-Shell or a-Shell mini." />
+  <meta name="description" content="DELvEK.bot — search the App Store by name or URL." />
   <meta name="theme-color" content="#000000" />
   <style>
     :root {
@@ -76,14 +77,14 @@ function render(opts = {}) {
       filter: drop-shadow(0 0 14px rgba(56, 242, 89, 0.22));
     }
 
-    .install-zone {
+    .search-zone {
       width: min(40rem, 94vw);
       position: relative;
       padding-top: 0.35rem;
       animation: rise 900ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
     }
 
-    .install-head {
+    .search-head {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
@@ -91,7 +92,7 @@ function render(opts = {}) {
       margin: 0 0 0.55rem;
     }
 
-    .install-zone label {
+    .search-zone label {
       display: block;
       font-size: 0.72rem;
       color: var(--muted);
@@ -100,68 +101,116 @@ function render(opts = {}) {
       margin: 0;
     }
 
-    .install-head .hits {
+    .search-head .hits {
       font-size: 0.72rem;
       color: var(--muted);
       letter-spacing: 0.04em;
       white-space: nowrap;
     }
-    .install-head .hits strong {
+    .search-head .hits strong {
       color: var(--ink);
       font-weight: 600;
     }
 
-    .cmd-row {
+    .search-row {
       display: flex;
       align-items: center;
-      gap: 0.65rem;
       width: 100%;
       min-width: 0;
     }
-    .cmd-text {
+    .search-input {
       flex: 1 1 auto;
       min-width: 0;
+      width: 100%;
       margin: 0;
-      padding: 0;
-      background: none;
+      padding: 0.15rem 0;
+      background: transparent;
       border: none;
+      outline: none;
       box-shadow: none;
+      -webkit-appearance: none;
+      appearance: none;
       color: var(--neon);
       font: inherit;
-      font-size: clamp(0.78rem, 2.8vw, 0.92rem);
+      font-size: clamp(0.84rem, 3vw, 1rem);
       line-height: 1.45;
-      white-space: nowrap;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
+      caret-color: var(--neon);
     }
-    .cmd-text::-webkit-scrollbar { height: 0; }
-    button.copy {
-      flex: 0 0 auto;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 2rem;
-      height: 2rem;
-      margin: 0;
-      padding: 0;
-      border: none;
-      background: none;
-      box-shadow: none;
+    .search-input::placeholder {
       color: var(--muted);
-      cursor: pointer;
-      border-radius: 6px;
-      transition: color 160ms ease;
+      opacity: 1;
     }
-    button.copy:hover,
-    button.copy:focus-visible {
-      color: var(--neon);
+    .search-input:focus {
       outline: none;
     }
-    button.copy.copied { color: var(--neon); }
-    button.copy svg {
-      width: 1.05rem;
-      height: 1.05rem;
-      display: block;
+
+    .results {
+      list-style: none;
+      margin: 1rem 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      max-height: min(42vh, 22rem);
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .results[hidden] { display: none; }
+    .results .status {
+      font-size: 0.78rem;
+      color: var(--muted);
+      padding: 0.25rem 0;
+    }
+    .results .status.error { color: #ff6b6b; }
+
+    .hit {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      text-decoration: none;
+      color: inherit;
+      min-width: 0;
+      padding: 0.2rem 0;
+      transition: opacity 140ms ease;
+    }
+    .hit:hover,
+    .hit:focus-visible {
+      opacity: 0.88;
+      outline: none;
+    }
+    .hit img {
+      width: 2.5rem;
+      height: 2.5rem;
+      border-radius: 0.55rem;
+      object-fit: cover;
+      background: #111;
+      flex: 0 0 auto;
+    }
+    .hit .meta {
+      min-width: 0;
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.12rem;
+    }
+    .hit .name {
+      color: var(--ink);
+      font-size: 0.88rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hit .sub {
+      color: var(--muted);
+      font-size: 0.72rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hit .ver {
+      color: var(--neon-dim);
+      font-size: 0.7rem;
+      flex: 0 0 auto;
     }
 
     @keyframes rise {
@@ -201,17 +250,14 @@ function render(opts = {}) {
         </filter>
       </defs>
 
-      <!-- App iPhone render (Signing PhoneIcon asset) -->
       <image class="phone glow" href="/boot/iphone_render.png"
              x="112" y="28" width="112" height="230"
              preserveAspectRatio="xMidYMid meet"/>
 
-      <!-- Dashed link phone → server -->
       <path class="dash glow" d="M224 70 C268 42, 292 58, 304 88"
             fill="none" stroke="#38f259" stroke-width="2.4" stroke-linecap="round"
             filter="url(#soft)"/>
 
-      <!-- Server -->
       <g class="glow" filter="url(#soft)" fill="none" stroke="#38f259" stroke-width="2.4" stroke-linejoin="round">
         <rect x="292" y="96" width="46" height="14" rx="3"/>
         <rect x="292" y="114" width="46" height="14" rx="3"/>
@@ -225,68 +271,137 @@ function render(opts = {}) {
     </svg>
   </div>
 
-  <section class="install-zone">
-    <div class="install-head">
-      <label>Install</label>
+  <section class="search-zone">
+    <div class="search-head">
+      <label for="q">Search</label>
       <span class="hits"><strong>${hitsLabel}</strong> registered users</span>
     </div>
-    <div class="cmd-row">
-      <pre class="cmd-text">curl -fsSL https://delvek.bot/boot/install.sh | sh</pre>
-      <button type="button" class="copy" id="copy" aria-label="Copy install command">
-        <svg id="icon-clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="9" y="9" width="13" height="13" rx="2"/>
-          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-        </svg>
-        <svg id="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-          <path d="M5 13l4 4L19 7"/>
-        </svg>
-      </button>
-    </div>
+    <form class="search-row" id="search-form" action="/v1/store/search" method="get" role="search">
+      <input
+        class="search-input"
+        id="q"
+        name="q"
+        type="search"
+        enterkeyhint="search"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        placeholder="app name or App Store url"
+        aria-label="Search app name or App Store URL"
+      />
+    </form>
+    <ul class="results" id="results" hidden></ul>
   </section>
   <script>
     (function () {
-      var CMD = 'curl -fsSL https://delvek.bot/boot/install.sh | sh';
-      var btn = document.getElementById('copy');
-      var iconClip = document.getElementById('icon-clip');
-      var iconCheck = document.getElementById('icon-check');
+      var form = document.getElementById('search-form');
+      var input = document.getElementById('q');
+      var results = document.getElementById('results');
       var timer = null;
+      var seq = 0;
 
-      function fallbackCopy(text) {
-        var ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.left = '-9999px';
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand('copy'); } catch (e) {}
-        document.body.removeChild(ta);
+      function esc(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
       }
 
-      function showCopied() {
-        btn.classList.add('copied');
-        iconClip.setAttribute('hidden', '');
-        iconCheck.removeAttribute('hidden');
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(function () {
-          btn.classList.remove('copied');
-          iconCheck.setAttribute('hidden', '');
-          iconClip.removeAttribute('hidden');
-          timer = null;
-        }, 1600);
+      function showStatus(text, isError) {
+        results.hidden = false;
+        results.innerHTML = '<li class="status' + (isError ? ' error' : '') + '">' + esc(text) + '</li>';
       }
 
-      btn.addEventListener('click', function () {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(CMD).then(showCopied).catch(function () {
-            fallbackCopy(CMD);
-            showCopied();
-          });
-        } else {
-          fallbackCopy(CMD);
-          showCopied();
+      function renderItems(items) {
+        if (!items || !items.length) {
+          showStatus('No apps found');
+          return;
         }
+        results.hidden = false;
+        results.innerHTML = items.map(function (app) {
+          var id = app.trackId || app.adamId || '';
+          var name = app.trackName || app.name || 'App';
+          var artist = app.artistName || app.sellerName || '';
+          var ver = app.version ? ('v' + app.version) : '';
+          var art = app.artworkUrl512 || app.artworkUrl100 || '';
+          var href = id
+            ? ('https://apps.apple.com/app/id' + encodeURIComponent(String(id)))
+            : '#';
+          var img = art
+            ? ('<img src="' + esc(art) + '" alt="" loading="lazy" width="40" height="40" />')
+            : '<img alt="" width="40" height="40" />';
+          return (
+            '<li><a class="hit" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">'
+            + img
+            + '<span class="meta">'
+            + '<span class="name">' + esc(name) + '</span>'
+            + '<span class="sub">' + esc(artist) + (app.bundleId ? ' · ' + esc(app.bundleId) : '') + '</span>'
+            + '</span>'
+            + (ver ? '<span class="ver">' + esc(ver) + '</span>' : '')
+            + '</a></li>'
+          );
+        }).join('');
+      }
+
+      function runSearch(q) {
+        var term = String(q || '').trim();
+        if (!term) {
+          results.hidden = true;
+          results.innerHTML = '';
+          return;
+        }
+        var my = ++seq;
+        showStatus('Searching…');
+        var url = '/v1/store/search?limit=12&q=' + encodeURIComponent(term);
+        fetch(url, { headers: { Accept: 'application/json' } })
+          .then(function (res) {
+            return res.json().then(function (body) {
+              return { ok: res.ok, status: res.status, body: body };
+            });
+          })
+          .then(function (pack) {
+            if (my !== seq) return;
+            if (!pack.ok || !pack.body || pack.body.ok === false) {
+              showStatus(
+                (pack.body && (pack.body.message || pack.body.error)) || ('Search failed (' + pack.status + ')'),
+                true
+              );
+              return;
+            }
+            renderItems(pack.body.items || []);
+          })
+          .catch(function (err) {
+            if (my !== seq) return;
+            showStatus(String(err && err.message || err || 'Search failed'), true);
+          });
+      }
+
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (timer) clearTimeout(timer);
+        runSearch(input.value);
       });
+
+      input.addEventListener('input', function () {
+        if (timer) clearTimeout(timer);
+        var v = input.value;
+        timer = setTimeout(function () {
+          timer = null;
+          runSearch(v);
+        }, 320);
+      });
+
+      // Deep-link: ?q=…
+      try {
+        var params = new URLSearchParams(window.location.search || '');
+        var initial = params.get('q') || params.get('term') || params.get('url') || '';
+        if (initial) {
+          input.value = initial;
+          runSearch(initial);
+        }
+      } catch (e) {}
     })();
   </script>
 </body>
