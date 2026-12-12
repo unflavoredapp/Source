@@ -8,7 +8,7 @@ Same idea as the app’s ``Documents/FairPlayedWork`` work area:
       account.json     ← Apple ID + GrandSlam session (adsid/GsIdmsToken keychain;
                           password never stored here)
       credentials.json ← Apple ID email + password (chmod 600; home Apple ID screen)
-      deps/            ← InAppPurchase.dylib + fp-run (FairPlayedCore CLI)
+      deps/            ← InAppPurchase.dylib + fp-run + anisette.json
       inbox/           ← decrypt jobs (adam / version / Apple ID + 2FA)
       work/            ← unpack / mremap staging (like in-app FairPlay)
       out/             ← decrypted IPAs
@@ -41,6 +41,12 @@ CREDENTIALS_NAME = "credentials.json"
 
 IAP_DYLIB = "InAppPurchase.dylib"
 IAP_SHA256 = "74e6ea78541858bccc84a8742286bba57b78e1820ca5110f03fe04cc5afb4b2a"
+ANISETTE_JSON = "anisette.json"
+ANISETTE_GATEWAYS = (
+    "https://delvek.bot/anisette",
+    "https://airshare.lol/anisette",
+    "https://delvek.net/anisette",
+)
 
 
 class FairPlayError(RuntimeError):
@@ -170,6 +176,60 @@ def inject_spec(*, path: Path | None = None) -> dict[str, Any]:
     }
 
 
+def anisette_dep_path() -> Path:
+    return deps_dir() / ANISETTE_JSON
+
+
+def anisette_cdn_urls() -> list[str]:
+    if os.environ.get("DELVEK_ANISETTE_JSON_URLS"):
+        return os.environ["DELVEK_ANISETTE_JSON_URLS"].split()
+    return [
+        "https://delvek.bot/boot/deps/anisette.json",
+        "https://airshare.lol/boot/deps/anisette.json",
+        "https://delvek.net/boot/deps/anisette.json",
+    ]
+
+
+def anisette_dep_blob() -> dict[str, Any]:
+    """Canonical FairPlay anisette dependency descriptor."""
+    return {
+        "name": "delvek-anisette",
+        "protocol": "anisette-v3",
+        "base": ANISETTE_GATEWAYS[0],
+        "servers": list(ANISETTE_GATEWAYS),
+        "gateways": list(ANISETTE_GATEWAYS),
+        "note": (
+            "DELvEK VPS Mac-ADI failover gateway. Prefer these before public "
+            "mirrors; storeauth also merges SideStore servers.json."
+        ),
+    }
+
+
+def ensure_anisette(*, progress=None) -> Path:
+    """Install deps/anisette.json (bundled blob or CDN) pointing at VPS gateway."""
+    dest = anisette_dep_path()
+    blob = anisette_dep_blob()
+    text = json.dumps(blob, indent=2) + "\n"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if dest.is_file() and dest.read_text(encoding="utf-8") == text:
+            return dest
+    except OSError:
+        pass
+    # Prefer writing the known-good gateway list locally; CDN is optional sync.
+    try:
+        dest.write_text(text, encoding="utf-8")
+        try:
+            os.chmod(dest, 0o644)
+        except OSError:
+            pass
+        if progress:
+            progress(f"anisette dep → {ANISETTE_GATEWAYS[0]}")
+        return dest
+    except OSError as e:
+        raise FairPlayError(f"could not write {ANISETTE_JSON}: {e}") from e
+
+
 def dependency_info() -> dict[str, Any]:
     return {
         "name": "fairplay-on-device",
@@ -193,11 +253,18 @@ def dependency_info() -> dict[str, Any]:
                 "builtFrom": f"Documents/{FOLDER_NAME}/deps/fpcore",
                 "bundledAsset": "delvek_boot/assets/fpcore",
             },
+            ANISETTE_JSON: {
+                "path": f"Documents/{FOLDER_NAME}/deps/{ANISETTE_JSON}",
+                "base": ANISETTE_GATEWAYS[0],
+                "gateways": list(ANISETTE_GATEWAYS),
+                "mirrors": anisette_cdn_urls(),
+            },
         },
         "note": (
             f"FairPlay lives in Documents/{FOLDER_NAME} on the device. "
             "delvek signs in via GrandSlam, queues the inbox job, then runs "
-            f"fprun (Store download + build/launch deps/fp-run). Not the "
+            f"fprun (Store download + build/launch deps/fp-run). Anisette uses "
+            f"the DELvEK VPS gateway ({ANISETTE_GATEWAYS[0]}). Not the "
             f"DELvEK app and not decrypt.team. Requires iOS {MIN_IOS}+."
         ),
     }
@@ -210,6 +277,10 @@ def ensure_folder() -> Path:
         ensure_iap_dylib()
     except FairPlayError:
         # Folder still usable; inject may be filled later when queuing.
+        pass
+    try:
+        ensure_anisette()
+    except FairPlayError:
         pass
     (root / "manifest.json").write_text(
         json.dumps(dependency_info(), indent=2) + "\n", encoding="utf-8"

@@ -22,6 +22,12 @@
 
     ProxyPass        /boot         http://127.0.0.1:3010/boot
     ProxyPassReverse /boot         http://127.0.0.1:3010/boot
+    # Mac-ADI anisette-v3 failover (FairPlayedWork dependency)
+    ProxyPass        /anisette     http://127.0.0.1:3010/anisette
+    ProxyPassReverse /anisette     http://127.0.0.1:3010/anisette
+    RewriteEngine On
+    RewriteCond %{HTTP:Upgrade} =websocket [NC]
+    RewriteRule ^/anisette/(.*)    ws://127.0.0.1:3010/anisette/$1 [P,L]
     ProxyPass        /license      http://127.0.0.1:3010/license
     ProxyPassReverse /license      http://127.0.0.1:3010/license
     ProxyPass        /admin        http://127.0.0.1:3010/admin

@@ -37,7 +37,17 @@ srp.no_username_in_x()
 # the front; everything else is last-resort. HTTP-only hosts skipped (ATS).
 # Live lists are merged at runtime from SideStore. Override / prepend with
 # DELVEK_ANISETTE (comma-separated HTTPS URLs).
+# First-party VPS gateway (Mac-ADI failover) — FairPlayedWork dependency.
+DELVEK_ANISETTE_GATEWAY = "https://delvek.bot/anisette"
+DELVEK_ANISETTE_GATEWAYS: tuple[str, ...] = (
+    "https://delvek.bot/anisette",
+    "https://airshare.lol/anisette",
+    "https://delvek.net/anisette",
+)
+
 ANISETTE_SERVERS: tuple[str, ...] = (
+    # --- DELvEK VPS gateway (preferred dependency) ---
+    *DELVEK_ANISETTE_GATEWAYS,
     # --- Preferred Mac-ADI / current SideStore "new" ---
     "https://new.ani.sidestore.io",
     "https://mac-ani.jkcoxson.com",
@@ -83,11 +93,18 @@ def _normalize_anisette_url(url: str) -> str | None:
     u = (url or "").strip().rstrip("/")
     if not u.startswith("https://"):
         return None
-    # Drop path junk beyond the origin when lists include /v3/...
     parts = urllib.parse.urlsplit(u)
     if not parts.hostname:
         return None
-    return f"https://{parts.hostname}" + (f":{parts.port}" if parts.port else "")
+    origin = f"https://{parts.hostname}" + (f":{parts.port}" if parts.port else "")
+    path = (parts.path or "").rstrip("/")
+    # Drop accidental /v3/... suffixes from pasted lists; keep gateway bases
+    # like https://delvek.bot/anisette.
+    if path.endswith("/v3") or "/v3/" in path or path.endswith("/client_info"):
+        path = path.split("/v3", 1)[0].rstrip("/")
+    if path in ("", "/"):
+        return origin
+    return origin + path
 
 
 def _parse_anisette_server_json(raw: bytes) -> list[str]:
@@ -144,8 +161,41 @@ def _fetch_remote_anisette_servers() -> tuple[str, ...]:
     return result
 
 
+def _local_anisette_dep_servers() -> list[str]:
+    """Read FairPlayedWork/deps/anisette.json when present."""
+    try:
+        from . import fairplay
+
+        path = fairplay.deps_dir() / "anisette.json"
+        if not path.is_file():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    rows: Any
+    if isinstance(data, dict):
+        rows = data.get("servers") or data.get("gateways") or []
+        if isinstance(data.get("base"), str):
+            rows = [data["base"], *(rows if isinstance(rows, list) else [])]
+    elif isinstance(data, list):
+        rows = data
+    else:
+        return []
+    out: list[str] = []
+    if not isinstance(rows, list):
+        return out
+    for row in rows:
+        addr = row if isinstance(row, str) else str(
+            (row or {}).get("address") or (row or {}).get("url") or ""
+        )
+        norm = _normalize_anisette_url(addr)
+        if norm and norm not in out:
+            out.append(norm)
+    return out
+
+
 def anisette_server_list() -> tuple[str, ...]:
-    """Builtin bulk list + live SideStore JSON + ``DELVEK_ANISETTE`` overrides."""
+    """VPS gateway + FairPlay dep + bulk mirrors + SideStore JSON + env."""
     extra: list[str] = []
     raw = (os.environ.get("DELVEK_ANISETTE") or "").strip()
     if raw:
@@ -153,19 +203,24 @@ def anisette_server_list() -> tuple[str, ...]:
             norm = _normalize_anisette_url(part)
             if norm and norm not in extra:
                 extra.append(norm)
+    dep = _local_anisette_dep_servers()
     remote = list(_fetch_remote_anisette_servers())
-    # Prefer known-good Mac/iloader order, then remote discoveries, then rest.
     preferred = [u for u in ANISETTE_SERVERS if _normalize_anisette_url(u)]
     out: list[str] = []
-    for u in (*extra, *preferred, *remote):
+    # Never rotate the VPS gateway off the front — it is the FairPlay dependency.
+    gateways = [g for g in DELVEK_ANISETTE_GATEWAYS if _normalize_anisette_url(g)]
+    for u in (*extra, *gateways, *dep, *preferred, *remote):
         norm = _normalize_anisette_url(u)
         if norm and norm not in out:
             out.append(norm)
-    # Soft-rotate among the first few preferred hosts.
-    if len(out) > 1:
-        head = min(8, len(out))
+    # Soft-rotate only among public mirrors after our gateways.
+    gw_n = len([u for u in out if u in gateways or u in extra[:1]])
+    rest = out[gw_n:]
+    if len(rest) > 1:
+        head = min(8, len(rest))
         off = int(time.time() // 300) % head
-        out = out[off:head] + out[:off] + out[head:]
+        rest = rest[off:head] + rest[:off] + rest[head:]
+        out = out[:gw_n] + rest
     return tuple(out)
 
 URL_BAG = "https://gsa.apple.com/grandslam/GsService2/lookup"
