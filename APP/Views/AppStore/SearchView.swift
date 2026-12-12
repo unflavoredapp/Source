@@ -3133,13 +3133,14 @@ struct SearchView: SwiftUI.View {
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
-                            Text(flag(country: account.countryCode))
-                                .font(.system(size: 10))
-                            Text(RegionNames.localizedName(for: account.countryCode))
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
                         }
+                        Text(appStore.loggedInStorefrontsSummary.isEmpty
+                             ? "\(flag(country: account.countryCode)) \(RegionNames.localizedName(for: account.countryCode))"
+                             : appStore.loggedInStorefrontsSummary)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.7)
                     } else {
                         Text("current_account".localized)
                             .font(.system(size: 8, weight: .semibold))
@@ -3172,15 +3173,15 @@ struct SearchView: SwiftUI.View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-
-                        Text(flag(country: account.countryCode))
-                            .font(.caption2)
-
-                        Text(RegionNames.localizedName(for: account.countryCode))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
+
+                    Text(appStore.loggedInStorefrontsSummary.isEmpty
+                         ? "\(flag(country: account.countryCode)) \(RegionNames.localizedName(for: account.countryCode))"
+                         : appStore.loggedInStorefrontsSummary)
+                        .font(.caption2.weight(.semibold).monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
                 } else {
                     Image(systemName: "person.circle")
                         .font(.caption)

@@ -427,7 +427,8 @@ struct AccountDropdownPanel: View {
     }
 
     private func deviceCard(_ account: Account) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let storefronts = appStore.loggedInStorefrontCountries
+        return VStack(alignment: .leading, spacing: 3) {
             Text("DEVICE")
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.secondary)
@@ -441,11 +442,25 @@ struct AccountDropdownPanel: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            Text(flag(country: account.countryCode) + " " + account.countryCode.uppercased())
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            if storefronts.isEmpty {
+                Text(flag(country: account.countryCode) + " " + account.countryCode.uppercased())
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            } else {
+                Text(appStore.loggedInStorefrontsSummary)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.65)
+                    .accessibilityLabel(
+                        String(
+                            format: "storefronts_from_accounts_a11y".localized,
+                            storefronts.map { RegionNames.localizedName(for: $0) }.joined(separator: ", ")
+                        )
+                    )
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

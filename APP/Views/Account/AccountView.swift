@@ -97,13 +97,24 @@ struct AccountView: View {
                     Section {
                         NavigationLink(destination: AccountDetailView(account: account)) {
                             HStack {
-                                Text("region".localized)
+                                Text(
+                                    appStore.hasMultipleStorefronts
+                                        ? "storefronts_from_accounts".localized
+                                        : "region".localized
+                                )
                                     .font(.system(size: 15))
                                     .foregroundColor(.primary)
                                 Spacer()
-                                Text("\(flag(country: account.countryCode)) \(countryName(account.countryCode))")
-                                    .font(.system(size: 15))
+                                Text(
+                                    appStore.loggedInStorefrontsSummary.isEmpty
+                                        ? "\(flag(country: account.countryCode)) \(countryName(account.countryCode))"
+                                        : appStore.loggedInStorefrontsSummary
+                                )
+                                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                     .foregroundColor(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.trailing)
+                                    .minimumScaleFactor(0.7)
                             }
                         }
 
@@ -231,13 +242,15 @@ struct AccountView: View {
                 }
 
                 HStack(spacing: 8) {
-                    HStack(spacing: 4) {
-                        Text(flag(country: account.countryCode))
-                            .font(.caption)
-                        Text(countryName(account.countryCode))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
+                    Text(
+                        appStore.loggedInStorefrontsSummary.isEmpty
+                            ? "\(flag(country: account.countryCode)) \(countryName(account.countryCode))"
+                            : appStore.loggedInStorefrontsSummary
+                    )
+                    .font(.caption.weight(.semibold).monospaced())
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
 
                     if !account.dsPersonId.isEmpty {
                         Text("DS: \(account.dsPersonId)")
