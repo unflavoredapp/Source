@@ -1592,6 +1592,8 @@ struct DownloadCardView: SwiftUI.View {
     @State private var fileSizeText: String?
     @State private var decryptOutcome: DecryptConsoleOutcome = .idle
     @State private var showDecryptTerminal = false
+    /// Set before dismissing decrypt cover; Sign presents from `onDismiss` to avoid stacking covers.
+    @State private var pendingSignURL: URL?
     @State private var showConnectionsSheet = false
     @StateObject private var decryptLog = DecryptLog()
 
@@ -1698,7 +1700,11 @@ struct DownloadCardView: SwiftUI.View {
                 UnifiedDownloadManager.shared.saveDownloadTasks()
             }
         }
-        .fullScreenCover(isPresented: $showDecryptTerminal) {
+        .fullScreenCover(isPresented: $showDecryptTerminal, onDismiss: {
+            guard let url = pendingSignURL else { return }
+            pendingSignURL = nil
+            SigningHandoff.shared.send(url, presentSheet: true)
+        }) {
             DecryptConsoleView(
                 log: decryptLog,
                 outcome: decryptOutcome,
@@ -1716,6 +1722,7 @@ struct DownloadCardView: SwiftUI.View {
                     }
                 },
                 onCollapse: {
+                    pendingSignURL = nil
                     showDecryptTerminal = false
                 },
                 onSign: (request.package.deviceFamily == .mac
@@ -1724,8 +1731,8 @@ struct DownloadCardView: SwiftUI.View {
                     ? nil
                     : {
                         guard let url = decryptedURL else { return }
+                        pendingSignURL = url
                         showDecryptTerminal = false
-                        SigningHandoff.shared.send(url)
                     },
                 iconPNG: localIconPNG,
                 fillsScreen: true,

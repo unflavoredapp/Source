@@ -192,7 +192,9 @@ struct DecryptedFilesView: View {
                         tint: nil
                     ) {
                         SoundEffects.play(.tap)
-                        SigningHandoff.shared.send(item.url, presentSheet: true)
+                        // Leave the files cover before presenting Sign (stacking covers closes the app).
+                        dismiss()
+                        SigningHandoff.shared.sendAfterPresentationSettles(item.url, presentSheet: true)
                     }
                 }
 

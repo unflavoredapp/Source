@@ -32,6 +32,28 @@ final class SigningHandoff: ObservableObject {
         self.presentSheet = presentSheet
     }
 
+    /// Present Sign only after another fullScreenCover/sheet has finished tearing down.
+    /// Dismissing decrypt (or similar) and calling `send` in the same turn aborts presentation
+    /// and can close the app — same race TestFlight / CTL already avoid.
+    func sendAfterPresentationSettles(
+        _ url: URL,
+        injections: [SigningInjection] = [],
+        presentSheet: Bool = true,
+        delay: TimeInterval = 0.45
+    ) {
+        pendingIPA = url
+        pendingInjections = injections
+        // Keep presentSheet false until the delay so TabView does not try to stack covers.
+        self.presentSheet = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            // Re-assert IPA in case something cleared it during dismiss.
+            self.pendingIPA = url
+            self.pendingInjections = injections
+            self.presentSheet = presentSheet
+        }
+    }
+
     func clearSheet() {
         presentSheet = false
         pendingIPA = nil
