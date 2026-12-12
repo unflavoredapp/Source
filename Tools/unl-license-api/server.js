@@ -2323,6 +2323,7 @@ app.delete(['/v1/certificates/:id', '/certificates/:id'], (req, res) => {
 
 // AirShare.lol homepage — Node-rendered from public/www/{site,css}.js (no static .html).
 const airshareSite = require('./public/www/site');
+const delvekSite = require('./public/www/site-delvek');
 // Collapse Apache ProxyPassMatch oddities like "//" before routing.
 app.use((req, _res, next) => {
   if (typeof req.url === 'string' && req.url.startsWith('//')) {
@@ -2330,8 +2331,14 @@ app.use((req, _res, next) => {
   }
   next();
 });
-app.get(['/', '/index', '/index.html'], (_req, res) => {
-  res.type('html').send(airshareSite.render());
+app.get(['/', '/index', '/index.html'], (req, res) => {
+  const host = String(req.hostname || req.get('host') || '')
+    .toLowerCase()
+    .split(':')[0];
+  const html = host === 'delvek.bot' || host === 'www.delvek.bot'
+    ? delvekSite.render()
+    : airshareSite.render();
+  res.type('html').send(html);
 });
 
 // Web admin panel — must be registered before the bare `/:code` license catch-all.

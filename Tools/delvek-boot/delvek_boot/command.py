@@ -32,7 +32,7 @@ def build() -> str:
 _zip = build()
 if not _zip:
     print("DELvEK boot isn't installed whole. Paste its install line again:")
-    print("curl -fsSL https://delvek.net/boot/install.sh | sh")
+    print("curl -fsSL https://delvek.bot/boot/install.sh | sh")
     sys.exit(1)
 
 # Drop any earlier extracted copy so a-Shell reloads from this zip.
