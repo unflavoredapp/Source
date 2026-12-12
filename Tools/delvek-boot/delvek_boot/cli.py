@@ -461,15 +461,32 @@ def do_install(app: SourceApp, script: list[str] | None) -> None:
 
 
 def _pick_store_hit(app: SourceApp, script: list[str] | None) -> tuple[dict, dict, str, str] | None:
-    """Search iTunes + version mirrors → (hit, version_row, adam, evid)."""
-    q = prompt(f"App Store search [{app.name} / {app.bundle}]: ", script) or app.bundle or app.name
-    out("Searching App Store catalog…")
-    try:
-        found = api.store_search(q)
-    except api.APIError as e:
-        out(f"{RED}Search failed: {e}{RESET}")
-        return None
-    items = found.get("items") or []
+    """Search App Store (proxy → iTunes) → (hit, version_row, adam, evid).
+
+    Auto-looks up ``app.bundle`` before prompting so Browse → Decrypt skips the
+    free-text search when the bundle already resolves.
+    """
+    items: list[dict] = []
+    bundle = (app.bundle or "").strip()
+    if bundle:
+        out(f"Looking up App Store by bundle {DIM}{bundle}{RESET}…")
+        try:
+            found = api.store_search(bundle)
+            items = list(found.get("items") or [])
+        except api.APIError as e:
+            out(f"{DIM}Bundle lookup skipped: {e}{RESET}")
+            items = []
+
+    if not items:
+        q = prompt(f"App Store search [{app.name} / {app.bundle}]: ", script) or app.bundle or app.name
+        out("Searching App Store catalog…")
+        try:
+            found = api.store_search(q)
+        except api.APIError as e:
+            out(f"{RED}Search failed: {e}{RESET}")
+            return None
+        items = list(found.get("items") or [])
+
     if not items:
         out(f"{RED}No App Store hits{RESET}")
         return None
@@ -478,9 +495,13 @@ def _pick_store_hit(app: SourceApp, script: list[str] | None) -> tuple[dict, dic
             f"  {CYAN}[{i}]{RESET}  {item.get('trackName')}  "
             f"{DIM}{item.get('bundleId')} · id {item.get('trackId')}{RESET}"
         )
-    idx = pick_index("Pick app> ", min(12, len(items)), script)
-    if idx is None:
-        return None
+    if len(items) == 1 and bundle and str(items[0].get("bundleId") or "").lower() == bundle.lower():
+        idx = 0
+        out(f"{DIM}Matched bundle → {items[0].get('trackName')}{RESET}")
+    else:
+        idx = pick_index("Pick app> ", min(12, len(items)), script)
+        if idx is None:
+            return None
     hit = items[idx]
     adam = str(hit.get("trackId") or "")
     out("Loading versions…")

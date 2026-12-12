@@ -12,6 +12,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const storeCatalog = require('./storeCatalog');
 
 const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
@@ -3413,6 +3414,90 @@ function readBootMeta(id) {
     return null;
   }
 }
+
+// ─── Public App Store catalog (delvek-boot / website decrypt) ───────────────
+app.get(['/v1/store/search', '/store/search'], async (req, res) => {
+  const q = String(req.query.q || req.query.term || req.query.url || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  const pageSizeRaw = Number(req.query.pageSize || req.query.perPage || 0);
+  const pageRaw = Number(req.query.page || 1);
+  const limitRaw = Number(req.query.limit || 0);
+  const fetchLimit = Math.max(1, Math.min(25, limitRaw || (pageSizeRaw > 0 ? 25 : 12)));
+  if (!q) return res.status(400).json({ error: 'missing_query' });
+  try {
+    if (storeCatalog.extractAdamID(q) || storeCatalog.looksLikeStoreURL(q)) {
+      const app = await storeCatalog.resolveApp(q, { country });
+      if (!app) {
+        return res.json({
+          ok: true, items: [], resolved: false, page: 1, pageSize: 5, total: 0, totalPages: 0
+        });
+      }
+      return res.json({
+        ok: true,
+        items: [app],
+        app,
+        resolved: true,
+        page: 1,
+        pageSize: 1,
+        total: 1,
+        totalPages: 1
+      });
+    }
+    // Bundle id → direct lookup (exact match for delvek-boot auto-pick).
+    if (q.includes('.') && !q.includes(' ') && !storeCatalog.looksLikeStoreURL(q)) {
+      const byBundle = await storeCatalog.lookupByBundle(q, { country });
+      if (byBundle) {
+        return res.json({
+          ok: true,
+          items: [byBundle],
+          app: byBundle,
+          resolved: true,
+          page: 1,
+          pageSize: 1,
+          total: 1,
+          totalPages: 1
+        });
+      }
+    }
+    const items = await storeCatalog.searchCatalog(q, { country, limit: fetchLimit });
+    const pageSize = pageSizeRaw > 0
+      ? Math.max(1, Math.min(25, pageSizeRaw))
+      : items.length;
+    const total = items.length;
+    const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+    const page = Math.max(1, Math.min(totalPages, Number.isFinite(pageRaw) ? pageRaw : 1));
+    const start = (page - 1) * pageSize;
+    const pageItems = pageSizeRaw > 0 ? items.slice(start, start + pageSize) : items;
+    res.json({
+      ok: true,
+      items: pageItems,
+      resolved: items.length === 1,
+      page,
+      pageSize: pageSizeRaw > 0 ? pageSize : items.length,
+      total,
+      totalPages: pageSizeRaw > 0 ? totalPages : 1
+    });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
+app.get(['/v1/store/versions', '/store/versions'], async (req, res) => {
+  const id = String(req.query.id || req.query.adamId || '').trim();
+  const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  if (!id) return res.status(400).json({ error: 'missing_id' });
+  try {
+    const versions = await storeCatalog.getAppVersions(id, { country });
+    res.json({
+      ok: true,
+      adamId: storeCatalog.extractAdamID(id) || id,
+      count: versions.length,
+      versions
+    });
+  } catch (err) {
+    res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
 
 /**
  * PUT /v1/boot/stage — raw IPA body (ZIP magic required).
