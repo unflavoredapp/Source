@@ -36,11 +36,10 @@ DOWNLOAD_DISPATCH = (
     "https://downloaddispatch.itunes.apple.com"
     "/WebObjects/DownloadDispatch.woa/wa/ent/download"
 )
-BAG_URL = "https://init.itunes.apple.com/bag.xml"
-USER_AGENT = "Configurator/2.15 (Macintosh; OS X 15.0; 24A335) AppleWebKit/605.1.15"
+BAG_URL = "https://init.itunes.apple.com/bag.xml?ix=6"
+USER_AGENT = "Configurator/2.17 (Macintosh; OS X 15.0; 24A335) AppleWebKit/605.1.15"
 _REDIRECT_CODES = frozenset({301, 302, 307, 308})
 _MAX_REDIRECTS = 5
-
 
 class StoreFetchError(RuntimeError):
     """iTunes Store login / download failure."""
@@ -192,25 +191,30 @@ def device_guid() -> str:
 
 
 def _store_headers(
-    anisette: dict[str, str],
+    anisette: dict[str, str] | None,
     *,
     store_front: str = "143441-1,34",
     extra: dict[str, str] | None = None,
+    use_anisette: bool = True,
 ) -> dict[str, str]:
-    """Map GrandSlam anisette pairs onto iTunes AMD / MD headers."""
-    md = anisette.get("X-Apple-I-MD") or anisette.get("X-Apple-AMD") or ""
-    mdm = anisette.get("X-Apple-I-MD-M") or anisette.get("X-Apple-AMD-M") or ""
+    """Build Store headers. Anisette is optional — burned public OTPs often 403."""
     headers = {
         "Content-Type": "application/x-apple-plist",
         "Accept": "*/*",
         "User-Agent": USER_AGENT,
         "X-Apple-Store-Front": store_front,
-        "X-Apple-I-MD": md,
-        "X-Apple-I-MD-M": mdm,
-        "X-Apple-AMD": md,
-        "X-Apple-AMD-M": mdm,
-        "X-Mme-Device-Id": anisette.get("X-Mme-Device-Id") or "",
     }
+    if use_anisette and anisette:
+        md = anisette.get("X-Apple-I-MD") or anisette.get("X-Apple-AMD") or ""
+        mdm = anisette.get("X-Apple-I-MD-M") or anisette.get("X-Apple-AMD-M") or ""
+        headers["X-Apple-I-MD"] = md
+        headers["X-Apple-I-MD-M"] = mdm
+        headers["X-Apple-AMD"] = md
+        headers["X-Apple-AMD-M"] = mdm
+        headers["X-Mme-Device-Id"] = anisette.get("X-Mme-Device-Id") or ""
+        rinfo = anisette.get("X-Apple-I-MD-RINFO") or ""
+        if rinfo:
+            headers["X-Apple-I-MD-RINFO"] = rinfo
     if extra:
         headers.update({k: v for k, v in extra.items() if v})
     return {k: v for k, v in headers.items() if v}
@@ -292,19 +296,24 @@ def _parse_session(
 
 
 def _login_endpoint(guid: str) -> str:
+    sep = "&" if "?" in BAG_URL else "?"
     status, _, raw = _http(
         "GET",
-        f"{BAG_URL}?guid={urllib.parse.quote(guid)}",
+        f"{BAG_URL}{sep}guid={urllib.parse.quote(guid)}",
         headers={"Accept": "application/xml", "User-Agent": USER_AGENT},
         timeout=30,
     )
     if status >= 400:
         return NATIVE_FAST
     bag = _loads_plist(raw)
-    url_bag = bag.get("urlBag") if isinstance(bag.get("urlBag"), dict) else bag
     addr = ""
-    if isinstance(url_bag, dict):
-        addr = str(url_bag.get("authenticateAccount") or "")
+    if isinstance(bag, dict):
+        # Newer bags put authenticateAccount at the root; older under urlBag.
+        addr = str(bag.get("authenticateAccount") or "")
+        if not addr.startswith("https://"):
+            url_bag = bag.get("urlBag") if isinstance(bag.get("urlBag"), dict) else {}
+            if isinstance(url_bag, dict):
+                addr = str(url_bag.get("authenticateAccount") or "")
     if addr.startswith("https://"):
         return addr
     return NATIVE_FAST
@@ -347,15 +356,16 @@ def login(
         raise StoreFetchError("Apple ID password required")
     digits = "".join(ch for ch in (code or "") if ch.isascii() and ch.isdigit())
 
+    # Anisette helps some cohorts; burned public OTPs also cause instant HTTP 403.
+    # Login itself works with bare Configurator headers — treat anisette as optional.
+    ani: dict[str, str] = {}
     if progress:
         progress("Store anisette…")
     try:
         ani = storeauth.anisette_pairs(progress=progress)
-    except storeauth.AuthError as e:
-        raise StoreFetchError(f"anisette: {e}") from e
-    except Exception as e:
-        # Never let raw socket timeouts crash the CLI.
-        raise StoreFetchError(f"anisette: {e}") from e
+    except (storeauth.AuthError, Exception) as e:
+        if progress:
+            progress(f"  anisette skipped ({e}) — trying bare Configurator login")
 
     guid = device_guid()
     endpoints: list[str] = []
@@ -373,16 +383,24 @@ def login(
     last = StoreFetchError("Store login failed")
     amd_refreshed = False
 
-    def _post(endpoint: str, attempt: int, otp: str) -> tuple[str, StoreSession | None]:
+    def _post(
+        endpoint: str,
+        attempt: int,
+        otp: str,
+        *,
+        use_anisette: bool = True,
+        allow_bare: bool = True,
+    ) -> tuple[str, StoreSession | None]:
         """Returns (kind, session) where kind is ok|needs_2fa|reject|wrong_2fa."""
         nonlocal last, ani, amd_refreshed
         endpoint = _normalize_login_url(endpoint)
         if progress:
             host = urllib.parse.urlsplit(endpoint).hostname or endpoint
             kind = "native" if "native/fast" in endpoint else "legacy"
-            progress(f"Store login {host} ({kind}, attempt {attempt})…")
+            mode = "anisette" if (use_anisette and ani) else "bare"
+            progress(f"Store login {host} ({kind}, {mode}, attempt {attempt})…")
         body = _auth_body(email, password, otp, guid, attempt)
-        headers = _store_headers(ani)
+        headers = _store_headers(ani, use_anisette=use_anisette and bool(ani))
         status, resp_headers, raw = _http(
             "POST", endpoint, headers=headers, body=body, timeout=60
         )
@@ -406,20 +424,27 @@ def login(
 
         action = _header(resp_headers, "X-Apple-AMD-Action").upper()
         if action in ("SP", "RP") or customer.startswith("AMD-Action"):
-            if amd_refreshed:
-                last = StoreFetchError(
-                    "Apple asked for Store device verification (AMD) twice; "
-                    "anisette could not satisfy it"
+            if use_anisette and ani and not amd_refreshed:
+                if progress:
+                    progress("Store AMD — refreshing anisette…")
+                try:
+                    ani = storeauth.anisette_pairs(progress=progress)
+                except (storeauth.AuthError, Exception) as e:
+                    if progress:
+                        progress(f"  anisette refresh failed ({e})")
+                    ani = {}
+                amd_refreshed = True
+                return _post(
+                    endpoint,
+                    attempt,
+                    otp,
+                    use_anisette=bool(ani),
+                    allow_bare=allow_bare,
                 )
-                return ("reject", None)
-            if progress:
-                progress("Store AMD — refreshing anisette…")
-            try:
-                ani = storeauth.anisette_pairs(progress=progress)
-            except (storeauth.AuthError, Exception) as e:
-                raise StoreFetchError(f"anisette: {e}") from e
-            amd_refreshed = True
-            return _post(endpoint, attempt, otp)
+            last = StoreFetchError(
+                "Apple asked for Store device verification (AMD); "
+                "trying without anisette headers"
+            )
 
         if failure == "-5000" and attempt == 1 and not otp:
             last = StoreFetchError(
@@ -427,8 +452,16 @@ def login(
             )
             return ("needs_2fa", None)
 
+        # Instant 403 with anisette is a common public-mirror burn — drop MD/AMD.
+        if status == 403 and use_anisette and ani and allow_bare:
+            if progress:
+                progress("Store login HTTP 403 — retrying without anisette…")
+            return _post(
+                endpoint, attempt, otp, use_anisette=False, allow_bare=False
+            )
+
         # native/fast often 404/204 after Apple patches — caller tries legacy.
-        if status in (204, 301, 302, 303, 404, 503) and not plist:
+        if status in (204, 301, 302, 303, 403, 404, 503) and not plist:
             last = StoreFetchError(
                 f"Store login refused: HTTP {status} on "
                 f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
