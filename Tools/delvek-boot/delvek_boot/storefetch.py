@@ -466,8 +466,28 @@ def login(
                 endpoint, attempt, otp, use_anisette=False, allow_bare=False
             )
 
+        # Unfollowed 301/302 (missing/odd Location) — hop once if Apple pointed us.
+        if status in (301, 302, 303, 307, 308) and not plist:
+            loc = _header(resp_headers, "Location")
+            if loc and loc.rstrip("/") != endpoint.rstrip("/"):
+                if progress:
+                    progress(f"Store login redirect → {urllib.parse.urlsplit(loc).hostname}…")
+                return _post(
+                    loc,
+                    attempt,
+                    otp,
+                    use_anisette=use_anisette,
+                    allow_bare=allow_bare,
+                )
+            last = StoreFetchError(
+                f"Store login refused: HTTP {status} on "
+                f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
+                + (f" → {loc}" if loc else " (no Location)")
+            )
+            return ("reject", None)
+
         # native/fast often 404/204 after Apple patches — caller tries legacy.
-        if status in (204, 301, 302, 303, 403, 404, 503) and not plist:
+        if status in (204, 403, 404, 503) and not plist:
             last = StoreFetchError(
                 f"Store login refused: HTTP {status} on "
                 f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
