@@ -1701,15 +1701,15 @@ body {
     <section id="browseView">
       ${heroHtml}
       <div class="phone-license" id="phoneLicensePanel">
-        <label for="phoneCode">${delvekBot ? 'Delvek app license' : 'Phone license'}</label>
+        <label for="phoneCode">Your phone license</label>
         <div class="row">
           <input id="phoneCode" type="text" spellcheck="false" autocomplete="off" autocapitalize="characters"
-            placeholder="${delvekBot ? 'DB-XXXXXX-XX from Delvek Settings' : 'AS-… / DB-… from the phone app'}" />
+            placeholder="${delvekBot ? 'DB-XXXXXX-XX from Delvek Settings' : 'DB-… / AS-… from the phone app'}" />
           <button class="btn" id="phoneCodeSave" type="button">Save</button>
         </div>
         <p class="hint" id="phoneCodeHint">${delvekBot
-    ? 'Jobs go to the <strong>Delvek</strong> app on your phone — paste the <strong>DB-…</strong> code from Settings (not an old AirShare AS- code).'
-    : 'Paste the license from the phone app Settings so Call Phone arms that install.'}</p>
+    ? 'Anyone can decrypt from the web — paste <strong>your</strong> Delvek license from Settings so jobs run on <strong>your</strong> phone.'
+    : 'Paste <strong>your</strong> phone license from Settings. Each person uses their own code — nothing is shared or hardcoded.'}</p>
       </div>
       <div class="search-panel">
         <label for="query">Find an app</label>
@@ -1988,8 +1988,7 @@ body {
   const uploadMeterFill = $('uploadMeterFill');
   const uploadMeterPct = $('uploadMeterPct');
   const uploadMeterLabel = $('uploadMeterLabel');
-  // Delvek.bot targets the Delvek app DB-… identity — never inherit the old AirShare AS- pin.
-  const LEGACY_OWNER_AS_CODE = ${delvekBot ? "''" : "'AS-A914F-5A4-51'"};
+  // Per-browser only — every visitor pastes their own phone license. No shared/hardcoded code.
   const CODE_STORAGE_KEY = ${JSON.stringify(
     delvekBot ? 'delvek.bot.phoneCode' : (decryptTeam ? 'decrypt.team.phoneCode' : 'airshare.lol.phoneCode')
   )};
@@ -2006,8 +2005,6 @@ body {
       const saved = normalizePhoneCode(localStorage.getItem(CODE_STORAGE_KEY) || '');
       if (isValidPhoneCode(saved)) return saved;
     } catch (_) {}
-    // decrypt.team / airshare may still default to the owner phone; delvek never does.
-    if (LEGACY_OWNER_AS_CODE && isValidPhoneCode(LEGACY_OWNER_AS_CODE)) return LEGACY_OWNER_AS_CODE;
     return '';
   }
   function savePhoneCode(code) {
@@ -3266,27 +3263,15 @@ body {
     const code = getPhoneCode();
     if (!isValidPhoneCode(code)) {
       showErr('syncErr', isDelvekBot
-        ? 'Paste your Delvek DB-… license from the app Settings first'
-        : 'Paste the phone license (DB-… / AS-…) first');
+        ? 'Paste your Delvek license (DB-…) from Settings first'
+        : 'Paste your phone license (DB-… / AS-…) first');
       appendLogLines([{
         at: new Date().toISOString(),
-        message: isDelvekBot
-          ? 'Missing Delvek license — open Delvek → Settings, copy DB-…, Save on this page'
-          : 'Missing phone license — paste DB-/AS- code, then Decrypt'
+        message: 'Missing phone license — each person pastes their own code from the app Settings'
       }]);
       const panel = $('phoneLicensePanel');
       const input = $('phoneCode');
       if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      if (input) input.focus();
-      return;
-    }
-    if (isDelvekBot && !/^DB-/.test(code)) {
-      showErr('syncErr', 'Use the Delvek app DB-… code, not an old AirShare AS- code');
-      appendLogLines([{
-        at: new Date().toISOString(),
-        message: 'Refusing AS-/UnL- on delvek.bot — queue targets the Delvek app (DB-EGXLBK-00 style)'
-      }]);
-      const input = $('phoneCode');
       if (input) input.focus();
       return;
     }
@@ -3359,9 +3344,7 @@ body {
       const c = savePhoneCode(input.value);
       input.value = c;
       if (!isValidPhoneCode(c)) {
-        showErr('searchErr', isDelvekBot
-          ? 'Need a Delvek DB-XXXXXX-XX code from the app Settings'
-          : 'Need a valid DB-… / AS-… phone license');
+        showErr('searchErr', 'Need a valid license from your phone app Settings (DB-… or AS-…)');
         return;
       }
       showErr('searchErr', '');
