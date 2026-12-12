@@ -666,9 +666,11 @@ def login(
                 )
                 return ("reject", None, endpoint)
 
-            if status in (204, 403) and use_anisette and ani:
+            if status in (204, 403, 404) and use_anisette and ani and not plist:
                 # Prefer same-ADI OTP refresh over remint (ipatool). Reminting a
                 # new identity + hopping native hosts is what burns HTTP 429.
+                # Empty 404 on attempt=2 authenticate is common after native/fast
+                # 2FA — refresh OTP then hop buy mirrors (below) instead of dying.
                 if not otp_ani_refreshed:
                     otp_ani_refreshed = True
                     if _refresh_same_identity(why=f"HTTP {status}"):
@@ -859,6 +861,37 @@ def login(
                         allow_anisette=allow_anisette,
                         allow_mirrors=allow_mirrors,
                     )
+
+            # Empty 404/204/403/503 with mirrors allowed — finish on buy pods.
+            # attempt=2 after native/fast 2FA often 404s the first authenticate
+            # URL; p25/p27/itunes still accept the same OTP+cookies.
+            if status in (204, 403, 404, 503) and not plist and allow_mirrors:
+                for mirror in AUTHENTICATE_MIRRORS:
+                    m = _normalize_login_url(mirror)
+                    if m.rstrip("/") == endpoint.rstrip("/") or m in visited:
+                        continue
+                    visited.add(m)
+                    if progress:
+                        progress(
+                            f"Store login HTTP {status} → "
+                            f"{urllib.parse.urlsplit(m).hostname}…"
+                        )
+                    kind, session, used = _post(
+                        m,
+                        attempt,
+                        otp,
+                        use_anisette=use_anisette and bool(ani),
+                        allow_bare=False,
+                        allow_anisette=False,
+                        allow_mirrors=False,
+                    )
+                    if kind in (
+                        "ok",
+                        "needs_2fa",
+                        "wrong_2fa",
+                        "rate_limited",
+                    ):
+                        return kind, session, used
 
             if status in (204, 403, 404, 503) and not plist:
                 last = StoreFetchError(
