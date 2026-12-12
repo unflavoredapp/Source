@@ -918,7 +918,7 @@ module.exports = function mountWebDecryptWorker(deps) {
   // Phones armed for decrypt.team report here so the site + admin can see capacity.
 
   function publicApiBase(req) {
-    const host = String(req.get('x-forwarded-host') || req.get('host') || 'decrypt.team')
+    const host = String(req.get('x-forwarded-host') || req.get('host') || 'delvek.bot')
       .split(',')[0]
       .trim()
       .toLowerCase();
@@ -926,15 +926,29 @@ module.exports = function mountWebDecryptWorker(deps) {
       .split(',')[0]
       .trim()
       .toLowerCase();
+    if (host.includes('delvek.bot')) return `${proto}://delvek.bot`;
     if (host.includes('decrypt.team')) return `${proto}://decrypt.team`;
+    if (host.includes('airshare.lol')) return `${proto}://airshare.lol`;
     if (host) return `${proto}://${host}`;
-    return 'https://decrypt.team';
+    return 'https://delvek.bot';
+  }
+
+  function workerBrandForReq(req) {
+    const host = String(req.get('x-forwarded-host') || req.get('host') || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (host.includes('delvek.bot')) return 'delvek';
+    if (host.includes('airshare.lol')) return 'airshare';
+    if (host.includes('decrypt.team')) return 'decryptTeam';
+    return 'delvek';
   }
 
   function sendWorkerCliHelp(req, res, { status = 200 } = {}) {
     const base = publicApiBase(req);
     const color = String(req.query.color || '') === '1' || String(req.query.color || '') === 'true';
-    const body = workerCliBanner.helpText(base, { color });
+    const brand = workerBrandForReq(req);
+    const body = workerCliBanner.helpText(base, { color, brand });
     res.status(status);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=60');
