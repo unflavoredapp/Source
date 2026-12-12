@@ -1748,7 +1748,7 @@ body {
         </details>
         <details>
           <summary>Upload failed</summary>
-          <p>The phone finished decrypt work but could not ship the IPA. Keep AirShare open on Wi‑Fi and tap Decrypt again.</p>
+          <p>The phone finished decrypt work but could not ship the IPA. Keep ${delvekBot ? 'Delvek' : (decryptTeam ? 'the phone app' : 'AirShare')} open on Wi‑Fi and tap Decrypt again.</p>
         </details>
         <details>
           <summary>Logs &amp; privacy</summary>
@@ -2635,7 +2635,7 @@ body {
     const text = String(app.description || '').trim();
     if (!text) {
       return [
-        'Decrypt on your AirShare phone',
+        ${delvekBot ? "'Decrypt on your Delvek phone'," : (decryptTeam ? "'Decrypt on your phone'," : "'Decrypt on your AirShare phone',")}
         'Pick any listed version',
         'IPA uploads back here when finished'
       ];

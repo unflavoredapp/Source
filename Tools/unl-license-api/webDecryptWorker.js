@@ -701,14 +701,15 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
   }
 
-  /** Website → queue decrypt for a phone AS License. */
+  /** Website → queue decrypt for a phone license (Delvek DB-… / legacy AS-…). */
   app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
     const body = req.body || {};
+    const copy = licenseCopyForReq(req);
     const code = normalizeCode(body.code || body.license || '');
     if (!isLicenseCode(code)) {
       return res.status(400).json({
         error: 'invalid_code',
-        message: 'Provide the AS License from AirShare Settings on your phone'
+        message: copy.needCode
       });
     }
     const adamId = storeCatalog.extractAdamID(body.adamId || body.id || body.url || '')
@@ -721,11 +722,11 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (!db.installs[code] && !db.licenses[code]) {
       return res.status(404).json({
         error: 'install_not_found',
-        message: 'That AS License has not checked in yet — open AirShare on the phone first'
+        message: copy.notCheckedIn
       });
     }
     if (isBanned(db, code)) {
-      return res.status(403).json({ error: 'banned', message: 'This AS License is banned' });
+      return res.status(403).json({ error: 'banned', message: copy.banned });
     }
     const features = resolveFeatures(db, code, premiumOf(db, code));
     if (features.decrypt === false) {
@@ -790,15 +791,16 @@ module.exports = function mountWebDecryptWorker(deps) {
     });
   });
 
-  /** Recent web decrypt jobs for this AS License (history strip on Decrypt.team). */
+  /** Recent web decrypt jobs for this phone license (history strip). */
   app.get(['/v1/web/decrypt/history', '/web/decrypt/history'], (req, res) => {
+    const copy = licenseCopyForReq(req);
     const code = normalizeCode(
       licenseCodeFrom(req, req.query || {}) || req.query.code || req.query.license || ''
     );
     if (!isLicenseCode(code)) {
       return res.status(400).json({
         error: 'invalid_code',
-        message: 'Provide the AS License from AirShare Settings on your phone'
+        message: copy.needCode
       });
     }
     const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 20));
@@ -942,6 +944,30 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (host.includes('airshare.lol')) return 'airshare';
     if (host.includes('decrypt.team')) return 'decryptTeam';
     return 'delvek';
+  }
+
+  /** User-facing phone app name for errors (never say AirShare on delvek.bot). */
+  function phoneAppForReq(req) {
+    const brand = workerBrandForReq(req);
+    if (brand === 'delvek') return 'Delvek';
+    if (brand === 'airshare') return 'AirShare';
+    return 'the phone app';
+  }
+
+  function licenseCopyForReq(req) {
+    const app = phoneAppForReq(req);
+    if (workerBrandForReq(req) === 'delvek') {
+      return {
+        needCode: `Provide the DB-… license from Delvek Settings on your phone`,
+        notCheckedIn: `That license has not checked in yet — open Delvek on the phone first`,
+        banned: `This Delvek license is banned`
+      };
+    }
+    return {
+      needCode: `Provide the license from ${app} Settings on your phone`,
+      notCheckedIn: `That license has not checked in yet — open ${app} on the phone first`,
+      banned: `This license is banned`
+    };
   }
 
   function sendWorkerCliHelp(req, res, { status = 200 } = {}) {
