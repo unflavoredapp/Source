@@ -40,6 +40,7 @@ for name in [m for m in list(sys.modules) if m == "delvek_boot" or m.startswith(
     del sys.modules[name]
 
 sys.path.insert(0, _zip)
-from delvek_boot.cli import main  # noqa: E402
+from delvek_boot.cli import ensure_tty, main  # noqa: E402
 
+ensure_tty()
 sys.exit(main())

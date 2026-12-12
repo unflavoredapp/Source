@@ -34,6 +34,25 @@ def out(msg: str = "") -> None:
     print(msg, flush=True)
 
 
+def ensure_tty() -> bool:
+    """Reattach stdin to the console.
+
+    `curl … | sh` leaves stdin as the pipe. After install, `input()` then
+    hits EOF and the Welcome menu looks dead — a-Shell gets the next `1`.
+    /dev/tty is the real keyboard in a-Shell.
+    """
+    try:
+        if sys.stdin is not None and sys.stdin.isatty():
+            return True
+    except Exception:
+        pass
+    try:
+        sys.stdin = open("/dev/tty", "r", encoding="utf-8", errors="replace")  # noqa: SIM115
+        return sys.stdin.isatty()
+    except OSError:
+        return False
+
+
 def banner() -> None:
     out(GREEN + BOLD)
     for line in ASCII:
@@ -267,8 +286,20 @@ def screen_auth(script: list[str] | None) -> bool:
             out(f"  {CYAN}[x]{RESET}  Sign out  {DIM}clear saved license{RESET}")
         out(f"  {CYAN}[q]{RESET}  Quit")
         raw = prompt("> ", script)
-        if not raw or raw.lower() in ("q", "quit"):
+        if raw.lower() in ("q", "quit"):
             return False
+        if not raw:
+            # Pipe/EOF (curl|sh) — don't treat as quit; tell them to relaunch.
+            try:
+                tty = sys.stdin.isatty()
+            except Exception:
+                tty = False
+            if script is None and not tty:
+                out(f"{RED}No keyboard yet (install ran from a pipe).{RESET}")
+                out(f"Type:  {WHITE}{BOLD}delvek{RESET}")
+                return False
+            out(f"{RED}Pick 1 (Login) or 2 (Guest){RESET}")
+            continue
         if raw == "1":
             if do_login(script):
                 return True
@@ -555,6 +586,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     script = [p for p in (args.script or "").split(",") if p] or None
+    if script is None:
+        ensure_tty()
     banner()
 
     if args.guest:
