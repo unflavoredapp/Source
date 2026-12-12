@@ -111,40 +111,65 @@ function render(opts = {}) {
       font-weight: 600;
     }
 
-    button.cmd {
-      display: block;
+    .cmd-row {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
       width: 100%;
       margin: 0;
-      padding: 1rem 1.1rem;
-      border-radius: 10px;
-      background: #0c0c10;
-      border: 1px solid #24242c;
+      padding: 0;
+      background: none;
+      border: none;
+      box-shadow: none;
+    }
+    .cmd-text {
+      flex: 1 1 auto;
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      background: none;
+      border: none;
+      box-shadow: none;
       color: var(--neon);
       font: inherit;
       font-size: clamp(0.78rem, 2.8vw, 0.92rem);
-      text-align: left;
-      white-space: pre-wrap;
-      word-break: break-all;
-      cursor: pointer;
-      position: relative;
-      box-shadow: 0 0 0 1px rgba(56, 242, 89, 0.04), 0 18px 40px rgba(0, 0, 0, 0.45);
-      transition: border-color 160ms ease, box-shadow 160ms ease;
+      white-space: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
     }
-    button.cmd:hover,
-    button.cmd:focus-visible {
-      border-color: var(--neon-dim);
-      outline: none;
-      box-shadow: 0 0 0 1px rgba(56, 242, 89, 0.12), 0 18px 40px rgba(0, 0, 0, 0.45);
-    }
-    button.cmd .hint {
-      display: block;
-      margin-top: 0.55rem;
-      font-size: 0.68rem;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
+    button.copy {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 2rem;
+      height: 2rem;
+      margin: 0;
+      padding: 0;
+      background: none;
+      border: none;
+      box-shadow: none;
       color: var(--muted);
+      cursor: pointer;
+      border-radius: 6px;
+      transition: color 160ms ease;
     }
-    button.cmd.copied .hint { color: var(--neon); }
+    button.copy:hover,
+    button.copy:focus-visible {
+      color: var(--neon);
+      outline: none;
+    }
+    button.copy svg {
+      width: 1.1rem;
+      height: 1.1rem;
+      display: block;
+    }
+    button.copy .icon-check { display: none; }
+    button.copy.copied {
+      color: var(--neon);
+    }
+    button.copy.copied .icon-copy { display: none; }
+    button.copy.copied .icon-check { display: block; }
 
     @keyframes rise {
       from { opacity: 0; transform: translateY(14px); }
@@ -212,16 +237,23 @@ function render(opts = {}) {
       <label>Install</label>
       <span class="hits"><strong>${hitsLabel}</strong> registered users</span>
     </div>
-    <button type="button" class="cmd" id="cmd" aria-label="Copy install command">
-      curl -fsSL https://delvek.bot/boot/install.sh | sh
-      <span class="hint" id="hint">Copy</span>
-    </button>
+    <div class="cmd-row">
+      <pre class="cmd-text">curl -fsSL https://delvek.bot/boot/install.sh | sh</pre>
+      <button type="button" class="copy" id="copy" aria-label="Copy install command">
+        <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2"/>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+        </svg>
+        <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 12l5 5L20 7"/>
+        </svg>
+      </button>
+    </div>
   </section>
   <script>
     (function () {
       var CMD = 'curl -fsSL https://delvek.bot/boot/install.sh | sh';
-      var btn = document.getElementById('cmd');
-      var hint = document.getElementById('hint');
+      var btn = document.getElementById('copy');
       var timer = null;
 
       function fallbackCopy(text) {
@@ -238,11 +270,11 @@ function render(opts = {}) {
 
       function showCopied() {
         btn.classList.add('copied');
-        hint.textContent = 'Copied';
+        btn.setAttribute('aria-label', 'Copied');
         if (timer) clearTimeout(timer);
         timer = setTimeout(function () {
           btn.classList.remove('copied');
-          hint.textContent = 'Copy';
+          btn.setAttribute('aria-label', 'Copy install command');
           timer = null;
         }, 1600);
       }
