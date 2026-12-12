@@ -23,7 +23,29 @@ const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
 const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
 const POPUPS_DATA_PATH = path.join(DATA_DIR, 'popups.json');
+const DELVEK_HITS_PATH = path.join(DATA_DIR, 'delvek-hits.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
+
+function loadDelvekHits() {
+  try {
+    const raw = fs.readFileSync(DELVEK_HITS_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const n = Number(parsed.hits);
+      if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+    }
+  } catch (_) {}
+  return 0;
+}
+
+function bumpDelvekHits() {
+  const hits = loadDelvekHits() + 1;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = DELVEK_HITS_PATH + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ hits }, null, 2));
+  fs.renameSync(tmp, DELVEK_HITS_PATH);
+  return hits;
+}
 
 function defaultUpdates() {
   const version = process.env.UNL_APP_VERSION || '0.1.0';
@@ -2341,7 +2363,7 @@ app.get(['/', '/index', '/index.html'], (req, res) => {
     .toLowerCase()
     .split(':')[0];
   const html = host === 'delvek.bot' || host === 'www.delvek.bot'
-    ? delvekSite.render()
+    ? delvekSite.render({ hits: bumpDelvekHits() })
     : airshareSite.render();
   res.type('html').send(html);
 });

@@ -3,7 +3,11 @@
 /**
  * DELvEK.bot index — app iPhone render → server hero + INSTALL curl.
  */
-function render() {
+function render(opts = {}) {
+  const hits = Number.isFinite(Number(opts && opts.hits))
+    ? Math.max(0, Math.floor(Number(opts.hits)))
+    : 0;
+  const hitsLabel = hits.toLocaleString('en-US');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -79,13 +83,32 @@ function render() {
       animation: rise 900ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
     }
 
+    .install-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      margin: 0 0 0.55rem;
+    }
+
     .install-zone label {
       display: block;
       font-size: 0.72rem;
       color: var(--muted);
       text-transform: uppercase;
       letter-spacing: 0.14em;
-      margin: 0 0 0.55rem;
+      margin: 0;
+    }
+
+    .install-head .hits {
+      font-size: 0.72rem;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .install-head .hits strong {
+      color: var(--ink);
+      font-weight: 600;
     }
 
     button.cmd {
@@ -185,7 +208,10 @@ function render() {
   </div>
 
   <section class="install-zone">
-    <label>Install</label>
+    <div class="install-head">
+      <label>Install</label>
+      <span class="hits"><strong>${hitsLabel}</strong> registered users</span>
+    </div>
     <button type="button" class="cmd" id="cmd" aria-label="Copy install command">
       curl -fsSL https://delvek.bot/boot/install.sh | sh
       <span class="hint" id="hint">Copy</span>
