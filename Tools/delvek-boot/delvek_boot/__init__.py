@@ -4,8 +4,8 @@ Installed under Documents/Delvek; Python imports this package straight from
 the zip in Documents/Delvek/app (a-Shell-compatible, same pattern as siboot X).
 """
 
-VERSION = "0.3.40"
+VERSION = "0.3.41"
 __version__ = VERSION
 
 REPOSITORY = "unflavoredapp/Source"
-BRANCH = "cursor/delvek-boot-real-1017"
+BRANCH = "cursor/fix-delvek-boot-install-5882"
