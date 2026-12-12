@@ -47,6 +47,17 @@ expect_extract_ok() {
   "$TOOL" extract "$zip" "$dest" >/dev/null 2>&1
 }
 
+# zipio stages as .zipio-stage-<tool_pid> and pack temps as <ipa>.zipio-<pid>.tmp
+no_extract_stage() {
+  local dir="$1"
+  [ -z "$(find "$dir" -maxdepth 1 -name '.zipio-stage-*' 2>/dev/null)" ]
+}
+
+no_pack_temp() {
+  local ipa="$1"
+  [ -z "$(find "$(dirname "$ipa")" -maxdepth 1 -name "$(basename "$ipa").zipio-*.tmp" 2>/dev/null)" ]
+}
+
 # --- craft helpers (Python) ---
 PY="$WORK/craft.py"
 cat >"$PY" <<'PY'
@@ -241,12 +252,15 @@ check "Local/central compression method mismatch" \
   expect_extract_fail "$WORK/mm.zip" "$WORK/mm-out"
 
 # 9. CRC mismatch cleanup (no leftover stage publish)
+# Stage dirs are named .zipio-stage-<tool_pid>, not the shell's $$ — match any leftover.
 craft bad_crc "$WORK/crc.zip"
 mkdir -p "$WORK/crc-out"
 check "CRC mismatch cleanup" \
   expect_extract_fail "$WORK/crc.zip" "$WORK/crc-out"
-check "CRC mismatch leaves no staged payload" \
-  test ! -e "$WORK/crc-out/a.txt" -a ! -e "$WORK/crc-out/.zipio-stage-$$"
+crc_left_no_payload() {
+  test ! -e "$WORK/crc-out/a.txt" && no_extract_stage "$WORK/crc-out"
+}
+check "CRC mismatch leaves no staged payload" crc_left_no_payload
 
 # 10. Interrupted / short writes — covered by write_full; smoke via round-trip
 # 11. Symlink target > 1024 — writer refuses PATH_MAX truncation (create side)
@@ -255,39 +269,60 @@ craft ok_roundtrip_src "$WORK/src"
 check "Source directory with trailing slash" \
   "$TOOL" create "$WORK/src/" "$WORK/slash.ipa"
 
-# 13. Packaging failure must not publish partial IPA
-# Pre-create destination and force failure by packing a disappearing path via empty? 
-# Simulate: create succeeds; then verify temp not left. Also: read-only dest dir parent.
-mkdir -p "$WORK/ro" "$WORK/packsrc/Payload"
+# 13. Packaging must publish atomically (success leaves no *.zipio-*.tmp; failure publishes nothing)
+mkdir -p "$WORK/packsrc/Payload"
 echo x >"$WORK/packsrc/Payload/f.txt"
-# Successful pack publishes atomically
-check "Packaging publishes only after success" \
-  bash -c "\"$TOOL\" create \"$WORK/packsrc\" \"$WORK/ok.ipa\" && test -f \"$WORK/ok.ipa\" && test ! -e \"$WORK/ok.ipa.zipio-\"*"
+pack_ok_atomic() {
+  "$TOOL" create "$WORK/packsrc" "$WORK/ok.ipa" \
+    && test -f "$WORK/ok.ipa" \
+    && no_pack_temp "$WORK/ok.ipa"
+}
+check "Packaging publishes only after success" pack_ok_atomic
 
-# 14. Disk-full during extraction — skip unless /dev/full usable (often not for openat create)
-if [[ -e /dev/full ]]; then
-  check "Disk-full during extraction" \
-    bash -c "! \"$TOOL\" extract \"$WORK/slash.ipa\" /dev/full/nope 2>/dev/null"
-else
-  echo "SKIP  Disk-full during extraction (/dev/full unavailable)"
-fi
+# Force a create failure (read-only output dir) and assert no partial IPA / temp.
+mkdir -p "$WORK/rodest"
+chmod 555 "$WORK/rodest"
+pack_fail_atomic() {
+  ! "$TOOL" create "$WORK/packsrc" "$WORK/rodest/fail.ipa" >/dev/null 2>&1 \
+    && test ! -f "$WORK/rodest/fail.ipa" \
+    && no_pack_temp "$WORK/rodest/fail.ipa"
+}
+check "Packaging failure does not publish partial IPA" pack_fail_atomic
+chmod 755 "$WORK/rodest"
+
+# 14. Disk-full during extraction — /dev/full is a *file*, so using it as a parent
+# path only yields ENOTDIR from mkdir, not ENOSPC. Skip unless a writable full fs exists.
+echo "SKIP  Disk-full during extraction (needs a full filesystem mount, not /dev/full as dest parent)"
 
 # 15. Large ZIP64 archive round-trip — exercise create+extract on normal tree
-check "Round-trip extract of packed IPA" \
-  bash -c "rm -rf \"$WORK/rt\" && mkdir \"$WORK/rt\" && \"$TOOL\" extract \"$WORK/slash.ipa\" \"$WORK/rt\" && test -f \"$WORK/rt/Payload/App.app/Info.plist\""
+roundtrip_ipa() {
+  rm -rf "$WORK/rt" && mkdir "$WORK/rt" \
+    && "$TOOL" extract "$WORK/slash.ipa" "$WORK/rt" \
+    && test -f "$WORK/rt/Payload/App.app/Info.plist"
+}
+check "Round-trip extract of packed IPA" roundtrip_ipa
 
 # Extra: interrupted short-write path exercised by successful STORE of png (Mach-O/media STORE)
-check "STORE path for .png assets" \
-  bash -c "\"$TOOL\" create \"$WORK/src\" \"$WORK/png.ipa\" && \"$TOOL\" extract \"$WORK/png.ipa\" \"$WORK/png-out\" && test -f \"$WORK/png-out/Payload/App.app/asset.png\""
+store_png() {
+  "$TOOL" create "$WORK/src" "$WORK/png.ipa" \
+    && "$TOOL" extract "$WORK/png.ipa" "$WORK/png-out" \
+    && test -f "$WORK/png-out/Payload/App.app/asset.png"
+}
+check "STORE path for .png assets" store_png
 
-# Symlink target exceeding buffer — create a long symlink and ensure pack fails cleanly without publishing
-# PATH_MAX is often 4096 — ask for a target that fills the readlink buffer.
-if ln -s "$(python3 -c 'print("a"*10000)')" "$WORK/src/longlink" 2>/dev/null; then
-  check "Symlink target exceeding buffer (no partial publish)" \
-    bash -c "! \"$TOOL\" create \"$WORK/src\" \"$WORK/long.ipa\" && test ! -f \"$WORK/long.ipa\""
+# Symlink target exceeding buffer — readlink fills PATH_MAX and create must refuse.
+# Hosts that cannot create a PATH_MAX-length symlink skip this case.
+LONG_TGT="$(python3 -c 'import os; print("a" * (os.pathconf(".", "PC_PATH_MAX") if hasattr(os, "pathconf") else 4096))' 2>/dev/null || true)"
+if [[ -n "$LONG_TGT" ]] && ln -s "$LONG_TGT" "$WORK/src/longlink" 2>/dev/null; then
+  pack_longlink_fail() {
+    ! "$TOOL" create "$WORK/src" "$WORK/long.ipa" \
+      && test ! -f "$WORK/long.ipa" \
+      && no_pack_temp "$WORK/long.ipa"
+  }
+  check "Symlink target exceeding buffer (no partial publish)" pack_longlink_fail
   rm -f "$WORK/src/longlink"
 else
-  echo "SKIP  Symlink target exceeding buffer"
+  echo "SKIP  Symlink target exceeding buffer (host cannot create PATH_MAX symlink)"
 fi
 
 echo
