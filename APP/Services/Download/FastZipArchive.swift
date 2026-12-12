@@ -472,7 +472,9 @@ final class FastZipArchive: NSObject, @unchecked Sendable {
         let compressedData = data[dataOffset..<dataOffset+compressedSize]
 
         if entry.compressionMethod == 0 {
-            return compressedData
+            // Contiguous copy so callers can safely use Data[Int] (startIndex == 0).
+            // Returning the zip slice as-is crashed SigningIPAInfo.machOIsEncrypted.
+            return Data(compressedData)
         } else if entry.compressionMethod == 8 {
             let sourceBuffer = [UInt8](compressedData)
             let expectedSize = Int(entry.uncompressedSize)
