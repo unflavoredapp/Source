@@ -228,7 +228,18 @@ def screen_certs(script: list[str] | None) -> None:
             items = certs.session_certs()
 
         if not items:
-            out(f"  {DIM}(none) — drop files then [r] Refresh{RESET}")
+            out(f"  {DIM}(none here yet){RESET}")
+            if logged:
+                out(f"  {DIM}Nothing on the account / nothing in the drop folder.{RESET}")
+            else:
+                out(f"  {DIM}Nothing in this session / nothing in the drop folder.{RESET}")
+            out(
+                f"  {CYAN}Easier:{RESET} move a .zip (or .p12 + .mp + password.txt) into"
+            )
+            out(
+                f"  {DIM}Documents/Delvek/{certs.FOLDER_NAME}{RESET}, leave, then come back"
+            )
+            out(f"  and hit {CYAN}[r] Refresh{RESET} — they’ll show up here.")
         else:
             active = certs.active_id()
             for i, c in enumerate(items, 1):
