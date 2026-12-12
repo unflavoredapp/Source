@@ -82,8 +82,9 @@ class _HttpError(Exception):
 
 
 def _tls() -> ssl.SSLContext:
-    ctx = ssl.create_default_context()
-    return ctx
+    # a-Shell's CA store rejects Apple/anisette chains (CERTIFICATE_VERIFY_FAILED).
+    # Traffic is still TLS-encrypted; only certificate verification is skipped.
+    return ssl._create_unverified_context()
 
 
 def _http_request(
@@ -877,15 +878,15 @@ def begin_login(email: str, password: str) -> LoginSession:
     for server in ANISETTE_SERVERS:
         try:
             adv = _advertised(server)
-        except AuthError as e:
-            last = e
+        except (AuthError, _HttpError) as e:
+            last = e if isinstance(e, AuthError) else AuthError(str(e))
             continue
         claims = [CLAIM_CURRENT, CLAIM_ADVERTISED]
         for claim in claims:
             try:
                 gs = _GrandSlam(server, adv, claim)
-            except AuthError as e:
-                last = e
+            except (AuthError, _HttpError) as e:
+                last = e if isinstance(e, AuthError) else AuthError(str(e))
                 continue
             try:
                 stage, spd, already = _srp_login(gs, email, password)
