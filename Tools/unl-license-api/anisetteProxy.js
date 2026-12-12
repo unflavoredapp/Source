@@ -226,23 +226,230 @@ function proxyWebSocket(req, socket, head) {
   tryNext();
 }
 
+const PUBLIC_ENDPOINTS = [
+  { path: '/v3/client_info', label: 'Client info' },
+  { path: '/v3/get_headers', label: 'Header generation' },
+  { path: '/v3/provisioning_session', label: 'Provisioning sessions' },
+];
+
+function publicStatus() {
+  return {
+    name: 'delvek-anisette',
+    title: 'DELvEK Anisette Gateway',
+    status: 'operational',
+    protocol: 'anisette-v3',
+    base: 'https://delvek.bot/anisette',
+    backends: BACKENDS.length,
+    endpoints: PUBLIC_ENDPOINTS.map((e) => e.path),
+    services: PUBLIC_ENDPOINTS.map((e) => ({
+      name: e.label,
+      path: e.path,
+      status: 'available',
+    })),
+    note: 'Mac-ADI failover gateway for FairPlayedWork / delvek-boot',
+  };
+}
+
+function statusPageHtml() {
+  const data = publicStatus();
+  const services = PUBLIC_ENDPOINTS.map(
+    (e) => `      <li class="row">
+        <span class="row-label">${e.label}</span>
+        <span class="pill ok">Available</span>
+      </li>`
+  ).join('\n');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DELvEK Anisette Gateway</title>
+<meta name="description" content="Anisette v3 service status for FairPlayedWork / delvek-boot">
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #14181e;
+    --panel-border: rgba(255,255,255,0.07);
+    --text: #f3f5f7;
+    --muted: #8b939e;
+    --ok: #3ecf8e;
+    --ok-bg: rgba(62,207,142,0.12);
+    --ok-border: rgba(62,207,142,0.35);
+    --accent: #3ecf8e;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background:
+      radial-gradient(1200px 600px at 15% -10%, rgba(62,207,142,0.08), transparent 55%),
+      radial-gradient(900px 500px at 100% 0%, rgba(70,120,180,0.07), transparent 50%),
+      var(--bg);
+    color: var(--text);
+    font-family: "SF Pro Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 48px 22px 64px;
+  }
+  .head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(1.55rem, 4.5vw, 1.85rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    border: 1px solid var(--ok-border);
+    background: var(--ok-bg);
+    color: var(--ok);
+  }
+  .pill::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 3px rgba(62,207,142,0.18);
+  }
+  .eyebrow {
+    margin: 0 0 28px;
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .metrics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .metric {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    padding: 22px 18px 18px;
+  }
+  .metric .n {
+    display: block;
+    font-size: 2.4rem;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    margin-bottom: 10px;
+  }
+  .metric .n.ok { color: var(--accent); }
+  .metric .l {
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 6px 4px 0;
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 18px;
+    border-top: 1px solid var(--panel-border);
+  }
+  .row:first-child { border-top: 0; }
+  .row-label {
+    font-size: 0.98rem;
+    font-weight: 500;
+  }
+  .foot {
+    margin: 22px 4px 0;
+    color: var(--muted);
+    font-size: 0.82rem;
+    line-height: 1.45;
+  }
+  @media (max-width: 420px) {
+    .metrics { grid-template-columns: 1fr; }
+    .head { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="head">
+      <h1>DELvEK Anisette Gateway</h1>
+      <span class="pill">Operational</span>
+    </div>
+    <p class="eyebrow">Anisette v3 · Service status</p>
+    <div class="metrics">
+      <div class="metric">
+        <span class="n ok">${data.backends}</span>
+        <span class="l">Configured backends</span>
+      </div>
+      <div class="metric">
+        <span class="n">${PUBLIC_ENDPOINTS.length}</span>
+        <span class="l">API endpoints</span>
+      </div>
+    </div>
+    <ul class="list">
+${services}
+    </ul>
+    <p class="foot">Public status only. Keep provider identities and internal diagnostics private.</p>
+  </main>
+</body>
+</html>`;
+}
+
+function wantsJson(req) {
+  const accept = String(req.headers.accept || '');
+  const q = String((req.query && req.query.format) || '');
+  return q === 'json' || accept.includes('application/json');
+}
+
 function mountRoutes(app) {
   app.get(['/anisette/health', '/anisette/health/'], (_req, res) => {
+    // Public health: counts only — never backend hostnames.
     res.json({
       ok: true,
       service: 'delvek-anisette-gateway',
-      backends: BACKENDS,
+      status: 'operational',
+      backends: BACKENDS.length,
+      endpoints: PUBLIC_ENDPOINTS.length,
     });
   });
-  app.get(['/anisette', '/anisette/'], (_req, res) => {
-    res.json({
-      name: 'delvek-anisette',
-      protocol: 'anisette-v3',
-      base: 'https://delvek.bot/anisette',
-      endpoints: ['/v3/client_info', '/v3/get_headers', '/v3/provisioning_session'],
-      backends: BACKENDS.length,
-      note: 'Mac-ADI failover gateway for FairPlayedWork / delvek-boot',
-    });
+  app.get(['/anisette.json', '/anisette/status.json'], (_req, res) => {
+    res.json(publicStatus());
+  });
+  app.get(['/anisette', '/anisette/'], (req, res) => {
+    if (wantsJson(req)) {
+      res.json(publicStatus());
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(statusPageHtml());
   });
   // Catch-all under /anisette for v3 HTTP (must be before /:code).
   app.use('/anisette', (req, res) => {
