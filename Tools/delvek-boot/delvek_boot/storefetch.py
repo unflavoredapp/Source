@@ -221,12 +221,25 @@ def _auth_body(email: str, password: str, code: str, guid: str, attempt: int) ->
         {
             "appleId": email,
             "attempt": str(attempt),
+            "createSession": "true",
             "guid": guid,
             "password": password + (code or ""),
             "rmp": "0",
             "why": "signIn",
         }
     )
+
+
+def _normalize_login_url(url: str) -> str:
+    """Ensure native/fast keeps its trailing slash (Apple 301/404 without it)."""
+    u = (url or "").strip()
+    if not u.startswith("https://"):
+        return u
+    if "native/fast" in u and not u.rstrip("/").endswith("native/fast"):
+        return u
+    if u.rstrip("/").endswith("auth/v1/native/fast"):
+        return u.rstrip("/") + "/"
+    return u
 
 
 def _cookie_jar(headers: dict[str, str]) -> str:
@@ -316,12 +329,16 @@ def login(
     *,
     progress: ProgressFn | None = None,
 ) -> StoreSession:
-    """iTunes native/fast login with anisette proofs.
+    """iTunes Store login with anisette proofs.
 
-    Attempt 1 is always password-only. A GrandSlam / SMS OTP must not be
-    concatenated onto the password until Apple returns the Configurator 2FA
-    challenge — stuffing a stale code there yields HTTP 500 and looks like a
-    login loop across auth/buy hosts.
+    Flow:
+      1. POST attempt=1 with password only (never a stale GrandSlam OTP).
+      2. On Configurator / -5000 → ask for Store 2FA (caller prompts).
+      3. With a Store OTP: attempt=1 then attempt=2 (password+code) on the
+         same endpoint before moving on — a fresh attempt=1 alone would burn
+         the code Apple just pushed.
+      4. If ``native/fast`` answers 404/204/empty (Apple patches this), fall
+         through to legacy ``buy…/authenticate`` and keep POST across 302 pods.
     """
     email = (email or "").strip()
     if not email or "@" not in email:
@@ -341,27 +358,29 @@ def login(
         raise StoreFetchError(f"anisette: {e}") from e
 
     guid = device_guid()
-    # native/fast is the commerce login. buy authenticate is a legacy fallback
-    # only — trying it on every failure with a bad password+OTP looks like a loop.
-    endpoints = [NATIVE_FAST]
+    endpoints: list[str] = []
     try:
-        bag_ep = _login_endpoint(guid)
-        if bag_ep.startswith("https://") and bag_ep not in endpoints:
-            # Prefer bag authenticateAccount when it points at native/fast-style auth.
-            if "native/fast" in bag_ep or "authenticate" in bag_ep:
-                endpoints = [bag_ep] if "native/fast" in bag_ep else [NATIVE_FAST, bag_ep]
+        bag_ep = _normalize_login_url(_login_endpoint(guid))
+        if bag_ep.startswith("https://"):
+            endpoints.append(bag_ep)
     except StoreFetchError:
         pass
+    for ep in (NATIVE_FAST, AUTHENTICATE):
+        ep = _normalize_login_url(ep)
+        if ep not in endpoints:
+            endpoints.append(ep)
 
     last = StoreFetchError("Store login failed")
     amd_refreshed = False
-    needs_2fa = False
 
-    def _post(endpoint: str, attempt: int, otp: str) -> StoreSession | None:
-        nonlocal last, ani, amd_refreshed, needs_2fa
+    def _post(endpoint: str, attempt: int, otp: str) -> tuple[str, StoreSession | None]:
+        """Returns (kind, session) where kind is ok|needs_2fa|reject|wrong_2fa."""
+        nonlocal last, ani, amd_refreshed
+        endpoint = _normalize_login_url(endpoint)
         if progress:
             host = urllib.parse.urlsplit(endpoint).hostname or endpoint
-            progress(f"Store login {host}…")
+            kind = "native" if "native/fast" in endpoint else "legacy"
+            progress(f"Store login {host} ({kind}, attempt {attempt})…")
         body = _auth_body(email, password, otp, guid, attempt)
         headers = _store_headers(ani)
         status, resp_headers, raw = _http(
@@ -372,15 +391,18 @@ def login(
         failure = str(plist.get("failureType") or "")
 
         if customer == "MZFinance.BadLogin.Configurator_message":
-            needs_2fa = True
             last = StoreFetchError(
                 "Apple needs a 2FA code for Store login "
                 "(trusted-device / SMS code — not the GrandSlam one from Apple ID setup)"
             )
-            return None
+            return ("wrong_2fa" if otp else "needs_2fa", None)
 
         if status == 200 and (plist.get("passwordToken") or plist.get("dsPersonId")):
-            return _parse_session(email, guid, plist, resp_headers)
+            try:
+                return ("ok", _parse_session(email, guid, plist, resp_headers))
+            except StoreFetchError as e:
+                last = e
+                return ("reject", None)
 
         action = _header(resp_headers, "X-Apple-AMD-Action").upper()
         if action in ("SP", "RP") or customer.startswith("AMD-Action"):
@@ -389,7 +411,7 @@ def login(
                     "Apple asked for Store device verification (AMD) twice; "
                     "anisette could not satisfy it"
                 )
-                return None
+                return ("reject", None)
             if progress:
                 progress("Store AMD — refreshing anisette…")
             try:
@@ -397,68 +419,69 @@ def login(
             except (storeauth.AuthError, Exception) as e:
                 raise StoreFetchError(f"anisette: {e}") from e
             amd_refreshed = True
-            # One immediate retry on the same endpoint with fresh anisette.
             return _post(endpoint, attempt, otp)
 
         if failure == "-5000" and attempt == 1 and not otp:
-            # Soft miss without Configurator message — treat like credentials/2FA.
-            needs_2fa = True
             last = StoreFetchError(
                 "Store login soft-failed (-5000); a fresh 2FA code may be required"
             )
-            return None
+            return ("needs_2fa", None)
+
+        # native/fast often 404/204 after Apple patches — caller tries legacy.
+        if status in (204, 301, 302, 303, 404, 503) and not plist:
+            last = StoreFetchError(
+                f"Store login refused: HTTP {status} on "
+                f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
+            )
+            return ("reject", None)
 
         last = StoreFetchError(
             f"Store login refused: {_login_refuse_detail(status, plist, resp_headers)}"
         )
-        return None
+        return ("reject", None)
 
-    # --- Attempt 1: password only (ignore any stale OTP on the job) ---
+    def _try_endpoint(endpoint: str, otp: str) -> tuple[str, StoreSession | None]:
+        """Password-only, or resume with attempt=2 when a Store OTP is set."""
+        if not otp:
+            return _post(endpoint, 1, "")
+        # Caller already finished attempt=1 (Configurator) in a prior login().
+        # Re-doing attempt=1 here pushes a new code and burns the one typed in.
+        if progress:
+            progress("Store login with 2FA code…")
+        kind, session = _post(endpoint, 2, otp)
+        if kind == "ok" and session is not None:
+            return kind, session
+        if kind in ("needs_2fa", "wrong_2fa"):
+            return ("wrong_2fa", None)
+        # native/fast 404/empty → legacy authenticate needs a cold attempt=1
+        # on that host, then attempt=2 with the same OTP.
+        if "native/fast" in endpoint:
+            return kind, session
+        kind1, session1 = _post(endpoint, 1, "")
+        if kind1 == "ok" and session1 is not None:
+            return kind1, session1
+        kind2, session2 = _post(endpoint, 2, otp)
+        if kind2 == "needs_2fa":
+            return ("wrong_2fa", None)
+        return kind2, session2
+
     for endpoint in endpoints:
         try:
-            session = _post(endpoint, 1, "")
+            kind, session = _try_endpoint(endpoint, digits)
         except StoreFetchError as e:
             last = e
             continue
-        if session is not None:
+        if kind == "ok" and session is not None:
             return session
-        if needs_2fa:
-            break
-
-    if needs_2fa:
-        if not digits:
+        if kind == "wrong_2fa":
+            raise StoreFetchError("That Store 2FA code was wrong")
+        if kind == "needs_2fa" and not digits:
+            # Apple pushed a code — stop hopping hosts so we don't send two.
             raise last
-        # --- Attempt 2: password + Store 2FA code (only after Apple asked) ---
-        if progress:
-            progress("Store login with 2FA code…")
-        for endpoint in endpoints:
-            try:
-                session = _post(endpoint, 2, digits)
-            except StoreFetchError as e:
-                last = e
-                continue
-            if session is not None:
-                return session
-            if (
-                "2FA code was wrong" in str(last)
-                or "Configurator" in str(last)
-                or "needs a 2FA" in str(last)
-            ):
-                last = StoreFetchError("That Store 2FA code was wrong")
+        # reject → try next endpoint (native 404 → legacy authenticate + 302 pod)
+
+    if not digits and "2FA" in str(last):
         raise last
-
-    # Last resort: legacy buy authenticate once (password only).
-    if AUTHENTICATE not in endpoints:
-        if progress:
-            progress("Store login buy.itunes.apple.com (legacy)…")
-        try:
-            session = _post(AUTHENTICATE, 1, "")
-        except StoreFetchError as e:
-            last = e
-            session = None
-        if session is not None:
-            return session
-
     raise last
 
 
