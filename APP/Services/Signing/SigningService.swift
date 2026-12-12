@@ -1402,12 +1402,15 @@ struct SigningIPAInfo: Identifiable, Sendable {
 
     private static func machOIsEncrypted(_ data: Data) -> Bool {
         guard data.count >= 32 else { return false }
+        // FastZip store extracts return slices with startIndex != 0. Data[Int] is
+        // absolute (not relative to count) and traps with EXC_BREAKPOINT on those.
         func readUInt32(_ offset: Int) -> UInt32 {
             guard offset >= 0, offset + 4 <= data.count else { return 0 }
-            return UInt32(data[offset])
-                | (UInt32(data[offset + 1]) << 8)
-                | (UInt32(data[offset + 2]) << 16)
-                | (UInt32(data[offset + 3]) << 24)
+            let i = data.index(data.startIndex, offsetBy: offset)
+            return UInt32(data[i])
+                | (UInt32(data[data.index(i, offsetBy: 1)]) << 8)
+                | (UInt32(data[data.index(i, offsetBy: 2)]) << 16)
+                | (UInt32(data[data.index(i, offsetBy: 3)]) << 24)
         }
         let magic = readUInt32(0)
         let is64 = magic == 0xfeedfacf
