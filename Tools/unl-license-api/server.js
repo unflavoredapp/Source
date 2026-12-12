@@ -142,8 +142,10 @@ function normalizeCode(code) {
 }
 
 function isLicenseCode(code) {
-  // AS-XXXXX-XXX-XX (current) and UnL-XXXXX-XXX-XX (legacy) — normalizeCode uppercases.
-  return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(code);
+  // DB-XXXXXX-XX (Delvek.bot current) · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX (legacy)
+  const c = String(code || '');
+  if (/^DB-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(c)) return true;
+  return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(c);
 }
 /** @deprecated use isLicenseCode — kept for call sites / older scripts */
 const isUnL = isLicenseCode;
@@ -151,6 +153,9 @@ const isUnL = isLicenseCode;
 function licenseCodeFrom(req, body = {}) {
   return normalizeCode(
     body.code ||
+      body.db ||
+      body.identity ||
+      req.get('x-db-code') ||
       req.get('x-as-code') ||
       req.get('x-unl-code') ||
       req.query.code ||
@@ -746,7 +751,7 @@ function clusterPeople(db) {
 }
 
 function newGrantToken() {
-  return `AS-G-${crypto.randomBytes(4).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  return `DB-G-${crypto.randomBytes(3).toString('hex').toUpperCase()}-${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
 }
 
 function newJobId() {
@@ -1686,7 +1691,7 @@ function serializeMailForDevice(db, code, vendorID) {
 app.get(['/v1/mail', '/mail'], (req, res) => {
   const code = licenseCodeFrom(req);
   if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    return res.status(400).json({ error: 'invalid_code', message: 'X-DB-Code (or X-AS-Code) required' });
   }
   const vendorID = String(
     req.get('x-airshare-vendor') || req.get('x-as-vendor') || req.query.vendorID || ''
@@ -1698,7 +1703,7 @@ app.get(['/v1/mail', '/mail'], (req, res) => {
 app.post(['/v1/mail/:id/read', '/mail/:id/read'], (req, res) => {
   const code = licenseCodeFrom(req, req.body || {});
   if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    return res.status(400).json({ error: 'invalid_code', message: 'X-DB-Code (or X-AS-Code) required' });
   }
   const id = String(req.params.id || '').trim();
   if (!id) return res.status(400).json({ error: 'invalid_id' });
@@ -1720,7 +1725,7 @@ app.post(['/v1/mail/:id/read', '/mail/:id/read'], (req, res) => {
 app.post(['/v1/mail/:id/notified', '/mail/:id/notified'], (req, res) => {
   const code = licenseCodeFrom(req, req.body || {});
   if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    return res.status(400).json({ error: 'invalid_code', message: 'X-DB-Code (or X-AS-Code) required' });
   }
   const id = String(req.params.id || '').trim();
   if (!id) return res.status(400).json({ error: 'invalid_id' });
@@ -1740,7 +1745,7 @@ app.post(['/v1/mail/:id/notified', '/mail/:id/notified'], (req, res) => {
 app.post(['/v1/mail/:id/reply', '/mail/:id/reply'], (req, res) => {
   const code = licenseCodeFrom(req, req.body || {});
   if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    return res.status(400).json({ error: 'invalid_code', message: 'X-DB-Code (or X-AS-Code) required' });
   }
   const id = String(req.params.id || '').trim();
   if (!id) return res.status(400).json({ error: 'invalid_id' });
@@ -2387,7 +2392,7 @@ app.get('/:code', (req, res, next) => {
 function sendLicenseLookup(res, rawCode) {
   const code = normalizeCode(rawCode);
   if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'Expected AS-xxxxx-xxx-xx (or legacy UnL-…)' });
+    return res.status(400).json({ error: 'invalid_code', message: 'Expected DB-XXXXXX-XX (e.g. DB-EGXLBK-00); legacy AS-/UnL- still accepted' });
   }
   const db = loadDb();
   const row = db.licenses[code];
@@ -3375,7 +3380,7 @@ app.put(
   (req, res) => {
     const code = licenseCodeFrom(req, {});
     if (!isLicenseCode(code)) {
-      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+      return res.status(400).json({ error: 'invalid_code', message: 'X-DB-Code (or X-AS-Code) required' });
     }
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
     if (!body.length || body.length < 4 || body[0] !== 0x50 || body[1] !== 0x4b

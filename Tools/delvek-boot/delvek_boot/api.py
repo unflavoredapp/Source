@@ -27,7 +27,8 @@ def _headers(as_code: str | None = None, extra: dict[str, str] | None = None) ->
     }
     code = (as_code or config.get_as_code() or "").strip()
     if code:
-        h["X-AS-Code"] = code
+        h["X-DB-Code"] = code
+        h["X-AS-Code"] = code  # legacy alias
         h["X-UnL-Code"] = code
     if extra:
         h.update(extra)
@@ -90,10 +91,10 @@ def download_file(url: str, dest: Path, *, timeout: float = 600.0, progress=None
 
 
 def license_lookup(as_code: str | None = None) -> dict[str, Any]:
-    """GET /license/:code on the VPS — confirms the AS License exists."""
+    """GET /license/:code on the VPS — confirms the DB Identity exists."""
     code = (as_code or config.get_as_code() or "").strip().upper()
     if not code:
-        raise APIError("AS License required")
+        raise APIError("DB Identity required")
     base = config.license_api_base()
     return _request("GET", f"{base}/license/{urllib.parse.quote(code)}", headers=_headers(code))
 
@@ -101,7 +102,7 @@ def license_lookup(as_code: str | None = None) -> dict[str, Any]:
 def list_certificates(as_code: str | None = None) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
-        raise APIError("AS License required")
+        raise APIError("DB Identity required")
     base = config.license_api_base()
     return _request("GET", f"{base}/v1/certificates", headers=_headers(code))
 
@@ -109,7 +110,7 @@ def list_certificates(as_code: str | None = None) -> dict[str, Any]:
 def attach_certificate(body: dict[str, Any], as_code: str | None = None) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
-        raise APIError("AS License required")
+        raise APIError("DB Identity required")
     base = config.license_api_base()
     data = json.dumps(body).encode("utf-8")
     return _request(
@@ -124,7 +125,7 @@ def attach_certificate(body: dict[str, Any], as_code: str | None = None) -> dict
 def delete_certificate(cert_id: str, as_code: str | None = None) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
-        raise APIError("AS License required")
+        raise APIError("DB Identity required")
     base = config.license_api_base()
     return _request(
         "DELETE",
@@ -143,7 +144,7 @@ def stage_ipa(
 ) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
-        raise APIError("AS License required — set it in Documents/Delvek/config.json")
+        raise APIError("DB Identity required — set it in Documents/Delvek/config.json")
 
     data = ipa_path.read_bytes()
     if data[:4] != b"PK\x03\x04":
@@ -188,7 +189,7 @@ def web_decrypt(
 ) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
-        raise APIError("AS License required for decrypt")
+        raise APIError("DB Identity required for decrypt")
     base = config.decrypt_api_base()
     body = {
         "code": code,

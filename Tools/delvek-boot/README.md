@@ -20,7 +20,7 @@ On launch:
 
 | Option | Access |
 |---|---|
-| **1 · Login** | AS License (checked on airshare.lol) · Browse · HTTPS OTA · VPS stage · decrypt.team |
+| **1 · Login** | DB Identity e.g. `DB-EGXLBK-00` (delvek.bot) · Browse · HTTPS OTA · VPS · decrypt |
 | **2 · Guest** | Browse · HTTPS feed OTA only · decrypt / VPS ask you to Login |
 
 `delvek --guest` / `delvek --login` skip the welcome screen. Switch anytime from Sources → **Login / Guest**.
@@ -79,9 +79,9 @@ sources  →  repo apps  →  app metadata  →  choose
 
 **FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency (`account.json`, `inbox/`, `work/`, `out/`). Not the a-Shell script and not the DELvEK app.
 
-**Certificates drop folder:** `Documents/Delvek/certificates/` — drop a `.zip` (or `.p12` + `.mobileprovision`/`.mp` + `password.txt`), then Certificates → **[r] Refresh**. Login saves to the AS account; Guest attaches for the session only.
+**Certificates drop folder:** `Documents/Delvek/certificates/` — drop a `.zip` (or `.p12` + `.mobileprovision`/`.mp` + `password.txt`), then Certificates → **[r] Refresh**. Login saves to the DB Identity account; Guest attaches for the session only.
 
-**AS License:** `Documents/Delvek/config.json` (`as_code`), or `delvek --set-code AS-…`.
+**DB Identity:** `Documents/Delvek/config.json` (`as_code` key), or `delvek --set-code DB-EGXLBK-00`.
 
 ## Dev
 

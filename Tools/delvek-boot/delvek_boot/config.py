@@ -1,4 +1,4 @@
-"""Paths and AS License for delvek-boot.
+"""Paths and DB Identity for delvek-boot.
 
 a-Shell's $HOME is not writable; Documents is. Everything lives under
 Documents/Delvek for Files-app visibility and branding compatibility:

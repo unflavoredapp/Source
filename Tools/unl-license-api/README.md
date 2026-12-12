@@ -1,6 +1,6 @@
 # AS License API
 
-Maps minted install IDs (`AS-XXXXX-XXX-XX`, legacy `UnL-…`) to roles for the iOS app, tracks every sideloaded install + bound Apple IDs, publishes the app update feed, and lets you attach signing certificates to premium accounts.
+Maps minted install IDs (`DB-XXXXXX-XX` e.g. `DB-EGXLBK-00`, legacy `AS-…` / `UnL-…`) to roles for the iOS app, tracks every sideloaded install + bound Apple IDs, publishes the app update feed, and lets you attach signing certificates to premium accounts.
 
 Live on the VPS at `127.0.0.1:3010`, proxied as `https://airshare.lol/...`.
 
