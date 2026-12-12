@@ -412,6 +412,14 @@ def _login_refuse_detail(
     return f"HTTP {status}"
 
 
+def _retry_after_seconds(headers: dict[str, Any], *, default: float = 60.0) -> float:
+    """Parse Retry-After (ipatool-style); clamp so a-Shell does not sleep forever."""
+    raw = _header(headers, "Retry-After").strip()
+    if raw.isdigit():
+        return float(min(max(int(raw), 1), 180))
+    return default
+
+
 def login(
     email: str,
     password: str,
@@ -563,6 +571,17 @@ def login(
             if status in _REDIRECT_CODES or status == 200 or customer or failure or plist:
                 cookies = _merge_cookies(cookies, resp_headers)
 
+            # ipatool: 429 is retryable with backoff — we stop the whole login
+            # instead of cascading buy→native→slash and deepening the limit.
+            if status == 429:
+                wait = _retry_after_seconds(resp_headers, default=60.0)
+                last = StoreFetchError(
+                    f"Apple rate limited Store login (HTTP 429). "
+                    f"Wait about {int(wait)}s, then try again "
+                    f"(too many rapid sign-in attempts)"
+                )
+                return ("rate_limited", None, endpoint)
+
             if customer == "MZFinance.BadLogin.Configurator_message":
                 last = StoreFetchError(
                     "Apple needs a 2FA code for Store login "
@@ -626,22 +645,22 @@ def login(
                     )
 
             if status in (204, 403) and use_anisette and ani:
-                # During Store 2FA: never remint a new ADI identity. Refresh the
-                # short-lived OTP from the *same* MD-M, then bare as last resort
-                # (decryptipa: empty 403 often means unattested request).
+                # Prefer same-ADI OTP refresh over remint (ipatool). Reminting a
+                # new identity + hopping native hosts is what burns HTTP 429.
+                if not otp_ani_refreshed:
+                    otp_ani_refreshed = True
+                    if _refresh_same_identity(why=f"HTTP {status}"):
+                        time.sleep(1.5)
+                        return _post(
+                            endpoint,
+                            attempt,
+                            otp,
+                            use_anisette=True,
+                            allow_bare=allow_bare,
+                            allow_anisette=False,
+                            allow_mirrors=allow_mirrors,
+                        )
                 if otp:
-                    if not otp_ani_refreshed:
-                        otp_ani_refreshed = True
-                        if _refresh_same_identity(why=f"HTTP {status} OTP"):
-                            return _post(
-                                endpoint,
-                                attempt,
-                                otp,
-                                use_anisette=True,
-                                allow_bare=allow_bare,
-                                allow_anisette=False,
-                                allow_mirrors=allow_mirrors,
-                            )
                     if allow_bare:
                         if progress:
                             progress(
@@ -660,18 +679,22 @@ def login(
                 elif not reminted:
                     reminted = True
                     cookies = ""
-                    ani = {}
+                    if progress:
+                        progress(
+                            f"Store HTTP {status} — remint once, then slow down…"
+                        )
+                    time.sleep(2.0)
                     if _mint_gateway(why=f"HTTP {status} remint"):
                         return _post(
                             endpoint,
                             attempt,
                             otp,
                             use_anisette=True,
-                            allow_bare=allow_bare,
+                            allow_bare=False,
                             allow_anisette=False,
-                            allow_mirrors=allow_mirrors,
+                            allow_mirrors=False,
                         )
-                if allow_bare:
+                if allow_bare and not otp:
                     if progress:
                         progress(
                             f"Store login HTTP {status} — retrying without anisette…"
@@ -843,11 +866,11 @@ def login(
 
     # Configurator 2FA completes most reliably on buy…/authenticate.
     # Pre-mint gateway anisette — bare native almost always 204s first.
+    # Do NOT list native slash as a separate host: that remint×3 → HTTP 429.
     _mint_gateway(why="login")
     endpoints = [
         _normalize_login_url(AUTHENTICATE),
         _normalize_login_url(NATIVE_FAST),
-        _normalize_login_url(NATIVE_FAST_SLASH),
     ]
 
     # Preset OTP (rare): attempt=2 only on legacy authenticate.
@@ -861,12 +884,19 @@ def login(
             return session
         if kind == "wrong_2fa":
             raise StoreFetchError("That Store 2FA code was wrong")
+        if kind == "rate_limited":
+            raise last
         raise last
 
-    for endpoint in endpoints:
+    for i, endpoint in enumerate(endpoints):
+        if i:
+            # Brief pause between hosts so Apple does not 429 the burst.
+            time.sleep(2.5)
         # Fresh jar per host for attempt=1; challenge cookies stay for attempt=2.
         cookies = ""
         visited.clear()
+        reminted = False
+        otp_ani_refreshed = False
         kind, session, used = _post(
             endpoint,
             1,
@@ -879,6 +909,8 @@ def login(
             return session
         if kind == "wrong_2fa":
             raise StoreFetchError("That Store 2FA code was wrong")
+        if kind == "rate_limited":
+            raise last
         if kind != "needs_2fa":
             continue
 
@@ -890,13 +922,15 @@ def login(
             return session2
         if kind2 == "wrong_2fa":
             raise StoreFetchError("That Store 2FA code was wrong")
+        if kind2 == "rate_limited":
+            raise last
         detail = str(last) if last else "refused"
         raise StoreFetchError(
             f"Store login with 2FA failed on "
             f"{urllib.parse.urlsplit(used).hostname}: {detail}"
         )
 
-    if "2FA" in str(last):
+    if "2FA" in str(last) or "rate limited" in str(last).lower():
         raise last
     raise last
 
