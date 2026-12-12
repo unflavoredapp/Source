@@ -135,25 +135,43 @@ In the app, **Administrator** displays as **Administration** in red.
 
 ## Publish an app update
 
+Prefer a **GitHub Release** IPA (CI publishes `app-<ver>` on every `main` Build IPA):
+
+```text
+https://github.com/unflavoredapp/Source/releases/download/app-3.8.9/delvek-3.8.9.ipa
+```
+
+On the VPS you can mirror + republish with:
+
+```bash
+# from Tools/unl-license-api on the box (or curl the release URL yourself)
+chmod +x scripts/fetch-delvek-ipa.sh
+PUBLISH=1 ./scripts/fetch-delvek-ipa.sh 3.8.9
+```
+
+Or point the feed at GitHub directly (no DocumentRoot copy):
+
 ```bash
 # Strip wrapping quotes — .env often has UNL_ADMIN_TOKEN="…"
 export UNL_ADMIN_TOKEN=$(grep ^UNL_ADMIN_TOKEN= /opt/unl-license-api/.env | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
 
-curl -sS -X PUT "https://airshare.lol/admin/updates" \
+SIZE=$(curl -sIL "https://github.com/unflavoredapp/Source/releases/download/app-3.8.9/delvek-3.8.9.ipa" \
+  | awk 'tolower($1)=="content-length:" {n=$2} END {gsub(/\r/,"",n); print n}')
+
+curl -sS -X PUT "https://delvek.bot/admin/updates" \
   -H "Authorization: Bearer $UNL_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{
-    "version": "3.8.8",
-    "build": "388",
-    "name": "AirShare",
-    "bundle_id": "cc.unlicense.app",
-    "icon": "https://airshare.lol/icon.png",
-    "changelog": "- Install census\n- Premium cert attach",
-    "ipa": "https://airshare.lol/releases/AirShare-3.8.8.ipa",
-    "size": 48234496
-  }'
+  -d "{
+    \"version\": \"3.8.9\",
+    \"build\": \"389\",
+    \"name\": \"DELvEK\",
+    \"bundle_id\": \"bot.delvek.app\",
+    \"changelog\": \"- Fix Sign/decrypt Data.subscript crash on zip slices\",
+    \"ipa\": \"https://github.com/unflavoredapp/Source/releases/download/app-3.8.9/delvek-3.8.9.ipa\",
+    \"size\": ${SIZE:-85312966}
+  }"
 
-curl -sS "https://airshare.lol/updates"
+curl -sS "https://delvek.bot/updates"
 ```
 
 ## Deploy (VPS)
