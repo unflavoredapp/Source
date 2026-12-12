@@ -34,6 +34,25 @@ final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
         didFinishDownloadingTo location: URL
     ) {
         do {
+            if let http = downloadTask.response as? HTTPURLResponse,
+               !(200...299).contains(http.statusCode) {
+                throw NSError(
+                    domain: "UpdateDownload",
+                    code: http.statusCode,
+                    userInfo: [NSLocalizedDescriptionKey: "Update IPA HTTP \(http.statusCode) — check the feed URL is a real .ipa"]
+                )
+            }
+            let handle = try FileHandle(forReadingFrom: location)
+            defer { try? handle.close() }
+            let magic = try handle.read(upToCount: 4) ?? Data()
+            // IPA is a zip (PK\x03\x04 / empty / zip64). Reject HTML 404 bodies early.
+            guard magic.count >= 2, magic[0] == 0x50, magic[1] == 0x4b else {
+                throw NSError(
+                    domain: "UpdateDownload",
+                    code: -2,
+                    userInfo: [NSLocalizedDescriptionKey: "Update IPA is not a zip — the download URL returned a web page (often 404)"]
+                )
+            }
             try? FileManager.default.removeItem(at: targetURL)
             try FileManager.default.moveItem(at: location, to: targetURL)
             onFinish(.success(targetURL))
