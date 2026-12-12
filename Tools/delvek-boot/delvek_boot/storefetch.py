@@ -454,7 +454,6 @@ def login(
     visited: set[str] = set()
     post_depth = 0
     amd_refreshed = False
-    reminted = False
     otp_ani_refreshed = False
     last = StoreFetchError("Store login failed")
 
@@ -534,7 +533,7 @@ def login(
         allow_mirrors: bool = True,
     ) -> tuple[str, StoreSession | None, str]:
         """Returns (kind, session, endpoint_used)."""
-        nonlocal last, ani, amd_refreshed, cookies, reminted, otp_ani_refreshed, post_depth
+        nonlocal last, ani, amd_refreshed, cookies, otp_ani_refreshed, post_depth
         endpoint = _normalize_login_url(endpoint)
         post_depth += 1
         try:
@@ -626,7 +625,7 @@ def login(
                 return ("needs_2fa", None, endpoint)
 
             if (
-                status in (204, 403, 404, 406)
+                status in (204, 403, 404, 406, 500, 502, 503)
                 and not plist
                 and not use_anisette
                 and allow_anisette
@@ -666,11 +665,15 @@ def login(
                 )
                 return ("reject", None, endpoint)
 
-            if status in (204, 403, 404) and use_anisette and ani and not plist:
-                # Prefer same-ADI OTP refresh over remint (ipatool). Reminting a
-                # new identity + hopping native hosts is what burns HTTP 429.
-                # Empty 404 is a host/path miss — never remint; fall through to
-                # slash twin + buy mirrors. Empty 204/403: mirrors before remint.
+            if (
+                status in (204, 403, 404, 500, 502, 503)
+                and use_anisette
+                and ani
+                and not plist
+            ):
+                # Same-ADI OTP refresh only (ipatool). Mid-login remint after
+                # empty 204 produced HTTP 500 / 429 in the field — never remint
+                # here; fall through to slash twin + buy mirrors (+ optional bare).
                 if not otp_ani_refreshed:
                     otp_ani_refreshed = True
                     if _refresh_same_identity(why=f"HTTP {status}"):
@@ -700,62 +703,11 @@ def login(
                             allow_anisette=False,
                             allow_mirrors=allow_mirrors,
                         )
-                elif status == 404:
-                    if progress:
-                        progress(
-                            "Store HTTP 404 — skip remint, try other hosts…"
-                        )
-                elif not reminted:
-                    # Try buy mirrors before burning a new ADI identity.
-                    if allow_mirrors:
-                        for mirror in AUTHENTICATE_MIRRORS:
-                            m = _normalize_login_url(mirror)
-                            if (
-                                m.rstrip("/") == endpoint.rstrip("/")
-                                or m in visited
-                            ):
-                                continue
-                            visited.add(m)
-                            if progress:
-                                progress(
-                                    f"Store HTTP {status} → "
-                                    f"{urllib.parse.urlsplit(m).hostname} "
-                                    f"(before remint)…"
-                                )
-                            kind, session, used = _post(
-                                m,
-                                attempt,
-                                otp,
-                                use_anisette=True,
-                                allow_bare=False,
-                                allow_anisette=False,
-                                allow_mirrors=False,
-                            )
-                            if kind in (
-                                "ok",
-                                "needs_2fa",
-                                "wrong_2fa",
-                                "rate_limited",
-                            ):
-                                return kind, session, used
-                    reminted = True
-                    cookies = ""
-                    if progress:
-                        progress(
-                            f"Store HTTP {status} — remint once, then slow down…"
-                        )
-                    time.sleep(2.0)
-                    if _mint_gateway(why=f"HTTP {status} remint"):
-                        # Keep mirrors on so a post-remint 204 can still hop buy.
-                        return _post(
-                            endpoint,
-                            attempt,
-                            otp,
-                            use_anisette=True,
-                            allow_bare=False,
-                            allow_anisette=False,
-                            allow_mirrors=True,
-                        )
+                elif progress:
+                    progress(
+                        f"Store HTTP {status} — keep ADI (no remint), "
+                        f"try other hosts…"
+                    )
                 if allow_bare and not otp:
                     if progress:
                         progress(
@@ -900,10 +852,14 @@ def login(
                         allow_mirrors=allow_mirrors,
                     )
 
-            # Empty 404/204/403/503 with mirrors allowed — finish on buy pods.
+            # Empty 404/204/403/5xx with mirrors allowed — finish on buy pods.
             # attempt=2 after native/fast 2FA often 404s the first authenticate
             # URL; p25/p27/itunes still accept the same OTP+cookies.
-            if status in (204, 403, 404, 503) and not plist and allow_mirrors:
+            if (
+                status in (204, 403, 404, 500, 502, 503)
+                and not plist
+                and allow_mirrors
+            ):
                 for mirror in AUTHENTICATE_MIRRORS:
                     m = _normalize_login_url(mirror)
                     if m.rstrip("/") == endpoint.rstrip("/") or m in visited:
@@ -931,7 +887,7 @@ def login(
                     ):
                         return kind, session, used
 
-            if status in (204, 403, 404, 503) and not plist:
+            if status in (204, 403, 404, 500, 502, 503) and not plist:
                 last = StoreFetchError(
                     f"Store login refused: HTTP {status} on "
                     f"{urllib.parse.urlsplit(endpoint).path or endpoint}"
@@ -1030,7 +986,6 @@ def login(
         # Fresh jar per host for attempt=1; challenge cookies stay for attempt=2.
         cookies = ""
         visited.clear()
-        reminted = False
         otp_ani_refreshed = False
         kind, session, used = _post(
             endpoint,
