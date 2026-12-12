@@ -486,10 +486,13 @@ def _pick_store_hit(app: SourceApp, script: list[str] | None) -> tuple[dict, dic
 
 def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | None:
     """Same steps as native Add Account: Apple ID → password → 2FA."""
-    out(f"{BOLD}Apple ID{RESET}  {DIM}on-device FairPlay folder · iOS {fairplay.MIN_IOS}+{RESET}")
     out(
-        f"  {DIM}FairPlay will not run in this shell — job goes to "
-        f"Documents/Delvek/fairplay for DELvEK.{RESET}"
+        f"{BOLD}Apple ID{RESET}  "
+        f"{DIM}Documents/{fairplay.FOLDER_NAME} · iOS {fairplay.MIN_IOS}+{RESET}"
+    )
+    out(
+        f"  {DIM}FairPlay is its own on-device folder — not this script, "
+        f"not the DELvEK app.{RESET}"
     )
     email = prompt("Apple ID email: ", script)
     if not email:
@@ -521,6 +524,7 @@ def _decrypt_on_device(
         return
     email, password, code = acct
     try:
+        fairplay.ensure_folder()
         job = fairplay.build_job(
             apple_id=email,
             password=password,
@@ -531,23 +535,25 @@ def _decrypt_on_device(
             bundle_id=str(hit.get("bundleId") or app.bundle),
             track_name=str(hit.get("trackName") or app.name),
         )
-        path, opened = fairplay.handoff(job)
+        path = fairplay.queue(job)
     except fairplay.FairPlayError as e:
         out(f"{RED}{e}{RESET}")
         return
     out(
-        f"{GREEN}Job in on-device FairPlay folder{RESET}  "
-        f"{DIM}iOS {ios_major} · Documents/Delvek/fairplay{RESET}"
+        f"{GREEN}Queued in FairPlay folder{RESET}  "
+        f"{DIM}iOS {ios_major} · Documents/{fairplay.FOLDER_NAME}{RESET}"
     )
-    if opened:
-        out(f"  Opened  {DIM}{opened}{RESET}")
     out(f"  Inbox   {DIM}{path}{RESET}")
+    out(f"  Work    {DIM}Documents/{fairplay.FOLDER_NAME}/work{RESET}")
+    out(f"  Out     {DIM}Documents/{fairplay.FOLDER_NAME}/out{RESET}")
     out(
-        f"  {DIM}DELvEK (not this shell) signs in, downloads the IPA, "
-        f"runs FairPlay from that folder.{RESET}"
+        f"  {DIM}Decrypt runs from that folder on-device — not in this shell, "
+        f"not via the DELvEK app.{RESET}"
     )
     if then_stage:
-        out(f"  {DIM}After DELvEK finishes, stage the decrypted IPA with Install / VPS.{RESET}")
+        out(
+            f"  {DIM}When the IPA lands in FairPlayedWork/out, use Install / VPS to stage OTA.{RESET}"
+        )
 
 
 def _decrypt_remote(app: SourceApp, script: list[str] | None, *, then_stage: bool) -> None:
@@ -633,8 +639,8 @@ def do_decrypt(app: SourceApp, script: list[str] | None, *, then_stage: bool) ->
 
     if maj >= fairplay.MIN_IOS:
         out(
-            f"{GREEN}On-device FairPlay{RESET}  "
-            f"{DIM}iOS {maj} · Apple ID + password + 2FA → DELvEK{RESET}"
+            f"{GREEN}On-device FairPlay folder{RESET}  "
+            f"{DIM}iOS {maj} · Documents/{fairplay.FOLDER_NAME} · Apple ID + 2FA{RESET}"
         )
         fairplay.write_dependency_marker()
         _decrypt_on_device(app, script, then_stage=then_stage, ios_major=maj)
@@ -662,11 +668,11 @@ def screen_choose(app: SourceApp, script: list[str] | None) -> None:
         elif on_device:
             out(
                 f"  {CYAN}[2]{RESET}  Decrypt on-device   "
-                f"{DIM}Delvek/fairplay folder · iOS {fairplay.MIN_IOS}+ · Apple ID + 2FA{RESET}"
+                f"{DIM}Documents/{fairplay.FOLDER_NAME} · iOS {fairplay.MIN_IOS}+ · Apple ID + 2FA{RESET}"
             )
             out(
                 f"  {CYAN}[3]{RESET}  Decrypt + stage    "
-                f"{DIM}FairPlay folder then OTA{RESET}"
+                f"{DIM}FairPlayedWork then OTA{RESET}"
             )
         else:
             out(

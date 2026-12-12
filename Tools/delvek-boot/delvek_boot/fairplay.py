@@ -1,27 +1,25 @@
-"""On-device FairPlay folder (iOS 27+) — not executed inside a-Shell.
+"""On-device FairPlay **folder** (iOS 27+) — separate from this script.
 
-FairPlay (`mremap_encrypted` / JIT) lives in a **folder on the device**:
+Same idea as the app’s ``Documents/FairPlayedWork`` work area:
 
-    Documents/Delvek/fairplay/
-      manifest.json   ← dependency record (min iOS 27, host = DELvEK)
+    Documents/FairPlayedWork/
+      manifest.json
       README.txt
-      inbox/          ← Apple ID jobs written by this shell
-      out/            ← decrypted IPA notes from native DELvEK
+      account.json     ← Apple ID session (email; password kept session-only in job)
+      inbox/           ← decrypt jobs (adam / version / Apple ID + 2FA)
+      work/            ← unpack / mremap staging (like in-app FairPlay)
+      out/             ← decrypted IPAs
 
-a-Shell only:
-  1. Ensures that folder exists
-  2. Collects Apple ID + password + 2FA
-  3. Drops a job into ``inbox/`` and wakes native DELvEK
-
-DELvEK (signed, iOS 27+) reads the job and runs FairPlayedCore. Nothing
-FairPlay-related executes inside the a-Shell sandbox.
+This folder is **not** the DELvEK app and **not** the a-Shell script.
+The script only installs the folder layout and writes Apple ID + jobs into it.
+FairPlay decrypt itself runs from that on-device folder on iOS 27+ — never
+inside a-Shell, and not by opening the DELvEK app.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -30,12 +28,8 @@ from . import config, device
 
 MIN_IOS = 27
 JOB_KIND = "fairplay-decrypt"
-CLIP_MARKER = "DELVEK_FAIRPLAY_JOB_V1"
-HANDOFF_URLS = (
-    "delvek://fairplay",
-    "airshare://fairplay",
-    "bambooapp://fairplay",
-)
+# Match the native app’s FairPlay work directory name.
+FOLDER_NAME = "FairPlayedWork"
 
 
 class FairPlayError(RuntimeError):
@@ -43,60 +37,79 @@ class FairPlayError(RuntimeError):
 
 
 def fairplay_dir() -> Path:
-    """On-device FairPlay home — Documents/Delvek/fairplay."""
-    d = config.delvek_dir() / "fairplay"
+    """Standalone on-device FairPlay folder (sibling under Documents — not the script)."""
+    d = config.documents_dir() / FOLDER_NAME
     d.mkdir(parents=True, exist_ok=True)
-    (d / "inbox").mkdir(parents=True, exist_ok=True)
-    (d / "out").mkdir(parents=True, exist_ok=True)
+    for sub in ("inbox", "work", "out"):
+        (d / sub).mkdir(parents=True, exist_ok=True)
     return d
 
 
 def dependency_info() -> dict[str, Any]:
     return {
         "name": "fairplay-on-device",
-        "path": "Documents/Delvek/fairplay",
+        "path": f"Documents/{FOLDER_NAME}",
         "minIOS": MIN_IOS,
-        "runsIn": "native-DELvEK",
+        "separateFrom": ["a-Shell delvek script", "DELvEK app"],
         "runsInShell": False,
-        "engine": "FairPlayedCore / mremap_encrypted",
+        "runsInDelvekApp": False,
+        "engine": "FairPlayedCore / mremap_encrypted (on-device folder)",
         "auth": "Apple ID + password + 2FA",
         "note": (
-            "FairPlay does not run in a-Shell. The shell writes jobs into this "
-            f"folder; DELvEK on iOS {MIN_IOS}+ performs Store auth + decrypt."
+            f"FairPlay lives in Documents/{FOLDER_NAME} on the device. "
+            "The boot script only prepares this folder and queues jobs. "
+            f"Requires iOS {MIN_IOS}+."
         ),
     }
 
 
 def ensure_folder() -> Path:
-    """Create the on-device FairPlay folder + manifest (install dependency)."""
+    """Install / refresh the on-device FairPlay folder dependency."""
     root = fairplay_dir()
-    manifest = root / "manifest.json"
-    manifest.write_text(json.dumps(dependency_info(), indent=2) + "\n", encoding="utf-8")
+    (root / "manifest.json").write_text(
+        json.dumps(dependency_info(), indent=2) + "\n", encoding="utf-8"
+    )
     readme = root / "README.txt"
-    if not readme.is_file():
-        readme.write_text(
-            "\n".join(
-                [
-                    "DELvEK FairPlay (on-device)",
-                    "==========================",
-                    "",
-                    f"Requires iOS {MIN_IOS}+.",
-                    "This folder holds FairPlay decrypt jobs for native DELvEK.",
-                    "Nothing here runs inside a-Shell.",
-                    "",
-                    "inbox/  — jobs from `delvek` (Apple ID + password + 2FA)",
-                    "out/    — results written by DELvEK after FairPlay",
-                    "",
-                    "Flow: delvek → Decrypt → Apple ID → 2FA → DELvEK opens → FairPlay",
-                    "",
-                ]
-            ),
+    readme.write_text(
+        "\n".join(
+            [
+                "FairPlay (on-device folder)",
+                "==========================",
+                "",
+                f"Path: Documents/{FOLDER_NAME}",
+                f"Requires iOS {MIN_IOS}+.",
+                "",
+                "This folder is separate from:",
+                "  • the a-Shell delvek script",
+                "  • the DELvEK / AirShare app",
+                "",
+                "Layout (same role as in-app FairPlayedWork):",
+                "  account.json  — Apple ID used for Store pulls",
+                "  inbox/        — decrypt jobs from `delvek`",
+                "  work/         — unpack / decrypt staging",
+                "  out/          — decrypted IPAs",
+                "",
+                "Flow: delvek → Decrypt → Apple ID → password → 2FA → job in inbox/",
+                "",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Soft-link note under Documents/Delvek so Files users find it from Delvek home.
+    try:
+        tip = config.delvek_dir() / "fairplay-folder.txt"
+        tip.write_text(
+            f"FairPlay is not inside Delvek or the script.\n"
+            f"On-device folder: Documents/{FOLDER_NAME}\n"
+            f"iOS {MIN_IOS}+ only.\n",
             encoding="utf-8",
         )
+    except OSError:
+        pass
     return root
 
 
-# Back-compat name used by install/update.
 def write_dependency_marker() -> Path:
     return ensure_folder() / "manifest.json"
 
@@ -114,6 +127,36 @@ def require_ios27(*, known_major: int | None = None) -> int:
             f"(this device reports iOS {maj})."
         )
     return maj
+
+
+def save_account(*, apple_id: str, password: str, code: str = "") -> Path:
+    """Remember Apple ID on the FairPlay folder (password only in the active job)."""
+    root = ensure_folder()
+    path = root / "account.json"
+    prev: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            prev = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            prev = {}
+    data = {
+        "appleId": apple_id.strip(),
+        "updatedAt": int(time.time()),
+        "minIOS": MIN_IOS,
+        "hasPasswordSession": bool(password),
+        "has2FA": bool(code),
+        # Do not persist password/code in account.json — only on the job in inbox.
+        "note": "Password/2FA ride on inbox jobs only, not this file.",
+        **{k: v for k, v in prev.items() if k in ("createdAt",)},
+    }
+    if "createdAt" not in data:
+        data["createdAt"] = data["updatedAt"]
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return path
 
 
 def build_job(
@@ -139,8 +182,9 @@ def build_job(
         "kind": JOB_KIND,
         "minIOS": MIN_IOS,
         "createdAt": int(time.time()),
-        "folder": "Documents/Delvek/fairplay",
+        "folder": f"Documents/{FOLDER_NAME}",
         "runsInShell": False,
+        "runsInDelvekApp": False,
         "appleId": email,
         "password": password,
         "code": (code or "").strip(),
@@ -150,22 +194,19 @@ def build_job(
         "bundleId": bundle_id or "",
         "trackName": track_name or "",
         "asCode": config.get_as_code() or "",
+        "work": f"Documents/{FOLDER_NAME}/work",
+        "out": f"Documents/{FOLDER_NAME}/out",
     }
 
 
-def inbox_dir() -> Path:
-    return ensure_folder() / "inbox"
-
-
 def save_job(job: dict[str, Any]) -> Path:
-    """Write job into the on-device FairPlay inbox (not executed here)."""
     root = ensure_folder()
     stamp = int(time.time())
     path = root / "inbox" / f"job-{stamp}.json"
-    path.write_text(json.dumps(job), encoding="utf-8")
-    # Latest pointer for DELvEK / pasteboard consumers.
     latest = root / "inbox" / "latest.json"
-    latest.write_text(json.dumps(job), encoding="utf-8")
+    blob = json.dumps(job, indent=2) + "\n"
+    path.write_text(blob, encoding="utf-8")
+    latest.write_text(blob, encoding="utf-8")
     for p in (path, latest):
         try:
             os.chmod(p, 0o600)
@@ -174,56 +215,11 @@ def save_job(job: dict[str, Any]) -> Path:
     return path
 
 
-def clear_latest_secrets() -> None:
-    latest = fairplay_dir() / "inbox" / "latest.json"
-    try:
-        if latest.is_file():
-            data = json.loads(latest.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                data["password"] = ""
-                data["code"] = ""
-                latest.write_text(json.dumps(data), encoding="utf-8")
-    except (OSError, json.JSONDecodeError):
-        pass
-
-
-def _set_pasteboard(text: str) -> bool:
-    payload = f"{CLIP_MARKER}\n{text}"
-    for argv in (
-        ["pbcopy"],
-        ["clipboard", "set"],
-    ):
-        try:
-            subprocess.run(
-                argv,
-                input=payload,
-                text=True,
-                check=True,
-                timeout=8,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return True
-        except (FileNotFoundError, OSError, subprocess.SubprocessError):
-            continue
-    return False
-
-
-def handoff(job: dict[str, Any]) -> tuple[Path, str | None]:
-    """Drop job into Documents/Delvek/fairplay/inbox and wake DELvEK."""
-    path = save_job(job)
-    clipped = _set_pasteboard(json.dumps(job))
-    opened = None
-    from . import ota
-
-    for url in HANDOFF_URLS:
-        if ota.try_open(url):
-            opened = url
-            break
-    if not clipped and opened is None:
-        raise FairPlayError(
-            "FairPlay job is in Documents/Delvek/fairplay/inbox — open DELvEK "
-            f"on this iOS {MIN_IOS}+ device to run it ({path.name}). "
-            "FairPlay does not run in the shell."
-        )
-    return path, opened
+def queue(job: dict[str, Any]) -> Path:
+    """Write Apple ID job into the FairPlay folder — no app launch, no shell decrypt."""
+    save_account(
+        apple_id=str(job.get("appleId") or ""),
+        password=str(job.get("password") or ""),
+        code=str(job.get("code") or ""),
+    )
+    return save_job(job)
