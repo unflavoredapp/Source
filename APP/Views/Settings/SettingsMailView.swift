@@ -9,9 +9,15 @@ struct SettingsMailView: View {
     @ObservedObject private var fingerprint = InstallFingerprintStore.shared
     @State private var selected: AirMailStore.Message?
     @State private var appear = false
+    @State private var showAdminCompose = false
+    @State private var showRequest = false
 
     private var accent: Color { themeManager.accentColor }
     private var isOperator: Bool { fingerprint.privilege == .operatorRole }
+    /// Administration + AS Staff (stackable flag) can respond as staff — not VIP/premium.
+    private var isMailStaff: Bool {
+        fingerprint.privilege == .operatorRole || fingerprint.isStaff
+    }
     private var titleColor: Color { contentLook.look.titleColor(accent: accent, fallback: .primary) }
     private var metaColor: Color { contentLook.look.metadataColor(accent: accent) }
 
@@ -24,40 +30,8 @@ struct SettingsMailView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 20) {
                 hero
-                if isOperator {
-                    NavigationLink {
-                        SettingsMailAdminView()
-                            .environmentObject(themeManager)
-                            .environmentObject(tabBarStyleManager)
-                    } label: {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(accent.opacity(0.16))
-                                    .frame(width: 40, height: 40)
-                                Image(systemName: "paperplane.fill")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(accent)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("mail_admin_title".localized)
-                                    .font(contentLook.look.bodyFont(size: 15, weight: .semibold))
-                                    .foregroundStyle(titleColor)
-                                Text("mail_admin_entry_hint".localized)
-                                    .font(contentLook.look.bodyFont(size: 12))
-                                    .foregroundStyle(metaColor)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(metaColor)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .buttonStyle(.plain)
-                }
                 controls
                 inbox
                 if let err = mail.lastError, !err.isEmpty {
@@ -83,8 +57,32 @@ struct SettingsMailView: View {
         }
         .navigationTitle("mail_title".localized)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestinationCompat(isPresented: $showAdminCompose) {
+            SettingsMailAdminView()
+                .environmentObject(themeManager)
+                .environmentObject(tabBarStyleManager)
+        }
+        .sheet(isPresented: $showRequest) {
+            MailRequestSheet { showRequest = false }
+                .environmentObject(themeManager)
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showRequest = true
+                } label: {
+                    Image(systemName: "plus.message")
+                }
+                .accessibilityLabel("mail_request_title".localized)
+
+                if isOperator {
+                    Button {
+                        showAdminCompose = true
+                    } label: {
+                        Image(systemName: "megaphone")
+                    }
+                    .accessibilityLabel("mail_admin_title".localized)
+                }
                 Button {
                     Task { await mail.sync(force: true) }
                 } label: {
@@ -100,14 +98,17 @@ struct SettingsMailView: View {
         }
         .refreshable { await mail.sync(force: true) }
         .task {
-            await mail.requestNotificationPermission()
+            // Sync first so the inbox paints immediately. Permission prompts during
+            // the NavigationLink push can freeze the UI on the main actor.
             await mail.sync(force: false)
+            await Task.yield()
+            await mail.requestNotificationPermission()
         }
         .onAppear {
             withAnimation(.easeOut(duration: 0.35)) { appear = true }
         }
         .sheet(item: $selected) { message in
-            MailMessageSheet(message: message) { selected = nil }
+            MailMessageSheet(message: message, isMailStaff: isMailStaff) { selected = nil }
                 .environmentObject(themeManager)
         }
     }
@@ -157,19 +158,14 @@ struct SettingsMailView: View {
     }
 
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: Binding(
                 get: { mail.notificationsEnabled },
                 set: { mail.setNotificationsEnabled($0) }
             )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("mail_notifications".localized)
-                        .font(contentLook.look.bodyFont(size: 15, weight: .medium))
-                        .foregroundStyle(titleColor)
-                    Text("mail_notifications_hint".localized)
-                        .font(contentLook.look.bodyFont(size: 12))
-                        .foregroundStyle(metaColor)
-                }
+                Text("mail_notifications".localized)
+                    .font(contentLook.look.bodyFont(size: 15, weight: .medium))
+                    .foregroundStyle(titleColor)
             }
             .tint(accent)
 
@@ -177,27 +173,20 @@ struct SettingsMailView: View {
                 Button {
                     Task { await mail.markAllRead() }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "envelope.open")
-                        Text("mail_mark_all_read".localized)
-                            .font(contentLook.look.bodyFont(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(accent)
+                    Text("mail_mark_all_read".localized)
+                        .font(contentLook.look.bodyFont(size: 13, weight: .semibold))
+                        .foregroundStyle(accent)
                 }
                 .buttonStyle(.plain)
             }
-
-            Text("mail_inbox_footer".localized)
-                .font(contentLook.look.bodyFont(size: 11))
-                .foregroundStyle(metaColor.opacity(0.85))
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
                 .frame(height: 1)
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
     }
 
     private var inbox: some View {
@@ -228,6 +217,33 @@ struct SettingsMailView: View {
                             messageRow(message)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            if message.canReply {
+                                Button {
+                                    selected = message
+                                } label: {
+                                    Label("mail_row_reply".localized, systemImage: "arrowshape.turn.up.left")
+                                }
+                            }
+                            Button(role: .destructive) {
+                                Task {
+                                    if selected?.id == message.id { selected = nil }
+                                    _ = await mail.delete(message)
+                                }
+                            } label: {
+                                Label("mail_delete".localized, systemImage: "trash")
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                Task {
+                                    if selected?.id == message.id { selected = nil }
+                                    _ = await mail.delete(message)
+                                }
+                            } label: {
+                                Label("mail_delete".localized, systemImage: "trash")
+                            }
+                        }
 
                         if index < mail.messages.count - 1 {
                             Rectangle()
@@ -315,18 +331,27 @@ struct SettingsMailView: View {
         .opacity(message.read ? 0.78 : 1)
     }
 
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoBasic: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private static let displayDate: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+
     static func shortDate(_ raw: String) -> String {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = iso.date(from: raw) ?? {
-            iso.formatOptions = [.withInternetDateTime]
-            return iso.date(from: raw)
-        }()
+        let date = isoFractional.date(from: raw) ?? isoBasic.date(from: raw)
         guard let date else { return raw }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        return displayDate.string(from: date)
     }
 }
 
@@ -335,6 +360,7 @@ struct MailMessageSheet: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @ObservedObject private var mail = AirMailStore.shared
     let message: AirMailStore.Message
+    var isMailStaff: Bool = false
     var onDismiss: () -> Void
 
     @State private var reveal = false
@@ -342,6 +368,8 @@ struct MailMessageSheet: View {
     @State private var localReplies: [AirMailStore.Reply] = []
     @State private var replyError: String?
     @State private var justSent = false
+    @State private var acceptingGroup = false
+    @State private var acceptError: String?
     @FocusState private var replyFocused: Bool
     @Namespace private var threadNS
 
@@ -352,8 +380,20 @@ struct MailMessageSheet: View {
     private var threadReplies: [AirMailStore.Reply] {
         localReplies.isEmpty ? (liveMessage.replies ?? []) : localReplies
     }
+
+    private var replyAsStaff: Bool {
+        isMailStaff && (liveMessage.isRequest || liveMessage.from != InstallFingerprintStore.shared.code)
+    }
+    private var canAcceptGroup: Bool {
+        isMailStaff && liveMessage.canAcceptGroup
+    }
+    private var canComposeReply: Bool {
+        liveMessage.canReply || replyAsStaff
+    }
     private var canSend: Bool {
-        !mail.isReplying && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canComposeReply
+            && !mail.isReplying
+            && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -363,10 +403,23 @@ struct MailMessageSheet: View {
                     VStack(alignment: .leading, spacing: 16) {
                         header
                         incomingBubble
+                        if canAcceptGroup {
+                            acceptGroupButton
+                        } else if liveMessage.isGroupJoin, liveMessage.meta?.accepted == true {
+                            Text("mail_accept_group_done".localized)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(accent.opacity(0.85))
+                        }
                         if !threadReplies.isEmpty {
                             ForEach(threadReplies) { reply in
-                                outgoingBubble(reply)
-                                    .id(reply.id)
+                                Group {
+                                    if reply.isAdmin {
+                                        adminBubble(reply)
+                                    } else {
+                                        outgoingBubble(reply)
+                                    }
+                                }
+                                .id(reply.id)
                             }
                         }
                         if justSent {
@@ -385,7 +438,7 @@ struct MailMessageSheet: View {
                     .offset(y: reveal ? 0 : 10)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if liveMessage.canReply {
+                    if canComposeReply {
                         replyDock
                     } else {
                         disabledDock
@@ -410,6 +463,22 @@ struct MailMessageSheet: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(role: .destructive) {
+                        Task {
+                            let ok = await mail.delete(liveMessage)
+                            if ok { onDismiss() }
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                    }
+                    .accessibilityLabel("mail_delete".localized)
+                }
                 ToolbarItem(placement: .principal) {
                     Text("mail_conversation".localized)
                         .font(.system(size: 15, weight: .semibold))
@@ -507,6 +576,40 @@ struct MailMessageSheet: View {
         .matchedGeometryEffect(id: "incoming", in: threadNS)
     }
 
+    private func adminBubble(_ reply: AirMailStore.Reply) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(accent.opacity(0.25))
+                    .frame(width: 28, height: 28)
+                    .overlay(
+                        Image(systemName: "airplane")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(accent)
+                    )
+                Text(reply.from?.isEmpty == false ? reply.from! : AirShareBrand.displayName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            Text(reply.body)
+                .font(.system(size: 15))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineSpacing(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let created = reply.createdAt {
+                Text(SettingsMailView.shortDate(created))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.07))
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func outgoingBubble(_ reply: AirMailStore.Reply) -> some View {
         VStack(alignment: .trailing, spacing: 6) {
             HStack {
@@ -542,13 +645,21 @@ struct MailMessageSheet: View {
                 .fill(Color.white.opacity(0.08))
                 .frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
-                Text("mail_reply_to_airshare".localized)
+                Text(replyAsStaff
+                     ? "mail_reply_as_staff".localized
+                     : "mail_reply_to_airshare".localized)
                     .font(.system(size: 11, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(.white.opacity(0.4))
 
                 HStack(alignment: .bottom, spacing: 10) {
-                    TextField("mail_reply_placeholder".localized, text: $replyText, axis: .vertical)
+                    TextField(
+                        replyAsStaff
+                            ? "mail_staff_reply_placeholder".localized
+                            : "mail_reply_placeholder".localized,
+                        text: $replyText,
+                        axis: .vertical
+                    )
                         .lineLimit(1...5)
                         .focused($replyFocused)
                         .padding(.horizontal, 14)
@@ -601,10 +712,50 @@ struct MailMessageSheet: View {
             .background(Color.black.opacity(0.9))
     }
 
+    private var acceptGroupButton: some View {
+        Button {
+            Task { await acceptGroup() }
+        } label: {
+            HStack(spacing: 8) {
+                if acceptingGroup || mail.isReplying {
+                    ProgressView().tint(.black)
+                }
+                Image(systemName: "person.badge.plus")
+                    .font(.system(size: 13, weight: .bold))
+                Text("mail_accept_group".localized)
+                    .font(.system(size: 14, weight: .semibold))
+                if let name = liveMessage.meta?.roleGroupName, !name.isEmpty {
+                    Text("· \(name)")
+                        .font(.system(size: 13, weight: .medium))
+                        .opacity(0.8)
+                }
+            }
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Capsule().fill(accent))
+        }
+        .disabled(acceptingGroup || mail.isReplying)
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+    }
+
+    private func acceptGroup() async {
+        acceptingGroup = true
+        defer { acceptingGroup = false }
+        if await mail.acceptGroupJoin(message: liveMessage) {
+            acceptError = nil
+            localReplies = mail.messages.first(where: { $0.id == liveMessage.id })?.replies ?? localReplies
+        } else {
+            acceptError = mail.lastError ?? "mail_accept_group_failed".localized
+            replyError = acceptError
+        }
+    }
+
     private func sendReply() async {
         let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if let reply = await mail.reply(to: liveMessage, body: text) {
+        if let reply = await mail.reply(to: liveMessage, body: text, asStaff: replyAsStaff) {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                 localReplies.append(reply)
                 justSent = true
@@ -617,6 +768,175 @@ struct MailMessageSheet: View {
             }
         } else {
             replyError = mail.lastError ?? "mail_reply_failed".localized
+        }
+    }
+}
+
+/// User → AirShare support / role-group join request (never peer-to-peer).
+struct MailRequestSheet: View {
+    @EnvironmentObject private var themeManager: ThemeManager
+    @ObservedObject private var mail = AirMailStore.shared
+    var onDismiss: () -> Void
+
+    @State private var subject = ""
+    @State private var bodyText = ""
+    @State private var busy = false
+    @State private var errorText: String?
+    @State private var groups: [AirMailStore.RoleGroup] = []
+    @State private var selectedGroupId: String = ""
+    @FocusState private var focused: Field?
+
+    private enum Field { case subject, body }
+    private var accent: Color { themeManager.accentColor }
+    private var selectedGroup: AirMailStore.RoleGroup? {
+        groups.first(where: { $0.id == selectedGroupId })
+    }
+    private var canSend: Bool {
+        !busy
+            && !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(
+                        selectedGroup == nil
+                            ? "mail_request_blurb".localized
+                            : "mail_request_group_blurb".localized
+                    )
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.55))
+
+                    if !groups.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("mail_request_group_label".localized)
+                                .font(.system(size: 11, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(.white.opacity(0.4))
+                            Picker("", selection: $selectedGroupId) {
+                                Text("mail_request_group_none".localized).tag("")
+                                ForEach(groups) { group in
+                                    Text(group.member == true
+                                         ? "\(group.displayName) · joined"
+                                         : group.displayName)
+                                        .tag(group.member == true ? "" : group.id)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Color.white.opacity(0.08))
+                            )
+                            if let group = selectedGroup, let desc = group.description, !desc.isEmpty {
+                                Text(desc)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.white.opacity(0.45))
+                            }
+                        }
+                    }
+
+                    TextField("mail_request_subject_placeholder".localized, text: $subject)
+                        .focused($focused, equals: .subject)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(.white)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                        )
+
+                    TextField("mail_request_body_placeholder".localized, text: $bodyText, axis: .vertical)
+                        .lineLimit(5...12)
+                        .focused($focused, equals: .body)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(.white)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                        )
+
+                    if let errorText {
+                        Text(errorText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.orange)
+                    }
+
+                    Button {
+                        focused = nil
+                        Task { await send() }
+                    } label: {
+                        HStack {
+                            if busy { ProgressView().tint(.black) }
+                            Text(
+                                selectedGroup == nil
+                                    ? "mail_request_send".localized
+                                    : "mail_request_send_join".localized
+                            )
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Capsule().fill(canSend ? accent : accent.opacity(0.35)))
+                    }
+                    .disabled(!canSend)
+                    .buttonStyle(.plain)
+                }
+                .padding(20)
+            }
+            .background {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.04, green: 0.07, blue: 0.14),
+                        Color.black
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("mail_request_title".localized)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("cancel".localized, action: onDismiss)
+                        .foregroundStyle(.white)
+                }
+            }
+            .task {
+                let items = await mail.fetchRoleGroups()
+                groups = items.filter { $0.member != true }
+                if let group = selectedGroup, subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    subject = "Join · \(group.displayName)"
+                }
+            }
+            .onChangeCompat(of: selectedGroupId) { newId in
+                guard let group = groups.first(where: { $0.id == newId }) else { return }
+                let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty || trimmed.hasPrefix("Join ·") {
+                    subject = "Join · \(group.displayName)"
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func send() async {
+        guard canSend else { return }
+        busy = true
+        defer { busy = false }
+        let groupId = selectedGroupId.isEmpty ? nil : selectedGroupId
+        if await mail.submitRequest(subject: subject, body: bodyText, groupId: groupId) != nil {
+            onDismiss()
+        } else {
+            errorText = mail.lastError ?? "mail_request_failed".localized
         }
     }
 }

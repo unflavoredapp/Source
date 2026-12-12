@@ -9,12 +9,16 @@ if [[ ! -d build/SourcePackages/checkouts ]]; then
   exit 1
 fi
 
-SRC="/tmp/GRDB-src"
+SRC="${GRDB_SRC:-/tmp/GRDB-src}"
 if [[ ! -f "$SRC/Package.swift" ]]; then
   SRC="build/SourcePackages/checkouts/GRDB.swift"
 fi
 if [[ ! -f "$SRC/Package.swift" ]]; then
-  echo "GRDB source missing: /tmp/GRDB-src or build/SourcePackages/checkouts/GRDB.swift"
+  # In-tree local package (main ships GRDB as Vendor/, not an SPM checkout).
+  SRC="$ROOT/Vendor/GRDB.swift"
+fi
+if [[ ! -f "$SRC/Package.swift" ]]; then
+  echo "GRDB source missing: \$GRDB_SRC, /tmp/GRDB-src, build/SourcePackages/checkouts/GRDB.swift, or Vendor/GRDB.swift"
   exit 1
 fi
 

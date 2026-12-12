@@ -311,6 +311,7 @@ module.exports = {
   searchCatalog,
   lookupById,
   lookupByBundle,
+
   resolveApp,
   getAppVersions
 };

@@ -149,6 +149,8 @@ struct App: SwiftUI.App {
                 await UpdateChecker.shared.autoCheckIfNeeded()
                 // Privilege / premium certs only — Apple ID sync waits for explicit login.
                 await InstallFingerprintStore.shared.syncWithServer(appleIDEmail: nil)
+                MDIDHistoryService.shared.syncIfNeeded()
+                await CertRefresher.shared.refreshIfNeeded()
                 await AirMailStore.shared.requestNotificationPermission()
                 await AirMailStore.shared.sync(force: true)
                 // Website decrypt queue — delay past first-frame / VPN settle.
@@ -167,8 +169,8 @@ struct LaunchScreenView: View {
 
     var body: some View {
         ZStack {
-            themeManager.backgroundColor
-                .ignoresSafeArea()
+            ContentCanvasBackground()
+                .environmentObject(themeManager)
 
             Image("AppLogo")
                 .resizable()

@@ -29,11 +29,13 @@ enum AirShareBrand {
     static let userAgentPrefix = "DELvEK"
     /// Product name for the install license / DEVICE PASS.
     static let licenseName = "DB License"
-    /// Public code prefix — `DB-XXXXXX-XX` (legacy `AS-…` / `UnL-…` still accepted).
+    /// Public code prefix — `DB-XXXXXX-XX` (legacy `MS-…` / `AS-…` / `UnL-…` still accepted).
     static let licenseCodePrefix = "DB"
     /// Exact public code shape length including dashes (`DB-EGXLBK-00` → 12).
     static let licenseCodeLength = 12
     static let adminName = "DB Admin"
+    /// Device install id label shown in Settings support footer.
+    static let deviceIdLabel = "DBID"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
     static let sealMaterial = Data("delvek.bot/DELvEK-seal/v1".utf8)
@@ -41,11 +43,18 @@ enum AirShareBrand {
     /// Brand mark embedded into integrity hashes so stripped/rebranded builds diverge.
     static let tamperMark = "DELvEK.bot|ᴍƦᴢᴇꜰΛ|v1"
 
-    /// Attach DB (+ legacy AS / UnL) identity headers on API requests.
+    /// Attach DB (+ legacy MS / AS / UnL) license code headers on API requests.
     static func applyLicenseHeaders(to request: inout URLRequest, code: String) {
         request.setValue(code, forHTTPHeaderField: "X-DB-Code")
+        request.setValue(code, forHTTPHeaderField: "X-MS-Code") // legacy alias
         request.setValue(code, forHTTPHeaderField: "X-AS-Code") // legacy alias
         request.setValue(code, forHTTPHeaderField: "X-UnL-Code") // legacy alias for older installs
+    }
+
+    /// Attach DBID (+ legacy MDID) device-identity headers.
+    static func applyDeviceIdHeaders(to request: inout URLRequest, code: String) {
+        request.setValue(code, forHTTPHeaderField: "X-DBID")
+        request.setValue(code, forHTTPHeaderField: "X-MDID") // legacy alias
     }
 }
 

@@ -73,7 +73,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         bundleId: String,
         version: String,
         fallbackName: String = "",
-        fileExtension: String = "ipa"
+        fileExtension: String = "ipa",
+        versionId: String? = nil
     ) -> URL {
         let sanitizedName = fallbackName
             .replacingOccurrences(of: "/", with: "_")
@@ -85,8 +86,10 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         } else {
             base = bundleId
         }
+        let evid = normalizedVersionId(versionId)
+        let evidSuffix = evid.isEmpty ? "" : "_\(evid)"
         let ext = fileExtension.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-        let baseName = "\(base)_\(version)"
+        let baseName = "\(base)_\(version)\(evidSuffix)"
         let baseURL = downloadsDirectory
             .appendingPathComponent(baseName)
             .appendingPathExtension(ext.isEmpty ? "ipa" : ext)
@@ -373,12 +376,17 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         deviceFamily: DeviceFamily = .phone
     ) -> UUID {
 
+        // Include evid in the match key so picking an older App Store build does not
+        // reuse a "current version" download request (same marketing version string /
+        // different externalVersionId used to return the wrong IPA).
+        let wantedEvid = normalizedVersionId(versionId)
         if let existing = downloadRequests.first(where: {
             $0.bundleIdentifier == bundleIdentifier
                 && $0.version == version
                 && $0.package.isTestFlight == isTestFlight
                 && $0.package.deviceFamily == deviceFamily
                 && (bundleIdentifier.isEmpty ? $0.name == name : true)
+                && normalizedVersionId($0.versionId) == wantedEvid
         }) {
             return existing.id
         }
@@ -447,7 +455,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
             bundleId: bundle.isEmpty ? name : bundle,
             version: version,
             fallbackName: name,
-            fileExtension: fileExt
+            fileExtension: fileExt,
+            versionId: nil
         )
         if FileManager.default.fileExists(atPath: destination.path) {
             destination = destination
@@ -505,22 +514,28 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
     func deleteDownload(request: DownloadRequest) {
         downloadManager.purgeDownloadArtifacts(downloadId: request.id.uuidString)
         IslandActivityManager.shared.end(key: islandKey(for: request), removeSnapshot: true)
+        // Remove the on-disk IPA/PKG so force-refetch does not collide with orphans.
+        let pathsToDelete: [String] = [
+            request.localFilePath,
+            requestDestinationPaths[request.id]
+        ].compactMap { $0 }.filter { !$0.isEmpty }
+        for path in Set(pathsToDelete) {
+            reservedDestinationPaths.remove(path)
+            if FileManager.default.fileExists(atPath: path) {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+        }
         if let index = downloadRequests.firstIndex(where: { $0.id == request.id }) {
             downloadRequests.remove(at: index)
         }
         if let queueIndex = downloadQueue.firstIndex(where: { $0.id == request.id }) {
             downloadQueue.remove(at: queueIndex)
         }
-        if let destPath = requestDestinationPaths[request.id] {
-            reservedDestinationPaths.remove(destPath)
-            requestDestinationPaths.removeValue(forKey: request.id)
-        }
-        if let localPath = request.localFilePath {
-            reservedDestinationPaths.remove(localPath)
-        }
+        requestDestinationPaths.removeValue(forKey: request.id)
         activeDownloads.remove(request.id)
         completedRequests.remove(request.id)
         waitingDownloads.remove(request.id)
+        saveDownloadTasks()
         syncBackgroundKeepAlive()
     }
 
@@ -648,6 +663,21 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 }
             }
 
+            // Dead passwordToken — invalidate warm session and silent-reauth once before failing.
+            if case .failure(let purchaseError) = purchaseResult,
+               case .passwordTokenExpired = purchaseError {
+                await MainActor.run {
+                    AppStore.this.markStoreSessionInvalid(for: workingAccount.email)
+                }
+                do {
+                    let refreshed = try await AppStore.this.ensureFreshStoreSession(force: true)
+                    workingAccount = refreshed
+                    purchaseResult = await self.purchase(for: request, account: workingAccount)
+                } catch {
+                    // Fall through — failure branch below surfaces the auth error.
+                }
+            }
+
             let storeAccount = Self.storeAccount(from: workingAccount)
             AuthenticationManager.shared.setCookies(storeAccount.cookies)
 
@@ -757,6 +787,10 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
                 )
             case .failure(let error):
                 await MainActor.run {
+                    if case .passwordTokenExpired = error {
+                        request.runtime.isAuthFailure = true
+                        AppStore.this.markStoreSessionInvalid(for: workingAccount.email)
+                    }
                     request.runtime.error = error.localizedDescription
                     request.runtime.status = DownloadStatus.failed
                     self.activeDownloads.remove(request.id)
@@ -803,6 +837,43 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
         )
     }
 
+    private func normalizedVersionId(_ value: String?) -> String {
+        (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Shared Library reuse: completed IPA matching bundle + family + evid (evid authoritative).
+    func findCompletedIPA(
+        bundleIdentifier: String,
+        deviceFamily: DeviceFamily,
+        versionId: String?,
+        versionLabel: String? = nil
+    ) -> URL? {
+        let wantedEvid = normalizedVersionId(versionId)
+        let wantedLabel = (versionLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let hits = downloadRequests.filter {
+            $0.bundleIdentifier == bundleIdentifier
+                && !$0.bundleIdentifier.isEmpty
+                && $0.package.deviceFamily == deviceFamily
+                && $0.runtime.status == .completed
+                && FileManager.default.fileExists(atPath: $0.localFilePath ?? "")
+        }
+        if !wantedEvid.isEmpty {
+            if let hit = hits.first(where: { normalizedVersionId($0.versionId) == wantedEvid }),
+               let path = hit.localFilePath {
+                return URL(fileURLWithPath: path)
+            }
+            return nil
+        }
+        if !wantedLabel.isEmpty,
+           let hit = hits.first(where: {
+               $0.version == wantedLabel || StoreFetchDecryptJobs.versionsCompatible($0.version, wantedLabel)
+           }),
+           let path = hit.localFilePath {
+            return URL(fileURLWithPath: path)
+        }
+        return hits.first.flatMap { $0.localFilePath.map(URL.init(fileURLWithPath:)) }
+    }
+
     private static func songVersionId(fromRawMetadata metadata: Any?) -> String? {
         guard let metadataDict = metadata as? [String: Any] else { return nil }
         let raw = metadataDict["softwareVersionExternalIdentifier"]
@@ -823,7 +894,8 @@ class UnifiedDownloadManager: ObservableObject, @unchecked Sendable {
             bundleId: bundleId,
             version: version,
             fallbackName: request.package.name,
-            fileExtension: request.package.deviceFamily.packageExtension
+            fileExtension: request.package.deviceFamily.packageExtension,
+            versionId: request.versionId
         )
 
         reservedDestinationPaths.insert(destinationURL.path)
@@ -1706,7 +1778,8 @@ extension UnifiedDownloadManager {
         var seenKeys = Set<String>()
 
         for saveRequest in saveData.downloadRequests {
-            let key = "\(saveRequest.bundleIdentifier)|\(saveRequest.version)"
+            let evid = normalizedVersionId(saveRequest.versionId)
+            let key = "\(saveRequest.bundleIdentifier)|\(saveRequest.version)|\(evid)|\(saveRequest.package?.deviceFamily.rawValue ?? "")"
             if seenKeys.contains(key) {
                 continue
             }

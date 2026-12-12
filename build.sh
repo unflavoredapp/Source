@@ -7,7 +7,7 @@
 #
 set -uo pipefail   # NOT -e: failures are caught and explained below
 
-APP_NAME="${APP_NAME:-AirShare}"
+APP_NAME="${APP_NAME:-delvek}"
 SCHEME="${SCHEME:-APP}"
 CONFIG="${CONFIG:-Release}"
 
@@ -149,8 +149,12 @@ else
   exit 1
 fi
 
-( cd "$OUT" && zip -qry "$APP_NAME.ipa" Payload && rm -rf Payload )
-cp -f "$OUT/$APP_NAME.ipa" "$ROOT/$APP_NAME.ipa"
+if ! ( cd "$OUT" && zip -qry "$APP_NAME.ipa" Payload && rm -rf Payload ); then
+  echo "ERROR: failed to zip Payload into $OUT/$APP_NAME.ipa"
+  dump_errors 1
+  exit 1
+fi
+cp -f "$OUT/$APP_NAME.ipa" "$ROOT/$APP_NAME.ipa" || { echo "ERROR: failed to copy IPA to $ROOT/$APP_NAME.ipa"; exit 1; }
 
 if ! unzip -tq "$OUT/$APP_NAME.ipa" >/dev/null 2>&1; then echo "ERROR: IPA is not a valid zip"; exit 1; fi
 unzip -l "$OUT/$APP_NAME.ipa" | grep -q "Payload/.*\.app/Info.plist" || { echo "ERROR: no Info.plist in IPA"; exit 1; }

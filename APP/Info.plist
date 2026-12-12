@@ -15,92 +15,92 @@
 	<dict>
 		<key>CFBundleAlternateIcons</key>
 		<dict>
-			<key>kana_love</key>
+			<key>airshare_neon_blue</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>kana_love20x20</string>
-					<string>kana_love29x29</string>
-					<string>kana_love40x40</string>
-					<string>kana_love60x60</string>
-					<string>kana_love76x76</string>
-					<string>kana_love83.5x83.5</string>
-					<string>kana_love1024x1024</string>
+					<string>airshare_neon_blue20x20</string>
+					<string>airshare_neon_blue29x29</string>
+					<string>airshare_neon_blue40x40</string>
+					<string>airshare_neon_blue60x60</string>
+					<string>airshare_neon_blue76x76</string>
+					<string>airshare_neon_blue83.5x83.5</string>
+					<string>airshare_neon_blue1024x1024</string>
 				</array>
 				<key>UIPrerenderedIcon</key>
 				<true/>
 			</dict>
-			<key>kana_peek</key>
+			<key>airshare_neon_purple</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>kana_peek20x20</string>
-					<string>kana_peek29x29</string>
-					<string>kana_peek40x40</string>
-					<string>kana_peek60x60</string>
-					<string>kana_peek76x76</string>
-					<string>kana_peek83.5x83.5</string>
-					<string>kana_peek1024x1024</string>
+					<string>airshare_neon_purple20x20</string>
+					<string>airshare_neon_purple29x29</string>
+					<string>airshare_neon_purple40x40</string>
+					<string>airshare_neon_purple60x60</string>
+					<string>airshare_neon_purple76x76</string>
+					<string>airshare_neon_purple83.5x83.5</string>
+					<string>airshare_neon_purple1024x1024</string>
 				</array>
 				<key>UIPrerenderedIcon</key>
 				<true/>
 			</dict>
-			<key>unlicense_dark</key>
+			<key>airshare_neon_pink</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>unlicense_dark20x20</string>
-					<string>unlicense_dark29x29</string>
-					<string>unlicense_dark40x40</string>
-					<string>unlicense_dark60x60</string>
-					<string>unlicense_dark76x76</string>
-					<string>unlicense_dark83.5x83.5</string>
-					<string>unlicense_dark1024x1024</string>
+					<string>airshare_neon_pink20x20</string>
+					<string>airshare_neon_pink29x29</string>
+					<string>airshare_neon_pink40x40</string>
+					<string>airshare_neon_pink60x60</string>
+					<string>airshare_neon_pink76x76</string>
+					<string>airshare_neon_pink83.5x83.5</string>
+					<string>airshare_neon_pink1024x1024</string>
 				</array>
 				<key>UIPrerenderedIcon</key>
 				<true/>
 			</dict>
-			<key>unlicense_gta</key>
+			<key>airshare_neon_green</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>unlicense_gta20x20</string>
-					<string>unlicense_gta29x29</string>
-					<string>unlicense_gta40x40</string>
-					<string>unlicense_gta60x60</string>
-					<string>unlicense_gta76x76</string>
-					<string>unlicense_gta83.5x83.5</string>
-					<string>unlicense_gta1024x1024</string>
+					<string>airshare_neon_green20x20</string>
+					<string>airshare_neon_green29x29</string>
+					<string>airshare_neon_green40x40</string>
+					<string>airshare_neon_green60x60</string>
+					<string>airshare_neon_green76x76</string>
+					<string>airshare_neon_green83.5x83.5</string>
+					<string>airshare_neon_green1024x1024</string>
 				</array>
 				<key>UIPrerenderedIcon</key>
 				<true/>
 			</dict>
-			<key>unlicense_diddy</key>
+			<key>airshare_neon_yellow</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>unlicense_diddy20x20</string>
-					<string>unlicense_diddy29x29</string>
-					<string>unlicense_diddy40x40</string>
-					<string>unlicense_diddy60x60</string>
-					<string>unlicense_diddy76x76</string>
-					<string>unlicense_diddy83.5x83.5</string>
-					<string>unlicense_diddy1024x1024</string>
+					<string>airshare_neon_yellow20x20</string>
+					<string>airshare_neon_yellow29x29</string>
+					<string>airshare_neon_yellow40x40</string>
+					<string>airshare_neon_yellow60x60</string>
+					<string>airshare_neon_yellow76x76</string>
+					<string>airshare_neon_yellow83.5x83.5</string>
+					<string>airshare_neon_yellow1024x1024</string>
 				</array>
 				<key>UIPrerenderedIcon</key>
 				<true/>
 			</dict>
-			<key>unlicense_tcap</key>
+			<key>airshare_neon_red</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>unlicense_tcap20x20</string>
-					<string>unlicense_tcap29x29</string>
-					<string>unlicense_tcap40x40</string>
-					<string>unlicense_tcap60x60</string>
-					<string>unlicense_tcap76x76</string>
-					<string>unlicense_tcap83.5x83.5</string>
-					<string>unlicense_tcap1024x1024</string>
+					<string>airshare_neon_red20x20</string>
+					<string>airshare_neon_red29x29</string>
+					<string>airshare_neon_red40x40</string>
+					<string>airshare_neon_red60x60</string>
+					<string>airshare_neon_red76x76</string>
+					<string>airshare_neon_red83.5x83.5</string>
+					<string>airshare_neon_red1024x1024</string>
 				</array>
 				<key>UIPrerenderedIcon</key>
 				<true/>
@@ -127,7 +127,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleDisplayName</key>
-	<string>AirShare</string>
+	<string>DELvEK</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -145,6 +145,7 @@
 				<string>airshare</string>
 				<string>delvek</string>
 				<string>bambooapp</string>
+				<string>msign</string>
 			</array>
 		</dict>
 	</array>

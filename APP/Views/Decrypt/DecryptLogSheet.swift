@@ -97,7 +97,7 @@ struct DecryptLogSheet: SwiftUI.View {
         let text = log.lines
             .map { "\(Self.timeFormatter.string(from: $0.time))  \($0.text)" }
             .joined(separator: "\n")
-        UIPasteboard.general.string = text
+        UIPasteboard.general.string = DiagnosticRedactor.sanitize(text)
         copied = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             copied = false

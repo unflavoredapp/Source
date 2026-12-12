@@ -141,6 +141,20 @@ struct TabbarView: View {
                         }
                 }
                 .preferredColorScheme(.dark)
+                .onAppear { ActivityLogStore.shared.markAllSeen() }
+            }
+            .sheet(isPresented: $accountChrome.presentMail) {
+                NavigationStack {
+                    SettingsMailView()
+                        .environmentObject(themeManager)
+                        .environmentObject(tabBarStyleManager)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("done".localized) { accountChrome.presentMail = false }
+                            }
+                        }
+                }
+                .preferredColorScheme(.dark)
             }
             .sheet(isPresented: $accountChrome.presentAppearance) {
                 NavigationStack {

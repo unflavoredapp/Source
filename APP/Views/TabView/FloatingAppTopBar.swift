@@ -9,6 +9,7 @@ struct FloatingGlassChrome: ViewModifier {
     var capsule: Bool = false
     /// Optional per-bar GIF fill (independent top / bottom).
     var gifMedia: ChromeBarGiphyStore.Media? = nil
+    @EnvironmentObject private var themeManager: ThemeManager
 
     func body(content: Content) -> some View {
         Group {
@@ -36,6 +37,7 @@ struct FloatingGlassChrome: ViewModifier {
 
     @ViewBuilder
     private func fillStack<S: Shape>(_ shape: S) -> some View {
+        let tint = appearance.resolvedTintColor(accent: themeManager.accentColor)
         ZStack {
             if appearance.useMaterial {
                 shape.fill(.ultraThinMaterial)
@@ -45,8 +47,8 @@ struct FloatingGlassChrome: ViewModifier {
                 ChromeBarGIFFill(media: media)
                     .clipShape(shape)
             }
-            if appearance.tintOpacity > 0.01 {
-                shape.fill(appearance.tintColor)
+            if appearance.matchAccent || appearance.tintOpacity > 0.01 {
+                shape.fill(tint)
             }
         }
     }
@@ -243,6 +245,7 @@ struct ChromeEllipsisIcon: View {
 /// AirShare `TabTitleBar` — palette · centered title (+ optional icon) · trailing;
 /// optional account chip under leading, optional caption under title.
 /// Optional `attachedFooter` (e.g. connected search) stays inside the glass pill.
+/// Tube layout (settings alt): AirShare logo + name · mail · log bell · trailing.
 struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitle: View, LeadingAccessory: View, AttachedFooter: View>: View {
     let title: String
     var leadingSystemImage: String? = nil
@@ -266,6 +269,14 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
     var appliesFloatingChrome: Bool = true
 
     @EnvironmentObject private var themeManager: ThemeManager
+    @ObservedObject private var tabBarStyleManager = TabBarStyleManager.shared
+    @ObservedObject private var mail = AirMailStore.shared
+    @ObservedObject private var activityLog = ActivityLogStore.shared
+    @ObservedObject private var accountChrome = AccountChromeController.shared
+
+    private var usesTubeLayout: Bool {
+        tabBarStyleManager.topBarLayout == .tube
+    }
 
     var body: some View {
         // Always float — never the edge-to-edge black docked shell.
@@ -274,7 +285,9 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
 
     private var floatingBody: some View {
         VStack(spacing: 0) {
-            if centersTitleInZStack {
+            if usesTubeLayout {
+                tubeTitleRow
+            } else if centersTitleInZStack {
                 ZStack {
                     VStack(spacing: 3) {
                         HStack(spacing: 7) {
@@ -360,6 +373,70 @@ struct ChromeTopBar<Trailing: View, Account: View, TitleLeading: View, UnderTitl
             attachedFooter()
         }
         .modifier(TopBarFloatingChrome(enabled: appliesFloatingChrome))
+    }
+
+    /// YouTube-style strip: AirShare mark + name · mail · log bell · page trailing.
+    private var tubeTitleRow: some View {
+        HStack(alignment: .center, spacing: 4) {
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                accountChrome.panelShown = false
+                ThemePaletteController.shared.panelShown.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image("AppLogo")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 28, height: 28)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Text(AirShareBrand.displayName)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AirShareBrand.displayName)
+
+            // Keep decrypt device picker / page leading accessory after the brand.
+            leadingAccessory()
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 2) {
+                ChromeTopBarBadgeButton(
+                    systemImage: "envelope",
+                    count: mail.unreadCount,
+                    accessibilityLabel: "mail_title".localized
+                ) {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    ThemePaletteController.shared.panelShown = false
+                    accountChrome.panelShown = false
+                    accountChrome.presentMail = true
+                    Task { await mail.sync(force: false) }
+                }
+
+                ChromeTopBarBadgeButton(
+                    systemImage: "bell",
+                    count: activityLog.unseenCount,
+                    accessibilityLabel: "unl_install_log_title".localized
+                ) {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    ThemePaletteController.shared.panelShown = false
+                    accountChrome.panelShown = false
+                    activityLog.markAllSeen()
+                    accountChrome.presentInstallLog = true
+                }
+
+                trailing()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, showsAccountRow ? 6 : 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(AirShareBrand.displayName) · \(title)")
     }
 
     @ViewBuilder
@@ -547,6 +624,44 @@ extension ChromeTopBar where TitleLeading == EmptyView, UnderTitle == EmptyView,
     }
 }
 
+/// Tube top-bar icon with a YouTube-style count badge (9+ when large).
+private struct ChromeTopBarBadgeButton: View {
+    let systemImage: String
+    let count: Int
+    var accessibilityLabel: String
+    var action: () -> Void
+
+    private var badgeText: String {
+        if count > 9 { return "9+" }
+        return "\(count)"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 36)
+                if count > 0 {
+                    Text(badgeText)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, count > 9 ? 4 : 5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.red))
+                        .offset(x: 4, y: -2)
+                }
+            }
+            .frame(width: 40, height: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(count > 0 ? "\(count)" : "")
+    }
+}
+
 /// Shared floating chrome shell for search-style top bars (always inset glass — never edge-to-edge black).
 private struct FloatingChromeShell: ViewModifier {
     let floating: Bool
@@ -683,7 +798,7 @@ struct SettingsAccountChip: View {
         fingerprint.code
     }
 
-    /// Longer roles (e.g. Administration) start smaller so the full word fits.
+    /// Longer roles (e.g. Administrator) start smaller so the full word fits.
     private var roleBadgeFontSize: CGFloat {
         let count = fingerprint.privilege.title.count
         if count > 12 { return 6 }

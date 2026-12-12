@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shared credit stack: AirShare.lol Made by ᴍƦᴢᴇꜰΛ · Powered by device pass / DELvEK.
+/// Shared credit stack: Made by ᴍƦᴢᴇꜰΛ · Powered by DELvEK.bot.
 struct UnLCreditFooter: View {
     var accent: Color
     var titleColor: Color = .orange
@@ -9,8 +9,6 @@ struct UnLCreditFooter: View {
     var subtitleSize: CGFloat = 9
     /// Narrow bottom-bar slots (Export · credit · Sign) — keep each line single-line.
     var compact: Bool = false
-
-    @ObservedObject private var fingerprint = InstallFingerprintStore.shared
 
     private var titleFont: Font {
         monospaced
@@ -33,17 +31,16 @@ struct UnLCreditFooter: View {
                 .minimumScaleFactor(compact ? 0.40 : 0.55)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Powered by \(fingerprint.code)")
+            Text(AirShareBrand.poweredLine)
                 .font(subtitleFont)
                 .foregroundStyle(accent)
                 .lineLimit(1)
                 .minimumScaleFactor(compact ? 0.4 : 0.55)
                 .multilineTextAlignment(.center)
-                .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(AirShareBrand.creditLine). Powered by \(fingerprint.code)")
+        .accessibilityLabel("\(AirShareBrand.creditLine). \(AirShareBrand.poweredLine)")
     }
 }

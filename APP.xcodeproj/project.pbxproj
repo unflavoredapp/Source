@@ -96,7 +96,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		851FD95F2E578774002136BA /* AirShare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AirShare.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		851FD95F2E578774002136BA /* delvek.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = delvek.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		939B39DEA649D26C724F3B39 /* APPWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = APPWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1D100000000000000000001 /* APP/InAppPurchase.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; path = APP/InAppPurchase.dylib; sourceTree = SOURCE_ROOT; };
 		C7D2CC66CF54D893E941BEA7 /* IslandActivityTypes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IslandActivityTypes.swift; sourceTree = "<group>"; };
@@ -118,6 +118,7 @@
 			membershipExceptions = (
 				InAppPurchase.dylib,
 				Info.plist,
+				Vendor/FairPlayedCore/zipio_tool.c,
 			);
 			target = 851FD95E2E578774002136BA /* APP */;
 		};
@@ -229,7 +230,7 @@
 		851FD9602E578774002136BA /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				851FD95F2E578774002136BA /* AirShare.app */,
+				851FD95F2E578774002136BA /* delvek.app */,
 				939B39DEA649D26C724F3B39 /* APPWidgetExtension.appex */,
 				TNL10000000000000000001 /* APPDeviceTunnel.appex */,
 				DFT10000000000000000002 /* APPTests.xctest */,
@@ -338,7 +339,7 @@
 				IDE10000000000000000005 /* IDevice */,
 			);
 			productName = APP;
-			productReference = 851FD95F2E578774002136BA /* AirShare.app */;
+			productReference = 851FD95F2E578774002136BA /* delvek.app */;
 			productType = "com.apple.product-type.application";
 		};
 		DFT10000000000000000001 /* APPTests */ = {
@@ -669,7 +670,7 @@
 				CODE_SIGN_ENTITLEMENTS = APP/Resources/APP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 388;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -706,11 +707,11 @@
 					"$(PROJECT_DIR)/APP/Resources",
 					"$(PROJECT_DIR)/APP",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 3.8.8;
 				OTHER_LDFLAGS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = lol.airshare.app;
-				INFOPLIST_KEY_CFBundleDisplayName = AirShare;
-				PRODUCT_NAME = AirShare;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app;
+				INFOPLIST_KEY_CFBundleDisplayName = DELvEK;
+				PRODUCT_NAME = delvek;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				STRIP_BITCODE_FROM_COPIED_FILES = NO;
@@ -737,7 +738,7 @@
 				CODE_SIGN_ENTITLEMENTS = APP/Resources/APP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 388;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -774,11 +775,11 @@
 					"$(PROJECT_DIR)/APP/Resources",
 					"$(PROJECT_DIR)/APP",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 3.8.8;
 				OTHER_LDFLAGS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = lol.airshare.app;
-				INFOPLIST_KEY_CFBundleDisplayName = AirShare;
-				PRODUCT_NAME = AirShare;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app;
+				INFOPLIST_KEY_CFBundleDisplayName = DELvEK;
+				PRODUCT_NAME = delvek;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				STRIP_BITCODE_FROM_COPIED_FILES = NO;
@@ -802,7 +803,7 @@
 				CODE_SIGN_ENTITLEMENTS = APPWidget/APPWidgetExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 388;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = APPWidget/Info.plist;
@@ -812,8 +813,8 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = lol.airshare.app.widget;
+				MARKETING_VERSION = 3.8.8;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -834,7 +835,7 @@
 				CODE_SIGN_ENTITLEMENTS = APPWidget/APPWidgetExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 388;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = APPWidget/Info.plist;
@@ -844,8 +845,8 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = lol.airshare.app.widget;
+				MARKETING_VERSION = 3.8.8;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -865,7 +866,7 @@
 				CODE_SIGN_ENTITLEMENTS = APPDeviceTunnel/APPDeviceTunnel.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 388;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = APPDeviceTunnel/Info.plist;
@@ -875,8 +876,8 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = lol.airshare.app.tunnel;
+				MARKETING_VERSION = 3.8.8;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app.tunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -897,7 +898,7 @@
 				CODE_SIGN_ENTITLEMENTS = APPDeviceTunnel/APPDeviceTunnel.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 388;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = APPDeviceTunnel/Info.plist;
@@ -907,8 +908,8 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = lol.airshare.app.tunnel;
+				MARKETING_VERSION = 3.8.8;
+				PRODUCT_BUNDLE_IDENTIFIER = bot.delvek.app.tunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -935,7 +936,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AirShare.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AirShare";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/delvek.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/delvek";
 			};
 			name = Debug;
 		};
@@ -954,7 +955,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AirShare.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AirShare";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/delvek.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/delvek";
 			};
 			name = Release;
 		};

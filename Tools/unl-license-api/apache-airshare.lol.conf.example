@@ -20,7 +20,8 @@
 
     ProxyPreserveHost On
     ProxyRequests Off
-    # delvek-boot IPA stage uploads can be large / slow on cellular.
+    # Large IPA uploads (web decrypt / delvek-boot) need long proxy timeouts.
+    Timeout 3600
     ProxyTimeout 3600
     RequestHeader set X-Forwarded-Proto "http" early
 
@@ -42,6 +43,8 @@
     ProxyPassReverse /health       http://127.0.0.1:3010/health
     ProxyPass        /v1           http://127.0.0.1:3010/v1
     ProxyPassReverse /v1           http://127.0.0.1:3010/v1
+    ProxyPass        /mail         http://127.0.0.1:3010/mail
+    ProxyPassReverse /mail         http://127.0.0.1:3010/mail
     ProxyPass        /panel        http://127.0.0.1:3010/panel
     ProxyPassReverse /panel        http://127.0.0.1:3010/panel
     # Website decrypt detail + phone worker (same stack as delvek.bot / decrypt.team)
@@ -64,6 +67,7 @@
     # DELvEK boot installer (install.sh + zip) for a-Shell
     ProxyPass        /boot         http://127.0.0.1:3010/boot
     ProxyPassReverse /boot         http://127.0.0.1:3010/boot
+
     ProxyPass        /heartbeat    http://127.0.0.1:3010/heartbeat
     ProxyPassReverse /heartbeat    http://127.0.0.1:3010/heartbeat
     ProxyPass        /appleid      http://127.0.0.1:3010/appleid

@@ -58,7 +58,9 @@ final class IPASourceStore: ObservableObject {
            var decoded = try? JSONDecoder().decode([IPASource].self, from: data),
            !decoded.isEmpty {
             var changed = false
-            for i in decoded.indices where decoded[i].name == "DELvEK" || decoded[i].name == "Delvek" {
+            for i in decoded.indices where decoded[i].name == "DELvEK"
+                || decoded[i].name == "Delvek"
+                || decoded[i].name == "DELvEK.bot" {
                 decoded[i].name = "DELvEK.net"
                 changed = true
             }

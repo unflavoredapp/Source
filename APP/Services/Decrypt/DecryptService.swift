@@ -321,9 +321,23 @@ enum DecryptService {
             updated.outputPath = outcome.outputURL.path
             updated.binaryCount = outcome.decrypted + outcome.plain + outcome.failed
             updated.encryptedCount = outcome.decrypted
-            updated.message = outcome.decrypted == 0
+            var message = outcome.decrypted == 0
                 ? "dc_done_plain".localized
                 : "dc_done_detail".localized(outcome.decrypted, outcome.failed)
+            if let summary = outcome.verificationSummary, !summary.isEmpty {
+                message += " · " + summary
+            }
+            if outcome.heuristicRejected > 0 {
+                message += " · heuristic rejected \(outcome.heuristicRejected)"
+            }
+            if !outcome.stageTimings.summaryLine.isEmpty {
+                // Ensure the summary is on the live log even if FairPlay emit was missed.
+                onEvent?(.line(outcome.stageTimings.summaryLine, .info))
+            }
+            for line in outcome.performanceLines where !line.isEmpty {
+                onEvent?(.line(line, .info))
+            }
+            updated.message = message
         } catch {
             updated.status = .failed
             updated.message = error.localizedDescription

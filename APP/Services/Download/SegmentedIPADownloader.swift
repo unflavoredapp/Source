@@ -5,6 +5,8 @@ enum DownloadConnectionSettings {
     static let minimum = 1
     static let maximum = 64
     static let fallback = 8
+    /// Extra parallel segments for forced / web-decrypt refetches (Wi‑Fi / ethernet preferred).
+    static let fastPath = 16
     static let presets = [1, 2, 4, 8, 16, 32, 64]
     static let minSegmentSize: Int64 = 2 * 1024 * 1024
     static let dynamicSplitMinimum: Int64 = 8 * 1024 * 1024
@@ -793,7 +795,8 @@ final class SegmentedIPADownloader: NSObject, @unchecked Sendable {
         config.waitsForConnectivity = true
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         config.tlsMaximumSupportedProtocolVersion = .TLSv13
-        config.networkServiceType = .default
+        // Prefer low-latency / high-throughput scheduling over default background QoS.
+        config.networkServiceType = .responsiveData
         config.httpCookieStorage = HTTPCookieStorage.shared
         return config
     }

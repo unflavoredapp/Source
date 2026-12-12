@@ -56,20 +56,18 @@ public struct Account: Codable, Identifiable, Sendable {
         self.countryCode = countryCode
         self.pod = pod
         self.storeResponse = storeResponse
-        if deviceGUID.isEmpty {
-            self.deviceGUID = Account.generateDeviceGUID()
+        // Always bind to MachineIdentity / GUIDCache — never invent a random GUID
+        // (buy, download, and Mac unwrap must share one hardware id).
+        let trimmed = deviceGUID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if MachineIdentityProvider.isValidGUID(trimmed) {
+            self.deviceGUID = trimmed.uppercased()
         } else {
-            self.deviceGUID = deviceGUID
+            self.deviceGUID = GUIDCache.shared.get()
         }
         self.hsc = hsc
         self.adsid = adsid
         self.idmsToken = idmsToken
         self.kbsync = kbsync
-    }
-
-    private static func generateDeviceGUID() -> String {
-        let guid = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).uppercased()
-        return String(guid)
     }
 
     public var fullName: String {

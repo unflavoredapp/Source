@@ -11,7 +11,7 @@ enum PaletteChrome {
     static let keyAccent = "theme_accent_hex"
     static let keyDark = "theme_dark"
     static let keyBackground = "theme_background"
-    static let defaultAccent = "64CCFF"
+    static let defaultAccent = "1C87FB"
 
     static var isDark: Bool {
         if UserDefaults.standard.object(forKey: keyDark) != nil {
@@ -33,8 +33,8 @@ enum PaletteChrome {
     }
 
     static var accent: Color { Color(hex: accentHex) }
-    /// Navy app base (~#0E2B5A) — matches Content Look canvas / floating chrome.
-    static var bg: Color { Color(red: 14.0 / 255.0, green: 43.0 / 255.0, blue: 90.0 / 255.0).opacity(0.96) }
+    /// Black app base — matches Content Look canvas / floating chrome.
+    static var bg: Color { Color.black.opacity(0.96) }
     static var stroke: Color { Color.white.opacity(0.15) }
     static var text: Color { .white }
     static var subtle: Color { Color.white.opacity(0.55) }
@@ -159,7 +159,7 @@ final class ThemePaletteController: ObservableObject {
     var accent: Color { Color(hex: accentHex) }
     var colorScheme: ColorScheme { isDark ? .dark : .light }
 
-    static let presets: [String] = ["458FF7", "2ED9C3", "64CCFF", "B366FF", "FF9A1F", "FFA773", "FF66B2", "90EE90", "FFCC00", "FF453A", "FFFFFF"]
+    static let presets: [String] = ["1C87FB", "458FF7", "2ED9C3", "64CCFF", "B366FF", "FF9A1F", "FFA773", "FF66B2", "90EE90", "FFCC00", "FF453A", "FFFFFF"]
 }
 
 // MARK: - Palette button (top bar)

@@ -312,17 +312,16 @@ struct ContentLook: Equatable {
     static let minTypeScale: CGFloat = 0.85
     static let maxTypeScale: CGFloat = 1.25
 
-    /// Deep navy app base — matches floating chrome glass (~#0E2B5A family).
-    /// Slightly darker than the bar so glass still reads as elevated.
-    static let canvasBaseRed: CGFloat = 0.031   // ~#081428
-    static let canvasBaseGreen: CGFloat = 0.078
-    static let canvasBaseBlue: CGFloat = 0.157
+    /// Near-black app base — Accent Wash / Surface Tint layer the palette accent on top.
+    static let canvasBaseRed: CGFloat = 0.0
+    static let canvasBaseGreen: CGFloat = 0.0
+    static let canvasBaseBlue: CGFloat = 0.0
 
-    var canvasColor: Color { navySurface(brightness: canvasBrightness) }
+    var canvasColor: Color { baseSurface(brightness: canvasBrightness) }
     var rowColor: Color { tintedSurface(brightness: rowBrightness) }
     var elevatedColor: Color { tintedSurface(brightness: elevatedBrightness) }
     var hairlineColor: Color { Color.white.opacity(Double(max(0, min(1, hairlineOpacity)))) }
-    var tabBarColor: Color { navySurface(brightness: max(0, canvasBrightness + 0.07)) }
+    var tabBarColor: Color { baseSurface(brightness: max(0, canvasBrightness + 0.07)) }
 
     var effectiveRowPaddingScale: CGFloat {
         max(Self.minRowPadding, min(Self.maxRowPadding, rowPaddingScale * layout.density.rowPaddingScale))
@@ -364,8 +363,8 @@ struct ContentLook: Equatable {
         max(Self.minBrightness, min(Self.maxBrightness, value))
     }
 
-    /// Lift the navy canvas base toward lighter blue-grey as brightness rises.
-    private func navySurface(brightness: CGFloat) -> Color {
+    /// Lift the black canvas toward neutral grey as brightness rises.
+    private func baseSurface(brightness: CGFloat) -> Color {
         let lift = Double(clamped(brightness))
         return Color(
             red: min(1, Double(Self.canvasBaseRed) + lift * 0.65),
@@ -376,21 +375,23 @@ struct ContentLook: Equatable {
 
     private func tintedSurface(brightness: CGFloat) -> Color {
         let tint = Double(max(0, min(Self.maxSurfaceTint, surfaceTint)))
-        let base = navySurface(brightness: brightness)
+        let base = baseSurface(brightness: brightness)
         guard tint > 0.001 else { return base }
+        // Neutral lift only — accent color comes from wash / blend(accent:).
         let ui = UIColor(base)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let lift = 0.10 * tint
         return Color(
-            red: min(1, Double(r) + (0.12 * tint)),
-            green: min(1, Double(g) + (0.04 * tint)),
-            blue: min(1, Double(b) + (0.18 * tint))
+            red: min(1, Double(r) + lift),
+            green: min(1, Double(g) + lift),
+            blue: min(1, Double(b) + lift)
         )
     }
 
     private func blend(baseBrightness: CGFloat, accent: Color) -> Color {
         let tint = Double(max(0, min(Self.maxSurfaceTint, surfaceTint)))
-        let base = navySurface(brightness: baseBrightness)
+        let base = baseSurface(brightness: baseBrightness)
         guard tint > 0.001 else { return base }
         let baseUI = UIColor(base)
         var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0

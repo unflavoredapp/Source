@@ -46,7 +46,9 @@ final class SourceStore: ObservableObject {
         let retired = list.filter { $0.id == "airshare" || $0.url.host == "airshare.lol" }
         list.removeAll {
             $0.id == "airshare" || $0.url.host == "airshare.lol"
-                || $0.id == "delvek" || $0.url.host == "delvek.net"
+                || $0.id == "delvek"
+                || $0.url.host == "delvek.net"
+                || $0.url.host == "delvek.bot"
         }
         list.insert(contentsOf: Self.defaults, at: 0)
         sources = list

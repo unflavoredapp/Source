@@ -20,6 +20,9 @@ final class SAPSigner: NSObject, ObservableObject, WKNavigationDelegate, WKScrip
     private var terminalError: Error?
     private var signatureCache: [String: String] = [:]
     private var kbCache: [String: String] = [:]
+    // Do NOT cache X-Apple-AMD / X-Apple-AMD-M — they are one-time OTPs.
+    // Reusing a warm OTP makes Apple answer SP again and auth fails with
+    // "Device verification is incomplete." Persist StoreProofRecord files only.
     private var storeProofRecords: [String: StoreProofRecord]?
     private var cacheRevision = UUID()
     private var reusableWebView: WKWebView?
@@ -141,6 +144,7 @@ final class SAPSigner: NSObject, ObservableObject, WKNavigationDelegate, WKScrip
         guard !existing.files.isEmpty else { return nil }
         let stateData = try JSONEncoder().encode(StoreStatePayload(identifier: existing.identifier, files: existing.files))
         guard let stateJSON = String(data: stateData, encoding: .utf8) else { return nil }
+        // Always mint a fresh OTP via WKWebView — AMD headers are single-use.
         let output = try await execute(title: "sap_stage_verify_device".localized, script: """
             reportStage(1);
             reportStage(2);
@@ -337,7 +341,12 @@ final class SAPSigner: NSObject, ObservableObject, WKNavigationDelegate, WKScrip
         idleTimeout?.cancel(); idleTimeout = nil
         reusableWebView?.stopLoading(); reusableWebView = nil; reusableBase = nil
     }
-    func clearCache() { cacheRevision = UUID(); signatureCache.removeAll(); kbCache.removeAll(); discardIdleRuntime() }
+    func clearCache() {
+        cacheRevision = UUID()
+        signatureCache.removeAll()
+        kbCache.removeAll()
+        discardIdleRuntime()
+    }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.webView === webView, operationID != nil, let index = message.body as? Int, (1...2).contains(index) else { return }
         stageIndex = index

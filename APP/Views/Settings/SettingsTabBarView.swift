@@ -203,8 +203,8 @@ struct SettingsTabBarView: View {
                             ChromeBarGIFFill(media: gif)
                                 .clipShape(Capsule(style: .continuous))
                         }
-                        if appearance.tintOpacity > 0.01 {
-                            Capsule(style: .continuous).fill(appearance.tintColor)
+                        if appearance.matchAccent || appearance.tintOpacity > 0.01 {
+                            Capsule(style: .continuous).fill(appearance.resolvedTintColor(accent: themeManager.accentColor))
                         }
                     }
                 }

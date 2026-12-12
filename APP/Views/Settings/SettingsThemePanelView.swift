@@ -152,8 +152,8 @@ struct SettingsThemePanelView: View {
                         ChromeBarGIFFill(media: gif)
                             .clipShape(shape)
                     }
-                    if appearance.tintOpacity > 0.01 {
-                        shape.fill(appearance.tintColor)
+                    if appearance.matchAccent || appearance.tintOpacity > 0.01 {
+                        shape.fill(appearance.resolvedTintColor(accent: themeManager.accentColor))
                     }
                 }
             }
