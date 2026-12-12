@@ -843,12 +843,48 @@ def dependency_info() -> dict[str, Any]:
         "engine": "GrandSlam SRP-6a + Mac-ADI anisette",
         "passwordDestination": "Apple only (SRP proof)",
         "anisetteMirrors": list(ANISETTE_SERVERS),
-        "flows": ["begin_login", "request_code", "submit_code"],
+        "flows": ["begin_login", "request_code", "submit_code", "anisette_pairs"],
         "note": (
             "Signs in through Mac-ADI anisette mirrors + GrandSlam SRP. "
             "2FA is requested only when Apple asks for it."
         ),
     }
+
+
+def anisette_pairs() -> dict[str, str]:
+    """Fresh Mac-ADI anisette headers for iTunes Store (native/fast + downloads).
+
+    Returns ``X-Mme-Device-Id`` / ``X-Apple-I-MD`` / ``X-Apple-I-MD-M`` (and
+    routing info when present). Used by ``storefetch`` — not GrandSlam login.
+    """
+    last: Exception = AuthError("no anisette server answered")
+    for server in ANISETTE_SERVERS:
+        try:
+            adv = _advertised(server)
+        except AuthError as e:
+            last = e
+            continue
+        for claim in (CLAIM_CURRENT, CLAIM_ADVERTISED):
+            try:
+                gs = _GrandSlam(server, adv, claim)
+            except AuthError as e:
+                last = e
+                continue
+            try:
+                headers = gs.anisette_headers()
+                out = headers.pairs()
+                if headers.routing_info:
+                    out["X-Apple-I-MD-RINFO"] = headers.routing_info
+                return out
+            except AuthError as e:
+                last = e
+                if "refused the sign-in identity" in str(e) or "-45061" in str(e):
+                    gs.anisette.forget()
+                continue
+            except _HttpError as e:
+                last = AuthError(str(e))
+                continue
+    raise AuthError(str(last))
 
 
 @dataclass

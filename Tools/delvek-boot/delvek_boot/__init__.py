@@ -4,7 +4,7 @@ Installed under Documents/Delvek; Python imports this package straight from
 the zip in Documents/Delvek/app (a-Shell-compatible, same pattern as siboot X).
 """
 
-VERSION = "0.3.16"
+VERSION = "0.3.17"
 __version__ = VERSION
 
 REPOSITORY = "unflavoredapp/Source"

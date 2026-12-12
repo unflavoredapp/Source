@@ -82,12 +82,13 @@ sources  →  repo apps  →  app metadata  →  choose
                                               ├─ Decrypt on-device (iOS 27+) → Documents/FairPlayedWork
                                               │     Apple ID → GrandSlam SRP → request 2FA if needed
                                               │     → save session (adsid/GsIdmsToken) → inbox job
-                                              │     → FairPlay runs only from that folder
-                                              │     (no decrypt.team / no DELvEK open after queue)
+                                              │     → storefetch (native/fast) + build deps/fp-run
+                                              │     → unpack / mremap decrypt / pack → out/*.ipa
+                                              │     (no decrypt.team / no DELvEK app)
                                               └─ Decrypt remote (pre-iOS 27) → decrypt.team worker
 ```
 
-**FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency. `account.json` keeps the Apple ID plus GrandSlam session tokens (`adsid` / `GsIdmsToken`) like a mini keychain — password is never stored there. On iOS 27+, after the inbox queue, FairPlay decrypt runs **only** from that folder (delvek does not call decrypt.team or open DELvEK). Pre-iOS 27 falls back to decrypt.team. Not the a-Shell script and not the DELvEK app.
+**FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency (not the DELvEK app). `account.json` keeps the Apple ID plus GrandSlam session tokens (`adsid` / `GsIdmsToken`) like a mini keychain — password is never stored there. On iOS 27+, after the inbox queue, delvek runs **`deps/fp-run`** from that folder (`runsInShell`): Store login/download via anisette, then FairPlayedCore unpack/decrypt/pack into `out/`. Pre-iOS 27 falls back to decrypt.team.
 
 **Certificates drop folder:** `Documents/Delvek/certificates/` — drop a `.zip` (or `.p12` + `.mobileprovision`/`.mp` + `password.txt`), then Certificates → **[r] Refresh**. Login saves to the DB Identity account; Guest attaches for the session only.
 

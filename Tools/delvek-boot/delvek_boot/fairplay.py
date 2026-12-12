@@ -7,15 +7,15 @@ Same idea as the app’s ``Documents/FairPlayedWork`` work area:
       README.txt
       account.json     ← Apple ID + GrandSlam session (adsid/GsIdmsToken keychain;
                           password never stored here)
-      deps/            ← inject dylibs (InAppPurchase.dylib)
+      deps/            ← InAppPurchase.dylib + fp-run (FairPlayedCore CLI)
       inbox/           ← decrypt jobs (adam / version / Apple ID + 2FA)
       work/            ← unpack / mremap staging (like in-app FairPlay)
       out/             ← decrypted IPAs
 
-This folder is **not** the DELvEK app and **not** the a-Shell script.
-The script only installs the folder layout and writes Apple ID + jobs into it.
-FairPlay decrypt itself runs only from that on-device folder on iOS 27+ — never
-inside a-Shell, not via decrypt.team, and not by opening the DELvEK app.
+This folder is **not** the DELvEK app. After ``delvek`` queues a job, it runs
+``fprun.process_job`` which Store-downloads the IPA and builds/launches
+``deps/fp-run`` from bundled FairPlayedCore (``runsInShell`` True). Decrypt
+never opens DELvEK and never uses decrypt.team on iOS 27+.
 """
 
 from __future__ import annotations
@@ -172,26 +172,30 @@ def dependency_info() -> dict[str, Any]:
         "name": "fairplay-on-device",
         "path": f"Documents/{FOLDER_NAME}",
         "minIOS": MIN_IOS,
-        "separateFrom": ["a-Shell delvek script", "DELvEK app"],
-        "runsInShell": False,
+        "separateFrom": ["DELvEK app", "decrypt.team"],
+        "runsInShell": True,
         "runsInDelvekApp": False,
-        "engine": "FairPlayedCore / mremap_encrypted (on-device folder)",
+        "engine": "FairPlayedCore / mremap_encrypted via deps/fp-run",
         "auth": "GrandSlam SRP + Mac-ADI anisette (trusted-device/SMS 2FA on demand)",
+        "store": "iTunes native/fast + volumeStoreDownloadProduct (storefetch)",
         "inject": [inject_spec()],
         "deps": {
             IAP_DYLIB: {
                 "sha256": IAP_SHA256,
                 "path": f"Documents/{FOLDER_NAME}/deps/{IAP_DYLIB}",
                 "mirrors": iap_cdn_urls(),
-            }
+            },
+            "fp-run": {
+                "path": f"Documents/{FOLDER_NAME}/deps/fp-run",
+                "builtFrom": f"Documents/{FOLDER_NAME}/deps/fpcore",
+                "bundledAsset": "delvek_boot/assets/fpcore",
+            },
         },
         "note": (
             f"FairPlay lives in Documents/{FOLDER_NAME} on the device. "
-            "The boot script signs in via GrandSlam (password only to Apple), "
-            "saves adsid/GsIdmsToken to account.json (mini keychain), then "
-            f"queues the job with {IAP_DYLIB} inject. Decrypt runs only from "
-            f"that folder — not a-Shell, not decrypt.team, not DELvEK. "
-            f"Requires iOS {MIN_IOS}+."
+            "delvek signs in via GrandSlam, queues the inbox job, then runs "
+            f"fprun (Store download + build/launch deps/fp-run). Not the "
+            f"DELvEK app and not decrypt.team. Requires iOS {MIN_IOS}+."
         ),
     }
 
@@ -225,17 +229,18 @@ def ensure_folder() -> Path:
                 "  account.json  — Apple ID + GrandSlam session tokens",
                 "                 (adsid / GsIdmsToken — mini keychain;",
                 "                  password never stored here)",
-                f"  deps/         — inject ({IAP_DYLIB})",
+                f"  deps/         — {IAP_DYLIB} + fp-run (FairPlayedCore)",
                 "  inbox/        — decrypt jobs from `delvek`",
-                "  work/         — unpack / decrypt staging",
+                "  work/         — Store IPA + unpack / decrypt staging",
                 "  out/          — decrypted IPAs",
                 "",
                 "Flow: delvek → Decrypt → Apple ID → password →",
                 "      GrandSlam sign-in → request 2FA (if needed) → submit code →",
-                "      save session to account.json → job in inbox/",
-                f"      (+ {IAP_DYLIB} inject)",
+                "      save session to account.json → job in inbox/ →",
+                "      storefetch (native/fast) → build deps/fp-run →",
+                "      unpack / mremap decrypt / pack → out/*.ipa",
                 "",
-                "FairPlay decrypt runs only from this folder on iOS 27+.",
+                "FairPlay runs from this folder via deps/fp-run (runsInShell).",
                 "delvek does not call decrypt.team or open DELvEK after queue.",
                 "",
             ]
@@ -247,11 +252,12 @@ def ensure_folder() -> Path:
     try:
         tip = config.delvek_dir() / "fairplay-folder.txt"
         tip.write_text(
-            f"FairPlay is not inside Delvek or the script.\n"
+            f"FairPlay is not the DELvEK app.\n"
             f"On-device folder: Documents/{FOLDER_NAME}\n"
-            f"iOS {MIN_IOS}+ only — decrypt runs only from that folder\n"
-            f"(no decrypt.team / no DELvEK open after queue).\n"
-            f"Inject: Documents/{FOLDER_NAME}/deps/{IAP_DYLIB}\n",
+            f"iOS {MIN_IOS}+ — after queue, delvek runs deps/fp-run here\n"
+            f"(Store download + FairPlayedCore; no decrypt.team / no DELvEK).\n"
+            f"Inject: Documents/{FOLDER_NAME}/deps/{IAP_DYLIB}\n"
+            f"Runner: Documents/{FOLDER_NAME}/deps/fp-run\n",
             encoding="utf-8",
         )
     except OSError:
@@ -329,12 +335,12 @@ def save_account(
         "has2FA": bool(code),
         "hasGrandSlamSession": bool(clean_session),
         # Password/2FA ride on inbox jobs only. session = GrandSlam keychain
-        # (adsid / GsIdmsToken). Decrypt runs only from this folder on iOS 27+.
+        # (adsid / GsIdmsToken). Decrypt runs via deps/fp-run in this folder.
         "note": (
             "Password/2FA ride on inbox jobs only, not this file. "
             "session holds GrandSlam tokens (adsid/GsIdmsToken) like a mini "
-            "keychain. FairPlay decrypt runs only from Documents/"
-            f"{FOLDER_NAME}."
+            "keychain. FairPlay decrypt runs via Documents/"
+            f"{FOLDER_NAME}/deps/fp-run."
         ),
         **{k: v for k, v in prev.items() if k in ("createdAt",)},
     }
@@ -376,7 +382,7 @@ def build_job(
         "minIOS": MIN_IOS,
         "createdAt": int(time.time()),
         "folder": f"Documents/{FOLDER_NAME}",
-        "runsInShell": False,
+        "runsInShell": True,
         "runsInDelvekApp": False,
         "appleId": email,
         "password": password,
@@ -410,7 +416,7 @@ def save_job(job: dict[str, Any]) -> Path:
 
 
 def queue(job: dict[str, Any]) -> Path:
-    """Write Apple ID job into the FairPlay folder — no app launch, no shell decrypt."""
+    """Write Apple ID job into the FairPlay folder — no DELvEK app launch."""
     save_account(
         apple_id=str(job.get("appleId") or ""),
         password=str(job.get("password") or ""),
