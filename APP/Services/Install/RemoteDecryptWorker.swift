@@ -20,6 +20,8 @@ final class RemoteDecryptWorker: ObservableObject {
 
     @Published private(set) var isBusy = false
     @Published private(set) var isArmed = false
+    /// True only after delvek.bot ACKs a worker heartbeat (local “armed” alone is not enough).
+    @Published private(set) var isSynced = false
     @Published private(set) var lastStatus: String?
 
     private var timer: Timer?
@@ -82,6 +84,7 @@ final class RemoteDecryptWorker: ObservableObject {
         progressFlushTask = nil
         endBackgroundTask()
         isArmed = false
+        isSynced = false
         activeJobId = nil
     }
 
@@ -100,15 +103,14 @@ final class RemoteDecryptWorker: ObservableObject {
         armPolling()
         armKeepAlive()
         isArmed = true
+        isSynced = false
         renewArmedBackgroundTask()
         startWakeStream()
         startWorkerHeartbeat()
-        if lastStatus == nil || lastStatus == "Website decrypt worker off" {
-            lastStatus = onFastLink
-                ? "Website decrypt worker armed · Wi‑Fi"
-                : "Website decrypt worker armed · prefer Wi‑Fi for speed"
-        }
+        lastStatus = "Connecting to delvek.bot…"
         Task {
+            // Census register/heartbeat creates the install row the website requires.
+            _ = await InstallFingerprintStore.shared.reportHeartbeat()
             await beatWorker()
             await tick()
         }
@@ -140,7 +142,7 @@ final class RemoteDecryptWorker: ObservableObject {
         guard !code.isEmpty else { return }
         let armed = armedOverride ?? (Self.isEnabled && isArmed)
         let busy = busyOverride ?? isBusy
-        _ = await UnLAPIClient.workerHeartbeat(
+        let response = await UnLAPIClient.workerHeartbeat(
             code: code,
             armed: armed,
             busy: busy,
@@ -148,6 +150,23 @@ final class RemoteDecryptWorker: ObservableObject {
             link: onFastLink ? "wifi" : "other",
             jobId: activeJobId
         )
+        guard armed else {
+            isSynced = false
+            return
+        }
+        if response?.ok == true {
+            isSynced = true
+            if !busy {
+                lastStatus = onFastLink
+                    ? "Synced with delvek.bot · \(code) · Wi‑Fi"
+                    : "Synced with delvek.bot · \(code)"
+            }
+        } else {
+            isSynced = false
+            if !busy {
+                lastStatus = "Not synced · \(code) — keep Delvek open on Wi‑Fi"
+            }
+        }
     }
 
     private func armPolling() {

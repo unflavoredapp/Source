@@ -164,6 +164,23 @@ module.exports = function mountWebDecryptWorker(deps) {
     return { online, busy, armed };
   }
 
+  /** Prefer the requested code when it is armed+online; else any armed online phone. */
+  function pickArmedOnlineWorkerCode(db, preferred, now = Date.now()) {
+    const pref = normalizeCode(preferred || '');
+    if (pref && db.installs[pref]) {
+      const worker = db.installs[pref].worker;
+      if (workerIsOnline(worker, now) && worker.armed) return pref;
+    }
+    let busyFallback = null;
+    for (const [code, install] of Object.entries(db.installs || {})) {
+      const worker = install && install.worker;
+      if (!workerIsOnline(worker, now) || !worker.armed) continue;
+      if (!worker.busy) return code;
+      if (!busyFallback) busyFallback = code;
+    }
+    return busyFallback;
+  }
+
   function touchPhoneWorker(db, code, body = {}, req) {
     const key = normalizeCode(code);
     if (!db.installs[key]) {
@@ -718,11 +735,19 @@ module.exports = function mountWebDecryptWorker(deps) {
       return res.status(400).json({ error: 'missing_adam_id', message: 'Pick an App Store app first' });
     }
     const db = loadDb();
+    const requestedCode = code;
+    // If the pinned owner code never registered (or is offline), route to any
+    // armed+online phone worker so a reminted DEVICE PASS still receives jobs.
+    const armedOnline = pickArmedOnlineWorkerCode(db, code);
+    if (armedOnline) {
+      code = armedOnline;
+    }
     // Require a known install so we don't queue into the void.
     if (!db.installs[code] && !db.licenses[code]) {
       return res.status(404).json({
         error: 'install_not_found',
-        message: copy.notCheckedIn
+        message: copy.notCheckedIn,
+        expectedCode: requestedCode
       });
     }
     if (isBanned(db, code)) {
@@ -959,13 +984,15 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (workerBrandForReq(req) === 'delvek') {
       return {
         needCode: `Provide the DB-… license from Delvek Settings on your phone`,
-        notCheckedIn: `That license has not checked in yet — open Delvek on the phone first`,
+        notCheckedIn: `Owner phone has not synced to delvek.bot yet — open Delvek, leave Website decrypt worker ON, and keep the app open until Settings shows Synced`,
+        workerOffline: `Owner phone is offline — open Delvek with Website decrypt worker ON (Wi‑Fi)`,
         banned: `This Delvek license is banned`
       };
     }
     return {
       needCode: `Provide the license from ${app} Settings on your phone`,
       notCheckedIn: `That license has not checked in yet — open ${app} on the phone first`,
+      workerOffline: `Phone worker is offline — open ${app} with the website decrypt worker ON`,
       banned: `This license is banned`
     };
   }

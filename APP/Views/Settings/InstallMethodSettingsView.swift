@@ -639,12 +639,12 @@ struct InstallMethodSettingsView: View {
             if webDecryptWorker {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(webDecrypt.isBusy ? Color.orange : (webDecrypt.isArmed && keepAlive ? Color.green : Color.secondary))
+                        .fill(webDecryptStatusDot)
                         .frame(width: 8, height: 8)
                     Text(webDecryptStatusLine)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(3)
                 }
                 .padding(.leading, 50)
             }
@@ -654,6 +654,13 @@ struct InstallMethodSettingsView: View {
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(hairline, lineWidth: 1))
     }
 
+    private var webDecryptStatusDot: Color {
+        if webDecrypt.isBusy { return .orange }
+        if webDecrypt.isSynced && keepAlive { return .green }
+        if webDecrypt.isArmed { return .yellow }
+        return .secondary
+    }
+
     private var webDecryptStatusLine: String {
         if !keepAlive {
             return "Turn on “Finish installs in background” so the worker can stay alive."
@@ -661,8 +668,11 @@ struct InstallMethodSettingsView: View {
         if webDecrypt.isBusy {
             return webDecrypt.lastStatus ?? "Working…"
         }
+        if webDecrypt.isSynced {
+            return webDecrypt.lastStatus ?? "Synced with delvek.bot"
+        }
         if webDecrypt.isArmed {
-            return webDecrypt.lastStatus ?? "Armed · polling every 12s"
+            return webDecrypt.lastStatus ?? "Armed · waiting for delvek.bot sync…"
         }
         return "Off"
     }
