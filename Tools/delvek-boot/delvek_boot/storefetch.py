@@ -24,7 +24,9 @@ from . import config, storeauth
 
 ProgressFn = Callable[[str], None]
 
-NATIVE_FAST = "https://auth.itunes.apple.com/auth/v1/native/fast/"
+# decryptipa uses no trailing slash; blacktop uses with. Prefer without first.
+NATIVE_FAST = "https://auth.itunes.apple.com/auth/v1/native/fast"
+NATIVE_FAST_SLASH = NATIVE_FAST + "/"
 AUTHENTICATE = (
     "https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate"
 )
@@ -108,6 +110,13 @@ def _opener() -> urllib.request.OpenerDirector:
     )
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Surface 3xx to the caller (decryptipa / ipatool login style)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
 def _http(
     method: str,
     url: str,
@@ -115,6 +124,7 @@ def _http(
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
     timeout: float = 90.0,
+    follow_redirects: bool = True,
     _hops: int = 0,
 ) -> tuple[int, dict[str, str], bytes]:
     u = urllib.parse.urlsplit(url)
@@ -127,6 +137,7 @@ def _http(
         method=method.upper(),
         headers=hdrs,
     )
+
     def _pack_headers(msg) -> dict[str, Any]:
         """Preserve every Set-Cookie (dict collapse would keep only the last)."""
         out: dict[str, Any] = {}
@@ -143,16 +154,30 @@ def _http(
             out["Set-Cookie"] = cookies
         return out
 
+    # Login must NOT auto-follow: pod 301 Set-Cookie has to merge into our jar
+    # before the next POST (decryptipa URLSession + ipatool NoRedirects).
+    if follow_redirects:
+        opener = _opener()
+    else:
+        opener = urllib.request.build_opener(
+            _NoRedirect(),
+            urllib.request.HTTPSHandler(context=_tls()),
+        )
+
     try:
-        with _opener().open(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             return int(resp.status), _pack_headers(resp.headers), resp.read()
     except urllib.error.HTTPError as e:
         raw = e.read() if hasattr(e, "read") else b""
         hdrs_out = _pack_headers(e.headers)
         code = int(e.code)
-        # Redirect handler may still raise (e.g. hop limit); follow Location
-        # manually while preserving method + body for Apple pods.
-        if code in _REDIRECT_CODES and _hops < _MAX_REDIRECTS:
+        # Downloads: follow Location while preserving method + body for pods.
+        # Login passes follow_redirects=False and handles hops in `_post`.
+        if (
+            follow_redirects
+            and code in _REDIRECT_CODES
+            and _hops < _MAX_REDIRECTS
+        ):
             loc = _header(hdrs_out, "Location")
             if loc:
                 next_url = urllib.parse.urljoin(url, loc)
@@ -164,6 +189,7 @@ def _http(
                         headers=hdrs,
                         body=body,
                         timeout=timeout,
+                        follow_redirects=True,
                         _hops=_hops + 1,
                     )
         return code, hdrs_out, raw
@@ -221,18 +247,24 @@ def _store_headers(
     store_front: str = "143441-1,34",
     extra: dict[str, str] | None = None,
     use_anisette: bool = True,
+    for_login: bool = False,
 ) -> dict[str, str]:
     """Build Store headers. Anisette is optional — burned public OTPs often 403."""
-    # Match ipatool + decryptipa classic: plist body + Configurator UA.
-    # decryptipa notes empty HTTP 403 usually means an unsigned / unattested
-    # request — stripping anisette on attempt=2 is therefore a last resort.
+    # Unsigned Configurator login (decryptipa / blacktop / ipatool-cf):
+    # Content-Type is form-urlencoded even though the body is an XML plist.
+    # Signed ipatool uses application/x-apple-plist + SAP; we are unsigned.
     headers = {
-        "Content-Type": "application/x-apple-plist",
-        "Accept": "application/xml",
+        "Content-Type": (
+            "application/x-www-form-urlencoded"
+            if for_login
+            else "application/x-apple-plist"
+        ),
+        "Accept": "application/xml" if for_login else "*/*",
         "User-Agent": USER_AGENT,
-        "X-Apple-Client-Application": "Software",
         "X-Apple-Store-Front": store_front,
     }
+    if for_login:
+        headers["X-Apple-Client-Application"] = "Software"
     if use_anisette and anisette:
         md = anisette.get("X-Apple-I-MD") or anisette.get("X-Apple-AMD") or ""
         mdm = anisette.get("X-Apple-I-MD-M") or anisette.get("X-Apple-AMD-M") or ""
@@ -251,13 +283,15 @@ def _store_headers(
 
 
 def _auth_body(email: str, password: str, code: str, guid: str, attempt: int) -> bytes:
-    # ipatool / blacktop / decryptipa classic: no createSession on Configurator
-    # plist authenticate — only appleId, attempt, guid, password(+code), rmp, why.
+    # decryptipa classic / blacktop: appleId, attempt, guid, password(+code), rmp, why.
+    # ipatool-cf also sends createSession=true with form-urlencoded — include it;
+    # Apple ignores unknowns and several unsigned clients need the session flag.
     digits = "".join(ch for ch in (code or "") if ch.isascii() and ch.isdigit())
     return _plist_body(
         {
             "appleId": email,
             "attempt": str(attempt),
+            "createSession": "true",
             "guid": guid,
             "password": password + digits,
             "rmp": "0",
@@ -267,14 +301,12 @@ def _auth_body(email: str, password: str, code: str, guid: str, attempt: int) ->
 
 
 def _normalize_login_url(url: str) -> str:
-    """Ensure native/fast keeps its trailing slash (Apple 301/404 without it)."""
+    """Normalize login URLs. Native/fast: prefer no trailing slash (decryptipa)."""
     u = (url or "").strip()
     if not u.startswith("https://"):
         return u
-    if "native/fast" in u and not u.rstrip("/").endswith("native/fast"):
-        return u
     if u.rstrip("/").endswith("auth/v1/native/fast"):
-        return u.rstrip("/") + "/"
+        return u.rstrip("/")
     return u
 
 
@@ -510,18 +542,25 @@ def login(
             body = _auth_body(email, password, otp, guid, attempt)
             extra = {"Cookie": cookies} if cookies else None
             headers = _store_headers(
-                ani, use_anisette=use_anisette and bool(ani), extra=extra
+                ani,
+                use_anisette=use_anisette and bool(ani),
+                extra=extra,
+                for_login=True,
             )
+            # Never auto-follow: merge Set-Cookie then re-POST (decryptipa).
             status, resp_headers, raw = _http(
-                "POST", endpoint, headers=headers, body=body, timeout=60
+                "POST",
+                endpoint,
+                headers=headers,
+                body=body,
+                timeout=60,
+                follow_redirects=False,
             )
             plist = _loads_plist(raw)
             customer = str(plist.get("customerMessage") or "")
             failure = str(plist.get("failureType") or "")
-            # Keep cookies only from useful answers on this host.
-            if status == 200 or customer or (failure and failure != "-5000") or (
-                plist and status not in (204, 301, 302, 303, 404)
-            ):
+            # Always keep challenge / pod cookies from login hops.
+            if status in _REDIRECT_CODES or status == 200 or customer or failure or plist:
                 cookies = _merge_cookies(cookies, resp_headers)
 
             if customer == "MZFinance.BadLogin.Configurator_message":
@@ -675,6 +714,7 @@ def login(
                             allow_mirrors=allow_mirrors,
                         )
                 if "authenticate" in endpoint and allow_mirrors:
+                    # Poisoned jar can make buy answer 301 with no Location.
                     cookies = ""
                     for mirror in AUTHENTICATE_MIRRORS:
                         m = _normalize_login_url(mirror)
@@ -703,6 +743,35 @@ def login(
                     + (f" → {loc}" if loc else " (no Location)")
                 )
                 return ("reject", None, endpoint)
+
+            # native/fast: Apple 404s one slash shape; try the other once.
+            if (
+                status == 404
+                and not plist
+                and "native/fast" in endpoint
+            ):
+                alt_native = (
+                    NATIVE_FAST_SLASH
+                    if not endpoint.endswith("/")
+                    else NATIVE_FAST
+                )
+                alt_key = alt_native.rstrip("/")
+                if alt_key not in visited:
+                    visited.add(alt_key)
+                    if progress:
+                        progress(
+                            f"Store login native slash retry "
+                            f"({urllib.parse.urlsplit(alt_native).path})…"
+                        )
+                    return _post(
+                        alt_native,
+                        attempt,
+                        otp,
+                        use_anisette=use_anisette,
+                        allow_bare=allow_bare,
+                        allow_anisette=allow_anisette,
+                        allow_mirrors=allow_mirrors,
+                    )
 
             if status in (204, 403, 404, 503) and not plist:
                 last = StoreFetchError(
@@ -778,6 +847,7 @@ def login(
     endpoints = [
         _normalize_login_url(AUTHENTICATE),
         _normalize_login_url(NATIVE_FAST),
+        _normalize_login_url(NATIVE_FAST_SLASH),
     ]
 
     # Preset OTP (rare): attempt=2 only on legacy authenticate.
