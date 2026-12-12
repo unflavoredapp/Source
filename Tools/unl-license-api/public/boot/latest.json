@@ -1,8 +1,8 @@
 {
   "name": "delvek-boot",
-  "version": "0.3.42",
-  "sha256": "0abe867ad5c76af9d2633fe1615f2b3dd738a0843c82df4c03b22455b36158f9",
-  "bytes": 495448,
+  "version": "0.3.43",
+  "sha256": "3e84977b1f89459db74c5d79cbd0e1759704d8323f5fe75fe5d284f086624fcf",
+  "bytes": 495718,
   "install": "https://delvek.bot/boot/install.sh",
   "zip": "https://delvek.bot/boot/delvek-boot.zip",
   "mirrors": [
