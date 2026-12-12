@@ -626,15 +626,73 @@ module.exports = function mountWebDecryptWorker(deps) {
     return true;
   }
 
+  /** Brand tag for Safari’s “Do you want to download …” sheet. */
+  function downloadBrandTagForReq(req) {
+    const host = String(
+      (req && (req.get('x-forwarded-host') || req.get('host'))) || ''
+    )
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (host.includes('delvek.bot')) return '[DELvEK.BoT]';
+    return '';
+  }
+
+  /**
+   * Delvek: `uNYouTube21.49.5[DELvEK.BoT].ipa` (uN + app + version + brand, no “decrypted”).
+   * Other hosts: keep a sanitized .ipa name (no JSON suffix).
+   */
+  function artifactDownloadName(job, brandTag = '') {
+    const meta = (job && job.meta) || {};
+    const app = String(meta.trackName || '')
+      .replace(/[^\w.\-]+/g, '')
+      .replace(/\.+$/g, '');
+    const version = String(meta.versionString || '').replace(/[^\w.\-]+/g, '');
+    const tag = String(brandTag || '');
+    if (tag) {
+      // e.g. uNYouTube21.49.5[DELvEK.BoT].ipa
+      return `uN${app}${version}${tag}.ipa`;
+    }
+    let name = meta.fileName
+      ? String(meta.fileName)
+      : `${app || 'app'}${version ? `_${version}` : ''}.ipa`;
+    name = name
+      .replace(/\[DELvEK\.BoT\]/gi, '')
+      .replace(/[^\w.\[\]\-]+/g, '_')
+      .replace(/\.json$/i, '');
+    if (!/\.ipa$/i.test(name)) name += '.ipa';
+    return name.replace(/(\.ipa)+$/i, '.ipa') || 'app.ipa';
+  }
+
+  function brandedWebIpaName(job) {
+    return artifactDownloadName(job, '[DELvEK.BoT]');
+  }
+
+  /** Swap phone upload names (…-decrypted.ipa) for the public uN… brand name. */
+  function rewriteBrandedIpaText(text, job) {
+    if (text == null || text === '') return text;
+    const branded = brandedWebIpaName(job);
+    let out = String(text);
+    const metaName = job && job.meta && job.meta.fileName ? String(job.meta.fileName) : '';
+    if (metaName && metaName !== branded) {
+      out = out.split(metaName).join(branded);
+    }
+    out = out.replace(/[\w.\-]+-decrypted\.ipa(?:\.json)?/gi, branded);
+    return out;
+  }
+
   function publicJobLogs(job) {
     const history = Array.isArray(job && job.history) ? job.history : [];
     return history.slice(-300).map((row) => {
       const at = row && row.at ? String(row.at) : null;
       const phase = row && row.phase != null ? String(row.phase) : null;
       const status = row && row.status != null ? String(row.status) : null;
-      const message = row && row.message != null
+      let message = row && row.message != null
         ? String(row.message)
         : (row && row.error ? String(row.error) : null);
+      if (job && job.source === 'web' && message) {
+        message = rewriteBrandedIpaText(message, job);
+      }
       const percent = row && row.percent != null && Number.isFinite(Number(row.percent))
         ? Number(row.percent)
         : null;
@@ -680,6 +738,10 @@ module.exports = function mountWebDecryptWorker(deps) {
     const live = (job.phase === 'uploading' || job.status === 'running')
       ? readUploadProgress(job.id)
       : null;
+    const webBrand = job.source === 'web';
+    const brandedName = webBrand ? brandedWebIpaName(job) : null;
+    const rawProgress = (live && live.progressMessage) || meta.progressMessage || null;
+    const rawFile = (live && live.fileName) || meta.fileName || null;
     return {
       id: job.id,
       type: job.type,
@@ -696,12 +758,12 @@ module.exports = function mountWebDecryptWorker(deps) {
         trackName: meta.trackName || null,
         versionString: meta.versionString || null,
         versionId: meta.versionId || null,
-        progressMessage: (live && live.progressMessage) || meta.progressMessage || null,
+        progressMessage: webBrand ? rewriteBrandedIpaText(rawProgress, job) : rawProgress,
         progressPercent: meta.progressPercent != null ? meta.progressPercent : null,
         uploadPercent: live && live.uploadPercent != null
           ? live.uploadPercent
           : (meta.uploadPercent != null ? meta.uploadPercent : null),
-        fileName: (live && live.fileName) || meta.fileName || null,
+        fileName: brandedName || rawFile,
         fileBytes: live && live.fileBytes != null
           ? live.fileBytes
           : (meta.fileBytes != null ? meta.fileBytes : null),
@@ -952,44 +1014,6 @@ module.exports = function mountWebDecryptWorker(deps) {
       clearInterval(timer);
     });
   });
-
-  /** Brand tag for Safari’s “Do you want to download …” sheet. */
-  function downloadBrandTagForReq(req) {
-    const host = String(
-      (req && (req.get('x-forwarded-host') || req.get('host'))) || ''
-    )
-      .split(',')[0]
-      .trim()
-      .toLowerCase();
-    if (host.includes('delvek.bot')) return '[DELvEK.BoT]';
-    return '';
-  }
-
-  /**
-   * Delvek: `uNYouTube21.49.5[DELvEK.BoT].ipa` (uN + app + version + brand, no “decrypted”).
-   * Other hosts: keep a sanitized .ipa name (no JSON suffix).
-   */
-  function artifactDownloadName(job, brandTag = '') {
-    const meta = (job && job.meta) || {};
-    const app = String(meta.trackName || '')
-      .replace(/[^\w.\-]+/g, '')
-      .replace(/\.+$/g, '');
-    const version = String(meta.versionString || '').replace(/[^\w.\-]+/g, '');
-    const tag = String(brandTag || '');
-    if (tag) {
-      // e.g. uNYouTube21.49.5[DELvEK.BoT].ipa
-      return `uN${app}${version}${tag}.ipa`;
-    }
-    let name = meta.fileName
-      ? String(meta.fileName)
-      : `${app || 'app'}${version ? `_${version}` : ''}.ipa`;
-    name = name
-      .replace(/\[DELvEK\.BoT\]/gi, '')
-      .replace(/[^\w.\[\]\-]+/g, '_')
-      .replace(/\.json$/i, '');
-    if (!/\.ipa$/i.test(name)) name += '.ipa';
-    return name.replace(/(\.ipa)+$/i, '.ipa') || 'app.ipa';
-  }
 
   app.get(['/v1/web/decrypt/:id/download', '/web/decrypt/:id/download'], (req, res) => {
     const id = String(req.params.id || '').trim();
@@ -1351,7 +1375,10 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
     clearUploadProgress(id);
     const now = new Date().toISOString();
-    let safeName = String(fileName || 'decrypted.ipa').replace(/[^\w.\-]+/g, '_').replace(/\.json$/i, '');
+    const brandTag = downloadBrandTagForReq(req);
+    let safeName = brandTag
+      ? artifactDownloadName(job, brandTag)
+      : String(fileName || 'app.ipa').replace(/[^\w.\-]+/g, '_').replace(/\.json$/i, '');
     if (!/\.ipa$/i.test(safeName)) safeName += '.ipa';
     safeName = safeName.replace(/(\.ipa)+$/i, '.ipa');
     job.history = Array.isArray(job.history) ? job.history : [];

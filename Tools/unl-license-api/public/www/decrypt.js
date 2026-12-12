@@ -2582,6 +2582,18 @@ body {
     `}
   }
 
+  function rewriteBrandedIpaText(text, jobOrMeta) {
+    if (text == null || text === '') return text;
+    const branded = ipaDownloadName(jobOrMeta);
+    let out = String(text);
+    const meta = (jobOrMeta && jobOrMeta.meta) ? jobOrMeta.meta : (jobOrMeta || {});
+    const metaName = meta.fileName ? String(meta.fileName) : '';
+    if (metaName && metaName !== branded) out = out.split(metaName).join(branded);
+    // Phone upload names: bundle_version_evid-decrypted.ipa
+    out = out.replace(/[\\w.\\-]+-decrypted\\.ipa(?:\\.json)?/gi, branded);
+    return out;
+  }
+
   async function triggerIpaDownload(downloadPath, jobOrName) {
     const fileName = (typeof jobOrName === 'string' && jobOrName)
       ? jobOrName
@@ -2794,12 +2806,13 @@ body {
       else runPhaseLabel.textContent = STAGE_LABELS[stagesActive] || 'Working';
     }
     if (runFile) {
-      if (completed && job.meta && job.meta.fileName) {
-        runFile.textContent = String(job.meta.fileName);
-      } else if (completed && job.meta && (job.meta.trackName || job.meta.versionString)) {
-        runFile.textContent = [job.meta.trackName, job.meta.versionString].filter(Boolean).join('_') + '-decrypted.ipa';
+      const branded = ipaDownloadName(job);
+      if (completed) {
+        runFile.textContent = branded;
       } else if (!failed && job.meta && job.meta.progressMessage) {
-        runFile.textContent = String(job.meta.progressMessage);
+        runFile.textContent = rewriteBrandedIpaText(String(job.meta.progressMessage), job);
+      } else if (!failed && (job.meta && (job.meta.trackName || job.meta.versionString))) {
+        runFile.textContent = 'Uploading ' + branded + '…';
       } else {
         runFile.textContent = '';
       }
@@ -2921,14 +2934,15 @@ body {
     return n;
   }
 
-  function appendLogLines(logs) {
+  function appendLogLines(logs, jobForBrand) {
     if (!Array.isArray(logs) || !logs.length) return;
     logPanel.hidden = false;
     let added = false;
     logs.forEach((row) => {
       if (!row) return;
-      const msg = row.message || row.error || [row.phase, row.status].filter(Boolean).join(' · ');
+      let msg = row.message || row.error || [row.phase, row.status].filter(Boolean).join(' · ');
       if (!msg) return;
+      if (jobForBrand) msg = rewriteBrandedIpaText(msg, jobForBrand);
       const key = [row.at || '', row.phase || '', row.status || '', msg].join('|');
       if (seenLogKeys.has(key)) return;
       seenLogKeys.add(key);
@@ -2960,27 +2974,27 @@ body {
 
   function applyJobUpdate(data) {
     const job = (data && data.job) || {};
-    appendLogLines(job.logs || []);
+    appendLogLines(job.logs || [], job);
     if (job.meta && job.meta.progressMessage) {
       appendLogLines([{
         at: job.updatedAt,
         phase: job.phase,
         status: job.status,
-        message: job.meta.progressMessage,
+        message: rewriteBrandedIpaText(job.meta.progressMessage, job),
         // Skip overall % while chunk-uploading — API reports a pinned 99.
         percent: job.meta.uploadPercent != null ? null : job.meta.progressPercent,
         uploadPercent: job.meta.uploadPercent
-      }]);
+      }], job);
     } else if (job.meta && job.meta.uploadPercent == null && job.meta.progressPercent != null) {
       monotonicPercent(job.meta.progressPercent);
     }
     // Chunk bar must use upload/chunk % only — never the overall job percent
     // (that was pinning both bars at ~99% while chunks were still mid-upload).
     if (job.meta && job.meta.uploadPercent != null) {
-      const parsed = parseChunkProgress(job.meta.progressMessage || '');
+      const parsed = parseChunkProgress(rewriteBrandedIpaText(job.meta.progressMessage || '', job));
       setUploadMeter(job.meta.uploadPercent, parsed.label || 'Upload');
     } else if (job.meta && job.meta.progressMessage) {
-      const parsed = parseChunkProgress(job.meta.progressMessage);
+      const parsed = parseChunkProgress(rewriteBrandedIpaText(job.meta.progressMessage, job));
       if (parsed.pct != null) setUploadMeter(parsed.pct, parsed.label || 'Upload');
     }
     const phase = job.phase || job.status || '…';

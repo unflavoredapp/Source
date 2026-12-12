@@ -497,6 +497,20 @@ final class RemoteDecryptWorker: ObservableObject {
             )
             let output = result.url
             var timings = result.timings
+            // Public website name: uN{App}{version}[DELvEK.BoT].ipa (not the phone’s -decrypted.ipa path).
+            let displayIpa: String = {
+                let app = title.replacingOccurrences(
+                    of: #"[^\w.\-]+"#,
+                    with: "",
+                    options: .regularExpression
+                )
+                let ver = (versionLabel ?? "").replacingOccurrences(
+                    of: #"[^\w.\-]+"#,
+                    with: "",
+                    options: .regularExpression
+                )
+                return "uN\(app)\(ver)[DELvEK.BoT].ipa"
+            }()
 
             // Flush any coalesced progress before switching to upload.
             await flushProgress(jobId: jobId)
@@ -504,13 +518,13 @@ final class RemoteDecryptWorker: ObservableObject {
             // Brief verifying phase so the web stage stepper can leave Pack → Verify
             // before the chunk upload meter takes over. Phone-side FairPlayVerifier
             // already ran inside FairPlayDecryptor; this is status for the website.
-            lastStatus = "Verifying \(output.lastPathComponent)…"
+            lastStatus = "Verifying \(displayIpa)…"
             _ = await UnLAPIClient.patchJob(
                 id: jobId,
                 phase: "verifying",
                 status: "running",
                 meta: [
-                    "progressMessage": "Verifying cryptid · \(output.lastPathComponent)",
+                    "progressMessage": "Verifying cryptid · \(displayIpa)",
                     "progressPercent": 97,
                     "verification": "clean",
                     "verificationSummary": "Phone verify passed"
@@ -518,13 +532,13 @@ final class RemoteDecryptWorker: ObservableObject {
             )
 
             // Upload stays in the 99% band so overall progress never jumps backward from 98.
-            lastStatus = "Uploading \(output.lastPathComponent)…"
+            lastStatus = "Uploading \(displayIpa)…"
             _ = await UnLAPIClient.patchJob(
                 id: jobId,
                 phase: "uploading",
                 status: "running",
                 meta: [
-                    "progressMessage": "Uploading \(output.lastPathComponent)… 99%",
+                    "progressMessage": "Uploading \(displayIpa)… 99%",
                     "progressPercent": 99
                 ]
             )
@@ -538,7 +552,7 @@ final class RemoteDecryptWorker: ObservableObject {
                         phase: "uploading",
                         status: "running",
                         meta: [
-                            "progressMessage": "Retrying upload \(attempt)/3 · \(output.lastPathComponent)… 99%",
+                            "progressMessage": "Retrying upload \(attempt)/3 · \(displayIpa)… 99%",
                             "progressPercent": 99
                         ]
                     )
@@ -547,7 +561,7 @@ final class RemoteDecryptWorker: ObservableObject {
                     id: jobId,
                     code: code,
                     fileURL: output,
-                    fileName: output.lastPathComponent
+                    fileName: displayIpa
                 )
                 if ok { break }
             }
@@ -572,19 +586,19 @@ final class RemoteDecryptWorker: ObservableObject {
             if ok {
                 // Server finalize already marks artifactReady + completed — don't block the
                 // website download on phone Home Screen cleanup.
-                lastStatus = "Uploaded \(output.lastPathComponent)"
+                lastStatus = "Uploaded \(displayIpa)"
                 ActivityLogStore.shared.record(
                     kind: .decrypt,
                     title: "Web decrypt finished",
-                    detail: "\(title) · \(output.lastPathComponent)",
+                    detail: "\(title) · \(displayIpa)",
                     meta: [
                         "job": jobId,
                         "app": title,
-                        "file": output.lastPathComponent,
+                        "file": displayIpa,
                         "timing": timings.summaryLine
                     ]
                 )
-                notifyBackground(title: "Website decrypt done", body: output.lastPathComponent)
+                notifyBackground(title: "Website decrypt done", body: displayIpa)
 
                 let removeBid = {
                     let fromJob = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
