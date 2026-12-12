@@ -20,17 +20,18 @@ That line SHA-checks the zip, Python **imports** the package from it, and places
 delvek --update
 ```
 
-Or from the home menu → **[2] Update**. Force a reinstall of the published build: `delvek --force-update`.
+Or from the home menu → **[3] Update**. Force a reinstall of the published build: `delvek --force-update`.
 
 ## Home
 
 | Option | Access |
 |---|---|
 | **1 · Decrypt** | DB Identity · App Store URL or name → versions → FairPlay / decrypt.team |
-| **2 · Update** | Self-update delvek-boot from latest.json |
+| **2 · Apple ID** | Add/Replace / Remove · GrandSlam · `FairPlayedWork/credentials.json` |
+| **3 · Update** | Self-update delvek-boot from latest.json |
 | **q · Quit** | Exit |
 
-`delvek --guest` / `delvek --login` set the session mode before the home menu. Decrypt always asks you to Login when needed.
+`delvek --guest` / `delvek --login` set the session mode before the home menu. Decrypt always asks you to Login when needed. Saved Apple ID credentials are reused for FairPlay when present.
 
 ### Certificates
 
@@ -71,11 +72,16 @@ After `python3 Tools/delvek-boot/build_zip.py`:
 ## Flow
 
 ```
+home  →  Apple ID (optional)
+            └─ Add/Replace → GrandSlam → account.json + credentials.json (chmod 600)
+            └─ Remove → clear account.json + credentials.json
+
 home  →  Decrypt
             ├─ App Store URL or app name → search → pick app (exact match skips)
             ├─ pick version
             ├─ On-device FairPlay (iOS 27+) → Documents/FairPlayedWork
-            │     Apple ID → GrandSlam SRP → request 2FA if needed
+            │     reuse credentials.json if present (else prompt)
+            │     → GrandSlam SRP → request 2FA if needed
             │     → save session (adsid/GsIdmsToken) → inbox job
             │     → storefetch (native/fast) + build deps/fp-run
             │     → unpack / mremap decrypt / pack → out/*.ipa
@@ -83,7 +89,7 @@ home  →  Decrypt
             └─ Decrypt remote (pre-iOS 27) → decrypt.team worker
 ```
 
-**FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency (not the DELvEK app). `account.json` keeps the Apple ID plus GrandSlam session tokens (`adsid` / `GsIdmsToken`) like a mini keychain — password is never stored there. On iOS 27+, after the inbox queue, delvek runs **`deps/fp-run`** from that folder (`runsInShell`): Store login/download via anisette, then FairPlayedCore unpack/decrypt/pack into `out/`. Pre-iOS 27 falls back to decrypt.team.
+**FairPlay folder:** `Documents/FairPlayedWork/` — same role as the in-app work dir. Standalone on-device dependency (not the DELvEK app). `account.json` keeps the Apple ID plus GrandSlam session tokens (`adsid` / `GsIdmsToken`). `credentials.json` stores email + password (chmod 600) from the home **Apple ID** screen and is reused by Decrypt. On iOS 27+, after the inbox queue, delvek runs **`deps/fp-run`** from that folder (`runsInShell`): Store login/download via anisette, then FairPlayedCore unpack/decrypt/pack into `out/`. Pre-iOS 27 falls back to decrypt.team.
 
 **Certificates drop folder:** `Documents/Delvek/certificates/` — drop a `.zip` (or `.p12` + `.mobileprovision`/`.mp` + `password.txt`), then use Certificates refresh when attaching.
 

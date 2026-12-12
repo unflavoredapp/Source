@@ -309,11 +309,14 @@ def screen_certs(script: list[str] | None) -> None:
 
 
 def screen_home(script: list[str] | None) -> str | None:
-    """Home menu. Returns decrypt / update, or None to quit."""
+    """Home menu. Returns decrypt / apple-id / update, or None to quit."""
     while True:
+        saved = fairplay.saved_apple_id()
+        apple_label = saved if saved else "add account"
         out("What would you like to do?")
         out("[1] Decrypt")
-        out("[2] Update")
+        out(f"[2] Apple ID  {DIM}{apple_label}{RESET}")
+        out("[3] Update")
         out("[q] Quit")
         raw = prompt("> ", script)
         if raw.lower() in ("q", "quit"):
@@ -329,13 +332,122 @@ def screen_home(script: list[str] | None) -> str | None:
                 out(f"{RED}No keyboard yet (install ran from a pipe).{RESET}")
                 out(f"Type:  {WHITE}{BOLD}delvek{RESET}")
                 return None
-            out(f"{RED}Pick 1–2 or q{RESET}")
+            out(f"{RED}Pick 1–3 or q{RESET}")
             continue
         if raw == "1":
             return "decrypt"
         if raw == "2":
+            return "apple-id"
+        if raw == "3":
             return "update"
-        out(f"{RED}Pick 1–2 or q{RESET}")
+        out(f"{RED}Pick 1–3 or q{RESET}")
+
+
+def _grandslam_signin(
+    script: list[str] | None,
+    *,
+    email: str,
+    password: str,
+) -> tuple[str, str, str] | None:
+    """GrandSlam SRP → optional 2FA. Saves account.json + credentials.json."""
+    out(f"{DIM}Signing in to Apple…{RESET}")
+    try:
+        session = storeauth.begin_login(email, password)
+    except storeauth.AuthError as e:
+        out(f"{RED}{e}{RESET}")
+        return None
+    code = ""
+    if session.needs_2fa:
+        out(f"{DIM}{session.message or 'Two-factor required'}{RESET}")
+        try:
+            storeauth.request_code(session)
+        except storeauth.AuthError as e:
+            out(f"{RED}{e}{RESET}")
+            return None
+        out(f"{DIM}Enter the 6-digit code Apple just sent.{RESET}")
+        code = prompt("2FA code: ", script)
+        if not code:
+            out(f"{RED}No 2FA code{RESET}")
+            return None
+        try:
+            storeauth.submit_code(session, code)
+        except storeauth.AuthError as e:
+            out(f"{RED}{e}{RESET}")
+            return None
+        out(f"{GREEN}Apple ID verified{RESET}")
+    else:
+        out(f"{GREEN}Signed in (no 2FA needed){RESET}")
+    snap = storeauth.session_snapshot(session)
+    try:
+        fairplay.ensure_folder()
+        acct_path = fairplay.save_account(
+            apple_id=email,
+            password=password,
+            code=(code or "").strip(),
+            session=snap,
+        )
+        cred_path = fairplay.save_credentials(apple_id=email, password=password)
+    except fairplay.FairPlayError as e:
+        out(f"{RED}Could not save Apple ID: {e}{RESET}")
+        return None
+    out(f"  Account      {DIM}{acct_path}{RESET}")
+    out(f"  Credentials  {DIM}{cred_path}{RESET}")
+    return email, password, (code or "").strip()
+
+
+def screen_apple_id(script: list[str] | None) -> None:
+    """Add/Replace or Remove the FairPlayedWork Apple ID account."""
+    while True:
+        saved = fairplay.saved_apple_id()
+        out(
+            f"{BOLD}Apple ID{RESET}  "
+            f"{DIM}Documents/{fairplay.FOLDER_NAME}{RESET}"
+        )
+        if saved:
+            out(f"  Saved  {WHITE}{saved}{RESET}")
+            out(f"  {CYAN}[1]{RESET}  Replace account")
+            out(f"  {CYAN}[2]{RESET}  Remove account")
+        else:
+            out(f"  {DIM}No Apple ID saved yet{RESET}")
+            out(f"  {CYAN}[1]{RESET}  Add account")
+        out(f"  {CYAN}[b]{RESET}  Back")
+        raw = prompt("> ", script)
+        if raw.lower() in ("b", "back", "q", "quit"):
+            return
+        if not raw:
+            if script is not None and not script:
+                return
+            out(f"{RED}Pick an option{RESET}")
+            continue
+        if raw == "1":
+            out(
+                f"  {DIM}Password goes only to Apple (GrandSlam SRP) and "
+                f"Documents/{fairplay.FOLDER_NAME}/credentials.json (chmod 600).{RESET}"
+            )
+            email = prompt("Apple ID email: ", script).strip()
+            if not email:
+                out(f"{RED}No Apple ID{RESET}")
+                continue
+            password = prompt("Password: ", script)
+            if not password:
+                out(f"{RED}No password{RESET}")
+                continue
+            if _grandslam_signin(script, email=email, password=password):
+                out(f"{GREEN}Apple ID saved{RESET}")
+            continue
+        if raw == "2" and saved:
+            confirm = prompt(f"Remove {saved}? [y/N]: ", script)
+            if confirm.lower() not in ("y", "yes"):
+                out(f"{DIM}Cancelled{RESET}")
+                continue
+            try:
+                fairplay.clear_account()
+            except fairplay.FairPlayError as e:
+                out(f"{RED}{e}{RESET}")
+                continue
+            out(f"{GREEN}Removed{RESET}  {DIM}account.json + credentials.json{RESET}")
+            continue
+        out(f"{RED}Pick an option{RESET}")
 
 
 def screen_auth(script: list[str] | None) -> bool:
@@ -582,7 +694,7 @@ def _pick_store_target(script: list[str] | None) -> tuple[dict, dict, str, str] 
 
 
 def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | None:
-    """Apple ID → password → GrandSlam (request code only if Apple needs 2FA)."""
+    """Apple ID → password → GrandSlam; reuse FairPlayedWork credentials when present."""
     out(
         f"{BOLD}Apple ID{RESET}  "
         f"{DIM}Documents/{fairplay.FOLDER_NAME} · iOS {fairplay.MIN_IOS}+{RESET}"
@@ -591,15 +703,31 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
         f"  {DIM}FairPlay is its own on-device folder — not this script, "
         f"not the DELvEK app.{RESET}"
     )
-    out(
-        f"  {DIM}Password goes only to Apple (GrandSlam SRP). "
-        f"2FA is requested after sign-in when Apple asks for it.{RESET}"
-    )
-    saved = fairplay.saved_apple_id()
-    if saved:
-        out(f"Saved Apple ID  {DIM}{saved}{RESET}")
+    creds = fairplay.load_credentials() or {}
+    saved_email = str(creds.get("appleId") or creds.get("email") or "").strip()
+    saved_password = str(creds.get("password") or "")
+    if saved_email and saved_password:
+        out(f"Using saved Apple ID  {DIM}{saved_email}{RESET}")
+        raw = prompt("Use saved credentials? [Y/n]: ", script)
+        if raw.lower() not in ("n", "no"):
+            return _grandslam_signin(
+                script, email=saved_email, password=saved_password
+            )
+        out(f"{DIM}Enter a different Apple ID…{RESET}")
+    else:
+        remembered = fairplay.saved_apple_id()
+        if remembered:
+            out(f"Saved Apple ID  {DIM}{remembered}{RESET}  {DIM}(no password on disk){RESET}")
+        out(
+            f"  {DIM}Password goes to Apple (GrandSlam SRP) and "
+            f"credentials.json (chmod 600). "
+            f"2FA is requested after sign-in when Apple asks for it.{RESET}"
+        )
+
+    remembered = fairplay.saved_apple_id()
+    if remembered and not (saved_email and saved_password):
         raw = prompt("Apple ID email (Enter keeps saved): ", script)
-        email = (raw or saved).strip()
+        email = (raw or remembered).strip()
     else:
         email = prompt("Apple ID email: ", script).strip()
     if not email:
@@ -609,46 +737,7 @@ def _prompt_apple_account(script: list[str] | None) -> tuple[str, str, str] | No
     if not password:
         out(f"{RED}No password{RESET}")
         return None
-    out(f"{DIM}Signing in to Apple…{RESET}")
-    try:
-        session = storeauth.begin_login(email, password)
-    except storeauth.AuthError as e:
-        out(f"{RED}{e}{RESET}")
-        return None
-    code = ""
-    if session.needs_2fa:
-        out(f"{DIM}{session.message or 'Two-factor required'}{RESET}")
-        try:
-            storeauth.request_code(session)
-        except storeauth.AuthError as e:
-            out(f"{RED}{e}{RESET}")
-            return None
-        out(f"{DIM}Enter the 6-digit code Apple just sent.{RESET}")
-        code = prompt("2FA code: ", script)
-        if not code:
-            out(f"{RED}No 2FA code{RESET}")
-            return None
-        try:
-            storeauth.submit_code(session, code)
-        except storeauth.AuthError as e:
-            out(f"{RED}{e}{RESET}")
-            return None
-        out(f"{GREEN}Apple ID verified{RESET}")
-    else:
-        out(f"{GREEN}Signed in (no 2FA needed){RESET}")
-    snap = storeauth.session_snapshot(session)
-    try:
-        acct_path = fairplay.save_account(
-            apple_id=email,
-            password=password,
-            code=(code or "").strip(),
-            session=snap,
-        )
-    except fairplay.FairPlayError as e:
-        out(f"{RED}Could not save Apple ID session: {e}{RESET}")
-        return None
-    out(f"  Session  {DIM}{acct_path}{RESET}")
-    return email, password, (code or "").strip()
+    return _grandslam_signin(script, email=email, password=password)
 
 
 def _decrypt_on_device(
@@ -911,6 +1000,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if action == "update":
             do_self_update(script)
+            continue
+        if action == "apple-id":
+            screen_apple_id(script)
+            if script is not None and not script:
+                return 0
             continue
         if action == "decrypt":
             do_decrypt(script)
