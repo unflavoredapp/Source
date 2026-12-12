@@ -1080,6 +1080,10 @@ function upsertInstall(db, code, body, req) {
     registeredAt: prev.registeredAt || null,
     mintedAt: prev.mintedAt || null,
     status: prev.status || null,
+    // Keep website-decrypt phone worker state across census upserts.
+    // touchPhoneWorker mutates install.worker then calls upsertInstall; dropping
+    // worker here made heartbeats ACK online while disk/GET always saw lastBeatAt:null.
+    worker: prev.worker && typeof prev.worker === 'object' ? prev.worker : undefined,
     ips: Array.isArray(prev.ips) ? prev.ips : [],
     ipHistory: Array.isArray(prev.ipHistory) ? prev.ipHistory : (Array.isArray(prev.ips) ? prev.ips : []),
     lastIP: prev.lastIP || prev.ip || null,
@@ -1087,6 +1091,7 @@ function upsertInstall(db, code, body, req) {
     ipAddress: prev.ipAddress || prev.lastIPAddress || prev.ip || null,
     lastIPAddress: prev.lastIPAddress || prev.lastIP || prev.ip || null
   };
+  if (db.installs[code].worker === undefined) delete db.installs[code].worker;
   rememberIP(db.installs[code], ip);
   if (tampered) {
     appendEvent(db, code, {
