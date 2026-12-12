@@ -356,28 +356,49 @@ def login(
         raise StoreFetchError("Apple ID password required")
     digits = "".join(ch for ch in (code or "") if ch.isascii() and ch.isdigit())
 
-    # Prefer bare Configurator first. Public / even gateway anisette OTPs often
-    # earn an instant HTTP 403; mint anisette only when Apple asks (AMD) or
-    # bare login fails open.
+    # Start bare Configurator; escalate to delvek.bot/anisette on AMD or empty
+    # 204/403/404 (common without device headers). Burned OTPs fall back to bare.
     ani: dict[str, str] = {}
     if progress:
-        progress("Store login (Configurator, anisette on demand)…")
+        progress("Store login (Configurator; escalate to delvek.bot/anisette)…")
 
     guid = device_guid()
     endpoints: list[str] = []
-    try:
-        bag_ep = _normalize_login_url(_login_endpoint(guid))
-        if bag_ep.startswith("https://"):
-            endpoints.append(bag_ep)
-    except StoreFetchError:
-        pass
+    # Prefer native/fast first; bag/legacy often 301/204 without anisette.
     for ep in (NATIVE_FAST, AUTHENTICATE):
         ep = _normalize_login_url(ep)
         if ep not in endpoints:
             endpoints.append(ep)
+    try:
+        bag_ep = _normalize_login_url(_login_endpoint(guid))
+        if bag_ep.startswith("https://") and bag_ep not in endpoints:
+            endpoints.append(bag_ep)
+    except StoreFetchError:
+        pass
 
     last = StoreFetchError("Store login failed")
     amd_refreshed = False
+    gateway_minted = False
+
+    def _mint_gateway(*, why: str) -> bool:
+        nonlocal ani, gateway_minted
+        if progress:
+            progress(f"Store {why} — minting delvek.bot/anisette…")
+        try:
+            try:
+                from . import fairplay as _fp
+
+                _fp.ensure_anisette(progress=progress)
+            except Exception:
+                pass
+            ani = storeauth.anisette_pairs(progress=progress)
+            gateway_minted = bool(ani)
+            return gateway_minted
+        except (storeauth.AuthError, Exception) as e:
+            if progress:
+                progress(f"  anisette mint failed ({e})")
+            ani = {}
+            return False
 
     def _post(
         endpoint: str,
@@ -386,6 +407,7 @@ def login(
         *,
         use_anisette: bool = False,
         allow_bare: bool = True,
+        allow_anisette: bool = True,
     ) -> tuple[str, StoreSession | None]:
         """Returns (kind, session) where kind is ok|needs_2fa|reject|wrong_2fa."""
         nonlocal last, ani, amd_refreshed
@@ -421,29 +443,15 @@ def login(
         action = _header(resp_headers, "X-Apple-AMD-Action").upper()
         if action in ("SP", "RP") or customer.startswith("AMD-Action"):
             if not amd_refreshed:
-                if progress:
-                    progress("Store AMD — minting anisette via DELvEK gateway…")
-                try:
-                    # Prefer FairPlay deps/anisette.json → delvek.bot/anisette.
-                    try:
-                        from . import fairplay as _fp
-
-                        _fp.ensure_anisette(progress=progress)
-                    except Exception:
-                        pass
-                    ani = storeauth.anisette_pairs(progress=progress)
-                except (storeauth.AuthError, Exception) as e:
-                    if progress:
-                        progress(f"  anisette mint failed ({e})")
-                    ani = {}
                 amd_refreshed = True
-                if ani:
+                if _mint_gateway(why="AMD"):
                     return _post(
                         endpoint,
                         attempt,
                         otp,
                         use_anisette=True,
                         allow_bare=False,
+                        allow_anisette=False,
                     )
             last = StoreFetchError(
                 "Apple asked for Store device verification (AMD); "
@@ -456,14 +464,38 @@ def login(
             )
             return ("needs_2fa", None)
 
-        # Instant 403/204 with anisette is a common public-mirror burn — drop MD/AMD.
+        # Bare empty 204/403/404 → escalate to gateway anisette on this host.
+        if (
+            status in (204, 403, 404)
+            and not plist
+            and not use_anisette
+            and allow_anisette
+        ):
+            if not ani and not _mint_gateway(why=f"HTTP {status}"):
+                pass
+            elif ani:
+                return _post(
+                    endpoint,
+                    attempt,
+                    otp,
+                    use_anisette=True,
+                    allow_bare=allow_bare,
+                    allow_anisette=False,
+                )
+
+        # Instant 403/204 with anisette is a common OTP burn — drop MD/AMD.
         if status in (204, 403) and use_anisette and ani and allow_bare:
             if progress:
                 progress(
                     f"Store login HTTP {status} — retrying without anisette…"
                 )
             return _post(
-                endpoint, attempt, otp, use_anisette=False, allow_bare=False
+                endpoint,
+                attempt,
+                otp,
+                use_anisette=False,
+                allow_bare=False,
+                allow_anisette=False,
             )
 
         # Unfollowed 301/302 (missing/odd Location) — hop once if Apple pointed us.
@@ -478,6 +510,7 @@ def login(
                     otp,
                     use_anisette=use_anisette,
                     allow_bare=allow_bare,
+                    allow_anisette=allow_anisette,
                 )
             last = StoreFetchError(
                 f"Store login refused: HTTP {status} on "
