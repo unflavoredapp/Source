@@ -1,7 +1,8 @@
 """iTunes Store login + IPA download for FairPlayedWork (no DELvEK app).
 
 Uses Mac-ADI anisette headers from ``storeauth`` and Apple's native/fast
-auth endpoint, then ``volumeStoreDownloadProduct`` for the IPA CDN URL.
+auth endpoint, then thin ``buyProduct`` + ``volumeStoreDownloadProduct``
+for the IPA CDN URL (POST redirects keep method/body for Apple pods).
 """
 
 from __future__ import annotations
@@ -30,12 +31,15 @@ AUTHENTICATE = (
 VOLUME_DOWNLOAD = (
     "/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct"
 )
+BUY_PRODUCT = "/WebObjects/MZFinance.woa/wa/buyProduct"
 DOWNLOAD_DISPATCH = (
     "https://downloaddispatch.itunes.apple.com"
     "/WebObjects/DownloadDispatch.woa/wa/ent/download"
 )
 BAG_URL = "https://init.itunes.apple.com/bag.xml"
 USER_AGENT = "Configurator/2.15 (Macintosh; OS X 15.0; 24A335) AppleWebKit/605.1.15"
+_REDIRECT_CODES = frozenset({301, 302, 307, 308})
+_MAX_REDIRECTS = 5
 
 
 class StoreFetchError(RuntimeError):
@@ -54,9 +58,47 @@ class StoreSession:
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
+class _KeepPostRedirect(urllib.request.HTTPRedirectHandler):
+    """Preserve POST method + body on 301/302/307/308 (Apple Store pods).
+
+    Stock urllib turns POST→GET on 301/302 and drops the body, which yields
+    empty ``songList`` bags from pod redirects. 307/308 raise instead of
+    following; keep the original method and payload for all four codes.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        method = req.get_method()
+        if code not in _REDIRECT_CODES:
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+        if method in ("GET", "HEAD"):
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+        newurl = newurl.replace(" ", "%20")
+        # Drop Content-Length so urllib recalculates; keep Content-Type + body.
+        newheaders = {
+            k: v
+            for k, v in req.headers.items()
+            if k.lower() != "content-length"
+        }
+        return urllib.request.Request(
+            newurl,
+            data=req.data,
+            headers=newheaders,
+            origin_req_host=req.origin_req_host,
+            unverifiable=True,
+            method=method,
+        )
+
+
 def _tls() -> ssl.SSLContext:
     # Same as storeauth: a-Shell CA store often fails Apple chains.
     return ssl._create_unverified_context()
+
+
+def _opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        _KeepPostRedirect(),
+        urllib.request.HTTPSHandler(context=_tls()),
+    )
 
 
 def _http(
@@ -66,24 +108,43 @@ def _http(
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
     timeout: float = 90.0,
+    _hops: int = 0,
 ) -> tuple[int, dict[str, str], bytes]:
     u = urllib.parse.urlsplit(url)
     if u.scheme != "https":
         raise StoreFetchError(f"refusing non-HTTPS URL: {u.scheme}")
+    hdrs = dict(headers or {})
     req = urllib.request.Request(
         url,
         data=body,
         method=method.upper(),
-        headers=headers or {},
+        headers=hdrs,
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as resp:
+        with _opener().open(req, timeout=timeout) as resp:
             raw_headers = {k: v for k, v in resp.headers.items()}
             return int(resp.status), raw_headers, resp.read()
     except urllib.error.HTTPError as e:
         raw = e.read() if hasattr(e, "read") else b""
-        hdrs = {k: v for k, v in (e.headers.items() if e.headers else [])}
-        return int(e.code), hdrs, raw
+        hdrs_out = {k: v for k, v in (e.headers.items() if e.headers else [])}
+        code = int(e.code)
+        # Redirect handler may still raise (e.g. hop limit); follow Location
+        # manually while preserving method + body for Apple pods.
+        if code in _REDIRECT_CODES and _hops < _MAX_REDIRECTS:
+            loc = _header(hdrs_out, "Location")
+            if loc:
+                next_url = urllib.parse.urljoin(url, loc)
+                nxt = urllib.parse.urlsplit(next_url)
+                if nxt.scheme == "https" and nxt.hostname:
+                    return _http(
+                        method,
+                        next_url,
+                        headers=hdrs,
+                        body=body,
+                        timeout=timeout,
+                        _hops=_hops + 1,
+                    )
+        return code, hdrs_out, raw
     except urllib.error.URLError as e:
         raise StoreFetchError(f"network: {e.reason}") from e
 
@@ -377,6 +438,83 @@ def _song_url(plist: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return url, meta if isinstance(meta, dict) else {}
 
 
+def _buy_urls(session: StoreSession) -> list[str]:
+    urls = [f"https://buy.itunes.apple.com{BUY_PRODUCT}"]
+    if session.pod and session.pod.isdigit():
+        urls.insert(
+            0,
+            f"https://p{session.pod}-buy.itunes.apple.com{BUY_PRODUCT}",
+        )
+    seen: set[str] = set()
+    out: list[str] = []
+    for u in urls:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+def _purchase_free(
+    session: StoreSession,
+    adam_id: str,
+    *,
+    progress: ProgressFn | None = None,
+) -> None:
+    """Thin buyProduct (legacy phone path) so free titles land in songList.
+
+    Mirrors APP StoreRequest.performLegacyPhonePurchase — no kbsync / serial
+    enrichment. Already-owned (failureType 5002 + already purchased) is OK.
+    """
+    guid = session.guid or device_guid()
+    body = {
+        "appExtVrsId": "0",
+        "buyWithoutAuthorization": "true",
+        "guid": guid,
+        "hasAskedToFulfillPreorder": "true",
+        "hasDoneAgeCheck": "true",
+        "price": "0",
+        "pricingParameters": "STDQ",
+        "productType": "C",
+        "salableAdamId": adam_id,
+    }
+    payload = _plist_body(body)
+    last = StoreFetchError("buyProduct did not answer")
+    for url in _buy_urls(session):
+        if progress:
+            host = urllib.parse.urlsplit(url).hostname or url
+            progress(f"Store buyProduct {host}…")
+        try:
+            ani = storeauth.anisette_pairs()
+        except storeauth.AuthError as e:
+            raise StoreFetchError(f"anisette: {e}") from e
+        headers = _session_headers(session, ani)
+        headers["Content-Type"] = "application/x-apple-plist"
+        status, _, raw = _http("POST", url, headers=headers, body=payload, timeout=60)
+        plist = _loads_plist(raw)
+        failure = str(plist.get("failureType") or "")
+        customer = str(plist.get("customerMessage") or "")
+        lower = customer.lower()
+        if failure in ("2034", "2042"):
+            last = StoreFetchError("Store session expired — sign in again")
+            continue
+        if failure == "5002":
+            if "already purchased" in lower or "已购买" in customer or not customer:
+                return
+            last = StoreFetchError(customer or "buyProduct soft miss (5002)")
+            continue
+        if failure:
+            last = StoreFetchError(customer or f"buyProduct failure {failure}")
+            continue
+        if status >= 400:
+            last = StoreFetchError(f"buyProduct HTTP {status}")
+            continue
+        # Success / purchaseSuccess / empty failure → proceed to download.
+        return
+    # Soft-fail: volumeStore may still resolve ownership for already-owned apps.
+    if progress:
+        progress(f"buyProduct skipped ({last})")
+
+
 def request_download(
     session: StoreSession,
     adam_id: str,
@@ -384,10 +522,12 @@ def request_download(
     *,
     progress: ProgressFn | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Resolve CDN IPA URL via volumeStoreDownloadProduct / DownloadDispatch."""
+    """buyProduct (free) then volumeStoreDownloadProduct / DownloadDispatch."""
     adam = str(adam_id).strip()
     if not adam.isdigit():
         raise StoreFetchError("adamId must be numeric")
+    _purchase_free(session, adam, progress=progress)
+
     guid = session.guid or device_guid()
     body: dict[str, Any] = {
         "guid": guid,
@@ -434,7 +574,11 @@ def request_download(
         cdn, meta = _song_url(plist)
         if cdn:
             return cdn, meta
-        last = StoreFetchError(customer or "empty songList (not owned / wrong version)")
+        last = StoreFetchError(
+            customer
+            or "empty songList after buyProduct "
+            "(not owned / wrong storefront / paid app / version mismatch)"
+        )
     raise last
 
 
