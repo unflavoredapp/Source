@@ -80,7 +80,8 @@ After `python3 Tools/delvek-boot/build_zip.py`:
 sources  →  repo apps  →  app metadata  →  choose
                                               ├─ Install (HTTPS genPlist / VPS stage → itms-services)
                                               ├─ Decrypt on-device (iOS 27+) → Documents/FairPlayedWork
-                                              │     Apple ID + password + 2FA → job in that folder
+                                              │     Apple ID → GrandSlam SRP → request 2FA if needed
+                                              │     → job in that folder (password only to Apple)
                                               │     (separate from this script and from the DELvEK app)
                                               └─ Decrypt remote (pre-iOS 27) → decrypt.team worker
 ```
