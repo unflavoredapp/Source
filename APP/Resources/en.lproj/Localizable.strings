@@ -220,7 +220,7 @@
 "create_free_apple_id_open" = "Create on Apple.com";
 "create_free_apple_id_sign_in" = "Continue to Add Apple ID";
 "export_boot_session" = "Export for a-Shell Decrypt";
-"export_boot_session_hint" = "SAP session + kbsync → save as Documents/Delvek/store-session.json in a-Shell";
+"export_boot_session_hint" = "Store token (+ kbsync when available) → save as Documents/Delvek/store-session.json in a-Shell";
 "export_boot_session_busy" = "Minting Store session…";
 "export_boot_session_done" = "Share store-session.json into a-Shell Documents/Delvek";
 "export_boot_session_failed" = "Export failed: %@";
