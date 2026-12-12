@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * DELvEK.bot index — neon phone → server hero + INSTALL curl on the blue line.
+ * DELvEK.bot index — app iPhone render → server hero + INSTALL curl.
  */
 function render() {
   return `<!doctype html>
@@ -18,7 +18,6 @@ function render() {
       --bg: #000000;
       --neon: #38f259;
       --neon-dim: rgba(56, 242, 89, 0.45);
-      --blue: #2f6bff;
       --ink: #e8e8ea;
       --muted: #6e6e78;
     }
@@ -69,8 +68,8 @@ function render() {
       stroke-dasharray: 6 7;
       animation: dash 1.6s linear infinite;
     }
-    .hero .cursor {
-      animation: blink 1.05s steps(1) infinite;
+    .hero .phone {
+      filter: drop-shadow(0 0 14px rgba(56, 242, 89, 0.22));
     }
 
     .install-zone {
@@ -78,22 +77,6 @@ function render() {
       position: relative;
       padding-top: 0.35rem;
       animation: rise 900ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
-    }
-
-    .blue-line {
-      display: block;
-      width: 100%;
-      height: 14px;
-      margin: 0 0 1.1rem;
-      overflow: visible;
-    }
-    .blue-line path {
-      fill: none;
-      stroke: var(--blue);
-      stroke-width: 7;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-      filter: drop-shadow(0 0 10px rgba(47, 107, 255, 0.55));
     }
 
     .install-zone label {
@@ -160,10 +143,6 @@ function render() {
       0%, 100% { opacity: 1; }
       50% { opacity: 0.72; }
     }
-    @keyframes blink {
-      0%, 45% { opacity: 1; }
-      50%, 100% { opacity: 0; }
-    }
     @keyframes dash {
       to { stroke-dashoffset: -26; }
     }
@@ -189,23 +168,13 @@ function render() {
         </filter>
       </defs>
 
-      <!-- Phone -->
-      <g class="glow" filter="url(#soft)" fill="none" stroke="#38f259" stroke-width="3.2" stroke-linejoin="round">
-        <rect x="108" y="36" width="120" height="228" rx="26"/>
-        <rect x="118" y="52" width="100" height="188" rx="12" stroke-width="2.2" opacity="0.85"/>
-        <path d="M148 44 h40" stroke-width="3.5" stroke-linecap="round"/>
-      </g>
-
-      <!-- Prompt >_ -->
-      <g class="glow" fill="#38f259" filter="url(#soft)">
-        <text x="168" y="158" text-anchor="middle"
-              font-family="ui-monospace, Menlo, Consolas, monospace"
-              font-size="42" font-weight="700">&gt;</text>
-        <rect class="cursor" x="186" y="142" width="22" height="4" rx="1.5"/>
-      </g>
+      <!-- App iPhone render (Signing PhoneIcon asset) -->
+      <image class="phone glow" href="/boot/iphone_render.png"
+             x="112" y="28" width="112" height="230"
+             preserveAspectRatio="xMidYMid meet"/>
 
       <!-- Dashed link phone → server -->
-      <path class="dash glow" d="M228 70 C268 42, 292 58, 304 88"
+      <path class="dash glow" d="M224 70 C268 42, 292 58, 304 88"
             fill="none" stroke="#38f259" stroke-width="2.4" stroke-linecap="round"
             filter="url(#soft)"/>
 
@@ -224,9 +193,6 @@ function render() {
   </div>
 
   <section class="install-zone">
-    <svg class="blue-line" viewBox="0 0 640 16" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M8 9 C70 3, 120 13, 190 8 S310 3, 380 10 S500 4, 580 9 S620 12, 632 8"/>
-    </svg>
     <label>Install</label>
     <pre id="line">curl -fsSL https://delvek.bot/boot/install.sh | sh</pre>
     <div class="links">
