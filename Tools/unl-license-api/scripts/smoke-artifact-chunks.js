@@ -160,7 +160,9 @@ function postSparse(jobId, fileName, offset, fileSize, slice) {
         if (res.json.job.status !== 'completed') throw new Error('not completed');
       }
     }
-    const dl = await req('GET', `/v1/web/decrypt/${JOB}/download`);
+    const dl = await req('GET', `/v1/web/decrypt/${JOB}/download`, {
+      headers: { Host: 'delvek.bot', Accept: 'application/octet-stream' }
+    });
     if (dl.status !== 200) throw new Error('download failed ' + dl.status);
     if (dl.buf.length !== payload.length) throw new Error(`size mismatch ${dl.buf.length} != ${payload.length}`);
     const ctype = String(dl.headers['content-type'] || '');
@@ -169,6 +171,9 @@ function postSparse(jobId, fileName, offset, fileSize, slice) {
     if (/application\/json/i.test(ctype)) throw new Error('download must not be JSON');
     if (!/\.ipa"/i.test(cdisp) || /\.ipa\.json/i.test(cdisp)) {
       throw new Error('download Content-Disposition must end with .ipa: ' + cdisp);
+    }
+    if (!/\[DELvEK\.BoT\]/i.test(cdisp)) {
+      throw new Error('download Content-Disposition missing [DELvEK.BoT] brand: ' + cdisp);
     }
 
     // Out-of-order parallel parts (new phone path).
