@@ -124,8 +124,9 @@ No jailbreak. **VPS owns the IPA and Telegram upload**; the phone only FairPlay-
 
 1. `/login` → VPS `ipatool` downloads the encrypted IPA  
 2. Bot stages it for the job (`*.encrypted.ipa`) and queues `/v1/web/decrypt`  
-3. Armed phone pulls that IPA, runs FairPlayedCore `mremap`, returns decrypted bytes to VPS  
-4. VPS fetches the artifact and uploads it in Telegram  
+3. Armed phone pulls that IPA and FairPlay-decrypts (no Store fetch, **no phone-initiated upload**)  
+4. Phone waits on `ready_for_pull` until VPS calls `request-pull`  
+5. VPS pulls the decrypted IPA into artifacts and uploads it in Telegram  
 
 ```bash
 export STORE_BOT_AS_CODE=DB-XXXXXX-XX          # Delvek Settings → license

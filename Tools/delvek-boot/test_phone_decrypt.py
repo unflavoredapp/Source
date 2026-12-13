@@ -42,10 +42,26 @@ class PhoneDecryptTests(unittest.TestCase):
                 self.assertTrue(kwargs.get("vps_owned"))
                 return {"job": {"id": "job_abc"}}
 
-            def fake_poll(job_id, **kwargs):
-                # Simulate phone returning decrypted artifact onto VPS disk.
+            pulls: list[str] = []
+            state = {"n": 0}
+
+            def fake_get(job_id):
+                state["n"] += 1
+                if state["n"] == 1:
+                    return {
+                        "job": {
+                            "id": job_id,
+                            "status": "running",
+                            "phase": "ready_for_pull",
+                            "meta": {"readyForPull": True},
+                        }
+                    }
                 (artifacts / f"{job_id}.ipa").write_bytes(b"PK\x03\x04" + b"d" * 120)
-                return {"job": {"id": job_id, "status": "completed"}}
+                return {"job": {"id": job_id, "status": "completed", "phase": "uploaded"}}
+
+            def fake_request_pull(job_id):
+                pulls.append(job_id)
+                return {"ok": True, "action": "stream"}
 
             with mock.patch.dict(
                 os.environ,
@@ -58,17 +74,21 @@ class PhoneDecryptTests(unittest.TestCase):
             ):
                 with mock.patch("delvek_boot.api.store_versions", side_effect=fake_versions):
                     with mock.patch("delvek_boot.api.web_decrypt", side_effect=fake_web_decrypt):
-                        with mock.patch("delvek_boot.api.poll_decrypt", side_effect=fake_poll):
-                            got = phone_decrypt.decrypt(
-                                "389801252",
-                                dest,
-                                progress=progress.append,
-                                encrypted_ipa=enc,
-                            )
+                        with mock.patch("delvek_boot.api.get_decrypt_job", side_effect=fake_get):
+                            with mock.patch.object(
+                                phone_decrypt, "request_pull", side_effect=fake_request_pull
+                            ):
+                                got = phone_decrypt.decrypt(
+                                    "389801252",
+                                    dest,
+                                    progress=progress.append,
+                                    encrypted_ipa=enc,
+                                )
             self.assertEqual(got, dest)
             self.assertTrue(dest.is_file())
             self.assertTrue((artifacts / "job_abc.encrypted.ipa").is_file())
-            self.assertTrue(any("VPS" in line for line in progress))
+            self.assertEqual(pulls, ["job_abc"])
+            self.assertTrue(any("fetching" in line.lower() for line in progress))
 
     def test_bot_downloads_then_phone_decrypts(self) -> None:
         with tempfile.TemporaryDirectory() as td:

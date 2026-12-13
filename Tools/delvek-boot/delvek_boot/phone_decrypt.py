@@ -10,6 +10,7 @@ Flow:
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import urllib.error
@@ -161,6 +162,77 @@ def stage_encrypted(job_id: str, encrypted: Path, *, progress: ProgressFn | None
         progress(f"Uploaded encrypted IPA to API ({len(data) // (1024 * 1024)} MB)")
 
 
+def request_pull(job_id: str) -> dict:
+    """Tell the phone the VPS wants the decrypted IPA now."""
+    code = as_code()
+    url = f"{decrypt_api_base()}/v1/jobs/{job_id}/request-pull"
+    req = urllib.request.Request(
+        url,
+        data=b"{}",
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "X-AS-Code": code,
+            "X-DB-Code": code,
+            "X-UnL-Code": code,
+            "User-Agent": "delvek-store-bot",
+        },
+    )
+    admin = (os.environ.get("UNL_ADMIN_TOKEN") or os.environ.get("STORE_BOT_ADMIN_TOKEN") or "").strip()
+    if admin:
+        req.add_header("X-Admin-Token", admin)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")[:300]
+        raise StoreFetchError(f"request-pull failed: HTTP {e.code} {body}") from e
+    except urllib.error.URLError as e:
+        raise StoreFetchError(f"request-pull failed: {e.reason}") from e
+    except json.JSONDecodeError as e:
+        raise StoreFetchError(f"request-pull bad JSON: {e}") from e
+
+
+def _poll_and_pull(
+    job_id: str,
+    *,
+    timeout_s: float,
+    progress: ProgressFn | None,
+    interval: float = 2.5,
+) -> dict:
+    """Poll until ready_for_pull, then VPS-request the file, then wait for completed."""
+    import time
+
+    deadline = time.time() + timeout_s
+    last: dict = {}
+    pull_sent = False
+    while time.time() < deadline:
+        last = api.get_decrypt_job(job_id)
+        job = last.get("job") or {}
+        status = str(job.get("status") or "")
+        phase = str(job.get("phase") or "")
+        if status in ("completed", "failed", "cancelled"):
+            return last
+        meta = job.get("meta") or {}
+        ready = phase in ("ready_for_pull", "awaiting_vps_pull", "pulling") or bool(
+            meta.get("readyForPull")
+        )
+        if ready and not pull_sent:
+            if progress:
+                progress("VPS fetching decrypted IPA from phone…")
+            try:
+                request_pull(job_id)
+                pull_sent = True
+            except StoreFetchError as e:
+                # Phone may not be awaiting yet; retry next loop.
+                if progress:
+                    progress(f"VPS pull retry: {e}")
+        time.sleep(interval)
+    raise api.APIError("decrypt timed out", body=last)
+
+
 def take_local_artifact(job_id: str, dest: Path) -> Path | None:
     """If VPS shares the API artifacts dir, copy decrypted IPA without HTTP."""
     src = artifacts_dir() / f"{job_id}.ipa"
@@ -233,6 +305,8 @@ def decrypt(
         )
 
     def _poll() -> dict:
+        if vps_owned:
+            return _poll_and_pull(job_id, timeout_s=timeout_s, progress=progress)
         return api.poll_decrypt(job_id, timeout_s=timeout_s, interval=2.5)
 
     try:
