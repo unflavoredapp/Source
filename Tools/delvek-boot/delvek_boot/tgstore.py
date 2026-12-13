@@ -48,6 +48,62 @@ class Outgoing:
     delete_message_id: int | None = None
     document: Path | None = None
     photo: Path | None = None
+    # Channel staging → bot copyMessage (Premium large IPA card).
+    copy_from_chat_id: int | str | None = None
+    copy_message_id: int | None = None
+    parse_mode: str | None = None
+    reply_markup: dict | None = None
+
+
+def brand_tag() -> str:
+    return (os.environ.get("STORE_BOT_BRAND") or "XIPAgent").strip() or "XIPAgent"
+
+
+def branded_ipa_name(*, app_name: str, version: str, fallback: str) -> str:
+    stem = "".join(ch for ch in (app_name or "") if ch.isalnum() or ch in (" ", "-", "_"))
+    stem = "_".join(stem.split()) or Path(fallback).stem
+    ver = (version or "").strip()
+    tag = brand_tag()
+    if ver:
+        return f"{stem}_v{ver}-[{tag}].ipa"
+    return f"{stem}-[{tag}].ipa"
+
+
+def result_card_caption(
+    *,
+    bundle_id: str,
+    version: str,
+    min_os: str,
+    store_url: str,
+    elapsed_s: float | None = None,
+) -> str:
+    """HTML caption matching the FastDecrypt-style IPA card."""
+    lines: list[str] = []
+    if bundle_id:
+        lines.append(f"📁 <code>{bundle_id}</code>")
+    ver_bits = []
+    if version:
+        ver_bits.append(f"Version: {version}")
+    if min_os:
+        ver_bits.append(f"{min_os}+")
+    if ver_bits:
+        lines.append("⚙️ " + " · ".join(ver_bits))
+    if store_url:
+        lines.append(f'🔗 <a href="{store_url}">App Store Link</a>')
+    if elapsed_s is not None:
+        lines.append(f"⏱ {format_duration(elapsed_s)}")
+    return "\n".join(lines)
+
+
+def result_card_keyboard(*, store_url: str = "") -> dict:
+    patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "https://delvek.bot").strip()
+    vip = (os.environ.get("STORE_BOT_VIP_URL") or "https://delvek.bot").strip()
+    row = [
+        {"text": "✨ Patch Help", "url": patch},
+        {"text": "⭐ Get VIP", "url": vip},
+    ]
+    # Optional third deep-link is unused; keep two buttons side-by-side like the reference.
+    return {"inline_keyboard": [row]}
 
 
 def format_duration(seconds: float) -> str:
@@ -144,6 +200,8 @@ def lookup_app_card(adam: str, country: str) -> dict:
         "trackName": str(row.get("trackName") or "").strip(),
         "bundleId": str(row.get("bundleId") or "").strip(),
         "version": current,
+        "minimumOsVersion": str(row.get("minimumOsVersion") or "").strip(),
+        "trackViewUrl": str(row.get("trackViewUrl") or "").strip(),
         "versions": versions,
         "artworkUrl": str(
             row.get("artworkUrl512")
@@ -757,6 +815,10 @@ class StoreBot:
         app_name = str(info.get("trackName") or "").strip()
         version = str(info.get("version") or "").strip()
         bundle_id = str(info.get("bundleId") or "").strip()
+        min_os = str(info.get("minimumOsVersion") or "").strip()
+        store_url = str(info.get("trackViewUrl") or "").strip()
+        if adam and not store_url:
+            store_url = f"https://apps.apple.com/app/id{adam}"
         versions = info.get("versions") if isinstance(info.get("versions"), list) else []
         if adam and not versions:
             versions = lookup_app_versions(adam, country=country)
@@ -767,6 +829,41 @@ class StoreBot:
                 art,
                 self.out_dir / "icons" / f"{adam}.jpg",
             )
+
+        # Preferred: Premium account uploads to staging channel → bot copies card.
+        if tg_user_send.available(self.data_root) and size > 0 and not (size > tg_user_send.max_attach_bytes(self.data_root)):
+            display = branded_ipa_name(
+                app_name=app_name,
+                version=version,
+                fallback=deliver.name,
+            )
+            card_caption = result_card_caption(
+                bundle_id=bundle_id,
+                version=version,
+                min_os=min_os,
+                store_url=store_url,
+                elapsed_s=elapsed,
+            )
+            keyboard = result_card_keyboard(store_url=store_url)
+            try:
+                channel_id, message_id = tg_user_send.upload_to_channel(
+                    deliver,
+                    display_name=display,
+                    thumb=icon_path,
+                    root=self.data_root,
+                )
+                self.emit(Outgoing(
+                    chat,
+                    card_caption,
+                    copy_from_chat_id=channel_id,
+                    copy_message_id=message_id,
+                    parse_mode="HTML",
+                    reply_markup=keyboard,
+                ))
+                return
+            except Exception as e:
+                self.emit(Outgoing(chat, f"Channel upload failed: {e}"))
+
         attach_limit = tg_user_send.max_attach_bytes(self.data_root)
         too_large = size > attach_limit
         caption = self._result_caption(
@@ -780,12 +877,10 @@ class StoreBot:
             bundle_id=bundle_id,
             versions=versions,
         )
-        # Icon + summary first so Telegram shows the app card even for large IPAs.
         if icon_path and icon_path.is_file():
             self.emit(Outgoing(chat, caption, photo=icon_path))
             if too_large:
                 return
-            # Large IPAs ride the Premium user session (see emit_telegram).
             self.emit(Outgoing(chat, deliver.name if not link else link, document=deliver))
             return
         if too_large:

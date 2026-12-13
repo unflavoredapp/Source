@@ -118,20 +118,26 @@ First successful operator login may download ~50 MB of SAP assets under `$STORE_
 
 `STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple). Optional: `STORE_BOT_ADMIN_CHATS=123,456` limits `/addaccount` / `/removeaccount` to those Telegram chat ids.
 
-### Telegram Premium attachments (large IPAs)
+### Telegram Premium channel card (large IPAs)
 
-Bot API still caps uploads at ~50 MB. With **your Premium user login**, the bot attaches IPAs up to ~4 GB via Telethon:
+Bot API still caps direct uploads at ~50 MB. Flow:
+
+1. **Your Premium account** uploads the IPA into a private staging channel  
+2. **@XIPAgent** (admin on that channel) `copyMessage`s it to the user  
+3. Caption + inline buttons match the FastDecrypt-style card  
 
 ```bash
 pip3 install -r Tools/delvek-boot/requirements-store-bot.txt
-# From https://my.telegram.org → API development tools:
+# https://my.telegram.org → API development tools
 export STORE_BOT_TG_API_ID=…
 export STORE_BOT_TG_API_HASH=…
+export STORE_BOT_TG_CHANNEL=-100xxxxxxxxxx   # or @privatechannel
+export STORE_BOT_BRAND=XIPAgent              # filename …-[XIPAgent].ipa
+export STORE_BOT_PATCH_HELP_URL=https://…
+export STORE_BOT_VIP_URL=https://…
 python3 Tools/delvek-boot/scripts/tg_premium_login.py   # phone + code once
-# session → $STORE_BOT_DIR/tg-user.session — then restart store-bot
+# Add the bot as admin on the channel, then restart store-bot
 ```
-
-Commands still use `STORE_BOT_TOKEN`; only the file bytes ride your Premium account.
 
 ### On-device FairPlay decrypt (preferred)
 
