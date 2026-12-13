@@ -24,6 +24,7 @@ from delvek_boot.tgstore import (  # noqa: E402
     SessionBook,
     StoreBot,
     format_duration,
+    format_versions_block,
 )
 
 
@@ -32,6 +33,21 @@ class TgStoreTests(unittest.TestCase):
         self.assertEqual(format_duration(2.4), "2s")
         self.assertEqual(format_duration(72), "1m 12s")
         self.assertEqual(format_duration(3661), "1h 1m 1s")
+
+    def test_format_versions_block_like_app(self) -> None:
+        block = format_versions_block(
+            [
+                {"versionString": "3.5.9", "versionId": "1"},
+                {"versionString": "3.5.8", "versionId": "2"},
+                {"versionString": "3.5.7", "versionId": "3"},
+            ],
+            delivered="3.5.9",
+            limit=2,
+        )
+        self.assertIn("3 Versions Available", block)
+        self.assertIn("• v3.5.9 ★", block)
+        self.assertIn("• v3.5.8", block)
+        self.assertIn("+1 more", block)
 
     def test_extract_country_from_url(self) -> None:
         self.assertEqual(
@@ -126,7 +142,12 @@ class TgStoreTests(unittest.TestCase):
                 "delvek_boot.tgstore.lookup_app_card",
                 return_value={
                     "trackName": "Example App",
+                    "bundleId": "com.example.app",
                     "version": "1.0",
+                    "versions": [
+                        {"versionString": "1.0", "versionId": "10"},
+                        {"versionString": "0.9", "versionId": "9"},
+                    ],
                     "artworkUrl": "https://example.test/icon.jpg",
                 },
             ):
@@ -152,8 +173,13 @@ class TgStoreTests(unittest.TestCase):
             self.assertEqual(got["account_id"], store_accounts.account_slug("ops@icloud.com"))
             photos = [m for m in out if m.photo]
             self.assertEqual(len(photos), 1)
-            self.assertIn("Example App", photos[0].text or "")
-            self.assertIn("⏱", photos[0].text or "")
+            caption = photos[0].text or ""
+            self.assertIn("Example App", caption)
+            self.assertIn("com.example.app", caption)
+            self.assertIn("2 Versions Available", caption)
+            self.assertIn("• v1.0 ★", caption)
+            self.assertIn("⏱", caption)
+            self.assertTrue(any("Versions Available" in (m.text or "") for m in out))
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(docs[0].document.is_file())

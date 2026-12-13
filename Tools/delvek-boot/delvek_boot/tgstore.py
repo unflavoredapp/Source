@@ -57,8 +57,70 @@ def format_duration(seconds: float) -> str:
     return f"{hours}h {minutes}m {secs}s"
 
 
+def lookup_app_versions(adam: str, *, country: str = "us", limit: int = 40) -> list[dict]:
+    """App Store version history (same source as the in-app version picker)."""
+    from . import api
+
+    adam_digits = "".join(ch for ch in str(adam or "") if ch.isdigit())
+    if not adam_digits:
+        return []
+    try:
+        payload = api.store_versions(adam_digits, country=(country or "us").lower())
+    except Exception:
+        return []
+    rows = payload.get("versions") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    out: list[dict] = []
+    seen: set[str] = set()
+    for raw in rows:
+        if not isinstance(raw, dict):
+            continue
+        label = str(
+            raw.get("versionString") or raw.get("version") or raw.get("bundleVersion") or ""
+        ).strip()
+        evid = str(
+            raw.get("versionId")
+            or raw.get("evid")
+            or raw.get("externalId")
+            or raw.get("id")
+            or ""
+        ).strip()
+        key = f"{label}|{evid}"
+        if not label or key in seen:
+            continue
+        seen.add(key)
+        out.append({"versionString": label, "versionId": evid})
+        if len(out) >= max(1, int(limit)):
+            break
+    return out
+
+
+def format_versions_block(
+    versions: list[dict],
+    *,
+    delivered: str = "",
+    limit: int = 12,
+) -> str:
+    """Match the app’s “N Versions Available” list for Telegram captions."""
+    rows = [v for v in versions if isinstance(v, dict) and v.get("versionString")]
+    if not rows:
+        return ""
+    delivered_s = str(delivered or "").strip()
+    lines = [f"{len(rows)} Versions Available"]
+    for idx, row in enumerate(rows[: max(1, int(limit))]):
+        label = str(row.get("versionString") or "").strip()
+        is_delivered = bool(delivered_s) and label == delivered_s
+        is_current = (not delivered_s and idx == 0) or is_delivered
+        lines.append(f"• v{label}{' ★' if is_current else ''}")
+    leftover = len(rows) - min(len(rows), max(1, int(limit)))
+    if leftover > 0:
+        lines.append(f"• … +{leftover} more")
+    return "\n".join(lines)
+
+
 def lookup_app_card(adam: str, country: str) -> dict:
-    """Best-effort App Store card (name + artwork) for the result summary."""
+    """Best-effort App Store card (name + artwork + version history)."""
     from . import api
 
     try:
@@ -69,9 +131,15 @@ def lookup_app_card(adam: str, country: str) -> dict:
     if not isinstance(items, list) or not items:
         return {}
     row = items[0] if isinstance(items[0], dict) else {}
+    versions = lookup_app_versions(adam, country=country)
+    current = str(row.get("version") or "").strip()
+    if not current and versions:
+        current = str(versions[0].get("versionString") or "").strip()
     return {
         "trackName": str(row.get("trackName") or "").strip(),
-        "version": str(row.get("version") or "").strip(),
+        "bundleId": str(row.get("bundleId") or "").strip(),
+        "version": current,
+        "versions": versions,
         "artworkUrl": str(
             row.get("artworkUrl512")
             or row.get("artworkUrl100")
@@ -605,18 +673,52 @@ class StoreBot:
         version: str,
         link: str,
         too_large: bool,
+        bundle_id: str = "",
+        versions: list[dict] | None = None,
     ) -> str:
         title = app_name or deliver.stem
         lines = [title]
+        if bundle_id:
+            lines.append(bundle_id)
         if version:
             lines.append(f"v{version}")
+        versions_block = format_versions_block(
+            versions or [],
+            delivered=version,
+            limit=12,
+        )
+        if versions_block:
+            lines.append(versions_block)
         lines.append(f"{deliver.name} · {max(1, size // (1024 * 1024))} MB")
         lines.append(f"⏱ {format_duration(elapsed_s)}")
         if too_large:
             lines.append("Telegram only attaches files up to 50 MB.")
         if link:
             lines.append(link)
-        return "\n".join(lines)
+        caption = "\n".join(lines)
+        # Telegram photo captions cap at 1024 characters.
+        if len(caption) <= 1024:
+            return caption
+        versions_block = format_versions_block(
+            versions or [],
+            delivered=version,
+            limit=6,
+        )
+        lines = [title]
+        if bundle_id:
+            lines.append(bundle_id)
+        if version:
+            lines.append(f"v{version}")
+        if versions_block:
+            lines.append(versions_block)
+        lines.append(f"{deliver.name} · {max(1, size // (1024 * 1024))} MB")
+        lines.append(f"⏱ {format_duration(elapsed_s)}")
+        if too_large:
+            lines.append("Telegram only attaches files up to 50 MB.")
+        if link:
+            lines.append(link)
+        caption = "\n".join(lines)
+        return caption[:1024]
 
     def _deliver(
         self,
@@ -638,6 +740,10 @@ class StoreBot:
             info = lookup_app_card(adam, country)
         app_name = str(info.get("trackName") or "").strip()
         version = str(info.get("version") or "").strip()
+        bundle_id = str(info.get("bundleId") or "").strip()
+        versions = info.get("versions") if isinstance(info.get("versions"), list) else []
+        if adam and not versions:
+            versions = lookup_app_versions(adam, country=country)
         icon_path: Path | None = None
         art = str(info.get("artworkUrl") or "").strip()
         if art and adam:
@@ -654,6 +760,8 @@ class StoreBot:
             version=version,
             link=link,
             too_large=too_large,
+            bundle_id=bundle_id,
+            versions=versions,
         )
         # Icon + summary first so Telegram shows the app card even for large IPAs.
         if icon_path and icon_path.is_file():
@@ -689,6 +797,20 @@ class StoreBot:
                     f"{card['trackName']}"
                     + (f" · v{card['version']}" if card.get("version") else "")
                 )
+            versions = card.get("versions") if isinstance(card.get("versions"), list) else []
+            if not versions:
+                versions = lookup_app_versions(adam, country=country)
+                if versions:
+                    card["versions"] = versions
+                    if not card.get("version"):
+                        card["version"] = str(versions[0].get("versionString") or "")
+            versions_block = format_versions_block(
+                versions,
+                delivered=str(card.get("version") or ""),
+                limit=20,
+            )
+            if versions_block:
+                progress(versions_block)
 
             mode = ipadecrypt_fetch.decrypt_mode()
             dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
