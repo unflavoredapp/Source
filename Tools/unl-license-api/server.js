@@ -3647,6 +3647,86 @@ app.get(['/admin/xip', '/admin/bot/stats'], (req, res) => {
   res.json(loadXipStats());
 });
 
+const STORE_BOT_DIR = process.env.STORE_BOT_DIR || '/var/lib/store-bot';
+const TG_LOGIN_RPC = process.env.TG_LOGIN_RPC
+  || path.join('/opt/store-bot', 'scripts', 'tg_login_rpc.py');
+
+function runTelegramLoginRpc(payload) {
+  const input = JSON.stringify(payload || {});
+  try {
+    const stdout = execFileSync('python3', [TG_LOGIN_RPC], {
+      input,
+      env: {
+        ...process.env,
+        STORE_BOT_DIR
+      },
+      timeout: 120000,
+      maxBuffer: 2 * 1024 * 1024,
+      encoding: 'utf8'
+    });
+    const parsed = JSON.parse(String(stdout || '{}'));
+    return parsed && typeof parsed === 'object' ? parsed : { ok: false, error: 'bad_rpc_response' };
+  } catch (err) {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(String((err && err.stdout) || '{}'));
+    } catch (_) {}
+    if (parsed && typeof parsed === 'object') return parsed;
+    return {
+      ok: false,
+      error: (err && err.message) ? String(err.message) : 'telegram_rpc_failed'
+    };
+  }
+}
+
+/** In-app Settings › Telegram Connect — Premium user login via Telethon. */
+app.get('/admin/telegram/status', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  res.json(runTelegramLoginRpc({ op: 'status' }));
+});
+
+app.post('/admin/telegram/connect', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const apiId = Number(body.apiId || body.api_id || 0);
+  const apiHash = String(body.apiHash || body.api_hash || '').trim();
+  const phone = String(body.phone || '').trim();
+  const channel = String(body.channel || body.channelId || '').trim();
+  if (!apiId || !apiHash || !phone) {
+    return res.status(400).json({
+      ok: false,
+      error: 'missing_fields',
+      message: 'apiId, apiHash, and phone are required'
+    });
+  }
+  const result = runTelegramLoginRpc({
+    op: 'send_code',
+    apiId,
+    apiHash,
+    phone,
+    channel
+  });
+  const code = result && result.ok ? 200 : 400;
+  return res.status(code).json(result);
+});
+
+app.post('/admin/telegram/code', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  const body = req.body || {};
+  const result = runTelegramLoginRpc({
+    op: 'sign_in',
+    code: String(body.code || '').trim(),
+    password: String(body.password || '').trim()
+  });
+  const code = result && result.ok ? 200 : 400;
+  return res.status(code).json(result);
+});
+
+app.post('/admin/telegram/disconnect', (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  res.json(runTelegramLoginRpc({ op: 'disconnect' }));
+});
+
 // --- delvek-boot IPA staging (a-Shell → HTTPS itms-services) ---------------
 function bootEscapeXml(s) {
   return String(s || '')

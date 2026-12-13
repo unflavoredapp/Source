@@ -140,6 +140,15 @@ struct SettingsView: View {
                                         .environmentObject(themeManager)
                                         .environmentObject(tabBarStyleManager)
                                 )
+                                divider
+                                settingsLink(
+                                    title: "settings_telegram_connect".localized,
+                                    subtitle: "settings_telegram_connect_row_hint".localized,
+                                    systemImage: "phone.badge.waveform.fill",
+                                    destination: SettingsTelegramConnectView()
+                                        .environmentObject(themeManager)
+                                        .environmentObject(tabBarStyleManager)
+                                )
                             }
                         }
 

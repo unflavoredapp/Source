@@ -15,10 +15,33 @@ from pathlib import Path
 _MAX_PREMIUM_BYTES = 4 * 1024 * 1024 * 1024 - (1024 * 1024)
 
 
-def api_credentials() -> tuple[int, str] | None:
+def _store_root(root: Path | None = None) -> Path:
+    if root is not None:
+        return Path(root)
+    return Path(os.environ.get("STORE_BOT_DIR") or (Path.home() / ".delvek-store-bot"))
+
+
+def _file_config(root: Path | None = None) -> dict:
+    path = _store_root(root) / "tg-config.json"
+    if not path.is_file():
+        return {}
+    try:
+        import json
+
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def api_credentials(root: Path | None = None) -> tuple[int, str] | None:
     raw_id = (os.environ.get("STORE_BOT_TG_API_ID") or os.environ.get("TG_API_ID") or "").strip()
     api_hash = (os.environ.get("STORE_BOT_TG_API_HASH") or os.environ.get("TG_API_HASH") or "").strip()
-    if not raw_id.isdigit() or not api_hash:
+    if not raw_id or not api_hash:
+        cfg = _file_config(root)
+        raw_id = raw_id or str(cfg.get("apiId") or "").strip()
+        api_hash = api_hash or str(cfg.get("apiHash") or "").strip()
+    if not str(raw_id).isdigit() or not api_hash:
         return None
     return int(raw_id), api_hash
 
@@ -27,26 +50,26 @@ def session_path(root: Path | None = None) -> Path:
     env = (os.environ.get("STORE_BOT_TG_SESSION_PATH") or "").strip()
     if env:
         return Path(env)
-    base = Path(root) if root is not None else Path(
-        os.environ.get("STORE_BOT_DIR") or (Path.home() / ".delvek-store-bot")
-    )
-    return base / "tg-user.session"
+    return _store_root(root) / "tg-user.session"
 
 
 def string_session() -> str:
     return (os.environ.get("STORE_BOT_TG_SESSION") or os.environ.get("TG_SESSION") or "").strip()
 
 
-def channel_ref() -> str:
-    return (
+def channel_ref(root: Path | None = None) -> str:
+    env = (
         os.environ.get("STORE_BOT_TG_CHANNEL")
         or os.environ.get("TG_CHANNEL")
         or ""
     ).strip()
+    if env:
+        return env
+    return str(_file_config(root).get("channel") or "").strip()
 
 
 def available(root: Path | None = None) -> bool:
-    if api_credentials() is None or not channel_ref():
+    if api_credentials(root) is None or not channel_ref(root):
         return False
     if string_session():
         return True
@@ -79,10 +102,10 @@ def upload_to_channel(
 
     Returns ``(channel_id, message_id)`` for Bot API ``copyMessage``.
     """
-    creds = api_credentials()
+    creds = api_credentials(root)
     if creds is None:
         raise RuntimeError("STORE_BOT_TG_API_ID / STORE_BOT_TG_API_HASH not set")
-    channel = channel_ref()
+    channel = channel_ref(root)
     if not channel:
         raise RuntimeError("STORE_BOT_TG_CHANNEL not set")
     api_id, api_hash = creds

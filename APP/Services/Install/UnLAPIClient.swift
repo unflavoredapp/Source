@@ -908,6 +908,114 @@ enum UnLAPIClient {
         try await adminGET("admin/xip", token: token, as: XipStatsResponse.self)
     }
 
+    // MARK: - Telegram Premium connect
+
+    struct TelegramConnectStatus: Decodable {
+        var ok: Bool?
+        var authorized: Bool?
+        var status: String?
+        var apiIdSet: Bool?
+        var apiHashSet: Bool?
+        var channel: String?
+        var phoneMasked: String?
+        var premium: Bool?
+        var username: String?
+        var userId: Int64?
+        var pendingCode: Bool?
+        var error: String?
+    }
+
+    struct TelegramConnectResponse: Decodable {
+        var ok: Bool?
+        var status: String?
+        var phoneMasked: String?
+        var username: String?
+        var premium: Bool?
+        var userId: Int64?
+        var error: String?
+        var message: String?
+    }
+
+    static func adminTelegramStatus(token: String) async throws -> TelegramConnectStatus {
+        try await adminGET("admin/telegram/status", token: token, as: TelegramConnectStatus.self)
+    }
+
+    @discardableResult
+    static func adminTelegramConnect(
+        token: String,
+        apiId: Int,
+        apiHash: String,
+        phone: String,
+        channel: String
+    ) async throws -> TelegramConnectResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/telegram/connect"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = [
+            "apiId": apiId,
+            "apiHash": apiHash,
+            "phone": phone,
+            "channel": channel
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let decoded = try JSONDecoder().decode(TelegramConnectResponse.self, from: data)
+        if !(200...299).contains(http.statusCode), decoded.ok != true {
+            throw AdminAPIError.server(decoded.error ?? decoded.message ?? "HTTP \(http.statusCode)")
+        }
+        return decoded
+    }
+
+    @discardableResult
+    static func adminTelegramCode(
+        token: String,
+        code: String,
+        password: String = ""
+    ) async throws -> TelegramConnectResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/telegram/code"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = [:]
+        if !code.isEmpty { body["code"] = code }
+        if !password.isEmpty { body["password"] = password }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        let decoded = try JSONDecoder().decode(TelegramConnectResponse.self, from: data)
+        if !(200...299).contains(http.statusCode), decoded.ok != true {
+            throw AdminAPIError.server(decoded.error ?? decoded.message ?? "HTTP \(http.statusCode)")
+        }
+        return decoded
+    }
+
+    @discardableResult
+    static func adminTelegramDisconnect(token: String) async throws -> TelegramConnectResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("admin/telegram/disconnect"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = Data("{}".utf8)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AdminAPIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw AdminAPIError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            throw AdminAPIError.server("HTTP \(http.statusCode)")
+        }
+        return (try? JSONDecoder().decode(TelegramConnectResponse.self, from: data))
+            ?? TelegramConnectResponse(ok: true, status: "disconnected", phoneMasked: nil, username: nil, premium: nil, userId: nil, error: nil, message: nil)
+    }
+
     static func adminFunnelMetrics(token: String) async throws -> FunnelMetrics {
         try await adminGET("admin/metrics/funnel", token: token, as: FunnelMetrics.self)
     }
