@@ -19,6 +19,7 @@ from typing import Callable
 from .api import extract_adam_id
 from . import ipadecrypt_fetch
 from . import ipatool_fetch
+from . import phone_decrypt
 from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
 
 LoginFn = Callable[..., StoreSession]
@@ -275,9 +276,16 @@ class StoreBot:
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@", 1)[0].lower()
         if cmd in ("/start", "/help"):
+            phone = (
+                "On-device decrypt is armed — paste an apps.apple.com URL "
+                "(uses your phone FairPlay worker).\n"
+                if phone_decrypt.available()
+                else ""
+            )
             self.emit(Outgoing(
                 chat,
-                "Sign in with your Apple ID, then send an App Store link.\n"
+                phone
+                + "Optional encrypted Store download:\n"
                 "/login — Apple ID\n"
                 "/logout — forget this chat's Store session\n"
                 "Then paste an apps.apple.com URL.",
@@ -317,10 +325,12 @@ class StoreBot:
         if adam and (text.isdigit() or "apple.com" in text.lower()):
             self._start_download(chat, adam)
             return
-        self.emit(Outgoing(
-            chat,
-            "Send an App Store URL after /login.",
-        ))
+        hint = (
+            "Send an App Store URL."
+            if phone_decrypt.available()
+            else "Send an App Store URL after /login."
+        )
+        self.emit(Outgoing(chat, hint))
 
     def _on_email(self, msg: Incoming, text: str) -> None:
         email = text.strip()
@@ -400,23 +410,80 @@ class StoreBot:
             self.book.clear_otp(chat)
             self.book.set_step(chat, "")
 
+    def _wants_phone_decrypt(self) -> bool:
+        mode = ipadecrypt_fetch.decrypt_mode()
+        if mode == "off":
+            return False
+        if mode in ("phone", "auto"):
+            return phone_decrypt.available()
+        return False
+
     def _start_download(self, chat: int, adam: str) -> None:
         session = self.book.load_session(chat)
-        if session is None:
+        if session is None and not self._wants_phone_decrypt():
             self.emit(Outgoing(chat, "Sign in first with /login."))
             return
         self.book.set_step(chat, "busy")
-        self.emit(Outgoing(chat, f"Downloading {adam}…"))
+        if self._wants_phone_decrypt():
+            self.emit(Outgoing(chat, f"Decrypting {adam} on your phone…"))
+        else:
+            self.emit(Outgoing(chat, f"Downloading {adam}…"))
         self._run(lambda: self._download_worker(chat, session, adam))
 
-    def _download_worker(self, chat: int, session: StoreSession, adam: str) -> None:
+    def _deliver(self, chat: int, deliver: Path) -> None:
+        size = deliver.stat().st_size if deliver.is_file() else 0
+        link = ""
+        if self.public_base:
+            link = f"{self.public_base}/{deliver.name}"
+        if size > 49 * 1024 * 1024:
+            extra = f"\n{link}" if link else ""
+            self.emit(Outgoing(
+                chat,
+                f"Saved {deliver.name} ({size // (1024 * 1024)} MB). "
+                f"Telegram only attaches files up to 50 MB.{extra}",
+            ))
+            return
+        caption = link or deliver.name
+        self.emit(Outgoing(chat, caption, document=deliver))
+
+    def _download_worker(
+        self,
+        chat: int,
+        session: StoreSession | None,
+        adam: str,
+    ) -> None:
         stamp = int(time.time())
-        dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
         try:
             def progress(line: str) -> None:
                 if line:
                     self.emit(Outgoing(chat, line))
 
+            mode = ipadecrypt_fetch.decrypt_mode()
+            # 1) Prefer on-device phone worker (no JB mint).
+            if mode != "off" and mode in ("phone", "auto") and phone_decrypt.available():
+                dest = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
+                try:
+                    deliver = phone_decrypt.decrypt(adam, dest, progress=progress)
+                    self._deliver(chat, deliver)
+                    return
+                except StoreFetchError as e:
+                    if mode == "phone":
+                        self.emit(Outgoing(chat, f"On-device decrypt failed: {e}"))
+                        return
+                    self.emit(Outgoing(
+                        chat,
+                        f"On-device decrypt unavailable ({e}); falling back…",
+                    ))
+
+            if session is None:
+                self.emit(Outgoing(
+                    chat,
+                    "Sign in with /login for encrypted Store download "
+                    "(or arm phone decrypt with STORE_BOT_AS_CODE).",
+                ))
+                return
+
+            dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
             try:
                 self.download_fn(session, adam, dest, progress, chat_id=chat)
             except TypeError:
@@ -432,22 +499,8 @@ class StoreBot:
                         progress=progress,
                     )
             except StoreFetchError as e:
-                # Keep the encrypted IPA; surface why decrypt did not run.
-                self.emit(Outgoing(chat, f"Decrypt skipped: {e}"))
-            size = deliver.stat().st_size if deliver.is_file() else 0
-            link = ""
-            if self.public_base:
-                link = f"{self.public_base}/{deliver.name}"
-            if size > 49 * 1024 * 1024:
-                extra = f"\n{link}" if link else ""
-                self.emit(Outgoing(
-                    chat,
-                    f"Saved {deliver.name} ({size // (1024 * 1024)} MB). "
-                    f"Telegram only attaches files up to 50 MB.{extra}",
-                ))
-                return
-            caption = link or deliver.name
-            self.emit(Outgoing(chat, caption, document=deliver))
+                self.emit(Outgoing(chat, f"Offline decrypt skipped: {e}"))
+            self._deliver(chat, deliver)
         except StoreFetchError as e:
             self.emit(Outgoing(chat, f"Download failed: {e}"))
         except Exception as e:

@@ -8,12 +8,17 @@ Requires SAP-signed login via ipatool on a VPS (unsigned Store auth → HTTP 403
   STORE_BOT_IPATOOL=~/.delvek-store-bot/bin/ipatool \\
   python3 Tools/delvek-boot/telegram_store_bot.py
 
-Optional offline FairPlay decrypt (londek/ipadecrypt, one-time JB mint):
+Preferred FairPlay path — on-device phone worker (no jailbreak):
+
+  STORE_BOT_AS_CODE=DB-XXXXXX-XX     # Delvek Settings license
+  STORE_BOT_DECRYPT_API=https://delvek.bot
+  STORE_BOT_DECRYPT=auto              # auto|phone|ipadecrypt|off
+  # Arm Website Decrypt Worker in the app, then paste an App Store URL.
+
+Optional offline decrypt (londek/ipadecrypt, one-time JB mint):
 
   bash Tools/delvek-boot/scripts/install_ipadecrypt.sh
-  STORE_BOT_IPADECRYPT=~/.delvek-store-bot/bin/ipadecrypt \\
-  # once: ipadecrypt bootstrap --root-dir $STORE_BOT_DIR/ipadecrypt
-  STORE_BOT_DECRYPT=auto              # auto|ipadecrypt|off
+  STORE_BOT_IPADECRYPT=~/.delvek-store-bot/bin/ipadecrypt
 
 Optional:
   STORE_BOT_DIR=~/.delvek-store-bot
@@ -130,15 +135,19 @@ def main() -> int:
     offset = 0
     from delvek_boot import ipadecrypt_fetch  # noqa: WPS433
     from delvek_boot import ipatool_fetch  # noqa: WPS433
+    from delvek_boot import phone_decrypt  # noqa: WPS433
 
     backend = (os.environ.get("STORE_BOT_STORE_BACKEND") or "ipatool").strip().lower()
     ipa = ipatool_fetch.ipatool_bin() or "(missing — run scripts/install_ipatool.sh)"
     dec = ipadecrypt_fetch.ipadecrypt_bin() or "(missing — run scripts/install_ipadecrypt.sh)"
     mode = ipadecrypt_fetch.decrypt_mode()
     ready = ipadecrypt_fetch.credentials_ready(root)
+    phone = phone_decrypt.as_code() or "(set STORE_BOT_AS_CODE)"
+    api_base = phone_decrypt.decrypt_api_base()
     print(
         f"store bot listening (sessions in {book.root}; backend={backend}; "
-        f"ipatool={ipa}; decrypt={mode}; ipadecrypt={dec}; mint_ready={ready})",
+        f"ipatool={ipa}; decrypt={mode}; phone={phone}; api={api_base}; "
+        f"ipadecrypt={dec}; mint_ready={ready})",
         flush=True,
     )
     while True:

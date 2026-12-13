@@ -118,24 +118,29 @@ First successful login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/i
 
 `STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple).
 
+### On-device FairPlay decrypt (preferred)
+
+No jailbreak. The bot queues the same website decrypt job your phone already runs (`RemoteDecryptWorker` / FairPlayedCore `mremap`):
+
+```bash
+export STORE_BOT_AS_CODE=DB-XXXXXX-XX          # Delvek Settings → license
+export STORE_BOT_DECRYPT_API=https://delvek.bot
+export STORE_BOT_DECRYPT=auto                  # auto | phone | ipadecrypt | off
+```
+
+Arm **Website Decrypt Worker** in the app, then paste an App Store URL in Telegram (no `/login` required for this path). The phone Store-fetches + decrypts; the bot delivers the artifact.
+
+`auto` prefers the phone worker when `STORE_BOT_AS_CODE` is set; falls back to encrypted `ipatool` download (and optional offline mint) if the queue fails.
+
 ### Offline FairPlay decrypt (optional)
 
-App Store IPAs stay FairPlay-encrypted. The VPS cannot call iOS `mremap_encrypted`. Wire **[londek/ipadecrypt](https://github.com/londek/ipadecrypt)** for offline decrypt after a **one-time** credential mint on a jailbroken device (same Apple ID as `/login`):
+VPS-local decrypt via **[londek/ipadecrypt](https://github.com/londek/ipadecrypt)** after a **one-time** JB credential mint (only if you want offline without a phone worker):
 
 ```bash
 bash Tools/delvek-boot/scripts/install_ipadecrypt.sh
 export STORE_BOT_IPADECRYPT=~/.delvek-store-bot/bin/ipadecrypt
-
-# One-time mint (interactive; needs OpenSSH to a JB phone once per Apple ID)
 $STORE_BOT_IPADECRYPT bootstrap --root-dir "${STORE_BOT_DIR:-$HOME/.delvek-store-bot}/ipadecrypt"
-
-# Bot: after each ipatool download, decrypt when mint is present
-export STORE_BOT_DECRYPT=auto   # auto | ipadecrypt | off
 ```
-
-`STORE_BOT_DECRYPT=auto` (default) decrypts only when the binary and mint credentials exist for the signed-in DSID; otherwise the encrypted IPA is delivered. `ipadecrypt` forces decrypt and errors if mint/binary are missing. `off` keeps encrypted downloads only.
-
-Mint files live under `$STORE_BOT_DIR/ipadecrypt/` (`config.json` + `credentials/<dsid>.bin`). Override with `STORE_BOT_IPADECRYPT_ROOT`.
 
 ## Dev
 
