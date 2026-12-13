@@ -3692,11 +3692,11 @@ app.post('/admin/telegram/connect', (req, res) => {
   const apiHash = String(body.apiHash || body.api_hash || '').trim();
   const phone = String(body.phone || '').trim();
   const channel = String(body.channel || body.channelId || '').trim();
-  if (!apiId || !apiHash || !phone) {
+  if (!phone) {
     return res.status(400).json({
       ok: false,
       error: 'missing_fields',
-      message: 'apiId, apiHash, and phone are required'
+      message: 'phone is required (apiId/apiHash reuse saved VPS config when blank)'
     });
   }
   const result = runTelegramLoginRpc({

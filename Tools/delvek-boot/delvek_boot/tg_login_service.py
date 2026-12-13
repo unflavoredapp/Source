@@ -87,6 +87,7 @@ async def _status_async(root: Path | None = None) -> dict[str, Any]:
         "ok": True,
         "authorized": False,
         "status": "disconnected",
+        "apiId": int(api_id) if api_id else None,
         "apiIdSet": bool(api_id),
         "apiHashSet": bool(api_hash),
         "channel": channel or None,
@@ -137,18 +138,24 @@ async def _send_code_async(
     phone_n = str(phone or "").strip()
     if not phone_n:
         return {"ok": False, "error": "phone_required"}
-    if not api_id or not api_hash:
+    cfg = load_config(root)
+    resolved_id = int(api_id or cfg.get("apiId") or 0)
+    resolved_hash = str(api_hash or cfg.get("apiHash") or "").strip()
+    if not resolved_id or not resolved_hash:
         return {"ok": False, "error": "api_credentials_required"}
+    channel_n = str(channel or cfg.get("channel") or "").strip()
 
     save_config(
         {
-            "apiId": int(api_id),
-            "apiHash": str(api_hash),
+            "apiId": resolved_id,
+            "apiHash": resolved_hash,
             "phone": phone_n,
-            "channel": str(channel or "").strip(),
+            "channel": channel_n,
         },
         root,
     )
+    api_id = resolved_id
+    api_hash = resolved_hash
 
     client = _client(int(api_id), str(api_hash), root)
     await client.connect()

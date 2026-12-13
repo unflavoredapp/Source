@@ -120,6 +120,47 @@
     <section id="appView" hidden>
       <div class="grid" id="stats"></div>
 
+      <div class="card" id="tgCard" style="margin-top:16px">
+        <div class="toolbar" style="margin:0 0 12px">
+          <div>
+            <div class="muted" style="font-size:12px; text-transform:uppercase; letter-spacing:0.06em">Telegram</div>
+            <h2 style="margin:4px 0 0; font-size:18px">Channel / Premium connect</h2>
+          </div>
+          <div id="tgStatusPill" class="pill muted">checking…</div>
+        </div>
+        <p class="muted" style="margin-top:0">Connect the Premium account that uploads IPAs to your staging channel. API id/hash from <a href="https://my.telegram.org" target="_blank" rel="noopener" style="color:var(--accent)">my.telegram.org</a>.</p>
+        <div class="row" style="align-items:end">
+          <label>API id
+            <input id="tgApiId" inputmode="numeric" placeholder="12345678" />
+          </label>
+          <label style="flex:1; min-width:220px">API hash
+            <input id="tgApiHash" type="password" autocomplete="off" placeholder="app api_hash" />
+          </label>
+          <label>Phone
+            <input id="tgPhone" placeholder="+1…" />
+          </label>
+          <label style="flex:1; min-width:180px">Channel
+            <input id="tgChannel" placeholder="-100… or @name" />
+          </label>
+        </div>
+        <div class="row" id="tgCodeRow" style="margin-top:10px" hidden>
+          <label>Login code
+            <input id="tgCode" inputmode="numeric" placeholder="12345" />
+          </label>
+          <label>2FA password (if asked)
+            <input id="tgPassword" type="password" autocomplete="off" placeholder="optional" />
+          </label>
+          <button type="button" id="tgCodeBtn">Verify code</button>
+        </div>
+        <div class="actions" style="margin-top:12px">
+          <button type="button" id="tgConnectBtn">Send login code</button>
+          <button class="ghost" type="button" id="tgRefreshBtn">Refresh status</button>
+          <button class="ghost" type="button" id="tgDisconnectBtn">Disconnect</button>
+        </div>
+        <div class="muted" id="tgMeta" style="margin-top:10px; font-size:12px"></div>
+        <div class="err" id="tgErr"></div>
+      </div>
+
       <div class="toolbar">
         <label style="flex:1; min-width:220px">Search
           <input id="search" placeholder="AS License code, email, device…" />
@@ -281,12 +322,54 @@
       }).join('');
     }
 
+    function setTgPill(status, authorized) {
+      const el = $('tgStatusPill');
+      el.className = 'pill muted';
+      if (authorized) {
+        el.className = 'pill ok';
+        el.textContent = 'connected';
+      } else if (status === 'code_sent' || status === 'need_2fa') {
+        el.className = 'pill';
+        el.textContent = status === 'need_2fa' ? 'need 2FA' : 'code sent';
+      } else if (status === 'configured') {
+        el.textContent = 'configured';
+      } else {
+        el.textContent = status || 'disconnected';
+      }
+    }
+
+    async function refreshTelegram() {
+      $('tgErr').textContent = '';
+      try {
+        const st = await api('GET', '/admin/telegram/status');
+        setTgPill(st.status, st.authorized === true);
+        $('tgCodeRow').hidden = !(st.pendingCode || st.status === 'code_sent' || st.status === 'need_2fa');
+        if (st.apiId && !$('tgApiId').value) $('tgApiId').value = String(st.apiId);
+        if (st.apiHashSet) $('tgApiHash').placeholder = '(saved on VPS — leave blank to reuse)';
+        if (st.channel && !$('tgChannel').value) $('tgChannel').value = st.channel;
+        const bits = [];
+        if (st.phoneMasked) bits.push('phone ' + st.phoneMasked);
+        if (st.username) bits.push('@' + st.username);
+        if (st.premium != null) bits.push(st.premium ? 'Premium' : 'not Premium');
+        if (st.apiIdSet) bits.push('api id set');
+        if (st.apiHashSet) bits.push('api hash saved');
+        if (st.channel) bits.push('channel ' + st.channel);
+        $('tgMeta').textContent = bits.join(' · ') || 'Not connected yet.';
+        return st;
+      } catch (e) {
+        setTgPill('error', false);
+        $('tgErr').textContent = e.message || String(e);
+        return null;
+      }
+    }
+
     async function refresh() {
       $('listErr').textContent = '';
       const data = await api('GET', '/admin/users');
       users = data.items || [];
       renderStats(data);
       renderList();
+      await refreshTelegram();
     }
 
     async function grant(target, amount, unit) {
@@ -321,6 +404,58 @@
     };
     $('refreshBtn').onclick = () => refresh().catch((e) => { $('listErr').textContent = e.message; });
     $('search').oninput = () => renderList();
+
+    $('tgRefreshBtn').onclick = () => refreshTelegram();
+    $('tgConnectBtn').onclick = async () => {
+      $('tgErr').textContent = '';
+      try {
+        const apiIdRaw = ($('tgApiId').value || '').trim();
+        const body = {
+          phone: ($('tgPhone').value || '').trim(),
+          channel: ($('tgChannel').value || '').trim()
+        };
+        if (apiIdRaw) body.apiId = Number(apiIdRaw);
+        const apiHash = ($('tgApiHash').value || '').trim();
+        if (apiHash) body.apiHash = apiHash;
+        const res = await api('POST', '/admin/telegram/connect', body);
+        $('tgCodeRow').hidden = res.status !== 'code_sent' && res.status !== 'need_2fa';
+        await refreshTelegram();
+        if (res.status === 'code_sent') {
+          $('tgMeta').textContent = 'Code sent to ' + (res.phoneMasked || 'your phone') + '. Enter it below.';
+        }
+      } catch (e) {
+        $('tgErr').textContent = e.message || String(e);
+      }
+    };
+    $('tgCodeBtn').onclick = async () => {
+      $('tgErr').textContent = '';
+      try {
+        const body = {
+          code: ($('tgCode').value || '').trim(),
+          password: ($('tgPassword').value || '').trim()
+        };
+        const res = await api('POST', '/admin/telegram/code', body);
+        if (res.status === 'need_2fa') {
+          $('tgCodeRow').hidden = false;
+          $('tgMeta').textContent = 'Account has 2FA — enter cloud password.';
+          return;
+        }
+        $('tgCode').value = '';
+        $('tgPassword').value = '';
+        await refreshTelegram();
+      } catch (e) {
+        $('tgErr').textContent = e.message || String(e);
+      }
+    };
+    $('tgDisconnectBtn').onclick = async () => {
+      $('tgErr').textContent = '';
+      try {
+        await api('POST', '/admin/telegram/disconnect', {});
+        await refreshTelegram();
+      } catch (e) {
+        $('tgErr').textContent = e.message || String(e);
+      }
+    };
 
     $('quickGrantBtn').onclick = async () => {
       $('quickErr').textContent = '';
