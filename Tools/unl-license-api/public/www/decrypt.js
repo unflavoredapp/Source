@@ -2566,6 +2566,74 @@ body {
     return data;
   }
 
+  /** Delvek: uN + app + version + [DELvEK.BoT].ipa (no “decrypted”, no bundle id). */
+  function ipaDownloadName(jobOrMeta) {
+    // Double-escape regexes: this script is emitted from a Node template string.
+    const meta = (jobOrMeta && jobOrMeta.meta) ? jobOrMeta.meta : (jobOrMeta || {});
+    const app = String(meta.trackName || '').replace(/[^\\w.\\-]+/g, '').replace(/\\.+$/g, '');
+    const version = String(meta.versionString || '').replace(/[^\\w.\\-]+/g, '');
+    ${delvekBot ? `return 'uN' + app + version + '[DELvEK.BoT].ipa';` : `
+    let name = String(meta.fileName || ((app || 'app') + (version ? ('_' + version) : '') + '.ipa'))
+      .replace(/\\[DELvEK\\.BoT\\]/gi, '')
+      .replace(/[^\\w.\\[\\]\\-]+/g, '_')
+      .replace(/\\.json$/i, '');
+    if (!/\\.ipa$/i.test(name)) name += '.ipa';
+    return name.replace(/(\\.ipa)+$/i, '.ipa') || 'app.ipa';
+    `}
+  }
+
+  function rewriteBrandedIpaText(text, jobOrMeta) {
+    if (text == null || text === '') return text;
+    const branded = ipaDownloadName(jobOrMeta);
+    let out = String(text);
+    const meta = (jobOrMeta && jobOrMeta.meta) ? jobOrMeta.meta : (jobOrMeta || {});
+    const metaName = meta.fileName ? String(meta.fileName) : '';
+    if (metaName && metaName !== branded) out = out.split(metaName).join(branded);
+    // Phone upload names: bundle_version_evid-decrypted.ipa
+    out = out.replace(/[\\w.\\-]+-decrypted\\.ipa(?:\\.json)?/gi, branded);
+    return out;
+  }
+
+  async function triggerIpaDownload(downloadPath, jobOrName) {
+    const fileName = (typeof jobOrName === 'string' && jobOrName)
+      ? jobOrName
+      : ipaDownloadName(jobOrName);
+    const res = await fetch(downloadPath, {
+      headers: { Accept: 'application/octet-stream' },
+      credentials: 'same-origin'
+    });
+    if (!res.ok) {
+      let message = 'HTTP ' + res.status;
+      try {
+        const errBody = await res.clone().json();
+        message = errBody.message || errBody.error || message;
+      } catch (_) {}
+      throw new Error(message);
+    }
+    const type = String(res.headers.get('content-type') || '').toLowerCase();
+    if (type.includes('application/json') || type.includes('text/')) {
+      throw new Error('Download returned JSON/text instead of an IPA — retry');
+    }
+    const buf = await res.arrayBuffer();
+    if (!buf || buf.byteLength < 4) throw new Error('Download was empty');
+    const bytes = new Uint8Array(buf);
+    // ZIP local header / empty archive — real IPAs start with PK.
+    if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+      throw new Error('Download was not a zip/IPA');
+    }
+    const blob = new Blob([buf], { type: 'application/octet-stream' });
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.setAttribute('download', fileName);
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(objectUrl); } catch (_) {} }, 30_000);
+    return fileName;
+  }
+
   function formatBytes(n) {
     const num = Number(n);
     if (!Number.isFinite(num) || num <= 0) return '—';
@@ -2738,12 +2806,13 @@ body {
       else runPhaseLabel.textContent = STAGE_LABELS[stagesActive] || 'Working';
     }
     if (runFile) {
-      if (completed && job.meta && job.meta.fileName) {
-        runFile.textContent = String(job.meta.fileName);
-      } else if (completed && job.meta && (job.meta.trackName || job.meta.versionString)) {
-        runFile.textContent = [job.meta.trackName, job.meta.versionString].filter(Boolean).join('_') + '-decrypted.ipa';
+      const branded = ipaDownloadName(job);
+      if (completed) {
+        runFile.textContent = branded;
       } else if (!failed && job.meta && job.meta.progressMessage) {
-        runFile.textContent = String(job.meta.progressMessage);
+        runFile.textContent = rewriteBrandedIpaText(String(job.meta.progressMessage), job);
+      } else if (!failed && (job.meta && (job.meta.trackName || job.meta.versionString))) {
+        runFile.textContent = 'Uploading ' + branded + '…';
       } else {
         runFile.textContent = '';
       }
@@ -2865,14 +2934,15 @@ body {
     return n;
   }
 
-  function appendLogLines(logs) {
+  function appendLogLines(logs, jobForBrand) {
     if (!Array.isArray(logs) || !logs.length) return;
     logPanel.hidden = false;
     let added = false;
     logs.forEach((row) => {
       if (!row) return;
-      const msg = row.message || row.error || [row.phase, row.status].filter(Boolean).join(' · ');
+      let msg = row.message || row.error || [row.phase, row.status].filter(Boolean).join(' · ');
       if (!msg) return;
+      if (jobForBrand) msg = rewriteBrandedIpaText(msg, jobForBrand);
       const key = [row.at || '', row.phase || '', row.status || '', msg].join('|');
       if (seenLogKeys.has(key)) return;
       seenLogKeys.add(key);
@@ -2904,27 +2974,27 @@ body {
 
   function applyJobUpdate(data) {
     const job = (data && data.job) || {};
-    appendLogLines(job.logs || []);
+    appendLogLines(job.logs || [], job);
     if (job.meta && job.meta.progressMessage) {
       appendLogLines([{
         at: job.updatedAt,
         phase: job.phase,
         status: job.status,
-        message: job.meta.progressMessage,
+        message: rewriteBrandedIpaText(job.meta.progressMessage, job),
         // Skip overall % while chunk-uploading — API reports a pinned 99.
         percent: job.meta.uploadPercent != null ? null : job.meta.progressPercent,
         uploadPercent: job.meta.uploadPercent
-      }]);
+      }], job);
     } else if (job.meta && job.meta.uploadPercent == null && job.meta.progressPercent != null) {
       monotonicPercent(job.meta.progressPercent);
     }
     // Chunk bar must use upload/chunk % only — never the overall job percent
     // (that was pinning both bars at ~99% while chunks were still mid-upload).
     if (job.meta && job.meta.uploadPercent != null) {
-      const parsed = parseChunkProgress(job.meta.progressMessage || '');
+      const parsed = parseChunkProgress(rewriteBrandedIpaText(job.meta.progressMessage || '', job));
       setUploadMeter(job.meta.uploadPercent, parsed.label || 'Upload');
     } else if (job.meta && job.meta.progressMessage) {
-      const parsed = parseChunkProgress(job.meta.progressMessage);
+      const parsed = parseChunkProgress(rewriteBrandedIpaText(job.meta.progressMessage, job));
       if (parsed.pct != null) setUploadMeter(parsed.pct, parsed.label || 'Upload');
     }
     const phase = job.phase || job.status || '…';
@@ -2941,10 +3011,11 @@ body {
     }
 
     if (job.status === 'completed' && data.downloadPath) {
-      const fileName = (job.meta && job.meta.fileName) || 'decrypted.ipa';
+      const fileName = ipaDownloadName(job);
       downloadBtn.hidden = true;
       downloadBtn.href = data.downloadPath;
       downloadBtn.setAttribute('download', fileName);
+      downloadBtn.dataset.fileName = fileName;
       jobReady = true;
       setUploadMeter(100, 'Upload complete');
       monotonicPercent(100);
@@ -2952,14 +3023,16 @@ body {
       rememberHistory(job, data.downloadPath);
       if (!didAutoDownload) {
         didAutoDownload = true;
-        const a = document.createElement('a');
-        a.href = data.downloadPath;
-        a.setAttribute('download', fileName);
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — use Download in the dock' }]);
+        triggerIpaDownload(data.downloadPath, fileName)
+          .then(() => {
+            appendLogLines([{ at: new Date().toISOString(), message: 'IPA ready — use Download in the dock' }]);
+          })
+          .catch((err) => {
+            appendLogLines([{
+              at: new Date().toISOString(),
+              message: 'Auto-download failed · ' + (err && err.message ? err.message : err) + ' — tap Download'
+            }]);
+          });
       }
       logTotalTime('done');
       stopPoll();
@@ -3322,7 +3395,21 @@ body {
   });
   dockDownload.addEventListener('click', () => {
     if (!jobReady || !downloadBtn.href || downloadBtn.href === '#') return;
-    downloadBtn.click();
+    const href = downloadBtn.getAttribute('href') || downloadBtn.href;
+    const name = downloadBtn.dataset.fileName || downloadBtn.getAttribute('download') || 'decrypted.ipa';
+    dockDownload.disabled = true;
+    triggerIpaDownload(href, name)
+      .catch((err) => {
+        showErr('syncErr', err && err.message ? err.message : 'Download failed');
+        appendLogLines([{
+          at: new Date().toISOString(),
+          message: 'Download failed · ' + (err && err.message ? err.message : err)
+        }]);
+      })
+      .finally(() => {
+        dockDownload.disabled = false;
+        updateDock();
+      });
   });
   updateDock();
   refreshHistoryFromServer();
