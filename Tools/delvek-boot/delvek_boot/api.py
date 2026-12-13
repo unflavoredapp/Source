@@ -509,12 +509,18 @@ def web_decrypt(
     return _request("POST", f"{base}/v1/web/decrypt", headers=headers, data=data, timeout=60.0)
 
 
+def get_decrypt_job(job_id: str) -> dict[str, Any]:
+    """Single status fetch for a web decrypt job."""
+    base = config.decrypt_api_base()
+    return _request("GET", f"{base}/v1/web/decrypt/{job_id}", headers=_headers())
+
+
 def poll_decrypt(job_id: str, *, timeout_s: float = 1800.0, interval: float = 2.5) -> dict[str, Any]:
     base = config.decrypt_api_base()
     deadline = time.time() + timeout_s
     last: dict[str, Any] = {}
     while time.time() < deadline:
-        last = _request("GET", f"{base}/v1/web/decrypt/{job_id}", headers=_headers())
+        last = get_decrypt_job(job_id)
         job = last.get("job") or {}
         status = str(job.get("status") or "")
         if status in ("completed", "failed", "cancelled"):

@@ -32,7 +32,30 @@ module.exports = function mountWebDecryptWorker(deps) {
   } = deps;
 
   const pendingJobWakeListeners = new Map();
+  /** jobId → Set of long-poll response objects waiting for VPS to request a pull. */
+  const pullAwaiters = new Map();
+  /** jobId → true once VPS has requested the decrypted IPA. */
+  const pullRequested = new Map();
   const WORKER_ONLINE_MS = 45 * 1000;
+
+  function wakePullAwaiters(jobId, payload) {
+    const id = String(jobId || '').trim();
+    if (!id) return 0;
+    const set = pullAwaiters.get(id);
+    if (!set || set.size === 0) return 0;
+    let n = 0;
+    for (const res of [...set]) {
+      try {
+        if (!res.headersSent) {
+          res.json(payload);
+          n += 1;
+        }
+      } catch (_) {}
+      set.delete(res);
+    }
+    if (set.size === 0) pullAwaiters.delete(id);
+    return n;
+  }
 
   function dayKey(date = new Date()) {
     const d = date instanceof Date ? date : new Date(date);
@@ -1152,6 +1175,96 @@ module.exports = function mountWebDecryptWorker(deps) {
       if (!res.headersSent) {
         res.status(500).json({ error: 'stage_failed', message: String(err && err.message || err) });
       }
+    });
+  });
+
+  /**
+   * VPS asks for the decrypted IPA. Phone long-polls await-pull and only then streams.
+   * Auth: job owner license or admin.
+   */
+  app.post(['/v1/jobs/:id/request-pull', '/jobs/:id/request-pull'], (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    const code = licenseCodeFrom(req, req.query || {});
+    const adminOk = typeof authAdmin === 'function' && authAdmin(req);
+    if (!adminOk) {
+      if (!isLicenseCode(code) || job.code !== code) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+    }
+    const phase = String(job.phase || '');
+    if (!['ready_for_pull', 'awaiting_vps_pull', 'pulling'].includes(phase)
+      && !(job.meta && job.meta.readyForPull)) {
+      return res.status(409).json({
+        error: 'not_ready',
+        phase,
+        message: 'Phone has not offered a decrypted IPA yet'
+      });
+    }
+    pullRequested.set(id, true);
+    if (!job.meta || typeof job.meta !== 'object') job.meta = {};
+    job.meta.pullRequestedAt = new Date().toISOString();
+    job.phase = 'pulling';
+    job.status = 'running';
+    job.updatedAt = new Date().toISOString();
+    saveDb(db);
+    const woken = wakePullAwaiters(id, {
+      ok: true,
+      action: 'stream',
+      jobId: id,
+      fileName: job.meta.fileName || null
+    });
+    wakePendingJobListeners(job.code, { jobId: id, reason: 'request_pull', action: 'stream' });
+    return res.json({
+      ok: true,
+      action: 'stream',
+      woken,
+      job: publicJobView(job)
+    });
+  });
+
+  /**
+   * Phone long-polls here after decrypt. Returns only when VPS POSTs request-pull.
+   * Auth: job owner license.
+   */
+  app.get(['/v1/jobs/:id/await-pull', '/jobs/:id/await-pull'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+
+    if (pullRequested.get(id)) {
+      return res.json({
+        ok: true,
+        action: 'stream',
+        jobId: id,
+        fileName: (job.meta && job.meta.fileName) || null
+      });
+    }
+
+    if (!pullAwaiters.has(id)) pullAwaiters.set(id, new Set());
+    pullAwaiters.get(id).add(res);
+    const timeoutMs = Math.min(55000, Math.max(5000, Number(req.query.timeoutMs) || 50000));
+    const timer = setTimeout(() => {
+      const set = pullAwaiters.get(id);
+      if (set) set.delete(res);
+      if (set && set.size === 0) pullAwaiters.delete(id);
+      if (!res.headersSent) {
+        res.json({ ok: true, action: 'wait', jobId: id });
+      }
+    }, timeoutMs);
+    req.on('close', () => {
+      clearTimeout(timer);
+      const set = pullAwaiters.get(id);
+      if (set) set.delete(res);
+      if (set && set.size === 0) pullAwaiters.delete(id);
     });
   });
 
@@ -2391,6 +2504,14 @@ module.exports = function mountWebDecryptWorker(deps) {
     const job = db.jobs[id];
     if (!job) return res.status(404).json({ error: 'job_not_found' });
     if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    // VPS-owned jobs: phone must not push until VPS POSTs request-pull.
+    const vpsOwnedJob = Boolean(job.meta && job.meta.vpsOwned);
+    if (vpsOwnedJob && !pullRequested.get(id) && !(job.meta && job.meta.pullRequestedAt)) {
+      return res.status(409).json({
+        error: 'awaiting_vps_pull',
+        message: 'VPS must request-pull before the phone may stream the decrypted IPA'
+      });
+    }
     // Allow retry after a timed-out / failed upload attempt.
     const status = String(job.status || '');
     if (!['pending', 'claimed', 'running', 'failed'].includes(status) && status !== 'completed') {

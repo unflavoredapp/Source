@@ -1335,6 +1335,33 @@ enum UnLAPIClient {
     }
 
     @discardableResult
+    /// Long-poll until the VPS requests the decrypted IPA (`action=stream`).
+    static func awaitVPSPull(id: String, code: String, timeoutMs: Int = 50_000) async -> String? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/await-pull"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "timeoutMs", value: String(timeoutMs))
+        ]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = TimeInterval(timeoutMs) / 1000.0 + 10
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return obj?["action"] as? String
+        } catch {
+            return nil
+        }
+    }
+
     static func patchJob(
         id: String,
         phase: String? = nil,
