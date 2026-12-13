@@ -18,10 +18,21 @@ if str(_HERE) not in sys.path:
 from delvek_boot import store_accounts  # noqa: E402
 from delvek_boot.api import extract_country_code  # noqa: E402
 from delvek_boot.storefetch import StoreSession  # noqa: E402
-from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
+from delvek_boot.tgstore import (  # noqa: E402
+    Incoming,
+    Outgoing,
+    SessionBook,
+    StoreBot,
+    format_duration,
+)
 
 
 class TgStoreTests(unittest.TestCase):
+    def test_format_duration(self) -> None:
+        self.assertEqual(format_duration(2.4), "2s")
+        self.assertEqual(format_duration(72), "1m 12s")
+        self.assertEqual(format_duration(3661), "1h 1m 1s")
+
     def test_extract_country_from_url(self) -> None:
         self.assertEqual(
             extract_country_code("https://apps.apple.com/gb/app/x/id389801252"),
@@ -107,21 +118,42 @@ class TgStoreTests(unittest.TestCase):
                 dest.write_bytes(b"PK\x03\x04" + b"x" * 32)
                 return dest
 
-            bot = StoreBot(
-                book,
-                out.append,
-                download_fn=download,
-                spawn=False,
-                public_base="https://delvek.bot/store-ipa",
-                data_root=root,
-            )
-            bot.handle(Incoming(
-                3,
-                4,
-                "https://apps.apple.com/us/app/example/id389801252",
-            ))
+            icon = root / "icons" / "389801252.jpg"
+            icon.parent.mkdir(parents=True, exist_ok=True)
+            icon.write_bytes(b"\xff\xd8\xff" + b"i" * 80)
+
+            with mock.patch(
+                "delvek_boot.tgstore.lookup_app_card",
+                return_value={
+                    "trackName": "Example App",
+                    "version": "1.0",
+                    "artworkUrl": "https://example.test/icon.jpg",
+                },
+            ):
+                with mock.patch(
+                    "delvek_boot.tgstore.fetch_app_icon",
+                    return_value=icon,
+                ):
+                    bot = StoreBot(
+                        book,
+                        out.append,
+                        download_fn=download,
+                        spawn=False,
+                        public_base="https://delvek.bot/store-ipa",
+                        data_root=root,
+                        out_dir=root / "out",
+                    )
+                    bot.handle(Incoming(
+                        3,
+                        4,
+                        "https://apps.apple.com/us/app/example/id389801252",
+                    ))
             self.assertEqual(got["adam"], "389801252")
             self.assertEqual(got["account_id"], store_accounts.account_slug("ops@icloud.com"))
+            photos = [m for m in out if m.photo]
+            self.assertEqual(len(photos), 1)
+            self.assertIn("Example App", photos[0].text or "")
+            self.assertIn("⏱", photos[0].text or "")
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(docs[0].document.is_file())
