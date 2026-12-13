@@ -59,7 +59,10 @@ export UNL_ADMIN_TOKEN=…   # from /opt/unl-license-api/.env
 | `GET` | `/v1/worker` | AS License | This phone’s worker status + pending count (bare curl → `/cli` splash) |
 | `GET` | `/v1/worker/online` | no | Public capacity: online / busy / armed phone workers |
 | `GET` | `/admin/workers` | bearer | Admin list of installs with worker beats |
-| `GET` | `/v1/store/search` | no | App Store search / URL resolve |
+| `GET` | `/v1/store/search` | no | App Store search / URL resolve. Caches public icons (and screenshots on a single-app resolve) onto the VPS. Pass `static=0` to skip. Original mzstatic URLs stay on `artworkUrl512`; VPS copies are `artworkUrl512Static`. No IPA fetch. |
+| `GET` | `/v1/store/lookup` | no | Resolve one app; caches icon + screenshots |
+| `GET` | `/v1/store/static/:id` | no | Served copy of a cached mzstatic/iTunes static file |
+| `GET` | `/v1/store/static/app/:adamId` | no | Last cached listing JSON for that adam id |
 | `GET` | `/v1/store/versions` | no | Version history (same sources as the app) |
 | `POST` | `/v1/web/decrypt` | AS License in body | Queue a decrypt job for that phone |
 | `GET` | `/v1/web/decrypt/:id` | no | Poll job status / download path |

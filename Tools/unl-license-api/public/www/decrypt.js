@@ -2392,7 +2392,7 @@ body {
     setRunCardState('running');
     const app = selectedApp || {};
     const ver = selectedVersion || {};
-    runIcon.src = app.artworkUrl512 || $('detailIcon').src || '';
+    runIcon.src = storeArtwork(app) || $('detailIcon').src || '';
     runTitle.textContent = app.trackName || $('detailTitle').textContent || 'App';
     runMeta.textContent = [
       ver.versionString ? ('v' + ver.versionString) : (app.version ? ('v' + app.version) : null),
@@ -2632,6 +2632,11 @@ body {
     a.remove();
     setTimeout(() => { try { URL.revokeObjectURL(objectUrl); } catch (_) {} }, 30_000);
     return fileName;
+  }
+
+  function storeArtwork(app) {
+    if (!app) return '';
+    return app.artworkUrl512Static || app.artworkUrl512 || app.artworkUrl100 || app.artworkUrl60 || '';
   }
 
   function formatBytes(n) {
@@ -3061,8 +3066,9 @@ body {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'app';
-      const art = app.artworkUrl512
-        ? '<img src="' + String(app.artworkUrl512).replace(/"/g, '') + '" alt="" />'
+      const artSrc = storeArtwork(app);
+      const art = artSrc
+        ? '<img src="' + String(artSrc).replace(/"/g, '') + '" alt="" />'
         : '<div style="width:64px;height:64px;border-radius:14px;background:#222"></div>';
       btn.innerHTML = art
         + '<div><div class="name"></div><div class="meta"></div></div>'
@@ -3097,7 +3103,7 @@ body {
     versionsLabel.hidden = false;
     showDetail();
 
-    $('detailIcon').src = app.artworkUrl512 || '';
+    $('detailIcon').src = storeArtwork(app);
     $('detailTitle').textContent = app.trackName || 'App';
     $('detailSeller').textContent = app.sellerName || app.artistName || 'App Store';
     $('detailBundle').textContent = app.bundleId || '';
@@ -3321,7 +3327,7 @@ body {
         adamId: selectedApp.trackId,
         bundleId: selectedApp.bundleId,
         trackName: selectedApp.trackName,
-        artworkUrl: selectedApp.artworkUrl512,
+        artworkUrl: storeArtwork(selectedApp) || selectedApp.artworkUrl512,
         versionString,
         versionId
       };

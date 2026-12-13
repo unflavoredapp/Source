@@ -330,7 +330,7 @@ function render(opts = {}) {
           var name = app.trackName || app.name || 'App';
           var artist = app.artistName || app.sellerName || '';
           var ver = app.version ? ('v' + app.version) : '';
-          var art = app.artworkUrl512 || app.artworkUrl100 || '';
+          var art = app.artworkUrl512Static || app.artworkUrl512 || app.artworkUrl100 || '';
           var href = id ? decryptHref(id) : '#';
           var img = art
             ? ('<img src="' + esc(art) + '" alt="" loading="lazy" width="40" height="40" />')
