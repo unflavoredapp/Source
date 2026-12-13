@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from .api import extract_adam_id
+from . import ipadecrypt_fetch
 from . import ipatool_fetch
 from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
 
@@ -409,7 +410,8 @@ class StoreBot:
         self._run(lambda: self._download_worker(chat, session, adam))
 
     def _download_worker(self, chat: int, session: StoreSession, adam: str) -> None:
-        dest = self.out_dir / f"{adam}-{chat}-{int(time.time())}.ipa"
+        stamp = int(time.time())
+        dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
         try:
             def progress(line: str) -> None:
                 if line:
@@ -419,20 +421,33 @@ class StoreBot:
                 self.download_fn(session, adam, dest, progress, chat_id=chat)
             except TypeError:
                 self.download_fn(session, adam, dest, progress)
-            size = dest.stat().st_size if dest.is_file() else 0
+            deliver = dest
+            try:
+                if ipadecrypt_fetch.should_decrypt(self.data_root, dsid=session.dsid):
+                    decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
+                    deliver = ipadecrypt_fetch.decrypt_local(
+                        dest,
+                        decrypted,
+                        data_root=self.data_root,
+                        progress=progress,
+                    )
+            except StoreFetchError as e:
+                # Keep the encrypted IPA; surface why decrypt did not run.
+                self.emit(Outgoing(chat, f"Decrypt skipped: {e}"))
+            size = deliver.stat().st_size if deliver.is_file() else 0
             link = ""
             if self.public_base:
-                link = f"{self.public_base}/{dest.name}"
+                link = f"{self.public_base}/{deliver.name}"
             if size > 49 * 1024 * 1024:
                 extra = f"\n{link}" if link else ""
                 self.emit(Outgoing(
                     chat,
-                    f"Saved {dest.name} ({size // (1024 * 1024)} MB). "
+                    f"Saved {deliver.name} ({size // (1024 * 1024)} MB). "
                     f"Telegram only attaches files up to 50 MB.{extra}",
                 ))
                 return
-            caption = link or dest.name
-            self.emit(Outgoing(chat, caption, document=dest))
+            caption = link or deliver.name
+            self.emit(Outgoing(chat, caption, document=deliver))
         except StoreFetchError as e:
             self.emit(Outgoing(chat, f"Download failed: {e}"))
         except Exception as e:

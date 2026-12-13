@@ -8,11 +8,19 @@ Requires SAP-signed login via ipatool on a VPS (unsigned Store auth → HTTP 403
   STORE_BOT_IPATOOL=~/.delvek-store-bot/bin/ipatool \\
   python3 Tools/delvek-boot/telegram_store_bot.py
 
+Optional offline FairPlay decrypt (londek/ipadecrypt, one-time JB mint):
+
+  bash Tools/delvek-boot/scripts/install_ipadecrypt.sh
+  STORE_BOT_IPADECRYPT=~/.delvek-store-bot/bin/ipadecrypt \\
+  # once: ipadecrypt bootstrap --root-dir $STORE_BOT_DIR/ipadecrypt
+  STORE_BOT_DECRYPT=auto              # auto|ipadecrypt|off
+
 Optional:
   STORE_BOT_DIR=~/.delvek-store-bot
   STORE_BOT_PUBLIC_BASE=https://delvek.bot/store-ipa
   STORE_BOT_KEYCHAIN_PASS=…          # ipatool file keychain (not Apple ID)
   STORE_BOT_STORE_BACKEND=ipatool|legacy
+  STORE_BOT_IPADECRYPT_ROOT=…        # default $STORE_BOT_DIR/ipadecrypt
 """
 
 from __future__ import annotations
@@ -120,12 +128,17 @@ def main() -> int:
         data_root=root,
     )
     offset = 0
+    from delvek_boot import ipadecrypt_fetch  # noqa: WPS433
     from delvek_boot import ipatool_fetch  # noqa: WPS433
 
     backend = (os.environ.get("STORE_BOT_STORE_BACKEND") or "ipatool").strip().lower()
     ipa = ipatool_fetch.ipatool_bin() or "(missing — run scripts/install_ipatool.sh)"
+    dec = ipadecrypt_fetch.ipadecrypt_bin() or "(missing — run scripts/install_ipadecrypt.sh)"
+    mode = ipadecrypt_fetch.decrypt_mode()
+    ready = ipadecrypt_fetch.credentials_ready(root)
     print(
-        f"store bot listening (sessions in {book.root}; backend={backend}; ipatool={ipa})",
+        f"store bot listening (sessions in {book.root}; backend={backend}; "
+        f"ipatool={ipa}; decrypt={mode}; ipadecrypt={dec}; mint_ready={ready})",
         flush=True,
     )
     while True:
