@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Callable
 
 from .api import extract_adam_id
+from . import ipatool_fetch
 from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
 
 LoginFn = Callable[..., StoreSession]
-DownloadFn = Callable[[StoreSession, str, Path, Callable[[str], None] | None], Path]
+DownloadFn = Callable[..., Path]
 
 
 @dataclass
@@ -61,6 +62,11 @@ class SessionBook:
         return self.root / f"{int(chat_id)}.json"
 
     def save_session(self, chat_id: int, session: StoreSession) -> None:
+        backend = ""
+        if isinstance(session.raw, dict):
+            backend = str(session.raw.get("backend") or "")
+        if session.password_token == ipatool_fetch.IPATOOL_SESSION_TOKEN:
+            backend = "ipatool"
         payload = {
             "email": session.email,
             "dsid": session.dsid,
@@ -69,6 +75,8 @@ class SessionBook:
             "cookies": session.cookies,
             "pod": session.pod,
             "guid": session.guid,
+            "backend": backend,
+            "chatId": int(chat_id),
         }
         if any(k.lower() in ("password", "passwd") for k in payload):
             raise RuntimeError("refusing to store a password")
@@ -92,6 +100,7 @@ class SessionBook:
         dsid = str(raw.get("dsid") or "").strip()
         if not email or not token or not dsid:
             return None
+        backend = str(raw.get("backend") or "")
         return StoreSession(
             email=email,
             dsid=dsid,
@@ -100,6 +109,10 @@ class SessionBook:
             cookies=str(raw.get("cookies") or ""),
             pod=str(raw.get("pod") or ""),
             guid=str(raw.get("guid") or ""),
+            raw={
+                "backend": backend,
+                "chat_id": int(raw.get("chatId") or chat_id),
+            },
         )
 
     def clear_session(self, chat_id: int) -> None:
@@ -150,13 +163,66 @@ class SessionBook:
                 self._step.pop(chat_id, None)
 
 
-def _default_download(
-    session: StoreSession,
-    adam_id: str,
-    dest: Path,
-    progress: Callable[[str], None] | None,
-) -> Path:
-    return download_ipa(session, adam_id, "", dest, progress=progress)
+def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
+    """Build chat-aware login/download callables (ipatool SAP by default)."""
+    root = Path(data_root)
+
+    def login_fn(
+        email: str,
+        password: str,
+        code: str = "",
+        *,
+        progress: Callable[[str], None] | None = None,
+        otp_prompt: Callable[[], str] | None = None,
+        chat_id: int | None = None,
+    ) -> StoreSession:
+        prefer = (os.environ.get("STORE_BOT_STORE_BACKEND") or "ipatool").strip().lower()
+        if prefer == "legacy":
+            return store_login(
+                email,
+                password,
+                code,
+                progress=progress,
+                otp_prompt=otp_prompt,
+            )
+        if not ipatool_fetch.available():
+            raise StoreFetchError(
+                "ipatool is required for VPS Store login (Apple rejects unsigned "
+                "authenticate with HTTP 403). Install it with "
+                "Tools/delvek-boot/scripts/install_ipatool.sh and set STORE_BOT_IPATOOL."
+            )
+        if chat_id is None:
+            raise StoreFetchError("ipatool login needs a Telegram chat id")
+        return ipatool_fetch.login(
+            email,
+            password,
+            code,
+            root=root,
+            chat_id=chat_id,
+            progress=progress,
+            otp_prompt=otp_prompt,
+        )
+
+    def download_fn(
+        session: StoreSession,
+        adam_id: str,
+        dest: Path,
+        progress: Callable[[str], None] | None,
+        *,
+        chat_id: int | None = None,
+    ) -> Path:
+        if ipatool_fetch.is_ipatool_session(session) and ipatool_fetch.available():
+            return ipatool_fetch.download(
+                session,
+                adam_id,
+                dest,
+                root=root,
+                chat_id=chat_id,
+                progress=progress,
+            )
+        return download_ipa(session, adam_id, "", dest, progress=progress)
+
+    return login_fn, download_fn
 
 
 class StoreBot:
@@ -170,12 +236,19 @@ class StoreBot:
         out_dir: Path | None = None,
         public_base: str = "",
         spawn: bool = True,
+        data_root: Path | None = None,
     ):
         self.book = book
         self.emit = emit
-        self.login_fn = login_fn or store_login
-        self.download_fn = download_fn or _default_download
-        self.out_dir = out_dir or (book.root / "out")
+        self.data_root = Path(
+            data_root
+            or os.environ.get("STORE_BOT_DIR")
+            or (Path.home() / ".delvek-store-bot")
+        )
+        default_login, default_download = make_store_backend(self.data_root)
+        self.login_fn = login_fn or default_login
+        self.download_fn = download_fn or default_download
+        self.out_dir = out_dir or (self.data_root / "out")
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.public_base = (public_base or "").rstrip("/")
         self.spawn = spawn
@@ -298,13 +371,23 @@ class StoreBot:
                 return ""
 
         try:
-            session = self.login_fn(
-                email,
-                password,
-                "",
-                progress=None,
-                otp_prompt=otp_prompt,
-            )
+            try:
+                session = self.login_fn(
+                    email,
+                    password,
+                    "",
+                    progress=None,
+                    otp_prompt=otp_prompt,
+                    chat_id=chat,
+                )
+            except TypeError:
+                session = self.login_fn(
+                    email,
+                    password,
+                    "",
+                    progress=None,
+                    otp_prompt=otp_prompt,
+                )
             self.book.save_session(chat, session)
             self.emit(Outgoing(
                 chat,
@@ -332,7 +415,10 @@ class StoreBot:
                 if line:
                     self.emit(Outgoing(chat, line))
 
-            self.download_fn(session, adam, dest, progress)
+            try:
+                self.download_fn(session, adam, dest, progress, chat_id=chat)
+            except TypeError:
+                self.download_fn(session, adam, dest, progress)
             size = dest.stat().st_size if dest.is_file() else 0
             link = ""
             if self.public_base:

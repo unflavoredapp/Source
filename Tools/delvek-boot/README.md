@@ -99,11 +99,24 @@ home  →  Decrypt
 
 Sign in with your Apple ID, then send an App Store URL. The bot downloads the IPA that account can fetch from the App Store. The password is used for that sign-in and is not saved.
 
+Apple now rejects **unsigned** Configurator Store login with an empty HTTP 403. On a VPS the bot uses **[majd/ipatool](https://github.com/majd/ipatool)** (SAP-signed `X-Apple-ActionSignature`) for login + download.
+
 ```bash
-STORE_BOT_TOKEN=123:abc python3 Tools/delvek-boot/telegram_store_bot.py
+# One-time: install ipatool next to the bot data dir
+bash Tools/delvek-boot/scripts/install_ipatool.sh
+
+export STORE_BOT_TOKEN=123:abc
+export STORE_BOT_DIR=~/.delvek-store-bot
+export STORE_BOT_IPATOOL=~/.delvek-store-bot/bin/ipatool
+# optional: STORE_BOT_PUBLIC_BASE=https://delvek.bot/store-ipa
+# optional: STORE_BOT_KEYCHAIN_PASS=…   # unlocks ipatool's file keychain (not Apple ID)
+
+python3 Tools/delvek-boot/telegram_store_bot.py
 ```
 
-`STORE_BOT_PUBLIC_BASE` is the link used when the IPA is over Telegram's 50 MB attachment limit.
+First successful login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/ipatool-home/.cache/ipatool`. Per-chat Store sessions stay under `$STORE_BOT_DIR/ipatool-state/<chat_id>/`.
+
+`STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple).
 
 ## Dev
 
