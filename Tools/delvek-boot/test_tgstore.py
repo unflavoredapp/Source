@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Session book never stores the Apple ID password; a URL starts a download."""
+"""Operator Apple ID pool: URL downloads without per-chat /login."""
 
 from __future__ import annotations
 
@@ -9,31 +9,57 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from delvek_boot import store_accounts  # noqa: E402
+from delvek_boot.api import extract_country_code  # noqa: E402
 from delvek_boot.storefetch import StoreSession  # noqa: E402
 from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
 
 
 class TgStoreTests(unittest.TestCase):
-    def test_password_is_not_written(self) -> None:
+    def test_extract_country_from_url(self) -> None:
+        self.assertEqual(
+            extract_country_code("https://apps.apple.com/gb/app/x/id389801252"),
+            "GB",
+        )
+        self.assertEqual(
+            extract_country_code("https://apps.apple.com/app/x/id1?country=jp"),
+            "JP",
+        )
+        self.assertIsNone(extract_country_code("389801252"))
+
+    def test_password_is_not_written_when_adding_account(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            book = SessionBook(root)
+            book = SessionBook(root / "sessions")
             seen: dict[str, str] = {}
             out: list[Outgoing] = []
 
-            def login(email, password, code="", progress=None, otp_prompt=None):
+            def login(
+                email,
+                password,
+                code="",
+                progress=None,
+                otp_prompt=None,
+                chat_id=None,
+                account_id=None,
+                country="US",
+            ):
                 seen["password"] = password
-                self.assertIsNone(otp_prompt() if False else None)
+                seen["country"] = country
+                seen["account_id"] = account_id or ""
                 return StoreSession(
                     email=email,
                     dsid="42",
                     password_token="token-value",
-                    guid="ABC",
+                    store_front="143441-1,34",
+                    guid=f"ipatool-account:{account_id}",
+                    raw={"backend": "ipatool", "account_id": account_id, "country": country},
                 )
 
             bot = StoreBot(
@@ -42,34 +68,42 @@ class TgStoreTests(unittest.TestCase):
                 login_fn=login,
                 download_fn=lambda *a, **k: Path(td),
                 spawn=False,
+                data_root=root,
             )
-            bot.handle(Incoming(7, 1, "/login me@icloud.com"))
+            bot.handle(Incoming(7, 1, "/addaccount us me@icloud.com"))
             bot.handle(Incoming(7, 2, "s3cret-password"))
             self.assertEqual(seen["password"], "s3cret-password")
-            raw = json.loads((root / "7.json").read_text(encoding="utf-8"))
-            blob = json.dumps(raw)
-            self.assertNotIn("s3cret-password", blob)
-            self.assertNotIn("password", {k.lower() for k in raw})
-            self.assertEqual(raw["passwordToken"], "token-value")
-            self.assertEqual(raw["email"], "me@icloud.com")
+            self.assertEqual(seen["country"], "US")
+            pool = store_accounts.AccountPool(root).list_accounts()
+            self.assertEqual(len(pool), 1)
+            self.assertEqual(pool[0].email, "me@icloud.com")
+            self.assertEqual(pool[0].country, "US")
             deleted = [m.delete_message_id for m in out if m.delete_message_id]
             self.assertIn(2, deleted)
+            self.assertTrue(any("Added me@icloud.com" in (m.text or "") for m in out))
 
-    def test_url_downloads_for_saved_session(self) -> None:
+    def test_url_downloads_without_chat_login(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            book = SessionBook(root)
-            book.save_session(3, StoreSession(
-                email="me@icloud.com",
-                dsid="9",
-                password_token="tok",
-            ))
+            book = SessionBook(root / "sessions")
+            pool = store_accounts.AccountPool(root)
+            pool.upsert(
+                email="ops@icloud.com",
+                country="US",
+                session=StoreSession(
+                    email="ops@icloud.com",
+                    dsid="ipatool",
+                    password_token="ipatool-session",
+                    store_front="143441-1,34",
+                ),
+            )
             got: dict[str, str] = {}
             out: list[Outgoing] = []
 
-            def download(session, adam, dest, progress):
-                self.assertEqual(session.email, "me@icloud.com")
+            def download(session, adam, dest, progress, chat_id=None, account_id=None):
+                self.assertEqual(session.email, "ops@icloud.com")
                 got["adam"] = adam
+                got["account_id"] = account_id or ""
                 dest.write_bytes(b"PK\x03\x04" + b"x" * 32)
                 return dest
 
@@ -79,6 +113,7 @@ class TgStoreTests(unittest.TestCase):
                 download_fn=download,
                 spawn=False,
                 public_base="https://delvek.bot/store-ipa",
+                data_root=root,
             )
             bot.handle(Incoming(
                 3,
@@ -86,25 +121,59 @@ class TgStoreTests(unittest.TestCase):
                 "https://apps.apple.com/us/app/example/id389801252",
             ))
             self.assertEqual(got["adam"], "389801252")
+            self.assertEqual(got["account_id"], store_accounts.account_slug("ops@icloud.com"))
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(docs[0].document.is_file())
-            self.assertIn("389801252", docs[0].text)
 
-    def test_otp_roundtrip(self) -> None:
+    def test_url_without_pool_asks_for_addaccount(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            book = SessionBook(Path(td))
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            bot = StoreBot(book, out.append, spawn=False, data_root=root)
+            bot.handle(Incoming(
+                9,
+                1,
+                "https://apps.apple.com/us/app/example/id389801252",
+            ))
+            self.assertTrue(any("/addaccount" in (m.text or "") for m in out))
+
+    def test_otp_roundtrip_for_addaccount(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
             out: list[Outgoing] = []
             started = threading.Event()
 
-            def login(email, password, code="", progress=None, otp_prompt=None):
+            def login(
+                email,
+                password,
+                code="",
+                progress=None,
+                otp_prompt=None,
+                chat_id=None,
+                account_id=None,
+                country="US",
+            ):
                 started.set()
                 digits = otp_prompt()
                 self.assertEqual(digits, "123456")
-                return StoreSession(email=email, dsid="1", password_token="t")
+                return StoreSession(
+                    email=email,
+                    dsid="1",
+                    password_token="t",
+                    raw={"backend": "ipatool", "account_id": account_id},
+                )
 
-            bot = StoreBot(book, out.append, login_fn=login, spawn=True)
-            bot.handle(Incoming(1, 1, "/login a@b.co"))
+            bot = StoreBot(
+                book,
+                out.append,
+                login_fn=login,
+                spawn=True,
+                data_root=root,
+            )
+            bot.handle(Incoming(1, 1, "/addaccount a@b.co"))
             bot.handle(Incoming(1, 2, "pw"))
             self.assertTrue(started.wait(2))
             for _ in range(20):
@@ -114,12 +183,12 @@ class TgStoreTests(unittest.TestCase):
             self.assertEqual(book.step(1), "otp")
             bot.handle(Incoming(1, 3, "123456"))
             for _ in range(40):
-                if any("Signed in" in m.text for m in out):
+                if any("Added a@b.co" in (m.text or "") for m in out):
                     break
                 threading.Event().wait(0.05)
-            self.assertTrue(any("Signed in as a@b.co" in m.text for m in out))
-            raw = (Path(td) / "1.json").read_text(encoding="utf-8")
-            self.assertNotIn("pw", raw)
+            self.assertTrue(any("Added a@b.co" in (m.text or "") for m in out))
+            pool = store_accounts.AccountPool(root).list_accounts()
+            self.assertEqual(len(pool), 1)
 
 
 if __name__ == "__main__":

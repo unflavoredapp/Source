@@ -97,9 +97,9 @@ home  →  Decrypt
 
 ## Telegram
 
-Sign in with your Apple ID, then send an App Store URL. The bot downloads the IPA that account can fetch from the App Store. The password is used for that sign-in and is not saved.
+Paste an App Store URL — **no per-user `/login`**. The bot uses **operator Apple IDs** you add for each storefront (`/addaccount <CC> email`). Country comes from the URL (`/gb/app/…`); download uses the matching pool account (falls back across storefronts).
 
-Apple now rejects **unsigned** Configurator Store login with an empty HTTP 403. On a VPS the bot uses **[majd/ipatool](https://github.com/majd/ipatool)** (SAP-signed `X-Apple-ActionSignature`) for login + download.
+Apple now rejects **unsigned** Configurator Store login with an empty HTTP 403. On a VPS the bot uses **[majd/ipatool](https://github.com/majd/ipatool)** (SAP-signed `X-Apple-ActionSignature`) for operator login + download.
 
 ```bash
 # One-time: install ipatool next to the bot data dir
@@ -114,15 +114,15 @@ export STORE_BOT_IPATOOL=~/.delvek-store-bot/bin/ipatool
 python3 Tools/delvek-boot/telegram_store_bot.py
 ```
 
-First successful login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/ipatool-home/.cache/ipatool`. Per-chat Store sessions stay under `$STORE_BOT_DIR/ipatool-state/<chat_id>/`.
+First successful operator login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/ipatool-home/.cache/ipatool`. Pool Apple IDs live in `$STORE_BOT_DIR/accounts/`; ipatool keychains under `$STORE_BOT_DIR/ipatool-state/account-<slug>/`.
 
-`STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple).
+`STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple). Optional: `STORE_BOT_ADMIN_CHATS=123,456` limits `/addaccount` / `/removeaccount` to those Telegram chat ids.
 
 ### On-device FairPlay decrypt (preferred)
 
 No jailbreak. **VPS owns the IPA and Telegram upload**; the phone only FairPlay-decrypts:
 
-1. `/login` → VPS `ipatool` downloads the encrypted IPA  
+1. Paste App Store URL → VPS picks a pool Apple ID for that storefront → `ipatool` download  
 2. Bot stages it for the job (`*.encrypted.ipa`) and queues `/v1/web/decrypt`  
 3. Armed phone pulls that IPA and FairPlay-decrypts (no Store fetch, **no phone-initiated upload**)  
 4. Phone waits on `ready_for_pull` until VPS calls `request-pull`  
@@ -133,9 +133,10 @@ export STORE_BOT_AS_CODE=DB-XXXXXX-XX          # Delvek Settings → license
 export STORE_BOT_DECRYPT_API=https://delvek.bot
 export STORE_BOT_DECRYPT=auto                  # auto | phone | ipadecrypt | off
 export STORE_BOT_ARTIFACTS_DIR=/opt/unl-license-api/data/artifacts
+# optional: STORE_BOT_ADMIN_CHATS=8488643900
 ```
 
-Arm **Website Decrypt Worker** in the app, `/login` in Telegram, then paste an App Store URL.
+Operator once: `/addaccount us you@icloud.com`. Arm **Website Decrypt Worker**, then paste App Store URLs (no chat `/login`).
 
 `auto` prefers this VPS→phone→VPS path when `STORE_BOT_AS_CODE` is set; falls back to encrypted-only (and optional offline mint) if the queue fails.
 

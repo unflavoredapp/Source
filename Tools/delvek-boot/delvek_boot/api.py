@@ -36,6 +36,11 @@ _ADAM_RE = re.compile(r"^\d{4,}$")
 _BUNDLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9][A-Za-z0-9.-]*$")
 _STORE_URL_ADAM_RE = re.compile(r"(?:/id|/app/id)(\d{5,})\b", re.I)
 _STORE_URL_QUERY_RE = re.compile(r"[?&]id=(\d{5,})\b", re.I)
+_STORE_URL_COUNTRY_RE = re.compile(
+    r"(?:apps\.apple\.com|itunes\.apple\.com)/([a-z]{2})(?:/|$|\?)",
+    re.I,
+)
+_STORE_URL_COUNTRY_QUERY_RE = re.compile(r"[?&](?:country|gl)=([a-z]{2})\b", re.I)
 
 
 class APIError(RuntimeError):
@@ -207,6 +212,20 @@ def extract_adam_id(raw: str) -> str | None:
         return text
     m = _STORE_URL_ADAM_RE.search(text) or _STORE_URL_QUERY_RE.search(text)
     return m.group(1) if m else None
+
+
+def extract_country_code(raw: str) -> str | None:
+    """ISO country from App Store / iTunes URLs (`/gb/app/…`, `?country=jp`)."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    m = _STORE_URL_COUNTRY_RE.search(text) or _STORE_URL_COUNTRY_QUERY_RE.search(text)
+    if not m:
+        return None
+    cc = m.group(1).upper()
+    if len(cc) == 2 and cc.isalpha():
+        return cc
+    return None
 
 
 def looks_like_store_url(raw: str) -> bool:

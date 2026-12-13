@@ -94,14 +94,20 @@ class PhoneDecryptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             book = SessionBook(root / "sessions")
-            book.save_session(9, StoreSession(
+            from delvek_boot import store_accounts
+
+            store_accounts.AccountPool(root).upsert(
                 email="me@icloud.com",
-                dsid="42",
-                password_token="tok",
-            ))
+                country="US",
+                session=StoreSession(
+                    email="me@icloud.com",
+                    dsid="42",
+                    password_token="ipatool-session",
+                ),
+            )
             out: list[Outgoing] = []
 
-            def download(session, adam, dest, progress, chat_id=None):
+            def download(session, adam, dest, progress, chat_id=None, account_id=None):
                 dest.write_bytes(b"PK\x03\x04" + b"e" * 64)
                 return dest
 
@@ -135,7 +141,7 @@ class PhoneDecryptTests(unittest.TestCase):
             self.assertEqual(len(docs), 1)
             self.assertTrue(str(docs[0].document).endswith(".decrypted.ipa"))
 
-    def test_bot_requires_login_for_phone_path(self) -> None:
+    def test_bot_requires_pool_account_for_phone_path(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             book = SessionBook(root / "sessions")
@@ -158,7 +164,9 @@ class PhoneDecryptTests(unittest.TestCase):
                         1,
                         "https://apps.apple.com/us/app/example/id389801252",
                     ))
-            self.assertTrue(any("/login" in (m.text or "") for m in out))
+            # No operator Apple ID pool yet — bot asks to /addaccount, not /login.
+            self.assertTrue(any("/addaccount" in (m.text or "") for m in out))
+            self.assertFalse(any("Sign in with /login" in (m.text or "") for m in out))
 
     def test_missing_code_raises(self) -> None:
         with mock.patch.dict(
