@@ -81,11 +81,33 @@ def chat_state_home(root: Path, chat_id: int) -> Path:
     return state
 
 
+def account_state_home(root: Path, account_id: str) -> Path:
+    """Shared operator-account keychain (not per Telegram chat)."""
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", (account_id or "").strip()) or "account"
+    state = root / "ipatool-state" / f"account-{slug}"
+    state.mkdir(parents=True, exist_ok=True)
+    return state
+
+
+def state_home(
+    root: Path,
+    *,
+    chat_id: int | None = None,
+    account_id: str | None = None,
+) -> Path:
+    if account_id:
+        return account_state_home(root, account_id)
+    if chat_id is None:
+        raise StoreFetchError("ipatool needs account_id or chat_id for keychain state")
+    return chat_state_home(root, chat_id)
+
+
 def _run(
     args: list[str],
     *,
     root: Path,
-    chat_id: int,
+    chat_id: int | None = None,
+    account_id: str | None = None,
     timeout: float = 600,
 ) -> tuple[int, str]:
     binary = ipatool_bin()
@@ -96,7 +118,9 @@ def _run(
         )
     env = os.environ.copy()
     env["HOME"] = str(shared_home(root))
-    env["XDG_STATE_HOME"] = str(chat_state_home(root, chat_id))
+    env["XDG_STATE_HOME"] = str(
+        state_home(root, chat_id=chat_id, account_id=account_id)
+    )
     env["XDG_CACHE_HOME"] = str(shared_home(root) / ".cache")
     # Avoid leaking a desktop keyring into the bot process.
     env.pop("GNOME_KEYRING_CONTROL", None)
@@ -182,7 +206,10 @@ def login(
     code: str = "",
     *,
     root: Path,
-    chat_id: int,
+    chat_id: int | None = None,
+    account_id: str | None = None,
+    country: str = "US",
+    store_front: str | None = None,
     progress: ProgressFn | None = None,
     otp_prompt: OtpPromptFn | None = None,
 ) -> StoreSession:
@@ -192,6 +219,11 @@ def login(
         raise StoreFetchError("Apple ID email looks empty")
     if not password:
         raise StoreFetchError("Apple ID password required")
+    from . import store_accounts
+
+    slug = (account_id or store_accounts.account_slug(email)).strip()
+    cc = store_accounts.normalize_country(country) or "US"
+    sf = (store_front or store_accounts.store_front_for(cc)).strip()
 
     def _attempt(auth_code: str) -> StoreSession | str:
         if progress:
@@ -201,20 +233,29 @@ def login(
         args = ["auth", "login", "--email", email, "--password", password]
         if auth_code:
             args.extend(["--auth-code", auth_code])
-        code_rc, blob = _run(args, root=root, chat_id=chat_id, timeout=900)
+        code_rc, blob = _run(
+            args,
+            root=root,
+            chat_id=chat_id,
+            account_id=slug,
+            timeout=900,
+        )
         rows = _json_lines(blob)
         if _needs_2fa(blob, rows) and not auth_code:
             return "need_2fa"
         account = _success_account(rows)
         if account is not None and code_rc == 0:
             got_email = str(account.get("email") or email).strip() or email
+            raw: dict = {"backend": "ipatool", "account_id": slug, "country": cc}
+            if chat_id is not None:
+                raw["chat_id"] = int(chat_id)
             return StoreSession(
                 email=got_email,
                 dsid="ipatool",
                 password_token=IPATOOL_SESSION_TOKEN,
-                store_front="143441-1,34",
-                guid=f"ipatool:{int(chat_id)}",
-                raw={"backend": "ipatool", "chat_id": int(chat_id)},
+                store_front=sf,
+                guid=f"ipatool-account:{slug}",
+                raw=raw,
             )
         # Non-interactive 2FA path returns exit 0 with a message and no success.
         if code_rc == 0 and _needs_2fa(blob, rows):
@@ -258,32 +299,37 @@ def download(
     *,
     root: Path,
     chat_id: int | None = None,
+    account_id: str | None = None,
     progress: ProgressFn | None = None,
     purchase: bool = True,
 ) -> Path:
-    """Download an IPA with the per-chat ipatool keychain session."""
+    """Download an IPA with the operator (or legacy per-chat) ipatool keychain."""
     adam = re.sub(r"\D", "", str(adam_id or ""))
     if not adam:
         raise StoreFetchError("missing adam id")
+    raw = session.raw if isinstance(session.raw, dict) else {}
+    aid = (account_id or str(raw.get("account_id") or "")).strip() or None
+    if not aid and str(session.guid).startswith("ipatool-account:"):
+        aid = str(session.guid).split(":", 1)[1].strip() or None
     cid = chat_id
     if cid is None:
-        raw = session.raw if isinstance(session.raw, dict) else {}
         try:
-            cid = int(raw.get("chat_id") or 0)
+            cid = int(raw.get("chat_id") or 0) or None
         except (TypeError, ValueError):
-            cid = 0
-        if not cid and str(session.guid).startswith("ipatool:"):
+            cid = None
+        if cid is None and str(session.guid).startswith("ipatool:"):
             try:
                 cid = int(str(session.guid).split(":", 1)[1])
             except ValueError:
-                cid = 0
-    if not cid:
-        raise StoreFetchError("ipatool download needs the Telegram chat id")
+                cid = None
+    if not aid and not cid:
+        raise StoreFetchError("ipatool download needs an account_id or chat id")
 
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if progress:
-        progress(f"ipatool download {adam}…")
+        who = aid or f"chat:{cid}"
+        progress(f"ipatool download {adam} ({who})…")
     args = [
         "download",
         "--app-id",
@@ -293,7 +339,13 @@ def download(
     ]
     if purchase:
         args.append("--purchase")
-    code_rc, blob = _run(args, root=root, chat_id=cid, timeout=1800)
+    code_rc, blob = _run(
+        args,
+        root=root,
+        chat_id=cid,
+        account_id=aid,
+        timeout=1800,
+    )
     rows = _json_lines(blob)
     if code_rc == 0 and dest.is_file() and dest.stat().st_size > 0:
         return dest

@@ -1,8 +1,8 @@
-"""Telegram App Store download for the signed-in Apple ID.
+"""Telegram App Store download via the operator Apple ID pool.
 
-The password is sent to Apple's Store login and then dropped. Session files
-keep the Store token only. An App Store URL downloads the IPA that account
-is allowed to fetch.
+Users only paste an App Store URL. Regional catalog country comes from the
+URL; Store download uses an operator Apple ID added with /addaccount for that
+storefront. Per-chat /login is not required.
 """
 
 from __future__ import annotations
@@ -16,10 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .api import extract_adam_id
+from .api import extract_adam_id, extract_country_code
 from . import ipadecrypt_fetch
 from . import ipatool_fetch
 from . import phone_decrypt
+from . import store_accounts
 from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
 
 LoginFn = Callable[..., StoreSession]
@@ -49,7 +50,7 @@ def _chmod(path: Path, mode: int) -> None:
 
 
 class SessionBook:
-    """Per-chat Store session. Never writes a password."""
+    """Per-chat UX state for adding operator Apple IDs. Never writes a password."""
 
     def __init__(self, root: Path):
         self.root = root
@@ -58,6 +59,7 @@ class SessionBook:
         self._lock = threading.Lock()
         self._step: dict[int, str] = {}
         self._email: dict[int, str] = {}
+        self._country: dict[int, str] = {}
         self._otp: dict[int, queue.Queue[str]] = {}
 
     def path_for(self, chat_id: int) -> Path:
@@ -127,7 +129,13 @@ class SessionBook:
         with self._lock:
             return self._step.get(chat_id, "")
 
-    def set_step(self, chat_id: int, step: str, email: str | None = None) -> None:
+    def set_step(
+        self,
+        chat_id: int,
+        step: str,
+        email: str | None = None,
+        country: str | None = None,
+    ) -> None:
         with self._lock:
             if step:
                 self._step[chat_id] = step
@@ -135,10 +143,16 @@ class SessionBook:
                 self._step.pop(chat_id, None)
             if email is not None:
                 self._email[chat_id] = email
+            if country is not None:
+                self._country[chat_id] = country
 
     def take_email(self, chat_id: int) -> str:
         with self._lock:
             return self._email.get(chat_id, "")
+
+    def take_country(self, chat_id: int) -> str:
+        with self._lock:
+            return self._country.get(chat_id, "US")
 
     def arm_otp(self, chat_id: int) -> queue.Queue[str]:
         q: queue.Queue[str] = queue.Queue(maxsize=1)
@@ -166,7 +180,7 @@ class SessionBook:
 
 
 def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
-    """Build chat-aware login/download callables (ipatool SAP by default)."""
+    """Build account-pool login/download callables (ipatool SAP by default)."""
     root = Path(data_root)
 
     def login_fn(
@@ -177,6 +191,8 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
         progress: Callable[[str], None] | None = None,
         otp_prompt: Callable[[], str] | None = None,
         chat_id: int | None = None,
+        account_id: str | None = None,
+        country: str = "US",
     ) -> StoreSession:
         prefer = (os.environ.get("STORE_BOT_STORE_BACKEND") or "ipatool").strip().lower()
         if prefer == "legacy":
@@ -193,14 +209,15 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
                 "authenticate with HTTP 403). Install it with "
                 "Tools/delvek-boot/scripts/install_ipatool.sh and set STORE_BOT_IPATOOL."
             )
-        if chat_id is None:
-            raise StoreFetchError("ipatool login needs a Telegram chat id")
+        slug = account_id or store_accounts.account_slug(email)
         return ipatool_fetch.login(
             email,
             password,
             code,
             root=root,
             chat_id=chat_id,
+            account_id=slug,
+            country=country,
             progress=progress,
             otp_prompt=otp_prompt,
         )
@@ -212,6 +229,7 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
         progress: Callable[[str], None] | None,
         *,
         chat_id: int | None = None,
+        account_id: str | None = None,
     ) -> Path:
         if ipatool_fetch.is_ipatool_session(session) and ipatool_fetch.available():
             return ipatool_fetch.download(
@@ -220,6 +238,7 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
                 dest,
                 root=root,
                 chat_id=chat_id,
+                account_id=account_id,
                 progress=progress,
             )
         return download_ipa(session, adam_id, "", dest, progress=progress)
@@ -254,6 +273,8 @@ class StoreBot:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.public_base = (public_base or "").rstrip("/")
         self.spawn = spawn
+        self.pool = store_accounts.AccountPool(self.data_root)
+        store_accounts.migrate_legacy_chat_sessions(self.data_root)
 
     def handle(self, msg: Incoming) -> None:
         text = (msg.text or "").strip()
@@ -270,6 +291,9 @@ class StoreBot:
         if step == "email":
             self._on_email(msg, text)
             return
+        if step == "country":
+            self._on_country(msg, text)
+            return
         if step == "busy":
             self.emit(Outgoing(chat, "Still working on the last request."))
             return
@@ -277,82 +301,133 @@ class StoreBot:
         cmd = cmd.split("@", 1)[0].lower()
         if cmd in ("/start", "/help"):
             phone = (
-                "Flow: /login → App Store URL → VPS downloads → phone FairPlay "
-                "decrypts → VPS uploads the decrypted IPA.\n"
+                "Paste an apps.apple.com URL → VPS downloads via our storefront "
+                "Apple ID → phone FairPlay decrypts → VPS uploads.\n"
                 if phone_decrypt.available()
-                else ""
+                else "Paste an apps.apple.com URL — no per-user /login.\n"
             )
             self.emit(Outgoing(
                 chat,
                 phone
-                + "/login — Apple ID (VPS Store download)\n"
-                "/logout — forget this chat's Store session\n"
-                "Then paste an apps.apple.com URL.",
+                + "/accounts — list storefront Apple IDs\n"
+                + "/addaccount <CC> <email> — add an Apple ID (operator)\n"
+                + "/removeaccount <email> — drop an Apple ID\n"
+                + "/cancel — abort add-account",
             ))
-            return
-        if cmd == "/logout":
-            self.book.clear_session(chat)
-            self.book.set_step(chat, "")
-            self.emit(Outgoing(chat, "Signed out."))
             return
         if cmd == "/cancel":
             self.book.set_step(chat, "")
             self.book.clear_otp(chat)
             self.emit(Outgoing(chat, "Cancelled."))
             return
-        if cmd == "/login":
-            email = arg.strip()
-            if email and "@" in email and " " not in email:
-                self.book.set_step(chat, "password", email=email)
-                self.emit(Outgoing(
-                    chat,
-                    f"Send the password for {email}. "
-                    "That message is deleted after sign-in.",
-                ))
-                return
-            self.book.set_step(chat, "email")
-            self.emit(Outgoing(chat, "Send your Apple ID email."))
+        if cmd in ("/accounts", "/whoami"):
+            self.emit(Outgoing(chat, store_accounts.format_account_list(self.pool.list_accounts())))
             return
-        if cmd == "/whoami":
-            session = self.book.load_session(chat)
-            if session is None:
-                self.emit(Outgoing(chat, "Not signed in. Use /login."))
+        if cmd == "/removeaccount":
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Only an operator chat can remove Apple IDs."))
+                return
+            email = arg.strip()
+            if "@" not in email:
+                self.emit(Outgoing(chat, "Usage: /removeaccount email@example.com"))
+                return
+            if self.pool.remove(email):
+                self.emit(Outgoing(chat, f"Removed {email} from the pool."))
             else:
-                self.emit(Outgoing(chat, f"Signed in as {session.email}."))
+                self.emit(Outgoing(chat, f"No pool entry for {email}."))
+            return
+        if cmd in ("/addaccount", "/login"):
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Only an operator chat can add Apple IDs."))
+                return
+            self._begin_add_account(chat, arg.strip())
+            return
+        # Legacy no-op: per-chat logout is unused with the shared pool.
+        if cmd == "/logout":
+            self.book.clear_session(chat)
+            self.book.set_step(chat, "")
+            self.emit(Outgoing(
+                chat,
+                "Per-chat sessions are unused. Use /removeaccount to drop a pool Apple ID.",
+            ))
             return
         adam = extract_adam_id(text)
         if adam and (text.isdigit() or "apple.com" in text.lower()):
-            self._start_download(chat, adam)
+            country = extract_country_code(text)
+            self._start_download(chat, adam, country=country, source_url=text)
             return
-        self.emit(Outgoing(chat, "Send an App Store URL after /login."))
+        self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+
+    def _begin_add_account(self, chat: int, arg: str) -> None:
+        parts = [p for p in arg.split() if p]
+        country = "US"
+        email = ""
+        if len(parts) >= 2 and store_accounts.normalize_country(parts[0]):
+            country = store_accounts.normalize_country(parts[0])
+            email = parts[1]
+        elif len(parts) == 1 and "@" in parts[0]:
+            email = parts[0]
+        elif len(parts) == 1 and store_accounts.normalize_country(parts[0]):
+            country = store_accounts.normalize_country(parts[0])
+        if email and "@" in email and " " not in email:
+            self.book.set_step(chat, "password", email=email, country=country)
+            self.emit(Outgoing(
+                chat,
+                f"Send the password for {email} ({country}). "
+                "That message is deleted after sign-in.",
+            ))
+            return
+        if country and country != "US" and not email:
+            self.book.set_step(chat, "email", country=country)
+            self.emit(Outgoing(chat, f"Send the Apple ID email for storefront {country}."))
+            return
+        self.book.set_step(chat, "email", country="US")
+        self.emit(Outgoing(
+            chat,
+            "Send the Apple ID email (or /addaccount <CC> email@…).",
+        ))
 
     def _on_email(self, msg: Incoming, text: str) -> None:
         email = text.strip()
         if "@" not in email or " " in email:
             self.emit(Outgoing(msg.chat_id, "That email doesn't look right. Send it again."))
             return
-        self.book.set_step(msg.chat_id, "password", email=email)
+        country = self.book.take_country(msg.chat_id) or "US"
+        self.book.set_step(msg.chat_id, "password", email=email, country=country)
         self.emit(Outgoing(
             msg.chat_id,
-            f"Send the password for {email}. That message is deleted after sign-in.",
+            f"Send the password for {email} ({country}). "
+            "That message is deleted after sign-in.",
+        ))
+
+    def _on_country(self, msg: Incoming, text: str) -> None:
+        cc = store_accounts.normalize_country(text)
+        if not cc:
+            self.emit(Outgoing(msg.chat_id, "Send a 2-letter country code (e.g. US, GB, JP)."))
+            return
+        email = self.book.take_email(msg.chat_id)
+        self.book.set_step(msg.chat_id, "password", email=email, country=cc)
+        self.emit(Outgoing(
+            msg.chat_id,
+            f"Send the password for {email} ({cc}). "
+            "That message is deleted after sign-in.",
         ))
 
     def _on_password(self, msg: Incoming, password: str) -> None:
         chat = msg.chat_id
         email = self.book.take_email(chat)
+        country = self.book.take_country(chat) or "US"
         self.book.set_step(chat, "busy")
         self.emit(Outgoing(
             chat,
-            "Signing in to the App Store…",
+            f"Signing in {email} for storefront {country}…",
             delete_message_id=msg.message_id,
         ))
         if not email or not password:
             self.book.set_step(chat, "")
-            self.emit(Outgoing(chat, "Missing Apple ID or password. Use /login."))
+            self.emit(Outgoing(chat, "Missing Apple ID or password. Use /addaccount."))
             return
-        self._run(
-            lambda: self._login_worker(chat, email, password),
-        )
+        self._run(lambda: self._add_account_worker(chat, email, password, country))
 
     def _on_otp(self, msg: Incoming, text: str) -> None:
         digits = "".join(ch for ch in text if ch.isdigit())
@@ -361,9 +436,18 @@ class StoreBot:
             self.emit(Outgoing(msg.chat_id, "Send the 6-digit code."))
             return
         if not self.book.submit_otp(msg.chat_id, digits):
-            self.emit(Outgoing(msg.chat_id, "No sign-in is waiting for a code. Use /login."))
+            self.emit(Outgoing(
+                msg.chat_id,
+                "No sign-in is waiting for a code. Use /addaccount.",
+            ))
 
-    def _login_worker(self, chat: int, email: str, password: str) -> None:
+    def _add_account_worker(
+        self,
+        chat: int,
+        email: str,
+        password: str,
+        country: str,
+    ) -> None:
         def otp_prompt() -> str:
             q = self.book.arm_otp(chat)
             self.emit(Outgoing(
@@ -376,6 +460,7 @@ class StoreBot:
                 return ""
 
         try:
+            slug = store_accounts.account_slug(email)
             try:
                 session = self.login_fn(
                     email,
@@ -384,6 +469,8 @@ class StoreBot:
                     progress=None,
                     otp_prompt=otp_prompt,
                     chat_id=chat,
+                    account_id=slug,
+                    country=country,
                 )
             except TypeError:
                 session = self.login_fn(
@@ -393,13 +480,14 @@ class StoreBot:
                     progress=None,
                     otp_prompt=otp_prompt,
                 )
-            self.book.save_session(chat, session)
+            acc = self.pool.upsert(email=session.email, country=country, session=session)
             self.emit(Outgoing(
                 chat,
-                f"Signed in as {session.email}. Send an App Store URL.",
+                f"Added {acc.email} for storefront {acc.country}. "
+                "Paste an App Store URL anytime — no /login needed.",
             ))
         except Exception as e:
-            self.emit(Outgoing(chat, f"Sign-in failed: {e}"))
+            self.emit(Outgoing(chat, f"Add account failed: {e}"))
         finally:
             self.book.clear_otp(chat)
             self.book.set_step(chat, "")
@@ -412,26 +500,39 @@ class StoreBot:
             return phone_decrypt.available()
         return False
 
-    def _start_download(self, chat: int, adam: str) -> None:
-        session = self.book.load_session(chat)
-        # Phone FairPlay path still needs VPS Store download (ipatool) first so
-        # the VPS owns the IPA and Telegram upload; phone only decrypts.
-        if session is None:
+    def _start_download(
+        self,
+        chat: int,
+        adam: str,
+        *,
+        country: str | None = None,
+        source_url: str = "",
+    ) -> None:
+        candidates = self.pool.pick_for_country(country)
+        if not candidates:
             self.emit(Outgoing(
                 chat,
-                "Sign in with /login first — VPS downloads the IPA, "
-                "your phone FairPlay-decrypts it, then VPS uploads.",
+                "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…",
             ))
             return
         self.book.set_step(chat, "busy")
+        cc = store_accounts.normalize_country(country) or candidates[0].country
         if self._wants_phone_decrypt():
             self.emit(Outgoing(
                 chat,
-                f"VPS downloading {adam}, then phone decrypt…",
+                f"VPS downloading {adam} ({cc}) via our Apple ID, then phone decrypt…",
             ))
         else:
-            self.emit(Outgoing(chat, f"Downloading {adam}…"))
-        self._run(lambda: self._download_worker(chat, session, adam))
+            self.emit(Outgoing(chat, f"Downloading {adam} ({cc})…"))
+        self._run(
+            lambda: self._download_worker(
+                chat,
+                adam,
+                country=cc,
+                candidates=candidates,
+                source_url=source_url,
+            )
+        )
 
     def _deliver(self, chat: int, deliver: Path) -> None:
         size = deliver.stat().st_size if deliver.is_file() else 0
@@ -452,8 +553,11 @@ class StoreBot:
     def _download_worker(
         self,
         chat: int,
-        session: StoreSession | None,
         adam: str,
+        *,
+        country: str,
+        candidates: list[store_accounts.PoolAccount],
+        source_url: str = "",
     ) -> None:
         stamp = int(time.time())
         try:
@@ -462,15 +566,32 @@ class StoreBot:
                     self.emit(Outgoing(chat, line))
 
             mode = ipadecrypt_fetch.decrypt_mode()
-            if session is None:
-                self.emit(Outgoing(chat, "Sign in with /login first."))
-                return
-
             dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
-            try:
-                self.download_fn(session, adam, dest, progress, chat_id=chat)
-            except TypeError:
-                self.download_fn(session, adam, dest, progress)
+            last_error: Exception | None = None
+            used: store_accounts.PoolAccount | None = None
+            for acc in candidates:
+                session = acc.as_session()
+                try:
+                    progress(f"Trying {acc.country} · {acc.email}…")
+                    try:
+                        self.download_fn(
+                            session,
+                            adam,
+                            dest,
+                            progress,
+                            chat_id=chat,
+                            account_id=acc.account_id,
+                        )
+                    except TypeError:
+                        self.download_fn(session, adam, dest, progress)
+                    used = acc
+                    break
+                except StoreFetchError as e:
+                    last_error = e
+                    progress(f"{acc.country} failed: {e}")
+                    continue
+            if used is None:
+                raise last_error or StoreFetchError("no storefront Apple ID could download")
 
             # Prefer: VPS IPA → phone FairPlay → VPS fetch/upload to Telegram.
             if mode != "off" and mode in ("phone", "auto") and phone_decrypt.available():
@@ -495,7 +616,7 @@ class StoreBot:
 
             deliver = dest
             try:
-                if ipadecrypt_fetch.should_decrypt(self.data_root, dsid=session.dsid):
+                if ipadecrypt_fetch.should_decrypt(self.data_root, dsid=used.dsid):
                     decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
                     deliver = ipadecrypt_fetch.decrypt_local(
                         dest,

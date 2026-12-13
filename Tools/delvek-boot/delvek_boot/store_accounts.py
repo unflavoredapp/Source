@@ -1,0 +1,328 @@
+"""Operator Apple ID pool for the Telegram Store bot.
+
+Telegram users only paste an App Store URL. Downloads use Apple IDs the
+operator added (one or more per storefront). Catalog country comes from the
+URL; the matching pool account owns the Store download.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+from .storefetch import StoreSession
+
+_EMAIL_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+@dataclass(frozen=True)
+class PoolAccount:
+    email: str
+    country: str
+    store_front: str
+    account_id: str
+    dsid: str = "ipatool"
+
+    def as_session(self) -> StoreSession:
+        return StoreSession(
+            email=self.email,
+            dsid=self.dsid,
+            password_token="ipatool-session",
+            store_front=self.store_front,
+            guid=f"ipatool-account:{self.account_id}",
+            raw={
+                "backend": "ipatool",
+                "account_id": self.account_id,
+                "country": self.country,
+            },
+        )
+
+
+# Subset of Apple.storeFrontCodeMap used for bot storefront routing.
+STOREFRONT_CODES: dict[str, str] = {
+    "AE": "143481", "AG": "143540", "AI": "143538", "AL": "143575", "AM": "143524",
+    "AO": "143564", "AR": "143505", "AT": "143445", "AU": "143460", "AZ": "143568",
+    "BB": "143541", "BD": "143490", "BE": "143446", "BG": "143526", "BH": "143559",
+    "BM": "143542", "BN": "143560", "BO": "143556", "BR": "143503", "BS": "143539",
+    "BW": "143525", "BY": "143565", "BZ": "143555", "CA": "143455", "CH": "143459",
+    "CI": "143527", "CL": "143483", "CN": "143465", "CO": "143501", "CR": "143495",
+    "CY": "143557", "CZ": "143489", "DE": "143443", "DK": "143458", "DM": "143545",
+    "DO": "143508", "DZ": "143563", "EC": "143509", "EE": "143518", "EG": "143516",
+    "ES": "143454", "FI": "143447", "FR": "143442", "GB": "143444", "GD": "143546",
+    "GE": "143615", "GH": "143573", "GR": "143448", "GT": "143504", "GY": "143553",
+    "HK": "143463", "HN": "143510", "HR": "143494", "HU": "143482", "ID": "143476",
+    "IE": "143449", "IL": "143491", "IN": "143467", "IS": "143558", "IT": "143450",
+    "JM": "143511", "JO": "143528", "JP": "143462", "KE": "143529", "KN": "143548",
+    "KR": "143466", "KW": "143493", "KY": "143544", "KZ": "143517", "LB": "143497",
+    "LC": "143549", "LI": "143522", "LK": "143486", "LT": "143520", "LU": "143451",
+    "LV": "143519", "MD": "143523", "MG": "143531", "MK": "143530", "ML": "143532",
+    "MN": "143592", "MO": "143515", "MS": "143547", "MT": "143521", "MU": "143533",
+    "MV": "143488", "MX": "143468", "MY": "143473", "NE": "143534", "NG": "143561",
+    "NI": "143512", "NL": "143452", "NO": "143457", "NP": "143484", "NZ": "143461",
+    "OM": "143562", "PA": "143485", "PE": "143507", "PH": "143474", "PK": "143477",
+    "PL": "143478", "PT": "143453", "PY": "143513", "QA": "143498", "RO": "143487",
+    "RS": "143500", "RU": "143469", "SA": "143479", "SE": "143456", "SG": "143464",
+    "SI": "143499", "SK": "143496", "SN": "143535", "SR": "143554", "SV": "143506",
+    "TC": "143552", "TH": "143475", "TN": "143536", "TR": "143480", "TT": "143551",
+    "TW": "143470", "TZ": "143572", "UA": "143492", "UG": "143537", "US": "143441",
+    "UY": "143514", "UZ": "143566", "VC": "143550", "VE": "143502", "VG": "143543",
+    "VN": "143471", "YE": "143571", "ZA": "143472",
+}
+
+
+def normalize_country(raw: str | None) -> str:
+    cc = (raw or "").strip().upper()
+    if len(cc) == 2 and cc.isalpha() and cc in STOREFRONT_CODES:
+        return cc
+    return ""
+
+
+def store_front_for(country: str) -> str:
+    cc = normalize_country(country) or "US"
+    return f"{STOREFRONT_CODES.get(cc, '143441')}-1,34"
+
+
+def account_slug(email: str) -> str:
+    base = _EMAIL_SLUG_RE.sub("-", (email or "").strip().lower()).strip("-")
+    return base or "account"
+
+
+def admin_chat_ids() -> set[int]:
+    raw = (os.environ.get("STORE_BOT_ADMIN_CHATS") or "").strip()
+    out: set[int] = set()
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.add(int(part))
+        except ValueError:
+            continue
+    return out
+
+
+def is_admin_chat(chat_id: int) -> bool:
+    admins = admin_chat_ids()
+    if not admins:
+        # Private operator bot: allow account management when unset.
+        return True
+    return int(chat_id) in admins
+
+
+class AccountPool:
+    """JSON index + per-account ipatool state under the bot data root."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.dir = self.root / "accounts"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.dir, 0o700)
+        except OSError:
+            pass
+        self._lock = threading.Lock()
+        self.index_path = self.dir / "index.json"
+
+    def _read_index(self) -> list[dict]:
+        try:
+            raw = json.loads(self.index_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [row for row in raw if isinstance(row, dict)]
+
+    def _write_index(self, rows: list[dict]) -> None:
+        tmp = self.index_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(self.index_path)
+        try:
+            os.chmod(self.index_path, 0o600)
+        except OSError:
+            pass
+
+    def list_accounts(self) -> list[PoolAccount]:
+        with self._lock:
+            rows = self._read_index()
+        out: list[PoolAccount] = []
+        for row in rows:
+            email = str(row.get("email") or "").strip()
+            account_id = str(row.get("accountId") or account_slug(email)).strip()
+            country = normalize_country(str(row.get("country") or "US")) or "US"
+            if not email or "@" not in email:
+                continue
+            out.append(
+                PoolAccount(
+                    email=email,
+                    country=country,
+                    store_front=str(row.get("storeFront") or store_front_for(country)),
+                    account_id=account_id,
+                    dsid=str(row.get("dsid") or "ipatool"),
+                )
+            )
+        return out
+
+    def get(self, email: str) -> PoolAccount | None:
+        want = (email or "").strip().lower()
+        for acc in self.list_accounts():
+            if acc.email.lower() == want:
+                return acc
+        return None
+
+    def upsert(
+        self,
+        *,
+        email: str,
+        country: str,
+        session: StoreSession | None = None,
+    ) -> PoolAccount:
+        email = (email or "").strip()
+        if "@" not in email:
+            raise ValueError("Apple ID email required")
+        cc = normalize_country(country) or "US"
+        account_id = account_slug(email)
+        sf = store_front_for(cc)
+        if session is not None and session.store_front:
+            sf = session.store_front
+        row = {
+            "email": email,
+            "country": cc,
+            "storeFront": sf,
+            "accountId": account_id,
+            "dsid": (session.dsid if session else "ipatool"),
+        }
+        with self._lock:
+            rows = self._read_index()
+            replaced = False
+            for i, existing in enumerate(rows):
+                if str(existing.get("email") or "").strip().lower() == email.lower():
+                    rows[i] = row
+                    replaced = True
+                    break
+            if not replaced:
+                rows.append(row)
+            self._write_index(rows)
+        return PoolAccount(
+            email=email,
+            country=cc,
+            store_front=sf,
+            account_id=account_id,
+            dsid=str(row["dsid"]),
+        )
+
+    def remove(self, email: str) -> bool:
+        want = (email or "").strip().lower()
+        with self._lock:
+            rows = self._read_index()
+            next_rows = [
+                row
+                for row in rows
+                if str(row.get("email") or "").strip().lower() != want
+            ]
+            if len(next_rows) == len(rows):
+                return False
+            self._write_index(next_rows)
+            return True
+
+    def pick_for_country(self, country: str | None) -> list[PoolAccount]:
+        """Prefer matching storefront, then the rest (US first among leftovers)."""
+        accounts = self.list_accounts()
+        if not accounts:
+            return []
+        want = normalize_country(country)
+        matched = [a for a in accounts if a.country == want] if want else []
+        rest = [a for a in accounts if a not in matched]
+        rest.sort(key=lambda a: (0 if a.country == "US" else 1, a.email.lower()))
+        return matched + rest
+
+    def import_legacy_session(
+        self,
+        session_path: Path,
+        *,
+        country: str = "US",
+        chat_state: Path | None = None,
+        account_state: Path | None = None,
+    ) -> PoolAccount | None:
+        """One-shot migrate a per-chat session into the operator pool."""
+        try:
+            raw = json.loads(session_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(raw, dict):
+            return None
+        email = str(raw.get("email") or "").strip()
+        if "@" not in email:
+            return None
+        if self.get(email):
+            return self.get(email)
+        cc = normalize_country(country) or "US"
+        acc = self.upsert(
+            email=email,
+            country=cc,
+            session=StoreSession(
+                email=email,
+                dsid=str(raw.get("dsid") or "ipatool"),
+                password_token=str(raw.get("passwordToken") or "ipatool-session"),
+                store_front=str(raw.get("storeFront") or store_front_for(cc)),
+            ),
+        )
+        if chat_state and account_state and chat_state.is_dir():
+            if not account_state.exists():
+                try:
+                    # Copy tree so ipatool auth stays usable under account id.
+                    import shutil
+
+                    shutil.copytree(chat_state, account_state)
+                except OSError:
+                    pass
+        return acc
+
+
+def migrate_legacy_chat_sessions(root: Path) -> list[PoolAccount]:
+    """Import `$STORE_BOT_DIR/sessions/*.json` into the account pool when empty."""
+    pool = AccountPool(root)
+    if pool.list_accounts():
+        return pool.list_accounts()
+    sessions = root / "sessions"
+    imported: list[PoolAccount] = []
+    if not sessions.is_dir():
+        return imported
+    for path in sorted(sessions.glob("*.json")):
+        chat_id = path.stem
+        chat_state = root / "ipatool-state" / chat_id
+        account_id = None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            email = str(raw.get("email") or "")
+            account_id = account_slug(email)
+        except (OSError, json.JSONDecodeError):
+            continue
+        account_state = root / "ipatool-state" / f"account-{account_id}"
+        acc = pool.import_legacy_session(
+            path,
+            country="US",
+            chat_state=chat_state if chat_state.is_dir() else None,
+            account_state=account_state,
+        )
+        if acc:
+            imported.append(acc)
+    return imported
+
+
+def format_account_list(accounts: Iterable[PoolAccount]) -> str:
+    rows = list(accounts)
+    if not rows:
+        return "No Apple IDs in the pool yet. Use /addaccount <CC> <email>."
+    lines = ["Storefront Apple IDs:"]
+    for acc in rows:
+        lines.append(f"· {acc.country} — {acc.email}")
+    return "\n".join(lines)
