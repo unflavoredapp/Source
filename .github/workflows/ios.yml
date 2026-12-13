@@ -23,6 +23,8 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 75
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
 
@@ -106,6 +108,33 @@ jobs:
           name: delvek
           path: delvek.ipa
           if-no-files-found: error
+
+      # Public OTA URL for phones + VPS fetch-delvek-ipa.sh:
+      #   https://github.com/<repo>/releases/download/app-<ver>/delvek-<ver>.ipa
+      - name: Publish GitHub Release IPA
+        if: success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VER=$(grep -m1 'MARKETING_VERSION = ' APP.xcodeproj/project.pbxproj | sed -E 's/.*= ([0-9.]+);/\1/')
+          BUILD=$(grep -m1 'CURRENT_PROJECT_VERSION = ' APP.xcodeproj/project.pbxproj | sed -E 's/.*= ([0-9]+);/\1/')
+          test -n "$VER"
+          ASSET="delvek-${VER}.ipa"
+          TAG="app-${VER}"
+          cp -f delvek.ipa "$ASSET"
+          NOTES=$(printf 'DELvEK %s (build %s)\n\nCI: %s\nCommit: %s' \
+            "$VER" "${BUILD:-?}" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" "${GITHUB_SHA}")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "DELvEK ${VER} (${BUILD:-?})" \
+              --notes "$NOTES" \
+              --latest
+          fi
+          echo "Release asset: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET}"
 
       # Phone-first delivery: drop delvek.ipa into Telegram when secrets are set.
       # Do not reference secrets in `if:` — that aborts the whole workflow with 0 jobs.
