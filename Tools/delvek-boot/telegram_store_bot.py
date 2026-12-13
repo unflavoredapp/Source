@@ -44,6 +44,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from delvek_boot import bot_stats  # noqa: E402
+from delvek_boot import tg_user_send  # noqa: E402
 from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
 
 
@@ -112,6 +113,36 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
         _api(token, "sendPhoto", body=body, content_type=ctype)
         return
     if msg.document and msg.document.is_file():
+        size = msg.document.stat().st_size
+        # Prefer the Premium user session for anything above Bot API's ~50 MB cap.
+        if size > 49 * 1024 * 1024 and tg_user_send.available():
+            try:
+                tg_user_send.send_document(
+                    msg.chat_id,
+                    msg.document,
+                    caption=(msg.text or msg.document.name or "")[:1024],
+                )
+                return
+            except Exception as e:
+                _json_call(token, "sendMessage", {
+                    "chat_id": msg.chat_id,
+                    "text": (
+                        f"Premium attach failed: {e}\n"
+                        + ((msg.text or "")[:3500])
+                    )[:4000],
+                })
+                return
+        if size > 49 * 1024 * 1024:
+            _json_call(token, "sendMessage", {
+                "chat_id": msg.chat_id,
+                "text": (
+                    "IPA is over Telegram Bot API’s 50 MB limit. "
+                    "Configure Premium user send "
+                    "(STORE_BOT_TG_API_ID/HASH + scripts/tg_premium_login.py), "
+                    "or use the download link above."
+                ),
+            })
+            return
         raw = msg.document.read_bytes()
         body, ctype = _multipart(
             {
@@ -159,10 +190,13 @@ def main() -> int:
     ready = ipadecrypt_fetch.credentials_ready(root)
     phone = phone_decrypt.as_code() or "(set STORE_BOT_AS_CODE)"
     api_base = phone_decrypt.decrypt_api_base()
+    premium = tg_user_send.available(root)
     print(
         f"store bot listening (sessions in {book.root}; backend={backend}; "
         f"ipatool={ipa}; decrypt={mode}; phone={phone}; api={api_base}; "
-        f"ipadecrypt={dec}; mint_ready={ready})",
+        f"ipadecrypt={dec}; mint_ready={ready}; "
+        f"premium_send={'yes' if premium else 'no'} max_attach_mb="
+        f"{tg_user_send.max_attach_bytes(root) // (1024 * 1024)})",
         flush=True,
     )
     identity_ready = False

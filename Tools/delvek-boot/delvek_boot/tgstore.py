@@ -24,6 +24,7 @@ from . import ipadecrypt_fetch
 from . import ipatool_fetch
 from . import phone_decrypt
 from . import store_accounts
+from . import tg_user_send
 from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
 
 LoginFn = Callable[..., StoreSession]
@@ -707,7 +708,7 @@ class StoreBot:
         lines.append(f"{deliver.name} · {max(1, size // (1024 * 1024))} MB")
         lines.append(f"⏱ {format_duration(elapsed_s)}")
         if too_large:
-            lines.append("Telegram only attaches files up to 50 MB.")
+            lines.append("File too large for Telegram attach — download link below.")
         if link:
             lines.append(link)
         caption = "\n".join(lines)
@@ -729,7 +730,7 @@ class StoreBot:
         lines.append(f"{deliver.name} · {max(1, size // (1024 * 1024))} MB")
         lines.append(f"⏱ {format_duration(elapsed_s)}")
         if too_large:
-            lines.append("Telegram only attaches files up to 50 MB.")
+            lines.append("File too large for Telegram attach — download link below.")
         if link:
             lines.append(link)
         caption = "\n".join(lines)
@@ -766,7 +767,8 @@ class StoreBot:
                 art,
                 self.out_dir / "icons" / f"{adam}.jpg",
             )
-        too_large = size > 49 * 1024 * 1024
+        attach_limit = tg_user_send.max_attach_bytes(self.data_root)
+        too_large = size > attach_limit
         caption = self._result_caption(
             deliver=deliver,
             size=size,
@@ -783,6 +785,7 @@ class StoreBot:
             self.emit(Outgoing(chat, caption, photo=icon_path))
             if too_large:
                 return
+            # Large IPAs ride the Premium user session (see emit_telegram).
             self.emit(Outgoing(chat, deliver.name if not link else link, document=deliver))
             return
         if too_large:
