@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -164,26 +165,45 @@ def main() -> int:
         f"ipadecrypt={dec}; mint_ready={ready})",
         flush=True,
     )
-    try:
-        me = _json_call(token, "getMe", {})
-        result = me.get("result") if isinstance(me, dict) else {}
-        if isinstance(result, dict):
-            bot_stats.set_bot_identity(
-                bot_id=int(result.get("id") or 0) or None,
-                username=str(result.get("username") or "") or None,
-                first_name=str(result.get("first_name") or "") or None,
-                root=root,
-            )
-            print(
-                f"xip bot @{result.get('username') or '?'} id={result.get('id')}",
-                flush=True,
-            )
-    except (urllib.error.URLError, RuntimeError, TimeoutError, TypeError, ValueError) as e:
-        print(f"telegram getMe: {e}", flush=True)
+    identity_ready = False
+    for attempt in range(1, 6):
+        try:
+            me = _json_call(token, "getMe", {})
+            result = me.get("result") if isinstance(me, dict) else {}
+            if isinstance(result, dict):
+                bot_stats.set_bot_identity(
+                    bot_id=int(result.get("id") or 0) or None,
+                    username=str(result.get("username") or "") or None,
+                    first_name=str(result.get("first_name") or "") or None,
+                    root=root,
+                )
+                identity_ready = True
+                print(
+                    f"xip bot @{result.get('username') or '?'} id={result.get('id')}",
+                    flush=True,
+                )
+                break
+        except (urllib.error.URLError, RuntimeError, TimeoutError, TypeError, ValueError) as e:
+            print(f"telegram getMe ({attempt}/5): {e}", flush=True)
+            time.sleep(min(8, attempt * 1.5))
     while True:
         try:
             data = _json_call(token, "getUpdates", {"timeout": 50, "offset": offset})
             bot_stats.mark_poll(root)
+            if not identity_ready:
+                try:
+                    me = _json_call(token, "getMe", {})
+                    result = me.get("result") if isinstance(me, dict) else {}
+                    if isinstance(result, dict):
+                        bot_stats.set_bot_identity(
+                            bot_id=int(result.get("id") or 0) or None,
+                            username=str(result.get("username") or "") or None,
+                            first_name=str(result.get("first_name") or "") or None,
+                            root=root,
+                        )
+                        identity_ready = True
+                except (urllib.error.URLError, RuntimeError, TimeoutError, TypeError, ValueError):
+                    pass
         except (urllib.error.URLError, RuntimeError, TimeoutError) as e:
             print(f"telegram poll: {e}", flush=True)
             continue
