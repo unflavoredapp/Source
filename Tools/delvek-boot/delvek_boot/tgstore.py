@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from .api import extract_adam_id, extract_country_code
+from . import bot_stats
 from . import ipadecrypt_fetch
 from . import ipatool_fetch
 from . import phone_decrypt
@@ -34,6 +35,9 @@ class Incoming:
     chat_id: int
     message_id: int
     text: str
+    username: str = ""
+    first_name: str = ""
+    last_name: str = ""
 
 
 @dataclass
@@ -410,6 +414,17 @@ class StoreBot:
         chat = msg.chat_id
         if not text:
             return
+        try:
+            bot_stats.record_message(
+                chat_id=chat,
+                text=text,
+                username=msg.username,
+                first_name=msg.first_name,
+                last_name=msg.last_name,
+                root=self.data_root,
+            )
+        except Exception:
+            pass
         step = self.book.step(chat)
         if step == "otp":
             self._on_otp(msg, text)
@@ -859,10 +874,24 @@ class StoreBot:
                         country=country,
                         card=card,
                     )
+                    bot_stats.record_download(
+                        chat_id=chat,
+                        adam=adam,
+                        ok=True,
+                        detail=str(card.get("trackName") or adam),
+                        root=self.data_root,
+                    )
                     return
                 except StoreFetchError as e:
                     if mode == "phone":
                         self.emit(Outgoing(chat, f"On-device decrypt failed: {e}"))
+                        bot_stats.record_download(
+                            chat_id=chat,
+                            adam=adam,
+                            ok=False,
+                            detail=str(e),
+                            root=self.data_root,
+                        )
                         return
                     self.emit(Outgoing(
                         chat,
@@ -889,10 +918,31 @@ class StoreBot:
                 country=country,
                 card=card,
             )
+            bot_stats.record_download(
+                chat_id=chat,
+                adam=adam,
+                ok=True,
+                detail=str(card.get("trackName") or adam),
+                root=self.data_root,
+            )
         except StoreFetchError as e:
             self.emit(Outgoing(chat, f"Download failed: {e}"))
+            bot_stats.record_download(
+                chat_id=chat,
+                adam=adam,
+                ok=False,
+                detail=str(e),
+                root=self.data_root,
+            )
         except Exception as e:
             self.emit(Outgoing(chat, f"Download failed: {e}"))
+            bot_stats.record_download(
+                chat_id=chat,
+                adam=adam,
+                ok=False,
+                detail=str(e),
+                root=self.data_root,
+            )
         finally:
             self.book.set_step(chat, "")
 

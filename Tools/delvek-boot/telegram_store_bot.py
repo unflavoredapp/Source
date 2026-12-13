@@ -42,6 +42,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from delvek_boot import bot_stats  # noqa: E402
 from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
 
 
@@ -163,9 +164,26 @@ def main() -> int:
         f"ipadecrypt={dec}; mint_ready={ready})",
         flush=True,
     )
+    try:
+        me = _json_call(token, "getMe", {})
+        result = me.get("result") if isinstance(me, dict) else {}
+        if isinstance(result, dict):
+            bot_stats.set_bot_identity(
+                bot_id=int(result.get("id") or 0) or None,
+                username=str(result.get("username") or "") or None,
+                first_name=str(result.get("first_name") or "") or None,
+                root=root,
+            )
+            print(
+                f"xip bot @{result.get('username') or '?'} id={result.get('id')}",
+                flush=True,
+            )
+    except (urllib.error.URLError, RuntimeError, TimeoutError, TypeError, ValueError) as e:
+        print(f"telegram getMe: {e}", flush=True)
     while True:
         try:
             data = _json_call(token, "getUpdates", {"timeout": 50, "offset": offset})
+            bot_stats.mark_poll(root)
         except (urllib.error.URLError, RuntimeError, TimeoutError) as e:
             print(f"telegram poll: {e}", flush=True)
             continue
@@ -177,6 +195,7 @@ def main() -> int:
             if not isinstance(message, dict):
                 continue
             chat = message.get("chat") or {}
+            sender = message.get("from") or {}
             chat_id = chat.get("id")
             text = message.get("text") or ""
             if chat_id is None or not str(text).strip():
@@ -185,6 +204,9 @@ def main() -> int:
                 chat_id=int(chat_id),
                 message_id=int(message.get("message_id") or 0),
                 text=str(text),
+                username=str(sender.get("username") or chat.get("username") or ""),
+                first_name=str(sender.get("first_name") or chat.get("first_name") or ""),
+                last_name=str(sender.get("last_name") or chat.get("last_name") or ""),
             ))
 
 

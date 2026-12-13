@@ -35,7 +35,91 @@ const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
 const POPUPS_DATA_PATH = path.join(DATA_DIR, 'popups.json');
 const DELVEK_HITS_PATH = path.join(DATA_DIR, 'delvek-hits.json');
+const XIP_STATS_PATH = process.env.XIP_STATS_PATH
+  || path.join(DATA_DIR, 'xip', 'stats.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
+
+function loadXipStats() {
+  const candidates = [
+    XIP_STATS_PATH,
+    path.join('/var/lib/store-bot', 'xip', 'stats.json'),
+    path.join(DATA_DIR, 'xip', 'stats.json')
+  ];
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) continue;
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const bot = parsed.bot && typeof parsed.bot === 'object' ? parsed.bot : {};
+        const last = String(bot.lastActivityAt || bot.lastPollAt || '');
+        let active = false;
+        if (last) {
+          const ms = Date.parse(last);
+          if (Number.isFinite(ms)) active = (Date.now() - ms) <= 120000;
+        }
+        bot.active = active;
+        const chats = parsed.chats && typeof parsed.chats === 'object' ? parsed.chats : {};
+        const chatItems = Object.values(chats)
+          .filter((row) => row && typeof row === 'object')
+          .map((row) => ({
+            chatId: row.chatId != null ? Number(row.chatId) : null,
+            username: row.username != null ? String(row.username) : '',
+            firstName: row.firstName != null ? String(row.firstName) : '',
+            lastName: row.lastName != null ? String(row.lastName) : '',
+            uses: Number(row.uses || 0) || 0,
+            downloads: Number(row.downloads || 0) || 0,
+            successes: Number(row.successes || 0) || 0,
+            failures: Number(row.failures || 0) || 0,
+            firstSeenAt: row.firstSeenAt || null,
+            lastSeenAt: row.lastSeenAt || null,
+            lastText: row.lastText != null ? String(row.lastText) : ''
+          }))
+          .sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+        const events = Array.isArray(parsed.events) ? parsed.events.slice(-400).reverse() : [];
+        return {
+          ok: true,
+          updatedAt: parsed.updatedAt || null,
+          path: file,
+          bot: {
+            id: bot.id != null ? Number(bot.id) : null,
+            username: bot.username != null ? String(bot.username) : '',
+            firstName: bot.firstName != null ? String(bot.firstName) : '',
+            startedAt: bot.startedAt || null,
+            lastPollAt: bot.lastPollAt || null,
+            lastActivityAt: bot.lastActivityAt || null,
+            active: Boolean(bot.active)
+          },
+          totals: {
+            messages: Number((parsed.totals && parsed.totals.messages) || 0) || 0,
+            downloads: Number((parsed.totals && parsed.totals.downloads) || 0) || 0,
+            successes: Number((parsed.totals && parsed.totals.successes) || 0) || 0,
+            failures: Number((parsed.totals && parsed.totals.failures) || 0) || 0,
+            users: Number((parsed.totals && parsed.totals.users) || chatItems.length) || 0
+          },
+          chats: chatItems,
+          events
+        };
+      }
+    } catch (_) {}
+  }
+  return {
+    ok: true,
+    updatedAt: null,
+    path: null,
+    bot: {
+      id: null,
+      username: '',
+      firstName: '',
+      startedAt: null,
+      lastPollAt: null,
+      lastActivityAt: null,
+      active: false
+    },
+    totals: { messages: 0, downloads: 0, successes: 0, failures: 0, users: 0 },
+    chats: [],
+    events: []
+  };
+}
 
 function loadDelvekHits() {
   try {
@@ -3555,6 +3639,12 @@ app.get('/admin/jobs', (req, res) => {
     String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
   );
   res.json({ ok: true, count: items.length, items });
+});
+
+/** Telegram store-bot (XIP) activity — admin token only. */
+app.get(['/admin/xip', '/admin/bot/stats'], (req, res) => {
+  if (!authAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
+  res.json(loadXipStats());
 });
 
 // --- delvek-boot IPA staging (a-Shell → HTTPS itms-services) ---------------
