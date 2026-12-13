@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta http-equiv="content-type" content="text/html;charset=utf-8" />
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Sign IPA files in your browser. Fast, secure, and easy — powered by Xip.">
+    <meta name="theme-color" content="#f7a71b">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Xip">
+    <meta property="og:title" content="Xip">
+    <meta property="og:description" content="Sign IPA files in your browser. Fast, secure, and easy — powered by Xip.">
+    <meta property="og:image" content="https://xip.media/og-image.png">
+    <meta property="og:url" content="https://xip.media/">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Xip">
+    <meta name="twitter:description" content="Sign IPA files in your browser. Fast, secure, and easy — powered by Xip.">
+    <meta name="twitter:image" content="https://xip.media/og-image.png">
+    <link rel="canonical" href="https://xip.media/">
+    <title>Xip</title>
+    <link rel="icon" type="image/png" href="./favicon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./styles/styles.css">
+    <style>
+        /* Dropzone with files queued — stays clickable for "add more" */
+        .dropzone.has-queue {
+            border-style: solid;
+            border-color: var(--accent-primary);
+            background: rgba(var(--accent-primary-rgb), 0.05);
+            min-height: 0;
+        }
+        .dropzone.has-queue .dropzone-inner { padding: var(--space-lg); }
+        .dropzone.has-queue .dropzone-icon { display: none; }
+
+        /* Multi-IPA file list */
+        .ipa-file-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            margin-top: 0.75rem;
+        }
+        .ipa-file-item {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 0.65rem 0.85rem;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.8rem;
+            transition: border-color 0.2s, background 0.2s;
+        }
+        .ipa-file-item:hover { background: rgba(255, 255, 255, 0.045); }
+        .ipa-file-item .ipa-file-icon {
+            flex-shrink: 0;
+            width: 20px;
+            height: 20px;
+            color: rgba(255, 186, 27, 0.9);
+        }
+        .ipa-file-item .ipa-file-info {
+            flex: 1;
+            min-width: 0;
+        }
+        .ipa-file-item .ipa-file-name {
+            color: rgba(255, 255, 255, 0.85);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            display: block;
+        }
+        .ipa-file-item .ipa-file-size {
+            color: rgba(255, 255, 255, 0.3);
+            font-size: 0.7rem;
+        }
+        .ipa-file-item .ipa-file-remove {
+            flex-shrink: 0;
+            background: none;
+            border: none;
+            color: rgba(255, 255, 255, 0.25);
+            cursor: pointer;
+            padding: 2px;
+            width: 20px;
+            height: 20px;
+            transition: color 0.2s;
+        }
+        .ipa-file-item .ipa-file-remove:hover { color: #f7a71b; }
+
+        .btn-add-more {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            width: 100%;
+            padding: 0.6rem;
+            margin-top: 0.5rem;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px dashed rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            color: rgba(255, 255, 255, 0.35);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-add-more:hover {
+            border-color: rgba(168, 85, 247, 0.3);
+            color: #a855f7;
+            background: rgba(168, 85, 247, 0.04);
+        }
+        .btn-add-more svg { width: 16px; height: 16px; }
+
+        /* Batch results (live list) */
+        .batch-results {
+            position: relative;
+            z-index: 10;
+            background: linear-gradient(145deg, rgba(15, 20, 35, 0.6), rgba(10, 15, 25, 0.8));
+            border: 1px solid rgba(168, 85, 247, 0.15);
+            border-radius: 12px;
+            padding: 1.25rem;
+            margin-top: 1.5rem;
+        }
+        .batch-results .section-header {
+            cursor: default;
+            margin-bottom: 1rem;
+        }
+        .batch-counter {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            color: #a855f7;
+            margin-left: 0.5rem;
+        }
+        .batch-results-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        /* Result items — all states */
+        .batch-result-item {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 0.75rem;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(34, 197, 94, 0.15);
+            border-radius: 8px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.8rem;
+            transition: border-color 0.2s;
+        }
+        .batch-result-item:hover { border-color: rgba(34, 197, 94, 0.3); }
+        .batch-result-item.pending {
+            border-color: rgba(255, 255, 255, 0.06);
+        }
+        .batch-result-item.pending .result-icon { color: rgba(255, 255, 255, 0.2); }
+        .batch-result-item.pending .result-status,
+        .batch-result-item.signing .result-status {
+            font-size: 0.7rem;
+            color: rgba(255, 255, 255, 0.35);
+        }
+        .batch-result-item.signing {
+            border-color: rgba(168, 85, 247, 0.25);
+        }
+        .batch-result-item.signing .result-icon { color: #a855f7; }
+        .batch-result-item.failed { border-color: rgba(255, 100, 100, 0.15); }
+        .batch-result-item.failed:hover { border-color: rgba(255, 100, 100, 0.3); }
+        .batch-result-item .result-icon {
+            flex-shrink: 0;
+            width: 24px;
+            height: 24px;
+            color: #22c55e;
+        }
+        .batch-result-item.failed .result-icon { color: #f7a71b; }
+        .batch-result-item .result-info {
+            flex: 1;
+            min-width: 0;
+        }
+        .batch-result-item .result-name {
+            color: rgba(255, 255, 255, 0.8);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            display: block;
+        }
+        .batch-result-item .result-error {
+            font-size: 0.7rem;
+            color: #f7a71b;
+        }
+        .batch-result-item .result-link {
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.35rem 0.75rem;
+            background: rgba(34, 197, 94, 0.1);
+            border: 1px solid rgba(34, 197, 94, 0.3);
+            border-radius: 6px;
+            color: #22c55e;
+            text-decoration: none;
+            font-size: 0.75rem;
+            transition: all 0.2s;
+        }
+        .batch-result-item .result-link:hover {
+            background: rgba(34, 197, 94, 0.2);
+            border-color: #22c55e;
+        }
+        .batch-result-item .result-link svg { width: 14px; height: 14px; }
+        .hidden { display: none !important; }
+
+        /* Beside the Fetch button the URL input collapsed to ~110px and cut the
+           example URL off. Stack them on phones so the input gets full width. */
+        @media (max-width: 560px) {
+            .url-input-box { flex-direction: column; }
+            .url-input-box .btn-fetch { justify-content: center; }
+        }
+		.custom-logo {
+          width: 48px !important;
+          height: 48px !important;
+          max-width: 48px !important;
+          max-height: 48px !important;
+          object-fit: contain !important;
+          display: block;
+        }
+		.icon-ipa {
+          width: 30px !important;
+          height: 30px !important;
+          max-width: 30px !important;
+          max-height: 30px !important;
+          object-fit: contain !important;
+          display: block;
+        }
+		.icon-cert {
+          width: 40px !important;
+          height: 40px !important;
+          max-width: 40px !important;
+          max-height: 40px !important;
+          object-fit: contain !important;
+          display: block;
+        }
+    </style>
+    <script>(function(){var p=new URLSearchParams(location.search),u=p.get('theme');if(u){var pts=u.split('-'),m=pts.pop(),n=pts.join('-');localStorage.setItem('fs-theme',n);localStorage.setItem('fs-mode',m);p.delete('theme');var clean=p.toString();history.replaceState(null,'',location.pathname+(clean?'?'+clean:''));}var t=localStorage.getItem('fs-theme')||'default',d=localStorage.getItem('fs-mode')||'dark';if(t!=='default'||d!=='dark')document.documentElement.setAttribute('data-theme',t+'-'+d);})()</script>
+</head>
+<body>
+    <div class="noise-overlay"></div>
+    <div class="grid-bg"></div>
+    <div class="cursor-glow"></div>
+    <div class="cursor-glow-secondary"></div>
+    <div class="grid-highlight"></div>
+
+    <!-- Top Title Bar -->
+    <header class="title-bar">
+        <div class="title-bar-inner">
+            <a href="https://xip.media/" class="logo">
+                <div class="logo-icon">
+                    <img src="./assets/mark.png" alt="Xip" class="custom-logo">
+                </div>
+                <div class="logo-text">
+                    <span class="logo-main">XIP</span>
+                </div>
+            </a>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Page Header -->
+        <div class="page-header">
+            <h1 class="page-title">Xip</h1>
+            <p class="page-subtitle">• Sign &amp; install iOS apps online •</p>
+        </div>
+
+        <main class="main">
+            <!-- IPA Upload Section -->
+            <section class="section section--ipa" data-section="ipa">
+                <div class="section-header" onclick="toggleSection('ipa')">
+                    <div class="section-title">
+                        <img src="./assets/ipa.png" class="icon-ipa">
+                        <span class="section-name">UPLOAD .iPA</span>
+                        <span class="required-badge">REQUiRED!</span>
+                    </div>
+                    <div class="section-toggle">
+                        <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M6 9l6 6 6-6"/>
+                        </svg>
+                    </div>
+                </div>
+                <div class="section-content">
+                    <!-- IPA Source Toggle -->
+                    <div class="ipa-source-toggle">
+                        <button class="source-btn active" data-source="file" onclick="selectIpaSource('file')">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/>
+                                <path d="M14 2v6h6"/>
+                            </svg>
+                            <span>File</span>
+                        </button>
+                        <button class="source-btn" data-source="url" onclick="selectIpaSource('url')">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                            </svg>
+                            <span>URL</span>
+                        </button>
+                    </div>
+
+                    <!-- File Input -->
+                    <div class="ipa-input-section" id="ipa-file-section">
+                        <div class="dropzone dropzone--large" id="ipa-dropzone" data-type="ipa">
+                            <div class="dropzone-inner">
+                                <div class="dropzone-icon">
+                                    <svg viewBox="0 0 64 64" fill="none">
+                                        <rect x="8" y="8" width="48" height="48" rx="8" stroke="currentColor" stroke-width="2" stroke-dasharray="4 2"/>
+                                        <path d="M32 20V44M20 32H44" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                                    </svg>
+                                </div>
+                                <div class="dropzone-text">
+                                    <span class="dropzone-primary"><font color="#F5AA42">»</font> DROP iPA HERE <font color="#F5AA42">«</font></span>
+                                    <span class="dropzone-secondary"><i>click to browse</i></span>
+                                </div>
+                                <div class="dropzone-formats">.ipa / .tipa</div>
+                                <input type="file" id="ipa-input" accept=".ipa,.tipa" hidden multiple>
+                            </div>
+                        </div>
+                        <!-- Multi-IPA file list -->
+                        <div class="ipa-file-list hidden" id="ipa-file-list"></div>
+                        <button class="btn-add-more hidden" id="btn-add-more" onclick="document.getElementById('ipa-input').click()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                            <span>Add more</span>
+                        </button>
+                    </div>
+
+                    <!-- URL Input -->
+                    <div class="ipa-input-section hidden" id="ipa-url-section">
+                        <div class="url-input-box">
+                            <div class="url-input-wrapper">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                                </svg>
+                                <input type="url" id="ipa-url" placeholder="https://site.com/app.ipa">
+                            </div>
+                            <button class="btn-fetch" id="fetch-ipa-btn" onclick="fetchIpaFromUrl()">
+                                <span>GRAB</span>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M5 12h14M12 5l7 7-7 7"/>
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="url-selected hidden" id="ipa-url-selected">
+                            <div class="file-selected-content">
+                                <div class="file-icon-large">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                                    </svg>
+                                </div>
+                                <div class="file-details">
+                                    <span class="file-name" id="ipa-url-name"></span>
+                                    <span class="file-size" id="ipa-url-display"></span>
+                                </div>
+                            </div>
+                            <button class="btn-clear" onclick="clearIpaUrl()">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M18 6L6 18M6 6l12 12"/>
+                                </svg>
+                                <span>Clear</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Signing Assets Section -->
+            <section class="section section--assets" data-section="assets">
+                <div class="section-header" onclick="toggleSection('assets')">
+                    <div class="section-title">
+                        <img src="./assets/cert.png" class="icon-cert">
+                        <span class="section-name">CERTiFiCATE</span>
+                        <span class="required-badge">REQUiRED!</span>
+                    </div>
+                    <div class="section-toggle">
+                        <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M6 9l6 6 6-6"/>
+                        </svg>
+                    </div>
+                </div>
+                <div class="section-content">
+                    <div class="assets-grid">
+					
+                        <div class="dropzone dropzone--small" id="p12-dropzone" data-type="p12">
+                            <div class="dropzone-inner">
+                                <div class="dropzone-icon">
+                                    <svg viewBox="0 0 48 48" fill="none">
+                                        <rect x="10" y="18" width="28" height="22" rx="3" stroke="currentColor" stroke-width="2"/>
+                                        <path d="M16 18V14a8 8 0 1 1 16 0v4" stroke="currentColor" stroke-width="2"/>
+                                        <circle cx="24" cy="29" r="3" fill="currentColor"/>
+                                        <path d="M24 32v4" stroke="currentColor" stroke-width="2"/>
+                                    </svg>
+                                </div>
+                                <div class="dropzone-text">
+                                    <span class="dropzone-primary">Certificate</span>
+                                    <span class="dropzone-secondary"><i>.p12</i></span>
+                                </div>
+                                <input type="file" id="p12-input" accept=".p12,.pfx" hidden>
+                            </div>
+                            <div class="file-selected" id="p12-selected">
+                                <div class="file-icon small">
+                                    <svg viewBox="0 0 24 24" fill="currentColor">
+                                        <path d="M9 12l2 2 4-4"/>
+                                        <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
+                                    </svg>
+                                </div>
+                                <span class="file-name"></span>
+                                <button class="file-remove" onclick="removeFile('p12')">&times;</button>
+                            </div>
+                        </div>
+
+                        <div class="dropzone dropzone--small" id="provision-dropzone" data-type="provision">
+                            <div class="dropzone-inner">
+                                <div class="dropzone-icon">
+                                    <svg viewBox="0 0 48 48" fill="none">
+                                        <rect x="6" y="10" width="36" height="28" rx="4" stroke="currentColor" stroke-width="2"/>
+                                        <path d="M6 18h36" stroke="currentColor" stroke-width="2"/>
+                                        <circle cx="24" cy="28" r="6" stroke="currentColor" stroke-width="2"/>
+                                        <path d="M24 25v6M21 28h6" stroke="currentColor" stroke-width="1.5"/>
+                                    </svg>
+                                </div>
+                                <div class="dropzone-text">
+                                    <span class="dropzone-primary">Mobile Provision</span>
+                                    <span class="dropzone-secondary"><i>.mobileprovision</i></span>
+                                </div>
+                                <input type="file" id="provision-input" accept=".mobileprovision" hidden>
+                            </div>
+                            <div class="file-selected" id="provision-selected">
+                                <div class="file-icon small">
+                                    <svg viewBox="0 0 24 24" fill="currentColor">
+                                        <path d="M9 12l2 2 4-4"/>
+                                        <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
+                                    </svg>
+                                </div>
+                                <span class="file-name"></span>
+                                <button class="file-remove" onclick="removeFile('provision')">&times;</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="password-field">
+                        <label class="field-label">
+                            <span class="label-text">&bull;P12 Passw0rd</span>
+                            <span class="label-optional"><font color="darkred">*</font>Required if set</span>
+                        </label>
+                        <div class="input-wrapper">
+                            <input type="password" id="p12-password" placeholder=" enter password here" autocomplete="off">
+                            <button class="toggle-password" onclick="togglePassword()">
+                                <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                                    <circle cx="12" cy="12" r="3"/>
+                                </svg>
+                                <svg class="eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/>
+                                    <line x1="1" y1="1" x2="23" y2="23"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Advanced Options Section -->
+            <section class="section section--advanced collapsed" data-section="advanced">
+                <div class="section-header" onclick="toggleSection('advanced')">
+                    <div class="section-title">
+                        <img src="./assets/dylib.png" class="icon-ipa">
+                        <span class="section-name">ADVANCED OPTiONs</span>
+                        <span class="optional-badge">OPTiONAL</span>
+                    </div>
+                    <div class="section-toggle">
+                        <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M6 9l6 6 6-6"/>
+                        </svg>
+                    </div>
+                </div>
+                <div class="section-content">
+                    <!-- App Icon - Full Width at Top -->
+                    <div class="advanced-field advanced-field--full" style="margin-bottom: var(--space-lg);">
+                        <label class="field-label">
+                            <span class="label-text">Custom App Icon</span>
+                        </label>
+                        <div class="dropzone dropzone--icon" id="icon-dropzone" data-type="icon">
+                            <div class="dropzone-inner">
+                                <div class="icon-preview-zone" id="icon-preview">
+                                    <svg viewBox="0 0 48 48" fill="none">
+                                        <rect x="4" y="4" width="40" height="40" rx="10" stroke="currentColor" stroke-width="2" stroke-dasharray="4 2"/>
+                                        <circle cx="18" cy="20" r="4" stroke="currentColor" stroke-width="2"/>
+                                        <path d="M4 34l10-10 8 8 8-12 14 14" stroke="currentColor" stroke-width="2"/>
+                                    </svg>
+                                    <img id="icon-image" src="#" alt="">
+                                </div>
+                                <div class="dropzone-text">
+                                    <span class="dropzone-primary">Upload Icon</span>
+                                    <span class="dropzone-secondary"><i>•Recommended: .PNG, 1024x1024</i></span>
+                                </div>
+                                <input type="file" id="icon-input" accept="image/*" hidden>
+                            </div>
+                            <div class="file-selected" id="icon-selected">
+                                <div class="icon-preview-zone has-image">
+                                    <img id="icon-image-selected" src="#" alt="">
+                                </div>
+                                <div class="file-info">
+                                    <span class="file-name"></span>
+                                    <span class="file-size"></span>
+                                </div>
+                                <button class="file-remove" onclick="removeFile('icon')">&times;</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="advanced-grid">
+					
+                        <!-- App Name -->
+                        <div class="advanced-field">
+                            <label class="field-label">
+                                <span class="label-text">App Name</span>
+                            </label>
+                            <input type="text" id="app-name" placeholder="My App">
+                        </div>
+						
+						<!-- Bundle ID -->
+                        <div class="advanced-field">
+                            <label class="field-label">
+                                <span class="label-text">Bundle iD</span>
+                            </label>
+                            <input type="text" id="bundle-id" placeholder="com.example.app">
+                        </div>
+
+                        <!-- App Version -->
+                        <div class="advanced-field">
+                            <label class="field-label">
+                                <span class="label-text">App Version</span>
+                            </label>
+                            <input type="text" id="app-version" placeholder="1.0.0.0">
+                        </div>
+
+                        <!-- Minimum OS Version -->
+                        <div class="advanced-field">
+                            <label class="field-label">
+                                <span class="label-text">Minimum iOS Version</span>
+                            </label>
+                            <select id="min-os-version">
+                                <option value="">Default</option>
+                                <option value="10.0">iOS 10</option>
+                                <option value="11.0">iOS 11</option>
+                                <option value="12.0">iOS 12</option>
+                                <option value="13.0">iOS 13</option>
+                                <option value="14.0">iOS 14</option>
+                                <option value="15.0">iOS 15</option>
+                                <option value="16.0">iOS 16</option>
+                                <option value="17.0">iOS 17</option>
+                                <option value="18.0">iOS 18</option>
+                                <option value="26.0">iOS 26</option>
+                            </select>
+                        </div>
+
+                        <!-- Install as Duplicate - Standalone Option -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="duplicate-install">
+                                <label for="duplicate-install">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Install as Duplicate App</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Keep Apple Watch App - Standalone Option -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="keep-watch" checked>
+                                <label for="keep-watch">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Keep Apple Watch App</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Remove UISupportedDevices -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="remove-ui-supported-devices">
+                                <label for="remove-ui-supported-devices">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Remove UiSupportedDevices</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Enable File Browser -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="enable-file-browser">
+                                <label for="enable-file-browser">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Enable File Browser</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Remove All Extensions -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="remove-all-extensions">
+                                <label for="remove-all-extensions">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Remove All Extensions</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Enable ProMotion (120Hz) -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="enable-promotion">
+                                <label for="enable-promotion">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Enable ProMotion (120Hz)</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Remove All URL Schemes -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="remove-url-schemes">
+                                <label for="remove-url-schemes">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Remove All URL Schemes</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Enable iTunes File Sharing -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="enable-itunes-file-sharing">
+                                <label for="enable-itunes-file-sharing">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Enable iTunes File Sharing</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Enable Game Mode -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="enable-game-mode">
+                                <label for="enable-game-mode">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Enable Game Mode</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Remove Embedded Provision -->
+                        <div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="remove-embedded-provision">
+                                <label for="remove-embedded-provision">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Remove Provisioning</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Sign for Mac -->
+                        <!--<div class="advanced-field">
+                            <div class="option-box">
+                                <input type="checkbox" id="sign-for-mac">
+                                <label for="sign-for-mac">
+                                    <span class="option-checkbox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                            <path d="M5 12l5 5L20 7"/>
+                                        </svg>
+                                    </span>
+                                    <span class="option-text">Sign for Mac</span>
+                                </label>
+                            </div>
+                        </div>-->
+
+                        <!-- Add URL Scheme(s) -->
+                        <div class="advanced-field advanced-field--full">
+                            <label class="field-label">
+                                <span class="label-text">Add URL Scheme(s)</span>
+                            </label>
+                            <input type="text" id="add-url-schemes" style="text-align: center;" placeholder="App1, App2 (comma-separated)">
+                        </div>
+
+                        <!-- Tweak Injection -->
+                        <div class="advanced-field advanced-field--full">
+                            <label class="field-label">
+                                <span class="label-text">Inject Tweak</span>
+                            </label>
+                            <div class="dropzone dropzone--inline" id="tweak-dropzone" data-type="tweak">
+                                <div class="dropzone-inner">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+                                    </svg>
+                                    <span>Add .dylib (click to browse)</span>
+                                    <input type="file" id="tweak-input" accept=".dylib" hidden>
+                                </div>
+                                <div class="file-selected" id="tweak-selected">
+                                    <div class="file-icon small">
+                                        <svg viewBox="0 0 24 24" fill="currentColor">
+                                            <path d="M9 12l2 2 4-4"/>
+                                            <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
+                                        </svg>
+                                    </div>
+                                    <span class="file-name"></span>
+                                    <button class="file-remove" onclick="removeFile('tweak')">&times;</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Sign Button -->
+            <div class="sign-section">
+                <div class="missing-items" id="missing-items">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"/>
+                        <line x1="12" y1="8" x2="12" y2="12"/>
+                        <line x1="12" y1="16" x2="12.01" y2="16"/>
+                    </svg>
+                    <span>Missing required files: <strong id="missing-list">iPA, Mobile Provision, P12</strong></span>
+                </div>
+                <button class="btn btn--sign" id="sign-btn" disabled>
+                    <span class="btn-text">SiGN APPLiCATiON</span>
+                    <span class="btn-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M5 12h14M12 5l7 7-7 7"/>
+                        </svg>
+                    </span>
+                    <div class="btn-glow"></div>
+                </button>
+            </div>
+
+            <!-- Batch Results (live — items become installable as each finishes) -->
+            <div class="batch-results hidden" id="batch-results">
+                <div class="section-header">
+                    <div class="section-title">
+                        <span class="section-name">SiGNED APPS</span>
+                        <span class="batch-counter" id="batch-results-counter"></span>
+                    </div>
+                </div>
+                <div class="batch-results-list" id="batch-results-list"></div>
+                <button class="btn btn--sign" id="btn-sign-again" onclick="resetBatchResults()" style="margin-top: 1rem;">
+                    <span class="btn-text">SiGN MORE</span>
+                    <span class="btn-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M1 4v6h6M23 20v-6h-6"/>
+                            <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/>
+                        </svg>
+                    </span>
+                    <div class="btn-glow"></div>
+                </button>
+            </div>
+            
+    <script src="./js/app.js"></script>
+    <script>
+    (function() {
+        var currentTheme = localStorage.getItem('fs-theme') || 'default';
+        var currentMode = localStorage.getItem('fs-mode') || 'dark';
+
+        function applyTheme() {
+            var value = currentTheme + '-' + currentMode;
+            if (currentTheme === 'default' && currentMode === 'dark') {
+                document.documentElement.removeAttribute('data-theme');
+            } else {
+                document.documentElement.setAttribute('data-theme', value);
+            }
+            updateUI();
+        }
+
+        function updateUI() {
+            document.querySelectorAll('.theme-option').forEach(function(el) {
+                el.classList.toggle('active', el.dataset.themeName === currentTheme);
+            });
+            document.querySelectorAll('.mode-btn').forEach(function(el) {
+                el.classList.toggle('active', el.dataset.mode === currentMode);
+            });
+        }
+
+        window.setThemeName = function(name) {
+            currentTheme = name;
+            localStorage.setItem('fs-theme', name);
+            applyTheme();
+        };
+
+        window.setThemeMode = function(mode) {
+            currentMode = mode;
+            localStorage.setItem('fs-mode', mode);
+            applyTheme();
+        };
+
+        // Toggle panel
+        var btn = document.getElementById('theme-btn');
+        var panel = document.getElementById('theme-panel');
+        if (btn && panel) {
+            btn.addEventListener('click', function(e) {
+                e.stopPropagation();
+                panel.classList.toggle('active');
+            });
+        }
+
+        // Close panel on outside click
+        document.addEventListener('click', function(e) {
+            var wrap = document.querySelector('.theme-switcher-wrap');
+            var p = document.getElementById('theme-panel');
+            if (wrap && p && !wrap.contains(e.target)) {
+                p.classList.remove('active');
+            }
+        });
+
+        // Sync theme across domains via URL params
+        document.addEventListener('click', function(e) {
+            var a = e.target.closest('a[href]');
+            if (!a) return;
+            try {
+                var url = new URL(a.href, location.href);
+                if (url.hostname !== location.hostname) {
+                    url.searchParams.set('theme', currentTheme + '-' + currentMode);
+                    a.href = url.toString();
+                }
+            } catch(err) {}
+        });
+
+        applyTheme();
+    })();
+    </script>
+</body>
+</html>

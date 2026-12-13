@@ -1,0 +1,49 @@
+# Example Apache *:80 vhost for xip.media (browser IPA signer UI)
+#
+# DNS: A/AAAA for xip.media (+ www) → this VPS public IP.
+# Prefer a direct hit (no CDN/proxy) if /sign uploads large IPAs.
+#
+#   sudo mkdir -p /var/www/xip.media
+#   sudo rsync -a --delete /root/Source/Tools/xip-media/site/ /var/www/xip.media/
+#   sudo cp apache-xip.media.conf.example /etc/apache2/sites-available/xip.media.conf
+#   # set ProxyPass targets for your signer process (ports below are placeholders)
+#   sudo a2ensite xip.media
+#   sudo a2enmod proxy proxy_http headers ssl rewrite
+#   sudo systemctl reload apache2
+#   sudo certbot --apache -d xip.media -d www.xip.media \
+#     --non-interactive --agree-tos --email admin@xip.media --redirect
+#
+# After certbot, merge the same ProxyPass block into xip.media-le-ssl.conf.
+#
+# Front-end (site/js/app.js) posts multipart to:
+#   POST /sign
+#   POST /api/sign/batch
+
+<VirtualHost *:80>
+    ServerName xip.media
+    ServerAlias www.xip.media
+    DocumentRoot /var/www/xip.media
+
+    <Directory /var/www/xip.media>
+        Options -Indexes +FollowSymLinks
+        AllowOverride None
+        Require all granted
+    </Directory>
+
+    ProxyPreserveHost On
+    ProxyRequests Off
+    # IPA uploads can be large / slow on cellular.
+    ProxyTimeout 3600
+    LimitRequestBody 0
+    RequestHeader set X-Forwarded-Proto "http" early
+
+    # --- Signing API (set host:port to your signer) ---
+    # Example: Node/Python signer on 127.0.0.1:3020
+    ProxyPass        /sign           http://127.0.0.1:3020/sign
+    ProxyPassReverse /sign           http://127.0.0.1:3020/sign
+    ProxyPass        /api/sign/      http://127.0.0.1:3020/api/sign/
+    ProxyPassReverse /api/sign/      http://127.0.0.1:3020/api/sign/
+
+    ErrorLog ${APACHE_LOG_DIR}/xip.media-error.log
+    CustomLog ${APACHE_LOG_DIR}/xip.media-access.log combined
+</VirtualHost>
