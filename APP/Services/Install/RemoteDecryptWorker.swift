@@ -576,8 +576,8 @@ final class RemoteDecryptWorker: ObservableObject {
             var ok = false
             let uploadStarted = Date()
 
-            // Stream as soon as the decrypted IPA exists — no idle wait on request-pull.
-            ok = await WebDecryptArtifactHandoff.offerAndStream(
+            // Library/Decrypted folder → VPS pulls that file (same source Signing uses).
+            ok = await WebDecryptArtifactHandoff.offerAndServePull(
                 .init(
                     jobId: jobId,
                     code: code,

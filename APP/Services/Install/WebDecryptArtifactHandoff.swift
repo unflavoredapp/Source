@@ -1,11 +1,11 @@
 import Foundation
 
-/// Streams a decrypted IPA to the VPS as soon as FairPlay finishes.
+/// Hands a FairPlay IPA to the VPS the same way Signing grabs Library files:
+/// scan `Documents/Decrypted`, see the finished IPA, then let the VPS pull it.
 ///
-/// VPS-owned jobs used to sit in `ready_for_pull` until the bot called
-/// `request-pull`. That handshake stalled when the bot lagged or restarted.
-/// This handoff offers the file and starts the artifact upload immediately
-/// (API auto-arms pull on `ready_for_pull`).
+/// The phone never starts an upload on its own for VPS-owned jobs. It only
+/// offers the folder file and, when the VPS calls `request-pull`, serves that
+/// local path into the artifact sink (NAT-safe pull).
 enum WebDecryptArtifactHandoff {
     struct Request {
         let jobId: String
@@ -16,82 +16,175 @@ enum WebDecryptArtifactHandoff {
         let vpsOwned: Bool
     }
 
-    /// Offer the decrypted IPA, then stream into the VPS artifact sink.
-    static func offerAndStream(
+    /// Folder Signing / Library use for decrypted IPAs.
+    static var decryptedFolderURL: URL {
+        DecryptedFilesView.folderURL
+    }
+
+    /// Resolve the on-disk IPA the way the signing sheet does (folder scan).
+    static func resolveLibraryIPA(preferred: URL) -> URL {
+        let manager = FileManager.default
+        let folder = decryptedFolderURL
+        try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        if manager.fileExists(atPath: preferred.path) {
+            let values = try? preferred.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+            if values?.isDirectory != true, (values?.fileSize ?? 0) > 64 {
+                return preferred
+            }
+        }
+
+        let preferredName = preferred.lastPathComponent.lowercased()
+        let urls = (try? manager.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey]
+        )) ?? []
+
+        let ipas = urls.filter { url in
+            let ext = url.pathExtension.lowercased()
+            guard ext == "ipa" else { return false }
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+            guard values?.isDirectory != true else { return false }
+            return (values?.fileSize ?? 0) > 64
+        }
+
+        if let exact = ipas.first(where: { $0.lastPathComponent.lowercased() == preferredName }) {
+            return exact
+        }
+
+        // Newest matching *-decrypted.ipa (FairPlay pack naming).
+        let decrypted = ipas
+            .filter { $0.lastPathComponent.lowercased().contains("-decrypted") }
+            .sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate ?? .distantPast
+                return da > db
+            }
+        if let newest = decrypted.first {
+            return newest
+        }
+
+        return preferred
+    }
+
+    /// Offer the Decrypted-folder IPA; for VPS jobs wait until VPS pulls, then serve.
+    static func offerAndServePull(
         _ request: Request,
         onStatus: @MainActor (String) -> Void
     ) async -> Bool {
+        let libraryURL = resolveLibraryIPA(preferred: request.fileURL)
+        let bytes = (try? libraryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+            .map(Int64.init) ?? request.fileBytes
+
         if request.vpsOwned {
-            await onStatus("Offering \(request.displayFileName) to VPS…")
+            await onStatus("Decrypted in Library · waiting for VPS to grab \(request.displayFileName)…")
             _ = await UnLAPIClient.patchJob(
                 id: request.jobId,
                 phase: "ready_for_pull",
                 status: "running",
                 meta: [
-                    "progressMessage": "Decrypted · streaming \(request.displayFileName) to VPS",
+                    "progressMessage": "Decrypted in Library · waiting for VPS to grab \(request.displayFileName)",
                     "progressPercent": 98,
                     "readyForPull": true,
                     "vpsOwned": true,
-                    // Self-arm so artifact POST is accepted without waiting on the bot.
-                    "pullRequestedAt": ISO8601DateFormatter().string(from: Date()),
+                    "libraryPath": libraryURL.lastPathComponent,
                     "fileName": request.displayFileName,
-                    "fileSize": request.fileBytes,
-                    "fileBytes": request.fileBytes
+                    "fileSize": bytes,
+                    "fileBytes": bytes
                 ]
             )
 
-            // Best-effort wake: if the VPS is already long-polling, let it through
-            // without delaying our stream.
-            async let pullSignal: String? = UnLAPIClient.awaitVPSPull(
-                id: request.jobId,
-                code: request.code,
-                timeoutMs: 1_500
-            )
-            _ = await pullSignal
-        } else {
-            await onStatus("Uploading \(request.displayFileName)…")
+            var pullAction: String?
+            let deadline = Date().addingTimeInterval(30 * 60)
+            while Date() < deadline {
+                pullAction = await UnLAPIClient.awaitVPSPull(
+                    id: request.jobId,
+                    code: request.code,
+                    timeoutMs: 15_000
+                )
+                if pullAction == "stream" { break }
+                if let current = await UnLAPIClient.fetchJob(id: request.jobId),
+                   ["failed", "cancelled", "completed"].contains((current.status ?? "").lowercased()) {
+                    break
+                }
+            }
+
+            guard pullAction == "stream" else {
+                _ = await UnLAPIClient.patchJob(
+                    id: request.jobId,
+                    phase: "pull_timeout",
+                    status: "failed",
+                    error: "VPS did not grab the Library IPA in time"
+                )
+                await onStatus("VPS grab timed out")
+                return false
+            }
+
+            await onStatus("VPS grabbing \(request.displayFileName) from Library…")
             _ = await UnLAPIClient.patchJob(
                 id: request.jobId,
-                phase: "uploading",
+                phase: "pulling",
                 status: "running",
                 meta: [
-                    "progressMessage": "Uploading \(request.displayFileName)… 99%",
-                    "progressPercent": 99
+                    "progressMessage": "VPS grabbing \(request.displayFileName) from Library…",
+                    "progressPercent": 99,
+                    "readyForPull": true,
+                    "vpsOwned": true,
+                    "libraryPath": libraryURL.lastPathComponent
                 ]
+            )
+
+            return await serveFolderFile(
+                jobId: request.jobId,
+                code: request.code,
+                fileURL: libraryURL,
+                displayFileName: request.displayFileName,
+                onStatus: onStatus,
+                retryLabel: "VPS grab"
             )
         }
 
-        await onStatus(
-            request.vpsOwned
-                ? "Streaming \(request.displayFileName) to VPS…"
-                : "Uploading \(request.displayFileName)…"
-        )
-        var streamMeta: [String: Any] = [
-            "progressMessage": request.vpsOwned
-                ? "Streaming \(request.displayFileName) to VPS…"
-                : "Uploading \(request.displayFileName)… 99%",
-            "progressPercent": 99
-        ]
-        if request.vpsOwned {
-            streamMeta["readyForPull"] = true
-            streamMeta["vpsOwned"] = true
-        }
+        // Classic website path (non-VPS): phone still posts the artifact.
+        await onStatus("Uploading \(request.displayFileName)…")
         _ = await UnLAPIClient.patchJob(
             id: request.jobId,
-            phase: request.vpsOwned ? "pulling" : "uploading",
+            phase: "uploading",
             status: "running",
-            meta: streamMeta
+            meta: [
+                "progressMessage": "Uploading \(request.displayFileName)… 99%",
+                "progressPercent": 99
+            ]
         )
+        return await serveFolderFile(
+            jobId: request.jobId,
+            code: request.code,
+            fileURL: libraryURL,
+            displayFileName: request.displayFileName,
+            onStatus: onStatus,
+            retryLabel: "Upload"
+        )
+    }
 
+    /// Serve bytes from the Library/Decrypted file after the VPS has asked (or classic upload).
+    private static func serveFolderFile(
+        jobId: String,
+        code: String,
+        fileURL: URL,
+        displayFileName: String,
+        onStatus: @MainActor (String) -> Void,
+        retryLabel: String
+    ) async -> Bool {
         for attempt in 1...3 {
             if attempt > 1 {
-                await onStatus("Retrying VPS stream (\(attempt)/3)…")
+                await onStatus("Retrying \(retryLabel) (\(attempt)/3)…")
             }
             let ok = await UnLAPIClient.uploadJobArtifact(
-                id: request.jobId,
-                code: request.code,
-                fileURL: request.fileURL,
-                fileName: request.displayFileName
+                id: jobId,
+                code: code,
+                fileURL: fileURL,
+                fileName: displayFileName
             )
             if ok { return true }
         }
