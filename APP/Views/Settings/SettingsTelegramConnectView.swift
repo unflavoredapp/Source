@@ -83,7 +83,7 @@ struct SettingsTelegramConnectView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Connect Premium account")
                 .font(.system(size: 22, weight: .bold))
-            Text("Use your Telegram API id/hash and phone number. The VPS keeps the session and uploads IPAs to your channel.")
+            Text("Use your Telegram API id/hash and phone (+country code). Login codes arrive in the Telegram app (not SMS). The VPS keeps the session and uploads IPAs to your channel.")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
         }
@@ -294,7 +294,11 @@ struct SettingsTelegramConnectView: View {
                 error: result.error
             )
             if result.status == "code_sent" {
-                banner = "Telegram sent a login code to \(result.phoneMasked ?? "your phone")."
+                if let message = result.message, !message.isEmpty {
+                    banner = message
+                } else {
+                    banner = "Open Telegram on your phone — login code is an in-app message (not SMS) for \(result.phoneMasked ?? "your number")."
+                }
             } else if result.status == "authorized" {
                 banner = "Already connected."
             } else if let err = result.error {

@@ -70,6 +70,54 @@ def _mask_phone(phone: str) -> str:
     return digits[:3] + "***" + digits[-2:]
 
 
+def normalize_phone(phone: str) -> str:
+    """Normalize to E.164-ish (+digits). Bare 10-digit NA numbers get +1."""
+    raw = str(phone or "").strip()
+    if not raw:
+        return ""
+    cleaned = "".join(ch for ch in raw if ch.isdigit() or ch == "+")
+    if cleaned.startswith("00"):
+        cleaned = "+" + cleaned[2:]
+    digits = "".join(ch for ch in cleaned if ch.isdigit())
+    if cleaned.startswith("+"):
+        return "+" + digits if digits else ""
+    if len(digits) == 10:
+        return "+1" + digits
+    if len(digits) == 11 and digits.startswith("1"):
+        return "+" + digits
+    if digits:
+        return "+" + digits
+    return ""
+
+
+def _code_type_name(sent) -> str | None:
+    typ = getattr(sent, "type", None)
+    if typ is None:
+        return None
+    name = typ.__class__.__name__
+    if name.startswith("SentCodeType"):
+        return name[len("SentCodeType") :].lower()
+    return name
+
+
+def _code_hint(code_type: str | None) -> str:
+    # Third-party API logins deliver to the Telegram app, not SMS.
+    if code_type in (None, "app"):
+        return (
+            "Open Telegram on your phone — the login code is a service message "
+            "from Telegram (not an SMS)."
+        )
+    if code_type in ("sms", "firebase_sms", "smsword", "smsphrase"):
+        return "Check SMS for the login code."
+    if code_type in ("call", "flashcall", "missedcall"):
+        return "Check for a phone call with the login code."
+    if code_type in ("emailcode", "setupemailrequired"):
+        return "Check the login email Telegram has on file for this account."
+    if code_type == "fragmentsms":
+        return "Open the Fragment link Telegram returned to read the code."
+    return f"Login code sent via {code_type}."
+
+
 def _client(api_id: int, api_hash: str, root: Path | None):
     from telethon import TelegramClient
 
@@ -135,9 +183,13 @@ async def _send_code_async(
     channel: str = "",
     root: Path | None = None,
 ) -> dict[str, Any]:
-    phone_n = str(phone or "").strip()
-    if not phone_n:
-        return {"ok": False, "error": "phone_required"}
+    phone_n = normalize_phone(phone)
+    if not phone_n or len("".join(ch for ch in phone_n if ch.isdigit())) < 8:
+        return {
+            "ok": False,
+            "error": "phone_required",
+            "message": "Use full international format, e.g. +15674039432",
+        }
     cfg = load_config(root)
     resolved_id = int(api_id or cfg.get("apiId") or 0)
     resolved_hash = str(api_hash or cfg.get("apiHash") or "").strip()
@@ -175,12 +227,15 @@ async def _send_code_async(
         phone_code_hash = getattr(result, "phone_code_hash", None)
         if not phone_code_hash:
             return {"ok": False, "error": "send_code_failed"}
+        code_type = _code_type_name(result)
+        hint = _code_hint(code_type)
         _write_json(
             pending_path(root),
             {
                 "phone": phone_n,
                 "phoneCodeHash": phone_code_hash,
                 "apiId": int(api_id),
+                "codeType": code_type,
                 "sentAt": _now(),
             },
         )
@@ -188,6 +243,9 @@ async def _send_code_async(
             "ok": True,
             "status": "code_sent",
             "phoneMasked": _mask_phone(phone_n),
+            "phone": phone_n,
+            "codeType": code_type,
+            "message": hint,
         }
     finally:
         await client.disconnect()
