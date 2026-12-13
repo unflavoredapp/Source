@@ -2509,13 +2509,30 @@ module.exports = function mountWebDecryptWorker(deps) {
     const job = db.jobs[id];
     if (!job) return res.status(404).json({ error: 'job_not_found' });
     if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
-    // VPS-owned jobs: phone must not push until VPS POSTs request-pull.
+    // VPS-owned jobs: allow stream once the phone offered ready_for_pull (or VPS
+    // explicitly request-pull'd). Do not block on bot round-trip.
     const vpsOwnedJob = Boolean(job.meta && job.meta.vpsOwned);
-    if (vpsOwnedJob && !pullRequested.get(id) && !(job.meta && job.meta.pullRequestedAt)) {
+    const offered = Boolean(job.meta && job.meta.readyForPull)
+      || String(job.phase || '') === 'ready_for_pull'
+      || String(job.phase || '') === 'pulling';
+    if (
+      vpsOwnedJob
+      && !pullRequested.get(id)
+      && !(job.meta && job.meta.pullRequestedAt)
+      && !offered
+    ) {
       return res.status(409).json({
         error: 'awaiting_vps_pull',
-        message: 'VPS must request-pull before the phone may stream the decrypted IPA'
+        message: 'Phone has not offered a decrypted IPA yet'
       });
+    }
+    if (vpsOwnedJob && offered && !pullRequested.get(id)) {
+      pullRequested.set(id, true);
+      if (!job.meta || typeof job.meta !== 'object') job.meta = {};
+      if (!job.meta.pullRequestedAt) {
+        job.meta.pullRequestedAt = new Date().toISOString();
+        saveDb(db);
+      }
     }
     // Allow retry after a timed-out / failed upload attempt.
     const status = String(job.status || '');

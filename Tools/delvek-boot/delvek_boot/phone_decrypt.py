@@ -226,6 +226,7 @@ def _poll_and_pull(
     deadline = time.time() + timeout_s
     last: dict = {}
     pull_sent = False
+    poll_every = min(interval, 0.6)
     while time.time() < deadline:
         last = api.get_decrypt_job(job_id)
         job = last.get("job") or {}
@@ -255,19 +256,20 @@ def _poll_and_pull(
         meta = job.get("meta") or {}
         ready = phase in ("ready_for_pull", "awaiting_vps_pull", "pulling") or bool(
             meta.get("readyForPull")
-        )
+        ) or bool(meta.get("pullRequestedAt"))
         if ready and not pull_sent:
             if progress:
                 progress("VPS fetching decrypted IPA from phone…")
             try:
                 request_pull(job_id)
                 pull_sent = True
-                interval = min(interval, 0.75)
+                poll_every = 0.4
             except StoreFetchError as e:
-                # Phone may not be awaiting yet; retry next loop.
+                # Phone may already be streaming; keep watching the artifact.
                 if progress:
                     progress(f"VPS pull retry: {e}")
-        time.sleep(interval)
+                poll_every = 0.4
+        time.sleep(poll_every)
     raise api.APIError("decrypt timed out", body=last)
 
 
