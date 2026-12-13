@@ -504,7 +504,8 @@ final class RemoteDecryptWorker: ObservableObject {
                     allowReuseCompleted: false,
                     onProgress: { message, percent in
                         // Map decrypt progress into 40…96 so VPS fetch stays visible.
-                        let mapped = 40 + Int(Double(max(0, min(percent, 100))) * 0.56)
+                        let pct = max(0, min(percent ?? 0, 100))
+                        let mapped = 40 + Int(Double(pct) * 0.56)
                         self.enqueueProgress(jobId: jobId, message: message, percent: mapped)
                     },
                     onLog: { lines in
