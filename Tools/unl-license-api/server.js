@@ -3469,19 +3469,6 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
     }
   }
   if (body.error != null) job.error = String(body.error);
-  // Auto-arm VPS pull when the phone offers a decrypted IPA so streaming can
-  // start immediately (bot lag / restart must not leave the phone idle).
-  if (
-    job.meta
-    && job.meta.vpsOwned === true
-    && (job.phase === 'ready_for_pull' || job.meta.readyForPull === true)
-    && !job.meta.pullRequestedAt
-  ) {
-    job.meta.pullRequestedAt = now;
-    if (!job.phase || job.phase === 'ready_for_pull') {
-      job.phase = 'pulling';
-    }
-  }
   job.updatedAt = now;
   job.history = Array.isArray(job.history) ? job.history : [];
 

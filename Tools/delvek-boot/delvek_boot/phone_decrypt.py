@@ -259,16 +259,16 @@ def _poll_and_pull(
         ) or bool(meta.get("pullRequestedAt"))
         if ready and not pull_sent:
             if progress:
-                progress("VPS fetching decrypted IPA from phone…")
+                progress("VPS grabbing decrypted IPA from phone Library…")
             try:
                 request_pull(job_id)
                 pull_sent = True
-                poll_every = 0.4
+                poll_every = 0.35
             except StoreFetchError as e:
-                # Phone may already be streaming; keep watching the artifact.
+                # Phone may not be awaiting yet; keep watching for the Library serve.
                 if progress:
-                    progress(f"VPS pull retry: {e}")
-                poll_every = 0.4
+                    progress(f"VPS grab retry: {e}")
+                poll_every = 0.35
         time.sleep(poll_every)
     raise api.APIError("decrypt timed out", body=last)
 
