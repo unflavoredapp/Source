@@ -1,0 +1,136 @@
+"""Host decrypted IPAs in the Premium Telegram channel and reuse by adam+version."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+
+_LOCK = threading.Lock()
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def cache_path(root: Path | None = None) -> Path:
+    env = (os.environ.get("STORE_BOT_CHANNEL_CACHE") or "").strip()
+    if env:
+        return Path(env)
+    base = Path(root) if root is not None else Path(
+        os.environ.get("STORE_BOT_DIR") or (Path.home() / ".delvek-store-bot")
+    )
+    return base / "xip" / "channel_cache.json"
+
+
+def cache_key(adam: str, version: str) -> str:
+    adam_digits = "".join(ch for ch in str(adam or "") if ch.isdigit())
+    ver = str(version or "").strip()
+    return f"{adam_digits}|{ver}"
+
+
+def _empty() -> dict[str, Any]:
+    return {"updatedAt": _now(), "items": {}}
+
+
+def _load(root: Path | None = None) -> dict[str, Any]:
+    path = cache_path(root)
+    if not path.is_file():
+        return _empty()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _empty()
+    if not isinstance(data, dict):
+        return _empty()
+    items = data.get("items")
+    if not isinstance(items, dict):
+        items = {}
+    return {"updatedAt": data.get("updatedAt") or _now(), "items": items}
+
+
+def _write(data: dict[str, Any], root: Path | None = None) -> None:
+    path = cache_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data["updatedAt"] = _now()
+    payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(payload, encoding="utf-8")
+    tmp.replace(path)
+
+
+def lookup(adam: str, version: str, *, root: Path | None = None) -> dict[str, Any] | None:
+    key = cache_key(adam, version)
+    if not key.endswith("|") and "|" in key:
+        pass
+    adam_digits, _, ver = key.partition("|")
+    if not adam_digits or not ver:
+        return None
+    with _LOCK:
+        data = _load(root)
+        row = data["items"].get(key)
+        if isinstance(row, dict) and row.get("messageId") and row.get("channelId") is not None:
+            return dict(row)
+    return None
+
+
+def store(
+    *,
+    adam: str,
+    version: str,
+    channel_id: int | str,
+    message_id: int,
+    display_name: str = "",
+    file_size: int = 0,
+    track_name: str = "",
+    bundle_id: str = "",
+    min_os: str = "",
+    store_url: str = "",
+    evid: str = "",
+    root: Path | None = None,
+) -> dict[str, Any]:
+    key = cache_key(adam, version)
+    adam_digits, _, ver = key.partition("|")
+    if not adam_digits or not ver:
+        raise ValueError("adam and version required for channel cache")
+    row = {
+        "key": key,
+        "adamId": adam_digits,
+        "version": ver,
+        "evid": str(evid or ""),
+        "channelId": channel_id,
+        "messageId": int(message_id),
+        "displayName": display_name,
+        "fileSize": int(file_size or 0),
+        "trackName": track_name,
+        "bundleId": bundle_id,
+        "minimumOsVersion": min_os,
+        "trackViewUrl": store_url,
+        "storedAt": _now(),
+        "hits": 0,
+    }
+    with _LOCK:
+        data = _load(root)
+        prev = data["items"].get(key)
+        if isinstance(prev, dict) and prev.get("hits") is not None:
+            row["hits"] = int(prev.get("hits") or 0)
+        data["items"][key] = row
+        _write(data, root)
+    return row
+
+
+def bump_hit(adam: str, version: str, *, root: Path | None = None) -> None:
+    key = cache_key(adam, version)
+    with _LOCK:
+        data = _load(root)
+        row = data["items"].get(key)
+        if not isinstance(row, dict):
+            return
+        row["hits"] = int(row.get("hits") or 0) + 1
+        row["lastHitAt"] = _now()
+        data["items"][key] = row
+        _write(data, root)

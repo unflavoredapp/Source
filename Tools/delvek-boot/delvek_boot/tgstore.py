@@ -20,6 +20,7 @@ from typing import Callable
 
 from .api import extract_adam_id, extract_country_code
 from . import bot_stats
+from . import channel_cache
 from . import ipadecrypt_fetch
 from . import ipatool_fetch
 from . import phone_decrypt
@@ -794,6 +795,49 @@ class StoreBot:
         caption = "\n".join(lines)
         return caption[:1024]
 
+    def _deliver_channel_cache_hit(
+        self,
+        chat: int,
+        *,
+        adam: str,
+        version: str,
+        card: dict,
+        started_at: float,
+    ) -> bool:
+        """If this adam+version is already on the channel, copy it and return True."""
+        cached = channel_cache.lookup(adam, version, root=self.data_root)
+        if not cached:
+            return False
+        app_name = str(card.get("trackName") or cached.get("trackName") or "").strip()
+        bundle_id = str(card.get("bundleId") or cached.get("bundleId") or "").strip()
+        min_os = str(card.get("minimumOsVersion") or cached.get("minimumOsVersion") or "").strip()
+        store_url = str(card.get("trackViewUrl") or cached.get("trackViewUrl") or "").strip()
+        if adam and not store_url:
+            store_url = f"https://apps.apple.com/app/id{adam}"
+        elapsed = max(0.0, time.time() - started_at)
+        caption = result_card_caption(
+            bundle_id=bundle_id,
+            version=version,
+            min_os=min_os,
+            store_url=store_url,
+            elapsed_s=elapsed,
+        )
+        try:
+            channel_cache.bump_hit(adam, version, root=self.data_root)
+            self.emit(Outgoing(chat, f"Cached · {app_name or adam} v{version} from channel…"))
+            self.emit(Outgoing(
+                chat,
+                caption,
+                copy_from_chat_id=cached.get("channelId"),
+                copy_message_id=int(cached.get("messageId") or 0),
+                parse_mode="HTML",
+                reply_markup=result_card_keyboard(store_url=store_url),
+            ))
+            return True
+        except Exception as e:
+            self.emit(Outgoing(chat, f"Channel cache miss/retry: {e}"))
+            return False
+
     def _deliver(
         self,
         chat: int,
@@ -831,6 +875,7 @@ class StoreBot:
             )
 
         # Preferred: Premium account uploads to staging channel → bot copies card.
+        # Same adam+version is reused from channel storage (no re-upload).
         if tg_user_send.available(self.data_root) and size > 0 and not (size > tg_user_send.max_attach_bytes(self.data_root)):
             display = branded_ipa_name(
                 app_name=app_name,
@@ -846,12 +891,38 @@ class StoreBot:
             )
             keyboard = result_card_keyboard(store_url=store_url)
             try:
+                cached = channel_cache.lookup(adam, version, root=self.data_root) if adam and version else None
+                if cached:
+                    channel_cache.bump_hit(adam, version, root=self.data_root)
+                    self.emit(Outgoing(
+                        chat,
+                        card_caption,
+                        copy_from_chat_id=cached.get("channelId"),
+                        copy_message_id=int(cached.get("messageId") or 0),
+                        parse_mode="HTML",
+                        reply_markup=keyboard,
+                    ))
+                    return
                 channel_id, message_id = tg_user_send.upload_to_channel(
                     deliver,
                     display_name=display,
                     thumb=icon_path,
                     root=self.data_root,
                 )
+                if adam and version:
+                    channel_cache.store(
+                        adam=adam,
+                        version=version,
+                        channel_id=channel_id,
+                        message_id=message_id,
+                        display_name=display,
+                        file_size=size,
+                        track_name=app_name,
+                        bundle_id=bundle_id,
+                        min_os=min_os,
+                        store_url=store_url,
+                        root=self.data_root,
+                    )
                 self.emit(Outgoing(
                     chat,
                     card_caption,
@@ -924,6 +995,21 @@ class StoreBot:
             )
             if versions_block:
                 progress(versions_block)
+
+            # Channel host cache: same adam+version → copy existing channel IPA.
+            version = str(card.get("version") or "").strip()
+            if (
+                version
+                and tg_user_send.available(self.data_root)
+                and self._deliver_channel_cache_hit(
+                    chat,
+                    adam=adam,
+                    version=version,
+                    card=card,
+                    started_at=started_at,
+                )
+            ):
+                return
 
             mode = ipadecrypt_fetch.decrypt_mode()
             dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
