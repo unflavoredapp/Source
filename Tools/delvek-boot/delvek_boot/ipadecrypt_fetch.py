@@ -47,12 +47,16 @@ def decrypt_root(data_root: Path) -> Path:
 
 
 def decrypt_mode() -> str:
-    """``off`` | ``ipadecrypt`` | ``auto`` (default)."""
+    """``off`` | ``phone`` | ``ipadecrypt`` | ``auto`` (default)."""
     raw = (os.environ.get("STORE_BOT_DECRYPT") or "auto").strip().lower()
     if raw in ("0", "false", "no", "none", "off"):
         return "off"
-    if raw in ("1", "true", "yes", "ipadecrypt", "on"):
+    if raw in ("phone", "worker", "ondevice", "on-device", "remote"):
+        return "phone"
+    if raw in ("ipadecrypt", "offline", "mint"):
         return "ipadecrypt"
+    if raw in ("1", "true", "yes", "on"):
+        return "phone"
     return "auto"
 
 

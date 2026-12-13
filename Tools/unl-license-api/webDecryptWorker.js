@@ -267,6 +267,21 @@ module.exports = function mountWebDecryptWorker(deps) {
     return path.join(ARTIFACTS_DIR, `${safe}.ipa`);
   }
 
+  /** VPS-staged FairPlay-encrypted IPA for phone decrypt-only jobs. */
+  function encryptedArtifactPathFor(jobId) {
+    const safe = String(jobId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return path.join(ARTIFACTS_DIR, `${safe}.encrypted.ipa`);
+  }
+
+  function encryptedReadyFor(jobId) {
+    try {
+      const p = encryptedArtifactPathFor(jobId);
+      return fs.existsSync(p) && fs.statSync(p).size > 64;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /** Cheap sidecar for live upload % — avoids rewriting licenses.json on every chunk. */
   function uploadProgressPathFor(jobId) {
     return `${artifactPathFor(jobId)}.upload-progress.json`;
@@ -758,6 +773,10 @@ module.exports = function mountWebDecryptWorker(deps) {
         trackName: meta.trackName || null,
         versionString: meta.versionString || null,
         versionId: meta.versionId || null,
+        encryptedIpaUrl: meta.encryptedIpaUrl || null,
+        encryptedReady: encryptedReadyFor(job.id) || Boolean(meta.encryptedIpaUrl),
+        vpsOwned: meta.vpsOwned === true || null,
+        encryptedPath: encryptedReadyFor(job.id) ? `/v1/jobs/${job.id}/encrypted` : null,
         progressMessage: webBrand ? rewriteBrandedIpaText(rawProgress, job) : rawProgress,
         progressPercent: meta.progressPercent != null ? meta.progressPercent : null,
         uploadPercent: live && live.uploadPercent != null
@@ -860,9 +879,15 @@ module.exports = function mountWebDecryptWorker(deps) {
         message: 'Pick a specific App Store version (evid) before decrypting'
       });
     }
+    const encryptedIpaUrl = body.encryptedIpaUrl != null
+      ? String(body.encryptedIpaUrl).trim()
+      : (body.encryptedUrl != null ? String(body.encryptedUrl).trim() : '');
+    const vpsOwned = body.vpsOwned === true || body.vpsOwned === '1'
+      || body.delivery === 'vps' || Boolean(encryptedIpaUrl);
     const queueLabel = `Queued · ${trackName || adamId}`
       + (versionString ? ` · ${versionString}` : '')
-      + ` · evid ${versionId}`;
+      + ` · evid ${versionId}`
+      + (vpsOwned ? ' · VPS IPA' : '');
     const job = {
       id,
       code,
@@ -878,6 +903,8 @@ module.exports = function mountWebDecryptWorker(deps) {
         versionString,
         versionId,
         artworkUrl: body.artworkUrl != null ? String(body.artworkUrl) : null,
+        encryptedIpaUrl: encryptedIpaUrl || null,
+        vpsOwned: vpsOwned || null,
         web: true
       },
       history: [{
@@ -1037,6 +1064,93 @@ module.exports = function mountWebDecryptWorker(deps) {
     res.sendFile(path.resolve(file), (err) => {
       if (err && !res.headersSent) {
         res.status(500).json({ error: 'send_failed', message: String(err && err.message || err) });
+      }
+    });
+  });
+
+  /**
+   * Phone pulls the VPS-staged encrypted IPA (decrypt-only; no App Store fetch).
+   * Auth: job owner license code.
+   */
+  app.get(['/v1/jobs/:id/encrypted', '/jobs/:id/encrypted'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    const file = encryptedArtifactPathFor(id);
+    if (!fs.existsSync(file)) {
+      return res.status(404).json({ error: 'encrypted_missing', message: 'VPS has not staged an encrypted IPA yet' });
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${id}.encrypted.ipa"`
+    );
+    res.sendFile(path.resolve(file), (err) => {
+      if (err && !res.headersSent) {
+        res.status(500).json({ error: 'send_failed', message: String(err && err.message || err) });
+      }
+    });
+  });
+
+  /**
+   * VPS/bot stages the encrypted IPA for a queued job (same-host store-bot or HTTP PUT).
+   * Auth: job owner license OR admin token.
+   */
+  app.put(['/v1/jobs/:id/encrypted', '/jobs/:id/encrypted'], (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    const code = licenseCodeFrom(req, req.query || {});
+    const adminOk = typeof authAdmin === 'function' && authAdmin(req);
+    if (!adminOk) {
+      if (!isLicenseCode(code) || job.code !== code) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+    }
+    const dest = encryptedArtifactPathFor(id);
+    const tmp = `${dest}.partial.${process.pid}.${Date.now()}`;
+    const out = fs.createWriteStream(tmp);
+    let bytes = 0;
+    req.on('data', (chunk) => { bytes += chunk.length; });
+    req.pipe(out);
+    out.on('finish', () => {
+      try {
+        if (bytes < 64) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          return res.status(400).json({ error: 'too_small' });
+        }
+        fs.renameSync(tmp, dest);
+        if (!job.meta || typeof job.meta !== 'object') job.meta = {};
+        job.meta.encryptedReady = true;
+        job.meta.encryptedBytes = bytes;
+        job.meta.vpsOwned = true;
+        job.meta.encryptedPath = `/v1/jobs/${id}/encrypted`;
+        job.updatedAt = new Date().toISOString();
+        saveDb(db);
+        wakePendingJobListeners(job.code, { jobId: id, reason: 'encrypted_staged' });
+        return res.json({
+          ok: true,
+          bytes,
+          encryptedPath: `/v1/jobs/${id}/encrypted`,
+          job: publicJobView(job)
+        });
+      } catch (err) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return res.status(500).json({ error: 'stage_failed', message: String(err && err.message || err) });
+      }
+    });
+    out.on('error', (err) => {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'stage_failed', message: String(err && err.message || err) });
       }
     });
   });

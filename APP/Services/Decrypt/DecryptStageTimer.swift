@@ -12,7 +12,8 @@ struct DecryptStageTimings: Sendable {
 
     mutating func append(_ label: String, _ seconds: TimeInterval) {
         let s = max(0, seconds)
-        guard s >= 0.0005 || label == "Upload" else { return }
+        let keepTiny = label == "Upload" || label.hasPrefix("VPS")
+        guard s >= 0.0005 || keepTiny else { return }
         stages.append((label, s))
     }
 

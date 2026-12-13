@@ -1,0 +1,276 @@
+"""On-device FairPlay decrypt via armed phone worker — VPS owns IPA + delivery.
+
+Flow:
+  1. VPS (ipatool) downloads the encrypted IPA
+  2. Bot queues ``/v1/web/decrypt`` and stages the encrypted IPA on the API
+  3. Phone pulls encrypted IPA, FairPlay-decrypts only (no Store fetch)
+  4. Phone returns decrypted bytes to VPS artifact store
+  5. Bot fetches artifact (local disk when same host) and uploads to Telegram
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Callable
+
+from . import api
+from .storefetch import StoreFetchError
+
+ProgressFn = Callable[[str], None]
+
+
+def as_code() -> str:
+    for key in (
+        "STORE_BOT_AS_CODE",
+        "STORE_BOT_LICENSE",
+        "DELVEK_BOOT_AS_CODE",
+        "AS_CODE",
+    ):
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            return raw.upper()
+    return ""
+
+
+def decrypt_api_base() -> str:
+    for key in ("STORE_BOT_DECRYPT_API", "UNL_DECRYPT_API", "DELVEK_BOOT_DECRYPT_API"):
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            return raw.rstrip("/")
+    return "https://delvek.bot"
+
+
+def artifacts_dir() -> Path:
+    raw = (os.environ.get("STORE_BOT_ARTIFACTS_DIR") or "").strip()
+    if raw:
+        return Path(raw)
+    return Path("/opt/unl-license-api/data/artifacts")
+
+
+def available() -> bool:
+    return bool(as_code())
+
+
+def _with_api_env(fn: Callable[[], object]) -> object:
+    """Point delvek-boot api/config at the store-bot decrypt host + license."""
+    code = as_code()
+    base = decrypt_api_base()
+    prev = {
+        "AS_CODE": os.environ.get("AS_CODE"),
+        "DELVEK_BOOT_AS_CODE": os.environ.get("DELVEK_BOOT_AS_CODE"),
+        "UNL_DECRYPT_API": os.environ.get("UNL_DECRYPT_API"),
+        "DELVEK_BOOT_DECRYPT_API": os.environ.get("DELVEK_BOOT_DECRYPT_API"),
+    }
+    os.environ["AS_CODE"] = code
+    os.environ["DELVEK_BOOT_AS_CODE"] = code
+    os.environ["UNL_DECRYPT_API"] = base
+    os.environ["DELVEK_BOOT_DECRYPT_API"] = base
+    try:
+        return fn()
+    finally:
+        for key, val in prev.items():
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+
+
+def latest_version(adam_id: str) -> tuple[str, str]:
+    """Return (versionId/evid, versionString) for the newest known build."""
+    adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
+    if not adam:
+        raise StoreFetchError("missing adam id")
+
+    def _lookup() -> dict:
+        return api.store_versions(adam)
+
+    try:
+        payload = _with_api_env(_lookup)  # type: ignore[arg-type]
+    except api.APIError as e:
+        raise StoreFetchError(f"version lookup failed: {e}") from e
+    rows = []
+    if isinstance(payload, dict):
+        rows = payload.get("versions") or []
+    if not isinstance(rows, list) or not rows:
+        raise StoreFetchError(
+            f"no App Store versions found for {adam}; cannot queue phone decrypt"
+        )
+    best = rows[0] if isinstance(rows[0], dict) else {}
+    evid = str(
+        best.get("versionId")
+        or best.get("externalVersionId")
+        or best.get("evid")
+        or ""
+    ).strip()
+    vstr = str(
+        best.get("versionString") or best.get("version") or best.get("bundleVersion") or ""
+    ).strip()
+    if not evid:
+        raise StoreFetchError("version list missing evid/versionId")
+    return evid, vstr
+
+
+def stage_encrypted(job_id: str, encrypted: Path, *, progress: ProgressFn | None = None) -> None:
+    """Stage encrypted IPA for the phone (local copy preferred, HTTP PUT fallback)."""
+    job_id = str(job_id or "").strip()
+    encrypted = Path(encrypted)
+    if not job_id or not encrypted.is_file():
+        raise StoreFetchError("cannot stage encrypted IPA")
+    dest = artifacts_dir() / f"{job_id}.encrypted.ipa"
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(encrypted, dest)
+        if progress:
+            progress(f"Staged encrypted IPA for phone ({dest.stat().st_size // (1024 * 1024)} MB)")
+        return
+    except OSError:
+        pass
+    # Fallback: HTTP PUT to the API (works when artifacts dir is not local).
+    url = f"{decrypt_api_base()}/v1/jobs/{job_id}/encrypted"
+    code = as_code()
+    data = encrypted.read_bytes()
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method="PUT",
+        headers={
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(data)),
+            "X-AS-Code": code,
+            "X-DB-Code": code,
+            "X-UnL-Code": code,
+            "User-Agent": "delvek-store-bot",
+        },
+    )
+    admin = (os.environ.get("UNL_ADMIN_TOKEN") or os.environ.get("STORE_BOT_ADMIN_TOKEN") or "").strip()
+    if admin:
+        req.add_header("X-Admin-Token", admin)
+    try:
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            resp.read()
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")[:300]
+        raise StoreFetchError(f"stage encrypted failed: HTTP {e.code} {body}") from e
+    except urllib.error.URLError as e:
+        raise StoreFetchError(f"stage encrypted failed: {e.reason}") from e
+    if progress:
+        progress(f"Uploaded encrypted IPA to API ({len(data) // (1024 * 1024)} MB)")
+
+
+def take_local_artifact(job_id: str, dest: Path) -> Path | None:
+    """If VPS shares the API artifacts dir, copy decrypted IPA without HTTP."""
+    src = artifacts_dir() / f"{job_id}.ipa"
+    try:
+        if src.is_file() and src.stat().st_size > 64:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            return dest
+    except OSError:
+        return None
+    return None
+
+
+def decrypt(
+    adam_id: str,
+    dest: Path,
+    *,
+    progress: ProgressFn | None = None,
+    track_name: str | None = None,
+    timeout_s: float = 1800.0,
+    encrypted_ipa: Path | None = None,
+) -> Path:
+    """Queue on-device decrypt; when ``encrypted_ipa`` is set, VPS owns the IPA handoff."""
+    if not available():
+        raise StoreFetchError(
+            "phone decrypt needs STORE_BOT_AS_CODE (DB-/MS-/AS- from Delvek Settings)"
+        )
+    adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
+    evid, vstr = latest_version(adam)
+    vps_owned = encrypted_ipa is not None and Path(encrypted_ipa).is_file()
+    if progress:
+        kind = "VPS IPA → phone decrypt" if vps_owned else "on-device decrypt"
+        progress(
+            f"Queuing {kind} {adam}"
+            + (f" · {vstr}" if vstr else "")
+            + f" · evid {evid}…"
+        )
+
+    def _queue() -> dict:
+        return api.web_decrypt(
+            adam_id=adam,
+            version_id=evid,
+            track_name=track_name,
+            version_string=vstr or None,
+            as_code=as_code(),
+            encrypted_ipa_url=None,
+            vps_owned=vps_owned,
+        )
+
+    try:
+        queued = _with_api_env(_queue)  # type: ignore[arg-type]
+    except api.APIError as e:
+        raise StoreFetchError(f"queue failed: {e}") from e
+    if not isinstance(queued, dict):
+        raise StoreFetchError("queue failed: bad response")
+    job = queued.get("job") or {}
+    job_id = str(job.get("id") or "").strip()
+    if not job_id:
+        raise StoreFetchError(f"queue failed: {queued.get('error') or queued.get('message') or queued}")
+
+    if vps_owned:
+        assert encrypted_ipa is not None
+        stage_encrypted(job_id, Path(encrypted_ipa), progress=progress)
+
+    if progress:
+        progress(
+            f"Job {job_id} — waiting for phone FairPlay…"
+            if vps_owned
+            else f"Job {job_id} — waiting for phone worker…"
+        )
+
+    def _poll() -> dict:
+        return api.poll_decrypt(job_id, timeout_s=timeout_s, interval=2.5)
+
+    try:
+        done = _with_api_env(_poll)  # type: ignore[arg-type]
+    except api.APIError as e:
+        raise StoreFetchError(f"poll failed: {e}") from e
+    if not isinstance(done, dict):
+        raise StoreFetchError("poll failed: bad response")
+    job = done.get("job") or {}
+    status = str(job.get("status") or "")
+    if status != "completed":
+        phase = str(job.get("phase") or job.get("error") or status or "unknown")
+        raise StoreFetchError(f"on-device decrypt {status}: {phase}")
+
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if progress:
+        progress("VPS fetching decrypted IPA…" if vps_owned else "Downloading decrypted IPA…")
+
+    local = take_local_artifact(job_id, dest)
+    if local is not None:
+        if progress:
+            progress(
+                f"VPS has decrypted IPA → {local.name} "
+                f"({local.stat().st_size // (1024 * 1024)} MB)"
+            )
+        return local
+
+    def _download() -> Path:
+        return api.download_decrypt_artifact(job_id, dest)
+
+    try:
+        path = _with_api_env(_download)  # type: ignore[arg-type]
+    except Exception as e:
+        raise StoreFetchError(f"artifact download failed: {e}") from e
+    out = Path(path) if path else dest
+    if not out.is_file() or out.stat().st_size < 64:
+        raise StoreFetchError("decrypted artifact missing or empty")
+    if progress:
+        progress(f"On-device decrypt ready → {out.name} ({out.stat().st_size // (1024 * 1024)} MB)")
+    return out
