@@ -120,17 +120,23 @@ First successful login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/i
 
 ### On-device FairPlay decrypt (preferred)
 
-No jailbreak. The bot queues the same website decrypt job your phone already runs (`RemoteDecryptWorker` / FairPlayedCore `mremap`):
+No jailbreak. **VPS owns the IPA and Telegram upload**; the phone only FairPlay-decrypts:
+
+1. `/login` → VPS `ipatool` downloads the encrypted IPA  
+2. Bot stages it for the job (`*.encrypted.ipa`) and queues `/v1/web/decrypt`  
+3. Armed phone pulls that IPA, runs FairPlayedCore `mremap`, returns decrypted bytes to VPS  
+4. VPS fetches the artifact and uploads it in Telegram  
 
 ```bash
 export STORE_BOT_AS_CODE=DB-XXXXXX-XX          # Delvek Settings → license
 export STORE_BOT_DECRYPT_API=https://delvek.bot
 export STORE_BOT_DECRYPT=auto                  # auto | phone | ipadecrypt | off
+export STORE_BOT_ARTIFACTS_DIR=/opt/unl-license-api/data/artifacts
 ```
 
-Arm **Website Decrypt Worker** in the app, then paste an App Store URL in Telegram (no `/login` required for this path). The phone Store-fetches + decrypts; the bot delivers the artifact.
+Arm **Website Decrypt Worker** in the app, `/login` in Telegram, then paste an App Store URL.
 
-`auto` prefers the phone worker when `STORE_BOT_AS_CODE` is set; falls back to encrypted `ipatool` download (and optional offline mint) if the queue fails.
+`auto` prefers this VPS→phone→VPS path when `STORE_BOT_AS_CODE` is set; falls back to encrypted-only (and optional offline mint) if the queue fails.
 
 ### Offline FairPlay decrypt (optional)
 

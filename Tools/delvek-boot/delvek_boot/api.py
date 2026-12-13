@@ -483,12 +483,14 @@ def web_decrypt(
     bundle_id: str | None = None,
     artwork_url: str | None = None,
     as_code: str | None = None,
+    encrypted_ipa_url: str | None = None,
+    vps_owned: bool = False,
 ) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
         raise APIError("DB Identity required for decrypt")
     base = config.decrypt_api_base()
-    body = {
+    body: dict[str, Any] = {
         "code": code,
         "adamId": adam_id,
         "versionId": version_id,
@@ -497,6 +499,11 @@ def web_decrypt(
         "bundleId": bundle_id,
         "artworkUrl": artwork_url,
     }
+    if encrypted_ipa_url:
+        body["encryptedIpaUrl"] = encrypted_ipa_url
+    if vps_owned or encrypted_ipa_url:
+        body["vpsOwned"] = True
+        body["delivery"] = "vps"
     data = json.dumps(body).encode("utf-8")
     headers = _headers(code, {"Content-Type": "application/json"})
     return _request("POST", f"{base}/v1/web/decrypt", headers=headers, data=data, timeout=60.0)

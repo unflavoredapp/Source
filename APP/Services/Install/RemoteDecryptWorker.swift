@@ -462,14 +462,21 @@ final class RemoteDecryptWorker: ObservableObject {
             if !label.isEmpty { return " \(label) (evid \(versionId))" }
             return " evid \(versionId)"
         }()
-        lastStatus = "Decrypting \(title)\(versionNote)…"
+        let vpsEncryptedURL = Self.resolveEncryptedIPAURL(job: job, jobId: jobId)
+        let vpsOwned = (job.meta?.vpsOwned == true) || (vpsEncryptedURL != nil)
+        lastStatus = vpsOwned
+            ? "Decrypting VPS IPA \(title)\(versionNote)…"
+            : "Decrypting \(title)\(versionNote)…"
         notifyBackground(title: "Website decrypt", body: "\(title)\(versionNote)")
         var startMeta: [String: Any] = [
-            "progressMessage": "Fetching\(versionNote)…",
+            "progressMessage": vpsOwned
+                ? "Fetching encrypted IPA from VPS\(versionNote)…"
+                : "Fetching\(versionNote)…",
             "progressPercent": 0,
             "versionId": versionId
         ]
         if let versionLabel, !versionLabel.isEmpty { startMeta["versionString"] = versionLabel }
+        if vpsOwned { startMeta["vpsOwned"] = true }
         _ = await UnLAPIClient.patchJob(
             id: jobId,
             phase: "downloading",
@@ -478,25 +485,58 @@ final class RemoteDecryptWorker: ObservableObject {
         )
 
         do {
-            let result = try await StoreFetchDecryptJobs.fetchAndDecrypt(
-                target,
-                deviceFamily: .phone,
-                versionId: versionId,
-                versionLabel: (versionLabel?.isEmpty == false) ? versionLabel : nil,
-                forceFresh: true,
-                onProgress: { message, percent in
-                    self.enqueueProgress(jobId: jobId, message: message, percent: percent)
-                },
-                onLog: { lines in
-                    let trimmed = lines
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                    guard !trimmed.isEmpty else { return }
-                    self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
+            let output: URL
+            var timings = DecryptStageTimings()
+            if let encryptedURL = vpsEncryptedURL {
+                // VPS already Store-downloaded; phone only FairPlay-decrypts.
+                let downloadStarted = Date()
+                let encryptedLocal = try await Self.downloadEncryptedIPA(
+                    from: encryptedURL,
+                    code: code,
+                    jobId: jobId
+                ) { message, percent in
+                    self.enqueueProgress(jobId: jobId, message: message, percent: min(percent, 40))
                 }
-            )
-            let output = result.url
-            var timings = result.timings
+                timings.append("VPS IPA", Date().timeIntervalSince(downloadStarted))
+                let decrypted = try await StoreFetchDecryptJobs.decrypt(
+                    ipaURL: encryptedLocal,
+                    expectedVersion: (versionLabel?.isEmpty == false) ? versionLabel : nil,
+                    allowReuseCompleted: false,
+                    onProgress: { message, percent in
+                        // Map decrypt progress into 40…96 so VPS fetch stays visible.
+                        let mapped = 40 + Int(Double(max(0, min(percent, 100))) * 0.56)
+                        self.enqueueProgress(jobId: jobId, message: message, percent: mapped)
+                    },
+                    onLog: { lines in
+                        let trimmed = lines
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                        guard !trimmed.isEmpty else { return }
+                        self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
+                    }
+                )
+                output = decrypted
+            } else {
+                let result = try await StoreFetchDecryptJobs.fetchAndDecrypt(
+                    target,
+                    deviceFamily: .phone,
+                    versionId: versionId,
+                    versionLabel: (versionLabel?.isEmpty == false) ? versionLabel : nil,
+                    forceFresh: true,
+                    onProgress: { message, percent in
+                        self.enqueueProgress(jobId: jobId, message: message, percent: percent)
+                    },
+                    onLog: { lines in
+                        let trimmed = lines
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                        guard !trimmed.isEmpty else { return }
+                        self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
+                    }
+                )
+                output = result.url
+                timings = result.timings
+            }
             // Public website name: uN{App}{version}[DELvEK.BoT].ipa (not the phone’s -decrypted.ipa path).
             let displayIpa: String = {
                 let app = title.replacingOccurrences(
@@ -531,14 +571,16 @@ final class RemoteDecryptWorker: ObservableObject {
                 ]
             )
 
-            // Upload stays in the 99% band so overall progress never jumps backward from 98.
-            lastStatus = "Uploading \(displayIpa)…"
+            // Return decrypted bytes to VPS artifact store so the VPS (not the phone)
+            // owns Telegram / public delivery.
+            let handoffLabel = vpsOwned ? "Returning to VPS" : "Uploading"
+            lastStatus = "\(handoffLabel) \(displayIpa)…"
             _ = await UnLAPIClient.patchJob(
                 id: jobId,
                 phase: "uploading",
                 status: "running",
                 meta: [
-                    "progressMessage": "Uploading \(displayIpa)… 99%",
+                    "progressMessage": "\(handoffLabel) \(displayIpa)… 99%",
                     "progressPercent": 99
                 ]
             )
@@ -546,13 +588,13 @@ final class RemoteDecryptWorker: ObservableObject {
             let uploadStarted = Date()
             for attempt in 1...3 {
                 if attempt > 1 {
-                    lastStatus = "Retrying upload (\(attempt)/3)…"
+                    lastStatus = "Retrying VPS handoff (\(attempt)/3)…"
                     _ = await UnLAPIClient.patchJob(
                         id: jobId,
                         phase: "uploading",
                         status: "running",
                         meta: [
-                            "progressMessage": "Retrying upload \(attempt)/3 · \(displayIpa)… 99%",
+                            "progressMessage": "Retrying VPS handoff \(attempt)/3 · \(displayIpa)… 99%",
                             "progressPercent": 99
                         ]
                     )
@@ -566,11 +608,11 @@ final class RemoteDecryptWorker: ObservableObject {
                 if ok { break }
             }
             let uploadSecs = Date().timeIntervalSince(uploadStarted)
-            timings.append("Upload", uploadSecs)
+            timings.append(vpsOwned ? "VPS handoff" : "Upload", uploadSecs)
             let summary = timings.summaryLine
             let share = timings.shareLine
             enqueueLogs(jobId: jobId, lines: [
-                "⏱ Upload \(DecryptStageTimings.format(uploadSecs))",
+                "⏱ \(vpsOwned ? "VPS handoff" : "Upload") \(DecryptStageTimings.format(uploadSecs))",
                 summary,
                 share
             ].filter { !$0.isEmpty })
@@ -584,21 +626,25 @@ final class RemoteDecryptWorker: ObservableObject {
                 ]
             )
             if ok {
-                // Server finalize already marks artifactReady + completed — don't block the
-                // website download on phone Home Screen cleanup.
-                lastStatus = "Uploaded \(displayIpa)"
+                // Server finalize already marks artifactReady + completed — VPS bot/website
+                // fetches the artifact and uploads/delivers to the user.
+                lastStatus = vpsOwned ? "Ready on VPS · \(displayIpa)" : "Uploaded \(displayIpa)"
                 ActivityLogStore.shared.record(
                     kind: .decrypt,
-                    title: "Web decrypt finished",
+                    title: vpsOwned ? "VPS decrypt finished" : "Web decrypt finished",
                     detail: "\(title) · \(displayIpa)",
                     meta: [
                         "job": jobId,
                         "app": title,
                         "file": displayIpa,
-                        "timing": timings.summaryLine
+                        "timing": timings.summaryLine,
+                        "vpsOwned": vpsOwned ? "1" : "0"
                     ]
                 )
-                notifyBackground(title: "Website decrypt done", body: displayIpa)
+                notifyBackground(
+                    title: vpsOwned ? "Decrypt ready on VPS" : "Website decrypt done",
+                    body: displayIpa
+                )
 
                 let removeBid = {
                     let fromJob = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -616,7 +662,9 @@ final class RemoteDecryptWorker: ObservableObject {
                             force: true
                         )
                         if !self.isBusy {
-                            self.lastStatus = "Uploaded + removed \(cleanupTitle)"
+                            self.lastStatus = vpsOwned
+                                ? "VPS ready + removed \(cleanupTitle)"
+                                : "Uploaded + removed \(cleanupTitle)"
                         }
                     }
                 }
@@ -649,5 +697,65 @@ final class RemoteDecryptWorker: ObservableObject {
             lastStatus = message
             notifyBackground(title: "Website decrypt failed", body: message)
         }
+    }
+
+    /// Prefer an absolute encrypted IPA URL from job meta; else the API encrypted path.
+    private static func resolveEncryptedIPAURL(
+        job: UnLAPIClient.PendingDecryptJob,
+        jobId: String
+    ) -> URL? {
+        if let raw = job.meta?.encryptedIpaUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let url = URL(string: raw) {
+            return url
+        }
+        if job.meta?.encryptedReady == true || job.meta?.vpsOwned == true {
+            if let path = job.meta?.encryptedPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !path.isEmpty {
+                if path.hasPrefix("http://") || path.hasPrefix("https://"),
+                   let url = URL(string: path) {
+                    return url
+                }
+                let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
+                return UnLAPIClient.baseURL.appendingPathComponent(trimmed)
+            }
+            return UnLAPIClient.baseURL.appendingPathComponent("v1/jobs/\(jobId)/encrypted")
+        }
+        return nil
+    }
+
+    private static func downloadEncryptedIPA(
+        from url: URL,
+        code: String,
+        jobId: String,
+        onProgress: @escaping (String, Int) -> Void
+    ) async throws -> URL {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 600
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        onProgress("Downloading encrypted IPA from VPS…", 5)
+        let (tempURL, response) = try await URLSession.shared.download(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            throw NSError(
+                domain: "RemoteDecryptWorker",
+                code: code,
+                userInfo: [NSLocalizedDescriptionKey: "VPS encrypted IPA download failed (\(code))"]
+            )
+        }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vps-encrypted-\(jobId)", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent("\(jobId).encrypted.ipa")
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.moveItem(at: tempURL, to: dest)
+        let bytes = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        onProgress("VPS IPA ready (\(bytes / (1024 * 1024)) MB)…", 40)
+        return dest
     }
 }

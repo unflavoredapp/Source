@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phone-worker decrypt queue for the Telegram store bot."""
+"""Phone-worker decrypt: VPS IPA → phone FairPlay → VPS delivery."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from delvek_boot import phone_decrypt  # noqa: E402
-from delvek_boot.storefetch import StoreFetchError  # noqa: E402
+from delvek_boot.storefetch import StoreFetchError, StoreSession  # noqa: E402
 from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
 
 
@@ -25,61 +25,70 @@ class PhoneDecryptTests(unittest.TestCase):
             self.assertTrue(phone_decrypt.available())
             self.assertEqual(phone_decrypt.as_code(), "DB-TEST01-00")
 
-    def test_decrypt_queues_polls_downloads(self) -> None:
+    def test_decrypt_stages_encrypted_and_takes_local_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            dest = Path(td) / "out.ipa"
+            root = Path(td)
+            artifacts = root / "artifacts"
+            artifacts.mkdir()
+            enc = root / "in.ipa"
+            enc.write_bytes(b"PK\x03\x04" + b"e" * 80)
+            dest = root / "out.ipa"
             progress: list[str] = []
 
             def fake_versions(adam):
                 return {"versions": [{"versionId": "999", "versionString": "1.2.3"}]}
 
             def fake_web_decrypt(**kwargs):
-                self.assertEqual(kwargs["adam_id"], "389801252")
-                self.assertEqual(kwargs["version_id"], "999")
+                self.assertTrue(kwargs.get("vps_owned"))
                 return {"job": {"id": "job_abc"}}
 
             def fake_poll(job_id, **kwargs):
-                self.assertEqual(job_id, "job_abc")
+                # Simulate phone returning decrypted artifact onto VPS disk.
+                (artifacts / f"{job_id}.ipa").write_bytes(b"PK\x03\x04" + b"d" * 120)
                 return {"job": {"id": job_id, "status": "completed"}}
-
-            def fake_download(job_id, path):
-                Path(path).write_bytes(b"PK\x03\x04" + b"d" * 80)
-                return Path(path)
 
             with mock.patch.dict(
                 os.environ,
                 {
                     "STORE_BOT_AS_CODE": "DB-TEST01-00",
                     "STORE_BOT_DECRYPT_API": "https://delvek.bot",
+                    "STORE_BOT_ARTIFACTS_DIR": str(artifacts),
                 },
                 clear=False,
             ):
                 with mock.patch("delvek_boot.api.store_versions", side_effect=fake_versions):
                     with mock.patch("delvek_boot.api.web_decrypt", side_effect=fake_web_decrypt):
                         with mock.patch("delvek_boot.api.poll_decrypt", side_effect=fake_poll):
-                            with mock.patch(
-                                "delvek_boot.api.download_decrypt_artifact",
-                                side_effect=fake_download,
-                            ):
-                                got = phone_decrypt.decrypt(
-                                    "389801252",
-                                    dest,
-                                    progress=progress.append,
-                                )
+                            got = phone_decrypt.decrypt(
+                                "389801252",
+                                dest,
+                                progress=progress.append,
+                                encrypted_ipa=enc,
+                            )
             self.assertEqual(got, dest)
             self.assertTrue(dest.is_file())
-            self.assertTrue(any("phone worker" in line.lower() for line in progress))
+            self.assertTrue((artifacts / "job_abc.encrypted.ipa").is_file())
+            self.assertTrue(any("VPS" in line for line in progress))
 
-    def test_bot_uses_phone_without_login(self) -> None:
+    def test_bot_downloads_then_phone_decrypts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             book = SessionBook(root / "sessions")
+            book.save_session(9, StoreSession(
+                email="me@icloud.com",
+                dsid="42",
+                password_token="tok",
+            ))
             out: list[Outgoing] = []
 
-            def decrypt(adam, dest, *, progress=None, track_name=None, timeout_s=1800.0):
+            def download(session, adam, dest, progress, chat_id=None):
+                dest.write_bytes(b"PK\x03\x04" + b"e" * 64)
+                return dest
+
+            def decrypt(adam, dest, *, progress=None, track_name=None, timeout_s=1800.0, encrypted_ipa=None):
+                self.assertIsNotNone(encrypted_ipa)
+                self.assertTrue(Path(encrypted_ipa).is_file())
                 dest.write_bytes(b"PK\x03\x04" + b"d" * 90)
-                if progress:
-                    progress("queued")
                 return dest
 
             with mock.patch.dict(
@@ -92,6 +101,7 @@ class PhoneDecryptTests(unittest.TestCase):
                         bot = StoreBot(
                             book,
                             out.append,
+                            download_fn=download,
                             spawn=False,
                             data_root=root,
                             out_dir=root / "out",
@@ -105,8 +115,37 @@ class PhoneDecryptTests(unittest.TestCase):
             self.assertEqual(len(docs), 1)
             self.assertTrue(str(docs[0].document).endswith(".decrypted.ipa"))
 
+    def test_bot_requires_login_for_phone_path(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            with mock.patch.dict(
+                os.environ,
+                {"STORE_BOT_AS_CODE": "DB-TEST01-00", "STORE_BOT_DECRYPT": "phone"},
+                clear=False,
+            ):
+                with mock.patch.object(phone_decrypt, "available", return_value=True):
+                    bot = StoreBot(
+                        book,
+                        out.append,
+                        spawn=False,
+                        data_root=root,
+                        out_dir=root / "out",
+                    )
+                    bot.handle(Incoming(
+                        9,
+                        1,
+                        "https://apps.apple.com/us/app/example/id389801252",
+                    ))
+            self.assertTrue(any("/login" in (m.text or "") for m in out))
+
     def test_missing_code_raises(self) -> None:
-        with mock.patch.dict(os.environ, {"STORE_BOT_AS_CODE": "", "AS_CODE": "", "DELVEK_BOOT_AS_CODE": ""}, clear=False):
+        with mock.patch.dict(
+            os.environ,
+            {"STORE_BOT_AS_CODE": "", "AS_CODE": "", "DELVEK_BOOT_AS_CODE": ""},
+            clear=False,
+        ):
             with tempfile.TemporaryDirectory() as td:
                 with self.assertRaises(StoreFetchError):
                     phone_decrypt.decrypt("1", Path(td) / "x.ipa")

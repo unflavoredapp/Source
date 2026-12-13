@@ -277,16 +277,15 @@ class StoreBot:
         cmd = cmd.split("@", 1)[0].lower()
         if cmd in ("/start", "/help"):
             phone = (
-                "On-device decrypt is armed — paste an apps.apple.com URL "
-                "(uses your phone FairPlay worker).\n"
+                "Flow: /login → App Store URL → VPS downloads → phone FairPlay "
+                "decrypts → VPS uploads the decrypted IPA.\n"
                 if phone_decrypt.available()
                 else ""
             )
             self.emit(Outgoing(
                 chat,
                 phone
-                + "Optional encrypted Store download:\n"
-                "/login — Apple ID\n"
+                + "/login — Apple ID (VPS Store download)\n"
                 "/logout — forget this chat's Store session\n"
                 "Then paste an apps.apple.com URL.",
             ))
@@ -325,12 +324,7 @@ class StoreBot:
         if adam and (text.isdigit() or "apple.com" in text.lower()):
             self._start_download(chat, adam)
             return
-        hint = (
-            "Send an App Store URL."
-            if phone_decrypt.available()
-            else "Send an App Store URL after /login."
-        )
-        self.emit(Outgoing(chat, hint))
+        self.emit(Outgoing(chat, "Send an App Store URL after /login."))
 
     def _on_email(self, msg: Incoming, text: str) -> None:
         email = text.strip()
@@ -420,12 +414,21 @@ class StoreBot:
 
     def _start_download(self, chat: int, adam: str) -> None:
         session = self.book.load_session(chat)
-        if session is None and not self._wants_phone_decrypt():
-            self.emit(Outgoing(chat, "Sign in first with /login."))
+        # Phone FairPlay path still needs VPS Store download (ipatool) first so
+        # the VPS owns the IPA and Telegram upload; phone only decrypts.
+        if session is None:
+            self.emit(Outgoing(
+                chat,
+                "Sign in with /login first — VPS downloads the IPA, "
+                "your phone FairPlay-decrypts it, then VPS uploads.",
+            ))
             return
         self.book.set_step(chat, "busy")
         if self._wants_phone_decrypt():
-            self.emit(Outgoing(chat, f"Decrypting {adam} on your phone…"))
+            self.emit(Outgoing(
+                chat,
+                f"VPS downloading {adam}, then phone decrypt…",
+            ))
         else:
             self.emit(Outgoing(chat, f"Downloading {adam}…"))
         self._run(lambda: self._download_worker(chat, session, adam))
@@ -459,11 +462,26 @@ class StoreBot:
                     self.emit(Outgoing(chat, line))
 
             mode = ipadecrypt_fetch.decrypt_mode()
-            # 1) Prefer on-device phone worker (no JB mint).
+            if session is None:
+                self.emit(Outgoing(chat, "Sign in with /login first."))
+                return
+
+            dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
+            try:
+                self.download_fn(session, adam, dest, progress, chat_id=chat)
+            except TypeError:
+                self.download_fn(session, adam, dest, progress)
+
+            # Prefer: VPS IPA → phone FairPlay → VPS fetch/upload to Telegram.
             if mode != "off" and mode in ("phone", "auto") and phone_decrypt.available():
-                dest = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
+                decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
                 try:
-                    deliver = phone_decrypt.decrypt(adam, dest, progress=progress)
+                    deliver = phone_decrypt.decrypt(
+                        adam,
+                        decrypted,
+                        progress=progress,
+                        encrypted_ipa=dest,
+                    )
                     self._deliver(chat, deliver)
                     return
                 except StoreFetchError as e:
@@ -472,22 +490,9 @@ class StoreBot:
                         return
                     self.emit(Outgoing(
                         chat,
-                        f"On-device decrypt unavailable ({e}); falling back…",
+                        f"On-device decrypt unavailable ({e}); keeping encrypted IPA…",
                     ))
 
-            if session is None:
-                self.emit(Outgoing(
-                    chat,
-                    "Sign in with /login for encrypted Store download "
-                    "(or arm phone decrypt with STORE_BOT_AS_CODE).",
-                ))
-                return
-
-            dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
-            try:
-                self.download_fn(session, adam, dest, progress, chat_id=chat)
-            except TypeError:
-                self.download_fn(session, adam, dest, progress)
             deliver = dest
             try:
                 if ipadecrypt_fetch.should_decrypt(self.data_root, dsid=session.dsid):

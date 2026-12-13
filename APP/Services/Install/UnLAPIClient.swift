@@ -1141,6 +1141,12 @@ enum UnLAPIClient {
         var versionString: String?
         var versionId: String?
         var artworkUrl: String?
+        /// Absolute URL for a VPS-hosted encrypted IPA (phone decrypt-only).
+        var encryptedIpaUrl: String?
+        /// Relative API path such as `/v1/jobs/<id>/encrypted`.
+        var encryptedPath: String?
+        var encryptedReady: Bool?
+        var vpsOwned: Bool?
     }
 
     struct PendingDecryptJob: Decodable, Identifiable {
