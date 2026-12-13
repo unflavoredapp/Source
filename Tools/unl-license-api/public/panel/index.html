@@ -128,7 +128,7 @@
           </div>
           <div id="tgStatusPill" class="pill muted">checking…</div>
         </div>
-        <p class="muted" style="margin-top:0">Connect the Premium account that uploads IPAs to your staging channel. API id/hash from <a href="https://my.telegram.org" target="_blank" rel="noopener" style="color:var(--accent)">my.telegram.org</a>.</p>
+        <p class="muted" style="margin-top:0">Connect the Premium account that uploads IPAs to your staging channel. API id/hash from <a href="https://my.telegram.org" target="_blank" rel="noopener" style="color:var(--accent)">my.telegram.org</a>. Login codes arrive <strong style="color:var(--text); font-weight:600">inside the Telegram app</strong> (service message) — not as SMS.</p>
         <div class="row" style="align-items:end">
           <label>API id
             <input id="tgApiId" inputmode="numeric" placeholder="12345678" />
@@ -136,8 +136,8 @@
           <label style="flex:1; min-width:220px">API hash
             <input id="tgApiHash" type="password" autocomplete="off" placeholder="app api_hash" />
           </label>
-          <label>Phone
-            <input id="tgPhone" placeholder="+1…" />
+          <label>Phone (+country)
+            <input id="tgPhone" placeholder="+1567…" />
           </label>
           <label style="flex:1; min-width:180px">Channel
             <input id="tgChannel" placeholder="-100… or @name" />
@@ -421,7 +421,9 @@
         $('tgCodeRow').hidden = res.status !== 'code_sent' && res.status !== 'need_2fa';
         await refreshTelegram();
         if (res.status === 'code_sent') {
-          $('tgMeta').textContent = 'Code sent to ' + (res.phoneMasked || 'your phone') + '. Enter it below.';
+          $('tgMeta').textContent = res.message
+            || ('Code sent for ' + (res.phone || res.phoneMasked || 'your number') + '. Open Telegram app — not SMS.');
+          if (res.phone) $('tgPhone').value = res.phone;
         }
       } catch (e) {
         $('tgErr').textContent = e.message || String(e);

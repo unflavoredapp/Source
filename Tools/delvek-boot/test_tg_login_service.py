@@ -33,6 +33,17 @@ class TgLoginServiceTests(unittest.TestCase):
             self.assertEqual(cfg["channel"], "-1001")
             self.assertTrue((root / "tg-config.json").is_file())
 
+    def test_normalize_phone(self) -> None:
+        self.assertEqual(tg_login_service.normalize_phone("5674039432"), "+15674039432")
+        self.assertEqual(tg_login_service.normalize_phone("+1 567 403 9432"), "+15674039432")
+        self.assertEqual(tg_login_service.normalize_phone("15674039432"), "+15674039432")
+        self.assertEqual(tg_login_service.normalize_phone("00 44 7911 123456"), "+447911123456")
+        self.assertEqual(tg_login_service.normalize_phone(""), "")
+
+    def test_code_hint_prefers_app(self) -> None:
+        hint = tg_login_service._code_hint("app")
+        self.assertIn("not an SMS", hint)
+
 
 if __name__ == "__main__":
     unittest.main()
