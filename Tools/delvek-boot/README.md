@@ -118,6 +118,21 @@ First successful operator login may download ~50 MB of SAP assets under `$STORE_
 
 `STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple). Optional: `STORE_BOT_ADMIN_CHATS=123,456` limits `/addaccount` / `/removeaccount` to those Telegram chat ids.
 
+### Telegram Premium attachments (large IPAs)
+
+Bot API still caps uploads at ~50 MB. With **your Premium user login**, the bot attaches IPAs up to ~4 GB via Telethon:
+
+```bash
+pip3 install -r Tools/delvek-boot/requirements-store-bot.txt
+# From https://my.telegram.org → API development tools:
+export STORE_BOT_TG_API_ID=…
+export STORE_BOT_TG_API_HASH=…
+python3 Tools/delvek-boot/scripts/tg_premium_login.py   # phone + code once
+# session → $STORE_BOT_DIR/tg-user.session — then restart store-bot
+```
+
+Commands still use `STORE_BOT_TOKEN`; only the file bytes ride your Premium account.
+
 ### On-device FairPlay decrypt (preferred)
 
 No jailbreak. **VPS owns the IPA and Telegram upload**; the phone only FairPlay-decrypts:
