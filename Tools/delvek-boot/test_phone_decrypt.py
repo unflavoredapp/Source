@@ -156,22 +156,27 @@ class PhoneDecryptTests(unittest.TestCase):
             ):
                 with mock.patch.object(phone_decrypt, "available", return_value=True):
                     with mock.patch.object(phone_decrypt, "decrypt", side_effect=decrypt):
-                        bot = StoreBot(
-                            book,
-                            out.append,
-                            download_fn=download,
-                            spawn=False,
-                            data_root=root,
-                            out_dir=root / "out",
-                        )
-                        bot.handle(Incoming(
-                            9,
-                            1,
-                            "https://apps.apple.com/us/app/example/id389801252",
-                        ))
+                        with mock.patch(
+                            "delvek_boot.tgstore.lookup_app_card",
+                            return_value={"trackName": "Example", "version": "1.0", "artworkUrl": ""},
+                        ):
+                            bot = StoreBot(
+                                book,
+                                out.append,
+                                download_fn=download,
+                                spawn=False,
+                                data_root=root,
+                                out_dir=root / "out",
+                            )
+                            bot.handle(Incoming(
+                                9,
+                                1,
+                                "https://apps.apple.com/us/app/example/id389801252",
+                            ))
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(str(docs[0].document).endswith(".decrypted.ipa"))
+            self.assertTrue(any("⏱" in (m.text or "") for m in out if m.document or m.photo))
 
     def test_bot_requires_pool_account_for_phone_path(self) -> None:
         with tempfile.TemporaryDirectory() as td:

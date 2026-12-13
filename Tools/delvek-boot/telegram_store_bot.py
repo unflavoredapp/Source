@@ -96,6 +96,19 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
             })
         except (urllib.error.URLError, RuntimeError, TimeoutError):
             pass
+    if msg.photo and msg.photo.is_file():
+        raw = msg.photo.read_bytes()
+        body, ctype = _multipart(
+            {
+                "chat_id": str(msg.chat_id),
+                "caption": (msg.text or "")[:1024],
+            },
+            "photo",
+            msg.photo.name or "icon.jpg",
+            raw,
+        )
+        _api(token, "sendPhoto", body=body, content_type=ctype)
+        return
     if msg.document and msg.document.is_file():
         raw = msg.document.read_bytes()
         body, ctype = _multipart(

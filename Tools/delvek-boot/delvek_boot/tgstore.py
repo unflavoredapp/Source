@@ -12,6 +12,8 @@ import os
 import queue
 import threading
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -40,6 +42,65 @@ class Outgoing:
     text: str = ""
     delete_message_id: int | None = None
     document: Path | None = None
+    photo: Path | None = None
+
+
+def format_duration(seconds: float) -> str:
+    """Human total elapsed time for the final Telegram summary."""
+    total = max(0, int(round(float(seconds or 0))))
+    if total < 60:
+        return f"{total}s"
+    minutes, secs = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes}m {secs}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m {secs}s"
+
+
+def lookup_app_card(adam: str, country: str) -> dict:
+    """Best-effort App Store card (name + artwork) for the result summary."""
+    from . import api
+
+    try:
+        data = api.store_search(adam, country=(country or "us").lower(), limit=1)
+    except Exception:
+        return {}
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        return {}
+    row = items[0] if isinstance(items[0], dict) else {}
+    return {
+        "trackName": str(row.get("trackName") or "").strip(),
+        "version": str(row.get("version") or "").strip(),
+        "artworkUrl": str(
+            row.get("artworkUrl512")
+            or row.get("artworkUrl100")
+            or row.get("artworkUrl60")
+            or ""
+        ).strip(),
+    }
+
+
+def fetch_app_icon(url: str, dest: Path) -> Path | None:
+    """Download artwork into ``dest``; return path on success."""
+    raw = (url or "").strip()
+    if not raw.startswith("http"):
+        return None
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        request = urllib.request.Request(
+            raw,
+            headers={"User-Agent": "delvek-store-bot", "Accept": "image/*"},
+            method="GET",
+        )
+        with urllib.request.urlopen(request, timeout=20) as resp:
+            data = resp.read()
+        if len(data) < 64:
+            return None
+        dest.write_bytes(data)
+        return dest
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None
 
 
 def _chmod(path: Path, mode: int) -> None:
@@ -534,20 +595,76 @@ class StoreBot:
             )
         )
 
-    def _deliver(self, chat: int, deliver: Path) -> None:
+    def _result_caption(
+        self,
+        *,
+        deliver: Path,
+        size: int,
+        elapsed_s: float,
+        app_name: str,
+        version: str,
+        link: str,
+        too_large: bool,
+    ) -> str:
+        title = app_name or deliver.stem
+        lines = [title]
+        if version:
+            lines.append(f"v{version}")
+        lines.append(f"{deliver.name} · {max(1, size // (1024 * 1024))} MB")
+        lines.append(f"⏱ {format_duration(elapsed_s)}")
+        if too_large:
+            lines.append("Telegram only attaches files up to 50 MB.")
+        if link:
+            lines.append(link)
+        return "\n".join(lines)
+
+    def _deliver(
+        self,
+        chat: int,
+        deliver: Path,
+        *,
+        started_at: float,
+        adam: str = "",
+        country: str = "US",
+        card: dict | None = None,
+    ) -> None:
         size = deliver.stat().st_size if deliver.is_file() else 0
+        elapsed = max(0.0, time.time() - started_at)
         link = ""
         if self.public_base:
             link = f"{self.public_base}/{deliver.name}"
-        if size > 49 * 1024 * 1024:
-            extra = f"\n{link}" if link else ""
-            self.emit(Outgoing(
-                chat,
-                f"Saved {deliver.name} ({size // (1024 * 1024)} MB). "
-                f"Telegram only attaches files up to 50 MB.{extra}",
-            ))
+        info = card if isinstance(card, dict) else {}
+        if not info and adam:
+            info = lookup_app_card(adam, country)
+        app_name = str(info.get("trackName") or "").strip()
+        version = str(info.get("version") or "").strip()
+        icon_path: Path | None = None
+        art = str(info.get("artworkUrl") or "").strip()
+        if art and adam:
+            icon_path = fetch_app_icon(
+                art,
+                self.out_dir / "icons" / f"{adam}.jpg",
+            )
+        too_large = size > 49 * 1024 * 1024
+        caption = self._result_caption(
+            deliver=deliver,
+            size=size,
+            elapsed_s=elapsed,
+            app_name=app_name,
+            version=version,
+            link=link,
+            too_large=too_large,
+        )
+        # Icon + summary first so Telegram shows the app card even for large IPAs.
+        if icon_path and icon_path.is_file():
+            self.emit(Outgoing(chat, caption, photo=icon_path))
+            if too_large:
+                return
+            self.emit(Outgoing(chat, deliver.name if not link else link, document=deliver))
             return
-        caption = link or deliver.name
+        if too_large:
+            self.emit(Outgoing(chat, caption))
+            return
         self.emit(Outgoing(chat, caption, document=deliver))
 
     def _download_worker(
@@ -560,10 +677,18 @@ class StoreBot:
         source_url: str = "",
     ) -> None:
         stamp = int(time.time())
+        started_at = time.time()
+        card = lookup_app_card(adam, country)
         try:
             def progress(line: str) -> None:
                 if line:
                     self.emit(Outgoing(chat, line))
+
+            if card.get("trackName"):
+                progress(
+                    f"{card['trackName']}"
+                    + (f" · v{card['version']}" if card.get("version") else "")
+                )
 
             mode = ipadecrypt_fetch.decrypt_mode()
             dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
@@ -601,9 +726,17 @@ class StoreBot:
                         adam,
                         decrypted,
                         progress=progress,
+                        track_name=str(card.get("trackName") or "") or None,
                         encrypted_ipa=dest,
                     )
-                    self._deliver(chat, deliver)
+                    self._deliver(
+                        chat,
+                        deliver,
+                        started_at=started_at,
+                        adam=adam,
+                        country=country,
+                        card=card,
+                    )
                     return
                 except StoreFetchError as e:
                     if mode == "phone":
@@ -626,7 +759,14 @@ class StoreBot:
                     )
             except StoreFetchError as e:
                 self.emit(Outgoing(chat, f"Offline decrypt skipped: {e}"))
-            self._deliver(chat, deliver)
+            self._deliver(
+                chat,
+                deliver,
+                started_at=started_at,
+                adam=adam,
+                country=country,
+                card=card,
+            )
         except StoreFetchError as e:
             self.emit(Outgoing(chat, f"Download failed: {e}"))
         except Exception as e:
