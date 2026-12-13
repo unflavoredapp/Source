@@ -576,105 +576,20 @@ final class RemoteDecryptWorker: ObservableObject {
             var ok = false
             let uploadStarted = Date()
 
-            if vpsOwned {
-                // Phone never initiates upload. Offer the file and wait until VPS pulls.
-                lastStatus = "Waiting for VPS to fetch \(displayIpa)…"
-                _ = await UnLAPIClient.patchJob(
-                    id: jobId,
-                    phase: "ready_for_pull",
-                    status: "running",
-                    meta: [
-                        "progressMessage": "Decrypted · waiting for VPS to fetch \(displayIpa)",
-                        "progressPercent": 98,
-                        "readyForPull": true,
-                        "vpsOwned": true,
-                        "fileName": displayIpa,
-                        "fileSize": fileBytes,
-                        "fileBytes": fileBytes
-                    ]
-                )
-                notifyBackground(title: "Decrypt ready", body: "Waiting for VPS to fetch \(displayIpa)")
-
-                var pullAction: String?
-                let pullDeadline = Date().addingTimeInterval(30 * 60)
-                while Date() < pullDeadline {
-                    pullAction = await UnLAPIClient.awaitVPSPull(id: jobId, code: code)
-                    if pullAction == "stream" { break }
-                    if let current = await UnLAPIClient.fetchJob(id: jobId),
-                       ["failed", "cancelled", "completed"].contains((current.status ?? "").lowercased()) {
-                        break
-                    }
+            // Stream as soon as the decrypted IPA exists — no idle wait on request-pull.
+            ok = await WebDecryptArtifactHandoff.offerAndStream(
+                .init(
+                    jobId: jobId,
+                    code: code,
+                    fileURL: output,
+                    displayFileName: displayIpa,
+                    fileBytes: fileBytes,
+                    vpsOwned: vpsOwned
+                ),
+                onStatus: { message in
+                    self.lastStatus = message
                 }
-
-                guard pullAction == "stream" else {
-                    _ = await UnLAPIClient.patchJob(
-                        id: jobId,
-                        phase: "pull_timeout",
-                        status: "failed",
-                        error: "VPS did not fetch the decrypted IPA in time"
-                    )
-                    lastStatus = "VPS fetch timed out"
-                    notifyBackground(title: "Website decrypt failed", body: "VPS did not fetch the IPA")
-                    return
-                }
-
-                lastStatus = "VPS fetching \(displayIpa)…"
-                _ = await UnLAPIClient.patchJob(
-                    id: jobId,
-                    phase: "pulling",
-                    status: "running",
-                    meta: [
-                        "progressMessage": "VPS fetching \(displayIpa)…",
-                        "progressPercent": 99
-                    ]
-                )
-                // Respond to VPS pull by streaming into the artifact sink (VPS-initiated).
-                for attempt in 1...3 {
-                    if attempt > 1 {
-                        lastStatus = "Retrying VPS fetch (\(attempt)/3)…"
-                    }
-                    ok = await UnLAPIClient.uploadJobArtifact(
-                        id: jobId,
-                        code: code,
-                        fileURL: output,
-                        fileName: displayIpa
-                    )
-                    if ok { break }
-                }
-            } else {
-                // Classic website path: phone uploads the artifact.
-                lastStatus = "Uploading \(displayIpa)…"
-                _ = await UnLAPIClient.patchJob(
-                    id: jobId,
-                    phase: "uploading",
-                    status: "running",
-                    meta: [
-                        "progressMessage": "Uploading \(displayIpa)… 99%",
-                        "progressPercent": 99
-                    ]
-                )
-                for attempt in 1...3 {
-                    if attempt > 1 {
-                        lastStatus = "Retrying upload (\(attempt)/3)…"
-                        _ = await UnLAPIClient.patchJob(
-                            id: jobId,
-                            phase: "uploading",
-                            status: "running",
-                            meta: [
-                                "progressMessage": "Retrying upload \(attempt)/3 · \(displayIpa)… 99%",
-                                "progressPercent": 99
-                            ]
-                        )
-                    }
-                    ok = await UnLAPIClient.uploadJobArtifact(
-                        id: jobId,
-                        code: code,
-                        fileURL: output,
-                        fileName: displayIpa
-                    )
-                    if ok { break }
-                }
-            }
+            )
 
             let uploadSecs = Date().timeIntervalSince(uploadStarted)
             timings.append(vpsOwned ? "VPS pull" : "Upload", uploadSecs)
