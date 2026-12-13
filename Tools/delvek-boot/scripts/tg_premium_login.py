@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""One-time Telegram Premium user login for large IPA delivery.
+"""One-time Telegram Premium user login for channel IPA staging.
 
-Creates `$STORE_BOT_DIR/tg-user.session` used by the store bot when attaching
-files over ~50 MB (up to ~4 GB).
+Creates `$STORE_BOT_DIR/tg-user.session`. The Premium account uploads IPAs into
+``STORE_BOT_TG_CHANNEL``; @XIPAgent (admin there) copies them to users.
 
 Requires https://my.telegram.org API credentials:
 
   export STORE_BOT_TG_API_ID=12345
   export STORE_BOT_TG_API_HASH=...
+  export STORE_BOT_TG_CHANNEL=-100xxxxxxxxxx
   export STORE_BOT_DIR=/var/lib/store-bot
   python3 Tools/delvek-boot/scripts/tg_premium_login.py
 

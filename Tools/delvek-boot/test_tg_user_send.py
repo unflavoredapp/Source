@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Premium Telegram attach helpers."""
+"""Premium Telegram channel-card helpers."""
 
 from __future__ import annotations
 
@@ -15,30 +15,56 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from delvek_boot import tg_user_send  # noqa: E402
+from delvek_boot.tgstore import branded_ipa_name, result_card_caption, result_card_keyboard  # noqa: E402
 
 
 class TgUserSendTests(unittest.TestCase):
-    def test_max_attach_without_session_is_bot_limit(self) -> None:
+    def test_max_attach_without_channel_is_bot_limit(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.dict(os.environ, {}, clear=False):
-                os.environ.pop("STORE_BOT_TG_API_ID", None)
-                os.environ.pop("STORE_BOT_TG_API_HASH", None)
-                os.environ.pop("STORE_BOT_TG_SESSION", None)
+                for key in (
+                    "STORE_BOT_TG_API_ID",
+                    "STORE_BOT_TG_API_HASH",
+                    "STORE_BOT_TG_SESSION",
+                    "STORE_BOT_TG_CHANNEL",
+                ):
+                    os.environ.pop(key, None)
                 self.assertFalse(tg_user_send.available(Path(td)))
                 self.assertEqual(tg_user_send.max_attach_bytes(Path(td)), 49 * 1024 * 1024)
 
-    def test_available_with_string_session(self) -> None:
+    def test_available_needs_channel_and_session(self) -> None:
         with mock.patch.dict(
             os.environ,
             {
                 "STORE_BOT_TG_API_ID": "12345",
                 "STORE_BOT_TG_API_HASH": "abcdef",
                 "STORE_BOT_TG_SESSION": "1AgA...",
+                "STORE_BOT_TG_CHANNEL": "-100123",
             },
             clear=False,
         ):
             self.assertTrue(tg_user_send.available())
             self.assertGreater(tg_user_send.max_attach_bytes(), 100 * 1024 * 1024)
+
+    def test_card_caption_and_name(self) -> None:
+        name = branded_ipa_name(app_name="Star Desk", version="1.6.1", fallback="x.ipa")
+        self.assertIn("Star_Desk_v1.6.1-", name)
+        self.assertTrue(name.endswith(".ipa"))
+        caption = result_card_caption(
+            bundle_id="com.stardesk",
+            version="1.6.1",
+            min_os="15.0",
+            store_url="https://apps.apple.com/app/id1",
+            elapsed_s=12,
+        )
+        self.assertIn("📁", caption)
+        self.assertIn("com.stardesk", caption)
+        self.assertIn("Version: 1.6.1 · 15.0+", caption)
+        self.assertIn("App Store Link", caption)
+        kb = result_card_keyboard()
+        self.assertEqual(len(kb["inline_keyboard"][0]), 2)
+        self.assertIn("Patch Help", kb["inline_keyboard"][0][0]["text"])
+        self.assertIn("Get VIP", kb["inline_keyboard"][0][1]["text"])
 
 
 if __name__ == "__main__":

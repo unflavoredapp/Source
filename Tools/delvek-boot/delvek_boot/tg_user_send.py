@@ -1,14 +1,15 @@
-"""Send large Telegram documents via the operator’s Premium user account.
+"""Premium user → Telegram channel upload; bot then copies the post to users.
 
-Bot API caps uploads at ~50 MB. A Telegram Premium user session (Telethon)
-can attach up to ~4 GB. Commands still go through the bot token; only the
-file bytes use this user client when configured.
+Bot API caps direct uploads at ~50 MB. A Telegram Premium user session uploads
+the IPA into ``STORE_BOT_TG_CHANNEL``; the bot (admin on that channel) copies
+the channel message to the requester with the branded caption + buttons.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 from pathlib import Path
 
 _MAX_PREMIUM_BYTES = 4 * 1024 * 1024 * 1024 - (1024 * 1024)
@@ -36,13 +37,20 @@ def string_session() -> str:
     return (os.environ.get("STORE_BOT_TG_SESSION") or os.environ.get("TG_SESSION") or "").strip()
 
 
+def channel_ref() -> str:
+    return (
+        os.environ.get("STORE_BOT_TG_CHANNEL")
+        or os.environ.get("TG_CHANNEL")
+        or ""
+    ).strip()
+
+
 def available(root: Path | None = None) -> bool:
-    if api_credentials() is None:
+    if api_credentials() is None or not channel_ref():
         return False
     if string_session():
         return True
     path = session_path(root)
-    # Telethon writes path.session (adds suffix) or uses path as-is.
     return path.is_file() or Path(str(path) + ".session").is_file()
 
 
@@ -50,17 +58,33 @@ def max_attach_bytes(root: Path | None = None) -> int:
     return _MAX_PREMIUM_BYTES if available(root) else 49 * 1024 * 1024
 
 
-def send_document(
-    chat_id: int,
+def _client(api_id: int, api_hash: str, root: Path | None):
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+
+    sess = string_session()
+    if sess:
+        return TelegramClient(StringSession(sess), api_id, api_hash)
+    return TelegramClient(str(session_path(root)), api_id, api_hash)
+
+
+def upload_to_channel(
     file_path: Path,
     *,
-    caption: str = "",
+    display_name: str,
+    thumb: Path | None = None,
     root: Path | None = None,
-) -> None:
-    """Upload ``file_path`` to ``chat_id`` as the Premium user. Raises on failure."""
+) -> tuple[int | str, int]:
+    """Upload IPA to the staging channel as the Premium user.
+
+    Returns ``(channel_id, message_id)`` for Bot API ``copyMessage``.
+    """
     creds = api_credentials()
     if creds is None:
         raise RuntimeError("STORE_BOT_TG_API_ID / STORE_BOT_TG_API_HASH not set")
+    channel = channel_ref()
+    if not channel:
+        raise RuntimeError("STORE_BOT_TG_CHANNEL not set")
     api_id, api_hash = creds
     path = Path(file_path)
     if not path.is_file():
@@ -70,31 +94,74 @@ def send_document(
         raise RuntimeError(f"file too large for Telegram Premium ({size} bytes)")
 
     try:
-        from telethon import TelegramClient
-        from telethon.sessions import StringSession
+        from telethon.tl.types import Channel
     except ImportError as e:
         raise RuntimeError("telethon is not installed") from e
 
-    sess = string_session()
-    if sess:
-        client = TelegramClient(StringSession(sess), api_id, api_hash)
-    else:
-        client = TelegramClient(str(session_path(root)), api_id, api_hash)
+    client = _client(api_id, api_hash, root)
+    thumb_path = Path(thumb) if thumb and Path(thumb).is_file() else None
 
-    async def _run() -> None:
+    async def _run() -> tuple[int | str, int]:
         await client.connect()
         if not await client.is_user_authorized():
             await client.disconnect()
             raise RuntimeError(
                 "Telegram user session not authorized — run scripts/tg_premium_login.py"
             )
-        await client.send_file(
-            int(chat_id),
-            str(path),
-            caption=(caption or "")[:1024] or None,
-            force_document=True,
-            allow_cache=False,
-        )
-        await client.disconnect()
+        entity = await client.get_entity(channel)
+        # Telethon channel ids are bare; Bot API wants -100xxxxxxxxxx.
+        if isinstance(entity, Channel):
+            bot_chat_id: int | str = int(f"-100{int(entity.id)}")
+        elif hasattr(entity, "id"):
+            bot_chat_id = int(entity.id)
+        else:
+            bot_chat_id = channel
 
-    asyncio.run(_run())
+        upload_path = path
+        tmp: Path | None = None
+        wanted = (display_name or path.name).strip() or path.name
+        if wanted != path.name:
+            tmp = path.with_name(wanted)
+            if not tmp.exists():
+                try:
+                    os.link(path, tmp)
+                except OSError:
+                    shutil.copy2(path, tmp)
+                upload_path = tmp
+
+        try:
+            message = await client.send_file(
+                entity,
+                str(upload_path),
+                caption=None,
+                force_document=True,
+                allow_cache=False,
+                thumb=str(thumb_path) if thumb_path else None,
+            )
+        finally:
+            if tmp is not None and tmp != path and tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+
+        await client.disconnect()
+        mid = int(getattr(message, "id", 0) or 0)
+        if mid <= 0:
+            raise RuntimeError("channel upload returned no message id")
+        return bot_chat_id, mid
+
+    return asyncio.run(_run())
+
+
+# Kept for older call sites / tests — prefer upload_to_channel.
+def send_document(
+    chat_id: int,
+    file_path: Path,
+    *,
+    caption: str = "",
+    root: Path | None = None,
+) -> None:
+    raise RuntimeError(
+        "Direct Premium DM send is disabled — use channel upload + bot copyMessage"
+    )

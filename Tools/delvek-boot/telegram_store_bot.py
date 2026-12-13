@@ -99,13 +99,31 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
             })
         except (urllib.error.URLError, RuntimeError, TimeoutError):
             pass
+    # Premium user uploaded to staging channel → bot copies the document card.
+    if msg.copy_from_chat_id is not None and msg.copy_message_id:
+        payload: dict = {
+            "chat_id": msg.chat_id,
+            "from_chat_id": msg.copy_from_chat_id,
+            "message_id": int(msg.copy_message_id),
+        }
+        if msg.text:
+            payload["caption"] = msg.text[:1024]
+        if msg.parse_mode:
+            payload["parse_mode"] = msg.parse_mode
+        if msg.reply_markup:
+            payload["reply_markup"] = msg.reply_markup
+        _json_call(token, "copyMessage", payload)
+        return
     if msg.photo and msg.photo.is_file():
+        fields = {
+            "chat_id": str(msg.chat_id),
+            "caption": (msg.text or "")[:1024],
+        }
+        if msg.parse_mode:
+            fields["parse_mode"] = msg.parse_mode
         raw = msg.photo.read_bytes()
         body, ctype = _multipart(
-            {
-                "chat_id": str(msg.chat_id),
-                "caption": (msg.text or "")[:1024],
-            },
+            fields,
             "photo",
             msg.photo.name or "icon.jpg",
             raw,
@@ -114,41 +132,28 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
         return
     if msg.document and msg.document.is_file():
         size = msg.document.stat().st_size
-        # Prefer the Premium user session for anything above Bot API's ~50 MB cap.
-        if size > 49 * 1024 * 1024 and tg_user_send.available():
-            try:
-                tg_user_send.send_document(
-                    msg.chat_id,
-                    msg.document,
-                    caption=(msg.text or msg.document.name or "")[:1024],
-                )
-                return
-            except Exception as e:
-                _json_call(token, "sendMessage", {
-                    "chat_id": msg.chat_id,
-                    "text": (
-                        f"Premium attach failed: {e}\n"
-                        + ((msg.text or "")[:3500])
-                    )[:4000],
-                })
-                return
         if size > 49 * 1024 * 1024:
             _json_call(token, "sendMessage", {
                 "chat_id": msg.chat_id,
                 "text": (
                     "IPA is over Telegram Bot API’s 50 MB limit. "
-                    "Configure Premium user send "
-                    "(STORE_BOT_TG_API_ID/HASH + scripts/tg_premium_login.py), "
-                    "or use the download link above."
+                    "Configure Premium channel upload "
+                    "(STORE_BOT_TG_API_ID/HASH + STORE_BOT_TG_CHANNEL + "
+                    "scripts/tg_premium_login.py)."
                 ),
             })
             return
+        fields = {
+            "chat_id": str(msg.chat_id),
+            "caption": (msg.text or msg.document.name)[:900],
+        }
+        if msg.parse_mode:
+            fields["parse_mode"] = msg.parse_mode
+        if msg.reply_markup:
+            fields["reply_markup"] = json.dumps(msg.reply_markup)
         raw = msg.document.read_bytes()
         body, ctype = _multipart(
-            {
-                "chat_id": str(msg.chat_id),
-                "caption": (msg.text or msg.document.name)[:900],
-            },
+            fields,
             "document",
             msg.document.name,
             raw,
@@ -156,10 +161,15 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
         _api(token, "sendDocument", body=body, content_type=ctype)
         return
     if msg.text:
-        _json_call(token, "sendMessage", {
+        payload = {
             "chat_id": msg.chat_id,
             "text": msg.text[:4000],
-        })
+        }
+        if msg.parse_mode:
+            payload["parse_mode"] = msg.parse_mode
+        if msg.reply_markup:
+            payload["reply_markup"] = msg.reply_markup
+        _json_call(token, "sendMessage", payload)
 
 
 def main() -> int:
@@ -195,7 +205,8 @@ def main() -> int:
         f"store bot listening (sessions in {book.root}; backend={backend}; "
         f"ipatool={ipa}; decrypt={mode}; phone={phone}; api={api_base}; "
         f"ipadecrypt={dec}; mint_ready={ready}; "
-        f"premium_send={'yes' if premium else 'no'} max_attach_mb="
+        f"channel_card={'yes' if premium else 'no'} channel="
+        f"{tg_user_send.channel_ref() or '-'} max_attach_mb="
         f"{tg_user_send.max_attach_bytes(root) // (1024 * 1024)})",
         flush=True,
     )
