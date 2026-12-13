@@ -799,6 +799,11 @@ module.exports = function mountWebDecryptWorker(deps) {
         encryptedIpaUrl: meta.encryptedIpaUrl || null,
         encryptedReady: encryptedReadyFor(job.id) || Boolean(meta.encryptedIpaUrl),
         vpsOwned: meta.vpsOwned === true || null,
+        readyForPull: meta.readyForPull === true || null,
+        artifactReady: meta.artifactReady === true
+          || (job.status === 'completed' && fs.existsSync(artifactPathFor(job.id)))
+          || null,
+        pullRequestedAt: meta.pullRequestedAt || null,
         encryptedPath: encryptedReadyFor(job.id) ? `/v1/jobs/${job.id}/encrypted` : null,
         progressMessage: webBrand ? rewriteBrandedIpaText(rawProgress, job) : rawProgress,
         progressPercent: meta.progressPercent != null ? meta.progressPercent : null,

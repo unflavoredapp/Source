@@ -90,6 +90,38 @@ class PhoneDecryptTests(unittest.TestCase):
             self.assertEqual(pulls, ["job_abc"])
             self.assertTrue(any("fetching" in line.lower() for line in progress))
 
+    def test_poll_accepts_local_artifact_even_if_status_stuck_running(self) -> None:
+        """Phone log flush used to reopen completed jobs; bot must still finish."""
+        with tempfile.TemporaryDirectory() as td:
+            artifacts = Path(td) / "artifacts"
+            artifacts.mkdir()
+            job_id = "job_stuck"
+            (artifacts / f"{job_id}.ipa").write_bytes(b"PK\x03\x04" + b"d" * 200)
+
+            def fake_get(_job_id):
+                return {
+                    "job": {
+                        "id": job_id,
+                        "status": "running",
+                        "phase": "decrypting",
+                        "meta": {"readyForPull": True, "vpsOwned": True},
+                    }
+                }
+
+            with mock.patch.dict(
+                os.environ,
+                {"STORE_BOT_AS_CODE": "DB-TEST01-00", "STORE_BOT_ARTIFACTS_DIR": str(artifacts)},
+                clear=False,
+            ):
+                with mock.patch("delvek_boot.api.get_decrypt_job", side_effect=fake_get):
+                    with mock.patch.object(phone_decrypt, "request_pull", return_value={"ok": True}):
+                        done = phone_decrypt._poll_and_pull(
+                            job_id, timeout_s=5, progress=None, interval=0.01
+                        )
+            job = done.get("job") or {}
+            self.assertEqual(job.get("status"), "completed")
+            self.assertTrue((job.get("meta") or {}).get("artifactReady"))
+
     def test_bot_downloads_then_phone_decrypts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

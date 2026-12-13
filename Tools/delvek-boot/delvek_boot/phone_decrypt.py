@@ -195,6 +195,24 @@ def request_pull(job_id: str) -> dict:
         raise StoreFetchError(f"request-pull bad JSON: {e}") from e
 
 
+def _artifact_ready(job: dict) -> bool:
+    """True when the decrypted IPA is on the API (status may lag after phone log flushes)."""
+    status = str(job.get("status") or "")
+    phase = str(job.get("phase") or "")
+    meta = job.get("meta") or {}
+    if status in ("failed", "cancelled"):
+        return False
+    if status == "completed" or phase in ("uploaded", "completed"):
+        return True
+    if meta.get("artifactReady") is True:
+        return True
+    try:
+        bytes_n = int(meta.get("fileBytes") or 0)
+    except (TypeError, ValueError):
+        bytes_n = 0
+    return bytes_n > 64 and str(meta.get("verification") or "") in ("clean", "skipped")
+
+
 def _poll_and_pull(
     job_id: str,
     *,
@@ -202,7 +220,7 @@ def _poll_and_pull(
     progress: ProgressFn | None,
     interval: float = 2.5,
 ) -> dict:
-    """Poll until ready_for_pull, then VPS-request the file, then wait for completed."""
+    """Poll until ready_for_pull, then VPS-request the file, then wait for artifact."""
     import time
 
     deadline = time.time() + timeout_s
@@ -213,8 +231,27 @@ def _poll_and_pull(
         job = last.get("job") or {}
         status = str(job.get("status") or "")
         phase = str(job.get("phase") or "")
-        if status in ("completed", "failed", "cancelled"):
+        if status in ("failed", "cancelled"):
             return last
+        if _artifact_ready(job):
+            return last
+        # Same-host fast path: phone stream already landed in artifacts/.
+        local = artifacts_dir() / f"{job_id}.ipa"
+        try:
+            if local.is_file() and local.stat().st_size > 64:
+                if progress:
+                    progress(
+                        f"Decrypted IPA landed on VPS "
+                        f"({local.stat().st_size // (1024 * 1024)} MB)"
+                    )
+                meta = dict(job.get("meta") or {})
+                meta["artifactReady"] = True
+                meta["fileBytes"] = local.stat().st_size
+                job = {**job, "status": "completed", "phase": "uploaded", "meta": meta}
+                last = {**last, "job": job}
+                return last
+        except OSError:
+            pass
         meta = job.get("meta") or {}
         ready = phase in ("ready_for_pull", "awaiting_vps_pull", "pulling") or bool(
             meta.get("readyForPull")
@@ -225,6 +262,7 @@ def _poll_and_pull(
             try:
                 request_pull(job_id)
                 pull_sent = True
+                interval = min(interval, 0.75)
             except StoreFetchError as e:
                 # Phone may not be awaiting yet; retry next loop.
                 if progress:

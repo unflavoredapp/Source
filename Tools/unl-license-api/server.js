@@ -3448,6 +3448,14 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   const now = new Date().toISOString();
   // Capture before meta merge — otherwise a backward client % overwrites and can't clamp.
   const prevProgress = Number(job.meta && job.meta.progressPercent);
+  const wasComplete = job.status === 'completed' && job.meta && job.meta.artifactReady === true;
+  const nextStatus = body.status != null ? String(body.status) : null;
+  const terminalOverride = nextStatus === 'failed' || nextStatus === 'cancelled';
+  // Phone progress/log flushes must not reopen a finished artifact job.
+  if (wasComplete && !terminalOverride) {
+    if (body.phase != null) delete body.phase;
+    if (body.status != null) delete body.status;
+  }
   if (body.phase != null) job.phase = String(body.phase);
   if (body.status != null) job.status = String(body.status);
   if (body.checkpoint && typeof body.checkpoint === 'object') {

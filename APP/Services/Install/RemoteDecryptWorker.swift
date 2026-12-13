@@ -383,10 +383,10 @@ final class RemoteDecryptWorker: ObservableObject {
             checkpoint = ["message": message]
             if let percent { checkpoint?["percent"] = percent }
         }
+        // Never force phase/status here — late log flushes were reopening
+        // completed artifact jobs (uploaded → decrypting) and stalling the VPS bot.
         _ = await UnLAPIClient.patchJob(
             id: jobId,
-            phase: "decrypting",
-            status: "running",
             checkpoint: checkpoint,
             meta: meta.isEmpty ? nil : meta
         )
