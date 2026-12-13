@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Telegram bot: Apple ID sign-in, then an App Store URL downloads that IPA.
+
+  STORE_BOT_TOKEN=123:abc python3 Tools/delvek-boot/telegram_store_bot.py
+
+Optional:
+  STORE_BOT_DIR=~/.delvek-store-bot
+  STORE_BOT_PUBLIC_BASE=https://delvek.bot/store-ipa
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
+
+
+def _api(token: str, method: str, *, body: bytes | None = None, content_type: str | None = None) -> dict:
+    url = f"https://api.telegram.org/bot{token}/{method}"
+    headers = {}
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=70) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(data, dict) or not data.get("ok"):
+        raise RuntimeError(f"telegram {method} failed: {data}")
+    return data
+
+
+def _json_call(token: str, method: str, payload: dict) -> dict:
+    body = json.dumps(payload).encode("utf-8")
+    return _api(token, method, body=body, content_type="application/json")
+
+
+def _multipart(fields: dict[str, str], file_field: str, filename: str, data: bytes) -> tuple[bytes, str]:
+    boundary = uuid.uuid4().hex
+    chunks: list[bytes] = []
+    for key, value in fields.items():
+        chunks.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'
+                f"{value}\r\n"
+            ).encode()
+        )
+    chunks.append(
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+            f"Content-Type: application/octet-stream\r\n\r\n"
+        ).encode()
+        + data
+        + b"\r\n"
+    )
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def emit_telegram(token: str, msg: Outgoing) -> None:
+    if msg.delete_message_id:
+        try:
+            _json_call(token, "deleteMessage", {
+                "chat_id": msg.chat_id,
+                "message_id": msg.delete_message_id,
+            })
+        except (urllib.error.URLError, RuntimeError, TimeoutError):
+            pass
+    if msg.document and msg.document.is_file():
+        raw = msg.document.read_bytes()
+        body, ctype = _multipart(
+            {
+                "chat_id": str(msg.chat_id),
+                "caption": (msg.text or msg.document.name)[:900],
+            },
+            "document",
+            msg.document.name,
+            raw,
+        )
+        _api(token, "sendDocument", body=body, content_type=ctype)
+        return
+    if msg.text:
+        _json_call(token, "sendMessage", {
+            "chat_id": msg.chat_id,
+            "text": msg.text[:4000],
+        })
+
+
+def main() -> int:
+    token = (os.environ.get("STORE_BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    if not token or ":" not in token:
+        print("Set STORE_BOT_TOKEN to the Telegram bot token.", file=sys.stderr)
+        return 2
+    root = Path(os.environ.get("STORE_BOT_DIR") or (Path.home() / ".delvek-store-bot"))
+    book = SessionBook(root / "sessions")
+    bot = StoreBot(
+        book,
+        lambda msg: emit_telegram(token, msg),
+        out_dir=root / "out",
+        public_base=os.environ.get("STORE_BOT_PUBLIC_BASE") or "",
+    )
+    offset = 0
+    print(f"store bot listening (sessions in {book.root})", flush=True)
+    while True:
+        try:
+            data = _json_call(token, "getUpdates", {"timeout": 50, "offset": offset})
+        except (urllib.error.URLError, RuntimeError, TimeoutError) as e:
+            print(f"telegram poll: {e}", flush=True)
+            continue
+        for update in data.get("result") or []:
+            if not isinstance(update, dict):
+                continue
+            offset = int(update.get("update_id") or offset) + 1
+            message = update.get("message") or update.get("edited_message") or {}
+            if not isinstance(message, dict):
+                continue
+            chat = message.get("chat") or {}
+            chat_id = chat.get("id")
+            text = message.get("text") or ""
+            if chat_id is None or not str(text).strip():
+                continue
+            bot.handle(Incoming(
+                chat_id=int(chat_id),
+                message_id=int(message.get("message_id") or 0),
+                text=str(text),
+            ))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

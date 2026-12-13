@@ -1,0 +1,362 @@
+"""Telegram App Store download for the signed-in Apple ID.
+
+The password is sent to Apple's Store login and then dropped. Session files
+keep the Store token only. An App Store URL downloads the IPA that account
+is allowed to fetch.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from .api import extract_adam_id
+from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
+
+LoginFn = Callable[..., StoreSession]
+DownloadFn = Callable[[StoreSession, str, Path, Callable[[str], None] | None], Path]
+
+
+@dataclass
+class Incoming:
+    chat_id: int
+    message_id: int
+    text: str
+
+
+@dataclass
+class Outgoing:
+    chat_id: int
+    text: str = ""
+    delete_message_id: int | None = None
+    document: Path | None = None
+
+
+def _chmod(path: Path, mode: int) -> None:
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+class SessionBook:
+    """Per-chat Store session. Never writes a password."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.root.mkdir(parents=True, exist_ok=True)
+        _chmod(self.root, 0o700)
+        self._lock = threading.Lock()
+        self._step: dict[int, str] = {}
+        self._email: dict[int, str] = {}
+        self._otp: dict[int, queue.Queue[str]] = {}
+
+    def path_for(self, chat_id: int) -> Path:
+        return self.root / f"{int(chat_id)}.json"
+
+    def save_session(self, chat_id: int, session: StoreSession) -> None:
+        payload = {
+            "email": session.email,
+            "dsid": session.dsid,
+            "passwordToken": session.password_token,
+            "storeFront": session.store_front,
+            "cookies": session.cookies,
+            "pod": session.pod,
+            "guid": session.guid,
+        }
+        if any(k.lower() in ("password", "passwd") for k in payload):
+            raise RuntimeError("refusing to store a password")
+        dest = self.path_for(chat_id)
+        tmp = dest.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+        _chmod(tmp, 0o600)
+        tmp.replace(dest)
+        _chmod(dest, 0o600)
+
+    def load_session(self, chat_id: int) -> StoreSession | None:
+        dest = self.path_for(chat_id)
+        try:
+            raw = json.loads(dest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(raw, dict):
+            return None
+        email = str(raw.get("email") or "").strip()
+        token = str(raw.get("passwordToken") or "").strip()
+        dsid = str(raw.get("dsid") or "").strip()
+        if not email or not token or not dsid:
+            return None
+        return StoreSession(
+            email=email,
+            dsid=dsid,
+            password_token=token,
+            store_front=str(raw.get("storeFront") or "143441-1,34"),
+            cookies=str(raw.get("cookies") or ""),
+            pod=str(raw.get("pod") or ""),
+            guid=str(raw.get("guid") or ""),
+        )
+
+    def clear_session(self, chat_id: int) -> None:
+        try:
+            self.path_for(chat_id).unlink()
+        except OSError:
+            pass
+
+    def step(self, chat_id: int) -> str:
+        with self._lock:
+            return self._step.get(chat_id, "")
+
+    def set_step(self, chat_id: int, step: str, email: str | None = None) -> None:
+        with self._lock:
+            if step:
+                self._step[chat_id] = step
+            else:
+                self._step.pop(chat_id, None)
+            if email is not None:
+                self._email[chat_id] = email
+
+    def take_email(self, chat_id: int) -> str:
+        with self._lock:
+            return self._email.get(chat_id, "")
+
+    def arm_otp(self, chat_id: int) -> queue.Queue[str]:
+        q: queue.Queue[str] = queue.Queue(maxsize=1)
+        with self._lock:
+            self._otp[chat_id] = q
+            self._step[chat_id] = "otp"
+        return q
+
+    def submit_otp(self, chat_id: int, code: str) -> bool:
+        with self._lock:
+            q = self._otp.get(chat_id)
+        if q is None:
+            return False
+        try:
+            q.put_nowait(code)
+        except queue.Full:
+            return False
+        return True
+
+    def clear_otp(self, chat_id: int) -> None:
+        with self._lock:
+            self._otp.pop(chat_id, None)
+            if self._step.get(chat_id) == "otp":
+                self._step.pop(chat_id, None)
+
+
+def _default_download(
+    session: StoreSession,
+    adam_id: str,
+    dest: Path,
+    progress: Callable[[str], None] | None,
+) -> Path:
+    return download_ipa(session, adam_id, "", dest, progress=progress)
+
+
+class StoreBot:
+    def __init__(
+        self,
+        book: SessionBook,
+        emit: Callable[[Outgoing], None],
+        *,
+        login_fn: LoginFn | None = None,
+        download_fn: DownloadFn | None = None,
+        out_dir: Path | None = None,
+        public_base: str = "",
+        spawn: bool = True,
+    ):
+        self.book = book
+        self.emit = emit
+        self.login_fn = login_fn or store_login
+        self.download_fn = download_fn or _default_download
+        self.out_dir = out_dir or (book.root / "out")
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.public_base = (public_base or "").rstrip("/")
+        self.spawn = spawn
+
+    def handle(self, msg: Incoming) -> None:
+        text = (msg.text or "").strip()
+        chat = msg.chat_id
+        if not text:
+            return
+        step = self.book.step(chat)
+        if step == "otp":
+            self._on_otp(msg, text)
+            return
+        if step == "password":
+            self._on_password(msg, text)
+            return
+        if step == "email":
+            self._on_email(msg, text)
+            return
+        if step == "busy":
+            self.emit(Outgoing(chat, "Still working on the last request."))
+            return
+        cmd, _, arg = text.partition(" ")
+        cmd = cmd.split("@", 1)[0].lower()
+        if cmd in ("/start", "/help"):
+            self.emit(Outgoing(
+                chat,
+                "Sign in with your Apple ID, then send an App Store link.\n"
+                "/login — Apple ID\n"
+                "/logout — forget this chat's Store session\n"
+                "Then paste an apps.apple.com URL.",
+            ))
+            return
+        if cmd == "/logout":
+            self.book.clear_session(chat)
+            self.book.set_step(chat, "")
+            self.emit(Outgoing(chat, "Signed out."))
+            return
+        if cmd == "/cancel":
+            self.book.set_step(chat, "")
+            self.book.clear_otp(chat)
+            self.emit(Outgoing(chat, "Cancelled."))
+            return
+        if cmd == "/login":
+            email = arg.strip()
+            if email and "@" in email and " " not in email:
+                self.book.set_step(chat, "password", email=email)
+                self.emit(Outgoing(
+                    chat,
+                    f"Send the password for {email}. "
+                    "That message is deleted after sign-in.",
+                ))
+                return
+            self.book.set_step(chat, "email")
+            self.emit(Outgoing(chat, "Send your Apple ID email."))
+            return
+        if cmd == "/whoami":
+            session = self.book.load_session(chat)
+            if session is None:
+                self.emit(Outgoing(chat, "Not signed in. Use /login."))
+            else:
+                self.emit(Outgoing(chat, f"Signed in as {session.email}."))
+            return
+        adam = extract_adam_id(text)
+        if adam and (text.isdigit() or "apple.com" in text.lower()):
+            self._start_download(chat, adam)
+            return
+        self.emit(Outgoing(
+            chat,
+            "Send an App Store URL after /login.",
+        ))
+
+    def _on_email(self, msg: Incoming, text: str) -> None:
+        email = text.strip()
+        if "@" not in email or " " in email:
+            self.emit(Outgoing(msg.chat_id, "That email doesn't look right. Send it again."))
+            return
+        self.book.set_step(msg.chat_id, "password", email=email)
+        self.emit(Outgoing(
+            msg.chat_id,
+            f"Send the password for {email}. That message is deleted after sign-in.",
+        ))
+
+    def _on_password(self, msg: Incoming, password: str) -> None:
+        chat = msg.chat_id
+        email = self.book.take_email(chat)
+        self.book.set_step(chat, "busy")
+        self.emit(Outgoing(
+            chat,
+            "Signing in to the App Store…",
+            delete_message_id=msg.message_id,
+        ))
+        if not email or not password:
+            self.book.set_step(chat, "")
+            self.emit(Outgoing(chat, "Missing Apple ID or password. Use /login."))
+            return
+        self._run(
+            lambda: self._login_worker(chat, email, password),
+        )
+
+    def _on_otp(self, msg: Incoming, text: str) -> None:
+        digits = "".join(ch for ch in text if ch.isdigit())
+        self.emit(Outgoing(msg.chat_id, delete_message_id=msg.message_id))
+        if len(digits) != 6:
+            self.emit(Outgoing(msg.chat_id, "Send the 6-digit code."))
+            return
+        if not self.book.submit_otp(msg.chat_id, digits):
+            self.emit(Outgoing(msg.chat_id, "No sign-in is waiting for a code. Use /login."))
+
+    def _login_worker(self, chat: int, email: str, password: str) -> None:
+        def otp_prompt() -> str:
+            q = self.book.arm_otp(chat)
+            self.emit(Outgoing(
+                chat,
+                "Apple sent a code. Reply with the 6 digits.",
+            ))
+            try:
+                return q.get(timeout=180)
+            except queue.Empty:
+                return ""
+
+        try:
+            session = self.login_fn(
+                email,
+                password,
+                "",
+                progress=None,
+                otp_prompt=otp_prompt,
+            )
+            self.book.save_session(chat, session)
+            self.emit(Outgoing(
+                chat,
+                f"Signed in as {session.email}. Send an App Store URL.",
+            ))
+        except Exception as e:
+            self.emit(Outgoing(chat, f"Sign-in failed: {e}"))
+        finally:
+            self.book.clear_otp(chat)
+            self.book.set_step(chat, "")
+
+    def _start_download(self, chat: int, adam: str) -> None:
+        session = self.book.load_session(chat)
+        if session is None:
+            self.emit(Outgoing(chat, "Sign in first with /login."))
+            return
+        self.book.set_step(chat, "busy")
+        self.emit(Outgoing(chat, f"Downloading {adam}…"))
+        self._run(lambda: self._download_worker(chat, session, adam))
+
+    def _download_worker(self, chat: int, session: StoreSession, adam: str) -> None:
+        dest = self.out_dir / f"{adam}-{chat}-{int(time.time())}.ipa"
+        try:
+            def progress(line: str) -> None:
+                if line:
+                    self.emit(Outgoing(chat, line))
+
+            self.download_fn(session, adam, dest, progress)
+            size = dest.stat().st_size if dest.is_file() else 0
+            link = ""
+            if self.public_base:
+                link = f"{self.public_base}/{dest.name}"
+            if size > 49 * 1024 * 1024:
+                extra = f"\n{link}" if link else ""
+                self.emit(Outgoing(
+                    chat,
+                    f"Saved {dest.name} ({size // (1024 * 1024)} MB). "
+                    f"Telegram only attaches files up to 50 MB.{extra}",
+                ))
+                return
+            caption = link or dest.name
+            self.emit(Outgoing(chat, caption, document=dest))
+        except StoreFetchError as e:
+            self.emit(Outgoing(chat, f"Download failed: {e}"))
+        except Exception as e:
+            self.emit(Outgoing(chat, f"Download failed: {e}"))
+        finally:
+            self.book.set_step(chat, "")
+
+    def _run(self, fn: Callable[[], None]) -> None:
+        if not self.spawn:
+            fn()
+            return
+        threading.Thread(target=fn, daemon=True).start()
+

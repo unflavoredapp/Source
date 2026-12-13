@@ -95,6 +95,16 @@ home  →  Decrypt
 
 **DB Identity:** `Documents/Delvek/config.json` (`as_code` key), or `delvek --set-code DB-EGXLBK-00`.
 
+## Telegram
+
+Sign in with your Apple ID, then send an App Store URL. The bot downloads the IPA that account can fetch from the App Store. The password is used for that sign-in and is not saved.
+
+```bash
+STORE_BOT_TOKEN=123:abc python3 Tools/delvek-boot/telegram_store_bot.py
+```
+
+`STORE_BOT_PUBLIC_BASE` is the link used when the IPA is over Telegram's 50 MB attachment limit.
+
 ## Dev
 
 ```bash
