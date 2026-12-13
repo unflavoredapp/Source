@@ -6,13 +6,26 @@ Browser IPA signer front-end for **https://xip.media** (rebranded from the forme
 
 ```
 Tools/xip-media/
+  build_site.py                   # Validate index deps + write site/MANIFEST.txt
   apache-xip.media.conf.example   # VPS Apache *:80 (Certbot adds :443)
   site/
     index.html                    # Signer UI (site root)
+    favicon.png
     og-image.png
+    MANIFEST.txt                  # Generated file list + API contract
     js/app.js                     # Posts to /sign and /api/sign/batch
     styles/styles.css
+    fonts/                        # Self-hosted Orbitron + JetBrains Mono
     assets/                       # IPA / cert / dylib icons + mark
+```
+
+Front-end only — grab **zsign** (or equivalent) separately for the signing process.
+After the backend exists, proxy `/sign` and `/api/sign/batch` (see Apache example).
+
+Rebuild / verify the static package:
+
+```bash
+python3 Tools/xip-media/build_site.py
 ```
 
 Static assets only. Signing still needs a backend that accepts:
