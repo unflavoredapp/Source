@@ -125,6 +125,8 @@ Bot API still caps direct uploads at ~50 MB. Flow:
 1. **Your Premium account** uploads the IPA into a private staging channel  
 2. **@XIPAgent** (admin on that channel) `copyMessage`s it to the user  
 3. Caption + inline buttons match the FastDecrypt-style card  
+4. Same **adam + version** is reused from the channel (unlimited Premium storage) — no re-download/re-upload  
+
 
 ```bash
 pip3 install -r Tools/delvek-boot/requirements-store-bot.txt

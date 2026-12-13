@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Channel IPA host cache keyed by adam+version."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from delvek_boot import channel_cache  # noqa: E402
+
+
+class ChannelCacheTests(unittest.TestCase):
+    def test_store_lookup_and_hits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            channel_cache.store(
+                adam="389801252",
+                version="1.6.1",
+                channel_id=-100123,
+                message_id=42,
+                display_name="StarDesk_v1.6.1-[XIPAgent].ipa",
+                file_size=39_000_000,
+                track_name="StarDesk",
+                bundle_id="com.stardesk",
+                root=root,
+            )
+            hit = channel_cache.lookup("389801252", "1.6.1", root=root)
+            self.assertIsNotNone(hit)
+            assert hit is not None
+            self.assertEqual(hit["messageId"], 42)
+            self.assertEqual(hit["channelId"], -100123)
+            channel_cache.bump_hit("389801252", "1.6.1", root=root)
+            again = channel_cache.lookup("389801252", "1.6.1", root=root)
+            assert again is not None
+            self.assertEqual(again["hits"], 1)
+            self.assertIsNone(channel_cache.lookup("389801252", "9.9.9", root=root))
+
+
+if __name__ == "__main__":
+    unittest.main()
