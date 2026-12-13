@@ -85,6 +85,7 @@ final class RemoteDecryptWorker: ObservableObject {
         endBackgroundTask()
         isArmed = false
         isSynced = false
+        isBusy = false
         activeJobId = nil
     }
 
@@ -100,6 +101,10 @@ final class RemoteDecryptWorker: ObservableObject {
             lastStatus = "Website decrypt worker off"
             return
         }
+        // Drop any stale in-memory job lock so Settings cannot sit on
+        // “Connecting…” forever after a killed pull/upload.
+        isBusy = false
+        activeJobId = nil
         armPolling()
         armKeepAlive()
         isArmed = true
