@@ -2504,6 +2504,14 @@ module.exports = function mountWebDecryptWorker(deps) {
     const job = db.jobs[id];
     if (!job) return res.status(404).json({ error: 'job_not_found' });
     if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    // VPS-owned jobs: phone must not push until VPS POSTs request-pull.
+    const vpsOwnedJob = Boolean(job.meta && job.meta.vpsOwned);
+    if (vpsOwnedJob && !pullRequested.get(id) && !(job.meta && job.meta.pullRequestedAt)) {
+      return res.status(409).json({
+        error: 'awaiting_vps_pull',
+        message: 'VPS must request-pull before the phone may stream the decrypted IPA'
+      });
+    }
     // Allow retry after a timed-out / failed upload attempt.
     const status = String(job.status || '');
     if (!['pending', 'claimed', 'running', 'failed'].includes(status) && status !== 'completed') {
