@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Telegram bot: Apple ID sign-in, then an App Store URL downloads that IPA.
 
-  STORE_BOT_TOKEN=123:abc python3 Tools/delvek-boot/telegram_store_bot.py
+Requires SAP-signed login via ipatool on a VPS (unsigned Store auth → HTTP 403):
+
+  bash Tools/delvek-boot/scripts/install_ipatool.sh
+  STORE_BOT_TOKEN=123:abc \\
+  STORE_BOT_IPATOOL=~/.delvek-store-bot/bin/ipatool \\
+  python3 Tools/delvek-boot/telegram_store_bot.py
 
 Optional:
   STORE_BOT_DIR=~/.delvek-store-bot
   STORE_BOT_PUBLIC_BASE=https://delvek.bot/store-ipa
+  STORE_BOT_KEYCHAIN_PASS=…          # ipatool file keychain (not Apple ID)
+  STORE_BOT_STORE_BACKEND=ipatool|legacy
 """
 
 from __future__ import annotations
@@ -102,15 +109,25 @@ def main() -> int:
         print("Set STORE_BOT_TOKEN to the Telegram bot token.", file=sys.stderr)
         return 2
     root = Path(os.environ.get("STORE_BOT_DIR") or (Path.home() / ".delvek-store-bot"))
+    root.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("STORE_BOT_DIR", str(root))
     book = SessionBook(root / "sessions")
     bot = StoreBot(
         book,
         lambda msg: emit_telegram(token, msg),
         out_dir=root / "out",
         public_base=os.environ.get("STORE_BOT_PUBLIC_BASE") or "",
+        data_root=root,
     )
     offset = 0
-    print(f"store bot listening (sessions in {book.root})", flush=True)
+    from delvek_boot import ipatool_fetch  # noqa: WPS433
+
+    backend = (os.environ.get("STORE_BOT_STORE_BACKEND") or "ipatool").strip().lower()
+    ipa = ipatool_fetch.ipatool_bin() or "(missing — run scripts/install_ipatool.sh)"
+    print(
+        f"store bot listening (sessions in {book.root}; backend={backend}; ipatool={ipa})",
+        flush=True,
+    )
     while True:
         try:
             data = _json_call(token, "getUpdates", {"timeout": 50, "offset": offset})

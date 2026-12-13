@@ -1,0 +1,327 @@
+"""SAP-signed App Store login/download via the official ``ipatool`` CLI.
+
+Apple rejects unsigned Configurator authenticate with an empty HTTP 403.
+``ipatool`` (v2.4+) signs login with ``X-Apple-ActionSignature``. The Telegram
+store bot prefers this path on a VPS when the binary is available.
+
+Per-chat isolation uses ``XDG_STATE_HOME`` under the bot data dir. SAP/unicorn
+caches stay under a shared ``HOME`` so the ~50 MB first-run download is reused.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable
+
+from .storefetch import StoreFetchError, StoreSession
+
+ProgressFn = Callable[[str], None]
+OtpPromptFn = Callable[[], str]
+
+IPATOOL_SESSION_TOKEN = "ipatool-session"
+_DEFAULT_KEYCHAIN = "delvek-store-bot-ipatool"
+_RELEASE = "2.8.1"
+_ASSET = {
+    ("Linux", "x86_64"): f"ipatool-{_RELEASE}-linux-amd64",
+    ("Linux", "aarch64"): f"ipatool-{_RELEASE}-linux-arm64",
+    ("Linux", "arm64"): f"ipatool-{_RELEASE}-linux-arm64",
+}
+
+
+def ipatool_bin() -> str | None:
+    """Resolve ``ipatool``: ``STORE_BOT_IPATOOL`` / ``IPATOOL``, then PATH."""
+    for key in ("STORE_BOT_IPATOOL", "IPATOOL"):
+        raw = (os.environ.get(key) or "").strip()
+        if raw and Path(raw).is_file() and os.access(raw, os.X_OK):
+            return raw
+    found = shutil.which("ipatool")
+    return found
+
+
+def available() -> bool:
+    return ipatool_bin() is not None
+
+
+def keychain_passphrase(root: Path) -> str:
+    """Stable file-backend passphrase for headless Linux (not the Apple ID)."""
+    env = (os.environ.get("STORE_BOT_KEYCHAIN_PASS") or "").strip()
+    if env:
+        return env
+    path = root / "ipatool-keychain.pass"
+    if path.is_file():
+        text = path.read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_DEFAULT_KEYCHAIN + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return _DEFAULT_KEYCHAIN
+
+
+def shared_home(root: Path) -> Path:
+    home = root / "ipatool-home"
+    home.mkdir(parents=True, exist_ok=True)
+    (home / ".cache").mkdir(parents=True, exist_ok=True)
+    return home
+
+
+def chat_state_home(root: Path, chat_id: int) -> Path:
+    state = root / "ipatool-state" / str(int(chat_id))
+    state.mkdir(parents=True, exist_ok=True)
+    return state
+
+
+def _run(
+    args: list[str],
+    *,
+    root: Path,
+    chat_id: int,
+    timeout: float = 600,
+) -> tuple[int, str]:
+    binary = ipatool_bin()
+    if not binary:
+        raise StoreFetchError(
+            "ipatool not found. Install the linux binary and set STORE_BOT_IPATOOL, "
+            "or put ipatool on PATH (see Tools/delvek-boot/scripts/install_ipatool.sh)."
+        )
+    env = os.environ.copy()
+    env["HOME"] = str(shared_home(root))
+    env["XDG_STATE_HOME"] = str(chat_state_home(root, chat_id))
+    env["XDG_CACHE_HOME"] = str(shared_home(root) / ".cache")
+    # Avoid leaking a desktop keyring into the bot process.
+    env.pop("GNOME_KEYRING_CONTROL", None)
+    cmd = [
+        binary,
+        "--format",
+        "json",
+        "--non-interactive",
+        "--keychain-passphrase",
+        keychain_passphrase(root),
+        *args,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise StoreFetchError(f"ipatool timed out after {int(timeout)}s") from e
+    out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+    return proc.returncode, out
+
+
+def _json_lines(blob: str) -> list[dict]:
+    rows: list[dict] = []
+    for line in blob.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _needs_2fa(blob: str, rows: list[dict]) -> bool:
+    if "2FA code is required" in blob or "auth-code" in blob and "2FA" in blob:
+        return True
+    for row in rows:
+        msg = str(row.get("message") or "")
+        err = str(row.get("error") or "")
+        if "2FA code is required" in msg or "2FA code is required" in err:
+            return True
+        if "auth code" in msg.lower() or "auth code" in err.lower():
+            return True
+    return False
+
+
+def _success_account(rows: list[dict]) -> dict | None:
+    for row in reversed(rows):
+        if row.get("success") is True and (
+            row.get("email") or row.get("name") is not None
+        ):
+            return row
+    return None
+
+
+def _failure_message(rows: list[dict], blob: str) -> str:
+    for row in reversed(rows):
+        if row.get("success") is False:
+            err = str(row.get("error") or "").strip()
+            if err:
+                return err
+        err = str(row.get("error") or "").strip()
+        if err and row.get("level") == "error":
+            return err
+    text = blob.strip()
+    if text:
+        return text[-500:]
+    return "ipatool login failed"
+
+
+def login(
+    email: str,
+    password: str,
+    code: str = "",
+    *,
+    root: Path,
+    chat_id: int,
+    progress: ProgressFn | None = None,
+    otp_prompt: OtpPromptFn | None = None,
+) -> StoreSession:
+    """SAP-signed Store login. Prompts for 2FA via ``otp_prompt`` when needed."""
+    email = (email or "").strip()
+    if not email or "@" not in email:
+        raise StoreFetchError("Apple ID email looks empty")
+    if not password:
+        raise StoreFetchError("Apple ID password required")
+
+    def _attempt(auth_code: str) -> StoreSession | str:
+        if progress:
+            progress(
+                "Store login via ipatool (SAP-signed; first run may download ~50 MB)…"
+            )
+        args = ["auth", "login", "--email", email, "--password", password]
+        if auth_code:
+            args.extend(["--auth-code", auth_code])
+        code_rc, blob = _run(args, root=root, chat_id=chat_id, timeout=900)
+        rows = _json_lines(blob)
+        if _needs_2fa(blob, rows) and not auth_code:
+            return "need_2fa"
+        account = _success_account(rows)
+        if account is not None and code_rc == 0:
+            got_email = str(account.get("email") or email).strip() or email
+            return StoreSession(
+                email=got_email,
+                dsid="ipatool",
+                password_token=IPATOOL_SESSION_TOKEN,
+                store_front="143441-1,34",
+                guid=f"ipatool:{int(chat_id)}",
+                raw={"backend": "ipatool", "chat_id": int(chat_id)},
+            )
+        # Non-interactive 2FA path returns exit 0 with a message and no success.
+        if code_rc == 0 and _needs_2fa(blob, rows):
+            return "need_2fa"
+        raise StoreFetchError(_failure_message(rows, blob))
+
+    preset = "".join(ch for ch in (code or "") if ch.isdigit())
+    if len(preset) == 6:
+        result = _attempt(preset)
+        if isinstance(result, StoreSession):
+            return result
+        raise StoreFetchError("That Store 2FA code was wrong or expired")
+
+    result = _attempt("")
+    if isinstance(result, StoreSession):
+        return result
+    if result != "need_2fa":
+        raise StoreFetchError(str(result))
+
+    if otp_prompt is None:
+        raise StoreFetchError(
+            "Apple needs a 2FA code; supply one via the bot prompt"
+        )
+    if progress:
+        progress("Apple needs a Store 2FA code…")
+    digits = "".join(ch for ch in (otp_prompt() or "") if ch.isdigit())
+    if len(digits) != 6:
+        raise StoreFetchError("No 6-digit Store 2FA code received")
+    # Brief pause so Apple accepts the challenged session + code.
+    time.sleep(0.4)
+    result2 = _attempt(digits)
+    if isinstance(result2, StoreSession):
+        return result2
+    raise StoreFetchError("That Store 2FA code was wrong or expired")
+
+
+def download(
+    session: StoreSession,
+    adam_id: str,
+    dest: Path,
+    *,
+    root: Path,
+    chat_id: int | None = None,
+    progress: ProgressFn | None = None,
+    purchase: bool = True,
+) -> Path:
+    """Download an IPA with the per-chat ipatool keychain session."""
+    adam = re.sub(r"\D", "", str(adam_id or ""))
+    if not adam:
+        raise StoreFetchError("missing adam id")
+    cid = chat_id
+    if cid is None:
+        raw = session.raw if isinstance(session.raw, dict) else {}
+        try:
+            cid = int(raw.get("chat_id") or 0)
+        except (TypeError, ValueError):
+            cid = 0
+        if not cid and str(session.guid).startswith("ipatool:"):
+            try:
+                cid = int(str(session.guid).split(":", 1)[1])
+            except ValueError:
+                cid = 0
+    if not cid:
+        raise StoreFetchError("ipatool download needs the Telegram chat id")
+
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if progress:
+        progress(f"ipatool download {adam}…")
+    args = [
+        "download",
+        "--app-id",
+        adam,
+        "--output",
+        str(dest),
+    ]
+    if purchase:
+        args.append("--purchase")
+    code_rc, blob = _run(args, root=root, chat_id=cid, timeout=1800)
+    rows = _json_lines(blob)
+    if code_rc == 0 and dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    # ipatool may write beside dest with a different name.
+    if code_rc == 0:
+        for row in reversed(rows):
+            out = str(row.get("output") or "").strip()
+            if out and Path(out).is_file():
+                path = Path(out)
+                if path.resolve() != dest.resolve():
+                    shutil.copy2(path, dest)
+                return dest
+        matches = sorted(dest.parent.glob(f"*{adam}*.ipa"))
+        if matches:
+            shutil.copy2(matches[-1], dest)
+            return dest
+    raise StoreFetchError(_failure_message(rows, blob))
+
+
+def is_ipatool_session(session: StoreSession | None) -> bool:
+    if session is None:
+        return False
+    if session.password_token == IPATOOL_SESSION_TOKEN:
+        return True
+    raw = session.raw if isinstance(session.raw, dict) else {}
+    return str(raw.get("backend") or "") == "ipatool"
+
+
+def suggested_asset_name() -> str | None:
+    key = (platform.system(), platform.machine())
+    return _ASSET.get(key)
