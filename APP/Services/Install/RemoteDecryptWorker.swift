@@ -324,6 +324,7 @@ final class RemoteDecryptWorker: ObservableObject {
         pendingProgressMessage = nil
         pendingProgressPercent = nil
         pendingLogLines = []
+        freezeProgressLifecycle = false
     }
 
     private func enqueueProgress(
@@ -364,6 +365,10 @@ final class RemoteDecryptWorker: ObservableObject {
         }
     }
 
+    /// After artifact upload the server may already be `completed` — never PATCH
+    /// phase/status from the coalesced progress flusher (was resetting Download).
+    private var freezeProgressLifecycle = false
+
     private func flushProgress(jobId: String) async {
         progressFlushTask = nil
         let message = pendingProgressMessage
@@ -375,20 +380,22 @@ final class RemoteDecryptWorker: ObservableObject {
         guard message != nil || !logs.isEmpty else { return }
         lastProgressFlushAt = Date()
         var meta: [String: Any] = [:]
-        if let message { meta["progressMessage"] = message }
-        if let percent { meta["progressPercent"] = percent }
+        if let message, !freezeProgressLifecycle { meta["progressMessage"] = message }
+        if let percent, !freezeProgressLifecycle { meta["progressPercent"] = percent }
         if !logs.isEmpty { meta["logLines"] = logs }
+        guard !meta.isEmpty else { return }
         var checkpoint: [String: Any]? = nil
-        if let message {
+        if !freezeProgressLifecycle, let message {
             checkpoint = ["message": message]
             if let percent { checkpoint?["percent"] = percent }
         }
+        // Lifecycle fields only while decrypt/upload is still in flight.
         _ = await UnLAPIClient.patchJob(
             id: jobId,
-            phase: "decrypting",
-            status: "running",
+            phase: freezeProgressLifecycle ? nil : "decrypting",
+            status: freezeProgressLifecycle ? nil : "running",
             checkpoint: checkpoint,
-            meta: meta.isEmpty ? nil : meta
+            meta: meta
         )
     }
 
@@ -512,8 +519,14 @@ final class RemoteDecryptWorker: ObservableObject {
                 return "uN\(app)\(ver)[DELvEK.BoT].ipa"
             }()
 
-            // Flush any coalesced progress before switching to upload.
+            // Flush any coalesced decrypt progress, then freeze lifecycle fields so a
+            // delayed flush can't overwrite verifying/uploading/completed.
             await flushProgress(jobId: jobId)
+            progressFlushTask?.cancel()
+            progressFlushTask = nil
+            pendingProgressMessage = nil
+            pendingProgressPercent = nil
+            freezeProgressLifecycle = true
 
             // Brief verifying phase so the web stage stepper can leave Pack → Verify
             // before the chunk upload meter takes over. Phone-side FairPlayVerifier
@@ -569,6 +582,13 @@ final class RemoteDecryptWorker: ObservableObject {
             timings.append("Upload", uploadSecs)
             let summary = timings.summaryLine
             let share = timings.shareLine
+            // Upload response already finalized the job — stop progress flushes from
+            // rewriting phase/status back to decrypting/running (website Download stuck).
+            progressFlushTask?.cancel()
+            progressFlushTask = nil
+            pendingProgressMessage = nil
+            pendingProgressPercent = nil
+            freezeProgressLifecycle = true
             enqueueLogs(jobId: jobId, lines: [
                 "⏱ Upload \(DecryptStageTimings.format(uploadSecs))",
                 summary,

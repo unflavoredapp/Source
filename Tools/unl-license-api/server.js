@@ -3448,19 +3448,66 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   const now = new Date().toISOString();
   // Capture before meta merge — otherwise a backward client % overwrites and can't clamp.
   const prevProgress = Number(job.meta && job.meta.progressPercent);
-  if (body.phase != null) job.phase = String(body.phase);
-  if (body.status != null) job.status = String(body.status);
+  const prevPhase = job.phase;
+  const prevStatus = job.status;
+  const artifactFile = path.join(ARTIFACTS_DIR, `${id}.ipa`);
+  const wasComplete = String(prevStatus || '') === 'completed'
+    && Boolean(job.meta && job.meta.artifactReady)
+    && fs.existsSync(artifactFile);
+  // Phone progress flushes hard-code phase=decrypting/status=running. After
+  // upload finalize that must not reopen a finished job (Download stays disabled).
+  const incomingStatus = body.status != null ? String(body.status) : null;
+  const incomingPhase = body.phase != null ? String(body.phase) : null;
+  const regressComplete = wasComplete && incomingStatus != null && incomingStatus !== 'completed';
+  if (!regressComplete) {
+    if (incomingPhase != null) job.phase = incomingPhase;
+    if (incomingStatus != null) job.status = incomingStatus;
+  } else {
+    job.phase = prevPhase || 'uploaded';
+    job.status = 'completed';
+  }
   if (body.checkpoint && typeof body.checkpoint === 'object') {
     job.checkpoint = { ...(job.checkpoint || {}), ...body.checkpoint };
   }
   if (body.meta && typeof body.meta === 'object') {
-    job.meta = { ...(job.meta || {}), ...body.meta };
+    const incomingMeta = { ...body.meta };
+    // Never let a late progress patch wipe completion flags / ready copy.
+    if (wasComplete || regressComplete) {
+      delete incomingMeta.artifactReady;
+      delete incomingMeta.fileName;
+      delete incomingMeta.fileBytes;
+      delete incomingMeta.verification;
+      delete incomingMeta.verificationSummary;
+      if (incomingMeta.progressMessage != null
+          && !/^IPA ready\b/i.test(String(incomingMeta.progressMessage))) {
+        delete incomingMeta.progressMessage;
+      }
+      if (incomingMeta.progressPercent != null
+          && Number(incomingMeta.progressPercent) < 100) {
+        delete incomingMeta.progressPercent;
+      }
+      if (incomingMeta.uploadPercent != null
+          && Number(incomingMeta.uploadPercent) < 100) {
+        delete incomingMeta.uploadPercent;
+      }
+    }
+    job.meta = { ...(job.meta || {}), ...incomingMeta };
     // logLines are streamed into history — don't keep the batch on meta forever.
     if (job.meta && Object.prototype.hasOwnProperty.call(job.meta, 'logLines')) {
       delete job.meta.logLines;
     }
+    if (wasComplete || regressComplete) {
+      job.meta.artifactReady = true;
+      if (!job.meta.progressMessage) {
+        job.meta.progressMessage = `IPA ready · ${job.meta.fileName || (id + '.ipa')}`;
+      }
+      job.meta.progressPercent = 100;
+      job.meta.uploadPercent = 100;
+    }
   }
-  if (body.error != null) job.error = String(body.error);
+  if (body.error != null && !wasComplete && !regressComplete) {
+    job.error = String(body.error);
+  }
   job.updatedAt = now;
   job.history = Array.isArray(job.history) ? job.history : [];
 
@@ -3486,10 +3533,15 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
   if (Number.isFinite(progressPercent) && Number.isFinite(prevProgress) && progressPercent < prevProgress) {
     progressPercent = prevProgress;
   }
+  if (wasComplete || regressComplete) {
+    progressPercent = 100;
+  }
   if (Number.isFinite(progressPercent)) {
     job.meta = { ...(job.meta || {}), progressPercent };
   }
-  if (progressMessage || body.error != null || !appendedLogs) {
+  // Skip noisy "decrypting · running" history rows after the IPA is already ready.
+  const skipStatusNoise = wasComplete || regressComplete;
+  if (!skipStatusNoise && (progressMessage || body.error != null || !appendedLogs)) {
     const logMessage = progressMessage
       || (body.error != null ? String(body.error) : null)
       || (!appendedLogs ? `${job.phase || 'update'} · ${job.status || 'running'}` : null);
@@ -3501,9 +3553,16 @@ app.patch(['/v1/jobs/:id', '/jobs/:id'], (req, res) => {
         error: job.error || null
       });
     }
+  } else if (skipStatusNoise && progressMessage && /^IPA ready\b/i.test(progressMessage)) {
+    appendHistoryMessages(job, now, [progressMessage], {
+      phase: job.phase,
+      status: job.status,
+      percent: 100
+    });
   }
   db.jobs[id] = job;
-  if (['failed', 'completed', 'cancelled'].includes(job.status)) {
+  if (['failed', 'completed', 'cancelled'].includes(job.status)
+      && String(prevStatus || '') !== String(job.status || '')) {
     appendEvent(db, job.code, {
       kind: job.type,
       message: `Job ${job.type} ${job.status} · ${job.phase}`,

@@ -267,6 +267,45 @@ module.exports = function mountWebDecryptWorker(deps) {
     return path.join(ARTIFACTS_DIR, `${safe}.ipa`);
   }
 
+  /**
+   * Repair jobs that finished upload (artifact on disk + artifactReady) but were
+   * later PATCHed back to running/decrypting by a late phone progress flush.
+   * Returns true when the row was rewritten.
+   */
+  function healCompletedJob(db, job) {
+    if (!db || !job || !job.id) return false;
+    const dest = artifactPathFor(job.id);
+    const ready = Boolean(job.meta && job.meta.artifactReady) && fs.existsSync(dest);
+    if (!ready) return false;
+    const status = String(job.status || '');
+    const phase = String(job.phase || '');
+    if (status === 'completed' && (phase === 'uploaded' || phase === 'completed')) {
+      return false;
+    }
+    const now = new Date().toISOString();
+    const name = (job.meta && job.meta.fileName) || `${job.id}.ipa`;
+    let bytes = Number(job.meta && job.meta.fileBytes);
+    if (!Number.isFinite(bytes) || bytes <= 0) {
+      try { bytes = fs.statSync(dest).size; } catch (_) { bytes = 0; }
+    }
+    job.status = 'completed';
+    job.phase = 'uploaded';
+    job.error = null;
+    job.updatedAt = now;
+    job.meta = {
+      ...(job.meta || {}),
+      artifactReady: true,
+      fileName: name,
+      fileBytes: bytes || (job.meta && job.meta.fileBytes) || 0,
+      uploadPercent: 100,
+      progressPercent: 100,
+      progressMessage: `IPA ready · ${name}`
+    };
+    db.jobs[job.id] = job;
+    saveDb(db);
+    return true;
+  }
+
   /** Cheap sidecar for live upload % — avoids rewriting licenses.json on every chunk. */
   function uploadProgressPathFor(jobId) {
     return `${artifactPathFor(jobId)}.upload-progress.json`;
@@ -948,6 +987,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     const db = loadDb();
     const job = db.jobs[id];
     if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+    healCompletedJob(db, job);
     const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
     res.json({
       ok: true,
@@ -988,6 +1028,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         clearInterval(timer);
         return res.end();
       }
+      healCompletedJob(db, job);
       const view = publicJobView(job);
       const stamp = `${job.updatedAt || ''}|${(view.logs || []).length}|${job.status}|${job.phase}`;
       if (stamp !== lastStamp) {
@@ -1020,6 +1061,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     const db = loadDb();
     const job = db.jobs[id];
     if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+    healCompletedJob(db, job);
     if (job.status !== 'completed') {
       return res.status(409).json({ error: 'not_ready', status: job.status, phase: job.phase });
     }
