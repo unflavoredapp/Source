@@ -1904,6 +1904,8 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin_gift_create" = "Create redeemable grant";
 "settings_unl_admin_gift_created" = "Gift token minted";
 "settings_unl_admin_row_hint" = "Users, premium grants, roles";
+"settings_xip" = "XIP";
+"settings_xip_row_hint" = "Telegram bot activity, users, and logs";
 "settings_unl_admin_heading" = "Operator console";
 "settings_unl_admin_hint" = "Manage registered DB License installs and Apple ID bindings. Requires your VPS admin token.";
 "settings_unl_admin_open_web" = "Open web panel";

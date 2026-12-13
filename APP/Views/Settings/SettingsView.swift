@@ -131,6 +131,15 @@ struct SettingsView: View {
                                         .environmentObject(themeManager)
                                         .environmentObject(tabBarStyleManager)
                                 )
+                                divider
+                                settingsLink(
+                                    title: "settings_xip".localized,
+                                    subtitle: "settings_xip_row_hint".localized,
+                                    systemImage: "paperplane.fill",
+                                    destination: SettingsXIPView()
+                                        .environmentObject(themeManager)
+                                        .environmentObject(tabBarStyleManager)
+                                )
                             }
                         }
 

@@ -834,6 +834,80 @@ enum UnLAPIClient {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    // MARK: - XIP (Telegram store bot)
+
+    struct XipBotInfo: Decodable {
+        var id: Int64?
+        var username: String?
+        var firstName: String?
+        var startedAt: String?
+        var lastPollAt: String?
+        var lastActivityAt: String?
+        var active: Bool?
+    }
+
+    struct XipTotals: Decodable {
+        var messages: Int?
+        var downloads: Int?
+        var successes: Int?
+        var failures: Int?
+        var users: Int?
+    }
+
+    struct XipChat: Decodable, Identifiable {
+        var chatId: Int64?
+        var username: String?
+        var firstName: String?
+        var lastName: String?
+        var uses: Int?
+        var downloads: Int?
+        var successes: Int?
+        var failures: Int?
+        var firstSeenAt: String?
+        var lastSeenAt: String?
+        var lastText: String?
+
+        var id: String {
+            if let chatId { return String(chatId) }
+            if let username, !username.isEmpty { return username }
+            return "unknown"
+        }
+
+        var displayName: String {
+            if let username, !username.isEmpty { return "@\(username)" }
+            let name = [firstName, lastName].compactMap { $0?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+            if !name.isEmpty { return name }
+            if let chatId { return "chat \(chatId)" }
+            return "Unknown"
+        }
+    }
+
+    struct XipEvent: Decodable, Identifiable {
+        var at: String?
+        var kind: String?
+        var chatId: Int64?
+        var username: String?
+        var adam: String?
+        var text: String?
+
+        var id: String {
+            "\(at ?? "")|\(kind ?? "")|\(chatId.map(String.init) ?? "")|\(text ?? "")"
+        }
+    }
+
+    struct XipStatsResponse: Decodable {
+        var ok: Bool?
+        var updatedAt: String?
+        var bot: XipBotInfo?
+        var totals: XipTotals?
+        var chats: [XipChat]?
+        var events: [XipEvent]?
+    }
+
+    static func adminXipStats(token: String) async throws -> XipStatsResponse {
+        try await adminGET("admin/xip", token: token, as: XipStatsResponse.self)
+    }
+
     static func adminFunnelMetrics(token: String) async throws -> FunnelMetrics {
         try await adminGET("admin/metrics/funnel", token: token, as: FunnelMetrics.self)
     }
