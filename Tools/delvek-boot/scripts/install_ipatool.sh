@@ -35,13 +35,18 @@ if [[ -z "$bin" || ! -f "$bin" ]]; then
   echo "ipatool binary missing from archive" >&2
   exit 1
 fi
-# Reject archives / scripts accidentally matched by the glob.
-if ! file "$bin" | grep -Eq 'ELF|Mach-O|executable'; then
-  echo "expected an executable, got: $(file "$bin")" >&2
-  exit 1
+# Reject archives accidentally matched by the glob (skip if `file` is absent).
+if command -v file >/dev/null 2>&1; then
+  if ! file "$bin" | grep -Eq 'ELF|Mach-O|executable'; then
+    echo "expected an executable, got: $(file "$bin")" >&2
+    exit 1
+  fi
 fi
 install -m 755 "$bin" "$DEST/ipatool"
 echo "Installed $DEST/ipatool"
 echo "Export: STORE_BOT_IPATOOL=$DEST/ipatool"
-"$DEST/ipatool" --help >/dev/null
+if ! "$DEST/ipatool" --help >/dev/null 2>&1; then
+  echo "installed binary is not runnable on this host: $DEST/ipatool" >&2
+  exit 1
+fi
 echo "OK — first login may download ~50 MB of SAP assets under \$HOME/.cache/ipatool"
