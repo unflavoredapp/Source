@@ -24,9 +24,12 @@ from delvek_boot.tgstore import (  # noqa: E402
     Outgoing,
     SessionBook,
     StoreBot,
+    VERSION_PAGE_SIZE,
     format_duration,
     format_versions_block,
+    parse_version_page_callback,
     parse_version_pick_callback,
+    version_page_callback_data,
     version_pick_callback_data,
     version_picker_keyboard,
 )
@@ -92,17 +95,37 @@ class TgStoreTests(unittest.TestCase):
             parse_version_pick_callback(data),
             ("899247664", "US", "892783415"),
         )
+        page = version_page_callback_data(adam="899247664", country="us", page=2)
+        self.assertEqual(page, "p:899247664:US:2")
+        self.assertEqual(
+            parse_version_page_callback(page),
+            ("899247664", "US", 2),
+        )
+        versions = [
+            {"versionString": f"1.{i}", "versionId": str(100 - i)}
+            for i in range(14)
+        ]
         kb = version_picker_keyboard(
-            [
-                {"versionString": "4.4.1", "versionId": "892783415"},
-                {"versionString": "4.4.0", "versionId": "1"},
-            ],
+            versions,
             adam="899247664",
             country="US",
+            page=0,
+            page_size=VERSION_PAGE_SIZE,
         )
         rows = kb["inline_keyboard"]
-        self.assertEqual(rows[0][0]["text"], "v4.4.1 ★")
-        self.assertEqual(rows[1][0]["text"], "v4.4.0")
+        self.assertEqual(len(rows), VERSION_PAGE_SIZE + 1)  # 6 versions + nav
+        self.assertEqual(rows[0][0]["text"], "v1.0 ★")
+        self.assertEqual(rows[5][0]["text"], "v1.5")
+        nav = rows[-1]
+        self.assertEqual(nav[-1]["text"], "Next ›")
+        self.assertEqual(nav[-1]["callback_data"], "p:899247664:US:1")
+        page2 = version_picker_keyboard(
+            versions, adam="899247664", country="US", page=1, page_size=6
+        )
+        self.assertEqual(page2["inline_keyboard"][0][0]["text"], "v1.6")
+        self.assertTrue(
+            any(b.get("text") == "‹ Prev" for b in page2["inline_keyboard"][-1])
+        )
 
     def test_extract_country_from_url(self) -> None:
         self.assertEqual(
@@ -245,19 +268,20 @@ class TgStoreTests(unittest.TestCase):
                             4,
                             "https://apps.apple.com/us/app/example/id389801252",
                         ))
-                        picks = [m for m in out if m.reply_markup]
+                        picks = [m for m in out if m.reply_markup and not m.edit_message_id]
                         self.assertEqual(len(picks), 1)
                         self.assertIn("Pick a version", picks[0].text or "")
                         kb = picks[0].reply_markup["inline_keyboard"]
                         self.assertEqual(kb[0][0]["text"], "v1.0 ★")
                         self.assertEqual(kb[1][0]["callback_data"], "v:389801252:US:9")
-                        # Older version tap.
+                        # Older version tap — picker message is deleted.
                         bot.handle_callback(Incoming(
                             3,
                             5,
                             "",
                             callback_data=kb[1][0]["callback_data"],
                         ))
+            self.assertTrue(any(m.delete_message_id == 5 for m in out))
             self.assertEqual(got["adam"], "389801252")
             self.assertEqual(got["version_id"], "9")
             self.assertEqual(got["account_id"], store_accounts.account_slug("ops@icloud.com"))
@@ -272,6 +296,67 @@ class TgStoreTests(unittest.TestCase):
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(docs[0].document.is_file())
+
+    def test_version_picker_pages_edit_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            store_accounts.AccountPool(root).upsert(
+                email="ops@icloud.com",
+                country="US",
+                session=StoreSession(
+                    email="ops@icloud.com",
+                    dsid="ipatool",
+                    password_token="ipatool-session",
+                    store_front="143441-1,34",
+                ),
+            )
+            out: list[Outgoing] = []
+            versions = [
+                {"versionString": f"2.{i}", "versionId": str(200 - i)}
+                for i in range(13)
+            ]
+            card = {
+                "trackName": "Paged App",
+                "version": "2.0",
+                "versions": versions,
+                "artworkUrl": "",
+            }
+            with mock.patch("delvek_boot.tgstore.lookup_app_card", return_value=card):
+                with mock.patch(
+                    "delvek_boot.tgstore.lookup_app_versions",
+                    return_value=versions,
+                ):
+                    bot = StoreBot(
+                        book,
+                        out.append,
+                        download_fn=lambda *a, **k: Path(td),
+                        spawn=False,
+                        data_root=root,
+                        out_dir=root / "out",
+                    )
+                    bot.handle(Incoming(
+                        3,
+                        1,
+                        "https://apps.apple.com/us/app/example/id389801252",
+                    ))
+                    first = [m for m in out if m.reply_markup][0]
+                    kb = first.reply_markup["inline_keyboard"]
+                    self.assertEqual(len(kb), 7)  # 6 + nav
+                    next_data = kb[-1][-1]["callback_data"]
+                    bot.handle_callback(Incoming(
+                        3,
+                        99,
+                        "",
+                        callback_data=next_data,
+                    ))
+            edits = [m for m in out if m.edit_message_id == 99]
+            self.assertEqual(len(edits), 1)
+            self.assertIn("Page 2/", edits[0].text or "")
+            self.assertEqual(
+                edits[0].reply_markup["inline_keyboard"][0][0]["text"],
+                "v2.6",
+            )
 
     def test_url_without_pool_asks_for_addaccount(self) -> None:
         with tempfile.TemporaryDirectory() as td:
