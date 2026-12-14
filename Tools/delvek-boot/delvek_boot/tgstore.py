@@ -670,9 +670,9 @@ class StoreBot:
         )
         return (
             flow
-            + "/accounts — list storefront Apple IDs\n"
+            + "/accounts — list storefront Apple IDs (tap to delete)\n"
             + "/addaccount <CC> <email> — add an Apple ID (operator)\n"
-            + "/removeaccount <email> — drop an Apple ID\n"
+            + "/removeaccount — delete via dropdown (or /removeaccount email)\n"
             + "/proxies — proxy pool status (sticky egress per Apple ID)\n"
             + "/setproxy <email> socks5://…|clear — bind egress IP\n"
             + "/safetylock — Apple ID login rate limits (anti-lock)\n"
@@ -783,7 +783,12 @@ class StoreBot:
             if not store_accounts.is_admin_chat(chat):
                 self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
                 return
-            self.emit(Outgoing(chat, store_accounts.format_account_list(self.pool.list_accounts())))
+            accounts = self.pool.list_accounts()
+            self.emit(Outgoing(
+                chat,
+                store_accounts.format_account_list(accounts),
+                reply_markup=store_accounts.remove_account_keyboard(accounts),
+            ))
             return
         if cmd == "/proxies":
             if not store_accounts.is_admin_chat(chat):
@@ -849,13 +854,21 @@ class StoreBot:
                 self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
                 return
             email = arg.strip()
-            if "@" not in email:
-                self.emit(Outgoing(chat, "Usage: /removeaccount email@example.com"))
+            if "@" in email:
+                if self.pool.remove(email):
+                    self.emit(Outgoing(chat, f"Removed {email} from the pool."))
+                else:
+                    self.emit(Outgoing(chat, f"No pool entry for {email}."))
                 return
-            if self.pool.remove(email):
-                self.emit(Outgoing(chat, f"Removed {email} from the pool."))
-            else:
-                self.emit(Outgoing(chat, f"No pool entry for {email}."))
+            accounts = self.pool.list_accounts()
+            if not accounts:
+                self.emit(Outgoing(chat, "No Apple IDs in the pool yet."))
+                return
+            self.emit(Outgoing(
+                chat,
+                "Delete which storefront Apple ID?",
+                reply_markup=store_accounts.remove_account_keyboard(accounts),
+            ))
             return
         if cmd in ("/addaccount", "/login"):
             if not store_accounts.is_admin_chat(chat):
@@ -887,6 +900,46 @@ class StoreBot:
         chat = msg.chat_id
         data = str(msg.callback_data or "").strip()
         if data == "p:noop":
+            return
+
+        # Admin: delete pool Apple ID via /accounts or /removeaccount dropdown.
+        if data == "ra:cancel":
+            if msg.message_id:
+                self.emit(Outgoing(chat, delete_message_id=msg.message_id))
+            self.emit(Outgoing(chat, "Delete cancelled."))
+            return
+        if data.startswith("ra:") or data.startswith("rad:"):
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
+            if data.startswith("ra:") and not data.startswith("rad:"):
+                account_id = data[3:].strip()
+                acc = self.pool.get_by_id(account_id)
+                if acc is None:
+                    self.emit(Outgoing(chat, "That account is already gone."))
+                    return
+                self.emit(Outgoing(
+                    chat,
+                    f"Delete {acc.country} — {acc.email} from the pool?",
+                    reply_markup=store_accounts.confirm_remove_account_keyboard(
+                        acc.account_id
+                    ),
+                ))
+                return
+            account_id = data[4:].strip()
+            acc = self.pool.get_by_id(account_id)
+            if acc is None:
+                self.emit(Outgoing(chat, "That account is already gone."))
+                return
+            if self.pool.remove(acc.email):
+                if msg.message_id:
+                    self.emit(Outgoing(chat, delete_message_id=msg.message_id))
+                self.emit(Outgoing(
+                    chat,
+                    f"Removed {acc.email} ({acc.country}) from the pool.",
+                ))
+            else:
+                self.emit(Outgoing(chat, f"No pool entry for {acc.email}."))
             return
 
         page_parsed = parse_version_page_callback(data)

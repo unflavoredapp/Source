@@ -661,6 +661,66 @@ class TgStoreTests(unittest.TestCase):
             self.assertEqual(env.get("ALL_PROXY"), a.proxy)
             self.assertNotIn("HTTPS_PROXY", env)
 
+    def test_removeaccount_dropdown_and_confirm(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pool = store_accounts.AccountPool(root)
+            pool.upsert(
+                email="fr@x.co",
+                country="FR",
+                session=StoreSession(
+                    email="fr@x.co",
+                    dsid="1",
+                    password_token="t",
+                    store_front="143442-1,29",
+                ),
+            )
+            pool.upsert(
+                email="us@x.co",
+                country="US",
+                session=StoreSession(
+                    email="us@x.co",
+                    dsid="2",
+                    password_token="t",
+                    store_front="143441-1,34",
+                ),
+            )
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            bot = StoreBot(book, out.append, spawn=False, data_root=root)
+            admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
+
+            bot.handle(Incoming(admin, 1, "/removeaccount"))
+            pick = next(m for m in out if m.reply_markup)
+            kb = pick.reply_markup["inline_keyboard"]
+            self.assertEqual(len(kb), 2)
+            self.assertTrue(kb[0][0]["callback_data"].startswith("ra:"))
+
+            bot.handle_callback(Incoming(
+                admin,
+                2,
+                "",
+                callback_data=kb[0][0]["callback_data"],
+            ))
+            confirm = next(
+                m for m in out
+                if m.reply_markup
+                and "Yes, delete" in json.dumps(m.reply_markup)
+            )
+            yes = confirm.reply_markup["inline_keyboard"][0][0]["callback_data"]
+            self.assertTrue(yes.startswith("rad:"))
+
+            bot.handle_callback(Incoming(admin, 3, "", callback_data=yes))
+            self.assertEqual(len(store_accounts.AccountPool(root).list_accounts()), 1)
+            self.assertTrue(
+                any("Removed" in (m.text or "") for m in out)
+            )
+
+            out.clear()
+            bot.handle(Incoming(admin, 4, "/accounts"))
+            listed = next(m for m in out if m.reply_markup)
+            self.assertEqual(len(listed.reply_markup["inline_keyboard"]), 1)
+
     def test_login_safety_lock_blocks_burst(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

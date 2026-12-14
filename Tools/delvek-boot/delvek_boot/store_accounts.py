@@ -522,6 +522,15 @@ class AccountPool:
                 return acc
         return None
 
+    def get_by_id(self, account_id: str) -> PoolAccount | None:
+        want = (account_id or "").strip()
+        if not want:
+            return None
+        for acc in self.list_accounts():
+            if acc.account_id == want:
+                return acc
+        return None
+
     def upsert(
         self,
         *,
@@ -829,7 +838,42 @@ def format_account_list(accounts: Iterable[PoolAccount]) -> str:
         bits.append(redact_proxy_url(acc.proxy))
         extra = f" ({', '.join(bits)})" if bits else ""
         lines.append(f"· {acc.country} — {acc.email}{extra}")
+    lines.append("")
+    lines.append("Tap an account below to delete it, or /removeaccount email@…")
     return "\n".join(lines)
+
+
+def remove_account_keyboard(accounts: Iterable[PoolAccount]) -> dict | None:
+    """Inline keyboard: one button per pool Apple ID (delete picker)."""
+    rows: list[list[dict[str, str]]] = []
+    for acc in accounts:
+        label = f"{acc.country} · {acc.email}"
+        if len(label) > 60:
+            label = f"{acc.country} · {acc.email[:44]}…"
+        # ra: = remove-account pick (confirm next). account_id is email slug.
+        cb = f"ra:{acc.account_id}"
+        if len(cb) > 64:
+            cb = f"ra:{acc.account_id[:61]}"
+        rows.append([{"text": label, "callback_data": cb}])
+    if not rows:
+        return None
+    return {"inline_keyboard": rows}
+
+
+def confirm_remove_account_keyboard(account_id: str) -> dict:
+    """Yes / Cancel after picking an account from the delete dropdown."""
+    aid = (account_id or "").strip()
+    yes = f"rad:{aid}"
+    if len(yes) > 64:
+        yes = f"rad:{aid[:60]}"
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "Yes, delete", "callback_data": yes},
+                {"text": "Cancel", "callback_data": "ra:cancel"},
+            ]
+        ]
+    }
 
 
 def format_proxy_status(root: Path, accounts: Iterable[PoolAccount]) -> str:
