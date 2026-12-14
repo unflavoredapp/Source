@@ -18,6 +18,7 @@ if str(_HERE) not in sys.path:
 from delvek_boot import store_accounts  # noqa: E402
 from delvek_boot.api import extract_country_code  # noqa: E402
 from delvek_boot.storefetch import StoreSession  # noqa: E402
+from delvek_boot import tg_status  # noqa: E402
 from delvek_boot.tgstore import (  # noqa: E402
     Incoming,
     Outgoing,
@@ -51,6 +52,23 @@ class TgStoreTests(unittest.TestCase):
         self.assertIn("• v3.5.9 ★", block)
         self.assertIn("• v3.5.8", block)
         self.assertIn("+1 more", block)
+
+    def test_status_panel_render_uses_custom_emoji(self) -> None:
+        sent: list[Outgoing] = []
+
+        def emit(msg: Outgoing) -> int | None:
+            sent.append(msg)
+            if msg.edit_message_id:
+                return msg.edit_message_id
+            return 42
+
+        panel = tg_status.StatusPanel(1, emit, title="Demo · v1.0")
+        panel.start()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("tg-emoji", sent[0].text or "")
+        self.assertEqual(sent[0].parse_mode, "HTML")
+        panel.set_step(1, detail="FairPlay…")
+        self.assertTrue(any(m.edit_message_id == 42 for m in sent))
 
     def test_version_picker_callback_roundtrip(self) -> None:
         data = version_pick_callback_data(
@@ -153,6 +171,16 @@ class TgStoreTests(unittest.TestCase):
             )
             got: dict[str, str] = {}
             out: list[Outgoing] = []
+            next_id = {"n": 100}
+
+            def emit(msg: Outgoing) -> int | None:
+                out.append(msg)
+                if msg.delete_message_id:
+                    return None
+                if msg.edit_message_id:
+                    return msg.edit_message_id
+                next_id["n"] += 1
+                return next_id["n"]
 
             def download(
                 session,
@@ -195,7 +223,7 @@ class TgStoreTests(unittest.TestCase):
                     ):
                         bot = StoreBot(
                             book,
-                            out.append,
+                            emit,
                             download_fn=download,
                             spawn=False,
                             public_base="https://delvek.bot/store-ipa",
@@ -223,6 +251,9 @@ class TgStoreTests(unittest.TestCase):
             self.assertEqual(got["adam"], "389801252")
             self.assertEqual(got["version_id"], "9")
             self.assertEqual(got["account_id"], store_accounts.account_slug("ops@icloud.com"))
+            status = [m for m in out if m.parse_mode == "HTML" and "Download" in (m.text or "")]
+            self.assertTrue(status)
+            self.assertTrue(any(m.edit_message_id for m in status))
             photos = [m for m in out if m.photo]
             self.assertEqual(len(photos), 1)
             caption = photos[0].text or ""

@@ -8,8 +8,10 @@ the channel message to the requester with the branded caption + buttons.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import os
 import shutil
+import time
 from pathlib import Path
 
 _MAX_PREMIUM_BYTES = 4 * 1024 * 1024 * 1024 - (1024 * 1024)
@@ -139,6 +141,10 @@ def _client(api_id: int, api_hash: str, root: Path | None):
     return TelegramClient(str(session_path(root)), api_id, api_hash)
 
 
+def _session_lock_path(root: Path | None = None) -> Path:
+    return session_path(root).with_suffix(session_path(root).suffix + ".lock")
+
+
 def upload_to_channel(
     file_path: Path,
     *,
@@ -149,6 +155,9 @@ def upload_to_channel(
     """Upload IPA to the staging channel as the Premium user.
 
     Returns ``(channel_id, message_id)`` for Bot API ``copyMessage``.
+
+    Serializes Telethon access with a file lock — the SQLite session DB
+    raises ``database is locked`` if two clients open it at once.
     """
     creds = api_credentials(root)
     if creds is None:
@@ -169,60 +178,110 @@ def upload_to_channel(
     except ImportError as e:
         raise RuntimeError("telethon is not installed") from e
 
-    client = _client(api_id, api_hash, root)
-    thumb_path = Path(thumb) if thumb and Path(thumb).is_file() else None
-
-    async def _run() -> tuple[int | str, int]:
-        await client.connect()
-        if not await client.is_user_authorized():
-            await client.disconnect()
-            raise RuntimeError(
-                "Telegram user session not authorized — run scripts/tg_premium_login.py"
-            )
-        entity = await resolve_channel_entity(client, channel, root)
-        # Telethon channel ids are bare; Bot API wants -100xxxxxxxxxx.
-        if isinstance(entity, Channel):
-            bot_chat_id: int | str = int(f"-100{int(entity.id)}")
-        elif hasattr(entity, "id"):
-            bot_chat_id = int(entity.id)
-        else:
-            bot_chat_id = channel
-
-        upload_path = path
-        tmp: Path | None = None
-        wanted = (display_name or path.name).strip() or path.name
-        if wanted != path.name:
-            tmp = path.with_name(wanted)
-            if not tmp.exists():
-                try:
-                    os.link(path, tmp)
-                except OSError:
-                    shutil.copy2(path, tmp)
-                upload_path = tmp
-
+    lock_path = _session_lock_path(root)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.time() + 180.0
+    with open(lock_path, "a+", encoding="utf-8") as lock_file:
+        while True:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    raise RuntimeError(
+                        "Telegram session busy — another channel upload is in progress"
+                    )
+                time.sleep(0.4)
         try:
-            message = await client.send_file(
-                entity,
-                str(upload_path),
-                caption=None,
-                force_document=True,
-                allow_cache=False,
-                thumb=str(thumb_path) if thumb_path else None,
+            return _upload_to_channel_locked(
+                path,
+                display_name=display_name,
+                thumb=thumb,
+                root=root,
+                api_id=api_id,
+                api_hash=api_hash,
+                channel=channel,
+                Channel=Channel,
             )
         finally:
-            if tmp is not None and tmp != path and tmp.exists():
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
-        await client.disconnect()
-        mid = int(getattr(message, "id", 0) or 0)
-        if mid <= 0:
-            raise RuntimeError("channel upload returned no message id")
-        return bot_chat_id, mid
 
-    return asyncio.run(_run())
+def _upload_to_channel_locked(
+    path: Path,
+    *,
+    display_name: str,
+    thumb: Path | None,
+    root: Path | None,
+    api_id: int,
+    api_hash: str,
+    channel: str,
+    Channel: type,
+) -> tuple[int | str, int]:
+    thumb_path = Path(thumb) if thumb and Path(thumb).is_file() else None
+    last_err: Exception | None = None
+    for attempt in range(1, 6):
+        client = _client(api_id, api_hash, root)
+
+        async def _run() -> tuple[int | str, int]:
+            await client.connect()
+            if not await client.is_user_authorized():
+                await client.disconnect()
+                raise RuntimeError(
+                    "Telegram user session not authorized — run scripts/tg_premium_login.py"
+                )
+            entity = await resolve_channel_entity(client, channel, root)
+            # Telethon channel ids are bare; Bot API wants -100xxxxxxxxxx.
+            if isinstance(entity, Channel):
+                bot_chat_id: int | str = int(f"-100{int(entity.id)}")
+            elif hasattr(entity, "id"):
+                bot_chat_id = int(entity.id)
+            else:
+                bot_chat_id = channel
+
+            upload_path = path
+            tmp: Path | None = None
+            wanted = (display_name or path.name).strip() or path.name
+            if wanted != path.name:
+                tmp = path.with_name(wanted)
+                if not tmp.exists():
+                    try:
+                        os.link(path, tmp)
+                    except OSError:
+                        shutil.copy2(path, tmp)
+                    upload_path = tmp
+
+            try:
+                message = await client.send_file(
+                    entity,
+                    str(upload_path),
+                    caption=None,
+                    force_document=True,
+                    allow_cache=False,
+                    thumb=str(thumb_path) if thumb_path else None,
+                )
+            finally:
+                if tmp is not None and tmp != path and tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+
+            await client.disconnect()
+            mid = int(getattr(message, "id", 0) or 0)
+            if mid <= 0:
+                raise RuntimeError("channel upload returned no message id")
+            return bot_chat_id, mid
+
+        try:
+            return asyncio.run(_run())
+        except Exception as e:  # noqa: BLE001 — retry sqlite lock only
+            last_err = e
+            if "database is locked" not in str(e).lower() or attempt >= 5:
+                raise
+            time.sleep(0.6 * attempt)
+            continue
+    raise RuntimeError(f"channel upload failed: {last_err}")
 
 
 # Kept for older call sites / tests — prefer upload_to_channel.
