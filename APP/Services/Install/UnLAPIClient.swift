@@ -1517,6 +1517,29 @@ enum UnLAPIClient {
     }
 
     @discardableResult
+    /// Arm the VPS Library pull gate (`action=stream`). Idempotent with the bot's request-pull.
+    static func requestPull(id: String, code: String) async -> Bool {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/request-pull"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        request.httpBody = Data("{}".utf8)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return false
+            }
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if (obj?["action"] as? String) == "stream" { return true }
+            return (obj?["ok"] as? Bool) == true
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
     /// Long-poll until the VPS requests the decrypted IPA (`action=stream`).
     static func awaitVPSPull(id: String, code: String, timeoutMs: Int = 50_000) async -> String? {
         var components = URLComponents(
@@ -1760,9 +1783,14 @@ enum UnLAPIClient {
         }
         if queue.isEmpty { return true }
 
-        var concurrency = min(4, max(1, queue.count))
-        let minConcurrency = 2
         let maxConcurrency = 8
+        let path = currentNetworkPath()
+        let cellular = path?.isExpensive == true
+            || path?.isConstrained == true
+            || path?.usesInterfaceType(.cellular) == true
+        let minConcurrency = cellular ? 2 : 4
+        // Start wide — large segments used to never raise concurrency (wall time >10s).
+        var concurrency = min(maxConcurrency, max(minConcurrency, queue.count))
         var ackBytes = max(0, resume?.ackBytes ?? resume?.bytes ?? 0)
         var recentMbps: [Double] = []
         if let stored = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double, stored > 0 {
@@ -1811,9 +1839,11 @@ enum UnLAPIClient {
                     if recentMbps.count > 8 { recentMbps.removeFirst(recentMbps.count - 8) }
                     let avg = recentMbps.reduce(0, +) / Double(recentMbps.count)
                     UserDefaults.standard.set(avg, forKey: lastUploadMbpsKey)
-                    if outcome.elapsed < 2.2 && avg >= 3.5 {
+                    // Adapt on aggregate throughput only — a 64 MiB segment often
+                    // takes >10s even on a healthy link and must not throttle streams.
+                    if avg >= 3.5 {
                         concurrency = min(maxConcurrency, concurrency + 1)
-                    } else if outcome.elapsed > 10.0 || avg < 0.85 {
+                    } else if avg < 0.85 {
                         concurrency = max(minConcurrency, concurrency - 1)
                     }
                     concurrency = min(concurrency, max(1, pending.count + inFlight))
@@ -1951,10 +1981,10 @@ enum UnLAPIClient {
     }
 
     private static func initialSparseSegmentSizeBytes(fileSize: Int) -> Int {
-        // Larger segments than indexed chunks — fewer POSTs. Cap at 64 MiB for proxy safety.
+        // Fewer POSTs = faster Library → VPS grab. Cap at 64 MiB for proxy safety.
         let lastMbps = UserDefaults.standard.object(forKey: lastUploadMbpsKey) as? Double ?? 0
-        if lastMbps >= 10 { return 64 * 1024 * 1024 }
-        if lastMbps >= 5 { return 48 * 1024 * 1024 }
+        if lastMbps >= 8 { return 64 * 1024 * 1024 }
+        if lastMbps >= 4 { return 48 * 1024 * 1024 }
         if lastMbps >= 2 { return 32 * 1024 * 1024 }
         if lastMbps >= 1 { return 16 * 1024 * 1024 }
         if lastMbps > 0 { return 8 * 1024 * 1024 }
@@ -1965,10 +1995,11 @@ enum UnLAPIClient {
                 return 8 * 1024 * 1024
             }
             if path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
-                return fileSize >= 400 * 1024 * 1024 ? 48 * 1024 * 1024 : 32 * 1024 * 1024
+                // Prefer max segment on Wi‑Fi so the VPS grab fills the pipe quickly.
+                return fileSize >= 80 * 1024 * 1024 ? 64 * 1024 * 1024 : 48 * 1024 * 1024
             }
         }
-        return 32 * 1024 * 1024
+        return 48 * 1024 * 1024
     }
 
     private static func initialChunkSizeBytes(fileSize: Int) -> Int {

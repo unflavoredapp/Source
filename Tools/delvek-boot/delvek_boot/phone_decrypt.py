@@ -239,7 +239,9 @@ def _poll_and_pull(
     deadline = time.time() + timeout_s
     last: dict = {}
     pull_sent = False
-    poll_every = min(interval, 0.6)
+    last_pct_reported = -1
+    # Phone self-arms request-pull after FairPlay; bot still arms ASAP as recovery.
+    poll_every = min(interval, 0.25)
     while time.time() < deadline:
         last = api.get_decrypt_job(job_id)
         job = last.get("job") or {}
@@ -276,13 +278,24 @@ def _poll_and_pull(
             try:
                 request_pull(job_id)
                 pull_sent = True
-                poll_every = 0.35
+                poll_every = 0.25
             except StoreFetchError as e:
                 # Phone may not be awaiting yet; keep watching for the Library serve.
                 if progress:
                     progress(f"VPS grab retry: {e}")
                 pull_sent = False
-                poll_every = 0.5
+                poll_every = 0.35
+            if progress and pull_sent:
+                pct_raw = meta.get("uploadPercent")
+                try:
+                    pct = int(float(pct_raw)) if pct_raw is not None else None
+                except (TypeError, ValueError):
+                    pct = None
+                if pct is not None and pct != last_pct_reported and pct >= 0:
+                    last_pct_reported = pct
+                    progress(
+                        f"VPS grabbing decrypted IPA from phone Library… {pct}%"
+                    )
         time.sleep(poll_every)
     raise api.APIError(
         "decrypt timed out waiting for VPS Library pull",

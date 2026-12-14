@@ -143,6 +143,61 @@ class PhoneDecryptTests(unittest.TestCase):
             self.assertEqual(job.get("status"), "completed")
             self.assertTrue((job.get("meta") or {}).get("artifactReady"))
 
+    def test_poll_reports_upload_percent_while_grabbing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            artifacts = Path(td) / "artifacts"
+            artifacts.mkdir()
+            job_id = "job_pct"
+            state = {"n": 0}
+            lines: list[str] = []
+
+            def fake_get(_job_id):
+                state["n"] += 1
+                if state["n"] == 1:
+                    return {
+                        "job": {
+                            "id": job_id,
+                            "status": "running",
+                            "phase": "pulling",
+                            "meta": {
+                                "readyForPull": True,
+                                "vpsOwned": True,
+                                "uploadPercent": 42,
+                            },
+                        }
+                    }
+                (artifacts / f"{job_id}.ipa").write_bytes(b"PK\x03\x04" + b"d" * 120)
+                return {
+                    "job": {
+                        "id": job_id,
+                        "status": "completed",
+                        "phase": "uploaded",
+                        "meta": {"artifactReady": True, "uploadPercent": 100},
+                    }
+                }
+
+            with mock.patch.dict(
+                os.environ,
+                {"STORE_BOT_AS_CODE": "DB-TEST01-00", "STORE_BOT_ARTIFACTS_DIR": str(artifacts)},
+                clear=False,
+            ):
+                with mock.patch("delvek_boot.api.get_decrypt_job", side_effect=fake_get):
+                    with mock.patch.object(phone_decrypt, "request_pull", return_value={"ok": True}):
+                        phone_decrypt._poll_and_pull(
+                            job_id, timeout_s=5, progress=lines.append, interval=0.01
+                        )
+            joined = " ".join(lines)
+            self.assertIn("42%", joined)
+
+    def test_map_progress_includes_pull_percent(self) -> None:
+        from delvek_boot import tg_status
+
+        step, detail = tg_status.map_progress_to_step(
+            "VPS grabbing decrypted IPA from phone Library… 85%"
+        )
+        self.assertEqual(step, 1)
+        self.assertIn("85%", detail)
+
     def test_bot_downloads_then_phone_decrypts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
