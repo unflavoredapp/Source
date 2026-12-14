@@ -607,10 +607,9 @@ document.getElementById('sign-btn')?.addEventListener('click', () => {
         const signed = results.filter(r => r.success).length;
         updateStatus(signed ? `Signed ${signed}/${results.length}` : 'Signing failed');
 
-        // One app, one obvious next step — go straight to the install page
-        if (results.length === 1 && results[0].success && results[0].install_url) {
-            window.location.href = results[0].install_url;
-        }
+        // Do NOT auto-navigate to itms-services:// — from an http:// IP page Safari
+        // shows "Open this page in iTunes?" instead of the OTA install sheet.
+        // User taps ↓ Install (gesture) to get "host would like to install…".
     })
     .catch(error => {
         console.error('Sign error:', error);
