@@ -119,6 +119,13 @@ class StatusPanel:
             lines.append(f"<i>{_escape(self.detail)}</i>")
         return "\n".join(lines)
 
+    def _emit_safe(self, out: object) -> int | None:
+        """Never let Telegram status I/O abort the download/decrypt worker."""
+        try:
+            return self.emit(out)  # type: ignore[misc]
+        except Exception:
+            return None
+
     def _send_or_edit(self, *, force: bool = False, throttle_s: float = 0.35) -> int | None:
         now = time.time()
         if not force and self.message_id and (now - self._last_edit) < throttle_s:
@@ -134,7 +141,7 @@ class StatusPanel:
                 parse_mode=parse,
                 edit_message_id=self.message_id,
             )
-            mid = self.emit(out)
+            mid = self._emit_safe(out)
             if mid == -1 and self._custom_ok:
                 # Custom emoji rejected — fall back to unicode and retry once.
                 self._custom_ok = False
@@ -144,14 +151,18 @@ class StatusPanel:
                     parse_mode=parse,
                     edit_message_id=self.message_id,
                 )
-                mid = self.emit(out)
+                mid = self._emit_safe(out)
+            # Lost the bubble (deleted / too old) — start a fresh one.
+            if mid is None and self.message_id:
+                self.message_id = None
+                return self._send_or_edit(force=True)
             self._last_edit = time.time()
             return self.message_id if mid is None else mid
 
-        mid = self.emit(Outgoing(self.chat_id, text, parse_mode=parse))
+        mid = self._emit_safe(Outgoing(self.chat_id, text, parse_mode=parse))
         if mid == -1 and self._custom_ok:
             self._custom_ok = False
-            mid = self.emit(Outgoing(self.chat_id, self.render(), parse_mode=parse))
+            mid = self._emit_safe(Outgoing(self.chat_id, self.render(), parse_mode=parse))
         if isinstance(mid, int) and mid > 0:
             self.message_id = mid
         self._last_edit = time.time()

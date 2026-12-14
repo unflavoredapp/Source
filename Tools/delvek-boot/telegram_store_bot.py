@@ -55,8 +55,23 @@ def _api(token: str, method: str, *, body: bytes | None = None, content_type: st
     if content_type:
         headers["Content-Type"] = content_type
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=70) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=70) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        # Telegram returns JSON error bodies with HTTP 400; surface the description
+        # instead of the opaque "HTTP Error 400: Bad Request" from urllib.
+        raw = ""
+        try:
+            raw = e.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw else {}
+        except Exception:
+            data = {}
+        if isinstance(data, dict) and data.get("description"):
+            raise RuntimeError(f"telegram {method} failed: {data}") from e
+        raise RuntimeError(
+            f"telegram {method} failed: HTTP {e.code} {data or raw or e.reason}"
+        ) from e
     if not isinstance(data, dict) or not data.get("ok"):
         raise RuntimeError(f"telegram {method} failed: {data}")
     return data
