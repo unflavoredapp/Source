@@ -57,6 +57,30 @@ def string_session() -> str:
     return (os.environ.get("STORE_BOT_TG_SESSION") or os.environ.get("TG_SESSION") or "").strip()
 
 
+def normalize_channel_ref(raw: str) -> str:
+    """Normalize channel ids to Bot API ``-100…`` when possible.
+
+    Accepts ``-1004317220426``, ``1004317220426`` (minus omitted), bare
+    Telethon ids like ``4317220426``, @username, or invite links.
+    """
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith("@") or "://" in s or "t.me/" in s.lower():
+        return s
+    # Strip spaces / invisible junk from pasted ids.
+    compact = "".join(ch for ch in s if ch.isdigit() or ch == "-")
+    if compact.startswith("-100") and compact[4:].isdigit():
+        return compact
+    # User dropped the leading minus: 1004317220426 → -1004317220426
+    if compact.startswith("100") and compact.isdigit() and len(compact) >= 10:
+        return "-" + compact
+    # Bare channel/megagroup id → Bot API form
+    if compact.isdigit() and 5 <= len(compact) <= 14:
+        return f"-100{compact}"
+    return s
+
+
 def channel_ref(root: Path | None = None) -> str:
     env = (
         os.environ.get("STORE_BOT_TG_CHANNEL")
@@ -64,8 +88,8 @@ def channel_ref(root: Path | None = None) -> str:
         or ""
     ).strip()
     if env:
-        return env
-    return str(_file_config(root).get("channel") or "").strip()
+        return normalize_channel_ref(env)
+    return normalize_channel_ref(str(_file_config(root).get("channel") or "").strip())
 
 
 def channel_invite(root: Path | None = None) -> str:
@@ -76,7 +100,7 @@ async def resolve_channel_entity(client, channel: str, root: Path | None = None)
     """Resolve Bot API (-100…) / invite / @name into a Telethon entity."""
     from telethon.tl.types import PeerChannel
 
-    raw = str(channel or "").strip()
+    raw = normalize_channel_ref(channel)
     invite = channel_invite(root)
     last_err: Exception | None = None
     for candidate in (c for c in (invite, raw) if c):
