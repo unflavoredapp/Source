@@ -663,9 +663,7 @@ class StoreBot:
             f"{free} Free decrypts up to 4GB | rate 5 decrypts\n"
             f"{free} Free · No VIP\n"
             "We support\n"
-            "🇬🇧 UK · 🇦🇺 Australia · 🇨🇳 China · 🇹🇼 Taiwan\n"
-            "🇺🇸 USA · 🇳🇬 Nigeria · 🇹🇷 Turkey · 🇯🇵 Japan\n"
-            "🇨🇦 Canada · 🇮🇳 India · 🇫🇷 France · 🇰🇼 Kuwait"
+            "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇳🇬🇹🇷🇯🇵🇨🇦🇮🇳🇫🇷🇰🇼"
         )
 
     def _emit_welcome(self, chat: int, *, for_start: bool) -> None:
