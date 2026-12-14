@@ -155,7 +155,7 @@ export STORE_BOT_AS_CODE=DB-XXXXXX-XX          # Delvek Settings → license
 export STORE_BOT_DECRYPT_API=https://delvek.bot
 export STORE_BOT_DECRYPT=auto                  # auto | phone | ipadecrypt | off
 export STORE_BOT_ARTIFACTS_DIR=/opt/unl-license-api/data/artifacts
-# optional: STORE_BOT_ADMIN_CHATS=8488643900
+# optional extras (8488643900 is always an admin): STORE_BOT_ADMIN_CHATS=123,456
 ```
 
 Operator once: `/addaccount us you@icloud.com`. Arm **Website Decrypt Worker**, then paste App Store URLs (no chat `/login`).
