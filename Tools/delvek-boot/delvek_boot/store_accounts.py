@@ -11,6 +11,7 @@ import json
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -18,6 +19,27 @@ from typing import Iterable
 from .storefetch import StoreSession
 
 _EMAIL_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+# Default cool-downs after a failed Store attempt (shared VPS IP pressure).
+_DEFAULT_FAIL_COOLDOWN_S = 30 * 60
+_DEFAULT_LOCK_COOLDOWN_S = 6 * 60 * 60
+
+_LOCK_HINTS = (
+    "locked",
+    "disabled",
+    "too many",
+    "try again later",
+    "temporarily unavailable",
+    "account is not active",
+    "has been locked",
+    "has been disabled",
+    "rate limit",
+    "429",
+    "(-5000)",
+    "5000",
+    "auth/locked",
+    "itunes account",
+)
 
 
 @dataclass(frozen=True)
@@ -27,6 +49,7 @@ class PoolAccount:
     store_front: str
     account_id: str
     dsid: str = "ipatool"
+    cooldown_until: float = 0.0
 
     def as_session(self) -> StoreSession:
         return StoreSession(
@@ -41,6 +64,37 @@ class PoolAccount:
                 "country": self.country,
             },
         )
+
+    @property
+    def cooling_down(self) -> bool:
+        return float(self.cooldown_until or 0) > time.time()
+
+
+def is_apple_lock_error(exc: BaseException | str | None) -> bool:
+    """True when Apple signals lock / disable / rate-limit — stop cascading."""
+    text = str(exc or "").strip().lower()
+    if not text:
+        return False
+    return any(hint in text for hint in _LOCK_HINTS)
+
+
+def fail_cooldown_seconds(*, locked: bool) -> float:
+    if locked:
+        raw = (os.environ.get("STORE_BOT_LOCK_COOLDOWN_S") or "").strip()
+        default = _DEFAULT_LOCK_COOLDOWN_S
+    else:
+        raw = (os.environ.get("STORE_BOT_ACCOUNT_COOLDOWN_S") or "").strip()
+        default = _DEFAULT_FAIL_COOLDOWN_S
+    try:
+        return max(0.0, float(raw)) if raw else float(default)
+    except ValueError:
+        return float(default)
+
+
+def cross_storefront_fallback_enabled() -> bool:
+    """When false, only same-country pool accounts are tried for a URL."""
+    raw = (os.environ.get("STORE_BOT_CROSS_STOREFRONT") or "0").strip().lower()
+    return raw in ("1", "true", "yes", "on")
 
 
 # Subset of Apple.storeFrontCodeMap used for bot storefront routing.
@@ -261,6 +315,10 @@ class AccountPool:
             country = normalize_country(str(row.get("country") or "US")) or "US"
             if not email or "@" not in email:
                 continue
+            try:
+                cool = float(row.get("cooldownUntil") or 0)
+            except (TypeError, ValueError):
+                cool = 0.0
             out.append(
                 PoolAccount(
                     email=email,
@@ -268,6 +326,7 @@ class AccountPool:
                     store_front=str(row.get("storeFront") or store_front_for(country)),
                     account_id=account_id,
                     dsid=str(row.get("dsid") or "ipatool"),
+                    cooldown_until=cool,
                 )
             )
         return out
@@ -306,19 +365,69 @@ class AccountPool:
             replaced = False
             for i, existing in enumerate(rows):
                 if str(existing.get("email") or "").strip().lower() == email.lower():
+                    # Keep failure cool-down across re-add / storefront sync.
+                    for keep in ("cooldownUntil", "lastFailureAt", "lastFailure"):
+                        if keep in existing and keep not in row:
+                            row[keep] = existing[keep]
                     rows[i] = row
                     replaced = True
                     break
             if not replaced:
                 rows.append(row)
             self._write_index(rows)
+        try:
+            cool = float(row.get("cooldownUntil") or 0)
+        except (TypeError, ValueError):
+            cool = 0.0
         return PoolAccount(
             email=email,
             country=cc,
             store_front=sf,
             account_id=account_id,
             dsid=str(row["dsid"]),
+            cooldown_until=cool,
         )
+
+    def mark_failure(
+        self,
+        email: str,
+        *,
+        reason: str = "",
+        locked: bool = False,
+    ) -> float:
+        """Stamp a cool-down so the next jobs skip this Apple ID for a while."""
+        want = (email or "").strip().lower()
+        seconds = fail_cooldown_seconds(locked=locked)
+        until = time.time() + seconds if seconds > 0 else 0.0
+        with self._lock:
+            rows = self._read_index()
+            for row in rows:
+                if str(row.get("email") or "").strip().lower() != want:
+                    continue
+                row["lastFailureAt"] = time.time()
+                if reason:
+                    row["lastFailure"] = str(reason)[:240]
+                if until > float(row.get("cooldownUntil") or 0):
+                    row["cooldownUntil"] = until
+                self._write_index(rows)
+                return float(row.get("cooldownUntil") or 0)
+        return until
+
+    def mark_success(self, email: str) -> None:
+        want = (email or "").strip().lower()
+        with self._lock:
+            rows = self._read_index()
+            changed = False
+            for row in rows:
+                if str(row.get("email") or "").strip().lower() != want:
+                    continue
+                for key in ("cooldownUntil", "lastFailureAt", "lastFailure"):
+                    if key in row:
+                        row.pop(key, None)
+                        changed = True
+                break
+            if changed:
+                self._write_index(rows)
 
     def remove(self, email: str) -> bool:
         want = (email or "").strip().lower()
@@ -335,15 +444,24 @@ class AccountPool:
             return True
 
     def pick_for_country(self, country: str | None) -> list[PoolAccount]:
-        """Prefer matching storefront, then the rest (US first among leftovers)."""
-        accounts = self.list_accounts()
+        """Prefer matching storefront; skip cool-downs; optional cross-SF fallback."""
+        accounts = [a for a in self.list_accounts() if not a.cooling_down]
         if not accounts:
             return []
         want = normalize_country(country)
         matched = [a for a in accounts if a.country == want] if want else []
-        rest = [a for a in accounts if a not in matched]
+        if matched:
+            if not cross_storefront_fallback_enabled():
+                return matched
+            rest = [a for a in accounts if a not in matched]
+            rest.sort(key=lambda a: (0 if a.country == "US" else 1, a.email.lower()))
+            return matched + rest
+        # No same-country account: only fall back across storefronts when enabled.
+        if want and not cross_storefront_fallback_enabled():
+            return []
+        rest = list(accounts)
         rest.sort(key=lambda a: (0 if a.country == "US" else 1, a.email.lower()))
-        return matched + rest
+        return rest
 
     def import_legacy_session(
         self,
@@ -424,6 +542,11 @@ def format_account_list(accounts: Iterable[PoolAccount]) -> str:
     if not rows:
         return "No Apple IDs in the pool yet. Use /addaccount <CC> <email>."
     lines = ["Storefront Apple IDs:"]
+    now = time.time()
     for acc in rows:
-        lines.append(f"· {acc.country} — {acc.email}")
+        extra = ""
+        if acc.cooling_down:
+            mins = max(1, int((float(acc.cooldown_until) - now) / 60))
+            extra = f" (cooling ~{mins}m)"
+        lines.append(f"· {acc.country} — {acc.email}{extra}")
     return "\n".join(lines)

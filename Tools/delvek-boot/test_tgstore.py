@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -17,7 +18,7 @@ if str(_HERE) not in sys.path:
 
 from delvek_boot import store_accounts  # noqa: E402
 from delvek_boot.api import extract_country_code  # noqa: E402
-from delvek_boot.storefetch import StoreSession  # noqa: E402
+from delvek_boot.storefetch import StoreFetchError, StoreSession  # noqa: E402
 from delvek_boot import tg_status  # noqa: E402
 from delvek_boot.tgstore import (  # noqa: E402
     Incoming,
@@ -520,6 +521,94 @@ class TgStoreTests(unittest.TestCase):
             self.assertTrue(any("Added a@b.co" in (m.text or "") for m in out))
             pool = store_accounts.AccountPool(root).list_accounts()
             self.assertEqual(len(pool), 1)
+
+    def test_lock_error_stops_account_cascade(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            pool = store_accounts.AccountPool(root)
+            for email, cc in (("a@x.co", "US"), ("b@x.co", "US")):
+                pool.upsert(
+                    email=email,
+                    country=cc,
+                    session=StoreSession(
+                        email=email,
+                        dsid="ipatool",
+                        password_token="ipatool-session",
+                        store_front="143441-1,34",
+                    ),
+                )
+            tried: list[str] = []
+
+            def download(
+                session,
+                adam,
+                dest,
+                progress,
+                chat_id=None,
+                account_id=None,
+                version_id="",
+            ):
+                tried.append(session.email)
+                raise StoreFetchError("This Apple ID has been locked")
+
+            bot = StoreBot(
+                book,
+                lambda *_a, **_k: None,
+                download_fn=download,
+                spawn=False,
+                data_root=root,
+                out_dir=root / "out",
+            )
+            with mock.patch.dict(os.environ, {"STORE_BOT_ACCOUNT_COOLDOWN_S": "60"}):
+                bot._download_worker(
+                    next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS)),
+                    "389801252",
+                    country="US",
+                    candidates=pool.pick_for_country("US"),
+                    version_id="",
+                    version_string="1.0",
+                )
+            self.assertEqual(tried, ["a@x.co"])
+            cooled = [a for a in pool.list_accounts() if a.email == "a@x.co"][0]
+            self.assertTrue(cooled.cooling_down)
+
+    def test_pick_skips_cooldown_and_cross_storefront_off(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pool = store_accounts.AccountPool(root)
+            pool.upsert(
+                email="us@x.co",
+                country="US",
+                session=StoreSession(
+                    email="us@x.co",
+                    dsid="1",
+                    password_token="t",
+                    store_front="143441-1,34",
+                ),
+            )
+            pool.upsert(
+                email="fr@x.co",
+                country="FR",
+                session=StoreSession(
+                    email="fr@x.co",
+                    dsid="2",
+                    password_token="t",
+                    store_front="143442-1,34",
+                ),
+            )
+            pool.mark_failure("fr@x.co", reason="locked", locked=True)
+            with mock.patch.dict(os.environ, {"STORE_BOT_CROSS_STOREFRONT": "0"}):
+                self.assertEqual(
+                    [a.email for a in pool.pick_for_country("FR")],
+                    [],
+                )
+                self.assertEqual(
+                    [a.email for a in pool.pick_for_country("US")],
+                    ["us@x.co"],
+                )
+            self.assertTrue(store_accounts.is_apple_lock_error("account has been locked"))
+            self.assertFalse(store_accounts.is_apple_lock_error("license missing"))
 
 
 if __name__ == "__main__":
