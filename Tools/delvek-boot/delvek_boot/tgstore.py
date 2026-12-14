@@ -651,28 +651,33 @@ class StoreBot:
         )
 
     def _public_welcome_text(self) -> str:
+        # Unicode flags render as animated flag stickers on Telegram iOS/Android.
+        free = tg_status.free_emoji()
         return (
-            "Welcome to XIP\n"
-            "Paste an apps.apple.com URL\n"
-            "→ pick a version\n"
-            "→ decrypt\n"
-            "→ get your IPA\n"
+            f"<b>Welcome to XIP</b> {free}\n"
+            "Paste an <code>apps.apple.com</code> URL\n"
+            "🔢 → pick a version\n"
+            "🔓 → decrypt\n"
+            "📦 → get your IPA\n"
             "\n"
-            "Free decrypts up to 4GB | rate 5 decrypts\n"
-            "Free · No VIP\n"
-            "We support UK, Austria, Australia, China, Taiwan, USA, Nigeria, Turkey, "
-            "Japan, Canada, India, France, Kuwait"
+            f"{free} Free decrypts up to 4GB | rate 5 decrypts\n"
+            f"{free} Free · No VIP\n"
+            "We support\n"
+            "🇬🇧 UK · 🇦🇺 Australia · 🇨🇳 China · 🇹🇼 Taiwan\n"
+            "🇺🇸 USA · 🇳🇬 Nigeria · 🇹🇷 Turkey · 🇯🇵 Japan\n"
+            "🇨🇦 Canada · 🇮🇳 India · 🇫🇷 France · 🇰🇼 Kuwait"
         )
 
-    def _welcome_text(self, chat: int, *, for_start: bool) -> str:
-        public = self._public_welcome_text()
-        if not store_accounts.is_admin_chat(chat):
-            return public
+    def _emit_welcome(self, chat: int, *, for_start: bool) -> None:
         # /help always lists operator commands for admins.
         # /start only does when /welcomehelp on (default off).
-        if for_start and not store_accounts.welcome_commands_enabled(self.data_root):
-            return public
-        return self._operator_help_text()
+        use_ops = store_accounts.is_admin_chat(chat) and (
+            (not for_start) or store_accounts.welcome_commands_enabled(self.data_root)
+        )
+        if use_ops:
+            self.emit(Outgoing(chat, self._operator_help_text()))
+            return
+        self.emit(Outgoing(chat, self._public_welcome_text(), parse_mode="HTML"))
 
     def handle(self, msg: Incoming) -> None:
         text = (msg.text or "").strip()
@@ -711,10 +716,10 @@ class StoreBot:
         if cmd == "/start":
             # Clean welcome by default. Admins can opt into listing operator
             # slash commands on /start via /welcomehelp on (or use /help).
-            self.emit(Outgoing(chat, self._welcome_text(chat, for_start=True)))
+            self._emit_welcome(chat, for_start=True)
             return
         if cmd == "/help":
-            self.emit(Outgoing(chat, self._welcome_text(chat, for_start=False)))
+            self._emit_welcome(chat, for_start=False)
             return
         if cmd == "/welcomehelp":
             if not store_accounts.is_admin_chat(chat):
