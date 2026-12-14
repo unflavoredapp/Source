@@ -187,6 +187,9 @@ def format_versions_block(
     return "\n".join(lines)
 
 
+VERSION_PAGE_SIZE = 6
+
+
 def version_pick_callback_data(
     *,
     adam: str,
@@ -198,6 +201,20 @@ def version_pick_callback_data(
     cc = (store_accounts.normalize_country(country) or "US").upper()
     evid = "".join(ch for ch in str(version_id or "") if ch.isdigit())
     data = f"v:{adam_digits}:{cc}:{evid}"
+    return data[:64]
+
+
+def version_page_callback_data(
+    *,
+    adam: str,
+    country: str,
+    page: int,
+) -> str:
+    """Compact callback_data for version-list pagination."""
+    adam_digits = "".join(ch for ch in str(adam or "") if ch.isdigit())
+    cc = (store_accounts.normalize_country(country) or "US").upper()
+    page_n = max(0, int(page))
+    data = f"p:{adam_digits}:{cc}:{page_n}"
     return data[:64]
 
 
@@ -218,26 +235,52 @@ def parse_version_pick_callback(data: str) -> tuple[str, str, str] | None:
     return adam_digits, cc, evid_digits
 
 
+def parse_version_page_callback(data: str) -> tuple[str, str, int] | None:
+    """Parse ``p:{adam}:{CC}:{page}`` callback payloads."""
+    raw = str(data or "").strip()
+    if not raw.startswith("p:"):
+        return None
+    parts = raw.split(":")
+    if len(parts) != 4:
+        return None
+    _, adam, country, page_s = parts
+    adam_digits = "".join(ch for ch in adam if ch.isdigit())
+    cc = store_accounts.normalize_country(country) or ""
+    if not adam_digits or not cc or not str(page_s).isdigit():
+        return None
+    return adam_digits, cc, int(page_s)
+
+
 def version_picker_keyboard(
     versions: list[dict],
     *,
     adam: str,
     country: str,
-    limit: int = 16,
+    page: int = 0,
+    page_size: int = VERSION_PAGE_SIZE,
 ) -> dict:
-    """Inline keyboard: one button per App Store version (newest first)."""
-    rows: list[list[dict]] = []
-    shown = 0
-    for idx, row in enumerate(versions):
-        if shown >= max(1, int(limit)):
-            break
+    """Inline keyboard: up to ``page_size`` versions + Next/Prev when needed."""
+    clean: list[dict] = []
+    for row in versions:
         if not isinstance(row, dict):
             continue
         label = str(row.get("versionString") or "").strip()
         evid = str(row.get("versionId") or "").strip()
-        if not label or not evid:
-            continue
-        star = " ★" if idx == 0 else ""
+        if label and evid:
+            clean.append({"versionString": label, "versionId": evid})
+    size = max(1, int(page_size))
+    total = len(clean)
+    pages = max(1, (total + size - 1) // size) if total else 1
+    page_n = max(0, min(int(page), pages - 1))
+    start = page_n * size
+    chunk = clean[start : start + size]
+
+    rows: list[list[dict]] = []
+    for offset, row in enumerate(chunk):
+        global_idx = start + offset
+        label = str(row["versionString"])
+        evid = str(row["versionId"])
+        star = " ★" if global_idx == 0 else ""
         text = f"v{label}{star}"
         if len(text) > 64:
             text = text[:61] + "…"
@@ -251,8 +294,53 @@ def version_picker_keyboard(
                 ),
             }
         ])
-        shown += 1
+
+    if pages > 1:
+        nav: list[dict] = []
+        if page_n > 0:
+            nav.append({
+                "text": "‹ Prev",
+                "callback_data": version_page_callback_data(
+                    adam=adam, country=country, page=page_n - 1
+                ),
+            })
+        nav.append({"text": f"{page_n + 1}/{pages}", "callback_data": "p:noop"})
+        if page_n < pages - 1:
+            nav.append({
+                "text": "Next ›",
+                "callback_data": version_page_callback_data(
+                    adam=adam, country=country, page=page_n + 1
+                ),
+            })
+        rows.append(nav)
     return {"inline_keyboard": rows}
+
+
+def version_picker_caption(
+    *,
+    title: str,
+    versions: list[dict],
+    page: int = 0,
+    page_size: int = VERSION_PAGE_SIZE,
+) -> str:
+    total = len([v for v in versions if isinstance(v, dict) and v.get("versionString")])
+    size = max(1, int(page_size))
+    pages = max(1, (total + size - 1) // size) if total else 1
+    page_n = max(0, min(int(page), pages - 1))
+    latest = ""
+    for row in versions:
+        if isinstance(row, dict) and row.get("versionString"):
+            latest = str(row.get("versionString") or "").strip()
+            break
+    lines = [
+        (title or "").strip() or "App",
+        f"Pick a version ({total} available"
+        + (f", latest v{latest}" if latest else "")
+        + "):",
+    ]
+    if pages > 1:
+        lines.append(f"Page {page_n + 1}/{pages}")
+    return "\n".join(lines)
 
 
 def lookup_app_card(adam: str, country: str) -> dict:
@@ -640,9 +728,24 @@ class StoreBot:
         self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
 
     def handle_callback(self, msg: Incoming) -> None:
-        """Handle inline version-picker taps."""
+        """Handle inline version-picker taps and pagination."""
         chat = msg.chat_id
         data = str(msg.callback_data or "").strip()
+        if data == "p:noop":
+            return
+
+        page_parsed = parse_version_page_callback(data)
+        if page_parsed:
+            adam, country, page = page_parsed
+            self._show_version_page(
+                chat,
+                adam,
+                country=country,
+                page=page,
+                edit_message_id=msg.message_id or None,
+            )
+            return
+
         parsed = parse_version_pick_callback(data)
         if not parsed:
             self.emit(Outgoing(chat, "That version button expired — send the App Store URL again."))
@@ -651,6 +754,9 @@ class StoreBot:
             self.emit(Outgoing(chat, "Still working on the last request."))
             return
         adam, country, evid = parsed
+        # Picker goes away as soon as a version is chosen.
+        if msg.message_id:
+            self.emit(Outgoing(chat, delete_message_id=msg.message_id))
         # Resolve human version label from catalog when possible.
         versions = lookup_app_versions(adam, country=country)
         label = ""
@@ -683,27 +789,51 @@ class StoreBot:
             ))
             return
         cc = store_accounts.normalize_country(country) or candidates[0].country
+        self._show_version_page(chat, adam, country=cc, page=0, source_url=source_url)
+
+    def _show_version_page(
+        self,
+        chat: int,
+        adam: str,
+        *,
+        country: str,
+        page: int = 0,
+        edit_message_id: int | None = None,
+        source_url: str = "",
+    ) -> None:
+        cc = store_accounts.normalize_country(country) or "US"
         card = lookup_app_card(adam, cc)
         versions = card.get("versions") if isinstance(card.get("versions"), list) else []
         if not versions:
             versions = lookup_app_versions(adam, country=cc)
         if not versions:
             # No history — fall through to latest download.
-            self._start_download(chat, adam, country=cc, source_url=source_url)
+            if not edit_message_id:
+                self._start_download(chat, adam, country=cc, source_url=source_url)
             return
         title = str(card.get("trackName") or adam).strip() or adam
-        latest = str(versions[0].get("versionString") or card.get("version") or "").strip()
-        lines = [
-            title,
-            f"Pick a version ({len(versions)} available"
-            + (f", latest v{latest}" if latest else "")
-            + "):",
-        ]
-        keyboard = version_picker_keyboard(versions, adam=adam, country=cc, limit=16)
+        caption = version_picker_caption(
+            title=title,
+            versions=versions,
+            page=page,
+            page_size=VERSION_PAGE_SIZE,
+        )
+        keyboard = version_picker_keyboard(
+            versions,
+            adam=adam,
+            country=cc,
+            page=page,
+            page_size=VERSION_PAGE_SIZE,
+        )
         if not keyboard.get("inline_keyboard"):
             self._start_download(chat, adam, country=cc, source_url=source_url)
             return
-        self.emit(Outgoing(chat, "\n".join(lines), reply_markup=keyboard))
+        self.emit(Outgoing(
+            chat,
+            caption,
+            reply_markup=keyboard,
+            edit_message_id=edit_message_id,
+        ))
 
     def _begin_add_account(self, chat: int, arg: str) -> None:
         parts = [p for p in arg.split() if p]
