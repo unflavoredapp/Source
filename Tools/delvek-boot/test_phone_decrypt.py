@@ -330,9 +330,11 @@ class PhoneDecryptTests(unittest.TestCase):
                         1,
                         "https://apps.apple.com/us/app/example/id389801252",
                     ))
-            # No operator Apple ID pool yet — bot asks to /addaccount, not /login.
-            self.assertTrue(any("/addaccount" in (m.text or "") for m in out))
+            # No operator Apple ID pool yet — public users get a warm-up message,
+            # not /addaccount or /login hints.
+            self.assertFalse(any("/addaccount" in (m.text or "") for m in out))
             self.assertFalse(any("Sign in with /login" in (m.text or "") for m in out))
+            self.assertTrue(any("warming up" in (m.text or "").lower() for m in out))
 
     def test_missing_code_raises(self) -> None:
         with mock.patch.dict(

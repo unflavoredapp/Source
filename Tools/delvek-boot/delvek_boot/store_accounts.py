@@ -92,9 +92,13 @@ def account_slug(email: str) -> str:
     return base or "account"
 
 
+# Primary operator Telegram user id (always allowed; env can add more).
+DEFAULT_ADMIN_CHAT_IDS = frozenset({8488643900})
+
+
 def admin_chat_ids() -> set[int]:
+    out: set[int] = set(DEFAULT_ADMIN_CHAT_IDS)
     raw = (os.environ.get("STORE_BOT_ADMIN_CHATS") or "").strip()
-    out: set[int] = set()
     for part in raw.replace(";", ",").split(","):
         part = part.strip()
         if not part:
@@ -107,11 +111,7 @@ def admin_chat_ids() -> set[int]:
 
 
 def is_admin_chat(chat_id: int) -> bool:
-    admins = admin_chat_ids()
-    if not admins:
-        # Private operator bot: allow account management when unset.
-        return True
-    return int(chat_id) in admins
+    return int(chat_id) in admin_chat_ids()
 
 
 class AccountPool:
