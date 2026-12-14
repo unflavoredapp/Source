@@ -19,6 +19,14 @@ from delvek_boot.tgstore import branded_ipa_name, result_card_caption, result_ca
 
 
 class TgUserSendTests(unittest.TestCase):
+    def test_upload_workers_clamped(self) -> None:
+        from delvek_boot import tg_fast_upload
+
+        with mock.patch.dict(os.environ, {"STORE_BOT_TG_UPLOAD_WORKERS": "99"}, clear=False):
+            self.assertEqual(tg_fast_upload.upload_workers(), 16)
+        with mock.patch.dict(os.environ, {"STORE_BOT_TG_UPLOAD_WORKERS": "0"}, clear=False):
+            self.assertEqual(tg_fast_upload.upload_workers(), 1)
+
     def test_normalize_channel_ref(self) -> None:
         self.assertEqual(
             tg_user_send.normalize_channel_ref("-1004317220426"),

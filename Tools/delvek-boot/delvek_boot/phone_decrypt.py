@@ -124,7 +124,15 @@ def stage_encrypted(job_id: str, encrypted: Path, *, progress: ProgressFn | None
     dest = artifacts_dir() / f"{job_id}.encrypted.ipa"
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(encrypted, dest)
+        if dest.exists():
+            try:
+                dest.unlink()
+            except OSError:
+                pass
+        try:
+            os.link(encrypted, dest)
+        except OSError:
+            shutil.copy2(encrypted, dest)
         if progress:
             progress(f"Staged encrypted IPA for phone ({dest.stat().st_size // (1024 * 1024)} MB)")
         return
@@ -283,12 +291,20 @@ def _poll_and_pull(
 
 
 def take_local_artifact(job_id: str, dest: Path) -> Path | None:
-    """If VPS shares the API artifacts dir, copy decrypted IPA without HTTP."""
+    """If VPS shares the API artifacts dir, hard-link (or copy) without HTTP."""
     src = artifacts_dir() / f"{job_id}.ipa"
     try:
         if src.is_file() and src.stat().st_size > 64:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
+            if dest.exists():
+                try:
+                    dest.unlink()
+                except OSError:
+                    pass
+            try:
+                os.link(src, dest)
+            except OSError:
+                shutil.copy2(src, dest)
             return dest
     except OSError:
         return None

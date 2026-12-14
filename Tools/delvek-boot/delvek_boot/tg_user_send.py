@@ -252,14 +252,31 @@ def _upload_to_channel_locked(
                     upload_path = tmp
 
             try:
-                message = await client.send_file(
-                    entity,
-                    str(upload_path),
-                    caption=None,
-                    force_document=True,
-                    allow_cache=False,
-                    thumb=str(thumb_path) if thumb_path else None,
-                )
+                from . import tg_fast_upload
+
+                try:
+                    uploaded = await tg_fast_upload.upload_file_parallel(
+                        client,
+                        Path(upload_path),
+                    )
+                    message = await client.send_file(
+                        entity,
+                        uploaded,
+                        caption=None,
+                        force_document=True,
+                        allow_cache=False,
+                        thumb=str(thumb_path) if thumb_path else None,
+                    )
+                except Exception:
+                    # Parallel path failed — fall back to stock serial upload.
+                    message = await client.send_file(
+                        entity,
+                        str(upload_path),
+                        caption=None,
+                        force_document=True,
+                        allow_cache=False,
+                        thumb=str(thumb_path) if thumb_path else None,
+                    )
             finally:
                 if tmp is not None and tmp != path and tmp.exists():
                     try:
