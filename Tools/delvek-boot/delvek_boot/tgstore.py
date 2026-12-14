@@ -535,6 +535,27 @@ class SessionBook:
                 self._step.pop(chat_id, None)
 
 
+_DOWNLOAD_GATE: threading.Semaphore | None = None
+_DOWNLOAD_GATE_LOCK = threading.Lock()
+
+
+def _download_concurrency() -> int:
+    raw = (os.environ.get("STORE_BOT_DOWNLOAD_CONCURRENCY") or "1").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 1
+
+
+def download_gate() -> threading.Semaphore:
+    """Serialize App Store downloads so one VPS IP does not stampede Apple."""
+    global _DOWNLOAD_GATE
+    with _DOWNLOAD_GATE_LOCK:
+        if _DOWNLOAD_GATE is None:
+            _DOWNLOAD_GATE = threading.Semaphore(_download_concurrency())
+        return _DOWNLOAD_GATE
+
+
 def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
     """Build account-pool login/download callables (ipatool SAP by default)."""
     root = Path(data_root)
@@ -589,18 +610,23 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
         version_id: str = "",
     ) -> Path:
         evid = str(version_id or "").strip()
-        if ipatool_fetch.is_ipatool_session(session) and ipatool_fetch.available():
-            return ipatool_fetch.download(
-                session,
-                adam_id,
-                dest,
-                root=root,
-                chat_id=chat_id,
-                account_id=account_id,
-                progress=progress,
-                external_version_id=evid,
-            )
-        return download_ipa(session, adam_id, evid, dest, progress=progress)
+        gate = download_gate()
+        gate.acquire()
+        try:
+            if ipatool_fetch.is_ipatool_session(session) and ipatool_fetch.available():
+                return ipatool_fetch.download(
+                    session,
+                    adam_id,
+                    dest,
+                    root=root,
+                    chat_id=chat_id,
+                    account_id=account_id,
+                    progress=progress,
+                    external_version_id=evid,
+                )
+            return download_ipa(session, adam_id, evid, dest, progress=progress)
+        finally:
+            gate.release()
 
     return login_fn, download_fn
 
@@ -850,13 +876,7 @@ class StoreBot:
     ) -> None:
         candidates = self.pool.pick_for_country(country)
         if not candidates:
-            if store_accounts.is_admin_chat(chat):
-                self.emit(Outgoing(
-                    chat,
-                    "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…",
-                ))
-            else:
-                self.emit(Outgoing(chat, "Bot is warming up — try again shortly."))
+            self.emit(Outgoing(chat, self._no_pool_account_message(chat, country)))
             return
         cc = store_accounts.normalize_country(country) or candidates[0].country
         self._show_version_page(chat, adam, country=cc, page=0, source_url=source_url)
@@ -1076,6 +1096,24 @@ class StoreBot:
             return phone_decrypt.available()
         return False
 
+    def _no_pool_account_message(self, chat: int, country: str | None) -> str:
+        if not store_accounts.is_admin_chat(chat):
+            return "Bot is warming up — try again shortly."
+        accounts = self.pool.list_accounts()
+        if not accounts:
+            return "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…"
+        cooling = [a for a in accounts if a.cooling_down]
+        if cooling and len(cooling) == len(accounts):
+            return (
+                "All pool Apple IDs are cooling down after Store failures "
+                "(shared IP lock risk). Try again later, or /accounts."
+            )
+        cc = store_accounts.normalize_country(country) or "?"
+        return (
+            f"No ready Apple ID for storefront {cc} "
+            "(others may be cooling down). Add one with /addaccount or wait."
+        )
+
     def _start_download(
         self,
         chat: int,
@@ -1088,13 +1126,7 @@ class StoreBot:
     ) -> None:
         candidates = self.pool.pick_for_country(country)
         if not candidates:
-            if store_accounts.is_admin_chat(chat):
-                self.emit(Outgoing(
-                    chat,
-                    "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…",
-                ))
-            else:
-                self.emit(Outgoing(chat, "Bot is warming up — try again shortly."))
+            self.emit(Outgoing(chat, self._no_pool_account_message(chat, country)))
             return
         self.book.set_step(chat, "busy")
         cc = store_accounts.normalize_country(country) or candidates[0].country
@@ -1432,9 +1464,21 @@ class StoreBot:
                         except TypeError:
                             self.download_fn(session, adam, dest, progress)
                     used = acc
+                    self.pool.mark_success(acc.email)
                     break
                 except StoreFetchError as e:
                     last_error = e
+                    locked = store_accounts.is_apple_lock_error(e)
+                    self.pool.mark_failure(
+                        acc.email,
+                        reason=str(e),
+                        locked=locked,
+                    )
+                    if locked:
+                        status.set_detail(
+                            f"{acc.country} locked/rate-limited — stopping"
+                        )
+                        break
                     status.set_detail(f"{acc.country} failed — trying next…")
                     continue
             if used is None:
