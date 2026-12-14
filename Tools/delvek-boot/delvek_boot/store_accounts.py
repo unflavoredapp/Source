@@ -328,6 +328,130 @@ def set_welcome_commands_enabled(root: Path, enabled: bool) -> bool:
     return bool(enabled)
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return default
+
+
+def login_safety_enabled() -> bool:
+    raw = (os.environ.get("STORE_BOT_LOGIN_SAFETY") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def require_proxy_for_login(root: Path) -> bool:
+    """Block Apple ID login when no egress proxy pool is configured."""
+    raw = (os.environ.get("STORE_BOT_REQUIRE_PROXY") or "1").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    # auto: require only when a proxy list exists
+    return bool(load_proxy_pool(root))
+
+
+def login_safety_limits() -> dict[str, int]:
+    return {
+        # Partner guidance: 1–2 accounts, not 8 in a burst.
+        "min_gap_s": _env_int("STORE_BOT_LOGIN_MIN_GAP_S", 20 * 60),
+        "max_per_hour": _env_int("STORE_BOT_LOGIN_MAX_PER_HOUR", 2),
+        "max_per_day": _env_int("STORE_BOT_LOGIN_MAX_PER_DAY", 4),
+    }
+
+
+def _login_attempt_times(root: Path) -> list[float]:
+    settings = load_bot_settings(root)
+    raw = settings.get("loginAttempts")
+    if not isinstance(raw, list):
+        return []
+    out: list[float] = []
+    for item in raw:
+        try:
+            out.append(float(item))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def record_login_attempt(root: Path) -> None:
+    """Stamp a Store login attempt (success or Apple challenge counts)."""
+    now = time.time()
+    keep_after = now - (48 * 3600)
+    times = [t for t in _login_attempt_times(root) if t >= keep_after]
+    times.append(now)
+    settings = load_bot_settings(root)
+    settings["loginAttempts"] = times
+    save_bot_settings(root, settings)
+
+
+def check_login_safety(root: Path) -> str | None:
+    """Return a human block reason, or None if login may proceed."""
+    root = Path(root)
+    if not login_safety_enabled():
+        return None
+    if require_proxy_for_login(root) and not load_proxy_pool(root):
+        return (
+            "Safety lock: no SOCKS5/HTTP proxies configured. "
+            "Add them to proxies.txt (or STORE_BOT_PROXIES), then /proxies assign. "
+            "Override with STORE_BOT_REQUIRE_PROXY=0 only if you accept VPS-IP lock risk."
+        )
+    limits = login_safety_limits()
+    times = _login_attempt_times(root)
+    now = time.time()
+    if times and limits["min_gap_s"] > 0:
+        gap = now - max(times)
+        if gap < limits["min_gap_s"]:
+            wait = int(limits["min_gap_s"] - gap)
+            mins = max(1, (wait + 59) // 60)
+            return (
+                f"Safety lock: wait ~{mins}m between Apple ID logins "
+                f"(min gap {limits['min_gap_s'] // 60}m). "
+                "This is what burned the pool on one IP."
+            )
+    hour_ago = now - 3600
+    day_ago = now - 86400
+    per_hour = sum(1 for t in times if t >= hour_ago)
+    per_day = sum(1 for t in times if t >= day_ago)
+    if limits["max_per_hour"] and per_hour >= limits["max_per_hour"]:
+        return (
+            f"Safety lock: max {limits['max_per_hour']} Apple ID login(s) per hour "
+            f"(already {per_hour}). Slow down."
+        )
+    if limits["max_per_day"] and per_day >= limits["max_per_day"]:
+        return (
+            f"Safety lock: max {limits['max_per_day']} Apple ID login(s) per day "
+            f"(already {per_day}). Try again tomorrow."
+        )
+    return None
+
+
+def format_login_safety(root: Path) -> str:
+    limits = login_safety_limits()
+    times = _login_attempt_times(root)
+    now = time.time()
+    per_hour = sum(1 for t in times if t >= now - 3600)
+    per_day = sum(1 for t in times if t >= now - 86400)
+    proxy_n = len(load_proxy_pool(root))
+    lines = [
+        f"Login safety: {'ON' if login_safety_enabled() else 'OFF'}",
+        f"Require proxy: {'ON' if require_proxy_for_login(root) else 'OFF'} "
+        f"({proxy_n} configured)",
+        f"Min gap: {limits['min_gap_s'] // 60}m",
+        f"Max / hour: {per_hour}/{limits['max_per_hour']}",
+        f"Max / day: {per_day}/{limits['max_per_day']}",
+    ]
+    block = check_login_safety(root)
+    if block:
+        lines.append(f"Blocked now: {block}")
+    else:
+        lines.append("Status: login allowed")
+    return "\n".join(lines)
+
+
 class AccountPool:
     """JSON index + per-account ipatool state under the bot data root."""
 
