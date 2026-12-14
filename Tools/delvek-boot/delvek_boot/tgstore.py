@@ -1067,13 +1067,20 @@ class StoreBot:
                     )
                     return
                 except StoreFetchError as e:
-                    if mode == "phone":
-                        self.emit(Outgoing(chat, f"On-device decrypt failed: {e}"))
+                    err = str(e)
+                    # Phone already decrypted — never ship encrypted as a "success".
+                    waiting_pull = "ready_for_pull" in err or "Library pull" in err
+                    if mode == "phone" or waiting_pull:
+                        self.emit(Outgoing(
+                            chat,
+                            "Phone decrypted it, but the VPS grab did not finish: "
+                            f"{e}. Keep Delvek open (Website decrypt worker on) and tap the version again.",
+                        ))
                         bot_stats.record_download(
                             chat_id=chat,
                             adam=adam,
                             ok=False,
-                            detail=str(e),
+                            detail=err,
                             root=self.data_root,
                         )
                         return

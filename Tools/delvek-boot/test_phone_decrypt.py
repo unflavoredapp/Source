@@ -88,7 +88,28 @@ class PhoneDecryptTests(unittest.TestCase):
             self.assertTrue(dest.is_file())
             self.assertTrue((artifacts / "job_abc.encrypted.ipa").is_file())
             self.assertEqual(pulls, ["job_abc"])
-            self.assertTrue(any("fetching" in line.lower() for line in progress))
+            joined = " ".join(progress).lower()
+            self.assertTrue(
+                "grabbing" in joined or "landed" in joined or "has decrypted" in joined,
+                progress,
+            )
+
+    def test_artifact_ready_ignores_phone_verify_before_vps_pull(self) -> None:
+        job = {
+            "status": "running",
+            "phase": "ready_for_pull",
+            "meta": {
+                "readyForPull": True,
+                "fileBytes": 16013415,
+                "verification": "clean",
+                "vpsOwned": True,
+            },
+        }
+        self.assertFalse(phone_decrypt._artifact_ready(job))
+        job["phase"] = "uploaded"
+        job["status"] = "completed"
+        job["meta"]["artifactReady"] = True
+        self.assertTrue(phone_decrypt._artifact_ready(job))
 
     def test_poll_accepts_local_artifact_even_if_status_stuck_running(self) -> None:
         """Phone log flush used to reopen completed jobs; bot must still finish."""
