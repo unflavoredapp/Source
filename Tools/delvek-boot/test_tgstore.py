@@ -188,6 +188,49 @@ class TgStoreTests(unittest.TestCase):
             self.assertIn(2, deleted)
             self.assertTrue(any("Added me@icloud.com" in (m.text or "") for m in out))
 
+    def test_addaccount_detects_france_storefront(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+
+            def login(
+                email,
+                password,
+                code="",
+                progress=None,
+                otp_prompt=None,
+                chat_id=None,
+                account_id=None,
+                country="US",
+            ):
+                return StoreSession(
+                    email=email,
+                    dsid="10441103594",
+                    password_token="token-value",
+                    store_front="143442-2,34",
+                    guid=f"ipatool-account:{account_id}",
+                    raw={"backend": "ipatool", "account_id": account_id, "country": country},
+                )
+
+            bot = StoreBot(
+                book,
+                out.append,
+                login_fn=login,
+                download_fn=lambda *a, **k: Path(td),
+                spawn=False,
+                data_root=root,
+            )
+            admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
+            bot.handle(Incoming(admin, 1, "/addaccount delvek_appfr@jaipas.lu"))
+            self.assertTrue(any("detected after sign-in" in (m.text or "") for m in out))
+            bot.handle(Incoming(admin, 2, "s3cret-password"))
+            pool = store_accounts.AccountPool(root).list_accounts()
+            self.assertEqual(len(pool), 1)
+            self.assertEqual(pool[0].country, "FR")
+            self.assertTrue(pool[0].store_front.startswith("143442"))
+            self.assertTrue(any("storefront FR" in (m.text or "") for m in out))
+
     def test_url_offers_version_picker_then_downloads(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
