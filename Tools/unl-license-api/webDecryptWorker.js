@@ -1184,8 +1184,8 @@ module.exports = function mountWebDecryptWorker(deps) {
   });
 
   /**
-   * VPS asks for the decrypted IPA. Phone long-polls await-pull and only then streams.
-   * Auth: job owner license or admin.
+   * Arm the Library IPA pull gate. Phone self-arms right after FairPlay (seconds);
+   * store-bot may also POST (idempotent recovery). Auth: job owner license or admin.
    */
   app.post(['/v1/jobs/:id/request-pull', '/jobs/:id/request-pull'], (req, res) => {
     const id = String(req.params.id || '').trim();
@@ -1231,8 +1231,8 @@ module.exports = function mountWebDecryptWorker(deps) {
   });
 
   /**
-   * Phone long-polls here after decrypt. Returns only when VPS POSTs request-pull.
-   * Auth: job owner license.
+   * Optional long-poll after decrypt. Usually returns immediately because the phone
+   * (or bot) already POSTed request-pull. Auth: job owner license.
    */
   function pullAlreadyRequested(job, id) {
     if (pullRequested.get(id)) return true;

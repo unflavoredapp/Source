@@ -3,9 +3,9 @@ import Foundation
 /// Hands a FairPlay IPA to the VPS the same way Signing grabs Library files:
 /// scan `Documents/Decrypted`, see the finished IPA, then let the VPS pull it.
 ///
-/// The phone never starts an upload on its own for VPS-owned jobs. It only
-/// offers the folder file and, when the VPS calls `request-pull`, serves that
-/// local path into the artifact sink (NAT-safe pull).
+/// After FairPlay the phone offers the Library path and arms `request-pull`
+/// immediately so the VPS grab / Library serve starts in seconds (NAT-safe).
+/// The store-bot may also POST `request-pull` (idempotent recovery).
 enum WebDecryptArtifactHandoff {
     struct Request {
         let jobId: String
@@ -69,7 +69,7 @@ enum WebDecryptArtifactHandoff {
         return preferred
     }
 
-    /// Offer the Decrypted-folder IPA; for VPS jobs wait until VPS pulls, then serve.
+    /// Offer the Decrypted-folder IPA; for VPS jobs arm pull immediately, then serve.
     static func offerAndServePull(
         _ request: Request,
         onStatus: @MainActor (String) -> Void
@@ -79,13 +79,13 @@ enum WebDecryptArtifactHandoff {
             .map(Int64.init) ?? request.fileBytes
 
         if request.vpsOwned {
-            await onStatus("Decrypted in Library · waiting for VPS to grab \(request.displayFileName)…")
+            await onStatus("Decrypted in Library · VPS grabbing \(request.displayFileName)…")
             _ = await UnLAPIClient.patchJob(
                 id: request.jobId,
                 phase: "ready_for_pull",
                 status: "running",
                 meta: [
-                    "progressMessage": "Decrypted in Library · waiting for VPS to grab \(request.displayFileName)",
+                    "progressMessage": "Decrypted in Library · VPS grabbing \(request.displayFileName)",
                     "progressPercent": 98,
                     "readyForPull": true,
                     "vpsOwned": true,
@@ -96,22 +96,33 @@ enum WebDecryptArtifactHandoff {
                 ]
             )
 
-            var pullAction: String?
-            let deadline = Date().addingTimeInterval(30 * 60)
-            while Date() < deadline {
-                pullAction = await UnLAPIClient.awaitVPSPull(
-                    id: request.jobId,
-                    code: request.code,
-                    timeoutMs: 15_000
-                )
-                if pullAction == "stream" { break }
-                if let current = await UnLAPIClient.fetchJob(id: request.jobId),
-                   ["failed", "cancelled", "completed"].contains((current.status ?? "").lowercased()) {
-                    break
+            // Self-arm the pull gate the instant Library has the IPA — do not idle
+            // waiting for the bot's poll loop before serving bytes to the VPS.
+            var armed = await UnLAPIClient.requestPull(id: request.jobId, code: request.code)
+            if !armed {
+                let deadline = Date().addingTimeInterval(2 * 60)
+                while Date() < deadline {
+                    if await UnLAPIClient.requestPull(id: request.jobId, code: request.code) {
+                        armed = true
+                        break
+                    }
+                    let pullAction = await UnLAPIClient.awaitVPSPull(
+                        id: request.jobId,
+                        code: request.code,
+                        timeoutMs: 5_000
+                    )
+                    if pullAction == "stream" {
+                        armed = true
+                        break
+                    }
+                    if let current = await UnLAPIClient.fetchJob(id: request.jobId),
+                       ["failed", "cancelled", "completed"].contains((current.status ?? "").lowercased()) {
+                        break
+                    }
                 }
             }
 
-            guard pullAction == "stream" else {
+            guard armed else {
                 _ = await UnLAPIClient.patchJob(
                     id: request.jobId,
                     phase: "pull_timeout",
@@ -167,7 +178,7 @@ enum WebDecryptArtifactHandoff {
         )
     }
 
-    /// Serve bytes from the Library/Decrypted file after the VPS has asked (or classic upload).
+    /// Serve bytes from the Library/Decrypted file after the VPS pull gate is armed.
     private static func serveFolderFile(
         jobId: String,
         code: String,

@@ -191,12 +191,17 @@ def map_progress_to_step(line: str) -> tuple[int | None, str]:
         return 0, "Storefront…"
     if "ipatool download" in low or "download" in low and "evid" in low:
         return 0, ""
+    if "grabbing decrypted" in low or "fetching decrypted" in low or "library pull" in low:
+        pct = ""
+        for token in raw.replace("%", " % ").split():
+            if token.isdigit():
+                pct = f" {token}%"
+                break
+        return 1, f"Pulling from phone…{pct}"
     if "ipa " in low and "%" in low:
         return 0, raw
     if "queuing" in low or "staged encrypted" in low or "waiting for phone" in low:
         return 1, ""
-    if "grabbing decrypted" in low or "fetching decrypted" in low or "library pull" in low:
-        return 1, "Pulling from phone…"
     if "has decrypted ipa" in low or "artifact" in low:
         return 2, ""
     if "channel" in low and ("upload" in low or "cached" in low):
