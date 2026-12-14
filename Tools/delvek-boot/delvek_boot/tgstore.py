@@ -634,6 +634,46 @@ class StoreBot:
         self.pool = store_accounts.AccountPool(self.data_root)
         store_accounts.migrate_legacy_chat_sessions(self.data_root)
 
+    def _operator_help_text(self) -> str:
+        flow = (
+            "Paste an apps.apple.com URL → pick a version → VPS downloads via "
+            "our storefront Apple ID → phone FairPlay decrypts → VPS uploads.\n"
+            if phone_decrypt.available()
+            else "Paste an apps.apple.com URL → pick a version (no per-user /login).\n"
+        )
+        return (
+            flow
+            + "/accounts — list storefront Apple IDs\n"
+            + "/addaccount <CC> <email> — add an Apple ID (operator)\n"
+            + "/removeaccount <email> — drop an Apple ID\n"
+            + "/cancel — abort add-account\n"
+            + "/welcomehelp on|off — show operator commands on /start"
+        )
+
+    def _public_welcome_text(self) -> str:
+        return (
+            "Welcome to XIP\n"
+            "Paste an apps.apple.com URL\n"
+            "→ pick a version\n"
+            "→ decrypt\n"
+            "→ get your IPA\n"
+            "\n"
+            "Free decrypts up to 4GB | rate 5 decrypts\n"
+            "Free · No VIP\n"
+            "We support UK, Austria, Australia, China, Taiwan, USA, Nigeria, Turkey, "
+            "Japan, Canada, India, France, Kuwait"
+        )
+
+    def _welcome_text(self, chat: int, *, for_start: bool) -> str:
+        public = self._public_welcome_text()
+        if not store_accounts.is_admin_chat(chat):
+            return public
+        # /help always lists operator commands for admins.
+        # /start only does when /welcomehelp on (default off).
+        if for_start and not store_accounts.welcome_commands_enabled(self.data_root):
+            return public
+        return self._operator_help_text()
+
     def handle(self, msg: Incoming) -> None:
         text = (msg.text or "").strip()
         chat = msg.chat_id
@@ -668,33 +708,50 @@ class StoreBot:
             return
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@", 1)[0].lower()
-        if cmd in ("/start", "/help"):
-            phone = (
-                "Paste an apps.apple.com URL → pick a version → VPS downloads via "
-                "our storefront Apple ID → phone FairPlay decrypts → VPS uploads.\n"
-                if phone_decrypt.available()
-                else "Paste an apps.apple.com URL → pick a version (no per-user /login).\n"
-            )
-            self.emit(Outgoing(
-                chat,
-                phone
-                + "/accounts — list storefront Apple IDs\n"
-                + "/addaccount <CC> <email> — add an Apple ID (operator)\n"
-                + "/removeaccount <email> — drop an Apple ID\n"
-                + "/cancel — abort add-account",
-            ))
+        if cmd == "/start":
+            # Clean welcome by default. Admins can opt into listing operator
+            # slash commands on /start via /welcomehelp on (or use /help).
+            self.emit(Outgoing(chat, self._welcome_text(chat, for_start=True)))
+            return
+        if cmd == "/help":
+            self.emit(Outgoing(chat, self._welcome_text(chat, for_start=False)))
+            return
+        if cmd == "/welcomehelp":
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
+            flag = arg.strip().lower()
+            if flag in ("on", "1", "true", "yes"):
+                store_accounts.set_welcome_commands_enabled(self.data_root, True)
+                self.emit(Outgoing(chat, "Welcome will list operator commands. /start to preview."))
+            elif flag in ("off", "0", "false", "no"):
+                store_accounts.set_welcome_commands_enabled(self.data_root, False)
+                self.emit(Outgoing(chat, "Welcome commands hidden. Use /help when you need them."))
+            else:
+                on = store_accounts.welcome_commands_enabled(self.data_root)
+                self.emit(Outgoing(
+                    chat,
+                    f"Welcome commands are {'on' if on else 'off'}. "
+                    "Usage: /welcomehelp on|off",
+                ))
             return
         if cmd == "/cancel":
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
             self.book.set_step(chat, "")
             self.book.clear_otp(chat)
             self.emit(Outgoing(chat, "Cancelled."))
             return
         if cmd in ("/accounts", "/whoami"):
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
             self.emit(Outgoing(chat, store_accounts.format_account_list(self.pool.list_accounts())))
             return
         if cmd == "/removeaccount":
             if not store_accounts.is_admin_chat(chat):
-                self.emit(Outgoing(chat, "Only an operator chat can remove Apple IDs."))
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
                 return
             email = arg.strip()
             if "@" not in email:
@@ -707,12 +764,15 @@ class StoreBot:
             return
         if cmd in ("/addaccount", "/login"):
             if not store_accounts.is_admin_chat(chat):
-                self.emit(Outgoing(chat, "Only an operator chat can add Apple IDs."))
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
                 return
             self._begin_add_account(chat, arg.strip())
             return
         # Legacy no-op: per-chat logout is unused with the shared pool.
         if cmd == "/logout":
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
             self.book.clear_session(chat)
             self.book.set_step(chat, "")
             self.emit(Outgoing(
@@ -783,10 +843,13 @@ class StoreBot:
     ) -> None:
         candidates = self.pool.pick_for_country(country)
         if not candidates:
-            self.emit(Outgoing(
-                chat,
-                "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…",
-            ))
+            if store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(
+                    chat,
+                    "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…",
+                ))
+            else:
+                self.emit(Outgoing(chat, "Bot is warming up — try again shortly."))
             return
         cc = store_accounts.normalize_country(country) or candidates[0].country
         self._show_version_page(chat, adam, country=cc, page=0, source_url=source_url)
@@ -989,10 +1052,13 @@ class StoreBot:
     ) -> None:
         candidates = self.pool.pick_for_country(country)
         if not candidates:
-            self.emit(Outgoing(
-                chat,
-                "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…",
-            ))
+            if store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(
+                    chat,
+                    "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…",
+                ))
+            else:
+                self.emit(Outgoing(chat, "Bot is warming up — try again shortly."))
             return
         self.book.set_step(chat, "busy")
         cc = store_accounts.normalize_country(country) or candidates[0].country

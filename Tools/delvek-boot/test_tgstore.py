@@ -175,8 +175,9 @@ class TgStoreTests(unittest.TestCase):
                 spawn=False,
                 data_root=root,
             )
-            bot.handle(Incoming(7, 1, "/addaccount us me@icloud.com"))
-            bot.handle(Incoming(7, 2, "s3cret-password"))
+            admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
+            bot.handle(Incoming(admin, 1, "/addaccount us me@icloud.com"))
+            bot.handle(Incoming(admin, 2, "s3cret-password"))
             self.assertEqual(seen["password"], "s3cret-password")
             self.assertEqual(seen["country"], "US")
             pool = store_accounts.AccountPool(root).list_accounts()
@@ -358,7 +359,7 @@ class TgStoreTests(unittest.TestCase):
                 "v2.6",
             )
 
-    def test_url_without_pool_asks_for_addaccount(self) -> None:
+    def test_url_without_pool_hides_addaccount_from_public(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             book = SessionBook(root / "sessions")
@@ -369,7 +370,55 @@ class TgStoreTests(unittest.TestCase):
                 1,
                 "https://apps.apple.com/us/app/example/id389801252",
             ))
-            self.assertTrue(any("/addaccount" in (m.text or "") for m in out))
+            self.assertFalse(any("/addaccount" in (m.text or "") for m in out))
+            self.assertTrue(any("warming up" in (m.text or "").lower() for m in out))
+
+    def test_start_hides_operator_help_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            public_out: list[Outgoing] = []
+            admin_out: list[Outgoing] = []
+            public_bot = StoreBot(book, public_out.append, spawn=False, data_root=root)
+            public_bot.handle(Incoming(9, 1, "/start"))
+            self.assertFalse(any("/addaccount" in (m.text or "") for m in public_out))
+            self.assertFalse(any("/accounts" in (m.text or "") for m in public_out))
+            self.assertTrue(any("Welcome to XIP" in (m.text or "") for m in public_out))
+            self.assertTrue(any("Kuwait" in (m.text or "") for m in public_out))
+            self.assertTrue(any("4GB" in (m.text or "") for m in public_out))
+            admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
+            admin_bot = StoreBot(book, admin_out.append, spawn=False, data_root=root)
+            admin_bot.handle(Incoming(admin, 2, "/start"))
+            # Default: admin welcome is the same public onboarding.
+            self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
+            self.assertTrue(any("Welcome to XIP" in (m.text or "") for m in admin_out))
+            help_out: list[Outgoing] = []
+            help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
+            help_bot.handle(Incoming(admin, 3, "/help"))
+            self.assertTrue(any("/addaccount" in (m.text or "") for m in help_out))
+            toggle_out: list[Outgoing] = []
+            toggle_bot = StoreBot(book, toggle_out.append, spawn=False, data_root=root)
+            toggle_bot.handle(Incoming(admin, 4, "/welcomehelp on"))
+            start_on: list[Outgoing] = []
+            on_bot = StoreBot(book, start_on.append, spawn=False, data_root=root)
+            on_bot.handle(Incoming(admin, 5, "/start"))
+            self.assertTrue(any("/addaccount" in (m.text or "") for m in start_on))
+            toggle_bot.handle(Incoming(admin, 6, "/welcomehelp off"))
+            start_off: list[Outgoing] = []
+            off_bot = StoreBot(book, start_off.append, spawn=False, data_root=root)
+            off_bot.handle(Incoming(admin, 7, "/start"))
+            self.assertFalse(any("/addaccount" in (m.text or "") for m in start_off))
+
+    def test_public_cannot_run_operator_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            bot = StoreBot(book, out.append, spawn=False, data_root=root)
+            bot.handle(Incoming(9, 1, "/accounts"))
+            bot.handle(Incoming(9, 2, "/addaccount us x@y.z"))
+            self.assertFalse(any("pool" in (m.text or "").lower() for m in out))
+            self.assertTrue(all("App Store URL" in (m.text or "") for m in out))
 
     def test_otp_roundtrip_for_addaccount(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -405,15 +454,16 @@ class TgStoreTests(unittest.TestCase):
                 spawn=True,
                 data_root=root,
             )
-            bot.handle(Incoming(1, 1, "/addaccount a@b.co"))
-            bot.handle(Incoming(1, 2, "pw"))
+            admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
+            bot.handle(Incoming(admin, 1, "/addaccount a@b.co"))
+            bot.handle(Incoming(admin, 2, "pw"))
             self.assertTrue(started.wait(2))
             for _ in range(20):
-                if book.step(1) == "otp":
+                if book.step(admin) == "otp":
                     break
                 threading.Event().wait(0.05)
-            self.assertEqual(book.step(1), "otp")
-            bot.handle(Incoming(1, 3, "123456"))
+            self.assertEqual(book.step(admin), "otp")
+            bot.handle(Incoming(admin, 3, "123456"))
             for _ in range(40):
                 if any("Added a@b.co" in (m.text or "") for m in out):
                     break
