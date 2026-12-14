@@ -60,7 +60,7 @@
     ProxyPassReverse /health       http://127.0.0.1:3010/health
 
     # WebSigner signing API (Tools/websigner-api → zsign on :3020)
-    # OTA / install_url public base is https://delvek.bot (WEBSIGNER_PUBLIC_BASE).
+    # OTA / install_url public base is https://sign.delvek.net (WEBSIGNER_PUBLIC_BASE).
     ProxyPass        /sign           http://127.0.0.1:3020/sign
     ProxyPassReverse /sign           http://127.0.0.1:3020/sign
     ProxyPass        /api/sign/      http://127.0.0.1:3020/api/sign/

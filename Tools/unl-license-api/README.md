@@ -301,20 +301,19 @@ certbot certificates
 certbot renew --dry-run
 ```
 
-## OTA public base: delvek.bot
+## OTA + WebSigner public base: sign.delvek.net
 
-Staged delvek-boot IPA / itms-services URLs use **`https://delvek.bot`** (already TLS’d). Set:
+Staged delvek-boot IPA / itms-services URLs and WebSigner `install_url` manifests use **`https://sign.delvek.net`**.
 
 ```bash
 # /opt/unl-license-api/.env
-UNL_BOOT_PUBLIC_BASE=https://delvek.bot
+UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net
 pm2 restart unl-license-api
+
+# /opt/websigner-api (ecosystem / .env)
+WEBSIGNER_PUBLIC_BASE=https://sign.delvek.net
+pm2 restart websigner-api
 ```
 
-`/v1/boot/*` is already proxied on the delvek.bot vhost → `127.0.0.1:3010`.
-
-WebSigner signed-IPA installs use the same host via `WEBSIGNER_PUBLIC_BASE=https://delvek.bot` (`Tools/websigner-api` → zsign on `:3020`). Proxy `/sign`, `/api/sign/`, and `/signed/` on delvek.bot **before** the legacy `/api/` panel proxy (see `apache-delvek.bot.conf.example`).
-
-## WebSigner UI: IP / sign.delvek.net
-
-Static UI at `/+/signer/` (`Tools/xip-media/site-plus`). Until Hostinger DNS for `sign.delvek.net` points at `72.11.149.3` (CDN off) + certbot, use `http://72.11.149.3/+/signer/`. Sign posts go to `:3020`; `install_url` manifests still load from **`https://delvek.bot/signed/...`**.
+Requires Hostinger DNS `sign` A → `72.11.149.3` (CDN off) + certbot. Until then the UI can stay on `http://72.11.149.3/+/signer/`, but OTA install links need the hostname + TLS.
+Proxy `/v1`, `/boot`, `/health`, `/sign`, `/api/sign/`, `/signed/` on the sign.delvek.net vhost (see `apache-sign.delvek.net.conf.example`).
