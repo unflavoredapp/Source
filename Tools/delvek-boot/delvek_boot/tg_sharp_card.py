@@ -9,8 +9,10 @@ CARD_W = 1024
 CARD_H = 512
 
 SUPPORT_FLAGS = "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇳🇬🇹🇷🇯🇵🇨🇦🇮🇳🇫🇷🇰🇼"
-# Noto Color Emoji only accepts this CBDT pixel size on current FreeType.
-_EMOJI_PX = 109
+# ISO 3166-1 alpha-2 codes matching SUPPORT_FLAGS order (flagcdn / assets/flags).
+SUPPORT_FLAG_CODES = (
+    "gb", "au", "cn", "tw", "us", "ng", "tr", "jp", "ca", "in", "fr", "kw"
+)
 
 
 def _assets_dir() -> Path:
@@ -42,22 +44,6 @@ def _font(size: int, *, bold: bool = False):
     return ImageFont.load_default()
 
 
-def _emoji_font():
-    from PIL import ImageFont
-
-    for path in (
-        Path("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"),
-        Path("/usr/share/fonts/noto/NotoColorEmoji.ttf"),
-        _assets_dir() / "fonts" / "NotoColorEmoji.ttf",
-    ):
-        if path.is_file():
-            try:
-                return ImageFont.truetype(str(path), size=_EMOJI_PX)
-            except OSError:
-                continue
-    return None
-
-
 def _load_mark(side: int = 160):
     from PIL import Image
 
@@ -72,32 +58,43 @@ def _load_mark(side: int = 160):
     return None
 
 
-def _render_flag_strip(target_h: int = 28):
-    """Paint support flags with Noto Color Emoji, then scale to ``target_h``."""
-    from PIL import Image, ImageDraw
+def _load_flag_png(code: str, height: int = 28):
+    from PIL import Image
 
-    font = _emoji_font()
-    if font is None:
+    path = _assets_dir() / "flags" / f"{code.lower()}.png"
+    if not path.is_file():
         return None
-    # Wide strip so all flags fit at native emoji size.
-    strip = Image.new("RGBA", (1400, _EMOJI_PX + 16), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(strip)
-    draw.text((0, 4), SUPPORT_FLAGS, font=font, embedded_color=True)
-    # Crop to content.
-    bbox = strip.getbbox()
-    if not bbox:
+    flag = Image.open(path).convert("RGBA")
+    if flag.height <= 0:
         return None
-    strip = strip.crop(bbox)
-    if strip.height <= 0:
+    scale = height / float(flag.height)
+    new_w = max(1, int(round(flag.width * scale)))
+    return flag.resize((new_w, height), Image.Resampling.LANCZOS)
+
+
+def _render_flag_strip(target_h: int = 28, gap: int = 8):
+    """Composite vendored flag PNGs into one strip (no emoji-font dependency)."""
+    from PIL import Image
+
+    flags = []
+    for code in SUPPORT_FLAG_CODES:
+        flag = _load_flag_png(code, height=target_h)
+        if flag is not None:
+            flags.append(flag)
+    if not flags:
         return None
-    scale = target_h / float(strip.height)
-    new_w = max(1, int(round(strip.width * scale)))
-    return strip.resize((new_w, target_h), Image.Resampling.LANCZOS)
+    width = sum(f.width for f in flags) + gap * (len(flags) - 1)
+    strip = Image.new("RGBA", (width, target_h), (0, 0, 0, 0))
+    x = 0
+    for flag in flags:
+        strip.paste(flag, (x, 0), flag)
+        x += flag.width + gap
+    return strip
 
 
 def _draw_code_pills(draw, *, center_x: int, top: int, font) -> None:
-    """Fallback when color emoji fonts are unavailable."""
-    codes = ("UK", "AU", "CN", "TW", "US", "NG", "TR", "JP", "CA", "IN", "FR", "KW")
+    """Fallback when flag PNGs are unavailable."""
+    codes = tuple(c.upper() for c in SUPPORT_FLAG_CODES)
     gap = 8
     pad_x = 10
     pad_y = 4
@@ -167,10 +164,9 @@ def render_welcome(dest: Path) -> Path:
 
     support = "We support"
     sw = draw.textlength(support, font=small_font)
-    # Full-width footer so every flag fits.
     draw.text(((CARD_W - sw) / 2, 430), support, font=small_font, fill=(180, 180, 180))
 
-    flags = _render_flag_strip(target_h=28)
+    flags = _render_flag_strip(target_h=28, gap=8)
     if flags is not None:
         max_w = CARD_W - 48
         if flags.width > max_w:
@@ -224,7 +220,7 @@ def render_welcome(dest: Path) -> Path:
     return dest
 
 
-_WELCOME_VER = "3"
+_WELCOME_VER = "4"
 
 
 def welcome_card_path(root: Path) -> Path:
