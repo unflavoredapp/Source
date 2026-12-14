@@ -109,6 +109,62 @@ function buildManifest({ ipaUrl, bundleId, title, version }) {
 `;
 }
 
+/** application-identifier is TEAMID.bundle.id — strip team prefix for CFBundleIdentifier. */
+function bundleIdFromProvision(provisionPath) {
+  const raw = fs.readFileSync(provisionPath);
+  const text = raw.toString('latin1');
+  const a = text.indexOf('<?xml');
+  const b = text.indexOf('</plist>');
+  if (a < 0 || b < 0) return null;
+  const xml = text.slice(a, b + 8);
+  const m = xml.match(
+    /application-identifier<\/key>\s*<string>([^<]+)<\/string>/i
+  );
+  if (!m) return null;
+  const full = m[1].trim();
+  const dot = full.indexOf('.');
+  if (dot <= 0) return full;
+  const rest = full.slice(dot + 1);
+  // Wildcard TEAM.* → caller must supply bundle_id
+  if (rest === '*') return null;
+  return rest;
+}
+
+/** Read CFBundle* from the main Payload/*.app/Info.plist inside a signed IPA. */
+async function readSignedIpaInfo(ipaPath) {
+  const script = `
+import zipfile, plistlib, json, sys
+z = zipfile.ZipFile(sys.argv[1])
+cands = [n for n in z.namelist()
+         if n.startswith("Payload/") and n.endswith(".app/Info.plist")
+         and n.count("/") == 2]
+if not cands:
+    cands = [n for n in z.namelist()
+             if n.endswith(".app/Info.plist") and "/Watch/" not in n]
+if not cands:
+    print("{}"); raise SystemExit(0)
+pl = plistlib.loads(z.read(cands[0]))
+print(json.dumps({
+  "bundleId": pl.get("CFBundleIdentifier") or "",
+  "title": pl.get("CFBundleDisplayName") or pl.get("CFBundleName") or "",
+  "version": pl.get("CFBundleShortVersionString") or pl.get("CFBundleVersion") or "1.0",
+  "build": pl.get("CFBundleVersion") or "",
+}))
+`;
+  try {
+    const { stdout } = await runCmd('python3', ['-c', script, ipaPath]);
+    const info = JSON.parse(String(stdout || '{}').trim() || '{}');
+    return {
+      bundleId: String(info.bundleId || '').trim(),
+      title: String(info.title || '').trim(),
+      version: String(info.version || '1.0').trim(),
+      build: String(info.build || '').trim(),
+    };
+  } catch {
+    return { bundleId: '', title: '', version: '1.0', build: '' };
+  }
+}
+
 function runCmd(bin, args, envExtra) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
@@ -234,7 +290,22 @@ async function signOne({ ipaPath, provisionPath, p12Path, body, filename }) {
 
   const args = ['-f', '-k', pemPath, '-m', provisionPath, '-o', outIpa, '-z', '9'];
 
-  if (body.bundle_id) args.push('-b', String(body.bundle_id));
+  // Bundle ID must match the provisioning profile or iOS refuses the install.
+  // Prefer explicit UI value; else application-identifier from the .mobileprovision.
+  let bundleForSign = body.bundle_id ? String(body.bundle_id).trim() : '';
+  if (!bundleForSign) {
+    bundleForSign = bundleIdFromProvision(provisionPath) || '';
+  }
+  if (truthy(body.duplicate_install) && body.bundle_id) {
+    // keep explicit id
+  } else if (truthy(body.duplicate_install) && !body.bundle_id) {
+    // unique id under the same team — only valid for wildcard provisions
+    bundleForSign = bundleForSign
+      ? `${bundleForSign}.${id.slice(0, 6)}`
+      : `signed.${id.slice(0, 8)}.app`;
+  }
+  if (bundleForSign) args.push('-b', bundleForSign);
+
   if (body.app_name) args.push('-n', String(body.app_name));
   if (body.app_version) args.push('-r', String(body.app_version));
   if (body.min_os_version) args.push('-M', String(body.min_os_version));
@@ -248,11 +319,6 @@ async function signOne({ ipaPath, provisionPath, p12Path, body, filename }) {
   if (body.iconPath) args.push('-I', body.iconPath);
   if (body.tweakPath) args.push('-l', body.tweakPath);
 
-  // duplicate_install: suffix bundle id when caller didn't set one
-  if (truthy(body.duplicate_install) && !body.bundle_id) {
-    args.push('-b', `signed.${id.slice(0, 8)}.app`);
-  }
-
   args.push(ipaPath);
   try {
     await runZsign(args);
@@ -260,9 +326,17 @@ async function signOne({ ipaPath, provisionPath, p12Path, body, filename }) {
     throw friendlyP12Error(err);
   }
 
-  const title = String(body.app_name || filename || 'Signed App').replace(/\.ipa$/i, '');
-  const version = String(body.app_version || '1.0');
-  const bundleId = String(body.bundle_id || `signed.${id.slice(0, 8)}.app`);
+  // OTA plist metadata MUST match the signed IPA (not a fake signed.xxx.app id).
+  const signedInfo = await readSignedIpaInfo(outIpa);
+  const title = String(
+    body.app_name || signedInfo.title || filename || 'Signed App'
+  ).replace(/\.ipa$/i, '');
+  const version = String(
+    body.app_version || signedInfo.version || '1.0'
+  );
+  const bundleId = String(
+    signedInfo.bundleId || bundleForSign || `signed.${id.slice(0, 8)}.app`
+  );
   const ipaUrl = `${PUBLIC_BASE}/signed/${id}.ipa`;
   const manifestUrl = `${PUBLIC_BASE}/signed/${id}.plist`;
   const manifest = buildManifest({ ipaUrl, bundleId, title, version });
