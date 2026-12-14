@@ -301,42 +301,20 @@ certbot certificates
 certbot renew --dry-run
 ```
 
-## OTA + WebSigner host: sign.delvek.net
+## OTA public base: delvek.bot
 
-Dedicated hostname for:
-
-- **WebSigner UI** at `/+/signer/` (static from `Tools/xip-media/site-plus`)
-- **delvek-boot IPA staging** (`PUT /v1/boot/stage` → `itms-services` URLs) via `/v1`, `/boot`, `/health` → `127.0.0.1:3010`
-
-Use `apache-sign.delvek.net.conf.example`. Root `/` must serve the static index (redirect to `/+/signer/`), **not** a rewrite to `/health`.
-
-1. **DNS** — A record `sign.delvek.net` → the VPS public IP. Must **not** go through Hostinger CDN/proxy (ACME + large IPA uploads need a direct Apache hit).
-2. **Static UI + Apache + certbot**
+Staged delvek-boot IPA / itms-services URLs use **`https://delvek.bot`** (already TLS’d). Set:
 
 ```bash
-mkdir -p /var/www/sign.delvek.net/+
-rsync -a Tools/xip-media/site-plus/js Tools/xip-media/site-plus/styles \
-         Tools/xip-media/site-plus/signer Tools/xip-media/site-plus/og*.png \
-         /var/www/sign.delvek.net/+/
-cp Tools/xip-media/site-plus/ROOT_index.html /var/www/sign.delvek.net/index.html
-
-sudo cp apache-sign.delvek.net.conf.example \
-  /etc/apache2/sites-available/sign.delvek.net.conf
-sudo a2ensite sign.delvek.net
-sudo a2enmod proxy proxy_http headers ssl rewrite
-sudo systemctl reload apache2
-sudo certbot --apache -d sign.delvek.net \
-  --non-interactive --agree-tos --email admin@delvek.net --redirect
+# /opt/unl-license-api/.env
+UNL_BOOT_PUBLIC_BASE=https://delvek.bot
+pm2 restart unl-license-api
 ```
 
-3. **Env** — in `/opt/unl-license-api/.env` set `UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net`, then `pm2 restart unl-license-api`. Staged `ipaUrl` / `manifestUrl` / `itms` links will use this base.
+`/v1/boot/*` is already proxied on the delvek.bot vhost → `127.0.0.1:3010`.
 
-Confirm:
+WebSigner signed-IPA installs use the same host via `WEBSIGNER_PUBLIC_BASE=https://delvek.bot` (`Tools/websigner-api` → zsign on `:3020`). Proxy `/sign`, `/api/sign/`, and `/signed/` on delvek.bot **before** the legacy `/api/` panel proxy (see `apache-delvek.bot.conf.example`).
 
-```bash
-curl -sS http://127.0.0.1/+/signer/ -H 'Host: sign.delvek.net' | head
-curl -sS https://sign.delvek.net/health
-# expect: {"ok":true,...}
-```
+## WebSigner UI: IP / sign.delvek.net
 
-Signing buttons need a separate `POST /sign` backend (zsign); enable the commented `ProxyPass` lines once that process listens on `:3020`.
+Static UI at `/+/signer/` (`Tools/xip-media/site-plus`). Until Hostinger DNS for `sign.delvek.net` points at `72.11.149.3` (CDN off) + certbot, use `http://72.11.149.3/+/signer/`. Sign posts go to `:3020`; `install_url` manifests still load from **`https://delvek.bot/signed/...`**.
