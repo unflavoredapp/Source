@@ -301,14 +301,25 @@ certbot certificates
 certbot renew --dry-run
 ```
 
-## OTA host: sign.delvek.net
+## OTA + WebSigner host: sign.delvek.net
 
-Dedicated HTTPS hostname for delvek-boot IPA staging (`PUT /v1/boot/stage` → `itms-services` manifest/IPA URLs). Use `apache-sign.delvek.net.conf.example` (proxies `/v1`, `/boot`, `/health` → `127.0.0.1:3010`).
+Dedicated hostname for:
+
+- **WebSigner UI** at `/+/signer/` (static from `Tools/xip-media/site-plus`)
+- **delvek-boot IPA staging** (`PUT /v1/boot/stage` → `itms-services` URLs) via `/v1`, `/boot`, `/health` → `127.0.0.1:3010`
+
+Use `apache-sign.delvek.net.conf.example`. Root `/` must serve the static index (redirect to `/+/signer/`), **not** a rewrite to `/health`.
 
 1. **DNS** — A record `sign.delvek.net` → the VPS public IP. Must **not** go through Hostinger CDN/proxy (ACME + large IPA uploads need a direct Apache hit).
-2. **Apache + certbot**
+2. **Static UI + Apache + certbot**
 
 ```bash
+mkdir -p /var/www/sign.delvek.net/+
+rsync -a Tools/xip-media/site-plus/js Tools/xip-media/site-plus/styles \
+         Tools/xip-media/site-plus/signer Tools/xip-media/site-plus/og*.png \
+         /var/www/sign.delvek.net/+/
+cp Tools/xip-media/site-plus/ROOT_index.html /var/www/sign.delvek.net/index.html
+
 sudo cp apache-sign.delvek.net.conf.example \
   /etc/apache2/sites-available/sign.delvek.net.conf
 sudo a2ensite sign.delvek.net
@@ -323,6 +334,9 @@ sudo certbot --apache -d sign.delvek.net \
 Confirm:
 
 ```bash
+curl -sS http://127.0.0.1/+/signer/ -H 'Host: sign.delvek.net' | head
 curl -sS https://sign.delvek.net/health
 # expect: {"ok":true,...}
 ```
+
+Signing buttons need a separate `POST /sign` backend (zsign); enable the commented `ProxyPass` lines once that process listens on `:3020`.
