@@ -42,7 +42,7 @@ cp Tools/xip-media/site-plus/ROOT_index.html /var/www/sign.delvek.net/index.html
 ```
 
 Front-end only — grab **zsign** (or equivalent) separately for the signing process.
-Backend: `Tools/websigner-api` (zsign). Live on the VPS at `:3020`, proxied as `POST /sign` from the IP UI; OTA install links use **`https://sign.delvek.net`**.
+Backend: `Tools/websigner-api` (zsign) on `:3020`. Browser UI: **`sign.delvek.net/+/signer/`**. OTA install sheet: **`delvek.bot`**.
 
 Rebuild / verify the static package:
 
