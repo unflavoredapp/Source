@@ -507,8 +507,9 @@ class SessionBook:
             return self._email.get(chat_id, "")
 
     def take_country(self, chat_id: int) -> str:
+        """Operator storefront override. Empty means auto-detect after Apple sign-in."""
         with self._lock:
-            return self._country.get(chat_id, "US")
+            return self._country.get(chat_id, "")
 
     def arm_otp(self, chat_id: int) -> queue.Queue[str]:
         q: queue.Queue[str] = queue.Queue(maxsize=1)
@@ -913,7 +914,7 @@ class StoreBot:
 
     def _begin_add_account(self, chat: int, arg: str) -> None:
         parts = [p for p in arg.split() if p]
-        country = "US"
+        country = ""
         email = ""
         if len(parts) >= 2 and store_accounts.normalize_country(parts[0]):
             country = store_accounts.normalize_country(parts[0])
@@ -924,20 +925,28 @@ class StoreBot:
             country = store_accounts.normalize_country(parts[0])
         if email and "@" in email and " " not in email:
             self.book.set_step(chat, "password", email=email, country=country)
-            self.emit(Outgoing(
-                chat,
-                f"Send the password for {email} ({country}). "
-                "That message is deleted after sign-in.",
-            ))
+            if country:
+                prompt = (
+                    f"Send the password for {email} ({country}). "
+                    "That message is deleted after sign-in."
+                )
+            else:
+                prompt = (
+                    f"Send the password for {email}. "
+                    "Storefront is detected after sign-in. "
+                    "That message is deleted after sign-in."
+                )
+            self.emit(Outgoing(chat, prompt))
             return
-        if country and country != "US" and not email:
+        if country and not email:
             self.book.set_step(chat, "email", country=country)
             self.emit(Outgoing(chat, f"Send the Apple ID email for storefront {country}."))
             return
-        self.book.set_step(chat, "email", country="US")
+        self.book.set_step(chat, "email", country="")
         self.emit(Outgoing(
             chat,
-            "Send the Apple ID email (or /addaccount <CC> email@…).",
+            "Send the Apple ID email (or /addaccount <CC> email@…). "
+            "Storefront is detected after sign-in unless you pass <CC>.",
         ))
 
     def _on_email(self, msg: Incoming, text: str) -> None:
@@ -945,13 +954,20 @@ class StoreBot:
         if "@" not in email or " " in email:
             self.emit(Outgoing(msg.chat_id, "That email doesn't look right. Send it again."))
             return
-        country = self.book.take_country(msg.chat_id) or "US"
+        country = self.book.take_country(msg.chat_id)
         self.book.set_step(msg.chat_id, "password", email=email, country=country)
-        self.emit(Outgoing(
-            msg.chat_id,
-            f"Send the password for {email} ({country}). "
-            "That message is deleted after sign-in.",
-        ))
+        if country:
+            prompt = (
+                f"Send the password for {email} ({country}). "
+                "That message is deleted after sign-in."
+            )
+        else:
+            prompt = (
+                f"Send the password for {email}. "
+                "Storefront is detected after sign-in. "
+                "That message is deleted after sign-in."
+            )
+        self.emit(Outgoing(msg.chat_id, prompt))
 
     def _on_country(self, msg: Incoming, text: str) -> None:
         cc = store_accounts.normalize_country(text)
@@ -969,11 +985,15 @@ class StoreBot:
     def _on_password(self, msg: Incoming, password: str) -> None:
         chat = msg.chat_id
         email = self.book.take_email(chat)
-        country = self.book.take_country(chat) or "US"
+        country = self.book.take_country(chat)
         self.book.set_step(chat, "busy")
+        if country:
+            signing = f"Signing in {email} for storefront {country}…"
+        else:
+            signing = f"Signing in {email} (detecting storefront)…"
         self.emit(Outgoing(
             chat,
-            f"Signing in {email} for storefront {country}…",
+            signing,
             delete_message_id=msg.message_id,
         ))
         if not email or not password:
@@ -1014,6 +1034,7 @@ class StoreBot:
 
         try:
             slug = store_accounts.account_slug(email)
+            login_country = store_accounts.normalize_country(country) or "US"
             try:
                 session = self.login_fn(
                     email,
@@ -1023,7 +1044,7 @@ class StoreBot:
                     otp_prompt=otp_prompt,
                     chat_id=chat,
                     account_id=slug,
-                    country=country,
+                    country=login_country,
                 )
             except TypeError:
                 session = self.login_fn(
@@ -1033,7 +1054,16 @@ class StoreBot:
                     progress=None,
                     otp_prompt=otp_prompt,
                 )
-            acc = self.pool.upsert(email=session.email, country=country, session=session)
+            final_country = store_accounts.resolve_account_country(
+                explicit=country,
+                store_front=session.store_front,
+                fallback="US",
+            )
+            acc = self.pool.upsert(
+                email=session.email,
+                country=final_country,
+                session=session,
+            )
             self.emit(Outgoing(
                 chat,
                 f"Added {acc.email} for storefront {acc.country}. "

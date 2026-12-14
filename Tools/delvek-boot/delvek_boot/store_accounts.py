@@ -82,14 +82,77 @@ def normalize_country(raw: str | None) -> str:
     return ""
 
 
+# Reverse of STOREFRONT_CODES (numeric Apple storefront → ISO country).
+STOREFRONT_COUNTRIES: dict[str, str] = {code: cc for cc, code in STOREFRONT_CODES.items()}
+
+
 def store_front_for(country: str) -> str:
     cc = normalize_country(country) or "US"
     return f"{STOREFRONT_CODES.get(cc, '143441')}-1,34"
 
 
+def country_for_store_front(store_front: str | None) -> str:
+    """Map ``143442-2,34`` / ``143442`` → ``FR`` (empty when unknown)."""
+    raw = (store_front or "").strip()
+    if not raw:
+        return ""
+    code = raw.split("-", 1)[0].split(",", 1)[0].strip()
+    return STOREFRONT_COUNTRIES.get(code, "")
+
+
+def resolve_account_country(
+    *,
+    explicit: str | None = None,
+    store_front: str | None = None,
+    fallback: str = "US",
+) -> str:
+    """Prefer an operator-supplied CC, else Apple's storefront header/map."""
+    cc = normalize_country(explicit)
+    if cc:
+        return cc
+    detected = country_for_store_front(store_front)
+    if detected:
+        return detected
+    return normalize_country(fallback) or "US"
+
+
 def account_slug(email: str) -> str:
     base = _EMAIL_SLUG_RE.sub("-", (email or "").strip().lower()).strip("-")
     return base or "account"
+
+
+def sync_pool_storefronts_from_ipatool(root: Path) -> list[str]:
+    """Re-label pool rows from Apple storeFront in each ipatool keychain.
+
+    Returns emails whose country/storeFront were updated. Safe no-op when the
+    keychain cannot be read.
+    """
+    from . import ipatool_fetch
+
+    pool = AccountPool(root)
+    changed: list[str] = []
+    for acc in pool.list_accounts():
+        saved = ipatool_fetch.read_saved_account(root, account_id=acc.account_id)
+        sf = str(saved.get("storeFront") or "").strip()
+        if not sf:
+            continue
+        cc = country_for_store_front(sf) or acc.country
+        if cc == acc.country and sf == acc.store_front:
+            continue
+        pool.upsert(
+            email=acc.email,
+            country=cc,
+            session=StoreSession(
+                email=acc.email,
+                dsid=acc.dsid,
+                password_token="ipatool-session",
+                store_front=sf,
+                guid=f"ipatool-account:{acc.account_id}",
+                raw={"backend": "ipatool", "account_id": acc.account_id, "country": cc},
+            ),
+        )
+        changed.append(acc.email)
+    return changed
 
 
 # Primary operator Telegram user id (always allowed; env can add more).

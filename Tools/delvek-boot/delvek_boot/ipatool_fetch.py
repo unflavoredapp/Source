@@ -10,6 +10,7 @@ caches stay under a shared ``HOME`` so the ~50 MB first-run download is reused.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import platform
@@ -185,6 +186,132 @@ def _success_account(rows: list[dict]) -> dict | None:
     return None
 
 
+def _b64url_decode(data: str) -> bytes:
+    pad = "=" * ((4 - len(data) % 4) % 4)
+    return base64.urlsafe_b64decode(data + pad)
+
+
+def _decrypt_keychain_jwe(token: str, passphrase: str) -> bytes:
+    """Decrypt 99designs/keyring file-backend JWE (PBES2-HS256+A128KW + A256GCM)."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives.keywrap import aes_key_unwrap
+
+    parts = (token or "").strip().split(".")
+    if len(parts) != 5:
+        raise StoreFetchError("ipatool keychain blob is not a compact JWE")
+    protected_b64, encrypted_key_b64, iv_b64, ciphertext_b64, tag_b64 = parts
+    try:
+        header = json.loads(_b64url_decode(protected_b64))
+    except (json.JSONDecodeError, ValueError) as e:
+        raise StoreFetchError("ipatool keychain header is invalid") from e
+    if header.get("alg") != "PBES2-HS256+A128KW" or header.get("enc") != "A256GCM":
+        raise StoreFetchError("unsupported ipatool keychain encryption")
+    try:
+        p2c = int(header.get("p2c") or 0)
+        p2s = _b64url_decode(str(header.get("p2s") or ""))
+    except (TypeError, ValueError) as e:
+        raise StoreFetchError("ipatool keychain PBES2 params are invalid") from e
+    if p2c < 1 or not p2s:
+        raise StoreFetchError("ipatool keychain PBES2 params are invalid")
+    salt = str(header.get("alg")).encode("ascii") + b"\x00" + p2s
+    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=16, salt=salt, iterations=p2c)
+    kek = kdf.derive((passphrase or "").encode("utf-8"))
+    try:
+        cek = aes_key_unwrap(kek, _b64url_decode(encrypted_key_b64))
+        plain = AESGCM(cek).decrypt(
+            _b64url_decode(iv_b64),
+            _b64url_decode(ciphertext_b64) + _b64url_decode(tag_b64),
+            protected_b64.encode("ascii"),
+        )
+    except Exception as e:  # noqa: BLE001 — crypto libs raise varied errors
+        raise StoreFetchError("failed to unlock ipatool keychain account") from e
+    return plain
+
+
+def read_saved_account(
+    root: Path,
+    *,
+    account_id: str | None = None,
+    chat_id: int | None = None,
+) -> dict[str, str]:
+    """Read Apple storeFront/email from the ipatool keychain (never returns password)."""
+    state = state_home(Path(root), chat_id=chat_id, account_id=account_id)
+    path = state / "ipatool" / "account"
+    if not path.is_file():
+        return {}
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return {}
+    if not token:
+        return {}
+    try:
+        plain = _decrypt_keychain_jwe(token, keychain_passphrase(Path(root)))
+        outer = json.loads(plain)
+        raw_data = outer.get("Data") if isinstance(outer, dict) else None
+        if isinstance(raw_data, str) and raw_data:
+            inner = json.loads(base64.b64decode(raw_data))
+        elif isinstance(outer, dict) and "storeFront" in outer:
+            inner = outer
+        else:
+            return {}
+    except (StoreFetchError, json.JSONDecodeError, ValueError, TypeError, OSError):
+        return {}
+    if not isinstance(inner, dict):
+        return {}
+    out: dict[str, str] = {}
+    for key in (
+        "email",
+        "storeFront",
+        "name",
+        "directoryServicesIdentifier",
+        "pod",
+        "passwordToken",
+    ):
+        val = str(inner.get(key) or "").strip()
+        if val:
+            out[key] = val
+    return out
+
+
+def apply_saved_storefront(session: StoreSession, *, root: Path) -> StoreSession:
+    """Stamp ``session.store_front`` from the ipatool keychain after login."""
+    from . import store_accounts
+
+    account_id = ""
+    chat_id = None
+    if isinstance(session.raw, dict):
+        account_id = str(session.raw.get("account_id") or "").strip()
+        raw_chat = session.raw.get("chat_id")
+        try:
+            chat_id = int(raw_chat) if raw_chat is not None else None
+        except (TypeError, ValueError):
+            chat_id = None
+    saved = read_saved_account(root, account_id=account_id or None, chat_id=chat_id)
+    sf = str(saved.get("storeFront") or "").strip()
+    if not sf:
+        return session
+    raw = dict(session.raw) if isinstance(session.raw, dict) else {}
+    detected = store_accounts.country_for_store_front(sf)
+    if detected:
+        raw["country"] = detected
+    raw["storeFront"] = sf
+    if saved.get("directoryServicesIdentifier"):
+        raw["dsid"] = saved["directoryServicesIdentifier"]
+    return StoreSession(
+        email=session.email,
+        dsid=saved.get("directoryServicesIdentifier") or session.dsid,
+        password_token=session.password_token,
+        store_front=sf,
+        cookies=session.cookies,
+        pod=saved.get("pod") or session.pod,
+        guid=session.guid,
+        raw=raw,
+    )
+
+
 def _failure_message(rows: list[dict], blob: str) -> str:
     for row in reversed(rows):
         if row.get("success") is False:
@@ -249,7 +376,7 @@ def login(
             raw: dict = {"backend": "ipatool", "account_id": slug, "country": cc}
             if chat_id is not None:
                 raw["chat_id"] = int(chat_id)
-            return StoreSession(
+            session = StoreSession(
                 email=got_email,
                 dsid="ipatool",
                 password_token=IPATOOL_SESSION_TOKEN,
@@ -257,6 +384,7 @@ def login(
                 guid=f"ipatool-account:{slug}",
                 raw=raw,
             )
+            return apply_saved_storefront(session, root=root)
         # Non-interactive 2FA path returns exit 0 with a message and no success.
         if code_rc == 0 and _needs_2fa(blob, rows):
             return "need_2fa"

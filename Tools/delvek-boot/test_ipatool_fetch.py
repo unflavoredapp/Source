@@ -96,6 +96,71 @@ class IpatoolFetchTests(unittest.TestCase):
                     )
             self.assertIn("disabled", str(ctx.exception).lower())
 
+    def test_read_saved_account_storefront_fr(self) -> None:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+        from cryptography.hazmat.primitives.keywrap import aes_key_wrap
+        import base64
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            passphrase = "unit-test-pass"
+            (root / "ipatool-keychain.pass").write_text(passphrase + "\n", encoding="utf-8")
+            account = {
+                "email": "fr@example.com",
+                "passwordToken": "tok",
+                "directoryServicesIdentifier": "99",
+                "name": "France User",
+                "storeFront": "143442-2,34",
+                "password": "SECRET-DO-NOT-LEAK",
+                "pod": "24",
+            }
+            inner = base64.b64encode(json.dumps(account).encode()).decode()
+            outer = json.dumps({
+                "Key": "account",
+                "Data": inner,
+                "Label": "ipatool-auth.service",
+            }).encode()
+            header = {
+                "alg": "PBES2-HS256+A128KW",
+                "enc": "A256GCM",
+                "p2c": 1000,
+                "p2s": base64.urlsafe_b64encode(os.urandom(16)).decode().rstrip("="),
+            }
+            protected = base64.urlsafe_b64encode(
+                json.dumps(header, separators=(",", ":")).encode()
+            ).decode().rstrip("=")
+            salt = b"PBES2-HS256+A128KW\x00" + base64.urlsafe_b64decode(
+                header["p2s"] + "=" * ((4 - len(header["p2s"]) % 4) % 4)
+            )
+            kek = PBKDF2HMAC(
+                algorithm=hashes.SHA256(), length=16, salt=salt, iterations=1000
+            ).derive(passphrase.encode())
+            cek = os.urandom(32)
+            enc_key = base64.urlsafe_b64encode(aes_key_wrap(kek, cek)).decode().rstrip("=")
+            iv = os.urandom(12)
+            ct = AESGCM(cek).encrypt(iv, outer, protected.encode("ascii"))
+            ciphertext, tag = ct[:-16], ct[-16:]
+            token = ".".join([
+                protected,
+                enc_key,
+                base64.urlsafe_b64encode(iv).decode().rstrip("="),
+                base64.urlsafe_b64encode(ciphertext).decode().rstrip("="),
+                base64.urlsafe_b64encode(tag).decode().rstrip("="),
+            ])
+            dest = root / "ipatool-state" / "account-fr-example-com" / "ipatool"
+            dest.mkdir(parents=True)
+            (dest / "account").write_text(token + "\n", encoding="utf-8")
+
+            saved = ipatool_fetch.read_saved_account(
+                root, account_id="fr-example-com"
+            )
+            self.assertEqual(saved.get("storeFront"), "143442-2,34")
+            self.assertEqual(saved.get("email"), "fr@example.com")
+            self.assertNotIn("password", saved)
+
 
 if __name__ == "__main__":
     unittest.main()
