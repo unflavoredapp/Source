@@ -219,13 +219,42 @@ async function signOne({ ipaPath, provisionPath, p12Path, body, filename }) {
     )
   );
 
-  const install_url = `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`;
+  const itms = `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`;
+  // HTTPS landing page — Safari auto-redirect from http://IP must not jump
+  // straight to itms-services (that yields "Open in iTunes?"). The Install
+  // button / this page then triggers itms from a secure context.
+  const installPage = `<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install ${escapeXml(title)}</title>
+<style>
+  body{font-family:-apple-system,system-ui,sans-serif;background:#0b0b0f;color:#f5f5f5;
+       display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
+  a{display:inline-block;background:#f7a71b;color:#111;font-weight:700;text-decoration:none;
+    padding:1rem 1.5rem;border-radius:12px}
+  p{opacity:.7;text-align:center;max-width:18rem;line-height:1.4}
+</style>
+</head><body>
+<main style="text-align:center">
+  <p>Install <strong>${escapeXml(title)}</strong></p>
+  <p><a id="go" href="${itms.replace(/&/g, '&amp;')}">Install</a></p>
+</main>
+<script>
+  // Tap-equivalent on load only works well on HTTPS pages; keep the button as fallback.
+  try { document.getElementById('go').click(); } catch (e) {}
+</script>
+</body></html>
+`;
+  await fsp.writeFile(path.join(PUB_DIR, `${id}.html`), installPage, 'utf8');
+  const install_url = `${PUBLIC_BASE}/signed/${id}.html`;
   return {
     filename: filename || `${id}.ipa`,
     success: true,
     install_url,
     download_url: ipaUrl,
     manifest_url: manifestUrl,
+    itms_url: itms,
     app_name: title,
   };
 }

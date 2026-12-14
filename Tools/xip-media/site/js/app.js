@@ -607,10 +607,8 @@ document.getElementById('sign-btn')?.addEventListener('click', () => {
         const signed = results.filter(r => r.success).length;
         updateStatus(signed ? `Signed ${signed}/${results.length}` : 'Signing Failed');
 
-        // One app, one obvious next step — go straight to the install page
-        if (results.length === 1 && results[0].success && results[0].install_url) {
-            window.location.href = results[0].install_url;
-        }
+        // Do NOT auto-navigate to itms-services:// from http pages (iTunes prompt).
+        // Tap ↓ Install instead so Safari shows the OTA sheet.
     })
     .catch(error => {
         console.error('Sign Error:', error);
