@@ -1234,6 +1234,13 @@ module.exports = function mountWebDecryptWorker(deps) {
    * Phone long-polls here after decrypt. Returns only when VPS POSTs request-pull.
    * Auth: job owner license.
    */
+  function pullAlreadyRequested(job, id) {
+    if (pullRequested.get(id)) return true;
+    if (job && job.meta && job.meta.pullRequestedAt) return true;
+    const phase = String((job && job.phase) || '');
+    return phase === 'pulling';
+  }
+
   app.get(['/v1/jobs/:id/await-pull', '/jobs/:id/await-pull'], (req, res) => {
     const code = licenseCodeFrom(req, req.query || {});
     if (!isLicenseCode(code)) {
@@ -1245,7 +1252,9 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (!job) return res.status(404).json({ error: 'job_not_found' });
     if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
 
-    if (pullRequested.get(id)) {
+    // Durable: survive API/pm2 restarts (in-memory Map alone is not enough).
+    if (pullAlreadyRequested(job, id)) {
+      pullRequested.set(id, true);
       return res.json({
         ok: true,
         action: 'stream',
@@ -2511,12 +2520,13 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
     // VPS-owned jobs: phone only serves after VPS POSTs request-pull (folder grab).
     const vpsOwnedJob = Boolean(job.meta && job.meta.vpsOwned);
-    if (vpsOwnedJob && !pullRequested.get(id) && !(job.meta && job.meta.pullRequestedAt)) {
+    if (vpsOwnedJob && !pullAlreadyRequested(job, id)) {
       return res.status(409).json({
         error: 'awaiting_vps_pull',
         message: 'VPS must request-pull before the Library IPA can be served'
       });
     }
+    if (vpsOwnedJob) pullRequested.set(id, true);
     // Allow retry after a timed-out / failed upload attempt.
     const status = String(job.status || '');
     if (!['pending', 'claimed', 'running', 'failed'].includes(status) && status !== 'completed') {

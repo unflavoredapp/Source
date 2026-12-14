@@ -286,6 +286,87 @@ def take_local_artifact(job_id: str, dest: Path) -> Path | None:
     return None
 
 
+def recover_ready_pulls(*, progress: ProgressFn | None = None) -> list[str]:
+    """Re-issue request-pull for jobs left at ready_for_pull after a bot/API restart."""
+    code = as_code()
+    if not code:
+        return []
+    recovered: list[str] = []
+    try:
+        req = urllib.request.Request(
+            f"{decrypt_api_base()}/v1/jobs/pending",
+            headers={
+                "Accept": "application/json",
+                "X-AS-Code": code,
+                "X-DB-Code": code,
+                "X-UnL-Code": code,
+                "User-Agent": "delvek-store-bot",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8")
+            payload = json.loads(raw) if raw else {}
+    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, TimeoutError):
+        payload = {}
+
+    art = artifacts_dir()
+    candidates: set[str] = set()
+    try:
+        for path in art.glob("job_*.encrypted.ipa"):
+            candidates.add(path.name.split(".", 1)[0])
+        for path in art.glob("job_*.ipa"):
+            name = path.name
+            if ".encrypted." in name:
+                continue
+            if name.endswith(".ipa"):
+                candidates.add(name[: -len(".ipa")])
+    except OSError:
+        pass
+    for item in (payload.get("items") or []) if isinstance(payload, dict) else []:
+        if isinstance(item, dict) and item.get("id"):
+            candidates.add(str(item["id"]))
+
+    def _scan() -> list[str]:
+        out: list[str] = []
+        for job_id in sorted(candidates):
+            try:
+                last = api.get_decrypt_job(job_id)
+            except Exception:
+                continue
+            job = (last.get("job") or {}) if isinstance(last, dict) else {}
+            if str(job.get("code") or "").upper() != code.upper():
+                continue
+            phase = str(job.get("phase") or "")
+            meta = job.get("meta") or {}
+            status = str(job.get("status") or "")
+            if status in ("completed", "failed", "cancelled"):
+                continue
+            ready = phase in ("ready_for_pull", "awaiting_vps_pull", "pulling") or bool(
+                meta.get("readyForPull")
+            )
+            if not ready:
+                continue
+            if meta.get("artifactReady") or _artifact_ready(job):
+                continue
+            try:
+                request_pull(job_id)
+                out.append(job_id)
+                if progress:
+                    progress(f"Recovered VPS pull for {job_id}")
+            except StoreFetchError as e:
+                if progress:
+                    progress(f"Recover pull {job_id}: {e}")
+        return out
+
+    try:
+        recovered = _with_api_env(_scan)  # type: ignore[arg-type]
+    except Exception as e:
+        if progress:
+            progress(f"Recover scan failed: {e}")
+        return []
+    return list(recovered) if isinstance(recovered, list) else []
+
+
 def decrypt(
     adam_id: str,
     dest: Path,
