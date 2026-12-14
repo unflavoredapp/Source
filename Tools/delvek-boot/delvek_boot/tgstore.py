@@ -634,6 +634,32 @@ class StoreBot:
         self.pool = store_accounts.AccountPool(self.data_root)
         store_accounts.migrate_legacy_chat_sessions(self.data_root)
 
+    def _operator_help_text(self) -> str:
+        flow = (
+            "Paste an apps.apple.com URL → pick a version → VPS downloads via "
+            "our storefront Apple ID → phone FairPlay decrypts → VPS uploads.\n"
+            if phone_decrypt.available()
+            else "Paste an apps.apple.com URL → pick a version (no per-user /login).\n"
+        )
+        return (
+            flow
+            + "/accounts — list storefront Apple IDs\n"
+            + "/addaccount <CC> <email> — add an Apple ID (operator)\n"
+            + "/removeaccount <email> — drop an Apple ID\n"
+            + "/cancel — abort add-account\n"
+            + "/welcomehelp on|off — show operator commands on /start"
+        )
+
+    def _welcome_text(self, chat: int, *, for_start: bool) -> str:
+        public = "Paste an App Store URL to pick a version and get a decrypted IPA."
+        if not store_accounts.is_admin_chat(chat):
+            return public
+        # /help always lists operator commands for admins.
+        # /start only does when /welcomehelp on (default off).
+        if for_start and not store_accounts.welcome_commands_enabled(self.data_root):
+            return public
+        return self._operator_help_text()
+
     def handle(self, msg: Incoming) -> None:
         text = (msg.text or "").strip()
         chat = msg.chat_id
@@ -668,25 +694,32 @@ class StoreBot:
             return
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@", 1)[0].lower()
-        if cmd in ("/start", "/help"):
-            # Public users only see how to request an IPA. Operator slash help
-            # is admin-only (STORE_BOT_ADMIN_CHATS + default 8488643900).
-            public = "Paste an App Store URL to pick a version and get a decrypted IPA."
-            if store_accounts.is_admin_chat(chat):
-                flow = (
-                    "Paste an apps.apple.com URL → pick a version → VPS downloads via "
-                    "our storefront Apple ID → phone FairPlay decrypts → VPS uploads.\n"
-                    if phone_decrypt.available()
-                    else "Paste an apps.apple.com URL → pick a version (no per-user /login).\n"
-                )
-                public = (
-                    flow
-                    + "/accounts — list storefront Apple IDs\n"
-                    + "/addaccount <CC> <email> — add an Apple ID (operator)\n"
-                    + "/removeaccount <email> — drop an Apple ID\n"
-                    + "/cancel — abort add-account"
-                )
-            self.emit(Outgoing(chat, public))
+        if cmd == "/start":
+            # Clean welcome by default. Admins can opt into listing operator
+            # slash commands on /start via /welcomehelp on (or use /help).
+            self.emit(Outgoing(chat, self._welcome_text(chat, for_start=True)))
+            return
+        if cmd == "/help":
+            self.emit(Outgoing(chat, self._welcome_text(chat, for_start=False)))
+            return
+        if cmd == "/welcomehelp":
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
+            flag = arg.strip().lower()
+            if flag in ("on", "1", "true", "yes"):
+                store_accounts.set_welcome_commands_enabled(self.data_root, True)
+                self.emit(Outgoing(chat, "Welcome will list operator commands. /start to preview."))
+            elif flag in ("off", "0", "false", "no"):
+                store_accounts.set_welcome_commands_enabled(self.data_root, False)
+                self.emit(Outgoing(chat, "Welcome commands hidden. Use /help when you need them."))
+            else:
+                on = store_accounts.welcome_commands_enabled(self.data_root)
+                self.emit(Outgoing(
+                    chat,
+                    f"Welcome commands are {'on' if on else 'off'}. "
+                    "Usage: /welcomehelp on|off",
+                ))
             return
         if cmd == "/cancel":
             if not store_accounts.is_admin_chat(chat):

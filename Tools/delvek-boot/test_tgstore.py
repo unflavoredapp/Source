@@ -373,7 +373,7 @@ class TgStoreTests(unittest.TestCase):
             self.assertFalse(any("/addaccount" in (m.text or "") for m in out))
             self.assertTrue(any("warming up" in (m.text or "").lower() for m in out))
 
-    def test_start_hides_operator_help_from_public(self) -> None:
+    def test_start_hides_operator_help_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             book = SessionBook(root / "sessions")
@@ -386,8 +386,24 @@ class TgStoreTests(unittest.TestCase):
             admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
             admin_bot = StoreBot(book, admin_out.append, spawn=False, data_root=root)
             admin_bot.handle(Incoming(admin, 2, "/start"))
-            self.assertTrue(any("/addaccount" in (m.text or "") for m in admin_out))
-            self.assertTrue(any("/accounts" in (m.text or "") for m in admin_out))
+            # Default: admin welcome is clean too.
+            self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
+            help_out: list[Outgoing] = []
+            help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
+            help_bot.handle(Incoming(admin, 3, "/help"))
+            self.assertTrue(any("/addaccount" in (m.text or "") for m in help_out))
+            toggle_out: list[Outgoing] = []
+            toggle_bot = StoreBot(book, toggle_out.append, spawn=False, data_root=root)
+            toggle_bot.handle(Incoming(admin, 4, "/welcomehelp on"))
+            start_on: list[Outgoing] = []
+            on_bot = StoreBot(book, start_on.append, spawn=False, data_root=root)
+            on_bot.handle(Incoming(admin, 5, "/start"))
+            self.assertTrue(any("/addaccount" in (m.text or "") for m in start_on))
+            toggle_bot.handle(Incoming(admin, 6, "/welcomehelp off"))
+            start_off: list[Outgoing] = []
+            off_bot = StoreBot(book, start_off.append, spawn=False, data_root=root)
+            off_bot.handle(Incoming(admin, 7, "/start"))
+            self.assertFalse(any("/addaccount" in (m.text or "") for m in start_off))
 
     def test_public_cannot_run_operator_commands(self) -> None:
         with tempfile.TemporaryDirectory() as td:

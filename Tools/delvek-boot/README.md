@@ -116,7 +116,7 @@ python3 Tools/delvek-boot/telegram_store_bot.py
 
 First successful operator login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/ipatool-home/.cache/ipatool`. Pool Apple IDs live in `$STORE_BOT_DIR/accounts/`; ipatool keychains under `$STORE_BOT_DIR/ipatool-state/account-<slug>/`.
 
-`STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple). Operator slash commands (`/accounts`, `/addaccount`, …) and the detailed `/start` help are limited to Telegram user id `8488643900` by default; set `STORE_BOT_ADMIN_CHATS=123,456` to add more admin chats.
+`STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple). Operator slash commands (`/accounts`, `/addaccount`, …) are limited to Telegram user id `8488643900` by default; set `STORE_BOT_ADMIN_CHATS=123,456` to add more admin chats. `/start` stays clean for everyone unless an admin runs `/welcomehelp on`; use `/help` anytime for the operator command list.
 
 ### Telegram Premium channel card (large IPAs)
 

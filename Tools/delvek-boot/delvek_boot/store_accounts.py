@@ -95,6 +95,8 @@ def account_slug(email: str) -> str:
 # Primary operator Telegram user id (always allowed; env can add more).
 DEFAULT_ADMIN_CHAT_IDS = frozenset({8488643900})
 
+_SETTINGS_LOCK = threading.Lock()
+
 
 def admin_chat_ids() -> set[int]:
     out: set[int] = set(DEFAULT_ADMIN_CHAT_IDS)
@@ -112,6 +114,42 @@ def admin_chat_ids() -> set[int]:
 
 def is_admin_chat(chat_id: int) -> bool:
     return int(chat_id) in admin_chat_ids()
+
+
+def _bot_settings_path(root: Path) -> Path:
+    return Path(root) / "xip" / "bot_settings.json"
+
+
+def load_bot_settings(root: Path) -> dict:
+    path = _bot_settings_path(root)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def save_bot_settings(root: Path, settings: dict) -> None:
+    path = _bot_settings_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    payload = json.dumps(settings, indent=2, sort_keys=True) + "\n"
+    with _SETTINGS_LOCK:
+        tmp.write_text(payload, encoding="utf-8")
+        tmp.replace(path)
+
+
+def welcome_commands_enabled(root: Path) -> bool:
+    """Whether /start includes the operator slash list for admins (default off)."""
+    settings = load_bot_settings(root)
+    return bool(settings.get("welcomeCommands"))
+
+
+def set_welcome_commands_enabled(root: Path, enabled: bool) -> bool:
+    settings = load_bot_settings(root)
+    settings["welcomeCommands"] = bool(enabled)
+    save_bot_settings(root, settings)
+    return bool(enabled)
 
 
 class AccountPool:
