@@ -5,8 +5,8 @@
  *
  * Env:
  *   WEBSIGNER_PORT          listen port (default 3020)
- *   WEBSIGNER_PUBLIC_BASE   public origin for IPA/manifest URLs
- *                           (default https://sign.delvek.net — HTTPS required for iOS OTA)
+ *   WEBSIGNER_PUBLIC_BASE   OTA origin for IPA/manifest URLs (install sheet host)
+ *                           (default https://delvek.bot — WebSigner UI is sign.delvek.net)
  *   WEBSIGNER_DATA_DIR      scratch + published signed IPAs (default /var/lib/websigner)
  *   WEBSIGNER_ZSIGN         zsign binary path (default zsign on PATH)
  *   WEBSIGNER_TTL_HOURS     delete published artifacts after N hours (default 24)
@@ -25,7 +25,7 @@ const { Readable } = require('stream');
 
 const PORT = Number(process.env.WEBSIGNER_PORT || 3020);
 const PUBLIC_BASE = String(
-  process.env.WEBSIGNER_PUBLIC_BASE || 'https://sign.delvek.net'
+  process.env.WEBSIGNER_PUBLIC_BASE || 'https://delvek.bot'
 ).replace(/\/$/, '');
 const DATA_DIR = process.env.WEBSIGNER_DATA_DIR || '/var/lib/websigner';
 const PUB_DIR = path.join(DATA_DIR, 'public');

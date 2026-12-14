@@ -2,6 +2,13 @@
 
 HTTP wrapper around [zhlynn/zsign](https://github.com/zhlynn/zsign) for the WebSigner UI (`Tools/xip-media`).
 
+## Hosts (do not mix these up)
+
+| Role | Host |
+|------|------|
+| **Browser UI** | `https://sign.delvek.net/+/signer/` (no IP in the address bar) |
+| **OTA / install sheet** | `https://delvek.bot` (`WEBSIGNER_PUBLIC_BASE` — “delvek.bot would like to install…”) |
+
 ## Endpoints
 
 | Method | Path | Role |
@@ -10,13 +17,10 @@ HTTP wrapper around [zhlynn/zsign](https://github.com/zhlynn/zsign) for the WebS
 | `POST` | `/api/sign/batch` | Multi IPA → `{ results: [...] }` |
 | `GET` | `/signed/:id.ipa` | Signed IPA download |
 | `GET` | `/signed/:id.plist` | itms-services manifest |
+| `GET` | `/signed/:id.html` | HTTPS install landing (then itms-services) |
 | `GET` | `/health` | Liveness |
 
-Form fields match `Tools/xip-media/site/js/app.js` (`ipa` / `ipa_url`, `provision`, `p12`, `p12_password`, …).
-
-`install_url` is an `itms-services://` link whose manifest/IPA URLs use `WEBSIGNER_PUBLIC_BASE` (must be **HTTPS** for iOS OTA — default `https://sign.delvek.net`).
-
-OTA staging for delvek-boot uses the same host via `UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net` on `unl-license-api`. Requires DNS A → VPS + certbot (CDN off).
+Form fields match `Tools/xip-media/site/js/app.js`.
 
 ## VPS deploy
 
@@ -26,14 +30,14 @@ git clone --depth 1 https://github.com/zhlynn/zsign.git /opt/zsign
 cd /opt/zsign/build/linux && make -j$(nproc)
 install -m 755 /opt/zsign/bin/zsign /usr/local/bin/zsign
 
-# API
 mkdir -p /opt/websigner-api /var/lib/websigner
 rsync -a Tools/websigner-api/ /opt/websigner-api/
 cd /opt/websigner-api && npm install --omit=dev
 
+# OTA base = delvek.bot (UI host is separate: sign.delvek.net)
 cat >/opt/websigner-api/.env <<'EOF'
 WEBSIGNER_PORT=3020
-WEBSIGNER_PUBLIC_BASE=https://sign.delvek.net
+WEBSIGNER_PUBLIC_BASE=https://delvek.bot
 WEBSIGNER_DATA_DIR=/var/lib/websigner
 WEBSIGNER_ZSIGN=/usr/local/bin/zsign
 OPENSSL_CONF=/opt/websigner-api/openssl-legacy.cnf
@@ -43,20 +47,10 @@ pm2 delete websigner-api 2>/dev/null || true
 pm2 start /opt/websigner-api/ecosystem.config.cjs
 pm2 save
 
-# Boot / OTA public URLs
 grep -q '^UNL_BOOT_PUBLIC_BASE=' /opt/unl-license-api/.env \
-  && sed -i 's|^UNL_BOOT_PUBLIC_BASE=.*|UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net|' /opt/unl-license-api/.env \
-  || echo 'UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net' >> /opt/unl-license-api/.env
+  && sed -i 's|^UNL_BOOT_PUBLIC_BASE=.*|UNL_BOOT_PUBLIC_BASE=https://delvek.bot|' /opt/unl-license-api/.env \
+  || echo 'UNL_BOOT_PUBLIC_BASE=https://delvek.bot' >> /opt/unl-license-api/.env
 pm2 restart unl-license-api
 ```
 
-Apache — add on **airshare.lol** (bare IP UI) and **sign.delvek.net** (OTA + signed IPA HTTPS once certbot is done):
-
-```apache
-ProxyPass        /sign           http://127.0.0.1:3020/sign
-ProxyPassReverse /sign           http://127.0.0.1:3020/sign
-ProxyPass        /api/sign/      http://127.0.0.1:3020/api/sign/
-ProxyPassReverse /api/sign/      http://127.0.0.1:3020/api/sign/
-ProxyPass        /signed/        http://127.0.0.1:3020/signed/
-ProxyPassReverse /signed/        http://127.0.0.1:3020/signed/
-```
+Proxy `/sign`, `/api/sign/`, `/signed/` on **both** `sign.delvek.net` (UI origin) and `delvek.bot` (OTA downloads). On delvek.bot, put `/api/sign/` **before** the legacy `/api/` panel proxy.
