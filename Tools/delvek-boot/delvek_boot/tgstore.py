@@ -1096,7 +1096,6 @@ class StoreBot:
         )
         try:
             channel_cache.bump_hit(adam, version, root=self.data_root)
-            self.emit(Outgoing(chat, f"Cached · {app_name or adam} v{version} from channel…"))
             self.emit(Outgoing(
                 chat,
                 caption,
