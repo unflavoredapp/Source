@@ -22,6 +22,14 @@
     RequestHeader set X-Forwarded-Proto "http" early
     LimitRequestBody 0
 
+    # WebSigner (zsign on :3020) — /api/sign/ MUST come before catch-all /api/
+    ProxyPass        /sign           http://127.0.0.1:3020/sign
+    ProxyPassReverse /sign           http://127.0.0.1:3020/sign
+    ProxyPass        /api/sign/      http://127.0.0.1:3020/api/sign/
+    ProxyPassReverse /api/sign/      http://127.0.0.1:3020/api/sign/
+    ProxyPass        /signed/        http://127.0.0.1:3020/signed/
+    ProxyPassReverse /signed/        http://127.0.0.1:3020/signed/
+
     ProxyPass        /api/         http://127.0.0.1:3000/api/
     ProxyPassReverse /api/         http://127.0.0.1:3000/api/
     ProxyPass        /panel.css    http://127.0.0.1:3000/panel.css

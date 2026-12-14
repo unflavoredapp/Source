@@ -42,8 +42,7 @@ cp Tools/xip-media/site-plus/ROOT_index.html /var/www/sign.delvek.net/index.html
 ```
 
 Front-end only — grab **zsign** (or equivalent) separately for the signing process.
-After the backend exists, proxy `/sign` and `/api/sign/batch` (see Apache example).
-`POST /sign` is currently **404** on the VPS until that process is running.
+Backend: `Tools/websigner-api` (zsign). Live on the VPS at `:3020`, proxied as `POST /sign` from the IP UI; OTA install links use **`https://delvek.bot`**.
 
 Rebuild / verify the static package:
 

@@ -1,0 +1,403 @@
+'use strict';
+
+/**
+ * WebSigner API — multipart POST /sign (+ /api/sign/batch) → zsign → OTA install URLs.
+ *
+ * Env:
+ *   WEBSIGNER_PORT          listen port (default 3020)
+ *   WEBSIGNER_PUBLIC_BASE   public origin for IPA/manifest URLs
+ *                           (default https://delvek.bot — HTTPS required for iOS OTA)
+ *   WEBSIGNER_DATA_DIR      scratch + published signed IPAs (default /var/lib/websigner)
+ *   WEBSIGNER_ZSIGN         zsign binary path (default zsign on PATH)
+ *   WEBSIGNER_TTL_HOURS     delete published artifacts after N hours (default 24)
+ */
+
+const crypto = require('crypto');
+const express = require('express');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const multer = require('multer');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { pipeline } = require('stream/promises');
+const { Readable } = require('stream');
+
+const PORT = Number(process.env.WEBSIGNER_PORT || 3020);
+const PUBLIC_BASE = String(
+  process.env.WEBSIGNER_PUBLIC_BASE || 'https://delvek.bot'
+).replace(/\/$/, '');
+const DATA_DIR = process.env.WEBSIGNER_DATA_DIR || '/var/lib/websigner';
+const PUB_DIR = path.join(DATA_DIR, 'public');
+const ZSIGN = process.env.WEBSIGNER_ZSIGN || 'zsign';
+const TTL_MS = Math.max(1, Number(process.env.WEBSIGNER_TTL_HOURS || 24)) * 3600 * 1000;
+const MAX_BYTES = Number(process.env.WEBSIGNER_MAX_BYTES || 95 * 1024 * 1024);
+
+fs.mkdirSync(PUB_DIR, { recursive: true });
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'websign-'));
+      cb(null, dir);
+    },
+    filename: (_req, file, cb) => {
+      const safe = String(file.originalname || 'upload').replace(/[^\w.\-]+/g, '_');
+      cb(null, `${Date.now()}-${safe}`);
+    },
+  }),
+  limits: { fileSize: MAX_BYTES, files: 12 },
+});
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', true);
+
+function truthy(v) {
+  if (v == null || v === false) return false;
+  const s = String(v).trim().toLowerCase();
+  return s === '1' || s === 'true' || s === 'yes' || s === 'on';
+}
+
+function newId() {
+  return crypto.randomBytes(12).toString('hex');
+}
+
+function escapeXml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildManifest({ ipaUrl, bundleId, title, version }) {
+  const bid = escapeXml(bundleId || 'app.signed');
+  const t = escapeXml(title || 'Signed App');
+  const ver = escapeXml(version || '1.0');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>assets</key>
+      <array>
+        <dict>
+          <key>kind</key>
+          <string>software-package</string>
+          <key>url</key>
+          <string>${escapeXml(ipaUrl)}</string>
+        </dict>
+      </array>
+      <key>metadata</key>
+      <dict>
+        <key>bundle-identifier</key>
+        <string>${bid}</string>
+        <key>bundle-version</key>
+        <string>${ver}</string>
+        <key>kind</key>
+        <string>software</string>
+        <key>title</key>
+        <string>${t}</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+`;
+}
+
+function runZsign(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ZSIGN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => {
+      stdout += d.toString();
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d.toString();
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve({ stdout, stderr });
+      else {
+        const err = new Error(
+          (stderr || stdout || `zsign exited ${code}`).trim().slice(0, 2000) ||
+            `zsign failed (${code})`
+        );
+        err.code = code;
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+      }
+    });
+  });
+}
+
+async function downloadToFile(url, dest) {
+  const res = await fetch(url, { redirect: 'follow' });
+  if (!res.ok) throw new Error(`Failed to download IPA URL (${res.status})`);
+  if (!res.body) throw new Error('Empty IPA download body');
+  await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
+}
+
+function collectUploadDirs(files) {
+  const dirs = new Set();
+  for (const list of Object.values(files || {})) {
+    for (const f of list || []) {
+      if (f && f.destination) dirs.add(f.destination);
+    }
+  }
+  return [...dirs];
+}
+
+async function rmQuiet(p) {
+  try {
+    await fsp.rm(p, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+async function signOne({ ipaPath, provisionPath, p12Path, body, filename }) {
+  const id = newId();
+  const outIpa = path.join(PUB_DIR, `${id}.ipa`);
+  const args = ['-f', '-k', p12Path, '-m', provisionPath, '-o', outIpa, '-z', '9'];
+
+  const password = body.p12_password != null ? String(body.p12_password) : '';
+  if (password) args.push('-p', password);
+
+  if (body.bundle_id) args.push('-b', String(body.bundle_id));
+  if (body.app_name) args.push('-n', String(body.app_name));
+  if (body.app_version) args.push('-r', String(body.app_version));
+  if (body.min_os_version) args.push('-M', String(body.min_os_version));
+  if (truthy(body.remove_watch)) args.push('-W');
+  if (truthy(body.remove_ui_supported_devices)) args.push('-U');
+  if (truthy(body.remove_all_extensions)) args.push('-E');
+  if (truthy(body.remove_embedded_provision)) args.push('-R');
+  if (truthy(body.enable_file_browser) || truthy(body.enable_itunes_file_sharing)) {
+    args.push('-S');
+  }
+  if (body.iconPath) args.push('-I', body.iconPath);
+  if (body.tweakPath) args.push('-l', body.tweakPath);
+
+  // duplicate_install: suffix bundle id when caller didn't set one
+  if (truthy(body.duplicate_install) && !body.bundle_id) {
+    args.push('-b', `signed.${id.slice(0, 8)}.app`);
+  }
+
+  args.push(ipaPath);
+  await runZsign(args);
+
+  const title = String(body.app_name || filename || 'Signed App').replace(/\.ipa$/i, '');
+  const version = String(body.app_version || '1.0');
+  const bundleId = String(body.bundle_id || `signed.${id.slice(0, 8)}.app`);
+  const ipaUrl = `${PUBLIC_BASE}/signed/${id}.ipa`;
+  const manifestUrl = `${PUBLIC_BASE}/signed/${id}.plist`;
+  const manifest = buildManifest({ ipaUrl, bundleId, title, version });
+  await fsp.writeFile(path.join(PUB_DIR, `${id}.plist`), manifest, 'utf8');
+  await fsp.writeFile(
+    path.join(PUB_DIR, `${id}.json`),
+    JSON.stringify(
+      {
+        id,
+        createdAt: Date.now(),
+        filename: filename || null,
+        title,
+        bundleId,
+        version,
+        ipaUrl,
+        manifestUrl,
+      },
+      null,
+      2
+    )
+  );
+
+  const install_url = `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`;
+  return {
+    filename: filename || `${id}.ipa`,
+    success: true,
+    install_url,
+    download_url: ipaUrl,
+    manifest_url: manifestUrl,
+    app_name: title,
+  };
+}
+
+async function resolveIpaPath(req, workHint) {
+  const ipaFile = req.files?.ipa?.[0];
+  if (ipaFile) return { path: ipaFile.path, filename: ipaFile.originalname || 'app.ipa' };
+
+  const url = req.body?.ipa_url && String(req.body.ipa_url).trim();
+  if (!url) return null;
+
+  const destDir = workHint || fs.mkdtempSync(path.join(os.tmpdir(), 'websign-url-'));
+  const dest = path.join(destDir, 'remote.ipa');
+  await downloadToFile(url, dest);
+  let name = 'app.ipa';
+  try {
+    name = path.basename(new URL(url).pathname) || name;
+  } catch {
+    /* keep default */
+  }
+  return { path: dest, filename: name, tempDir: destDir };
+}
+
+function requireCertFiles(req) {
+  const provision = req.files?.provision?.[0];
+  const p12 = req.files?.p12?.[0];
+  const missing = [];
+  if (!provision) missing.push({ loc: ['body', 'provision'], msg: 'Field required', type: 'missing' });
+  if (!p12) missing.push({ loc: ['body', 'p12'], msg: 'Field required', type: 'missing' });
+  return { provision, p12, missing };
+}
+
+const fileFields = upload.fields([
+  { name: 'ipa', maxCount: 32 },
+  { name: 'provision', maxCount: 1 },
+  { name: 'p12', maxCount: 1 },
+  { name: 'icon', maxCount: 1 },
+  { name: 'tweak', maxCount: 1 },
+]);
+
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, service: 'websigner-api', zsign: ZSIGN, publicBase: PUBLIC_BASE });
+});
+
+app.use('/signed', express.static(PUB_DIR, {
+  fallthrough: false,
+  setHeaders(res, filePath) {
+    if (filePath.endsWith('.ipa')) {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment');
+    } else if (filePath.endsWith('.plist')) {
+      res.setHeader('Content-Type', 'application/xml');
+    }
+  },
+}));
+
+app.post('/sign', fileFields, async (req, res) => {
+  const dirs = collectUploadDirs(req.files);
+  let urlTemp = null;
+  try {
+    const { provision, p12, missing } = requireCertFiles(req);
+    const ipa = await resolveIpaPath(req);
+    if (!ipa) {
+      missing.push({ loc: ['body', 'ipa'], msg: 'Field required', type: 'missing' });
+    }
+    if (missing.length) {
+      return res.status(422).json({ detail: missing });
+    }
+    if (ipa.tempDir) {
+      urlTemp = ipa.tempDir;
+      dirs.push(urlTemp);
+    }
+
+    const result = await signOne({
+      ipaPath: ipa.path,
+      provisionPath: provision.path,
+      p12Path: p12.path,
+      body: {
+        ...req.body,
+        iconPath: req.files?.icon?.[0]?.path,
+        tweakPath: req.files?.tweak?.[0]?.path,
+      },
+      filename: ipa.filename,
+    });
+    return res.json(result);
+  } catch (err) {
+    console.error('[sign]', err);
+    return res.status(500).json({
+      detail: String(err && err.message ? err.message : err),
+      error: String(err && err.message ? err.message : err),
+    });
+  } finally {
+    await Promise.all(dirs.map((d) => rmQuiet(d)));
+  }
+});
+
+app.post('/api/sign/batch', fileFields, async (req, res) => {
+  const dirs = collectUploadDirs(req.files);
+  try {
+    const { provision, p12, missing } = requireCertFiles(req);
+    const ipas = req.files?.ipa || [];
+    if (!ipas.length) {
+      missing.push({ loc: ['body', 'ipa'], msg: 'Field required', type: 'missing' });
+    }
+    if (missing.length) {
+      return res.status(422).json({ detail: missing });
+    }
+
+    const results = [];
+    for (const ipa of ipas) {
+      try {
+        const one = await signOne({
+          ipaPath: ipa.path,
+          provisionPath: provision.path,
+          p12Path: p12.path,
+          body: {
+            ...req.body,
+            iconPath: req.files?.icon?.[0]?.path,
+            tweakPath: req.files?.tweak?.[0]?.path,
+          },
+          filename: ipa.originalname || 'app.ipa',
+        });
+        results.push(one);
+      } catch (err) {
+        results.push({
+          filename: ipa.originalname || 'app.ipa',
+          success: false,
+          error: String(err && err.message ? err.message : err),
+        });
+      }
+    }
+    return res.json({ results });
+  } catch (err) {
+    console.error('[batch]', err);
+    return res.status(500).json({
+      detail: String(err && err.message ? err.message : err),
+      error: String(err && err.message ? err.message : err),
+    });
+  } finally {
+    await Promise.all(dirs.map((d) => rmQuiet(d)));
+  }
+});
+
+async function sweepExpired() {
+  let entries = [];
+  try {
+    entries = await fsp.readdir(PUB_DIR);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const name of entries) {
+    if (!name.endsWith('.json')) continue;
+    const metaPath = path.join(PUB_DIR, name);
+    try {
+      const meta = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
+      if (!meta.createdAt || now - meta.createdAt < TTL_MS) continue;
+      const id = meta.id || name.replace(/\.json$/, '');
+      await rmQuiet(path.join(PUB_DIR, `${id}.ipa`));
+      await rmQuiet(path.join(PUB_DIR, `${id}.plist`));
+      await rmQuiet(metaPath);
+    } catch {
+      /* ignore bad meta */
+    }
+  }
+}
+
+setInterval(() => {
+  sweepExpired().catch(() => {});
+}, 30 * 60 * 1000);
+sweepExpired().catch(() => {});
+
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(
+    `websigner-api listening on 127.0.0.1:${PORT} publicBase=${PUBLIC_BASE} data=${DATA_DIR}`
+  );
+});

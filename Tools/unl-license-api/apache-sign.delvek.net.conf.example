@@ -59,11 +59,14 @@
     ProxyPass        /health       http://127.0.0.1:3010/health
     ProxyPassReverse /health       http://127.0.0.1:3010/health
 
-    # WebSigner signing API (enable once a signer process listens on :3020)
-    # ProxyPass        /sign           http://127.0.0.1:3020/sign
-    # ProxyPassReverse /sign           http://127.0.0.1:3020/sign
-    # ProxyPass        /api/sign/      http://127.0.0.1:3020/api/sign/
-    # ProxyPassReverse /api/sign/      http://127.0.0.1:3020/api/sign/
+    # WebSigner signing API (Tools/websigner-api → zsign on :3020)
+    # OTA / install_url public base is https://delvek.bot (WEBSIGNER_PUBLIC_BASE).
+    ProxyPass        /sign           http://127.0.0.1:3020/sign
+    ProxyPassReverse /sign           http://127.0.0.1:3020/sign
+    ProxyPass        /api/sign/      http://127.0.0.1:3020/api/sign/
+    ProxyPassReverse /api/sign/      http://127.0.0.1:3020/api/sign/
+    ProxyPass        /signed/        http://127.0.0.1:3020/signed/
+    ProxyPassReverse /signed/        http://127.0.0.1:3020/signed/
 
     # Do NOT RewriteRule ^/?$ → /health — root must serve DocumentRoot index
     # (redirect to /+/signer/). Keep /.well-known free for certbot.
