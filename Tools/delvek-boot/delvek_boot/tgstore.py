@@ -675,6 +675,7 @@ class StoreBot:
             + "/removeaccount <email> — drop an Apple ID\n"
             + "/proxies — proxy pool status (sticky egress per Apple ID)\n"
             + "/setproxy <email> socks5://…|clear — bind egress IP\n"
+            + "/safetylock — Apple ID login rate limits (anti-lock)\n"
             + "/cancel — abort add-account\n"
             + "/welcomehelp on|off — show operator commands on /start"
         )
@@ -831,6 +832,18 @@ class StoreBot:
                 f"Proxy for {acc.email}: {store_accounts.redact_proxy_url(acc.proxy)}",
             ))
             return
+        if cmd == "/safetylock":
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
+            self.emit(Outgoing(
+                chat,
+                store_accounts.format_login_safety(self.data_root)
+                + "\n\nEnv: STORE_BOT_LOGIN_SAFETY, STORE_BOT_REQUIRE_PROXY, "
+                "STORE_BOT_LOGIN_MIN_GAP_S, STORE_BOT_LOGIN_MAX_PER_HOUR, "
+                "STORE_BOT_LOGIN_MAX_PER_DAY",
+            ))
+            return
         if cmd == "/removeaccount":
             if not store_accounts.is_admin_chat(chat):
                 self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
@@ -975,6 +988,10 @@ class StoreBot:
         ))
 
     def _begin_add_account(self, chat: int, arg: str) -> None:
+        blocked = store_accounts.check_login_safety(self.data_root)
+        if blocked:
+            self.emit(Outgoing(chat, blocked))
+            return
         parts = [p for p in arg.split() if p]
         country = ""
         email = ""
@@ -1048,6 +1065,15 @@ class StoreBot:
         chat = msg.chat_id
         email = self.book.take_email(chat)
         country = self.book.take_country(chat)
+        blocked = store_accounts.check_login_safety(self.data_root)
+        if blocked:
+            self.book.set_step(chat, "")
+            self.emit(Outgoing(
+                chat,
+                blocked,
+                delete_message_id=msg.message_id,
+            ))
+            return
         self.book.set_step(chat, "busy")
         if country:
             signing = f"Signing in {email} for storefront {country}…"
@@ -1095,6 +1121,13 @@ class StoreBot:
                 return ""
 
         try:
+            blocked = store_accounts.check_login_safety(self.data_root)
+            if blocked:
+                self.emit(Outgoing(chat, blocked))
+                return
+            # Count the attempt before hitting Apple so a crash mid-2FA still
+            # consumes the safety budget.
+            store_accounts.record_login_attempt(self.data_root)
             slug = store_accounts.account_slug(email)
             login_country = store_accounts.normalize_country(country) or "US"
             try:

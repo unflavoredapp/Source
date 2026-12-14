@@ -119,6 +119,8 @@ python3 Tools/delvek-boot/telegram_store_bot.py
 
 **Egress proxies:** each pool Apple ID can bind a sticky `socks5://` / `http://` proxy so Store traffic is not all from the VPS IP. New accounts auto-pick the least-used proxy from `STORE_BOT_PROXIES` or `$STORE_BOT_DIR/proxies.txt`. Operator: `/proxies`, `/proxies assign`, `/setproxy email socks5://…`. On Apple lock, the bot can rotate that account to another proxy (`STORE_BOT_PROXY_ROTATE_ON_LOCK=1`, default on). Prefer residential/mobile exits.
 
+**Login safety lock:** `/addaccount` is rate-limited so a burst cannot lock the whole pool again. Defaults: require a proxy pool (`STORE_BOT_REQUIRE_PROXY=1`), min **20m** between logins, max **2/hour** and **4/day**. See `/safetylock`. Override only via env (`STORE_BOT_LOGIN_SAFETY=0`, etc.).
+
 First successful operator login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/ipatool-home/.cache/ipatool`. Pool Apple IDs live in `$STORE_BOT_DIR/accounts/`; ipatool keychains under `$STORE_BOT_DIR/ipatool-state/account-<slug>/`.
 
 `STORE_BOT_STORE_BACKEND=legacy` forces the old unsigned `storefetch` path (usually 403 on current Apple). Operator slash commands (`/accounts`, `/addaccount`, …) are limited to Telegram user id `8488643900` by default; set `STORE_BOT_ADMIN_CHATS=123,456` to add more admin chats. `/start` stays clean for everyone unless an admin runs `/welcomehelp on`; use `/help` anytime for the operator command list.

@@ -37,6 +37,19 @@ from delvek_boot.tgstore import (  # noqa: E402
 
 
 class TgStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Unit tests exercise login UX without a real proxy pool.
+        self._safety_env = mock.patch.dict(
+            os.environ,
+            {
+                "STORE_BOT_LOGIN_SAFETY": "0",
+                "STORE_BOT_REQUIRE_PROXY": "0",
+            },
+            clear=False,
+        )
+        self._safety_env.start()
+        self.addCleanup(self._safety_env.stop)
+
     def test_format_duration(self) -> None:
         self.assertEqual(format_duration(2.4), "2s")
         self.assertEqual(format_duration(72), "1m 12s")
@@ -647,6 +660,40 @@ class TgStoreTests(unittest.TestCase):
             ipatool_fetch._apply_proxy_env(env, a.proxy)
             self.assertEqual(env.get("ALL_PROXY"), a.proxy)
             self.assertNotIn("HTTPS_PROXY", env)
+
+    def test_login_safety_lock_blocks_burst(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "proxies.txt").write_text(
+                "socks5://u:p@proxy.example:1080\n", encoding="utf-8"
+            )
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "STORE_BOT_LOGIN_SAFETY": "1",
+                    "STORE_BOT_REQUIRE_PROXY": "1",
+                    "STORE_BOT_LOGIN_MIN_GAP_S": "3600",
+                    "STORE_BOT_LOGIN_MAX_PER_HOUR": "2",
+                    "STORE_BOT_LOGIN_MAX_PER_DAY": "4",
+                },
+                clear=False,
+            ):
+                self.assertIsNone(store_accounts.check_login_safety(root))
+                store_accounts.record_login_attempt(root)
+                blocked = store_accounts.check_login_safety(root)
+                self.assertIsNotNone(blocked)
+                self.assertIn("wait", (blocked or "").lower())
+
+            with mock.patch.dict(
+                os.environ,
+                {"STORE_BOT_REQUIRE_PROXY": "1", "STORE_BOT_LOGIN_SAFETY": "1"},
+                clear=False,
+            ):
+                empty = Path(td) / "empty"
+                empty.mkdir()
+                msg = store_accounts.check_login_safety(empty)
+                self.assertIsNotNone(msg)
+                self.assertIn("proxies", (msg or "").lower())
 
 
 if __name__ == "__main__":
