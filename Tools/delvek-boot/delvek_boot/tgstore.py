@@ -40,6 +40,8 @@ class Incoming:
     username: str = ""
     first_name: str = ""
     last_name: str = ""
+    callback_query_id: str = ""
+    callback_data: str = ""
 
 
 @dataclass
@@ -179,6 +181,74 @@ def format_versions_block(
     if leftover > 0:
         lines.append(f"• … +{leftover} more")
     return "\n".join(lines)
+
+
+def version_pick_callback_data(
+    *,
+    adam: str,
+    country: str,
+    version_id: str,
+) -> str:
+    """Compact callback_data for a version button (Telegram ≤64 bytes)."""
+    adam_digits = "".join(ch for ch in str(adam or "") if ch.isdigit())
+    cc = (store_accounts.normalize_country(country) or "US").upper()
+    evid = "".join(ch for ch in str(version_id or "") if ch.isdigit())
+    data = f"v:{adam_digits}:{cc}:{evid}"
+    return data[:64]
+
+
+def parse_version_pick_callback(data: str) -> tuple[str, str, str] | None:
+    """Parse ``v:{adam}:{CC}:{evid}`` callback payloads."""
+    raw = str(data or "").strip()
+    if not raw.startswith("v:"):
+        return None
+    parts = raw.split(":")
+    if len(parts) != 4:
+        return None
+    _, adam, country, evid = parts
+    adam_digits = "".join(ch for ch in adam if ch.isdigit())
+    evid_digits = "".join(ch for ch in evid if ch.isdigit())
+    cc = store_accounts.normalize_country(country) or ""
+    if not adam_digits or not evid_digits or not cc:
+        return None
+    return adam_digits, cc, evid_digits
+
+
+def version_picker_keyboard(
+    versions: list[dict],
+    *,
+    adam: str,
+    country: str,
+    limit: int = 16,
+) -> dict:
+    """Inline keyboard: one button per App Store version (newest first)."""
+    rows: list[list[dict]] = []
+    shown = 0
+    for idx, row in enumerate(versions):
+        if shown >= max(1, int(limit)):
+            break
+        if not isinstance(row, dict):
+            continue
+        label = str(row.get("versionString") or "").strip()
+        evid = str(row.get("versionId") or "").strip()
+        if not label or not evid:
+            continue
+        star = " ★" if idx == 0 else ""
+        text = f"v{label}{star}"
+        if len(text) > 64:
+            text = text[:61] + "…"
+        rows.append([
+            {
+                "text": text,
+                "callback_data": version_pick_callback_data(
+                    adam=adam,
+                    country=country,
+                    version_id=evid,
+                ),
+            }
+        ])
+        shown += 1
+    return {"inline_keyboard": rows}
 
 
 def lookup_app_card(adam: str, country: str) -> dict:
@@ -423,7 +493,9 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
         *,
         chat_id: int | None = None,
         account_id: str | None = None,
+        version_id: str = "",
     ) -> Path:
+        evid = str(version_id or "").strip()
         if ipatool_fetch.is_ipatool_session(session) and ipatool_fetch.available():
             return ipatool_fetch.download(
                 session,
@@ -433,8 +505,9 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
                 chat_id=chat_id,
                 account_id=account_id,
                 progress=progress,
+                external_version_id=evid,
             )
-        return download_ipa(session, adam_id, "", dest, progress=progress)
+        return download_ipa(session, adam_id, evid, dest, progress=progress)
 
     return login_fn, download_fn
 
@@ -505,10 +578,10 @@ class StoreBot:
         cmd = cmd.split("@", 1)[0].lower()
         if cmd in ("/start", "/help"):
             phone = (
-                "Paste an apps.apple.com URL → VPS downloads via our storefront "
-                "Apple ID → phone FairPlay decrypts → VPS uploads.\n"
+                "Paste an apps.apple.com URL → pick a version → VPS downloads via "
+                "our storefront Apple ID → phone FairPlay decrypts → VPS uploads.\n"
                 if phone_decrypt.available()
-                else "Paste an apps.apple.com URL — no per-user /login.\n"
+                else "Paste an apps.apple.com URL → pick a version (no per-user /login).\n"
             )
             self.emit(Outgoing(
                 chat,
@@ -558,9 +631,75 @@ class StoreBot:
         adam = extract_adam_id(text)
         if adam and (text.isdigit() or "apple.com" in text.lower()):
             country = extract_country_code(text)
-            self._start_download(chat, adam, country=country, source_url=text)
+            self._offer_versions(chat, adam, country=country, source_url=text)
             return
         self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+
+    def handle_callback(self, msg: Incoming) -> None:
+        """Handle inline version-picker taps."""
+        chat = msg.chat_id
+        data = str(msg.callback_data or "").strip()
+        parsed = parse_version_pick_callback(data)
+        if not parsed:
+            self.emit(Outgoing(chat, "That version button expired — send the App Store URL again."))
+            return
+        if self.book.step(chat) == "busy":
+            self.emit(Outgoing(chat, "Still working on the last request."))
+            return
+        adam, country, evid = parsed
+        # Resolve human version label from catalog when possible.
+        versions = lookup_app_versions(adam, country=country)
+        label = ""
+        for row in versions:
+            if str(row.get("versionId") or "") == evid:
+                label = str(row.get("versionString") or "").strip()
+                break
+        self._start_download(
+            chat,
+            adam,
+            country=country,
+            version_id=evid,
+            version_string=label,
+            source_url="",
+        )
+
+    def _offer_versions(
+        self,
+        chat: int,
+        adam: str,
+        *,
+        country: str | None = None,
+        source_url: str = "",
+    ) -> None:
+        candidates = self.pool.pick_for_country(country)
+        if not candidates:
+            self.emit(Outgoing(
+                chat,
+                "No storefront Apple IDs yet. Operator: /addaccount <CC> email@…",
+            ))
+            return
+        cc = store_accounts.normalize_country(country) or candidates[0].country
+        card = lookup_app_card(adam, cc)
+        versions = card.get("versions") if isinstance(card.get("versions"), list) else []
+        if not versions:
+            versions = lookup_app_versions(adam, country=cc)
+        if not versions:
+            # No history — fall through to latest download.
+            self._start_download(chat, adam, country=cc, source_url=source_url)
+            return
+        title = str(card.get("trackName") or adam).strip() or adam
+        latest = str(versions[0].get("versionString") or card.get("version") or "").strip()
+        lines = [
+            title,
+            f"Pick a version ({len(versions)} available"
+            + (f", latest v{latest}" if latest else "")
+            + "):",
+        ]
+        keyboard = version_picker_keyboard(versions, adam=adam, country=cc, limit=16)
+        if not keyboard.get("inline_keyboard"):
+            self._start_download(chat, adam, country=cc, source_url=source_url)
+            return
+        self.emit(Outgoing(chat, "\n".join(lines), reply_markup=keyboard))
 
     def _begin_add_account(self, chat: int, arg: str) -> None:
         parts = [p for p in arg.split() if p]
@@ -711,6 +850,8 @@ class StoreBot:
         *,
         country: str | None = None,
         source_url: str = "",
+        version_id: str = "",
+        version_string: str = "",
     ) -> None:
         candidates = self.pool.pick_for_country(country)
         if not candidates:
@@ -721,13 +862,16 @@ class StoreBot:
             return
         self.book.set_step(chat, "busy")
         cc = store_accounts.normalize_country(country) or candidates[0].country
+        evid = str(version_id or "").strip()
+        vstr = str(version_string or "").strip()
+        ver_note = f" v{vstr}" if vstr else (f" evid {evid}" if evid else "")
         if self._wants_phone_decrypt():
             self.emit(Outgoing(
                 chat,
-                f"VPS downloading {adam} ({cc}) via our Apple ID, then phone decrypt…",
+                f"VPS downloading {adam}{ver_note} ({cc}) via our Apple ID, then phone decrypt…",
             ))
         else:
-            self.emit(Outgoing(chat, f"Downloading {adam} ({cc})…"))
+            self.emit(Outgoing(chat, f"Downloading {adam}{ver_note} ({cc})…"))
         self._run(
             lambda: self._download_worker(
                 chat,
@@ -735,6 +879,8 @@ class StoreBot:
                 country=cc,
                 candidates=candidates,
                 source_url=source_url,
+                version_id=evid,
+                version_string=vstr,
             )
         )
 
@@ -967,6 +1113,8 @@ class StoreBot:
         country: str,
         candidates: list[store_accounts.PoolAccount],
         source_url: str = "",
+        version_id: str = "",
+        version_string: str = "",
     ) -> None:
         stamp = int(time.time())
         started_at = time.time()
@@ -976,28 +1124,38 @@ class StoreBot:
                 if line:
                     self.emit(Outgoing(chat, line))
 
-            if card.get("trackName"):
-                progress(
-                    f"{card['trackName']}"
-                    + (f" · v{card['version']}" if card.get("version") else "")
-                )
             versions = card.get("versions") if isinstance(card.get("versions"), list) else []
             if not versions:
                 versions = lookup_app_versions(adam, country=country)
                 if versions:
                     card["versions"] = versions
-                    if not card.get("version"):
-                        card["version"] = str(versions[0].get("versionString") or "")
+            evid = str(version_id or "").strip()
+            version = str(version_string or "").strip()
+            if evid and not version:
+                for row in versions:
+                    if str(row.get("versionId") or "") == evid:
+                        version = str(row.get("versionString") or "").strip()
+                        break
+            if not evid and versions:
+                evid = str(versions[0].get("versionId") or "").strip()
+                if not version:
+                    version = str(versions[0].get("versionString") or "").strip()
+            if version:
+                card["version"] = version
+            if card.get("trackName"):
+                progress(
+                    f"{card['trackName']}"
+                    + (f" · v{version}" if version else "")
+                )
             versions_block = format_versions_block(
                 versions,
-                delivered=str(card.get("version") or ""),
+                delivered=version or str(card.get("version") or ""),
                 limit=20,
             )
             if versions_block:
                 progress(versions_block)
 
             # Channel host cache: same adam+version → copy existing channel IPA.
-            version = str(card.get("version") or "").strip()
             if (
                 version
                 and tg_user_send.available(self.data_root)
@@ -1027,9 +1185,21 @@ class StoreBot:
                             progress,
                             chat_id=chat,
                             account_id=acc.account_id,
+                            version_id=evid,
                         )
                     except TypeError:
-                        self.download_fn(session, adam, dest, progress)
+                        # Older download_fn without version_id kwarg.
+                        try:
+                            self.download_fn(
+                                session,
+                                adam,
+                                dest,
+                                progress,
+                                chat_id=chat,
+                                account_id=acc.account_id,
+                            )
+                        except TypeError:
+                            self.download_fn(session, adam, dest, progress)
                     used = acc
                     break
                 except StoreFetchError as e:
@@ -1049,6 +1219,8 @@ class StoreBot:
                         progress=progress,
                         track_name=str(card.get("trackName") or "") or None,
                         encrypted_ipa=dest,
+                        version_id=evid or None,
+                        version_string=version or None,
                     )
                     self._deliver(
                         chat,

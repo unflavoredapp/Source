@@ -25,6 +25,9 @@ from delvek_boot.tgstore import (  # noqa: E402
     StoreBot,
     format_duration,
     format_versions_block,
+    parse_version_pick_callback,
+    version_pick_callback_data,
+    version_picker_keyboard,
 )
 
 
@@ -48,6 +51,30 @@ class TgStoreTests(unittest.TestCase):
         self.assertIn("• v3.5.9 ★", block)
         self.assertIn("• v3.5.8", block)
         self.assertIn("+1 more", block)
+
+    def test_version_picker_callback_roundtrip(self) -> None:
+        data = version_pick_callback_data(
+            adam="899247664",
+            country="us",
+            version_id="892783415",
+        )
+        self.assertEqual(data, "v:899247664:US:892783415")
+        self.assertLessEqual(len(data), 64)
+        self.assertEqual(
+            parse_version_pick_callback(data),
+            ("899247664", "US", "892783415"),
+        )
+        kb = version_picker_keyboard(
+            [
+                {"versionString": "4.4.1", "versionId": "892783415"},
+                {"versionString": "4.4.0", "versionId": "1"},
+            ],
+            adam="899247664",
+            country="US",
+        )
+        rows = kb["inline_keyboard"]
+        self.assertEqual(rows[0][0]["text"], "v4.4.1 ★")
+        self.assertEqual(rows[1][0]["text"], "v4.4.0")
 
     def test_extract_country_from_url(self) -> None:
         self.assertEqual(
@@ -109,7 +136,7 @@ class TgStoreTests(unittest.TestCase):
             self.assertIn(2, deleted)
             self.assertTrue(any("Added me@icloud.com" in (m.text or "") for m in out))
 
-    def test_url_downloads_without_chat_login(self) -> None:
+    def test_url_offers_version_picker_then_downloads(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             book = SessionBook(root / "sessions")
@@ -127,59 +154,80 @@ class TgStoreTests(unittest.TestCase):
             got: dict[str, str] = {}
             out: list[Outgoing] = []
 
-            def download(session, adam, dest, progress, chat_id=None, account_id=None):
+            def download(
+                session,
+                adam,
+                dest,
+                progress,
+                chat_id=None,
+                account_id=None,
+                version_id="",
+            ):
                 self.assertEqual(session.email, "ops@icloud.com")
                 got["adam"] = adam
                 got["account_id"] = account_id or ""
+                got["version_id"] = version_id or ""
                 dest.write_bytes(b"PK\x03\x04" + b"x" * 32)
                 return dest
 
             icon = root / "icons" / "389801252.jpg"
             icon.parent.mkdir(parents=True, exist_ok=True)
             icon.write_bytes(b"\xff\xd8\xff" + b"i" * 80)
+            card = {
+                "trackName": "Example App",
+                "bundleId": "com.example.app",
+                "version": "1.0",
+                "versions": [
+                    {"versionString": "1.0", "versionId": "10"},
+                    {"versionString": "0.9", "versionId": "9"},
+                ],
+                "artworkUrl": "https://example.test/icon.jpg",
+            }
 
-            with mock.patch(
-                "delvek_boot.tgstore.lookup_app_card",
-                return_value={
-                    "trackName": "Example App",
-                    "bundleId": "com.example.app",
-                    "version": "1.0",
-                    "versions": [
-                        {"versionString": "1.0", "versionId": "10"},
-                        {"versionString": "0.9", "versionId": "9"},
-                    ],
-                    "artworkUrl": "https://example.test/icon.jpg",
-                },
-            ):
+            with mock.patch("delvek_boot.tgstore.lookup_app_card", return_value=card):
                 with mock.patch(
-                    "delvek_boot.tgstore.fetch_app_icon",
-                    return_value=icon,
+                    "delvek_boot.tgstore.lookup_app_versions",
+                    return_value=card["versions"],
                 ):
-                    bot = StoreBot(
-                        book,
-                        out.append,
-                        download_fn=download,
-                        spawn=False,
-                        public_base="https://delvek.bot/store-ipa",
-                        data_root=root,
-                        out_dir=root / "out",
-                    )
-                    bot.handle(Incoming(
-                        3,
-                        4,
-                        "https://apps.apple.com/us/app/example/id389801252",
-                    ))
+                    with mock.patch(
+                        "delvek_boot.tgstore.fetch_app_icon",
+                        return_value=icon,
+                    ):
+                        bot = StoreBot(
+                            book,
+                            out.append,
+                            download_fn=download,
+                            spawn=False,
+                            public_base="https://delvek.bot/store-ipa",
+                            data_root=root,
+                            out_dir=root / "out",
+                        )
+                        bot.handle(Incoming(
+                            3,
+                            4,
+                            "https://apps.apple.com/us/app/example/id389801252",
+                        ))
+                        picks = [m for m in out if m.reply_markup]
+                        self.assertEqual(len(picks), 1)
+                        self.assertIn("Pick a version", picks[0].text or "")
+                        kb = picks[0].reply_markup["inline_keyboard"]
+                        self.assertEqual(kb[0][0]["text"], "v1.0 ★")
+                        self.assertEqual(kb[1][0]["callback_data"], "v:389801252:US:9")
+                        # Older version tap.
+                        bot.handle_callback(Incoming(
+                            3,
+                            5,
+                            "",
+                            callback_data=kb[1][0]["callback_data"],
+                        ))
             self.assertEqual(got["adam"], "389801252")
+            self.assertEqual(got["version_id"], "9")
             self.assertEqual(got["account_id"], store_accounts.account_slug("ops@icloud.com"))
             photos = [m for m in out if m.photo]
             self.assertEqual(len(photos), 1)
             caption = photos[0].text or ""
             self.assertIn("Example App", caption)
-            self.assertIn("com.example.app", caption)
-            self.assertIn("2 Versions Available", caption)
-            self.assertIn("• v1.0 ★", caption)
-            self.assertIn("⏱", caption)
-            self.assertTrue(any("Versions Available" in (m.text or "") for m in out))
+            self.assertIn("• v0.9 ★", caption)
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(docs[0].document.is_file())

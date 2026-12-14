@@ -160,16 +160,39 @@ class PhoneDecryptTests(unittest.TestCase):
             )
             out: list[Outgoing] = []
 
-            def download(session, adam, dest, progress, chat_id=None, account_id=None):
+            def download(
+                session,
+                adam,
+                dest,
+                progress,
+                chat_id=None,
+                account_id=None,
+                version_id="",
+            ):
                 dest.write_bytes(b"PK\x03\x04" + b"e" * 64)
                 return dest
 
-            def decrypt(adam, dest, *, progress=None, track_name=None, timeout_s=1800.0, encrypted_ipa=None):
+            def decrypt(
+                adam,
+                dest,
+                *,
+                progress=None,
+                track_name=None,
+                timeout_s=1800.0,
+                encrypted_ipa=None,
+                version_id=None,
+                version_string=None,
+            ):
                 self.assertIsNotNone(encrypted_ipa)
                 self.assertTrue(Path(encrypted_ipa).is_file())
+                self.assertEqual(version_id, "10")
                 dest.write_bytes(b"PK\x03\x04" + b"d" * 90)
                 return dest
 
+            versions = [
+                {"versionString": "1.0", "versionId": "10"},
+                {"versionString": "0.9", "versionId": "9"},
+            ]
             with mock.patch.dict(
                 os.environ,
                 {"STORE_BOT_AS_CODE": "DB-TEST01-00", "STORE_BOT_DECRYPT": "phone"},
@@ -179,21 +202,40 @@ class PhoneDecryptTests(unittest.TestCase):
                     with mock.patch.object(phone_decrypt, "decrypt", side_effect=decrypt):
                         with mock.patch(
                             "delvek_boot.tgstore.lookup_app_card",
-                            return_value={"trackName": "Example", "version": "1.0", "artworkUrl": ""},
+                            return_value={
+                                "trackName": "Example",
+                                "version": "1.0",
+                                "versions": versions,
+                                "artworkUrl": "",
+                            },
                         ):
-                            bot = StoreBot(
-                                book,
-                                out.append,
-                                download_fn=download,
-                                spawn=False,
-                                data_root=root,
-                                out_dir=root / "out",
-                            )
-                            bot.handle(Incoming(
-                                9,
-                                1,
-                                "https://apps.apple.com/us/app/example/id389801252",
-                            ))
+                            with mock.patch(
+                                "delvek_boot.tgstore.lookup_app_versions",
+                                return_value=versions,
+                            ):
+                                bot = StoreBot(
+                                    book,
+                                    out.append,
+                                    download_fn=download,
+                                    spawn=False,
+                                    data_root=root,
+                                    out_dir=root / "out",
+                                )
+                                bot.handle(Incoming(
+                                    9,
+                                    1,
+                                    "https://apps.apple.com/us/app/example/id389801252",
+                                ))
+                                picks = [m for m in out if m.reply_markup]
+                                self.assertEqual(len(picks), 1)
+                                bot.handle_callback(Incoming(
+                                    9,
+                                    2,
+                                    "",
+                                    callback_data=picks[0].reply_markup["inline_keyboard"][0][0][
+                                        "callback_data"
+                                    ],
+                                ))
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(str(docs[0].document).endswith(".decrypted.ipa"))
