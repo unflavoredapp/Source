@@ -143,10 +143,14 @@ def emit_telegram(token: str, msg: Outgoing) -> int | None:
     if msg.photo and msg.photo.is_file():
         fields = {
             "chat_id": str(msg.chat_id),
-            "caption": (msg.text or "")[:1024],
         }
-        if msg.parse_mode:
-            fields["parse_mode"] = msg.parse_mode
+        caption = (msg.text or "").strip()
+        if caption:
+            fields["caption"] = caption[:1024]
+            if msg.parse_mode:
+                fields["parse_mode"] = msg.parse_mode
+        if msg.reply_markup:
+            fields["reply_markup"] = json.dumps(msg.reply_markup)
         raw = msg.photo.read_bytes()
         body, ctype = _multipart(
             fields,

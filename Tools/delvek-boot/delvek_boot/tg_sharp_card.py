@@ -8,6 +8,10 @@ from pathlib import Path
 CARD_W = 1024
 CARD_H = 512
 
+SUPPORT_FLAGS = "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇳🇬🇹🇷🇯🇵🇨🇦🇮🇳🇫🇷🇰🇼"
+# Noto Color Emoji only accepts this CBDT pixel size on current FreeType.
+_EMOJI_PX = 109
+
 
 def _assets_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "assets"
@@ -38,6 +42,22 @@ def _font(size: int, *, bold: bool = False):
     return ImageFont.load_default()
 
 
+def _emoji_font():
+    from PIL import ImageFont
+
+    for path in (
+        Path("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"),
+        Path("/usr/share/fonts/noto/NotoColorEmoji.ttf"),
+        _assets_dir() / "fonts" / "NotoColorEmoji.ttf",
+    ):
+        if path.is_file():
+            try:
+                return ImageFont.truetype(str(path), size=_EMOJI_PX)
+            except OSError:
+                continue
+    return None
+
+
 def _load_mark(side: int = 160):
     from PIL import Image
 
@@ -50,6 +70,49 @@ def _load_mark(side: int = 160):
             img.thumbnail((side, side), Image.Resampling.LANCZOS)
             return img
     return None
+
+
+def _render_flag_strip(target_h: int = 28):
+    """Paint support flags with Noto Color Emoji, then scale to ``target_h``."""
+    from PIL import Image, ImageDraw
+
+    font = _emoji_font()
+    if font is None:
+        return None
+    # Wide strip so all flags fit at native emoji size.
+    strip = Image.new("RGBA", (1400, _EMOJI_PX + 16), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(strip)
+    draw.text((0, 4), SUPPORT_FLAGS, font=font, embedded_color=True)
+    # Crop to content.
+    bbox = strip.getbbox()
+    if not bbox:
+        return None
+    strip = strip.crop(bbox)
+    if strip.height <= 0:
+        return None
+    scale = target_h / float(strip.height)
+    new_w = max(1, int(round(strip.width * scale)))
+    return strip.resize((new_w, target_h), Image.Resampling.LANCZOS)
+
+
+def _draw_code_pills(draw, *, center_x: int, top: int, font) -> None:
+    """Fallback when color emoji fonts are unavailable."""
+    codes = ("UK", "AU", "CN", "TW", "US", "NG", "TR", "JP", "CA", "IN", "FR", "KW")
+    gap = 8
+    pad_x = 10
+    pad_y = 4
+    sizes = []
+    for code in codes:
+        tw = draw.textlength(code, font=font)
+        sizes.append((code, tw))
+    total = sum(tw + pad_x * 2 for _, tw in sizes) + gap * (len(sizes) - 1)
+    x = center_x - total / 2
+    for code, tw in sizes:
+        w = tw + pad_x * 2
+        h = 22
+        draw.rounded_rectangle((x, top, x + w, top + h), radius=6, fill=(40, 44, 52))
+        draw.text((x + pad_x, top + pad_y - 1), code, font=font, fill=(220, 220, 220))
+        x += w + gap
 
 
 def render_welcome(dest: Path) -> Path:
@@ -71,22 +134,20 @@ def render_welcome(dest: Path) -> Path:
         b = int(0.82 * 255 + t * (0.62 * 255 - 0.82 * 255))
         draw.line([(x, 0), (x, CARD_H)], fill=(r, g, b))
 
-    # Left brand / copy panel stays black (already filled).
     title_font = _font(72, bold=True)
-    step_font = _font(26, bold=True)
-    body_font = _font(22, bold=False)
-    small_font = _font(16, bold=False)
-    accent = (0xF9, 0x6B, 0x7A)  # coral tagline from old ready card
+    step_font = _font(24, bold=True)
+    body_font = _font(20, bold=False)
+    small_font = _font(15, bold=False)
+    accent = (0xF9, 0x6B, 0x7A)
     mint = (0x2E, 0xEB, 0x8C)
 
-    # Centered XIP on the left half.
     title = "XIP"
     tw = draw.textlength(title, font=title_font)
-    draw.text(((mid - tw) / 2, 56), title, font=title_font, fill=(255, 255, 255))
+    draw.text(((mid - tw) / 2, 36), title, font=title_font, fill=(255, 255, 255))
 
     tag = "Free decrypts · No VIP"
     tag_w = draw.textlength(tag, font=body_font)
-    draw.text(((mid - tag_w) / 2, 140), tag, font=body_font, fill=accent)
+    draw.text(((mid - tag_w) / 2, 118), tag, font=body_font, fill=accent)
 
     steps = (
         "Paste an apps.apple.com URL",
@@ -94,26 +155,41 @@ def render_welcome(dest: Path) -> Path:
         "→ decrypt",
         "→ get your IPA",
     )
-    y = 200
+    y = 168
     for line in steps:
         lw = draw.textlength(line, font=step_font)
         draw.text(((mid - lw) / 2, y), line, font=step_font, fill=(230, 230, 230))
-        y += 40
+        y += 34
 
     limits = "Up to 4GB  ·  rate 5 decrypts"
     lim_w = draw.textlength(limits, font=small_font)
-    draw.text(((mid - lim_w) / 2, CARD_H - 56), limits, font=small_font, fill=mint)
+    draw.text(((mid - lim_w) / 2, 320), limits, font=small_font, fill=mint)
+
+    support = "We support"
+    sw = draw.textlength(support, font=small_font)
+    draw.text(((mid - sw) / 2, 360), support, font=small_font, fill=(180, 180, 180))
+
+    flags = _render_flag_strip(target_h=30)
+    if flags is not None:
+        fx = int((mid - flags.width) / 2)
+        # Composite onto RGB canvas.
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        layer.paste(flags, (fx, 390), flags)
+        img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+        draw = ImageDraw.Draw(img)
+    else:
+        _draw_code_pills(draw, center_x=mid // 2, top=388, font=small_font)
 
     # Right — rounded badge + mark.
-    badge = 220
+    badge = 200
     bx = mid + (mid - badge) // 2
-    by = (CARD_H - badge) // 2 - 8
+    by = (CARD_H - badge) // 2 - 24
     draw.rounded_rectangle(
         (bx, by, bx + badge, by + badge),
-        radius=48,
+        radius=44,
         fill=(235, 242, 248),
     )
-    mark = _load_mark(140)
+    mark = _load_mark(128)
     if mark is not None:
         mx = bx + (badge - mark.width) // 2
         my = by + (badge - mark.height) // 2
@@ -141,7 +217,7 @@ def render_welcome(dest: Path) -> Path:
     return dest
 
 
-_WELCOME_VER = "1"
+_WELCOME_VER = "2"
 
 
 def welcome_card_path(root: Path) -> Path:

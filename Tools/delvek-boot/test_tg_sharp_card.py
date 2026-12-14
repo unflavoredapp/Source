@@ -43,9 +43,7 @@ class TgSharpCardTests(unittest.TestCase):
             self.assertEqual(len(out), 1)
             self.assertIsNotNone(out[0].photo)
             self.assertTrue(Path(out[0].photo).is_file())
-            self.assertIn("🇬🇧", out[0].text or "")
-            self.assertNotIn("Austria", out[0].text or "")
-            self.assertEqual(out[0].parse_mode, "HTML")
+            self.assertFalse((out[0].text or "").strip())
             self.assertTrue(out[0].reply_markup)
 
     def test_admin_help_stays_text(self) -> None:

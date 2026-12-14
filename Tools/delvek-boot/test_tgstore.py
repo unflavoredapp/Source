@@ -385,23 +385,19 @@ class TgStoreTests(unittest.TestCase):
             self.assertFalse(any("/accounts" in (m.text or "") for m in public_out))
             self.assertTrue(public_out)
             welcome = public_out[0]
-            # Prefer sharp photo card; text fallback still includes flags.
-            if welcome.photo is not None:
-                self.assertTrue(Path(welcome.photo).is_file())
-            self.assertIn("🇰🇼", welcome.text or "")
-            self.assertIn("🇦🇺", welcome.text or "")
-            self.assertNotIn("Austria", welcome.text or "")
-            self.assertNotIn("Kuwait", welcome.text or "")
-            self.assertNotIn(",", (welcome.text or "").split("We support", 1)[-1])
-            self.assertIn("4GB", welcome.text or "")
-            self.assertEqual(welcome.parse_mode, "HTML")
+            # Sharp photo only — no caption text under the card.
+            self.assertIsNotNone(welcome.photo)
+            self.assertTrue(Path(welcome.photo).is_file())
+            self.assertFalse((welcome.text or "").strip())
+            self.assertTrue(welcome.reply_markup)
             admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
             admin_bot = StoreBot(book, admin_out.append, spawn=False, data_root=root)
             admin_bot.handle(Incoming(admin, 2, "/start"))
             # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
             self.assertTrue(admin_out)
-            self.assertNotIn("/addaccount", admin_out[0].text or "")
+            self.assertIsNotNone(admin_out[0].photo)
+            self.assertFalse((admin_out[0].text or "").strip())
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
             help_bot.handle(Incoming(admin, 3, "/help"))

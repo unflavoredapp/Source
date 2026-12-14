@@ -651,17 +651,6 @@ class StoreBot:
             + "/welcomehelp on|off — show operator commands on /start"
         )
 
-    def _public_welcome_caption(self) -> str:
-        # Flags stay in the caption (Telegram renders them as stickers);
-        # the sharp photo card carries brand + steps.
-        free = tg_status.free_emoji()
-        return (
-            f"{free} Free decrypts up to 4GB | rate 5 decrypts\n"
-            f"{free} Free · No VIP\n"
-            "We support\n"
-            "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇳🇬🇹🇷🇯🇵🇨🇦🇮🇳🇫🇷🇰🇼"
-        )
-
     def _emit_welcome(self, chat: int, *, for_start: bool) -> None:
         # /help always lists operator commands for admins.
         # /start only does when /welcomehelp on (default off).
@@ -676,20 +665,24 @@ class StoreBot:
         except Exception:
             card = None
         if card is not None and Path(card).is_file():
+            # Photo-only welcome — all copy (including flags) is on the sharp card.
             self.emit(Outgoing(
                 chat,
-                self._public_welcome_caption(),
+                "",
                 photo=Path(card),
-                parse_mode="HTML",
                 reply_markup=result_card_keyboard(),
             ))
             return
         # Fallback if Pillow/fonts are unavailable.
+        free = tg_status.free_emoji()
         self.emit(Outgoing(
             chat,
             "<b>XIP</b>\n"
             "Paste an <code>apps.apple.com</code> URL\n"
-            + self._public_welcome_caption(),
+            f"{free} Free decrypts up to 4GB | rate 5 decrypts\n"
+            f"{free} Free · No VIP\n"
+            "We support\n"
+            f"{tg_sharp_card.SUPPORT_FLAGS}",
             parse_mode="HTML",
             reply_markup=result_card_keyboard(),
         ))
