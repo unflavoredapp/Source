@@ -167,18 +167,25 @@ def render_welcome(dest: Path) -> Path:
 
     support = "We support"
     sw = draw.textlength(support, font=small_font)
-    draw.text(((mid - sw) / 2, 360), support, font=small_font, fill=(180, 180, 180))
+    # Full-width footer so every flag fits.
+    draw.text(((CARD_W - sw) / 2, 430), support, font=small_font, fill=(180, 180, 180))
 
-    flags = _render_flag_strip(target_h=30)
+    flags = _render_flag_strip(target_h=28)
     if flags is not None:
-        fx = int((mid - flags.width) / 2)
-        # Composite onto RGB canvas.
+        max_w = CARD_W - 48
+        if flags.width > max_w:
+            scale = max_w / float(flags.width)
+            flags = flags.resize(
+                (max_w, max(1, int(round(flags.height * scale)))),
+                Image.Resampling.LANCZOS,
+            )
+        fx = int((CARD_W - flags.width) / 2)
         layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        layer.paste(flags, (fx, 390), flags)
+        layer.paste(flags, (fx, 458), flags)
         img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
         draw = ImageDraw.Draw(img)
     else:
-        _draw_code_pills(draw, center_x=mid // 2, top=388, font=small_font)
+        _draw_code_pills(draw, center_x=CARD_W // 2, top=456, font=small_font)
 
     # Right — rounded badge + mark.
     badge = 200
@@ -217,7 +224,7 @@ def render_welcome(dest: Path) -> Path:
     return dest
 
 
-_WELCOME_VER = "2"
+_WELCOME_VER = "3"
 
 
 def welcome_card_path(root: Path) -> Path:
