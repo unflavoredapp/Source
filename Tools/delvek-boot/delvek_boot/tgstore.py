@@ -25,6 +25,7 @@ from . import ipadecrypt_fetch
 from . import ipatool_fetch
 from . import phone_decrypt
 from . import store_accounts
+from . import tg_sharp_card
 from . import tg_status
 from . import tg_user_send
 from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
@@ -650,16 +651,11 @@ class StoreBot:
             + "/welcomehelp on|off — show operator commands on /start"
         )
 
-    def _public_welcome_text(self) -> str:
-        # Unicode flags render as animated flag stickers on Telegram iOS/Android.
+    def _public_welcome_caption(self) -> str:
+        # Flags stay in the caption (Telegram renders them as stickers);
+        # the sharp photo card carries brand + steps.
         free = tg_status.free_emoji()
         return (
-            f"<b>Welcome to XIP</b> {free}\n"
-            "Paste an <code>apps.apple.com</code> URL\n"
-            "🔢 → pick a version\n"
-            "🔓 → decrypt\n"
-            "📦 → get your IPA\n"
-            "\n"
             f"{free} Free decrypts up to 4GB | rate 5 decrypts\n"
             f"{free} Free · No VIP\n"
             "We support\n"
@@ -675,7 +671,28 @@ class StoreBot:
         if use_ops:
             self.emit(Outgoing(chat, self._operator_help_text()))
             return
-        self.emit(Outgoing(chat, self._public_welcome_text(), parse_mode="HTML"))
+        try:
+            card = tg_sharp_card.welcome_card_path(self.data_root)
+        except Exception:
+            card = None
+        if card is not None and Path(card).is_file():
+            self.emit(Outgoing(
+                chat,
+                self._public_welcome_caption(),
+                photo=Path(card),
+                parse_mode="HTML",
+                reply_markup=result_card_keyboard(),
+            ))
+            return
+        # Fallback if Pillow/fonts are unavailable.
+        self.emit(Outgoing(
+            chat,
+            "<b>XIP</b>\n"
+            "Paste an <code>apps.apple.com</code> URL\n"
+            + self._public_welcome_caption(),
+            parse_mode="HTML",
+            reply_markup=result_card_keyboard(),
+        ))
 
     def handle(self, msg: Incoming) -> None:
         text = (msg.text or "").strip()
