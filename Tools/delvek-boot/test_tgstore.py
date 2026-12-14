@@ -383,11 +383,15 @@ class TgStoreTests(unittest.TestCase):
             public_bot.handle(Incoming(9, 1, "/start"))
             self.assertFalse(any("/addaccount" in (m.text or "") for m in public_out))
             self.assertFalse(any("/accounts" in (m.text or "") for m in public_out))
+            self.assertTrue(any("Welcome to XIP" in (m.text or "") for m in public_out))
+            self.assertTrue(any("Kuwait" in (m.text or "") for m in public_out))
+            self.assertTrue(any("4GB" in (m.text or "") for m in public_out))
             admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
             admin_bot = StoreBot(book, admin_out.append, spawn=False, data_root=root)
             admin_bot.handle(Incoming(admin, 2, "/start"))
-            # Default: admin welcome is clean too.
+            # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
+            self.assertTrue(any("Welcome to XIP" in (m.text or "") for m in admin_out))
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
             help_bot.handle(Incoming(admin, 3, "/help"))

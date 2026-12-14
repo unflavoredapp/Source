@@ -650,8 +650,22 @@ class StoreBot:
             + "/welcomehelp on|off — show operator commands on /start"
         )
 
+    def _public_welcome_text(self) -> str:
+        return (
+            "Welcome to XIP\n"
+            "Paste an apps.apple.com URL\n"
+            "→ pick a version\n"
+            "→ decrypt\n"
+            "→ get your IPA\n"
+            "\n"
+            "Free decrypts up to 4GB | rate 5 decrypts\n"
+            "Free · No VIP\n"
+            "We support UK, Austria, China, Taiwan, USA, Nigeria, Turkey, "
+            "Japan, Canada, India, France, Kuwait"
+        )
+
     def _welcome_text(self, chat: int, *, for_start: bool) -> str:
-        public = "Paste an App Store URL to pick a version and get a decrypted IPA."
+        public = self._public_welcome_text()
         if not store_accounts.is_admin_chat(chat):
             return public
         # /help always lists operator commands for admins.
