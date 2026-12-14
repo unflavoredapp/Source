@@ -70,6 +70,16 @@ class TgStoreTests(unittest.TestCase):
         panel.set_step(1, detail="FairPlay…")
         self.assertTrue(any(m.edit_message_id == 42 for m in sent))
 
+    def test_status_panel_ignores_emit_errors(self) -> None:
+        def boom(_msg: Outgoing) -> int | None:
+            raise RuntimeError("HTTP Error 400: Bad Request")
+
+        panel = tg_status.StatusPanel(1, boom, title="Demo")
+        # Must not raise — status I/O must never abort decrypt.
+        panel.start()
+        panel.set_step(1, detail="FairPlay…")
+        panel.fail("nope")
+
     def test_version_picker_callback_roundtrip(self) -> None:
         data = version_pick_callback_data(
             adam="899247664",
