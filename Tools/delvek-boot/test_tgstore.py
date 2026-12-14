@@ -383,8 +383,8 @@ class TgStoreTests(unittest.TestCase):
             public_bot.handle(Incoming(9, 1, "/start"))
             self.assertFalse(any("/addaccount" in (m.text or "") for m in public_out))
             self.assertFalse(any("/accounts" in (m.text or "") for m in public_out))
-            self.assertTrue(any("Welcome to XIP" in (m.text or "") for m in public_out))
-            welcome = next(m.text or "" for m in public_out if "Welcome to XIP" in (m.text or ""))
+            self.assertTrue(any("<pre>          XIP</pre>" in (m.text or "") for m in public_out))
+            welcome = next(m.text or "" for m in public_out if "XIP" in (m.text or ""))
             self.assertIn("🇰🇼", welcome)
             self.assertIn("🇦🇺", welcome)
             self.assertNotIn("Austria", welcome)
@@ -397,7 +397,7 @@ class TgStoreTests(unittest.TestCase):
             admin_bot.handle(Incoming(admin, 2, "/start"))
             # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
-            self.assertTrue(any("Welcome to XIP" in (m.text or "") for m in admin_out))
+            self.assertTrue(any("<pre>          XIP</pre>" in (m.text or "") for m in admin_out))
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
             help_bot.handle(Incoming(admin, 3, "/help"))
