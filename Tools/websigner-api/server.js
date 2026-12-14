@@ -167,8 +167,10 @@ async function signOne({ ipaPath, provisionPath, p12Path, body, filename }) {
   const outIpa = path.join(PUB_DIR, `${id}.ipa`);
   const args = ['-f', '-k', p12Path, '-m', provisionPath, '-o', outIpa, '-z', '9'];
 
-  const password = body.p12_password != null ? String(body.p12_password) : '';
-  if (password) args.push('-p', password);
+  // Always pass -p so empty-password p12s work; wrong password → PKCS12 mac verify failure.
+  const password =
+    body.p12_password != null ? String(body.p12_password) : '';
+  args.push('-p', password);
 
   if (body.bundle_id) args.push('-b', String(body.bundle_id));
   if (body.app_name) args.push('-n', String(body.app_name));

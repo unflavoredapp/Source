@@ -9,6 +9,7 @@ module.exports = {
         WEBSIGNER_PUBLIC_BASE: 'https://delvek.bot',
         WEBSIGNER_DATA_DIR: '/var/lib/websigner',
         WEBSIGNER_ZSIGN: '/usr/local/bin/zsign',
+        OPENSSL_CONF: '/opt/websigner-api/openssl-legacy.cnf',
         NODE_ENV: 'production',
       },
     },
