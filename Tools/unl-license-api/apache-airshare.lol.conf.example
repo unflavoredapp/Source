@@ -16,6 +16,7 @@
         Options -Indexes +FollowSymLinks
         AllowOverride None
         Require all granted
+        DirectoryIndex index.html
     </Directory>
 
     ProxyPreserveHost On
