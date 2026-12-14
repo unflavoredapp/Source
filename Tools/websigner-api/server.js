@@ -109,9 +109,12 @@ function buildManifest({ ipaUrl, bundleId, title, version }) {
 `;
 }
 
-function runZsign(args) {
+function runCmd(bin, args, envExtra) {
   return new Promise((resolve, reject) => {
-    const child = spawn(ZSIGN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ...(envExtra || {}) },
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => {
@@ -125,8 +128,8 @@ function runZsign(args) {
       if (code === 0) resolve({ stdout, stderr });
       else {
         const err = new Error(
-          (stderr || stdout || `zsign exited ${code}`).trim().slice(0, 2000) ||
-            `zsign failed (${code})`
+          (stderr || stdout || `${bin} exited ${code}`).trim().slice(0, 2000) ||
+            `${bin} failed (${code})`
         );
         err.code = code;
         err.stdout = stdout;
@@ -135,6 +138,59 @@ function runZsign(args) {
       }
     });
   });
+}
+
+function runZsign(args) {
+  return runCmd(ZSIGN, args);
+}
+
+function friendlyP12Error(err) {
+  const msg = String(err && err.message ? err.message : err);
+  if (/mac verify failure|Mac verify error|invalid password|password/i.test(msg)) {
+    return new Error(
+      'Wrong .p12 password (or empty password required). PKCS12 MAC verify failed.'
+    );
+  }
+  return err instanceof Error ? err : new Error(msg);
+}
+
+/**
+ * OpenSSL 3 / zsign often choke on Apple-exported .p12 (RC2 legacy + MAC).
+ * Convert to PEM with the openssl CLI (-legacy / dual providers) first, then
+ * hand the PEM to zsign as -k.
+ */
+async function p12ToPem(p12Path, password, destPem) {
+  const passin = `pass:${password == null ? '' : String(password)}`;
+  const attempts = [
+    // OpenSSL 3.x shorthand
+    ['pkcs12', '-in', p12Path, '-nodes', '-legacy', '-passin', passin, '-out', destPem],
+    // Explicit providers (Debian OpenSSL 3.5)
+    [
+      'pkcs12',
+      '-in',
+      p12Path,
+      '-nodes',
+      '-provider',
+      'legacy',
+      '-provider',
+      'default',
+      '-passin',
+      passin,
+      '-out',
+      destPem,
+    ],
+  ];
+  let lastErr;
+  for (const args of attempts) {
+    try {
+      await runCmd('openssl', args);
+      const st = await fsp.stat(destPem);
+      if (st.size > 0) return destPem;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw friendlyP12Error(lastErr || new Error('Failed to decode .p12'));
 }
 
 async function downloadToFile(url, dest) {
@@ -165,12 +221,18 @@ async function rmQuiet(p) {
 async function signOne({ ipaPath, provisionPath, p12Path, body, filename }) {
   const id = newId();
   const outIpa = path.join(PUB_DIR, `${id}.ipa`);
-  const args = ['-f', '-k', p12Path, '-m', provisionPath, '-o', outIpa, '-z', '9'];
-
-  // Always pass -p so empty-password p12s work; wrong password → PKCS12 mac verify failure.
   const password =
     body.p12_password != null ? String(body.p12_password) : '';
-  args.push('-p', password);
+
+  // Decode .p12 → PEM with openssl -legacy so zsign never hits PKCS12_parse.
+  const pemPath = path.join(path.dirname(p12Path), `${id}.pem`);
+  try {
+    await p12ToPem(p12Path, password, pemPath);
+  } catch (err) {
+    throw friendlyP12Error(err);
+  }
+
+  const args = ['-f', '-k', pemPath, '-m', provisionPath, '-o', outIpa, '-z', '9'];
 
   if (body.bundle_id) args.push('-b', String(body.bundle_id));
   if (body.app_name) args.push('-n', String(body.app_name));
@@ -192,7 +254,11 @@ async function signOne({ ipaPath, provisionPath, p12Path, body, filename }) {
   }
 
   args.push(ipaPath);
-  await runZsign(args);
+  try {
+    await runZsign(args);
+  } catch (err) {
+    throw friendlyP12Error(err);
+  }
 
   const title = String(body.app_name || filename || 'Signed App').replace(/\.ipa$/i, '');
   const version = String(body.app_version || '1.0');
