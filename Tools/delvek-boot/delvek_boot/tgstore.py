@@ -660,7 +660,7 @@ class StoreBot:
             "\n"
             "Free decrypts up to 4GB | rate 5 decrypts\n"
             "Free · No VIP\n"
-            "We support UK, Austria, China, Taiwan, USA, Nigeria, Turkey, "
+            "We support UK, Austria, Australia, China, Taiwan, USA, Nigeria, Turkey, "
             "Japan, Canada, India, France, Kuwait"
         )
 
