@@ -25,11 +25,13 @@ from . import ipadecrypt_fetch
 from . import ipatool_fetch
 from . import phone_decrypt
 from . import store_accounts
+from . import tg_status
 from . import tg_user_send
 from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
 
 LoginFn = Callable[..., StoreSession]
 DownloadFn = Callable[..., Path]
+EmitFn = Callable[["Outgoing"], int | None]
 
 
 @dataclass
@@ -56,6 +58,8 @@ class Outgoing:
     copy_message_id: int | None = None
     parse_mode: str | None = None
     reply_markup: dict | None = None
+    # Edit an existing status bubble in place (dynamic progress).
+    edit_message_id: int | None = None
 
 
 def brand_tag() -> str:
@@ -516,7 +520,7 @@ class StoreBot:
     def __init__(
         self,
         book: SessionBook,
-        emit: Callable[[Outgoing], None],
+        emit: EmitFn | Callable[[Outgoing], None],
         *,
         login_fn: LoginFn | None = None,
         download_fn: DownloadFn | None = None,
@@ -526,7 +530,7 @@ class StoreBot:
         data_root: Path | None = None,
     ):
         self.book = book
-        self.emit = emit
+        self.emit = emit  # type: ignore[assignment]
         self.data_root = Path(
             data_root
             or os.environ.get("STORE_BOT_DIR")
@@ -864,14 +868,6 @@ class StoreBot:
         cc = store_accounts.normalize_country(country) or candidates[0].country
         evid = str(version_id or "").strip()
         vstr = str(version_string or "").strip()
-        ver_note = f" v{vstr}" if vstr else (f" evid {evid}" if evid else "")
-        if self._wants_phone_decrypt():
-            self.emit(Outgoing(
-                chat,
-                f"VPS downloading {adam}{ver_note} ({cc}) via our Apple ID, then phone decrypt…",
-            ))
-        else:
-            self.emit(Outgoing(chat, f"Downloading {adam}{ver_note} ({cc})…"))
         self._run(
             lambda: self._download_worker(
                 chat,
@@ -1119,11 +1115,14 @@ class StoreBot:
         stamp = int(time.time())
         started_at = time.time()
         card = lookup_app_card(adam, country)
+        phone_path = self._wants_phone_decrypt()
+        steps = (
+            ["Download", "Phone decrypt", "Deliver"]
+            if phone_path
+            else ["Download", "Deliver"]
+        )
+        status = tg_status.StatusPanel(chat, self.emit, steps=steps)
         try:
-            def progress(line: str) -> None:
-                if line:
-                    self.emit(Outgoing(chat, line))
-
             versions = card.get("versions") if isinstance(card.get("versions"), list) else []
             if not versions:
                 versions = lookup_app_versions(adam, country=country)
@@ -1142,18 +1141,17 @@ class StoreBot:
                     version = str(versions[0].get("versionString") or "").strip()
             if version:
                 card["version"] = version
-            if card.get("trackName"):
-                progress(
-                    f"{card['trackName']}"
-                    + (f" · v{version}" if version else "")
-                )
-            versions_block = format_versions_block(
-                versions,
-                delivered=version or str(card.get("version") or ""),
-                limit=20,
-            )
-            if versions_block:
-                progress(versions_block)
+            title = str(card.get("trackName") or adam).strip() or adam
+            if version:
+                title = f"{title} · v{version}"
+            status.start(title)
+
+            def progress(line: str) -> None:
+                step, detail = tg_status.map_progress_to_step(line)
+                if step is not None:
+                    status.set_step(step, detail=detail)
+                elif detail:
+                    status.set_detail(detail)
 
             # Channel host cache: same adam+version → copy existing channel IPA.
             if (
@@ -1167,16 +1165,18 @@ class StoreBot:
                     started_at=started_at,
                 )
             ):
+                status.finish(delete=True)
                 return
 
             mode = ipadecrypt_fetch.decrypt_mode()
             dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
             last_error: Exception | None = None
             used: store_accounts.PoolAccount | None = None
+            status.set_step(0, detail="App Store…")
             for acc in candidates:
                 session = acc.as_session()
                 try:
-                    progress(f"Trying {acc.country} · {acc.email}…")
+                    status.set_detail(f"{acc.country} storefront…")
                     try:
                         self.download_fn(
                             session,
@@ -1204,7 +1204,7 @@ class StoreBot:
                     break
                 except StoreFetchError as e:
                     last_error = e
-                    progress(f"{acc.country} failed: {e}")
+                    status.set_detail(f"{acc.country} failed — trying next…")
                     continue
             if used is None:
                 raise last_error or StoreFetchError("no storefront Apple ID could download")
@@ -1213,6 +1213,7 @@ class StoreBot:
             if mode != "off" and mode in ("phone", "auto") and phone_decrypt.available():
                 decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
                 try:
+                    status.set_step(1, detail="FairPlay…")
                     deliver = phone_decrypt.decrypt(
                         adam,
                         decrypted,
@@ -1222,6 +1223,7 @@ class StoreBot:
                         version_id=evid or None,
                         version_string=version or None,
                     )
+                    status.set_step(2, detail="Uploading…")
                     self._deliver(
                         chat,
                         deliver,
@@ -1230,6 +1232,7 @@ class StoreBot:
                         country=country,
                         card=card,
                     )
+                    status.finish(delete=True)
                     bot_stats.record_download(
                         chat_id=chat,
                         adam=adam,
@@ -1243,11 +1246,10 @@ class StoreBot:
                     # Phone already decrypted — never ship encrypted as a "success".
                     waiting_pull = "ready_for_pull" in err or "Library pull" in err
                     if mode == "phone" or waiting_pull:
-                        self.emit(Outgoing(
-                            chat,
-                            "Phone decrypted it, but the VPS grab did not finish: "
-                            f"{e}. Keep Delvek open (Website decrypt worker on) and tap the version again.",
-                        ))
+                        status.fail(
+                            "Phone decrypted it, but the VPS grab did not finish. "
+                            "Keep Delvek open and tap the version again."
+                        )
                         bot_stats.record_download(
                             chat_id=chat,
                             adam=adam,
@@ -1256,12 +1258,10 @@ class StoreBot:
                             root=self.data_root,
                         )
                         return
-                    self.emit(Outgoing(
-                        chat,
-                        f"On-device decrypt unavailable ({e}); keeping encrypted IPA…",
-                    ))
+                    status.set_detail("Phone decrypt unavailable — encrypted IPA…")
 
             deliver = dest
+            deliver_step = 1 if not phone_path else 2
             try:
                 if ipadecrypt_fetch.should_decrypt(self.data_root, dsid=used.dsid):
                     decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
@@ -1272,7 +1272,8 @@ class StoreBot:
                         progress=progress,
                     )
             except StoreFetchError as e:
-                self.emit(Outgoing(chat, f"Offline decrypt skipped: {e}"))
+                status.set_detail(f"Offline decrypt skipped: {e}")
+            status.set_step(deliver_step, detail="Uploading…")
             self._deliver(
                 chat,
                 deliver,
@@ -1281,6 +1282,7 @@ class StoreBot:
                 country=country,
                 card=card,
             )
+            status.finish(delete=True)
             bot_stats.record_download(
                 chat_id=chat,
                 adam=adam,
@@ -1289,7 +1291,7 @@ class StoreBot:
                 root=self.data_root,
             )
         except StoreFetchError as e:
-            self.emit(Outgoing(chat, f"Download failed: {e}"))
+            status.fail(str(e))
             bot_stats.record_download(
                 chat_id=chat,
                 adam=adam,
@@ -1298,7 +1300,7 @@ class StoreBot:
                 root=self.data_root,
             )
         except Exception as e:
-            self.emit(Outgoing(chat, f"Download failed: {e}"))
+            status.fail(str(e))
             bot_stats.record_download(
                 chat_id=chat,
                 adam=adam,

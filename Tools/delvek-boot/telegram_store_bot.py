@@ -91,7 +91,12 @@ def _multipart(fields: dict[str, str], file_field: str, filename: str, data: byt
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
-def emit_telegram(token: str, msg: Outgoing) -> None:
+def emit_telegram(token: str, msg: Outgoing) -> int | None:
+    """Send/edit/delete a Telegram message. Returns message_id when available.
+
+    Returns ``-1`` when Telegram rejects custom emoji so the caller can retry
+    with a unicode fallback.
+    """
     if msg.delete_message_id:
         try:
             _json_call(token, "deleteMessage", {
@@ -100,6 +105,8 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
             })
         except (urllib.error.URLError, RuntimeError, TimeoutError):
             pass
+        if not msg.text and msg.document is None and msg.photo is None and not msg.copy_message_id:
+            return None
     # Premium user uploaded to staging channel → bot copies the document card.
     if msg.copy_from_chat_id is not None and msg.copy_message_id:
         payload: dict = {
@@ -113,8 +120,11 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
             payload["parse_mode"] = msg.parse_mode
         if msg.reply_markup:
             payload["reply_markup"] = msg.reply_markup
-        _json_call(token, "copyMessage", payload)
-        return
+        data = _json_call(token, "copyMessage", payload)
+        result = data.get("result") if isinstance(data, dict) else None
+        if isinstance(result, dict) and result.get("message_id"):
+            return int(result["message_id"])
+        return None
     if msg.photo and msg.photo.is_file():
         fields = {
             "chat_id": str(msg.chat_id),
@@ -129,8 +139,11 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
             msg.photo.name or "icon.jpg",
             raw,
         )
-        _api(token, "sendPhoto", body=body, content_type=ctype)
-        return
+        data = _api(token, "sendPhoto", body=body, content_type=ctype)
+        result = data.get("result") if isinstance(data, dict) else None
+        if isinstance(result, dict) and result.get("message_id"):
+            return int(result["message_id"])
+        return None
     if msg.document and msg.document.is_file():
         size = msg.document.stat().st_size
         if size > 49 * 1024 * 1024:
@@ -143,7 +156,7 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
                     "scripts/tg_premium_login.py)."
                 ),
             })
-            return
+            return None
         fields = {
             "chat_id": str(msg.chat_id),
             "caption": (msg.text or msg.document.name)[:900],
@@ -159,8 +172,11 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
             msg.document.name,
             raw,
         )
-        _api(token, "sendDocument", body=body, content_type=ctype)
-        return
+        data = _api(token, "sendDocument", body=body, content_type=ctype)
+        result = data.get("result") if isinstance(data, dict) else None
+        if isinstance(result, dict) and result.get("message_id"):
+            return int(result["message_id"])
+        return None
     if msg.text:
         payload = {
             "chat_id": msg.chat_id,
@@ -170,7 +186,31 @@ def emit_telegram(token: str, msg: Outgoing) -> None:
             payload["parse_mode"] = msg.parse_mode
         if msg.reply_markup:
             payload["reply_markup"] = msg.reply_markup
-        _json_call(token, "sendMessage", payload)
+        method = "editMessageText" if msg.edit_message_id else "sendMessage"
+        if msg.edit_message_id:
+            payload["message_id"] = int(msg.edit_message_id)
+        try:
+            data = _json_call(token, method, payload)
+        except RuntimeError as e:
+            err = str(e).lower()
+            if "message is not modified" in err:
+                return msg.edit_message_id
+            if "custom emoji" in err or "can't parse entities" in err or "unsupported" in err:
+                return -1
+            if msg.edit_message_id and (
+                "message to edit not found" in err or "message can't be edited" in err
+            ):
+                payload.pop("message_id", None)
+                data = _json_call(token, "sendMessage", payload)
+            else:
+                raise
+        result = data.get("result") if isinstance(data, dict) else None
+        if isinstance(result, dict) and result.get("message_id"):
+            return int(result["message_id"])
+        if msg.edit_message_id:
+            return int(msg.edit_message_id)
+        return None
+    return None
 
 
 def main() -> int:
