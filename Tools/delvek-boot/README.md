@@ -110,9 +110,14 @@ export STORE_BOT_DIR=~/.delvek-store-bot
 export STORE_BOT_IPATOOL=~/.delvek-store-bot/bin/ipatool
 # optional: STORE_BOT_PUBLIC_BASE=https://delvek.bot/store-ipa
 # optional: STORE_BOT_KEYCHAIN_PASS=…   # unlocks ipatool's file keychain (not Apple ID)
+# optional: sticky egress proxies (avoids locking every Apple ID on one VPS IP)
+# export STORE_BOT_PROXIES='socks5://user:pass@host1:1080,socks5://user:pass@host2:1080'
+# or: cp Tools/delvek-boot/proxies.txt.example $STORE_BOT_DIR/proxies.txt
 
 python3 Tools/delvek-boot/telegram_store_bot.py
 ```
+
+**Egress proxies:** each pool Apple ID can bind a sticky `socks5://` / `http://` proxy so Store traffic is not all from the VPS IP. New accounts auto-pick the least-used proxy from `STORE_BOT_PROXIES` or `$STORE_BOT_DIR/proxies.txt`. Operator: `/proxies`, `/proxies assign`, `/setproxy email socks5://…`. On Apple lock, the bot can rotate that account to another proxy (`STORE_BOT_PROXY_ROTATE_ON_LOCK=1`, default on). Prefer residential/mobile exits.
 
 First successful operator login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/ipatool-home/.cache/ipatool`. Pool Apple IDs live in `$STORE_BOT_DIR/accounts/`; ipatool keychains under `$STORE_BOT_DIR/ipatool-state/account-<slug>/`.
 

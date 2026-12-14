@@ -1,0 +1,6 @@
+# Sticky App Store egress proxies (one line each).
+# Copied to the bot data dir as proxies.txt, or set STORE_BOT_PROXIES.
+# Prefer residential / mobile IPs — datacenter exits get locked faster.
+#
+# socks5://user:pass@host:1080
+# http://user:pass@host:8080

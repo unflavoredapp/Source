@@ -43,7 +43,7 @@ class IpatoolFetchTests(unittest.TestCase):
             root = Path(td)
             calls: list[list[str]] = []
 
-            def fake_run(args, *, root, chat_id=None, account_id=None, timeout=600):
+            def fake_run(args, *, root, chat_id=None, account_id=None, proxy=None, timeout=600):
                 calls.append(list(args))
                 self.assertEqual(account_id, "ada-icloud-com")
                 if "--auth-code" not in args:
@@ -78,7 +78,7 @@ class IpatoolFetchTests(unittest.TestCase):
 
     def test_login_failure_surfaces_apple_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            def fake_run(args, *, root, chat_id=None, account_id=None, timeout=600):
+            def fake_run(args, *, root, chat_id=None, account_id=None, proxy=None, timeout=600):
                 return 1, json.dumps({
                     "level": "error",
                     "error": "Your account is disabled.",

@@ -103,12 +103,40 @@ def state_home(
     return chat_state_home(root, chat_id)
 
 
+def _apply_proxy_env(env: dict[str, str], proxy: str | None) -> None:
+    """Route ipatool's Go HTTP client through a sticky egress proxy."""
+    url = (proxy or "").strip()
+    # Always clear inherited proxy env so accounts without a proxy stay on VPS IP.
+    for key in (
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "SOCKS_PROXY",
+        "socks_proxy",
+    ):
+        env.pop(key, None)
+    if not url:
+        return
+    env["ALL_PROXY"] = url
+    env["all_proxy"] = url
+    # http(s) schemes also set the classic vars; socks uses ALL_PROXY only.
+    if url.lower().startswith(("http://", "https://")):
+        env["HTTP_PROXY"] = url
+        env["HTTPS_PROXY"] = url
+        env["http_proxy"] = url
+        env["https_proxy"] = url
+
+
 def _run(
     args: list[str],
     *,
     root: Path,
     chat_id: int | None = None,
     account_id: str | None = None,
+    proxy: str | None = None,
     timeout: float = 600,
 ) -> tuple[int, str]:
     binary = ipatool_bin()
@@ -125,6 +153,7 @@ def _run(
     env["XDG_CACHE_HOME"] = str(shared_home(root) / ".cache")
     # Avoid leaking a desktop keyring into the bot process.
     env.pop("GNOME_KEYRING_CONTROL", None)
+    _apply_proxy_env(env, proxy)
     cmd = [
         binary,
         "--format",
@@ -337,6 +366,7 @@ def login(
     account_id: str | None = None,
     country: str = "US",
     store_front: str | None = None,
+    proxy: str | None = None,
     progress: ProgressFn | None = None,
     otp_prompt: OtpPromptFn | None = None,
 ) -> StoreSession:
@@ -351,11 +381,21 @@ def login(
     slug = (account_id or store_accounts.account_slug(email)).strip()
     cc = store_accounts.normalize_country(country) or "US"
     sf = (store_front or store_accounts.store_front_for(cc)).strip()
+    egress = (proxy or "").strip()
+    if not egress:
+        try:
+            existing = store_accounts.AccountPool(root).get(email)
+            if existing and existing.proxy:
+                egress = existing.proxy
+        except OSError:
+            egress = ""
 
     def _attempt(auth_code: str) -> StoreSession | str:
         if progress:
+            via = " via proxy" if egress else ""
             progress(
-                "Store login via ipatool (SAP-signed; first run may download ~50 MB)…"
+                "Store login via ipatool (SAP-signed; first run may download ~50 MB)"
+                f"{via}…"
             )
         args = ["auth", "login", "--email", email, "--password", password]
         if auth_code:
@@ -365,6 +405,7 @@ def login(
             root=root,
             chat_id=chat_id,
             account_id=slug,
+            proxy=egress or None,
             timeout=900,
         )
         rows = _json_lines(blob)
@@ -376,6 +417,8 @@ def login(
             raw: dict = {"backend": "ipatool", "account_id": slug, "country": cc}
             if chat_id is not None:
                 raw["chat_id"] = int(chat_id)
+            if egress:
+                raw["proxy"] = egress
             session = StoreSession(
                 email=got_email,
                 dsid="ipatool",
@@ -457,11 +500,13 @@ def download(
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     evid = str(external_version_id or "").strip()
+    egress = str(raw.get("proxy") or "").strip()
     if progress:
         who = aid or f"chat:{cid}"
         progress(
             f"ipatool download {adam} ({who})"
             + (f" evid {evid}" if evid else "")
+            + (" via proxy" if egress else "")
             + "…"
         )
     args = [
@@ -480,6 +525,7 @@ def download(
         root=root,
         chat_id=cid,
         account_id=aid,
+        proxy=egress or None,
         timeout=1800,
     )
     rows = _json_lines(blob)

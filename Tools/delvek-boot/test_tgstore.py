@@ -610,6 +610,44 @@ class TgStoreTests(unittest.TestCase):
             self.assertTrue(store_accounts.is_apple_lock_error("account has been locked"))
             self.assertFalse(store_accounts.is_apple_lock_error("license missing"))
 
+    def test_sticky_proxy_assignment_and_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "proxies.txt").write_text(
+                "socks5://u:p@1.example:1080\n"
+                "socks5://u:p@2.example:1080\n",
+                encoding="utf-8",
+            )
+            pool = store_accounts.AccountPool(root)
+            a = pool.upsert(
+                email="a@x.co",
+                country="US",
+                session=StoreSession(
+                    email="a@x.co", dsid="1", password_token="t",
+                    store_front="143441-1,34",
+                ),
+            )
+            b = pool.upsert(
+                email="b@x.co",
+                country="US",
+                session=StoreSession(
+                    email="b@x.co", dsid="2", password_token="t",
+                    store_front="143441-1,34",
+                ),
+            )
+            self.assertTrue(a.proxy.startswith("socks5://"))
+            self.assertTrue(b.proxy.startswith("socks5://"))
+            self.assertNotEqual(a.proxy, b.proxy)
+            self.assertIn("***@", store_accounts.redact_proxy_url(a.proxy))
+            self.assertNotIn(":p@", store_accounts.redact_proxy_url(a.proxy))
+            session = a.as_session()
+            self.assertEqual(session.raw.get("proxy"), a.proxy)
+            env: dict[str, str] = {"HTTPS_PROXY": "http://should-clear"}
+            from delvek_boot import ipatool_fetch
+            ipatool_fetch._apply_proxy_env(env, a.proxy)
+            self.assertEqual(env.get("ALL_PROXY"), a.proxy)
+            self.assertNotIn("HTTPS_PROXY", env)
+
 
 if __name__ == "__main__":
     unittest.main()

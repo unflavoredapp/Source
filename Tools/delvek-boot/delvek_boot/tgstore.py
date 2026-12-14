@@ -673,6 +673,8 @@ class StoreBot:
             + "/accounts — list storefront Apple IDs\n"
             + "/addaccount <CC> <email> — add an Apple ID (operator)\n"
             + "/removeaccount <email> — drop an Apple ID\n"
+            + "/proxies — proxy pool status (sticky egress per Apple ID)\n"
+            + "/setproxy <email> socks5://…|clear — bind egress IP\n"
             + "/cancel — abort add-account\n"
             + "/welcomehelp on|off — show operator commands on /start"
         )
@@ -781,6 +783,53 @@ class StoreBot:
                 self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
                 return
             self.emit(Outgoing(chat, store_accounts.format_account_list(self.pool.list_accounts())))
+            return
+        if cmd == "/proxies":
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
+            if arg.strip().lower() == "assign":
+                n = self.pool.ensure_proxies_assigned()
+                self.emit(Outgoing(
+                    chat,
+                    f"Assigned sticky proxies to {n} account(s).\n"
+                    + store_accounts.format_proxy_status(
+                        self.data_root, self.pool.list_accounts()
+                    ),
+                ))
+                return
+            self.emit(Outgoing(
+                chat,
+                store_accounts.format_proxy_status(
+                    self.data_root, self.pool.list_accounts()
+                ),
+            ))
+            return
+        if cmd == "/setproxy":
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
+            parts = [p for p in arg.split() if p]
+            if len(parts) < 2 or "@" not in parts[0]:
+                self.emit(Outgoing(
+                    chat,
+                    "Usage: /setproxy email@… socks5://user:pass@host:port\n"
+                    "Or: /setproxy email@… clear",
+                ))
+                return
+            email, proxy_arg = parts[0], parts[1]
+            try:
+                acc = self.pool.set_proxy(email, proxy_arg)
+            except ValueError as e:
+                self.emit(Outgoing(chat, str(e)))
+                return
+            if acc is None:
+                self.emit(Outgoing(chat, f"No pool entry for {email}."))
+                return
+            self.emit(Outgoing(
+                chat,
+                f"Proxy for {acc.email}: {store_accounts.redact_proxy_url(acc.proxy)}",
+            ))
             return
         if cmd == "/removeaccount":
             if not store_accounts.is_admin_chat(chat):
@@ -1475,9 +1524,25 @@ class StoreBot:
                         locked=locked,
                     )
                     if locked:
-                        status.set_detail(
-                            f"{acc.country} locked/rate-limited — stopping"
-                        )
+                        # Optional: move sticky egress so a recovered account
+                        # is not stuck on the burned IP.
+                        rotate = (
+                            os.environ.get("STORE_BOT_PROXY_ROTATE_ON_LOCK") or "1"
+                        ).strip().lower()
+                        if rotate in ("1", "true", "yes", "on"):
+                            rotated = self.pool.rotate_proxy(acc.email)
+                            if rotated and rotated.proxy != acc.proxy:
+                                status.set_detail(
+                                    f"{acc.country} locked — rotated proxy, stopping"
+                                )
+                            else:
+                                status.set_detail(
+                                    f"{acc.country} locked/rate-limited — stopping"
+                                )
+                        else:
+                            status.set_detail(
+                                f"{acc.country} locked/rate-limited — stopping"
+                            )
                         break
                     status.set_detail(f"{acc.country} failed — trying next…")
                     continue

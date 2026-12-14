@@ -50,24 +50,83 @@ class PoolAccount:
     account_id: str
     dsid: str = "ipatool"
     cooldown_until: float = 0.0
+    proxy: str = ""
 
     def as_session(self) -> StoreSession:
+        raw = {
+            "backend": "ipatool",
+            "account_id": self.account_id,
+            "country": self.country,
+        }
+        if self.proxy:
+            raw["proxy"] = self.proxy
         return StoreSession(
             email=self.email,
             dsid=self.dsid,
             password_token="ipatool-session",
             store_front=self.store_front,
             guid=f"ipatool-account:{self.account_id}",
-            raw={
-                "backend": "ipatool",
-                "account_id": self.account_id,
-                "country": self.country,
-            },
+            raw=raw,
         )
 
     @property
     def cooling_down(self) -> bool:
         return float(self.cooldown_until or 0) > time.time()
+
+
+def normalize_proxy_url(raw: str | None) -> str:
+    """Accept ``socks5://`` / ``http(s)://`` proxy URLs; empty clears."""
+    text = (raw or "").strip()
+    if not text or text.lower() in ("clear", "none", "off", "-"):
+        return ""
+    lower = text.lower()
+    if "://" not in text:
+        # Bare host:port → socks5 (common residential format).
+        text = "socks5://" + text
+        lower = text.lower()
+    if not lower.startswith(("socks5://", "socks5h://", "http://", "https://")):
+        return ""
+    return text
+
+
+def redact_proxy_url(proxy: str) -> str:
+    """Hide credentials in operator-facing messages."""
+    text = (proxy or "").strip()
+    if not text:
+        return "(direct / VPS IP)"
+    try:
+        # scheme://user:pass@host:port → scheme://***@host:port
+        if "://" not in text:
+            return text
+        scheme, rest = text.split("://", 1)
+        if "@" in rest:
+            creds, host = rest.rsplit("@", 1)
+            return f"{scheme}://***@{host}"
+        return f"{scheme}://{rest}"
+    except ValueError:
+        return "(proxy)"
+
+
+def load_proxy_pool(root: Path | None = None) -> list[str]:
+    """Proxy list from ``STORE_BOT_PROXIES`` and/or ``<data>/proxies.txt``."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: str) -> None:
+        for part in raw.replace(";", "\n").replace(",", "\n").splitlines():
+            url = normalize_proxy_url(part.strip())
+            if url and url not in seen:
+                seen.add(url)
+                out.append(url)
+
+    _add(os.environ.get("STORE_BOT_PROXIES") or "")
+    if root is not None:
+        path = Path(root) / "proxies.txt"
+        try:
+            _add(path.read_text(encoding="utf-8"))
+        except OSError:
+            pass
+    return out
 
 
 def is_apple_lock_error(exc: BaseException | str | None) -> bool:
@@ -327,6 +386,7 @@ class AccountPool:
                     account_id=account_id,
                     dsid=str(row.get("dsid") or "ipatool"),
                     cooldown_until=cool,
+                    proxy=str(row.get("proxy") or "").strip(),
                 )
             )
         return out
@@ -365,14 +425,23 @@ class AccountPool:
             replaced = False
             for i, existing in enumerate(rows):
                 if str(existing.get("email") or "").strip().lower() == email.lower():
-                    # Keep failure cool-down across re-add / storefront sync.
-                    for keep in ("cooldownUntil", "lastFailureAt", "lastFailure"):
+                    # Keep failure cool-down + sticky proxy across re-add / sync.
+                    for keep in (
+                        "cooldownUntil",
+                        "lastFailureAt",
+                        "lastFailure",
+                        "proxy",
+                    ):
                         if keep in existing and keep not in row:
                             row[keep] = existing[keep]
                     rows[i] = row
                     replaced = True
                     break
             if not replaced:
+                # Sticky proxy: prefer least-used from the configured pool.
+                assigned = self._pick_sticky_proxy_locked(rows)
+                if assigned:
+                    row["proxy"] = assigned
                 rows.append(row)
             self._write_index(rows)
         try:
@@ -386,7 +455,92 @@ class AccountPool:
             account_id=account_id,
             dsid=str(row["dsid"]),
             cooldown_until=cool,
+            proxy=str(row.get("proxy") or "").strip(),
         )
+
+    def _pick_sticky_proxy_locked(self, rows: list[dict]) -> str:
+        pool = load_proxy_pool(self.root)
+        if not pool:
+            return ""
+        counts: dict[str, int] = {p: 0 for p in pool}
+        for row in rows:
+            px = str(row.get("proxy") or "").strip()
+            if px in counts:
+                counts[px] += 1
+        return min(pool, key=lambda p: (counts.get(p, 0), pool.index(p)))
+
+    def set_proxy(self, email: str, proxy: str) -> PoolAccount | None:
+        want = (email or "").strip().lower()
+        url = normalize_proxy_url(proxy)
+        # empty string is valid (clear)
+        if proxy.strip() and not url and proxy.strip().lower() not in (
+            "clear",
+            "none",
+            "off",
+            "-",
+        ):
+            raise ValueError(
+                "Proxy must be socks5://… or http://… (or 'clear')"
+            )
+        with self._lock:
+            rows = self._read_index()
+            for row in rows:
+                if str(row.get("email") or "").strip().lower() != want:
+                    continue
+                if url:
+                    row["proxy"] = url
+                else:
+                    row.pop("proxy", None)
+                self._write_index(rows)
+                break
+            else:
+                return None
+        return self.get(email)
+
+    def ensure_proxies_assigned(self) -> int:
+        """Assign sticky proxies to pool rows that lack one. Returns # updated."""
+        pool = load_proxy_pool(self.root)
+        if not pool:
+            return 0
+        changed = 0
+        with self._lock:
+            rows = self._read_index()
+            for row in rows:
+                if str(row.get("proxy") or "").strip():
+                    continue
+                row["proxy"] = self._pick_sticky_proxy_locked(rows)
+                if row.get("proxy"):
+                    changed += 1
+            if changed:
+                self._write_index(rows)
+        return changed
+
+    def rotate_proxy(self, email: str) -> PoolAccount | None:
+        """Move an account to the least-used different proxy (after a lock)."""
+        want = (email or "").strip().lower()
+        pool = load_proxy_pool(self.root)
+        if len(pool) < 2:
+            return self.get(email)
+        with self._lock:
+            rows = self._read_index()
+            target = None
+            for row in rows:
+                if str(row.get("email") or "").strip().lower() == want:
+                    target = row
+                    break
+            if target is None:
+                return None
+            current = str(target.get("proxy") or "").strip()
+            counts: dict[str, int] = {p: 0 for p in pool}
+            for row in rows:
+                px = str(row.get("proxy") or "").strip()
+                if px in counts:
+                    counts[px] += 1
+            candidates = [p for p in pool if p != current] or pool
+            nxt = min(candidates, key=lambda p: (counts.get(p, 0), pool.index(p)))
+            target["proxy"] = nxt
+            self._write_index(rows)
+        return self.get(email)
 
     def mark_failure(
         self,
@@ -544,9 +698,29 @@ def format_account_list(accounts: Iterable[PoolAccount]) -> str:
     lines = ["Storefront Apple IDs:"]
     now = time.time()
     for acc in rows:
-        extra = ""
+        bits: list[str] = []
         if acc.cooling_down:
             mins = max(1, int((float(acc.cooldown_until) - now) / 60))
-            extra = f" (cooling ~{mins}m)"
+            bits.append(f"cooling ~{mins}m")
+        bits.append(redact_proxy_url(acc.proxy))
+        extra = f" ({', '.join(bits)})" if bits else ""
         lines.append(f"· {acc.country} — {acc.email}{extra}")
+    return "\n".join(lines)
+
+
+def format_proxy_status(root: Path, accounts: Iterable[PoolAccount]) -> str:
+    pool = load_proxy_pool(root)
+    rows = list(accounts)
+    lines = [
+        f"Proxy pool: {len(pool)} configured "
+        f"({'STORE_BOT_PROXIES and/or proxies.txt' if pool else 'none — using VPS IP'})",
+    ]
+    if pool:
+        for i, px in enumerate(pool, 1):
+            used = sum(1 for a in rows if a.proxy == px)
+            lines.append(f"  {i}. {redact_proxy_url(px)} — {used} account(s)")
+    lines.append("Sticky per Apple ID (same account → same egress IP).")
+    lines.append("Set: /setproxy email@… socks5://user:pass@host:port")
+    lines.append("Clear: /setproxy email@… clear")
+    lines.append("Assign missing: /proxies assign")
     return "\n".join(lines)
