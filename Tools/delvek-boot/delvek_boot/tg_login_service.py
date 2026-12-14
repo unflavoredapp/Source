@@ -195,7 +195,13 @@ async def _send_code_async(
     resolved_hash = str(api_hash or cfg.get("apiHash") or "").strip()
     if not resolved_id or not resolved_hash:
         return {"ok": False, "error": "api_credentials_required"}
-    channel_n = str(channel or cfg.get("channel") or "").strip()
+    try:
+        from .tg_user_send import normalize_channel_ref
+    except Exception:  # noqa: BLE001
+        def normalize_channel_ref(value: str) -> str:  # type: ignore[misc]
+            return str(value or "").strip()
+
+    channel_n = normalize_channel_ref(str(channel or cfg.get("channel") or "").strip())
 
     save_config(
         {

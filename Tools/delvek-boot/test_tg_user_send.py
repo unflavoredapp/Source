@@ -19,6 +19,24 @@ from delvek_boot.tgstore import branded_ipa_name, result_card_caption, result_ca
 
 
 class TgUserSendTests(unittest.TestCase):
+    def test_normalize_channel_ref(self) -> None:
+        self.assertEqual(
+            tg_user_send.normalize_channel_ref("-1004317220426"),
+            "-1004317220426",
+        )
+        self.assertEqual(
+            tg_user_send.normalize_channel_ref("1004317220426"),
+            "-1004317220426",
+        )
+        self.assertEqual(
+            tg_user_send.normalize_channel_ref("4317220426"),
+            "-1004317220426",
+        )
+        self.assertEqual(
+            tg_user_send.normalize_channel_ref("https://t.me/+e3BiOpG8QEw5MTEx"),
+            "https://t.me/+e3BiOpG8QEw5MTEx",
+        )
+
     def test_max_attach_without_channel_is_bot_limit(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.dict(os.environ, {}, clear=False):
