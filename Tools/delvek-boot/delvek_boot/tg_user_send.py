@@ -68,6 +68,30 @@ def channel_ref(root: Path | None = None) -> str:
     return str(_file_config(root).get("channel") or "").strip()
 
 
+def channel_invite(root: Path | None = None) -> str:
+    return str(_file_config(root).get("channelInvite") or "").strip()
+
+
+async def resolve_channel_entity(client, channel: str, root: Path | None = None):
+    """Resolve Bot API (-100…) / invite / @name into a Telethon entity."""
+    from telethon.tl.types import PeerChannel
+
+    raw = str(channel or "").strip()
+    invite = channel_invite(root)
+    last_err: Exception | None = None
+    for candidate in (c for c in (invite, raw) if c):
+        try:
+            if candidate.startswith("-100") and candidate[4:].isdigit():
+                return await client.get_entity(PeerChannel(int(candidate[4:])))
+            if candidate.isdigit():
+                return await client.get_entity(PeerChannel(int(candidate)))
+            return await client.get_entity(candidate)
+        except Exception as e:  # noqa: BLE001 — try next candidate
+            last_err = e
+            continue
+    raise RuntimeError(f"cannot resolve channel {raw!r}: {last_err}")
+
+
 def available(root: Path | None = None) -> bool:
     if api_credentials(root) is None or not channel_ref(root):
         return False
@@ -131,7 +155,7 @@ def upload_to_channel(
             raise RuntimeError(
                 "Telegram user session not authorized — run scripts/tg_premium_login.py"
             )
-        entity = await client.get_entity(channel)
+        entity = await resolve_channel_entity(client, channel, root)
         # Telethon channel ids are bare; Bot API wants -100xxxxxxxxxx.
         if isinstance(entity, Channel):
             bot_chat_id: int | str = int(f"-100{int(entity.id)}")

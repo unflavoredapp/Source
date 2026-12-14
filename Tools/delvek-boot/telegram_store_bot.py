@@ -210,6 +210,14 @@ def main() -> int:
         f"{tg_user_send.max_attach_bytes(root) // (1024 * 1024)})",
         flush=True,
     )
+    try:
+        recovered = phone_decrypt.recover_ready_pulls(
+            progress=lambda msg: print(msg, flush=True)
+        )
+        if recovered:
+            print(f"recovered {len(recovered)} VPS pull(s) after restart", flush=True)
+    except Exception as e:
+        print(f"pull recovery skipped: {e}", flush=True)
     identity_ready = False
     for attempt in range(1, 6):
         try:
