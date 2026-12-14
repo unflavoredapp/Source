@@ -302,6 +302,7 @@ def download(
     account_id: str | None = None,
     progress: ProgressFn | None = None,
     purchase: bool = True,
+    external_version_id: str = "",
 ) -> Path:
     """Download an IPA with the operator (or legacy per-chat) ipatool keychain."""
     adam = re.sub(r"\D", "", str(adam_id or ""))
@@ -327,9 +328,14 @@ def download(
 
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    evid = str(external_version_id or "").strip()
     if progress:
         who = aid or f"chat:{cid}"
-        progress(f"ipatool download {adam} ({who})…")
+        progress(
+            f"ipatool download {adam} ({who})"
+            + (f" evid {evid}" if evid else "")
+            + "…"
+        )
     args = [
         "download",
         "--app-id",
@@ -337,6 +343,8 @@ def download(
         "--output",
         str(dest),
     ]
+    if evid:
+        args.extend(["--external-version-id", evid])
     if purchase:
         args.append("--purchase")
     code_rc, blob = _run(

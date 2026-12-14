@@ -384,6 +384,8 @@ def decrypt(
     track_name: str | None = None,
     timeout_s: float = 1800.0,
     encrypted_ipa: Path | None = None,
+    version_id: str | None = None,
+    version_string: str | None = None,
 ) -> Path:
     """Queue on-device decrypt; when ``encrypted_ipa`` is set, VPS owns the IPA handoff."""
     if not available():
@@ -391,7 +393,12 @@ def decrypt(
             "phone decrypt needs STORE_BOT_AS_CODE (DB-/MS-/AS- from Delvek Settings)"
         )
     adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
-    evid, vstr = latest_version(adam)
+    evid = "".join(ch for ch in str(version_id or "") if ch.isdigit())
+    vstr = str(version_string or "").strip()
+    if not evid:
+        evid, latest_label = latest_version(adam)
+        if not vstr:
+            vstr = latest_label
     vps_owned = encrypted_ipa is not None and Path(encrypted_ipa).is_file()
     if progress:
         kind = "VPS IPA → phone decrypt" if vps_owned else "on-device decrypt"

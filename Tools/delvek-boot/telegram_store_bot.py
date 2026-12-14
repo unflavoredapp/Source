@@ -13,7 +13,8 @@ Preferred FairPlay path — on-device phone worker (no jailbreak):
   STORE_BOT_AS_CODE=DB-XXXXXX-XX     # Delvek Settings license
   STORE_BOT_DECRYPT_API=https://delvek.bot
   STORE_BOT_DECRYPT=auto              # auto|phone|ipadecrypt|off
-  # Arm Website Decrypt Worker in the app, then paste an App Store URL.
+  # Arm Website Decrypt Worker in the app, then paste an App Store URL
+  # and tap the version button (not only latest).
 
 Optional offline decrypt (londek/ipadecrypt, one-time JB mint):
 
@@ -264,6 +265,33 @@ def main() -> int:
             if not isinstance(update, dict):
                 continue
             offset = int(update.get("update_id") or offset) + 1
+            callback = update.get("callback_query")
+            if isinstance(callback, dict):
+                message = callback.get("message") or {}
+                chat = message.get("chat") if isinstance(message, dict) else {}
+                if not isinstance(chat, dict):
+                    chat = {}
+                sender = callback.get("from") or {}
+                chat_id = chat.get("id")
+                if chat_id is None:
+                    continue
+                cq_id = str(callback.get("id") or "")
+                if cq_id:
+                    try:
+                        _json_call(token, "answerCallbackQuery", {"callback_query_id": cq_id})
+                    except (urllib.error.URLError, RuntimeError, TimeoutError):
+                        pass
+                bot.handle_callback(Incoming(
+                    chat_id=int(chat_id),
+                    message_id=int(message.get("message_id") or 0) if isinstance(message, dict) else 0,
+                    text="",
+                    username=str(sender.get("username") or ""),
+                    first_name=str(sender.get("first_name") or ""),
+                    last_name=str(sender.get("last_name") or ""),
+                    callback_query_id=cq_id,
+                    callback_data=str(callback.get("data") or ""),
+                ))
+                continue
             message = update.get("message") or update.get("edited_message") or {}
             if not isinstance(message, dict):
                 continue
