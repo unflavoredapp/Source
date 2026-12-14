@@ -9,7 +9,7 @@ Tools/xip-media/
   build_site.py                   # Validate index deps + write site/MANIFEST.txt
   apache-xip.media.conf.example   # VPS Apache *:80 (Certbot adds :443)
   site/
-    index.html                    # Signer UI (site root)
+    index.html                    # Signer UI (site root) — preferred for xip.media
     favicon.png
     og-image.png
     MANIFEST.txt                  # Generated file list + API contract
@@ -17,10 +17,33 @@ Tools/xip-media/
     styles/styles.css
     fonts/                        # Self-hosted Orbitron + JetBrains Mono
     assets/                       # IPA / cert / dylib icons + mark
+  site-plus/                      # Exact HTTrack-style WebSigner tree (path /+/…)
+    ROOT_index.html               # Copy to DocumentRoot as index.html
+    js/ styles/ signer/ og*.png   # Deploy under DocumentRoot/+/
+```
+
+### `site-plus/` (legacy `/+/signer/` path)
+
+Same UI package the production Hostinger mirror used under `delvek.net/+/signer/`.
+On the DELvEKBot VPS it is live at:
+
+- `http://72.11.149.3/+/signer/`
+- `http://72.11.149.3/` → redirects to `/+/signer/`
+- `sign.delvek.net/+/signer/` once DNS A → `72.11.149.3` (see `Tools/unl-license-api/apache-sign.delvek.net.conf.example`)
+
+```bash
+# Deploy +/ tree + root redirect
+mkdir -p /var/www/sign.delvek.net/+ /var/www/airshare.lol/+
+rsync -a Tools/xip-media/site-plus/js Tools/xip-media/site-plus/styles \
+         Tools/xip-media/site-plus/signer Tools/xip-media/site-plus/og*.png \
+         /var/www/sign.delvek.net/+/
+cp Tools/xip-media/site-plus/ROOT_index.html /var/www/sign.delvek.net/index.html
+# mirror onto airshare.lol DocumentRoot the same way
 ```
 
 Front-end only — grab **zsign** (or equivalent) separately for the signing process.
 After the backend exists, proxy `/sign` and `/api/sign/batch` (see Apache example).
+`POST /sign` is currently **404** on the VPS until that process is running.
 
 Rebuild / verify the static package:
 

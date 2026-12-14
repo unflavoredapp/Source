@@ -1,8 +1,24 @@
-# Example Apache *:80 vhost for sign.delvek.net (OTA / itms-services TLS)
+# Example Apache *:80 vhost for sign.delvek.net
+#
+# Serves:
+#   - WebSigner UI at /+/signer/  (static from DocumentRoot)
+#   - OTA / itms-services staging via unl-license-api (:3010) at /v1 /boot /health
+#   - (optional) IPA sign API at /sign and /api/sign/ → zsign/websigner on :3020
 #
 # DNS: create an A record for sign.delvek.net → this VPS public IP.
 # Do NOT point it at Hostinger CDN / proxy — ACME HTTP-01 and large IPA
 # uploads need a direct hit on Apache on the VPS.
+#
+# Static UI deploy (from Tools/xip-media/site-plus):
+#   sudo mkdir -p /var/www/sign.delvek.net/+
+#   rsync -a Tools/xip-media/site-plus/js \
+#            Tools/xip-media/site-plus/styles \
+#            Tools/xip-media/site-plus/signer \
+#            Tools/xip-media/site-plus/og-image.png \
+#            Tools/xip-media/site-plus/og_image.png \
+#            /var/www/sign.delvek.net/+/
+#   sudo cp Tools/xip-media/site-plus/ROOT_index.html \
+#            /var/www/sign.delvek.net/index.html
 #
 # Copy + enable, then let certbot add the *:443 vhost + redirect:
 #   sudo cp apache-sign.delvek.net.conf.example \
@@ -16,9 +32,6 @@
 # After TLS works, point OTA staging URLs at this host in the API .env:
 #   UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net
 # then: pm2 restart unl-license-api
-#
-# Proxies only the paths delvek-boot IPA staging needs (/v1/boot/*, /boot,
-# /health) onto unl-license-api at 127.0.0.1:3010.
 
 <VirtualHost *:80>
     ServerName sign.delvek.net
@@ -28,21 +41,32 @@
         Options -Indexes +FollowSymLinks
         AllowOverride None
         Require all granted
+        DirectoryIndex index.html
     </Directory>
 
     ProxyPreserveHost On
     ProxyRequests Off
-    # Staged IPA PUT bodies can be large / slow on cellular.
+    # Staged IPA PUT / sign upload bodies can be large / slow on cellular.
     ProxyTimeout 3600
     LimitRequestBody 0
     RequestHeader set X-Forwarded-Proto "http" early
 
+    # OTA staging + boot package (unl-license-api)
     ProxyPass        /v1           http://127.0.0.1:3010/v1
     ProxyPassReverse /v1           http://127.0.0.1:3010/v1
     ProxyPass        /boot         http://127.0.0.1:3010/boot
     ProxyPassReverse /boot         http://127.0.0.1:3010/boot
     ProxyPass        /health       http://127.0.0.1:3010/health
     ProxyPassReverse /health       http://127.0.0.1:3010/health
+
+    # WebSigner signing API (enable once a signer process listens on :3020)
+    # ProxyPass        /sign           http://127.0.0.1:3020/sign
+    # ProxyPassReverse /sign           http://127.0.0.1:3020/sign
+    # ProxyPass        /api/sign/      http://127.0.0.1:3020/api/sign/
+    # ProxyPassReverse /api/sign/      http://127.0.0.1:3020/api/sign/
+
+    # Do NOT RewriteRule ^/?$ → /health — root must serve DocumentRoot index
+    # (redirect to /+/signer/). Keep /.well-known free for certbot.
 
     ErrorLog ${APACHE_LOG_DIR}/sign.delvek.net-error.log
     CustomLog ${APACHE_LOG_DIR}/sign.delvek.net-access.log combined
