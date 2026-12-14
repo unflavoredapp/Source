@@ -196,21 +196,26 @@ def request_pull(job_id: str) -> dict:
 
 
 def _artifact_ready(job: dict) -> bool:
-    """True when the decrypted IPA is on the API (status may lag after phone log flushes)."""
+    """True when the decrypted IPA is on the API (not merely verified on the phone).
+
+    Phone sets ``fileBytes`` + ``verification=clean`` before ``ready_for_pull``.
+    That must NOT count as VPS-ready — otherwise the bot bails and ships the
+    encrypted IPA while Settings still says “waiting for VPS to grab…”.
+    """
     status = str(job.get("status") or "")
     phase = str(job.get("phase") or "")
     meta = job.get("meta") or {}
     if status in ("failed", "cancelled"):
         return False
+    if phase in ("ready_for_pull", "awaiting_vps_pull", "pulling", "verifying", "decrypting"):
+        return False
+    if meta.get("readyForPull") and not meta.get("artifactReady"):
+        return False
     if status == "completed" or phase in ("uploaded", "completed"):
         return True
     if meta.get("artifactReady") is True:
         return True
-    try:
-        bytes_n = int(meta.get("fileBytes") or 0)
-    except (TypeError, ValueError):
-        bytes_n = 0
-    return bytes_n > 64 and str(meta.get("verification") or "") in ("clean", "skipped")
+    return False
 
 
 def _poll_and_pull(
@@ -257,8 +262,8 @@ def _poll_and_pull(
         ready = phase in ("ready_for_pull", "awaiting_vps_pull", "pulling") or bool(
             meta.get("readyForPull")
         ) or bool(meta.get("pullRequestedAt"))
-        if ready and not pull_sent:
-            if progress:
+        if ready:
+            if progress and not pull_sent:
                 progress("VPS grabbing decrypted IPA from phone Library…")
             try:
                 request_pull(job_id)
@@ -268,9 +273,13 @@ def _poll_and_pull(
                 # Phone may not be awaiting yet; keep watching for the Library serve.
                 if progress:
                     progress(f"VPS grab retry: {e}")
-                poll_every = 0.35
+                pull_sent = False
+                poll_every = 0.5
         time.sleep(poll_every)
-    raise api.APIError("decrypt timed out", body=last)
+    raise api.APIError(
+        "decrypt timed out waiting for VPS Library pull",
+        body=last,
+    )
 
 
 def take_local_artifact(job_id: str, dest: Path) -> Path | None:
@@ -438,12 +447,22 @@ def decrypt(
         raise StoreFetchError("poll failed: bad response")
     job = done.get("job") or {}
     status = str(job.get("status") or "")
-    if status != "completed":
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    local = take_local_artifact(job_id, dest)
+    if local is not None:
+        if progress:
+            progress(
+                f"VPS has decrypted IPA → {local.name} "
+                f"({local.stat().st_size // (1024 * 1024)} MB)"
+            )
+        return local
+
+    if status != "completed" and not _artifact_ready(job):
         phase = str(job.get("phase") or job.get("error") or status or "unknown")
         raise StoreFetchError(f"on-device decrypt {status}: {phase}")
 
-    dest = Path(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
     if progress:
         progress("VPS fetching decrypted IPA…" if vps_owned else "Downloading decrypted IPA…")
 
