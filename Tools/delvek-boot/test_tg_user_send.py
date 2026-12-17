@@ -87,10 +87,22 @@ class TgUserSendTests(unittest.TestCase):
         self.assertIn("com.stardesk", caption)
         self.assertIn("Version: 1.6.1 · 15.0+", caption)
         self.assertIn("App Store Link", caption)
-        kb = result_card_keyboard()
-        self.assertEqual(len(kb["inline_keyboard"][0]), 2)
-        self.assertIn("Patch Help", kb["inline_keyboard"][0][0]["text"])
-        self.assertIn("Get VIP", kb["inline_keyboard"][0][1]["text"])
+        with mock.patch.dict(os.environ, {"STORE_BOT_OPEN": "0"}, clear=False):
+            kb = result_card_keyboard()
+            self.assertEqual(len(kb["inline_keyboard"][0]), 2)
+            self.assertIn("Patch Help", kb["inline_keyboard"][0][0]["text"])
+            self.assertIn("Get VIP", kb["inline_keyboard"][0][1]["text"])
+        with mock.patch.dict(
+            os.environ,
+            {
+                "STORE_BOT_OPEN": "1",
+                "STORE_BOT_VIP_URL": "",
+                "STORE_BOT_PATCH_HELP_URL": "",
+            },
+            clear=False,
+        ):
+            open_kb = result_card_keyboard()
+            self.assertEqual(open_kb["inline_keyboard"], [])
 
 
 if __name__ == "__main__":
