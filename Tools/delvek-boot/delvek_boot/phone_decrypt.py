@@ -61,6 +61,138 @@ def available() -> bool:
     return bool(as_code())
 
 
+def fetch_worker_status() -> dict:
+    """GET ``/v1/worker/status`` for ``STORE_BOT_AS_CODE`` (online / armed / busy)."""
+    code = as_code()
+    if not code:
+        raise StoreFetchError(
+            "Set STORE_BOT_AS_CODE to check the phone worker (DB-/MS-/AS- from Delvek)"
+        )
+    base = decrypt_api_base()
+    req = urllib.request.Request(
+        f"{base}/v1/worker/status",
+        headers={
+            "Accept": "application/json",
+            "X-AS-Code": code,
+            "X-DB-Code": code,
+            "X-UnL-Code": code,
+            "User-Agent": "delvek-store-bot",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8")
+            payload = json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            detail = e.reason or ""
+        raise StoreFetchError(f"worker status HTTP {e.code}: {detail or e.reason}") from e
+    except urllib.error.URLError as e:
+        raise StoreFetchError(f"worker status failed: {e.reason}") from e
+    except json.JSONDecodeError as e:
+        raise StoreFetchError(f"worker status bad JSON: {e}") from e
+    if not isinstance(payload, dict):
+        raise StoreFetchError("worker status: bad response")
+    return payload
+
+
+def fetch_worker_online_summary() -> dict:
+    """GET ``/v1/worker/online`` — fleet counts (no license codes)."""
+    base = decrypt_api_base()
+    req = urllib.request.Request(
+        f"{base}/v1/worker/online",
+        headers={"Accept": "application/json", "User-Agent": "delvek-store-bot"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            payload = json.loads(raw) if raw else {}
+    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, TimeoutError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def format_worker_status() -> str:
+    """Human status for Telegram ``/worker`` (operator)."""
+    from . import ipadecrypt_fetch
+
+    code = as_code()
+    mode = ipadecrypt_fetch.decrypt_mode()
+    lines = [
+        f"Decrypt mode: {mode}",
+        f"API: {decrypt_api_base()}",
+        f"License: {code or '(unset — STORE_BOT_AS_CODE)'}",
+    ]
+    if not code:
+        lines.append(
+            "Status: cannot query — set STORE_BOT_AS_CODE to your Delvek DB-/MS-/AS- code"
+        )
+        return "\n".join(lines)
+
+    try:
+        payload = fetch_worker_status()
+    except StoreFetchError as e:
+        lines.append(f"Status: query failed — {e}")
+        return "\n".join(lines)
+
+    worker = payload.get("worker") if isinstance(payload.get("worker"), dict) else {}
+    online = bool(worker.get("online"))
+    armed = bool(worker.get("armed"))
+    busy = bool(worker.get("busy"))
+    pending = payload.get("pendingCount")
+    next_job = payload.get("nextJobId")
+    status = str(worker.get("status") or "").strip()
+    beat = str(worker.get("lastBeatAt") or "").strip()
+    ios = str(worker.get("systemVersion") or "").strip()
+    app_ver = str(worker.get("version") or "").strip()
+    job_id = str(worker.get("jobId") or "").strip()
+
+    if online and armed and not busy:
+        state = "ONLINE · armed · idle"
+    elif online and armed and busy:
+        state = "ONLINE · armed · BUSY"
+    elif online and not armed:
+        state = "ONLINE · not armed (turn on Website Decrypt Worker)"
+    else:
+        state = "OFFLINE (open Delvek, arm Website Decrypt Worker, keep app foreground/Wi‑Fi)"
+
+    lines.append(f"Status: {state}")
+    if status:
+        lines.append(f"Phone: {status}")
+    if beat:
+        lines.append(f"Last beat: {beat}")
+    if ios or app_ver:
+        lines.append(
+            "Device: "
+            + " · ".join(p for p in (f"iOS {ios}" if ios else "", f"app {app_ver}" if app_ver else "") if p)
+        )
+    if pending is not None:
+        lines.append(f"Pending jobs: {pending}")
+    if next_job:
+        lines.append(f"Next job: {next_job}")
+    if job_id:
+        lines.append(f"Active job: {job_id}")
+
+    fleet = fetch_worker_online_summary()
+    if fleet.get("ok"):
+        lines.append(
+            "Fleet: "
+            f"{fleet.get('online', 0)} online · "
+            f"{fleet.get('armed', 0)} armed · "
+            f"{fleet.get('busy', 0)} busy · "
+            f"{fleet.get('idle', 0)} idle"
+        )
+    lines.append(
+        "Tip: AppStoreCTL path needs STORE_BOT_DECRYPT=appstorectl + Prefer AppStoreCTL on JB"
+    )
+    return "\n".join(lines)
+
+
 def _with_api_env(fn: Callable[[], object]) -> object:
     """Point delvek-boot api/config at the store-bot decrypt host + license."""
     code = as_code()

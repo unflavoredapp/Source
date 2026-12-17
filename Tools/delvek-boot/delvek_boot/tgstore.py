@@ -675,6 +675,7 @@ class StoreBot:
             + "/removeaccount — delete via dropdown (or /removeaccount email)\n"
             + "/proxies — proxy pool status (sticky egress per Apple ID)\n"
             + "/setproxy <email> socks5://…|clear — bind egress IP\n"
+            + "/worker — phone Website Decrypt Worker online/armed/busy\n"
             + "/safetylock — Apple ID login rate limits (anti-lock)\n"
             + "/cancel — abort add-account\n"
             + "/welcomehelp on|off — show operator commands on /start"
@@ -848,6 +849,12 @@ class StoreBot:
                 "STORE_BOT_LOGIN_MIN_GAP_S, STORE_BOT_LOGIN_MAX_PER_HOUR, "
                 "STORE_BOT_LOGIN_MAX_PER_DAY",
             ))
+            return
+        if cmd in ("/worker", "/workers", "/phone"):
+            if not store_accounts.is_admin_chat(chat):
+                self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+                return
+            self.emit(Outgoing(chat, phone_decrypt.format_worker_status()))
             return
         if cmd == "/removeaccount":
             if not store_accounts.is_admin_chat(chat):

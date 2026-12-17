@@ -483,6 +483,29 @@ class TgStoreTests(unittest.TestCase):
             self.assertFalse(any("pool" in (m.text or "").lower() for m in out))
             self.assertTrue(all("App Store URL" in (m.text or "") for m in out))
 
+    def test_worker_command_admin_only(self) -> None:
+        from delvek_boot import phone_decrypt
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            public: list[Outgoing] = []
+            admin_out: list[Outgoing] = []
+            public_bot = StoreBot(book, public.append, spawn=False, data_root=root)
+            public_bot.handle(Incoming(9, 1, "/worker"))
+            self.assertTrue(all("App Store URL" in (m.text or "") for m in public))
+            admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
+            with mock.patch.object(
+                phone_decrypt,
+                "format_worker_status",
+                return_value="Status: ONLINE · armed · idle",
+            ):
+                admin_bot = StoreBot(book, admin_out.append, spawn=False, data_root=root)
+                admin_bot.handle(Incoming(admin, 2, "/worker"))
+                admin_bot.handle(Incoming(admin, 3, "/help"))
+            self.assertTrue(any("ONLINE · armed · idle" in (m.text or "") for m in admin_out))
+            self.assertTrue(any("/worker" in (m.text or "") for m in admin_out))
+
     def test_otp_roundtrip_for_addaccount(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
