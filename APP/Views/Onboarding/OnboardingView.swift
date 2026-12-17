@@ -432,7 +432,7 @@ struct OnboardingView: View {
         case 2:    return "Good to see you again."
         case 3, 4: return "Always great to have you back."
         case 5...9:return "You're becoming a regular — thank you!"
-        default:   return "You're a true DELvEK veteran. Thank you for sticking with us."
+        default:   return "You're a true ipaLore veteran. Thank you for sticking with us."
         }
     }
 

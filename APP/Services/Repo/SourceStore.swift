@@ -25,12 +25,12 @@ final class SourceStore: ObservableObject {
 
     static let defaults: [RepoSource] = [
         RepoSource(
-            id: "delvek",
-            name: "DELvEK.net",
+            id: "ipalore",
+            name: "ipaLore",
             url: URL(string: "https://delvek.net/repo.json")!,
-            iconURL: URL(string: "https://delvek.net/img/delvek4.png"),
-            description: "DELvEK.net repo",
-            author: "DELvEK.net"
+            iconURL: URL(string: "https://ipalore.com/icon.png"),
+            description: "ipaLore catalog",
+            author: "ipaLore"
         ),
     ]
 
@@ -47,8 +47,10 @@ final class SourceStore: ObservableObject {
         list.removeAll {
             $0.id == "airshare" || $0.url.host == "airshare.lol"
                 || $0.id == "delvek"
+                || $0.id == "ipalore"
                 || $0.url.host == "delvek.net"
                 || $0.url.host == "delvek.bot"
+                || $0.url.host == "ipalore.com"
         }
         list.insert(contentsOf: Self.defaults, at: 0)
         sources = list

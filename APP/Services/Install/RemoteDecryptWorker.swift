@@ -623,7 +623,7 @@ final class RemoteDecryptWorker: ObservableObject {
                 output = result.url
                 timings = result.timings
             }
-            // Public website name: uN{App}{version}[DELvEK.BoT].ipa (not the phone’s -decrypted.ipa path).
+            // Public website name: uN{App}{version}[ipaLore].ipa (not the phone’s -decrypted.ipa path).
             let displayIpa: String = {
                 let app = title.replacingOccurrences(
                     of: #"[^\w.\-]+"#,
@@ -635,7 +635,7 @@ final class RemoteDecryptWorker: ObservableObject {
                     with: "",
                     options: .regularExpression
                 )
-                return "uN\(app)\(ver)[DELvEK.BoT].ipa"
+                return "uN\(app)\(ver)[ipaLore].ipa"
             }()
 
             // Flush any coalesced progress before switching to upload.
