@@ -6,7 +6,7 @@ HTTP wrapper around [zhlynn/zsign](https://github.com/zhlynn/zsign) for the WebS
 
 | Role | Host |
 |------|------|
-| **Browser UI** | `https://sign.delvek.net/+/signer/` (no IP in the address bar) |
+| **Browser UI** | `https://sign.delvek.net/` (no IP in the address bar; `/+/signer/` redirects here) |
 | **OTA / install sheet** | `https://sign.delvek.net` (`WEBSIGNER_PUBLIC_BASE` — “sign.delvek.net would like to install…”) |
 
 ## Endpoints
