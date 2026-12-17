@@ -42,6 +42,15 @@ def as_code() -> str:
     return ""
 
 
+def jb_as_code() -> str:
+    """Second license for the jailbreak AppStoreCTL worker (optional)."""
+    for key in ("STORE_BOT_JB_AS_CODE", "STORE_BOT_JB_LICENSE"):
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            return raw.upper()
+    return ""
+
+
 def decrypt_api_base() -> str:
     for key in ("STORE_BOT_DECRYPT_API", "UNL_DECRYPT_API", "DELVEK_BOOT_DECRYPT_API"):
         raw = (os.environ.get(key) or "").strip()
@@ -61,10 +70,10 @@ def available() -> bool:
     return bool(as_code())
 
 
-def fetch_worker_status() -> dict:
-    """GET ``/v1/worker/status`` for ``STORE_BOT_AS_CODE`` (online / armed / busy)."""
-    code = as_code()
-    if not code:
+def fetch_worker_status(code: str | None = None) -> dict:
+    """GET ``/v1/worker/status`` for a license (online / armed / busy)."""
+    license_code = (code or as_code() or "").strip().upper()
+    if not license_code:
         raise StoreFetchError(
             "Set STORE_BOT_AS_CODE to check the phone worker (DB-/MS-/AS- from Delvek)"
         )
@@ -73,9 +82,9 @@ def fetch_worker_status() -> dict:
         f"{base}/v1/worker/status",
         headers={
             "Accept": "application/json",
-            "X-AS-Code": code,
-            "X-DB-Code": code,
-            "X-UnL-Code": code,
+            "X-AS-Code": license_code,
+            "X-DB-Code": license_code,
+            "X-UnL-Code": license_code,
             "User-Agent": "delvek-store-bot",
         },
         method="GET",
@@ -100,143 +109,49 @@ def fetch_worker_status() -> dict:
     return payload
 
 
-def fetch_worker_online_summary() -> dict:
-    """GET ``/v1/worker/online`` — fleet counts (no license codes)."""
-    base = decrypt_api_base()
-    req = urllib.request.Request(
-        f"{base}/v1/worker/online",
-        headers={"Accept": "application/json", "User-Agent": "delvek-store-bot"},
-        method="GET",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = resp.read().decode("utf-8")
-            payload = json.loads(raw) if raw else {}
-    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, TimeoutError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
-
-
-def format_worker_status() -> str:
-    """Human status for Telegram ``/worker`` (operator)."""
-    from . import ipadecrypt_fetch
-
-    code = as_code()
-    mode = ipadecrypt_fetch.decrypt_mode()
-    lines = [
-        f"Decrypt mode: {mode}",
-        f"API: {decrypt_api_base()}",
-        f"License: {code or '(unset — STORE_BOT_AS_CODE)'}",
-    ]
-    if not code:
-        lines.append(
-            "Status: cannot query — set STORE_BOT_AS_CODE to your Delvek DB-/MS-/AS- code"
-        )
-        return "\n".join(lines)
-
-    try:
-        payload = fetch_worker_status()
-    except StoreFetchError as e:
-        lines.append(f"Status: query failed — {e}")
-        return "\n".join(lines)
-
+def _worker_state_label(payload: dict | None, *, error: str | None = None) -> str:
+    if error:
+        return f"error · {error}"
+    if not isinstance(payload, dict):
+        return "unknown"
     worker = payload.get("worker") if isinstance(payload.get("worker"), dict) else {}
     online = bool(worker.get("online"))
     armed = bool(worker.get("armed"))
     busy = bool(worker.get("busy"))
-    pending = payload.get("pendingCount")
-    next_job = payload.get("nextJobId")
-    status = str(worker.get("status") or "").strip()
-    beat = str(worker.get("lastBeatAt") or "").strip()
-    ios = str(worker.get("systemVersion") or "").strip()
-    app_ver = str(worker.get("version") or "").strip()
-    job_id = str(worker.get("jobId") or "").strip()
+    if online and armed and busy:
+        return "ONLINE · armed · BUSY"
+    if online and armed:
+        return "ONLINE · armed · idle"
+    if online:
+        return "ONLINE · not armed"
+    return "OFFLINE"
 
-    if online and armed and not busy:
-        state = "ONLINE · armed · idle"
-    elif online and armed and busy:
-        state = "ONLINE · armed · BUSY"
-    elif online and not armed:
-        state = "ONLINE · not armed (turn on Website Decrypt Worker)"
+
+def format_worker_status() -> str:
+    """Telegram ``/worker`` — two lines: phone worker + JB worker."""
+    phone_code = as_code()
+    jb_code = jb_as_code()
+
+    if phone_code:
+        try:
+            phone_line = _worker_state_label(fetch_worker_status(phone_code))
+        except StoreFetchError as e:
+            phone_line = _worker_state_label(None, error=str(e))
     else:
-        state = "OFFLINE (open Delvek, arm Website Decrypt Worker, keep app foreground/Wi‑Fi)"
+        phone_line = "unset · set STORE_BOT_AS_CODE"
 
-    lines.append(f"Status: {state}")
-    # Heartbeat "status" string can lag (Connecting… while already ONLINE, or
-    # Synced… after going OFFLINE). Only show when it agrees with online/busy.
-    status_l = status.lower()
-    show_phone = False
-    if status:
-        if online and busy:
-            show_phone = True
-        elif online and not busy and ("synced" in status_l or "armed" in status_l):
-            show_phone = True
-        elif (not online) and ("not synced" in status_l or "off" in status_l):
-            show_phone = True
-        elif online and "connecting" in status_l:
-            # Mid-arm race — omit; Status line already says ONLINE.
-            show_phone = False
-        elif (not online) and "synced" in status_l:
-            show_phone = False
-    if show_phone:
-        lines.append(f"Phone: {status}")
-    if beat:
-        lines.append(f"Last beat: {_format_beat_local(beat)}")
-    if ios or app_ver:
-        lines.append(
-            "Device: "
-            + " · ".join(p for p in (f"iOS {ios}" if ios else "", f"app {app_ver}" if app_ver else "") if p)
-        )
-    if pending is not None:
-        lines.append(f"Pending jobs: {pending}")
-    if next_job:
-        lines.append(f"Next job: {next_job}")
-    # Only surface Active job while busy — idle + leftover jobId is a stale beat field.
-    if job_id and busy:
-        lines.append(f"Active job: {job_id}")
-    elif job_id and not busy:
-        lines.append(f"Stale job id (ignored): {job_id}")
-
-    fleet = fetch_worker_online_summary()
-    if fleet.get("ok"):
-        lines.append(
-            "Fleet: "
-            f"{fleet.get('online', 0)} online · "
-            f"{fleet.get('armed', 0)} armed · "
-            f"{fleet.get('busy', 0)} busy · "
-            f"{fleet.get('idle', 0)} idle"
-        )
-    lines.append(
-        "Note: one license = one worker slot. Phone + JB with the same DB- code "
-        "overwrite each other — arm only one, or use a second license."
-    )
-    if mode != "appstorectl":
-        lines.append(
-            "Tip: JB AppStoreCTL path needs STORE_BOT_DECRYPT=appstorectl "
-            "+ Prefer AppStoreCTL (free apps)."
-        )
+    if jb_code:
+        if phone_code and jb_code == phone_code:
+            jb_line = "same license as phone · set STORE_BOT_JB_AS_CODE to a second DB- code"
+        else:
+            try:
+                jb_line = _worker_state_label(fetch_worker_status(jb_code))
+            except StoreFetchError as e:
+                jb_line = _worker_state_label(None, error=str(e))
     else:
-        lines.append("Tip: AppStoreCTL mode on — Prefer AppStoreCTL on the JB phone (free apps).")
-    return "\n".join(lines)
+        jb_line = "unset · set STORE_BOT_JB_AS_CODE (second license on the JB phone)"
 
-
-def _format_beat_local(iso: str) -> str:
-    """Show last beat in America/New_York when parseable."""
-    text = (iso or "").strip()
-    if not text:
-        return text
-    try:
-        from datetime import datetime, timezone
-        from zoneinfo import ZoneInfo
-
-        raw = text.replace("Z", "+00:00")
-        dt = datetime.fromisoformat(raw)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        local = dt.astimezone(ZoneInfo("America/New_York"))
-        return f"{local.strftime('%Y-%m-%d %I:%M:%S %p')} ET ({text})"
-    except Exception:
-        return text
+    return f"Phone worker: {phone_line}\nJB worker: {jb_line}"
 
 
 def _with_api_env(fn: Callable[[], object]) -> object:

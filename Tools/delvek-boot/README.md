@@ -121,7 +121,7 @@ python3 Tools/delvek-boot/telegram_store_bot.py
 
 **Login safety lock:** `/addaccount` is rate-limited so a burst cannot lock the whole pool again. Defaults: require a proxy pool (`STORE_BOT_REQUIRE_PROXY=1`), min **20m** between logins, max **2/hour** and **4/day**. See `/safetylock`. Override only via env (`STORE_BOT_LOGIN_SAFETY=0`, etc.).
 
-**Phone worker:** operator `/worker` (aliases `/workers`, `/phone`) queries `STORE_BOT_DECRYPT_API` for your `STORE_BOT_AS_CODE` — online / armed / busy / pending. Arm **Website Decrypt Worker** in Delvek; the standalone `appstorectl-grab.sh` script does not heartbeat.
+**Phone workers:** operator `/worker` prints two lines — FairPlay phone (`STORE_BOT_AS_CODE`) and JB AppStoreCTL phone (`STORE_BOT_JB_AS_CODE`). Each device needs its **own** Delvek license (one code = one heartbeat slot). Arm **Website Decrypt Worker** on each; `appstorectl-grab.sh` does not heartbeat.
 
 First successful operator login may download ~50 MB of SAP assets under `$STORE_BOT_DIR/ipatool-home/.cache/ipatool`. Pool Apple IDs live in `$STORE_BOT_DIR/accounts/`; ipatool keychains under `$STORE_BOT_DIR/ipatool-state/account-<slug>/`.
 
