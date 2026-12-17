@@ -180,7 +180,7 @@ class PhoneDecryptTests(unittest.TestCase):
             "Phone worker: ONLINE · armed · idle\nJB worker: OFFLINE",
         )
 
-    def test_format_worker_status_jb_unset(self) -> None:
+    def test_format_worker_status_jb_omitted_when_unset(self) -> None:
         with mock.patch.dict(
             os.environ,
             {
@@ -198,10 +198,8 @@ class PhoneDecryptTests(unittest.TestCase):
                 return_value={"worker": {"online": True, "armed": True, "busy": True}},
             ):
                 text = phone_decrypt.format_worker_status()
-        lines = text.splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertEqual(lines[0], "Phone worker: ONLINE · armed · BUSY")
-        self.assertTrue(lines[1].startswith("JB worker: unset"))
+        self.assertEqual(text, "Phone worker: ONLINE · armed · BUSY")
+        self.assertNotIn("JB worker", text)
 
     def test_format_worker_status_requires_code(self) -> None:
         with mock.patch.dict(
@@ -215,8 +213,8 @@ class PhoneDecryptTests(unittest.TestCase):
             clear=False,
         ):
             text = phone_decrypt.format_worker_status()
-        self.assertIn("Phone worker: unset", text)
-        self.assertIn("JB worker: unset", text)
+        self.assertEqual(text, "Phone worker: unset · set STORE_BOT_AS_CODE")
+        self.assertNotIn("JB worker", text)
 
     def test_decrypt_appstorectl_requires_bundle_id(self) -> None:
         with mock.patch.dict(os.environ, {"STORE_BOT_AS_CODE": "DB-TEST01-00"}, clear=False):

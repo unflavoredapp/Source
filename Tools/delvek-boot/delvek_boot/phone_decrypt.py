@@ -128,7 +128,7 @@ def _worker_state_label(payload: dict | None, *, error: str | None = None) -> st
 
 
 def format_worker_status() -> str:
-    """Telegram ``/worker`` — two lines: phone worker + JB worker."""
+    """Telegram ``/worker`` — phone worker status (JB line only if configured)."""
     phone_code = as_code()
     jb_code = jb_as_code()
 
@@ -140,18 +140,18 @@ def format_worker_status() -> str:
     else:
         phone_line = "unset · set STORE_BOT_AS_CODE"
 
+    lines = [f"Phone worker: {phone_line}"]
+    # Optional second license for a jailbreak AppStoreCTL phone — omit when unused.
     if jb_code:
         if phone_code and jb_code == phone_code:
-            jb_line = "same license as phone · set STORE_BOT_JB_AS_CODE to a second DB- code"
+            jb_line = "same license as phone · use a second DB- code"
         else:
             try:
                 jb_line = _worker_state_label(fetch_worker_status(jb_code))
             except StoreFetchError as e:
                 jb_line = _worker_state_label(None, error=str(e))
-    else:
-        jb_line = "unset · set STORE_BOT_JB_AS_CODE (second license on the JB phone)"
-
-    return f"Phone worker: {phone_line}\nJB worker: {jb_line}"
+        lines.append(f"JB worker: {jb_line}")
+    return "\n".join(lines)
 
 
 def _with_api_env(fn: Callable[[], object]) -> object:

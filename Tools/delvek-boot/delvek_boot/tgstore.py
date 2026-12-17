@@ -675,7 +675,7 @@ class StoreBot:
             + "/removeaccount — delete via dropdown (or /removeaccount email)\n"
             + "/proxies — proxy pool status (sticky egress per Apple ID)\n"
             + "/setproxy <email> socks5://…|clear — bind egress IP\n"
-            + "/worker — phone worker + JB worker (two lines)\n"
+            + "/worker — phone Website Decrypt Worker online/armed/busy\n"
             + "/safetylock — Apple ID login rate limits (anti-lock)\n"
             + "/cancel — abort add-account\n"
             + "/welcomehelp on|off — show operator commands on /start"
