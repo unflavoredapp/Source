@@ -154,59 +154,67 @@ class PhoneDecryptTests(unittest.TestCase):
             joined = " ".join(progress).lower()
             self.assertIn("appstorectl", joined)
 
-    def test_format_worker_status_online_armed(self) -> None:
+    def test_format_worker_status_two_lines(self) -> None:
+        def fake_status(code=None):
+            code = (code or "").upper()
+            if code == "DB-PHONE-00":
+                return {"worker": {"online": True, "armed": True, "busy": False}}
+            if code == "DB-JB-00":
+                return {"worker": {"online": False, "armed": False, "busy": False}}
+            raise AssertionError(f"unexpected code {code}")
+
         with mock.patch.dict(
             os.environ,
             {
-                "STORE_BOT_AS_CODE": "DB-TEST01-00",
-                "STORE_BOT_DECRYPT_API": "https://delvek.bot",
-                "STORE_BOT_DECRYPT": "appstorectl",
+                "STORE_BOT_AS_CODE": "DB-PHONE-00",
+                "STORE_BOT_JB_AS_CODE": "DB-JB-00",
+                "AS_CODE": "",
+                "DELVEK_BOOT_AS_CODE": "",
+            },
+            clear=False,
+        ):
+            with mock.patch.object(phone_decrypt, "fetch_worker_status", side_effect=fake_status):
+                text = phone_decrypt.format_worker_status()
+        self.assertEqual(
+            text,
+            "Phone worker: ONLINE · armed · idle\nJB worker: OFFLINE",
+        )
+
+    def test_format_worker_status_jb_omitted_when_unset(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "STORE_BOT_AS_CODE": "DB-PHONE-00",
+                "STORE_BOT_JB_AS_CODE": "",
+                "STORE_BOT_JB_LICENSE": "",
+                "AS_CODE": "",
+                "DELVEK_BOOT_AS_CODE": "",
             },
             clear=False,
         ):
             with mock.patch.object(
                 phone_decrypt,
                 "fetch_worker_status",
-                return_value={
-                    "ok": True,
-                    "worker": {
-                        "online": True,
-                        "armed": True,
-                        "busy": False,
-                        "status": "Armed · Wi‑Fi",
-                        "lastBeatAt": "2026-12-17T01:00:00.000Z",
-                        "systemVersion": "16.6",
-                        "version": "1.2.3",
-                    },
-                    "pendingCount": 0,
-                    "nextJobId": None,
-                },
+                return_value={"worker": {"online": True, "armed": True, "busy": True}},
             ):
-                with mock.patch.object(
-                    phone_decrypt,
-                    "fetch_worker_online_summary",
-                    return_value={
-                        "ok": True,
-                        "online": 1,
-                        "armed": 1,
-                        "busy": 0,
-                        "idle": 1,
-                    },
-                ):
-                    text = phone_decrypt.format_worker_status()
-        self.assertIn("ONLINE · armed · idle", text)
-        self.assertIn("DB-TEST01-00", text)
-        self.assertIn("appstorectl", text)
-        self.assertIn("Fleet: 1 online", text)
+                text = phone_decrypt.format_worker_status()
+        self.assertEqual(text, "Phone worker: ONLINE · armed · BUSY")
+        self.assertNotIn("JB worker", text)
 
     def test_format_worker_status_requires_code(self) -> None:
         with mock.patch.dict(
             os.environ,
-            {"STORE_BOT_AS_CODE": "", "AS_CODE": "", "DELVEK_BOOT_AS_CODE": ""},
+            {
+                "STORE_BOT_AS_CODE": "",
+                "AS_CODE": "",
+                "DELVEK_BOOT_AS_CODE": "",
+                "STORE_BOT_JB_AS_CODE": "",
+            },
             clear=False,
         ):
             text = phone_decrypt.format_worker_status()
-        self.assertIn("unset", text.lower())
+        self.assertEqual(text, "Phone worker: unset · set STORE_BOT_AS_CODE")
+        self.assertNotIn("JB worker", text)
 
     def test_decrypt_appstorectl_requires_bundle_id(self) -> None:
         with mock.patch.dict(os.environ, {"STORE_BOT_AS_CODE": "DB-TEST01-00"}, clear=False):

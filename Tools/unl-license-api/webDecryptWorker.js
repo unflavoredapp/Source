@@ -259,6 +259,9 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (body.jobId != null) {
       const jid = String(body.jobId || '').trim();
       worker.jobId = jid || null;
+    } else if (body.busy === false) {
+      // Idle heartbeat without jobId → drop stale Active job (older app builds omit the field).
+      worker.jobId = null;
     }
     if (body.systemVersion != null) worker.systemVersion = String(body.systemVersion).slice(0, 32);
     if (body.version != null) worker.version = String(body.version).slice(0, 32);
