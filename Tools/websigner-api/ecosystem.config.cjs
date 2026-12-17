@@ -6,7 +6,7 @@ module.exports = {
       cwd: '/opt/websigner-api',
       env: {
         WEBSIGNER_PORT: '3020',
-        WEBSIGNER_PUBLIC_BASE: 'https://delvek.bot',
+        WEBSIGNER_PUBLIC_BASE: 'https://sign.delvek.net',
         WEBSIGNER_DATA_DIR: '/var/lib/websigner',
         WEBSIGNER_ZSIGN: '/usr/local/bin/zsign',
         WEBSIGNER_MAX_BYTES: String(4 * 1024 * 1024 * 1024),

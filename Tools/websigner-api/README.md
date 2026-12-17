@@ -7,7 +7,7 @@ HTTP wrapper around [zhlynn/zsign](https://github.com/zhlynn/zsign) for the WebS
 | Role | Host |
 |------|------|
 | **Browser UI** | `https://sign.delvek.net/+/signer/` (no IP in the address bar) |
-| **OTA / install sheet** | `https://delvek.bot` (`WEBSIGNER_PUBLIC_BASE` — “delvek.bot would like to install…”) |
+| **OTA / install sheet** | `https://sign.delvek.net` (`WEBSIGNER_PUBLIC_BASE` — “sign.delvek.net would like to install…”) |
 
 ## Endpoints
 
@@ -34,12 +34,13 @@ mkdir -p /opt/websigner-api /var/lib/websigner
 rsync -a Tools/websigner-api/ /opt/websigner-api/
 cd /opt/websigner-api && npm install --omit=dev
 
-# OTA base = delvek.bot (UI host is separate: sign.delvek.net)
+# UI + OTA base = sign.delvek.net (needs its own TLS cert)
 cat >/opt/websigner-api/.env <<'EOF'
 WEBSIGNER_PORT=3020
-WEBSIGNER_PUBLIC_BASE=https://delvek.bot
+WEBSIGNER_PUBLIC_BASE=https://sign.delvek.net
 WEBSIGNER_DATA_DIR=/var/lib/websigner
 WEBSIGNER_ZSIGN=/usr/local/bin/zsign
+WEBSIGNER_MAX_BYTES=4294967296
 OPENSSL_CONF=/opt/websigner-api/openssl-legacy.cnf
 EOF
 
@@ -48,9 +49,9 @@ pm2 start /opt/websigner-api/ecosystem.config.cjs
 pm2 save
 
 grep -q '^UNL_BOOT_PUBLIC_BASE=' /opt/unl-license-api/.env \
-  && sed -i 's|^UNL_BOOT_PUBLIC_BASE=.*|UNL_BOOT_PUBLIC_BASE=https://delvek.bot|' /opt/unl-license-api/.env \
-  || echo 'UNL_BOOT_PUBLIC_BASE=https://delvek.bot' >> /opt/unl-license-api/.env
+  && sed -i 's|^UNL_BOOT_PUBLIC_BASE=.*|UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net|' /opt/unl-license-api/.env \
+  || echo 'UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net' >> /opt/unl-license-api/.env
 pm2 restart unl-license-api
 ```
 
-Proxy `/sign`, `/api/sign/`, `/signed/` on **both** `sign.delvek.net` (UI origin) and `delvek.bot` (OTA downloads). On delvek.bot, put `/api/sign/` **before** the legacy `/api/` panel proxy.
+Proxy `/sign`, `/api/sign/`, `/signed/` on `sign.delvek.net` (UI + OTA). Keep the same proxies on `delvek.bot` if you still want that host as a fallback download origin. On delvek.bot, put `/api/sign/` **before** the legacy `/api/` panel proxy.

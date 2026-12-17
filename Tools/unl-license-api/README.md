@@ -306,13 +306,13 @@ certbot renew --dry-run
 | Role | Host |
 |------|------|
 | WebSigner **browser URL** | `sign.delvek.net` (`/+/signer/`) — do not redirect to the bare IP |
-| **OTA** install sheet / boot IPA URLs | `https://delvek.bot` |
+| **OTA** install sheet / boot IPA URLs | `https://sign.delvek.net` |
 
 ```bash
-# OTA only (delvek.bot already has TLS)
-UNL_BOOT_PUBLIC_BASE=https://delvek.bot
-WEBSIGNER_PUBLIC_BASE=https://delvek.bot
+# UI + OTA on sign.delvek.net (requires TLS on that host)
+UNL_BOOT_PUBLIC_BASE=https://sign.delvek.net
+WEBSIGNER_PUBLIC_BASE=https://sign.delvek.net
 pm2 restart unl-license-api websigner-api
 ```
 
-Serve the static UI from `sign.delvek.net` DocumentRoot (`Tools/xip-media/site-plus`). Proxy `/sign` on that vhost so the UI origin can POST; proxy `/signed/` on **delvek.bot** so itms-services downloads work. Never Rewrite/Redirect `sign.delvek.net` → `http://72.11.149.3`.
+Serve the static UI from `sign.delvek.net` DocumentRoot (`Tools/xip-media/site-plus`). Proxy `/sign` and `/signed/` on that vhost so the UI can POST and itms-services downloads work. Never Rewrite/Redirect `sign.delvek.net` → `http://72.11.149.3`.
