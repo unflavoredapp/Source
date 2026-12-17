@@ -1,9 +1,9 @@
 # Example Apache *:80 vhost for sign.delvek.net
 #
 # Serves:
-#   - WebSigner UI at /+/signer/  (static from DocumentRoot)
+#   - WebSigner UI at /  (DocumentRoot index.html; assets under /+/…)
 #   - OTA / itms-services staging via unl-license-api (:3010) at /v1 /boot /health
-#   - (optional) IPA sign API at /sign and /api/sign/ → zsign/websigner on :3020
+#   - IPA sign API at /sign and /api/sign/ → zsign/websigner on :3020
 #
 # DNS: create an A record for sign.delvek.net → this VPS public IP.
 # Do NOT point it at Hostinger CDN / proxy — ACME HTTP-01 and large IPA
@@ -69,8 +69,10 @@
     ProxyPass        /signed/        http://127.0.0.1:3020/signed/
     ProxyPassReverse /signed/        http://127.0.0.1:3020/signed/
 
-    # Do NOT RewriteRule ^/?$ → /health — root must serve DocumentRoot index
-    # (redirect to /+/signer/). Keep /.well-known free for certbot.
+    # Root DocumentRoot index.html is the WebSigner UI (base href=/+/signer/).
+    # Old /+/signer/ bookmarks redirect to /. Keep /.well-known free for certbot.
+    RewriteEngine On
+    RewriteRule ^/\+/signer/?$ / [R=301,L]
 
     ErrorLog ${APACHE_LOG_DIR}/sign.delvek.net-error.log
     CustomLog ${APACHE_LOG_DIR}/sign.delvek.net-access.log combined

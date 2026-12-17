@@ -29,7 +29,7 @@ On the DELvEKBot VPS it is live at:
 
 - `http://72.11.149.3/+/signer/`
 - `http://72.11.149.3/` → redirects to `/+/signer/`
-- `sign.delvek.net/+/signer/` once DNS A → `72.11.149.3` (see `Tools/unl-license-api/apache-sign.delvek.net.conf.example`)
+- `https://sign.delvek.net/` once DNS A → `72.11.149.3` (see `Tools/unl-license-api/apache-sign.delvek.net.conf.example`; `/+/signer/` redirects to `/`)
 
 ```bash
 # Deploy +/ tree + root redirect
