@@ -94,6 +94,76 @@ class PhoneDecryptTests(unittest.TestCase):
                 progress,
             )
 
+    def test_decrypt_appstorectl_queues_without_encrypted_ipa(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            artifacts = root / "artifacts"
+            artifacts.mkdir()
+            dest = root / "out.ipa"
+            progress: list[str] = []
+            queued: dict = {}
+
+            def fake_web_decrypt(**kwargs):
+                queued.update(kwargs)
+                self.assertEqual(kwargs.get("decrypt_via"), "appstorectl")
+                self.assertEqual(kwargs.get("bundle_id"), "com.example.app")
+                self.assertTrue(kwargs.get("vps_owned"))
+                return {"job": {"id": "job_ctl"}}
+
+            state = {"n": 0}
+
+            def fake_get(job_id):
+                state["n"] += 1
+                if state["n"] == 1:
+                    return {
+                        "job": {
+                            "id": job_id,
+                            "status": "running",
+                            "phase": "ready_for_pull",
+                            "meta": {"readyForPull": True, "decryptVia": "appstorectl"},
+                        }
+                    }
+                (artifacts / f"{job_id}.ipa").write_bytes(b"PK\x03\x04" + b"d" * 120)
+                return {"job": {"id": job_id, "status": "completed", "phase": "uploaded"}}
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "STORE_BOT_AS_CODE": "DB-TEST01-00",
+                    "STORE_BOT_DECRYPT_API": "https://delvek.bot",
+                    "STORE_BOT_ARTIFACTS_DIR": str(artifacts),
+                },
+                clear=False,
+            ):
+                with mock.patch("delvek_boot.api.web_decrypt", side_effect=fake_web_decrypt):
+                    with mock.patch("delvek_boot.api.get_decrypt_job", side_effect=fake_get):
+                        with mock.patch.object(
+                            phone_decrypt, "request_pull", return_value={"ok": True}
+                        ):
+                            got = phone_decrypt.decrypt(
+                                "389801252",
+                                dest,
+                                progress=progress.append,
+                                track_name="Example",
+                                bundle_id="com.example.app",
+                                decrypt_via="appstorectl",
+                            )
+            self.assertEqual(got, dest)
+            self.assertTrue(dest.is_file())
+            self.assertNotIn("encrypted_ipa", queued)
+            joined = " ".join(progress).lower()
+            self.assertIn("appstorectl", joined)
+
+    def test_decrypt_appstorectl_requires_bundle_id(self) -> None:
+        with mock.patch.dict(os.environ, {"STORE_BOT_AS_CODE": "DB-TEST01-00"}, clear=False):
+            with self.assertRaises(StoreFetchError) as ctx:
+                phone_decrypt.decrypt(
+                    "1",
+                    Path("/tmp/out.ipa"),
+                    decrypt_via="appstorectl",
+                )
+            self.assertIn("bundleId", str(ctx.exception))
+
     def test_artifact_ready_ignores_phone_verify_before_vps_pull(self) -> None:
         job = {
             "status": "running",
@@ -335,6 +405,85 @@ class PhoneDecryptTests(unittest.TestCase):
             self.assertFalse(any("/addaccount" in (m.text or "") for m in out))
             self.assertFalse(any("Sign in with /login" in (m.text or "") for m in out))
             self.assertTrue(any("warming up" in (m.text or "").lower() for m in out))
+
+    def test_bot_appstorectl_skips_pool_login(self) -> None:
+        """JB AppStoreCTL path must not require VPS pool Apple IDs."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            next_id = {"n": 80}
+            calls: list[dict] = []
+
+            def emit(msg: Outgoing) -> int | None:
+                out.append(msg)
+                if msg.delete_message_id:
+                    return None
+                if msg.edit_message_id:
+                    return msg.edit_message_id
+                next_id["n"] += 1
+                return next_id["n"]
+
+            def download(*_a, **_k):
+                raise AssertionError("ipatool download must not run for appstorectl")
+
+            def decrypt(adam, dest, **kwargs):
+                calls.append({"adam": adam, **kwargs})
+                self.assertEqual(kwargs.get("decrypt_via"), "appstorectl")
+                self.assertEqual(kwargs.get("bundle_id"), "com.example.app")
+                self.assertIsNone(kwargs.get("encrypted_ipa"))
+                dest.write_bytes(b"PK\x03\x04" + b"d" * 90)
+                return dest
+
+            versions = [{"versionString": "2.0", "versionId": "20"}]
+            with mock.patch.dict(
+                os.environ,
+                {"STORE_BOT_AS_CODE": "DB-TEST01-00", "STORE_BOT_DECRYPT": "appstorectl"},
+                clear=False,
+            ):
+                with mock.patch.object(phone_decrypt, "available", return_value=True):
+                    with mock.patch.object(phone_decrypt, "decrypt", side_effect=decrypt):
+                        with mock.patch(
+                            "delvek_boot.tgstore.lookup_app_card",
+                            return_value={
+                                "trackName": "Example",
+                                "bundleId": "com.example.app",
+                                "version": "2.0",
+                                "versions": versions,
+                                "artworkUrl": "",
+                            },
+                        ):
+                            with mock.patch(
+                                "delvek_boot.tgstore.lookup_app_versions",
+                                return_value=versions,
+                            ):
+                                bot = StoreBot(
+                                    book,
+                                    emit,
+                                    download_fn=download,
+                                    spawn=False,
+                                    data_root=root,
+                                    out_dir=root / "out",
+                                )
+                                bot.handle(Incoming(
+                                    9,
+                                    1,
+                                    "https://apps.apple.com/us/app/example/id389801252",
+                                ))
+                                picks = [m for m in out if m.reply_markup]
+                                self.assertEqual(len(picks), 1)
+                                bot.handle_callback(Incoming(
+                                    9,
+                                    2,
+                                    "",
+                                    callback_data=picks[0].reply_markup["inline_keyboard"][0][0][
+                                        "callback_data"
+                                    ],
+                                ))
+            self.assertEqual(len(calls), 1)
+            docs = [m for m in out if m.document]
+            self.assertEqual(len(docs), 1)
+            self.assertTrue(str(docs[0].document).endswith(".decrypted.ipa"))
 
     def test_missing_code_raises(self) -> None:
         with mock.patch.dict(

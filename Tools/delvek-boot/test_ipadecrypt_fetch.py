@@ -15,7 +15,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from delvek_boot import ipadecrypt_fetch  # noqa: E402
+from delvek_boot import ipadecrypt_fetch, phone_decrypt  # noqa: E402
 from delvek_boot.storefetch import StoreFetchError, StoreSession  # noqa: E402
 from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
 
@@ -39,6 +39,14 @@ class IpaDecryptFetchTests(unittest.TestCase):
             _seed_mint(mint, "99")
             self.assertTrue(ipadecrypt_fetch.credentials_ready(data, dsid="99"))
             self.assertFalse(ipadecrypt_fetch.credentials_ready(data, dsid="88"))
+
+    def test_decrypt_mode_appstorectl_aliases(self) -> None:
+        for raw in ("appstorectl", "ctl", "jb", "jailbreak", "jbctl"):
+            with mock.patch.dict(os.environ, {"STORE_BOT_DECRYPT": raw}):
+                self.assertEqual(ipadecrypt_fetch.decrypt_mode(), "appstorectl", raw)
+        # Ensure we did not leave a sticky STORE_BOT_DECRYPT for later tests.
+        with mock.patch.dict(os.environ, {"STORE_BOT_DECRYPT": "auto"}):
+            self.assertEqual(ipadecrypt_fetch.decrypt_mode(), "auto")
 
     def test_should_decrypt_auto_without_binary(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -84,15 +92,23 @@ class IpaDecryptFetchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             book = SessionBook(root / "sessions")
-            book.save_session(3, StoreSession(
+            session = StoreSession(
                 email="me@icloud.com",
                 dsid="42",
                 password_token="tok",
-            ))
+            )
+            book.save_session(3, session)
+            from delvek_boot import store_accounts
+
+            store_accounts.AccountPool(root).upsert(
+                email="me@icloud.com",
+                country="US",
+                session=session,
+            )
             _seed_mint(root / "ipadecrypt", "42")
             out: list[Outgoing] = []
 
-            def download(session, adam, dest, progress, chat_id=None):
+            def download(session, adam, dest, progress, chat_id=None, account_id=None, version_id=""):
                 dest.write_bytes(b"PK\x03\x04" + b"e" * 64)
                 return dest
 
@@ -100,22 +116,42 @@ class IpaDecryptFetchTests(unittest.TestCase):
                 dest.write_bytes(b"PK\x03\x04" + b"d" * 80)
                 return dest
 
-            with mock.patch.dict(os.environ, {"STORE_BOT_DECRYPT": "auto"}, clear=False):
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "STORE_BOT_DECRYPT": "auto",
+                    "STORE_BOT_AS_CODE": "",
+                    "AS_CODE": "",
+                    "DELVEK_BOOT_AS_CODE": "",
+                    "STORE_BOT_REQUIRE_PROXY": "0",
+                },
+                clear=False,
+            ):
                 with mock.patch.object(ipadecrypt_fetch, "should_decrypt", return_value=True):
                     with mock.patch.object(ipadecrypt_fetch, "decrypt_local", side_effect=decrypt):
-                        bot = StoreBot(
-                            book,
-                            out.append,
-                            download_fn=download,
-                            spawn=False,
-                            data_root=root,
-                            out_dir=root / "out",
-                        )
-                        bot.handle(Incoming(
-                            3,
-                            4,
-                            "https://apps.apple.com/us/app/example/id389801252",
-                        ))
+                        with mock.patch.object(phone_decrypt, "available", return_value=False):
+                            # Empty version history → download latest immediately (no picker).
+                            with mock.patch(
+                                "delvek_boot.tgstore.lookup_app_card",
+                                return_value={"trackName": "Example", "versions": []},
+                            ):
+                                with mock.patch(
+                                    "delvek_boot.tgstore.lookup_app_versions",
+                                    return_value=[],
+                                ):
+                                    bot = StoreBot(
+                                        book,
+                                        out.append,
+                                        download_fn=download,
+                                        spawn=False,
+                                        data_root=root,
+                                        out_dir=root / "out",
+                                    )
+                                    bot.handle(Incoming(
+                                        3,
+                                        4,
+                                        "https://apps.apple.com/us/app/example/id389801252",
+                                    ))
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(str(docs[0].document).endswith(".decrypted.ipa"))
