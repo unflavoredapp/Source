@@ -17,11 +17,10 @@ const state = {
 
 const MAX_BATCH_IPAS = 20;
 
-// Cloudflare in front of this site refuses any request body over 100 MB with
-// its own HTML 413 page, long before the signer's 500 MB limit. 95 MB (decimal)
-// leaves room for the certificate, profile and form fields sent alongside.
-const MAX_WEB_SIGN_BYTES = 95 * 1000 * 1000;
-const WEB_SIGN_SIZE_ADVICE = 'Web signing is limited to 95 MB. Sign it with WebSigner instead (local signing has no size limit).';
+// Direct-to-VPS uploads (no CDN body cap). Keep in sync with WEBSIGNER_MAX_BYTES
+// on websigner-api (default 4 GiB).
+const MAX_WEB_SIGN_BYTES = 4 * 1024 * 1024 * 1024;
+const WEB_SIGN_SIZE_ADVICE = 'Web signing is limited to 4 GB per upload.';
 
 // iOS/iPadOS Safari maps `accept` extensions to UTIs it doesn't know for .ipa,
 // .mobileprovision and .p12, so the Files picker greys out every file. Dropping
@@ -498,8 +497,7 @@ document.getElementById('sign-btn')?.addEventListener('click', () => {
         return;
     }
 
-    // Over the cap Cloudflare refuses the upload before the signer sees it,
-    // so say so now rather than after a long upload.
+    // Reject oversized batches before a multi-GB upload starts.
     const sizeError = webSignSizeError();
     if (sizeError) {
         showError(sizeError);
@@ -631,14 +629,13 @@ function webSignSizeError() {
     const parts = [...state.ipaFiles, state.files.provision, state.files.p12, state.files.icon, state.files.tweak];
     const total = parts.reduce((sum, f) => sum + (f ? f.size : 0), 0);
     if (total > MAX_WEB_SIGN_BYTES) {
-        return 'Files are over 95 MB, the limit for one web signing upload. ' +
-            'Sign fewer apps at once, or sign them with SignSt0re instead (local signing has no size limit).';
+        return 'Files are over 4 GB, the limit for one web signing upload. ' +
+            'Sign fewer apps at once, or sign them separately.';
     }
     return null;
 }
 
-// Cloudflare answers some failures itself with an HTML page (413 for a body
-// over 100 MB, 5xx when the signer is slow), so never assume JSON.
+// Proxies / the signer may still answer 413 with a non-JSON body — never assume JSON.
 function readSignResponse(response) {
     if (response.status === 413) {
         throw new Error(`Oops, file is too large for web signing. ${WEB_SIGN_SIZE_ADVICE}`);
