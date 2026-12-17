@@ -1329,6 +1329,8 @@ enum UnLAPIClient {
         var encryptedPath: String?
         var encryptedReady: Bool?
         var vpsOwned: Bool?
+        /// ``appstorectl`` → jailbreak install+export; VPS Library pull (no VPS encrypted IPA).
+        var decryptVia: String?
     }
 
     struct PendingDecryptJob: Decodable, Identifiable {

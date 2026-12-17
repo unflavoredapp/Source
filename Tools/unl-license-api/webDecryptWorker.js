@@ -796,6 +796,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         trackName: meta.trackName || null,
         versionString: meta.versionString || null,
         versionId: meta.versionId || null,
+        decryptVia: meta.decryptVia || null,
         encryptedIpaUrl: meta.encryptedIpaUrl || null,
         encryptedReady: encryptedReadyFor(job.id) || Boolean(meta.encryptedIpaUrl),
         vpsOwned: meta.vpsOwned === true || null,
@@ -900,22 +901,45 @@ module.exports = function mountWebDecryptWorker(deps) {
     const now = new Date().toISOString();
     const trackName = body.trackName != null ? String(body.trackName) : null;
     const versionString = body.versionString != null ? String(body.versionString).trim() : null;
-    const versionId = body.versionId != null ? String(body.versionId).trim() : null;
+    let versionId = body.versionId != null ? String(body.versionId).trim() : null;
+    const decryptViaRaw = body.decryptVia != null
+      ? String(body.decryptVia).trim().toLowerCase()
+      : (body.decrypt_via != null ? String(body.decrypt_via).trim().toLowerCase() : '');
+    const decryptVia = (
+      decryptViaRaw === 'appstorectl'
+      || decryptViaRaw === 'ctl'
+      || decryptViaRaw === 'jb'
+      || decryptViaRaw === 'jailbreak'
+      || decryptViaRaw === 'jbctl'
+    ) ? 'appstorectl' : (decryptViaRaw || null);
+    // AppStoreCTL installs from the device App Store — evid is optional.
+    if (!versionId && decryptVia === 'appstorectl') {
+      versionId = 'ctl';
+    }
     if (!versionId) {
       return res.status(400).json({
         error: 'missing_version_id',
         message: 'Pick a specific App Store version (evid) before decrypting'
       });
     }
+    if (decryptVia === 'appstorectl' && !(body.bundleId != null && String(body.bundleId).trim())) {
+      return res.status(400).json({
+        error: 'missing_bundle_id',
+        message: 'AppStoreCTL decrypt needs a bundleId'
+      });
+    }
     const encryptedIpaUrl = body.encryptedIpaUrl != null
       ? String(body.encryptedIpaUrl).trim()
       : (body.encryptedUrl != null ? String(body.encryptedUrl).trim() : '');
     const vpsOwned = body.vpsOwned === true || body.vpsOwned === '1'
-      || body.delivery === 'vps' || Boolean(encryptedIpaUrl);
+      || body.delivery === 'vps' || Boolean(encryptedIpaUrl)
+      || decryptVia === 'appstorectl';
     const queueLabel = `Queued · ${trackName || adamId}`
       + (versionString ? ` · ${versionString}` : '')
-      + ` · evid ${versionId}`
-      + (vpsOwned ? ' · VPS IPA' : '');
+      + (versionId && versionId !== 'ctl' ? ` · evid ${versionId}` : '')
+      + (decryptVia === 'appstorectl' ? ' · AppStoreCTL' : '')
+      + (vpsOwned && decryptVia !== 'appstorectl' ? ' · VPS IPA' : '')
+      + (decryptVia === 'appstorectl' ? ' · VPS grab' : '');
     const job = {
       id,
       code,
@@ -933,6 +957,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         artworkUrl: body.artworkUrl != null ? String(body.artworkUrl) : null,
         encryptedIpaUrl: encryptedIpaUrl || null,
         vpsOwned: vpsOwned || null,
+        decryptVia: decryptVia || null,
         web: true
       },
       history: [{

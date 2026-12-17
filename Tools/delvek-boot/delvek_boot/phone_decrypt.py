@@ -1,11 +1,16 @@
-"""On-device FairPlay decrypt via armed phone worker — VPS owns IPA + delivery.
+"""On-device decrypt via armed phone worker — VPS owns IPA + delivery.
 
-Flow:
+FairPlay flow (default):
   1. VPS (ipatool) downloads the encrypted IPA
   2. Bot queues ``/v1/web/decrypt`` and stages the encrypted IPA on the API
   3. Phone pulls encrypted IPA, FairPlay-decrypts only (no Store fetch)
   4. Phone returns decrypted bytes to VPS artifact store
   5. Bot fetches artifact (local disk when same host) and uploads to Telegram
+
+AppStoreCTL flow (jailbreak — ``decrypt_via="appstorectl"``):
+  1. Bot queues ``/v1/web/decrypt`` with ``decryptVia=appstorectl`` (no pool login)
+  2. JB phone runs appstorectl install+export (device App Store account)
+  3. Same Library ``request-pull`` → VPS artifact → Telegram
 """
 
 from __future__ import annotations
@@ -415,37 +420,66 @@ def decrypt(
     encrypted_ipa: Path | None = None,
     version_id: str | None = None,
     version_string: str | None = None,
+    bundle_id: str | None = None,
+    decrypt_via: str | None = None,
 ) -> Path:
-    """Queue on-device decrypt; when ``encrypted_ipa`` is set, VPS owns the IPA handoff."""
+    """Queue on-device decrypt; when ``encrypted_ipa`` is set, VPS owns the IPA handoff.
+
+    ``decrypt_via="appstorectl"`` skips the VPS encrypted IPA and asks a jailbroken
+    phone worker to install+export via AppStoreCTL (device App Store account).
+    """
     if not available():
         raise StoreFetchError(
             "phone decrypt needs STORE_BOT_AS_CODE (DB-/MS-/AS- from Delvek Settings)"
         )
     adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
+    via = (decrypt_via or "").strip().lower()
+    if via in ("ctl", "jb", "jailbreak", "jbctl"):
+        via = "appstorectl"
+    ctl = via == "appstorectl"
+    bid = str(bundle_id or "").strip()
+    if ctl and not bid:
+        raise StoreFetchError(
+            "AppStoreCTL decrypt needs bundleId (catalog lookup returned none)"
+        )
     evid = "".join(ch for ch in str(version_id or "") if ch.isdigit())
     vstr = str(version_string or "").strip()
-    if not evid:
+    if not evid and not ctl:
         evid, latest_label = latest_version(adam)
         if not vstr:
             vstr = latest_label
+    if ctl and not evid:
+        # API accepts a sentinel for CTL; phone installs catalog current / --evid when set.
+        evid = "ctl"
     vps_owned = encrypted_ipa is not None and Path(encrypted_ipa).is_file()
+    # CTL always delivers through the VPS Library pull (no phone-initiated upload).
+    pull_delivery = vps_owned or ctl
     if progress:
-        kind = "VPS IPA → phone decrypt" if vps_owned else "on-device decrypt"
+        if ctl:
+            kind = "AppStoreCTL (JB) → VPS grab"
+        elif vps_owned:
+            kind = "VPS IPA → phone decrypt"
+        else:
+            kind = "on-device decrypt"
         progress(
             f"Queuing {kind} {adam}"
+            + (f" · {bid}" if bid else "")
             + (f" · {vstr}" if vstr else "")
-            + f" · evid {evid}…"
+            + (f" · evid {evid}" if evid and evid != "ctl" else "")
+            + "…"
         )
 
     def _queue() -> dict:
         return api.web_decrypt(
             adam_id=adam,
-            version_id=evid,
+            version_id=evid or None,
             track_name=track_name,
             version_string=vstr or None,
+            bundle_id=bid or None,
             as_code=as_code(),
             encrypted_ipa_url=None,
-            vps_owned=vps_owned,
+            vps_owned=pull_delivery,
+            decrypt_via=via or None,
         )
 
     try:
@@ -464,14 +498,15 @@ def decrypt(
         stage_encrypted(job_id, Path(encrypted_ipa), progress=progress)
 
     if progress:
-        progress(
-            f"Job {job_id} — waiting for phone FairPlay…"
-            if vps_owned
-            else f"Job {job_id} — waiting for phone worker…"
-        )
+        if ctl:
+            progress(f"Job {job_id} — waiting for JB AppStoreCTL…")
+        elif vps_owned:
+            progress(f"Job {job_id} — waiting for phone FairPlay…")
+        else:
+            progress(f"Job {job_id} — waiting for phone worker…")
 
     def _poll() -> dict:
-        if vps_owned:
+        if pull_delivery:
             return _poll_and_pull(job_id, timeout_s=timeout_s, progress=progress)
         return api.poll_decrypt(job_id, timeout_s=timeout_s, interval=2.5)
 

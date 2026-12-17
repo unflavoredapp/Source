@@ -496,7 +496,7 @@ def store_versions(adam_id: str, *, country: str = "us") -> dict[str, Any]:
 def web_decrypt(
     *,
     adam_id: str,
-    version_id: str,
+    version_id: str | None = None,
     track_name: str | None = None,
     version_string: str | None = None,
     bundle_id: str | None = None,
@@ -504,11 +504,13 @@ def web_decrypt(
     as_code: str | None = None,
     encrypted_ipa_url: str | None = None,
     vps_owned: bool = False,
+    decrypt_via: str | None = None,
 ) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
         raise APIError("DB Identity required for decrypt")
     base = config.decrypt_api_base()
+    via = (decrypt_via or "").strip().lower()
     body: dict[str, Any] = {
         "code": code,
         "adamId": adam_id,
@@ -518,9 +520,12 @@ def web_decrypt(
         "bundleId": bundle_id,
         "artworkUrl": artwork_url,
     }
+    if via:
+        body["decryptVia"] = via
     if encrypted_ipa_url:
         body["encryptedIpaUrl"] = encrypted_ipa_url
-    if vps_owned or encrypted_ipa_url:
+    # AppStoreCTL + FairPlay phone paths both deliver via VPS Library pull.
+    if vps_owned or encrypted_ipa_url or via in ("appstorectl", "ctl", "jb"):
         body["vpsOwned"] = True
         body["delivery"] = "vps"
     data = json.dumps(body).encode("utf-8")

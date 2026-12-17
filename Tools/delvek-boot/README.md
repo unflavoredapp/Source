@@ -160,7 +160,7 @@ No jailbreak. **VPS owns the IPA and Telegram upload**; the phone only FairPlay-
 ```bash
 export STORE_BOT_AS_CODE=DB-XXXXXX-XX          # Delvek Settings → license
 export STORE_BOT_DECRYPT_API=https://delvek.bot
-export STORE_BOT_DECRYPT=auto                  # auto | phone | ipadecrypt | off
+export STORE_BOT_DECRYPT=auto                  # auto | phone | appstorectl | ipadecrypt | off
 export STORE_BOT_ARTIFACTS_DIR=/opt/unl-license-api/data/artifacts
 # optional extras (8488643900 is always an admin): STORE_BOT_ADMIN_CHATS=123,456
 ```
@@ -168,6 +168,24 @@ export STORE_BOT_ARTIFACTS_DIR=/opt/unl-license-api/data/artifacts
 Operator once: `/addaccount us you@icloud.com`. Arm **Website Decrypt Worker**, then paste App Store URLs (no chat `/login`).
 
 `auto` prefers this VPS→phone→VPS path when `STORE_BOT_AS_CODE` is set; falls back to encrypted-only (and optional offline mint) if the queue fails.
+
+### Jailbreak AppStoreCTL (no VPS pool login)
+
+For a **jailbroken** phone with [appstorectl](https://github.com/appknox/appstorectl) installed, the bot can skip `ipatool` entirely and ask the device App Store account to install + export. Same VPS Library pull as FairPlay — fewer pool Apple ID locks.
+
+```bash
+export STORE_BOT_DECRYPT=appstorectl
+# Phone: Install settings → Prefer AppStoreCTL, arm Website Decrypt Worker
+```
+
+On-device SSH / NewTerm helper (writes under `/var/jb/tmp/appstorectl-exports/`):
+
+```bash
+bash Tools/delvek-boot/scripts/appstorectl-grab.sh com.example.app --adam 123456789
+# or: --export-only when the app is already installed
+```
+
+Free apps only. Paid titles still need the FairPlay / `ipatool` path (`STORE_BOT_DECRYPT=phone`).
 
 ### Offline FairPlay decrypt (optional)
 

@@ -3,8 +3,10 @@ import Network
 import UIKit
 import UserNotifications
 
-/// Polls delvek.bot for website-queued decrypt jobs, runs the same
-/// Store → native grab/decrypt pipeline as the app, then uploads the IPA.
+/// Polls delvek.bot for website-queued decrypt jobs, then either:
+/// - FairPlay-decrypts a VPS-staged encrypted IPA, or
+/// - runs AppStoreCTL install+export on jailbreak (`decryptVia=appstorectl`),
+/// then lets the VPS Library-pull the IPA (same handoff as Signing).
 ///
 /// When armed, holds `BackgroundKeepAlive` (silent audio) so the process
 /// keeps running after you leave AirShare — same path as native installs.
@@ -449,39 +451,58 @@ final class RemoteDecryptWorker: ObservableObject {
             return
         }
 
-        let versionId = job.meta?.versionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let versionIdRaw = job.meta?.versionId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let versionLabel = job.meta?.versionString?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = job.meta?.trackName ?? target
-        guard let versionId, !versionId.isEmpty else {
-            _ = await UnLAPIClient.patchJob(
-                id: jobId,
-                phase: "failed",
-                status: "failed",
-                error: "missing version evid — pick a version on the website"
-            )
-            lastStatus = "Missing version evid"
-            return
+        let decryptVia = (job.meta?.decryptVia ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let wantsAppStoreCtl = decryptVia == "appstorectl"
+            || decryptVia == "ctl"
+            || decryptVia == "jb"
+            || decryptVia == "jailbreak"
+        // CTL may omit evid (sentinel "ctl"); FairPlay / Store paths still require it.
+        let versionId = versionIdRaw
+        if !wantsAppStoreCtl {
+            guard let versionId, !versionId.isEmpty, versionId != "ctl" else {
+                _ = await UnLAPIClient.patchJob(
+                    id: jobId,
+                    phase: "failed",
+                    status: "failed",
+                    error: "missing version evid — pick a version on the website"
+                )
+                lastStatus = "Missing version evid"
+                return
+            }
         }
+        let evidForNote = (versionId?.isEmpty == false && versionId != "ctl") ? versionId : nil
         let versionNote: String = {
             let label = (versionLabel?.isEmpty == false) ? (versionLabel ?? "") : ""
-            if !label.isEmpty { return " \(label) (evid \(versionId))" }
-            return " evid \(versionId)"
+            if let evidForNote, !label.isEmpty { return " \(label) (evid \(evidForNote))" }
+            if let evidForNote { return " evid \(evidForNote)" }
+            if !label.isEmpty { return " \(label)" }
+            return wantsAppStoreCtl ? " · AppStoreCTL" : ""
         }()
         let vpsEncryptedURL = Self.resolveEncryptedIPAURL(job: job, jobId: jobId)
-        let vpsOwned = (job.meta?.vpsOwned == true) || (vpsEncryptedURL != nil)
-        lastStatus = vpsOwned
-            ? "Decrypting VPS IPA \(title)\(versionNote)…"
-            : "Decrypting \(title)\(versionNote)…"
+        let vpsOwned = (job.meta?.vpsOwned == true) || (vpsEncryptedURL != nil) || wantsAppStoreCtl
+        lastStatus = wantsAppStoreCtl
+            ? "AppStoreCTL \(title)\(versionNote)…"
+            : (vpsOwned
+                ? "Decrypting VPS IPA \(title)\(versionNote)…"
+                : "Decrypting \(title)\(versionNote)…")
         notifyBackground(title: "Website decrypt", body: "\(title)\(versionNote)")
         var startMeta: [String: Any] = [
-            "progressMessage": vpsOwned
-                ? "Fetching encrypted IPA from VPS\(versionNote)…"
-                : "Fetching\(versionNote)…",
-            "progressPercent": 0,
-            "versionId": versionId
+            "progressMessage": wantsAppStoreCtl
+                ? "AppStoreCTL install + export\(versionNote)…"
+                : (vpsOwned
+                    ? "Fetching encrypted IPA from VPS\(versionNote)…"
+                    : "Fetching\(versionNote)…"),
+            "progressPercent": 0
         ]
+        if let versionId, !versionId.isEmpty { startMeta["versionId"] = versionId }
         if let versionLabel, !versionLabel.isEmpty { startMeta["versionString"] = versionLabel }
         if vpsOwned { startMeta["vpsOwned"] = true }
+        if wantsAppStoreCtl { startMeta["decryptVia"] = "appstorectl" }
         _ = await UnLAPIClient.patchJob(
             id: jobId,
             phase: "downloading",
@@ -492,7 +513,59 @@ final class RemoteDecryptWorker: ObservableObject {
         do {
             let output: URL
             var timings = DecryptStageTimings()
-            if let encryptedURL = vpsEncryptedURL {
+            if wantsAppStoreCtl {
+                // Jailbreak: device App Store account installs + exports; VPS pulls Library IPA.
+                // Avoids VPS pool Apple ID login (lock risk) for free apps.
+                guard !bundle.isEmpty else {
+                    throw NSError(
+                        domain: "RemoteDecryptWorker",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "AppStoreCTL needs bundleId"]
+                    )
+                }
+                AppStoreCtl.shared.refresh()
+                let ctlStarted = Date()
+                enqueueProgress(jobId: jobId, message: "AppStoreCTL \(bundle)…", percent: 5)
+                let adamInt: Int? = {
+                    let digits = adam.filter(\.isNumber)
+                    guard !digits.isEmpty, let value = Int(digits) else { return nil }
+                    return value
+                }()
+                let evidArg: String? = {
+                    guard let evidForNote, !evidForNote.isEmpty else { return nil }
+                    return evidForNote
+                }()
+                let request = AppStoreCtl.InstallRequest(
+                    bundleID: bundle,
+                    adamID: adamInt,
+                    evid: evidArg,
+                    displayName: title,
+                    outputDirectory: DecryptedFilesView.folderURL
+                )
+                let ctlURL = try await AppStoreCtl.shared.installAndExport(
+                    request,
+                    onLine: { [weak self] line in
+                        Task { @MainActor in
+                            self?.enqueueLogs(jobId: jobId, lines: [line])
+                        }
+                    },
+                    onSpawnBlocked: { [weak self] command in
+                        Task { @MainActor in
+                            self?.enqueueLogs(jobId: jobId, lines: [
+                                "spawn blocked — run in NewTerm: \(command)"
+                            ])
+                            self?.enqueueProgress(
+                                jobId: jobId,
+                                message: "AppStoreCTL spawn blocked — NewTerm",
+                                percent: 10
+                            )
+                        }
+                    }
+                )
+                timings.append("AppStoreCTL", Date().timeIntervalSince(ctlStarted))
+                enqueueProgress(jobId: jobId, message: "AppStoreCTL export ready", percent: 96)
+                output = ctlURL
+            } else if let encryptedURL = vpsEncryptedURL {
                 // VPS already Store-downloaded; phone only FairPlay-decrypts.
                 let downloadStarted = Date()
                 let encryptedLocal = try await Self.downloadEncryptedIPA(
@@ -523,6 +596,13 @@ final class RemoteDecryptWorker: ObservableObject {
                 )
                 output = decrypted
             } else {
+                guard let versionId, !versionId.isEmpty, versionId != "ctl" else {
+                    throw NSError(
+                        domain: "RemoteDecryptWorker",
+                        code: 2,
+                        userInfo: [NSLocalizedDescriptionKey: "missing version evid"]
+                    )
+                }
                 let result = try await StoreFetchDecryptJobs.fetchAndDecrypt(
                     target,
                     deviceFamily: .phone,
@@ -640,11 +720,12 @@ final class RemoteDecryptWorker: ObservableObject {
                 }()
                 if !removeBid.isEmpty {
                     let cleanupTitle = title
+                    let cleanupVia = wantsAppStoreCtl ? "AppStoreCTL" : "web"
                     Task { @MainActor in
                         await PostDecryptStoreCleanup.removeStoreApp(
                             bundleID: removeBid,
                             displayName: cleanupTitle,
-                            via: "web",
+                            via: cleanupVia,
                             force: true
                         )
                         if !self.isBusy {

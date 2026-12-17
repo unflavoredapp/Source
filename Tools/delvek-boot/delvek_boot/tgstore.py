@@ -990,10 +990,13 @@ class StoreBot:
         source_url: str = "",
     ) -> None:
         candidates = self.pool.pick_for_country(country)
-        if not candidates:
+        # AppStoreCTL uses the device App Store account — no VPS pool required.
+        if not candidates and ipadecrypt_fetch.decrypt_mode() != "appstorectl":
             self.emit(Outgoing(chat, self._no_pool_account_message(chat, country)))
             return
-        cc = store_accounts.normalize_country(country) or candidates[0].country
+        cc = store_accounts.normalize_country(country) or (
+            candidates[0].country if candidates else "US"
+        )
         self._show_version_page(chat, adam, country=cc, page=0, source_url=source_url)
 
     def _show_version_page(
@@ -1227,7 +1230,7 @@ class StoreBot:
         mode = ipadecrypt_fetch.decrypt_mode()
         if mode == "off":
             return False
-        if mode in ("phone", "auto"):
+        if mode in ("phone", "auto", "appstorectl"):
             return phone_decrypt.available()
         return False
 
@@ -1260,11 +1263,13 @@ class StoreBot:
         version_string: str = "",
     ) -> None:
         candidates = self.pool.pick_for_country(country)
-        if not candidates:
+        if not candidates and ipadecrypt_fetch.decrypt_mode() != "appstorectl":
             self.emit(Outgoing(chat, self._no_pool_account_message(chat, country)))
             return
         self.book.set_step(chat, "busy")
-        cc = store_accounts.normalize_country(country) or candidates[0].country
+        cc = store_accounts.normalize_country(country) or (
+            candidates[0].country if candidates else "US"
+        )
         evid = str(version_id or "").strip()
         vstr = str(version_string or "").strip()
         self._run(
@@ -1570,6 +1575,63 @@ class StoreBot:
             dest = self.out_dir / f"{adam}-{chat}-{stamp}.ipa"
             last_error: Exception | None = None
             used: store_accounts.PoolAccount | None = None
+
+            # Jailbreak AppStoreCTL: device App Store account installs + exports.
+            # Skips VPS pool login entirely (no sticky-proxy Apple ID lock risk).
+            if mode == "appstorectl" and phone_decrypt.available():
+                bundle_id = str(card.get("bundleId") or "").strip()
+                if not bundle_id:
+                    raise StoreFetchError(
+                        "AppStoreCTL needs bundleId from the App Store catalog"
+                    )
+                decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
+                status.set_step(0, detail="AppStoreCTL…")
+                try:
+                    deliver = phone_decrypt.decrypt(
+                        adam,
+                        decrypted,
+                        progress=progress,
+                        track_name=str(card.get("trackName") or "") or None,
+                        version_id=evid or None,
+                        version_string=version or None,
+                        bundle_id=bundle_id,
+                        decrypt_via="appstorectl",
+                    )
+                    status.set_step(2 if phone_path else 1, detail="Uploading…")
+                    self._deliver(
+                        chat,
+                        deliver,
+                        started_at=started_at,
+                        adam=adam,
+                        country=country,
+                        card=card,
+                    )
+                    status.finish(delete=True)
+                    bot_stats.record_download(
+                        chat_id=chat,
+                        adam=adam,
+                        ok=True,
+                        detail=str(card.get("trackName") or adam),
+                        root=self.data_root,
+                    )
+                    return
+                except StoreFetchError as e:
+                    err = str(e)
+                    status.fail(
+                        "AppStoreCTL / VPS grab failed. "
+                        "Arm Website Decrypt Worker on a jailbroken phone with "
+                        "Prefer AppStoreCTL, keep Delvek open, then retry.\n"
+                        f"{err}"
+                    )
+                    bot_stats.record_download(
+                        chat_id=chat,
+                        adam=adam,
+                        ok=False,
+                        detail=err,
+                        root=self.data_root,
+                    )
+                    return
+
             status.set_step(0, detail="App Store…")
             for acc in candidates:
                 session = acc.as_session()
