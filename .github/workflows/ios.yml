@@ -70,7 +70,7 @@ jobs:
 
       - name: Compile unsigned IPA
         env:
-          APP_NAME: delvek
+          APP_NAME: ipaLore
           SCHEME: APP
           CONFIG: Release
           ADHOC_ENTITLEMENTS: ${{ inputs.adhoc_entitlements == false && '0' || '1' }}
@@ -83,17 +83,17 @@ jobs:
       - name: Verify IPA (tunnel + unsigned)
         run: |
           set -euo pipefail
-          IPA=delvek.ipa
+          IPA=ipaLore.ipa
           test -f "$IPA"
           rm -rf /tmp/app-ipa-check
           mkdir -p /tmp/app-ipa-check
           unzip -q "$IPA" -d /tmp/app-ipa-check
-          APP_BUNDLE=$(find /tmp/app-ipa-check/Payload -maxdepth 1 -type d -name 'delvek.app' -print -quit)
+          APP_BUNDLE=$(find /tmp/app-ipa-check/Payload -maxdepth 1 -type d -name 'ipaLore.app' -print -quit)
           test -n "$APP_BUNDLE"
           test -f "$APP_BUNDLE/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist" | grep -qx 'bot.delvek.app'
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP_BUNDLE/Info.plist" | grep -qx 'DELvEK' || true
-          test "$(basename "$APP_BUNDLE")" = 'delvek.app'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist" | grep -qx 'com.ipaLore.app'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP_BUNDLE/Info.plist" | grep -qx 'ipaLore' || true
+          test "$(basename "$APP_BUNDLE")" = 'ipaLore.app'
           test -d "$APP_BUNDLE/PlugIns/APPDeviceTunnel.appex"
           if [ -f "$APP_BUNDLE/embedded.mobileprovision" ]; then
             echo "ERROR: embedded.mobileprovision exists in unsigned IPA"
@@ -105,12 +105,12 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
-          name: delvek
-          path: delvek.ipa
+          name: ipaLore
+          path: ipaLore.ipa
           if-no-files-found: error
 
-      # Public OTA URL for phones + VPS fetch-delvek-ipa.sh:
-      #   https://github.com/<repo>/releases/download/app-<ver>/delvek-<ver>.ipa
+      # Public OTA URL for phones + VPS fetch-ipalore-ipa.sh:
+      #   https://github.com/<repo>/releases/download/app-<ver>/ipaLore-<ver>.ipa
       - name: Publish GitHub Release IPA
         if: success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
@@ -120,23 +120,23 @@ jobs:
           VER=$(grep -m1 'MARKETING_VERSION = ' APP.xcodeproj/project.pbxproj | sed -E 's/.*= ([0-9.]+);/\1/')
           BUILD=$(grep -m1 'CURRENT_PROJECT_VERSION = ' APP.xcodeproj/project.pbxproj | sed -E 's/.*= ([0-9]+);/\1/')
           test -n "$VER"
-          ASSET="delvek-${VER}.ipa"
+          ASSET="ipaLore-${VER}.ipa"
           TAG="app-${VER}"
-          cp -f delvek.ipa "$ASSET"
-          NOTES=$(printf 'DELvEK %s (build %s)\n\nCI: %s\nCommit: %s' \
+          cp -f ipaLore.ipa "$ASSET"
+          NOTES=$(printf 'ipaLore %s (build %s)\n\nCI: %s\nCommit: %s' \
             "$VER" "${BUILD:-?}" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" "${GITHUB_SHA}")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" --clobber
             gh release edit "$TAG" --notes "$NOTES" --latest
           else
             gh release create "$TAG" "$ASSET" \
-              --title "DELvEK ${VER} (${BUILD:-?})" \
+              --title "ipaLore ${VER} (${BUILD:-?})" \
               --notes "$NOTES" \
               --latest
           fi
           echo "Release asset: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET}"
 
-      # Phone-first delivery: drop delvek.ipa into Telegram when secrets are set.
+      # Phone-first delivery: drop ipaLore.ipa into Telegram when secrets are set.
       # Do not reference secrets in `if:` — that aborts the whole workflow with 0 jobs.
       - name: Send IPA to Telegram
         if: success() && github.event_name != 'pull_request'
@@ -150,16 +150,16 @@ jobs:
             echo "Telegram secrets not configured; skipping delivery"
             exit 0
           fi
-          SIZE=$(du -h delvek.ipa | awk '{print $1}')
-          CAPTION=$(printf 'delvek.ipa (%s)\n%s @ %s\n%s' \
+          SIZE=$(du -h ipaLore.ipa | awk '{print $1}')
+          CAPTION=$(printf 'ipaLore.ipa (%s)\n%s @ %s\n%s' \
             "$SIZE" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" "${GITHUB_SHA:0:7}")
           curl -fsS \
             -F chat_id="${TELEGRAM_CHAT_ID}" \
             -F caption="${CAPTION}" \
-            -F document=@delvek.ipa \
+            -F document=@ipaLore.ipa \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
             >/tmp/telegram-send.json
-          echo "Sent delvek.ipa to Telegram (${SIZE})"
+          echo "Sent ipaLore.ipa to Telegram (${SIZE})"
 
       - name: Upload build log
         if: always()

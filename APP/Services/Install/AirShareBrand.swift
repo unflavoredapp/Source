@@ -1,16 +1,17 @@
 import CryptoKit
 import Foundation
 
-/// Canonical DELvEK brand + build integrity material.
+/// Canonical ipaLore brand + build integrity material.
 enum AirShareBrand {
-    static let displayName = "DELvEK"
+    static let displayName = "ipaLore"
     /// Display domain (brand casing). Use `siteURL` for network calls.
-    static let domain = "DELvEK.bot"
-    static let siteURL = URL(string: "https://delvek.bot")!
-    /// Partner / repo site (trusted daily uploads).
+    static let domain = "ipaLore.com"
+    static let siteURL = URL(string: "https://ipalore.com")!
+    /// Partner / repo catalog (shared public repo JSON).
     static let delvekURL = URL(string: "https://delvek.net")!
     static let delvekDomain = "DELvEK.net"
-    /// License / update / admin / website-decrypt worker API (same host as web decrypt).
+    /// License / update / admin / website-decrypt worker API.
+    /// Stays on delvek.bot until ipaLore hosts its own license API.
     static let apiBaseURL = URL(string: "https://delvek.bot")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
     static var updatesURL: URL { apiBaseURL.appendingPathComponent("updates") }
@@ -24,24 +25,25 @@ enum AirShareBrand {
     /// Stylized maker credit used in watermarks / footers.
     static let maker = "ᴍƦᴢᴇꜰΛ"
     static let creditLine = "Made by ᴍƦᴢᴇꜰΛ"
-    static let poweredLine = "Powered by DELvEK.bot"
-    static let bundleID = "bot.delvek.app"
-    static let userAgentPrefix = "DELvEK"
+    static let poweredLine = "Powered by ipaLore.com"
+    static let bundleID = "com.ipaLore.app"
+    static let userAgentPrefix = "ipaLore"
     /// Product name for the install license / DEVICE PASS.
-    static let licenseName = "DB License"
+    static let licenseName = "Lore ID"
     /// Public code prefix — `DB-XXXXXX-XX` (legacy `MS-…` / `AS-…` / `UnL-…` still accepted).
+    /// Kept as `DB` so existing Delvek license API + phone worker codes keep working.
     static let licenseCodePrefix = "DB"
     /// Exact public code shape length including dashes (`DB-EGXLBK-00` → 12).
     static let licenseCodeLength = 12
-    static let adminName = "DB Admin"
+    static let adminName = "Lore Admin"
     /// Device install id label shown in Settings support footer.
-    static let deviceIdLabel = "DBID"
+    static let deviceIdLabel = "loreID"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
-    static let sealMaterial = Data("delvek.bot/DELvEK-seal/v1".utf8)
+    static let sealMaterial = Data("ipalore.com/ipaLore-seal/v1".utf8)
 
     /// Brand mark embedded into integrity hashes so stripped/rebranded builds diverge.
-    static let tamperMark = "DELvEK.bot|ᴍƦᴢᴇꜰΛ|v1"
+    static let tamperMark = "ipaLore.com|ᴍƦᴢᴇꜰΛ|v1"
 
     /// Attach DB (+ legacy MS / AS / UnL) license code headers on API requests.
     static func applyLicenseHeaders(to request: inout URLRequest, code: String) {
@@ -49,11 +51,14 @@ enum AirShareBrand {
         request.setValue(code, forHTTPHeaderField: "X-MS-Code") // legacy alias
         request.setValue(code, forHTTPHeaderField: "X-AS-Code") // legacy alias
         request.setValue(code, forHTTPHeaderField: "X-UnL-Code") // legacy alias for older installs
+        request.setValue(code, forHTTPHeaderField: "X-Lore-Code")
+        request.setValue(code, forHTTPHeaderField: "X-IL-Code")
     }
 
-    /// Attach DBID (+ legacy MDID) device-identity headers.
+    /// Attach loreID (+ legacy DBID / MDID) device-identity headers.
     static func applyDeviceIdHeaders(to request: inout URLRequest, code: String) {
-        request.setValue(code, forHTTPHeaderField: "X-DBID")
+        request.setValue(code, forHTTPHeaderField: "X-loreID")
+        request.setValue(code, forHTTPHeaderField: "X-DBID") // legacy alias
         request.setValue(code, forHTTPHeaderField: "X-MDID") // legacy alias
     }
 }

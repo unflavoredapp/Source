@@ -173,7 +173,7 @@ struct BrowseView: View {
                     addError = nil
                 }
             } message: {
-                Text(addError ?? "Paste a repo.json URL (AltStore, Feather, DELvEK formats).")
+                Text(addError ?? "Paste a repo.json URL (AltStore, Feather, ipaLore formats).")
             }
             .navigationDestinationCompat(isPresented: $showAppearance) {
                 AppearanceView()

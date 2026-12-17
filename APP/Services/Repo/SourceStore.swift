@@ -24,6 +24,7 @@ final class SourceStore: ObservableObject {
     private var prefetchingIDs: Set<String> = []
 
     static let defaults: [RepoSource] = [
+        // Keep Delvek's public catalog as the locked default source.
         RepoSource(
             id: "delvek",
             name: "DELvEK.net",
@@ -47,6 +48,7 @@ final class SourceStore: ObservableObject {
         list.removeAll {
             $0.id == "airshare" || $0.url.host == "airshare.lol"
                 || $0.id == "delvek"
+                || $0.id == "ipalore"
                 || $0.url.host == "delvek.net"
                 || $0.url.host == "delvek.bot"
         }
