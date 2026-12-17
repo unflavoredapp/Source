@@ -10,6 +10,7 @@
  *   WEBSIGNER_DATA_DIR      scratch + published signed IPAs (default /var/lib/websigner)
  *   WEBSIGNER_ZSIGN         zsign binary path (default zsign on PATH)
  *   WEBSIGNER_TTL_HOURS     delete published artifacts after N hours (default 24)
+ *   WEBSIGNER_MAX_BYTES     per-file upload cap (default 4 GiB)
  */
 
 const crypto = require('crypto');
@@ -31,14 +32,17 @@ const DATA_DIR = process.env.WEBSIGNER_DATA_DIR || '/var/lib/websigner';
 const PUB_DIR = path.join(DATA_DIR, 'public');
 const ZSIGN = process.env.WEBSIGNER_ZSIGN || 'zsign';
 const TTL_MS = Math.max(1, Number(process.env.WEBSIGNER_TTL_HOURS || 24)) * 3600 * 1000;
-const MAX_BYTES = Number(process.env.WEBSIGNER_MAX_BYTES || 95 * 1024 * 1024);
+// 4 GiB default — must fit on disk under DATA_DIR (not /tmp; VPS /tmp is often a small tmpfs).
+const MAX_BYTES = Number(process.env.WEBSIGNER_MAX_BYTES || 4 * 1024 * 1024 * 1024);
+const UPLOAD_DIR = path.join(DATA_DIR, 'incoming');
 
 fs.mkdirSync(PUB_DIR, { recursive: true });
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'websign-'));
+      const dir = fs.mkdtempSync(path.join(UPLOAD_DIR, 'websign-'));
       cb(null, dir);
     },
     filename: (_req, file, cb) => {
