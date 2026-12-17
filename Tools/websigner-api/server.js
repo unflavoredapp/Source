@@ -9,7 +9,8 @@
  *                           (default https://sign.delvek.net)
  *   WEBSIGNER_DATA_DIR      scratch + published signed IPAs (default /var/lib/websigner)
  *   WEBSIGNER_ZSIGN         zsign binary path (default zsign on PATH)
- *   WEBSIGNER_TTL_HOURS     delete published artifacts after N hours (default 24)
+ *   WEBSIGNER_TTL_MINUTES   delete published artifacts after N minutes (default 1)
+ *   WEBSIGNER_TTL_HOURS     legacy; used only if WEBSIGNER_TTL_MINUTES is unset
  *   WEBSIGNER_MAX_BYTES     per-file upload cap (default 4 GiB)
  */
 
@@ -31,7 +32,17 @@ const PUBLIC_BASE = String(
 const DATA_DIR = process.env.WEBSIGNER_DATA_DIR || '/var/lib/websigner';
 const PUB_DIR = path.join(DATA_DIR, 'public');
 const ZSIGN = process.env.WEBSIGNER_ZSIGN || 'zsign';
-const TTL_MS = Math.max(1, Number(process.env.WEBSIGNER_TTL_HOURS || 24)) * 3600 * 1000;
+// Prefer minutes (default 1) so signed IPAs do not pile up on disk.
+const TTL_MS = (() => {
+  if (process.env.WEBSIGNER_TTL_MINUTES != null && process.env.WEBSIGNER_TTL_MINUTES !== '') {
+    return Math.max(1, Number(process.env.WEBSIGNER_TTL_MINUTES)) * 60 * 1000;
+  }
+  if (process.env.WEBSIGNER_TTL_HOURS != null && process.env.WEBSIGNER_TTL_HOURS !== '') {
+    return Math.max(1, Number(process.env.WEBSIGNER_TTL_HOURS)) * 3600 * 1000;
+  }
+  return 60 * 1000;
+})();
+const SWEEP_MS = Math.min(15 * 1000, Math.max(5 * 1000, Math.floor(TTL_MS / 4)));
 // 4 GiB default — must fit on disk under DATA_DIR (not /tmp; VPS /tmp is often a small tmpfs).
 const MAX_BYTES = Number(process.env.WEBSIGNER_MAX_BYTES || 4 * 1024 * 1024 * 1024);
 const UPLOAD_DIR = path.join(DATA_DIR, 'incoming');
@@ -550,6 +561,7 @@ async function sweepExpired() {
     return;
   }
   const now = Date.now();
+  const expiredIds = new Set();
   for (const name of entries) {
     if (!name.endsWith('.json')) continue;
     const metaPath = path.join(PUB_DIR, name);
@@ -557,22 +569,45 @@ async function sweepExpired() {
       const meta = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
       if (!meta.createdAt || now - meta.createdAt < TTL_MS) continue;
       const id = meta.id || name.replace(/\.json$/, '');
+      expiredIds.add(id);
       await rmQuiet(path.join(PUB_DIR, `${id}.ipa`));
       await rmQuiet(path.join(PUB_DIR, `${id}.plist`));
+      await rmQuiet(path.join(PUB_DIR, `${id}.html`));
       await rmQuiet(metaPath);
     } catch {
       /* ignore bad meta */
+    }
+  }
+  // Drop orphan artifacts with no fresh meta (e.g. leftover .html from older builds).
+  for (const name of entries) {
+    const m = name.match(/^([a-f0-9]+)\.(ipa|plist|html|json)$/i);
+    if (!m) continue;
+    const id = m[1];
+    if (expiredIds.has(id)) continue;
+    const full = path.join(PUB_DIR, name);
+    try {
+      const st = await fsp.stat(full);
+      if (now - st.mtimeMs < TTL_MS) continue;
+      const metaPath = path.join(PUB_DIR, `${id}.json`);
+      try {
+        await fsp.access(metaPath);
+        continue; // still has meta; leave for the json pass next sweep
+      } catch {
+        await rmQuiet(full);
+      }
+    } catch {
+      /* ignore */
     }
   }
 }
 
 setInterval(() => {
   sweepExpired().catch(() => {});
-}, 30 * 60 * 1000);
+}, SWEEP_MS);
 sweepExpired().catch(() => {});
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(
-    `websigner-api listening on 127.0.0.1:${PORT} publicBase=${PUBLIC_BASE} data=${DATA_DIR}`
+    `websigner-api listening on 127.0.0.1:${PORT} publicBase=${PUBLIC_BASE} data=${DATA_DIR} ttlMs=${TTL_MS} sweepMs=${SWEEP_MS}`
   );
 });
