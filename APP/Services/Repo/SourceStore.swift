@@ -24,13 +24,14 @@ final class SourceStore: ObservableObject {
     private var prefetchingIDs: Set<String> = []
 
     static let defaults: [RepoSource] = [
+        // Keep Delvek's public catalog as the locked default source.
         RepoSource(
-            id: "ipalore",
-            name: "ipaLore",
+            id: "delvek",
+            name: "DELvEK.net",
             url: URL(string: "https://delvek.net/repo.json")!,
-            iconURL: URL(string: "https://ipalore.com/icon.png"),
-            description: "ipaLore catalog",
-            author: "ipaLore"
+            iconURL: URL(string: "https://delvek.net/img/delvek4.png"),
+            description: "DELvEK.net repo",
+            author: "DELvEK.net"
         ),
     ]
 
@@ -50,7 +51,6 @@ final class SourceStore: ObservableObject {
                 || $0.id == "ipalore"
                 || $0.url.host == "delvek.net"
                 || $0.url.host == "delvek.bot"
-                || $0.url.host == "ipalore.com"
         }
         list.insert(contentsOf: Self.defaults, at: 0)
         sources = list
