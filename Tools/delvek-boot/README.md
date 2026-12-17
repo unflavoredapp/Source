@@ -132,7 +132,7 @@ First successful operator login may download ~50 MB of SAP assets under `$STORE_
 Bot API still caps direct uploads at ~50 MB. Flow:
 
 1. **Your Premium account** uploads the IPA into a private staging channel  
-2. **@XIPAgent** (admin on that channel) `copyMessage`s it to the user  
+2. **Your store bot** (e.g. @XIPAgent or @ipaLoreBot, admin on that channel) `copyMessage`s it to the user  
 3. Caption + inline buttons match the FastDecrypt-style card  
 4. Same **adam + version** is reused from the channel (unlimited Premium storage) — no re-download/re-upload  
 
@@ -142,7 +142,7 @@ pip3 install -r Tools/delvek-boot/requirements-store-bot.txt
 export STORE_BOT_TG_API_ID=…
 export STORE_BOT_TG_API_HASH=…
 export STORE_BOT_TG_CHANNEL=-100xxxxxxxxxx   # or @privatechannel
-export STORE_BOT_BRAND=XIPAgent              # filename …-[XIPAgent].ipa
+export STORE_BOT_BRAND=XIPAgent              # or ipaLore — filename …-[Brand].ipa
 export STORE_BOT_PATCH_HELP_URL=https://…
 export STORE_BOT_VIP_URL=https://…
 python3 Tools/delvek-boot/scripts/tg_premium_login.py   # phone + code once

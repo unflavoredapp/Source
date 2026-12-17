@@ -63,6 +63,8 @@ class Outgoing:
 
 
 def brand_tag() -> str:
+    # Override per deploy: STORE_BOT_BRAND=ipaLore on the ipaLore VPS copy;
+    # existing XIPAgent hosts keep STORE_BOT_BRAND=XIPAgent (or this default).
     return (os.environ.get("STORE_BOT_BRAND") or "XIPAgent").strip() or "XIPAgent"
 
 
@@ -683,11 +685,13 @@ class StoreBot:
 
     def _public_welcome_text(self) -> str:
         # Unicode flags render as animated flag stickers on Telegram iOS/Android.
-        # Telegram has no text-align; pad + flank so XIP reads centered.
+        # Telegram has no text-align; pad so the brand reads centered.
         free = tg_status.free_emoji()
+        brand = brand_tag()
+        pad = max(0, (22 - len(brand)) // 2)
         return (
             f"{free}\n"
-            "<pre>          XIP</pre>\n"
+            f"<pre>{' ' * pad}{brand}</pre>\n"
             f"{free}\n"
             "Paste an <code>apps.apple.com</code> URL\n"
             "🔢 → pick a version\n"

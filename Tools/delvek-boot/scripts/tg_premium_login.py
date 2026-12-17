@@ -2,7 +2,7 @@
 """One-time Telegram Premium user login for channel IPA staging.
 
 Creates `$STORE_BOT_DIR/tg-user.session`. The Premium account uploads IPAs into
-``STORE_BOT_TG_CHANNEL``; @XIPAgent (admin there) copies them to users.
+``STORE_BOT_TG_CHANNEL``; the store bot (admin there) copies them to users.
 
 Requires https://my.telegram.org API credentials:
 
