@@ -596,8 +596,9 @@ document.getElementById('sign-btn')?.addEventListener('click', () => {
             ? data.results
             : [{
                 filename: names[0],
-                success: !!(data.install_url || data.download_url),
+                success: !!(data.install_url || data.download_url || data.itms_url),
                 install_url: data.install_url || data.download_url,
+                itms_url: data.itms_url || null,
                 error: data.error || data.detail,
             }];
 
@@ -605,9 +606,9 @@ document.getElementById('sign-btn')?.addEventListener('click', () => {
         const signed = results.filter(r => r.success).length;
         updateStatus(signed ? `Signed ${signed}/${results.length}` : 'Signing Failed');
 
-        // Do NOT auto-navigate to itms-services:// — from an http:// IP page Safari
-        // shows "Open this page in iTunes?" instead of the OTA install sheet.
-        // User taps ↓ Install (gesture) to get "host would like to install…".
+        // On HTTPS (sign.delvek.net), Install uses itms-services:// so the tap is a
+        // real user gesture and Safari shows “sign.delvek.net would like to install…”.
+        // The HTML landing page is only a fallback (e.g. copied link / non-Safari).
     })
     .catch(error => {
         console.error('Sign Error:', error);
@@ -669,8 +670,11 @@ function batchResultItem(r) {
     const detail = r.pending
         ? '<span class="result-status">Signing…</span>'
         : (r.success ? '' : `<span class="result-error">${escapeHtml(r.error || 'Signing failed')}</span>`);
-    const link = (!r.pending && r.success && r.install_url)
-        ? `<a class="result-link" href="${escapeHtml(r.install_url)}">
+    // Prefer itms-services on secure pages so Safari shows the OTA sheet on tap.
+    // Fall back to the HTTPS install HTML when itms_url is missing.
+    const otaHref = r.itms_url || r.install_url;
+    const link = (!r.pending && r.success && otaHref)
+        ? `<a class="result-link" href="${escapeHtml(otaHref)}">
                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
                Install
            </a>`

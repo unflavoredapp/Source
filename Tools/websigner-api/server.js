@@ -9,7 +9,7 @@
  *                           (default https://sign.delvek.net)
  *   WEBSIGNER_DATA_DIR      scratch + published signed IPAs (default /var/lib/websigner)
  *   WEBSIGNER_ZSIGN         zsign binary path (default zsign on PATH)
- *   WEBSIGNER_TTL_MINUTES   delete published artifacts after N minutes (default 1)
+ *   WEBSIGNER_TTL_MINUTES   delete published artifacts after N minutes (default 15)
  *   WEBSIGNER_TTL_HOURS     legacy; used only if WEBSIGNER_TTL_MINUTES is unset
  *   WEBSIGNER_MAX_BYTES     per-file upload cap (default 4 GiB)
  */
@@ -40,9 +40,10 @@ const TTL_MS = (() => {
   if (process.env.WEBSIGNER_TTL_HOURS != null && process.env.WEBSIGNER_TTL_HOURS !== '') {
     return Math.max(1, Number(process.env.WEBSIGNER_TTL_HOURS)) * 3600 * 1000;
   }
-  return 60 * 1000;
+  // Default 15 minutes — long enough for large IPA OTA downloads.
+  return 15 * 60 * 1000;
 })();
-const SWEEP_MS = Math.min(15 * 1000, Math.max(5 * 1000, Math.floor(TTL_MS / 4)));
+const SWEEP_MS = Math.min(60 * 1000, Math.max(15 * 1000, Math.floor(TTL_MS / 4)));
 // 4 GiB default — must fit on disk under DATA_DIR (not /tmp; VPS /tmp is often a small tmpfs).
 const MAX_BYTES = Number(process.env.WEBSIGNER_MAX_BYTES || 4 * 1024 * 1024 * 1024);
 const UPLOAD_DIR = path.join(DATA_DIR, 'incoming');
