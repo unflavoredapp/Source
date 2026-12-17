@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>ipaLore · Admin</title>
+  <link rel="icon" href="/icon.png" />
+  <style>
+    :root {
+      --bg: #070809;
+      --bg2: #101215;
+      --panel: rgba(255,255,255,0.045);
+      --panel2: rgba(255,255,255,0.03);
+      --line: rgba(255,255,255,0.08);
+      --text: #f2f4f7;
+      --muted: #8b939e;
+      --accent: #34c759;
+      --danger: #ff453a;
+      --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(900px 420px at 10% -10%, rgba(52,199,89,0.12), transparent 55%),
+        radial-gradient(700px 380px at 100% 0%, rgba(255,255,255,0.04), transparent 50%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+    }
+    a { color: inherit; text-decoration: none; }
+    .wrap {
+      width: min(720px, calc(100% - 28px));
+      margin: 0 auto;
+      padding: 22px 0 48px;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+    .ghost {
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 8px 12px;
+      font: 600 12px/1 var(--sans);
+      cursor: pointer;
+    }
+    .ghost:hover { color: var(--text); border-color: rgba(255,255,255,0.18); }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.55rem;
+      letter-spacing: -0.03em;
+    }
+    .sub {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.4;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ff9f0a;
+      flex: 0 0 auto;
+    }
+    .dot.on { background: var(--accent); box-shadow: 0 0 0 4px rgba(52,199,89,0.15); }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    .label-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 0;
+      font-size: 0.78rem;
+    }
+    .label-row span:first-child { color: var(--muted); }
+    .label-row span:last-child {
+      font-family: var(--mono);
+      text-align: right;
+      word-break: break-all;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .metric {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .metric .k {
+      font-size: 0.7rem;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 650;
+    }
+    .metric .v {
+      margin-top: 4px;
+      font-size: 1.45rem;
+      font-weight: 760;
+      letter-spacing: -0.03em;
+    }
+    .search {
+      width: 100%;
+      border: 0;
+      outline: 0;
+      background: var(--panel2);
+      border-radius: 12px;
+      color: var(--text);
+      padding: 11px 12px;
+      font: 500 0.92rem/1.2 var(--sans);
+      margin: 8px 0 12px;
+    }
+    .user {
+      background: var(--panel2);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 8px;
+    }
+    .user .name {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      font-weight: 650;
+    }
+    .user .count { color: var(--accent); font-family: var(--mono); font-size: 0.85rem; }
+    .user .meta { margin-top: 4px; color: var(--muted); font-size: 0.78rem; }
+    .user .last {
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 0.78rem;
+      word-break: break-word;
+    }
+    .log {
+      padding: 10px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .log:last-child { border-bottom: 0; }
+    .log .head {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: baseline;
+    }
+    .kind {
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+    }
+    .when {
+      color: rgba(255,255,255,0.35);
+      font-family: var(--mono);
+      font-size: 0.7rem;
+    }
+    .who { margin-top: 3px; font-size: 0.82rem; font-weight: 650; }
+    .body { margin-top: 2px; color: var(--muted); font-size: 0.78rem; word-break: break-word; }
+    .login {
+      max-width: 360px;
+      margin: 18vh auto 0;
+    }
+    .login input {
+      width: 100%;
+      border: 1px solid var(--line);
+      background: var(--bg2);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font: 500 0.95rem/1.2 var(--sans);
+      margin: 10px 0 12px;
+    }
+    .login button, .primary {
+      width: 100%;
+      border: 0;
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: var(--accent);
+      color: #041008;
+      font: 700 0.95rem/1 var(--sans);
+      cursor: pointer;
+    }
+    .err {
+      color: var(--danger);
+      font-size: 0.85rem;
+      margin: 8px 0 0;
+      min-height: 1.2em;
+    }
+    .section-title {
+      margin: 0 0 4px;
+      font-size: 1rem;
+      font-weight: 750;
+    }
+    .hidden { display: none !important; }
+    @media (max-width: 520px) {
+      .wrap { width: min(100%, calc(100% - 20px)); padding-top: 16px; }
+      .grid { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="loginView" class="login card">
+      <div class="brand" style="margin-bottom:10px">
+        <img src="/icon.png" alt="" />
+        <span>ipaLore admin</span>
+      </div>
+      <p class="sub" style="margin-bottom:4px">Password to view store-bot activity.</p>
+      <form id="loginForm">
+        <input id="password" type="password" autocomplete="current-password" placeholder="Admin password" />
+        <button type="submit">Open console</button>
+      </form>
+      <p class="err" id="loginErr"></p>
+    </div>
+
+    <div id="dashView" class="hidden">
+      <div class="top">
+        <div class="brand">
+          <img src="/icon.png" alt="" />
+          <span>ipaLore</span>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="ghost" id="refreshBtn" type="button">Refresh</button>
+          <button class="ghost" id="logoutBtn" type="button">Log out</button>
+        </div>
+      </div>
+
+      <h1>Telegram store bot</h1>
+      <p class="sub">Live activity, users, and command logs for @ipaLoreBot.</p>
+
+      <div class="card" id="botCard"></div>
+      <div class="grid" id="metrics"></div>
+
+      <div class="card">
+        <div class="section-title">Users</div>
+        <input class="search" id="userSearch" placeholder="Search username / chat id" />
+        <div id="users"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Logs</div>
+        <div id="logs"></div>
+      </div>
+      <p class="err" id="dashErr"></p>
+    </div>
+  </div>
+
+  <script>
+    const KEY = "ipalore.admin.token";
+    const loginView = document.getElementById("loginView");
+    const dashView = document.getElementById("dashView");
+    const loginErr = document.getElementById("loginErr");
+    const dashErr = document.getElementById("dashErr");
+
+    function token() {
+      return localStorage.getItem(KEY) || "";
+    }
+
+    function setToken(value) {
+      if (value) localStorage.setItem(KEY, value);
+      else localStorage.removeItem(KEY);
+    }
+
+    function showDash(on) {
+      loginView.classList.toggle("hidden", on);
+      dashView.classList.toggle("hidden", !on);
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      const t = token();
+      if (t) {
+        headers["Authorization"] = "Bearer " + t;
+        headers["X-Admin-Token"] = t;
+      }
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.error || ("HTTP " + res.status));
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function displayName(chat) {
+      if (chat.username) return "@" + chat.username;
+      const n = [chat.firstName, chat.lastName].filter(Boolean).join(" ").trim();
+      return n || ("chat " + (chat.chatId || "?"));
+    }
+
+    function render(data) {
+      const bot = data.bot || {};
+      const totals = data.totals || {};
+      const active = !!bot.active;
+      document.getElementById("botCard").innerHTML = `
+        <div class="row" style="margin-bottom:10px">
+          <span class="dot ${active ? "on" : ""}"></span>
+          <strong>${active ? "Active" : "Idle / offline"}</strong>
+          <span style="flex:1"></span>
+          <span class="mono" style="color:var(--accent)">${bot.username ? "@" + esc(bot.username) : ""}</span>
+        </div>
+        ${bot.id != null ? `<div class="label-row"><span>Bot id</span><span>${esc(bot.id)}</span></div>` : ""}
+        ${bot.firstName ? `<div class="label-row"><span>Name</span><span>${esc(bot.firstName)}</span></div>` : ""}
+        ${bot.startedAt ? `<div class="label-row"><span>Started</span><span>${esc(bot.startedAt)}</span></div>` : ""}
+        ${bot.lastPollAt ? `<div class="label-row"><span>Last poll</span><span>${esc(bot.lastPollAt)}</span></div>` : ""}
+        ${bot.lastActivityAt ? `<div class="label-row"><span>Last activity</span><span>${esc(bot.lastActivityAt)}</span></div>` : ""}
+      `;
+
+      const metrics = [
+        ["Users", totals.users || 0],
+        ["Messages", totals.messages || 0],
+        ["Downloads", totals.downloads || 0],
+        ["Success", totals.successes || 0],
+        ["Failed", totals.failures || 0],
+        ["Chats", totals.chats || (data.chats || []).length],
+      ];
+      document.getElementById("metrics").innerHTML = metrics.map(([k, v]) => `
+        <div class="metric"><div class="k">${k.toUpperCase()}</div><div class="v">${esc(v)}</div></div>
+      `).join("");
+
+      const q = (document.getElementById("userSearch").value || "").trim().toLowerCase();
+      const chats = (data.chats || []).filter((c) => {
+        if (!q) return true;
+        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.lastText]
+          .map((x) => String(x || "").toLowerCase()).join(" ");
+        return hay.includes(q);
+      });
+      document.getElementById("users").innerHTML = chats.length
+        ? chats.map((c) => `
+            <div class="user">
+              <div class="name">
+                <span>${esc(displayName(c))}</span>
+                <span class="count">${esc(c.uses || 0)}×</span>
+              </div>
+              <div class="meta mono">id ${esc(c.chatId || "")}</div>
+              <div class="meta">Downloads ${esc(c.downloads || 0)} · ok ${esc(c.successes || 0)} · fail ${esc(c.failures || 0)}</div>
+              ${c.lastText ? `<div class="last">${esc(c.lastText)}</div>` : ""}
+            </div>
+          `).join("")
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No Telegram users recorded yet.</p>`;
+
+      const events = data.events || [];
+      document.getElementById("logs").innerHTML = events.length
+        ? events.slice(0, 80).map((e) => {
+            const who = e.username ? "@" + e.username
+              : (e.chatId != null ? "chat " + e.chatId : "—");
+            return `
+              <div class="log">
+                <div class="head">
+                  <span class="kind">${esc((e.kind || "event").toUpperCase())}</span>
+                  <span class="when">${esc(e.at || "")}</span>
+                </div>
+                <div class="who">${esc(who)}</div>
+                ${e.adam ? `<div class="body mono">adam ${esc(e.adam)}</div>` : ""}
+                ${e.text ? `<div class="body">${esc(e.text)}</div>` : ""}
+              </div>
+            `;
+          }).join("")
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No bot events yet.</p>`;
+    }
+
+    let cache = null;
+    async function reload() {
+      dashErr.textContent = "";
+      try {
+        cache = await api("/api/admin/bot");
+        render(cache);
+      } catch (err) {
+        if (err.status === 401) {
+          setToken("");
+          showDash(false);
+          loginErr.textContent = "Session expired — sign in again.";
+          return;
+        }
+        dashErr.textContent = err.message || String(err);
+      }
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      loginErr.textContent = "";
+      const password = document.getElementById("password").value;
+      try {
+        const out = await api("/api/admin/login", {
+          method: "POST",
+          body: JSON.stringify({ password }),
+        });
+        setToken(out.token);
+        showDash(true);
+        await reload();
+      } catch (err) {
+        loginErr.textContent = err.message === "unauthorized" ? "Wrong password." : (err.message || String(err));
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => {
+      setToken("");
+      showDash(false);
+    });
+    document.getElementById("refreshBtn").addEventListener("click", reload);
+    document.getElementById("userSearch").addEventListener("input", () => {
+      if (cache) render(cache);
+    });
+
+    if (token()) {
+      showDash(true);
+      reload();
+    }
+  </script>
+</body>
+</html>
