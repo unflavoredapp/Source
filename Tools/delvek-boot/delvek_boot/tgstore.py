@@ -25,6 +25,7 @@ from . import ipadecrypt_fetch
 from . import ipatool_fetch
 from . import phone_decrypt
 from . import store_accounts
+from . import tg_sharp_card
 from . import tg_status
 from . import tg_user_send
 from .storefetch import StoreFetchError, StoreSession, download_ipa, login as store_login
@@ -681,25 +682,6 @@ class StoreBot:
             + "/welcomehelp on|off — show operator commands on /start"
         )
 
-    def _public_welcome_text(self) -> str:
-        # Unicode flags render as animated flag stickers on Telegram iOS/Android.
-        # Telegram has no text-align; pad + flank so XIP reads centered.
-        free = tg_status.free_emoji()
-        return (
-            f"{free}\n"
-            "<pre>          XIP</pre>\n"
-            f"{free}\n"
-            "Paste an <code>apps.apple.com</code> URL\n"
-            "🔢 → pick a version\n"
-            "🔓 → decrypt\n"
-            "📦 → get your IPA\n"
-            "\n"
-            f"{free} Free decrypts up to 4GB | rate 5 decrypts\n"
-            f"{free} Free · No VIP\n"
-            "We support\n"
-            "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇳🇬🇹🇷🇯🇵🇨🇦🇮🇳🇫🇷🇰🇼"
-        )
-
     def _emit_welcome(self, chat: int, *, for_start: bool) -> None:
         # /help always lists operator commands for admins.
         # /start only does when /welcomehelp on (default off).
@@ -709,7 +691,32 @@ class StoreBot:
         if use_ops:
             self.emit(Outgoing(chat, self._operator_help_text()))
             return
-        self.emit(Outgoing(chat, self._public_welcome_text(), parse_mode="HTML"))
+        try:
+            card = tg_sharp_card.welcome_card_path(self.data_root)
+        except Exception:
+            card = None
+        if card is not None and Path(card).is_file():
+            # Photo-only welcome — all copy (including flags) is on the sharp card.
+            self.emit(Outgoing(
+                chat,
+                "",
+                photo=Path(card),
+                reply_markup=result_card_keyboard(),
+            ))
+            return
+        # Fallback if Pillow/fonts are unavailable.
+        free = tg_status.free_emoji()
+        self.emit(Outgoing(
+            chat,
+            "<b>XIP</b>\n"
+            "Paste an <code>apps.apple.com</code> URL\n"
+            f"{free} Free decrypts up to 4GB | rate 5 decrypts\n"
+            f"{free} Free · No VIP\n"
+            "We support\n"
+            f"{tg_sharp_card.SUPPORT_FLAGS}",
+            parse_mode="HTML",
+            reply_markup=result_card_keyboard(),
+        ))
 
     def handle(self, msg: Incoming) -> None:
         text = (msg.text or "").strip()
