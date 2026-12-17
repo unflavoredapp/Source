@@ -104,14 +104,25 @@ def result_card_caption(
     return "\n".join(lines)
 
 
+def open_decrypt_mode() -> bool:
+    """When set, skip VIP upsell and treat the bot as unrestricted for users."""
+    raw = (os.environ.get("STORE_BOT_OPEN") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def result_card_keyboard(*, store_url: str = "") -> dict:
-    patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "https://delvek.bot").strip()
-    vip = (os.environ.get("STORE_BOT_VIP_URL") or "https://delvek.bot").strip()
-    row = [
-        {"text": "✨ Patch Help", "url": patch},
-        {"text": "⭐ Get VIP", "url": vip},
-    ]
-    # Optional third deep-link is unused; keep two buttons side-by-side like the reference.
+    patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip()
+    vip = (os.environ.get("STORE_BOT_VIP_URL") or "").strip()
+    if not open_decrypt_mode():
+        patch = patch or "https://delvek.bot"
+        vip = vip or "https://delvek.bot"
+    row: list[dict] = []
+    if patch and patch.lower() not in ("0", "off", "false", "none"):
+        row.append({"text": "✨ Patch Help", "url": patch})
+    if vip and vip.lower() not in ("0", "off", "false", "none"):
+        row.append({"text": "⭐ Get VIP", "url": vip})
+    if not row:
+        return {"inline_keyboard": []}
     return {"inline_keyboard": [row]}
 
 
@@ -689,20 +700,26 @@ class StoreBot:
         free = tg_status.free_emoji()
         brand = brand_tag()
         pad = max(0, (22 - len(brand)) // 2)
-        return (
-            f"{free}\n"
-            f"<pre>{' ' * pad}{brand}</pre>\n"
-            f"{free}\n"
-            "Paste an <code>apps.apple.com</code> URL\n"
-            "🔢 → pick a version\n"
-            "🔓 → decrypt\n"
-            "📦 → get your IPA\n"
-            "\n"
-            f"{free} Free decrypts up to 4GB | rate 5 decrypts\n"
-            f"{free} Free · No VIP\n"
-            "We support\n"
-            "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇳🇬🇹🇷🇯🇵🇨🇦🇮🇳🇫🇷🇰🇼"
-        )
+        lines = [
+            f"{free}",
+            f"<pre>{' ' * pad}{brand}</pre>",
+            f"{free}",
+            "Paste an <code>apps.apple.com</code> URL",
+            "🔢 → pick a version",
+            "🔓 → decrypt",
+            "📦 → get your IPA",
+            "",
+        ]
+        if open_decrypt_mode():
+            lines.append(f"{free} Open decrypt · no VIP gate")
+        else:
+            lines.append(f"{free} Free decrypts up to 4GB | rate 5 decrypts")
+            lines.append(f"{free} Free · No VIP")
+        lines.extend([
+            "We support",
+            "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇳🇬🇹🇷🇯🇵🇨🇦🇮🇳🇫🇷🇰🇼",
+        ])
+        return "\n".join(lines)
 
     def _emit_welcome(self, chat: int, *, for_start: bool) -> None:
         # /help always lists operator commands for admins.
