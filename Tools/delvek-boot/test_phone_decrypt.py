@@ -194,10 +194,42 @@ class PhoneDecryptTests(unittest.TestCase):
                     },
                 ):
                     text = phone_decrypt.format_worker_status()
+            self.assertIn("ONLINE · armed · idle", text)
+            self.assertIn("DB-TEST01-00", text)
+            self.assertIn("AppStoreCTL mode on", text)
+            self.assertIn("Fleet: 1 online", text)
+            self.assertIn("one license = one worker slot", text)
+
+    def test_format_worker_status_hides_stale_connecting(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"STORE_BOT_AS_CODE": "DB-TEST01-00", "STORE_BOT_DECRYPT": "auto"},
+            clear=False,
+        ):
+            with mock.patch.object(
+                phone_decrypt,
+                "fetch_worker_status",
+                return_value={
+                    "ok": True,
+                    "worker": {
+                        "online": True,
+                        "armed": True,
+                        "busy": False,
+                        "status": "Connecting to delvek.bot…",
+                        "lastBeatAt": "2026-12-17T00:52:13.741Z",
+                        "jobId": "job_stale",
+                    },
+                    "pendingCount": 0,
+                },
+            ):
+                with mock.patch.object(
+                    phone_decrypt, "fetch_worker_online_summary", return_value={}
+                ):
+                    text = phone_decrypt.format_worker_status()
         self.assertIn("ONLINE · armed · idle", text)
-        self.assertIn("DB-TEST01-00", text)
-        self.assertIn("appstorectl", text)
-        self.assertIn("Fleet: 1 online", text)
+        self.assertNotIn("Connecting to delvek.bot", text)
+        self.assertIn("Stale job id", text)
+        self.assertIn("STORE_BOT_DECRYPT=appstorectl", text)
 
     def test_format_worker_status_requires_code(self) -> None:
         with mock.patch.dict(

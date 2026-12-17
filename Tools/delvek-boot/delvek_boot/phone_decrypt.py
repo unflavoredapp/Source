@@ -162,10 +162,26 @@ def format_worker_status() -> str:
         state = "OFFLINE (open Delvek, arm Website Decrypt Worker, keep app foreground/Wi‑Fi)"
 
     lines.append(f"Status: {state}")
+    # Heartbeat "status" string can lag (Connecting… while already ONLINE, or
+    # Synced… after going OFFLINE). Only show when it agrees with online/busy.
+    status_l = status.lower()
+    show_phone = False
     if status:
+        if online and busy:
+            show_phone = True
+        elif online and not busy and ("synced" in status_l or "armed" in status_l):
+            show_phone = True
+        elif (not online) and ("not synced" in status_l or "off" in status_l):
+            show_phone = True
+        elif online and "connecting" in status_l:
+            # Mid-arm race — omit; Status line already says ONLINE.
+            show_phone = False
+        elif (not online) and "synced" in status_l:
+            show_phone = False
+    if show_phone:
         lines.append(f"Phone: {status}")
     if beat:
-        lines.append(f"Last beat: {beat}")
+        lines.append(f"Last beat: {_format_beat_local(beat)}")
     if ios or app_ver:
         lines.append(
             "Device: "
@@ -175,8 +191,11 @@ def format_worker_status() -> str:
         lines.append(f"Pending jobs: {pending}")
     if next_job:
         lines.append(f"Next job: {next_job}")
-    if job_id:
+    # Only surface Active job while busy — idle + leftover jobId is a stale beat field.
+    if job_id and busy:
         lines.append(f"Active job: {job_id}")
+    elif job_id and not busy:
+        lines.append(f"Stale job id (ignored): {job_id}")
 
     fleet = fetch_worker_online_summary()
     if fleet.get("ok"):
@@ -188,9 +207,36 @@ def format_worker_status() -> str:
             f"{fleet.get('idle', 0)} idle"
         )
     lines.append(
-        "Tip: AppStoreCTL path needs STORE_BOT_DECRYPT=appstorectl + Prefer AppStoreCTL on JB"
+        "Note: one license = one worker slot. Phone + JB with the same DB- code "
+        "overwrite each other — arm only one, or use a second license."
     )
+    if mode != "appstorectl":
+        lines.append(
+            "Tip: JB AppStoreCTL path needs STORE_BOT_DECRYPT=appstorectl "
+            "+ Prefer AppStoreCTL (free apps)."
+        )
+    else:
+        lines.append("Tip: AppStoreCTL mode on — Prefer AppStoreCTL on the JB phone (free apps).")
     return "\n".join(lines)
+
+
+def _format_beat_local(iso: str) -> str:
+    """Show last beat in America/New_York when parseable."""
+    text = (iso or "").strip()
+    if not text:
+        return text
+    try:
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+
+        raw = text.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local = dt.astimezone(ZoneInfo("America/New_York"))
+        return f"{local.strftime('%Y-%m-%d %I:%M:%S %p')} ET ({text})"
+    except Exception:
+        return text
 
 
 def _with_api_env(fn: Callable[[], object]) -> object:

@@ -1422,7 +1422,8 @@ enum UnLAPIClient {
         ]
         if let status { body["status"] = status }
         if let link { body["link"] = link }
-        if let jobId { body["jobId"] = jobId }
+        // Always send jobId so idle beats clear a finished job (omit → stale Active job on /worker).
+        body["jobId"] = jobId ?? ""
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
