@@ -15,6 +15,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const storeCatalog = require('./storeCatalog');
+const storeStatic = require('./storeStatic');
 const anisetteProxy = require('./anisetteProxy');
 const workerCliBanner = require('./workerCliBanner');
 const mountWebDecryptWorker = require('./webDecryptWorker');
@@ -23,6 +24,8 @@ const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
 const BOOT_DIR = path.join(DATA_DIR, 'boot');
 const ARTIFACTS_DIR = path.join(DATA_DIR, 'artifacts');
+const STORE_STATIC_DIR = path.join(DATA_DIR, 'store-static');
+storeStatic.init({ dir: STORE_STATIC_DIR });
 const MAX_ARTIFACT_BYTES = Math.max(
   64 * 1024 * 1024,
   Number(process.env.UNL_MAX_ARTIFACT_BYTES || 1800 * 1024 * 1024) || (1800 * 1024 * 1024)
@@ -3786,6 +3789,27 @@ function readBootMeta(id) {
   }
 }
 
+function wantStoreStatic(req) {
+  const raw = String((req.query && req.query.static) || '').trim().toLowerCase();
+  if (raw === '0' || raw === 'false' || raw === 'no') return false;
+  return true;
+}
+
+async function hydrateStoreApp(app, { screenshots = false, enabled = true } = {}) {
+  if (!enabled || !app) return app;
+  try {
+    return await storeStatic.hydrateApp(app, { includeScreenshots: screenshots });
+  } catch (_) {
+    return app;
+  }
+}
+
+async function hydrateStoreApps(items, opts) {
+  const rows = Array.isArray(items) ? items : [];
+  await Promise.all(rows.map((app) => hydrateStoreApp(app, opts)));
+  return rows;
+}
+
 // ─── Public App Store catalog (delvek-boot / website decrypt) ───────────────
 app.get(['/v1/store/lookup', '/store/lookup'], async (req, res) => {
   const raw = String(req.query.id || req.query.url || req.query.q || '').trim();
@@ -3794,7 +3818,8 @@ app.get(['/v1/store/lookup', '/store/lookup'], async (req, res) => {
   try {
     const app = await storeCatalog.resolveApp(raw, { country });
     if (!app) return res.status(404).json({ error: 'not_found' });
-    res.json({ ok: true, app });
+    await hydrateStoreApp(app, { screenshots: true, enabled: wantStoreStatic(req) });
+    res.json({ ok: true, app, static: wantStoreStatic(req) });
   } catch (err) {
     res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
   }
@@ -3816,6 +3841,7 @@ app.get(['/v1/store/search', '/store/search'], async (req, res) => {
           ok: true, items: [], resolved: false, page: 1, pageSize: 5, total: 0, totalPages: 0
         });
       }
+      await hydrateStoreApp(app, { screenshots: true, enabled: wantStoreStatic(req) });
       return res.json({
         ok: true,
         items: [app],
@@ -3824,13 +3850,15 @@ app.get(['/v1/store/search', '/store/search'], async (req, res) => {
         page: 1,
         pageSize: 1,
         total: 1,
-        totalPages: 1
+        totalPages: 1,
+        static: wantStoreStatic(req)
       });
     }
     // Bundle id → direct lookup (exact match for delvek-boot auto-pick).
     if (q.includes('.') && !q.includes(' ') && !storeCatalog.looksLikeStoreURL(q)) {
       const byBundle = await storeCatalog.lookupByBundle(q, { country });
       if (byBundle) {
+        await hydrateStoreApp(byBundle, { screenshots: true, enabled: wantStoreStatic(req) });
         return res.json({
           ok: true,
           items: [byBundle],
@@ -3839,7 +3867,8 @@ app.get(['/v1/store/search', '/store/search'], async (req, res) => {
           page: 1,
           pageSize: 1,
           total: 1,
-          totalPages: 1
+          totalPages: 1,
+          static: wantStoreStatic(req)
         });
       }
     }
@@ -3852,6 +3881,10 @@ app.get(['/v1/store/search', '/store/search'], async (req, res) => {
     const page = Math.max(1, Math.min(totalPages, Number.isFinite(pageRaw) ? pageRaw : 1));
     const start = (page - 1) * pageSize;
     const pageItems = pageSizeRaw > 0 ? items.slice(start, start + pageSize) : items;
+    await hydrateStoreApps(pageItems, {
+      screenshots: pageItems.length === 1,
+      enabled: wantStoreStatic(req)
+    });
     res.json({
       ok: true,
       items: pageItems,
@@ -3859,10 +3892,23 @@ app.get(['/v1/store/search', '/store/search'], async (req, res) => {
       page,
       pageSize: pageSizeRaw > 0 ? pageSize : items.length,
       total,
-      totalPages: pageSizeRaw > 0 ? totalPages : 1
+      totalPages: pageSizeRaw > 0 ? totalPages : 1,
+      static: wantStoreStatic(req)
     });
   } catch (err) {
     res.status(502).json({ error: 'store_unavailable', message: String(err && err.message || err) });
+  }
+});
+
+app.get(['/v1/store/static/app/:adamId', '/store/static/app/:adamId'], (req, res) => {
+  const cached = storeStatic.readCachedApp(req.params.adamId);
+  if (!cached) return res.status(404).json({ error: 'not_cached' });
+  res.json({ ok: true, app: cached, cached: true });
+});
+
+app.get(['/v1/store/static/:id', '/store/static/:id'], (req, res) => {
+  if (!storeStatic.sendStored(res, req.params.id)) {
+    return res.status(404).json({ error: 'not_cached' });
   }
 });
 
@@ -3968,6 +4014,7 @@ app.get(['/v1/boot/manifest/:id', '/boot/manifest/:id'], (req, res) => {
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BOOT_DIR, { recursive: true });
 fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+fs.mkdirSync(STORE_STATIC_DIR, { recursive: true });
 if (!fs.existsSync(DB_PATH)) saveDb(emptyDb());
 
 const server = http.createServer(app);

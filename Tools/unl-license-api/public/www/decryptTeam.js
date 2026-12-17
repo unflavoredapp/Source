@@ -517,7 +517,7 @@ function render() {
       btn.type = 'button';
       btn.className = 'app';
       const img = document.createElement('img');
-      img.src = app.artworkUrl512 || '';
+      img.src = app.artworkUrl512Static || app.artworkUrl512 || '';
       img.alt = '';
       img.loading = 'lazy';
       const t = document.createElement('div');
