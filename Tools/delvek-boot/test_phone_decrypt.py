@@ -177,7 +177,7 @@ class PhoneDecryptTests(unittest.TestCase):
                 text = phone_decrypt.format_worker_status()
         self.assertEqual(
             text,
-            "Phone worker: ONLINE · armed · idle\nJB worker: OFFLINE",
+            "Phone worker: ONLINE · armed · idle · DB-PHONE-00\nJB worker: OFFLINE",
         )
 
     def test_format_worker_status_jb_omitted_when_unset(self) -> None:
@@ -198,7 +198,7 @@ class PhoneDecryptTests(unittest.TestCase):
                 return_value={"worker": {"online": True, "armed": True, "busy": True}},
             ):
                 text = phone_decrypt.format_worker_status()
-        self.assertEqual(text, "Phone worker: ONLINE · armed · BUSY")
+        self.assertEqual(text, "Phone worker: ONLINE · armed · BUSY · DB-PHONE-00")
         self.assertNotIn("JB worker", text)
 
     def test_format_worker_status_requires_code(self) -> None:
@@ -213,7 +213,10 @@ class PhoneDecryptTests(unittest.TestCase):
             clear=False,
         ):
             text = phone_decrypt.format_worker_status()
-        self.assertEqual(text, "Phone worker: unset · set STORE_BOT_AS_CODE")
+        self.assertEqual(
+            text,
+            "Phone worker: unset · link loreID (/linklore) or set STORE_BOT_AS_CODE",
+        )
         self.assertNotIn("JB worker", text)
 
     def test_decrypt_appstorectl_requires_bundle_id(self) -> None:
@@ -379,10 +382,14 @@ class PhoneDecryptTests(unittest.TestCase):
                 encrypted_ipa=None,
                 version_id=None,
                 version_string=None,
+                bundle_id=None,
+                decrypt_via=None,
+                code=None,
             ):
                 self.assertIsNotNone(encrypted_ipa)
                 self.assertTrue(Path(encrypted_ipa).is_file())
                 self.assertEqual(version_id, "10")
+                self.assertEqual(code, "DB-TEST01-00")
                 dest.write_bytes(b"PK\x03\x04" + b"d" * 90)
                 return dest
 

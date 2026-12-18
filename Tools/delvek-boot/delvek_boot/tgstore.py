@@ -689,6 +689,8 @@ class StoreBot:
             + "/proxies — proxy pool status (sticky egress per Apple ID)\n"
             + "/setproxy <email> socks5://…|clear — bind egress IP\n"
             + "/worker — phone Website Decrypt Worker online/armed/busy\n"
+            + "/linklore IL-XXXXXX-XX — bind this chat to a phone loreID\n"
+            + "/unlinklore — clear this chat’s loreID link\n"
             + "/safetylock — Apple ID login rate limits (anti-lock)\n"
             + "/cancel — abort add-account\n"
             + "/welcomehelp on|off — show operator commands on /start"
@@ -767,12 +769,42 @@ class StoreBot:
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@", 1)[0].lower()
         if cmd == "/start":
+            # Deep-link from ipaLore Settings: t.me/ipaLoreBot?start=IL_XXXXXX_XX
+            payload = arg.strip()
+            if payload:
+                self._link_lore_from_payload(chat, payload)
             # Clean welcome by default. Admins can opt into listing operator
             # slash commands on /start via /welcomehelp on (or use /help).
             self._emit_welcome(chat, for_start=True)
             return
         if cmd == "/help":
             self._emit_welcome(chat, for_start=False)
+            return
+        if cmd in ("/linklore", "/link", "/lore"):
+            payload = arg.strip()
+            if not payload:
+                linked = store_accounts.get_lore_link(self.data_root, chat)
+                if linked:
+                    self.emit(Outgoing(
+                        chat,
+                        f"Linked loreID: <code>{linked}</code>\n"
+                        "Usage: /linklore IL-XXXXXX-XX — or open the deep link from ipaLore Settings.",
+                        parse_mode="HTML",
+                    ))
+                else:
+                    self.emit(Outgoing(
+                        chat,
+                        "No loreID linked yet.\n"
+                        "Usage: /linklore IL-XXXXXX-XX — or tap Open bot in ipaLore › Website decrypt.",
+                    ))
+                return
+            self._link_lore_from_payload(chat, payload)
+            return
+        if cmd in ("/unlinklore", "/unlink"):
+            if store_accounts.clear_lore_link(self.data_root, chat):
+                self.emit(Outgoing(chat, "Cleared loreID link for this chat."))
+            else:
+                self.emit(Outgoing(chat, "No loreID was linked to this chat."))
             return
         if cmd == "/welcomehelp":
             if not store_accounts.is_admin_chat(chat):
@@ -875,7 +907,8 @@ class StoreBot:
             if not store_accounts.is_admin_chat(chat):
                 self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
                 return
-            self.emit(Outgoing(chat, phone_decrypt.format_worker_status()))
+            linked = store_accounts.get_lore_link(self.data_root, chat)
+            self.emit(Outgoing(chat, phone_decrypt.format_worker_status(linked or None)))
             return
         if cmd == "/removeaccount":
             if not store_accounts.is_admin_chat(chat):
@@ -1254,12 +1287,34 @@ class StoreBot:
             self.book.clear_otp(chat)
             self.book.set_step(chat, "")
 
-    def _wants_phone_decrypt(self) -> bool:
+    def _phone_code_for(self, chat: int) -> str:
+        """Per-chat loreID link, else the process ``STORE_BOT_AS_CODE``."""
+        return store_accounts.get_lore_link(self.data_root, chat) or phone_decrypt.as_code()
+
+    def _link_lore_from_payload(self, chat: int, payload: str) -> None:
+        try:
+            code = store_accounts.set_lore_link(self.data_root, chat, payload)
+        except ValueError:
+            self.emit(Outgoing(
+                chat,
+                "Could not parse loreID. Use IL-XXXXXX-XX "
+                "(or the deep link from ipaLore › Website decrypt).",
+            ))
+            return
+        self.emit(Outgoing(
+            chat,
+            f"Linked loreID <code>{code}</code> to this chat.\n"
+            "Store downloads will FairPlay-decrypt on that phone when the worker is armed.",
+            parse_mode="HTML",
+        ))
+
+    def _wants_phone_decrypt(self, chat: int | None = None) -> bool:
         mode = ipadecrypt_fetch.decrypt_mode()
         if mode == "off":
             return False
         if mode in ("phone", "auto", "appstorectl"):
-            return phone_decrypt.available()
+            code = self._phone_code_for(chat) if chat is not None else phone_decrypt.as_code()
+            return phone_decrypt.available(code)
         return False
 
     def _no_pool_account_message(self, chat: int, country: str | None) -> str:
@@ -1546,7 +1601,8 @@ class StoreBot:
         stamp = int(time.time())
         started_at = time.time()
         card = lookup_app_card(adam, country)
-        phone_path = self._wants_phone_decrypt()
+        phone_code = self._phone_code_for(chat)
+        phone_path = self._wants_phone_decrypt(chat)
         steps = (
             ["Download", "Phone decrypt", "Deliver"]
             if phone_path
@@ -1606,7 +1662,7 @@ class StoreBot:
 
             # Jailbreak AppStoreCTL: device App Store account installs + exports.
             # Skips VPS pool login entirely (no sticky-proxy Apple ID lock risk).
-            if mode == "appstorectl" and phone_decrypt.available():
+            if mode == "appstorectl" and phone_decrypt.available(phone_code):
                 bundle_id = str(card.get("bundleId") or "").strip()
                 if not bundle_id:
                     raise StoreFetchError(
@@ -1624,6 +1680,7 @@ class StoreBot:
                         version_string=version or None,
                         bundle_id=bundle_id,
                         decrypt_via="appstorectl",
+                        code=phone_code or None,
                     )
                     status.set_step(2 if phone_path else 1, detail="Uploading…")
                     self._deliver(
@@ -1726,7 +1783,7 @@ class StoreBot:
                 raise last_error or StoreFetchError("no storefront Apple ID could download")
 
             # Prefer: VPS IPA → phone FairPlay → VPS fetch/upload to Telegram.
-            if mode != "off" and mode in ("phone", "auto") and phone_decrypt.available():
+            if mode != "off" and mode in ("phone", "auto") and phone_decrypt.available(phone_code):
                 decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
                 try:
                     status.set_step(1, detail="FairPlay…")
@@ -1738,6 +1795,7 @@ class StoreBot:
                         encrypted_ipa=dest,
                         version_id=evid or None,
                         version_string=version or None,
+                        code=phone_code or None,
                     )
                     status.set_step(2, detail="Uploading…")
                     self._deliver(

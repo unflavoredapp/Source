@@ -778,6 +778,34 @@ class TgStoreTests(unittest.TestCase):
                 self.assertIsNotNone(msg)
                 self.assertIn("proxies", (msg or "").lower())
 
+    def test_link_lore_from_start_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            bot = StoreBot(book, out.append, spawn=False, data_root=root)
+            bot.handle(Incoming(9, 1, "/start IL_AD7B1E_8A"))
+            self.assertEqual(store_accounts.get_lore_link(root, 9), "IL-AD7B1E-8A")
+            self.assertTrue(any("IL-AD7B1E-8A" in (m.text or "") for m in out))
+            out.clear()
+            bot.handle(Incoming(9, 2, "/linklore"))
+            self.assertTrue(any("IL-AD7B1E-8A" in (m.text or "") for m in out))
+            out.clear()
+            bot.handle(Incoming(9, 3, "/unlinklore"))
+            self.assertEqual(store_accounts.get_lore_link(root, 9), "")
+            self.assertTrue(any("Cleared" in (m.text or "") for m in out))
+
+    def test_normalize_lore_payload(self) -> None:
+        self.assertEqual(
+            store_accounts.normalize_lore_payload("IL_AD7B1E_8A"),
+            "IL-AD7B1E-8A",
+        )
+        self.assertEqual(
+            store_accounts.normalize_lore_payload("db-egxlbk-00"),
+            "DB-EGXLBK-00",
+        )
+        self.assertEqual(store_accounts.normalize_lore_payload("nope"), "")
+
 
 if __name__ == "__main__":
     unittest.main()
