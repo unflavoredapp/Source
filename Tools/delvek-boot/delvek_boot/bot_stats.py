@@ -205,6 +205,9 @@ def _ensure_chat(
             "proxyRetries": 0,
             "transfers": 0,
             "decryptAts": [],
+            "suspended": False,
+            "suspendedAt": "",
+            "suspendedReason": "",
             "firstSeenAt": _now(),
             "lastSeenAt": _now(),
             "lastText": "",
@@ -214,6 +217,9 @@ def _ensure_chat(
     row.setdefault("proxyRetries", 0)
     row.setdefault("transfers", 0)
     row.setdefault("decryptAts", [])
+    row.setdefault("suspended", False)
+    row.setdefault("suspendedAt", "")
+    row.setdefault("suspendedReason", "")
     if username:
         row["username"] = str(username).lstrip("@")
     if first_name:
@@ -734,3 +740,46 @@ _SHA_RE = re.compile(r"^[a-f0-9]{64}$")
 
 def is_sha256(value: str) -> bool:
     return bool(_SHA_RE.match((value or "").strip().lower()))
+
+
+def is_suspended(chat_id: int, *, root: Path | None = None) -> bool:
+    with _LOCK:
+        data = _load(root)
+        row = data.get("chats", {}).get(_chat_key(chat_id))
+        return bool(isinstance(row, dict) and row.get("suspended"))
+
+
+def set_suspended(
+    chat_id: int,
+    *,
+    suspended: bool,
+    reason: str = "",
+    username: str = "",
+    root: Path | None = None,
+) -> dict[str, Any]:
+    with _LOCK:
+        data = _load(root)
+        row = _ensure_chat(data, chat_id=int(chat_id), username=username)
+        row["suspended"] = bool(suspended)
+        if suspended:
+            row["suspendedAt"] = _now()
+            row["suspendedReason"] = " ".join(str(reason or "admin").split())[:160]
+        else:
+            row["suspendedAt"] = ""
+            row["suspendedReason"] = ""
+        data["bot"]["lastActivityAt"] = _now()
+        _append_event(
+            data,
+            {
+                "at": _now(),
+                "kind": "user_suspend" if suspended else "user_restore",
+                "chatId": int(chat_id),
+                "username": row.get("username") or "",
+                "decrypts": int(row.get("decrypts") or 0),
+                "text": row.get("suspendedReason")
+                or ("suspended" if suspended else "restored"),
+                "title": "Suspended" if suspended else "Restored",
+            },
+        )
+        _write(data, root)
+        return dict(row)

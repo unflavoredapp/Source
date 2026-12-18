@@ -28,8 +28,12 @@ STORE_BOT_STATS = Path(
 )
 LOCK = threading.Lock()
 
-DATA.mkdir(parents=True, exist_ok=True)
-FILES_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    DATA.mkdir(parents=True, exist_ok=True)
+    FILES_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    # Local/dev hosts may not have /var/www — fine for unit imports.
+    pass
 
 
 def load_env_file(path: Path) -> dict:
@@ -136,6 +140,184 @@ def admin_authorized(handler: BaseHTTPRequestHandler) -> bool:
     return False
 
 
+def _day_key(iso: str) -> str:
+    s = str(iso or "")
+    return s[:10] if len(s) >= 10 else ""
+
+
+def build_analytics(events: list) -> dict:
+    """Aggregate failure reasons, storefronts, and daily activity from events."""
+    fail_reasons: dict[str, int] = {}
+    storefronts: dict[str, dict[str, int]] = {}
+    daily: dict[str, dict[str, int]] = {}
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        kind = str(ev.get("kind") or "")
+        day = _day_key(ev.get("at") or "")
+        if day:
+            bucket = daily.setdefault(
+                day, {"downloads": 0, "successes": 0, "failures": 0, "decrypts": 0, "messages": 0}
+            )
+            if kind in ("download_ok", "download_fail"):
+                bucket["downloads"] += 1
+                if kind == "download_ok":
+                    bucket["successes"] += 1
+                else:
+                    bucket["failures"] += 1
+            elif kind == "decrypt_ok":
+                bucket["decrypts"] += 1
+            elif kind in ("message", "command", "store_url"):
+                bucket["messages"] += 1
+        if kind == "download_fail":
+            reason = str(ev.get("failReason") or "unknown").strip() or "unknown"
+            fail_reasons[reason] = fail_reasons.get(reason, 0) + 1
+        if kind in ("download_ok", "download_fail"):
+            cc = str(ev.get("country") or "?").strip().upper() or "?"
+            row = storefronts.setdefault(cc, {"ok": 0, "fail": 0, "total": 0})
+            row["total"] += 1
+            if kind == "download_ok":
+                row["ok"] += 1
+            else:
+                row["fail"] += 1
+    fail_list = sorted(
+        [{"reason": k, "count": v} for k, v in fail_reasons.items()],
+        key=lambda x: (-x["count"], x["reason"]),
+    )
+    store_list = sorted(
+        [{"country": k, **v} for k, v in storefronts.items()],
+        key=lambda x: (-x["total"], x["country"]),
+    )
+    day_list = sorted(
+        [{"day": k, **v} for k, v in daily.items()],
+        key=lambda x: x["day"],
+    )[-30:]
+    return {
+        "failReasons": fail_list,
+        "storefronts": store_list,
+        "daily": day_list,
+    }
+
+
+def build_user_detail(raw: dict, chat_id: str) -> dict | None:
+    chats_map = raw.get("chats") if isinstance(raw.get("chats"), dict) else {}
+    chat = chats_map.get(str(chat_id))
+    if not isinstance(chat, dict):
+        # Try numeric match
+        for key, row in chats_map.items():
+            if str(key) == str(chat_id) or str((row or {}).get("chatId")) == str(chat_id):
+                chat = row
+                break
+    if not isinstance(chat, dict):
+        return None
+    events = raw.get("events") if isinstance(raw.get("events"), list) else []
+    cid = str(chat.get("chatId") or chat_id)
+    mine = [
+        e for e in events
+        if isinstance(e, dict) and str(e.get("chatId") or "") == cid
+    ]
+    mine_sorted = list(reversed(mine[-200:]))
+    downloads = [e for e in mine_sorted if str(e.get("kind") or "").startswith("download_")]
+    decrypts = [e for e in mine_sorted if str(e.get("kind") or "").startswith("decrypt_")]
+    proxies = [e for e in mine_sorted if e.get("kind") == "proxy_retry"]
+    store_urls = [e for e in mine_sorted if e.get("kind") == "store_url"]
+    lore_codes = sorted({
+        str(e.get("loreCode") or "").strip().upper()
+        for e in mine
+        if isinstance(e, dict) and e.get("loreCode")
+    })
+    jobs = []
+    seen_jobs: set[str] = set()
+    for e in mine_sorted:
+        jid = str(e.get("jobId") or "").strip()
+        if not jid or jid in seen_jobs:
+            continue
+        seen_jobs.add(jid)
+        jobs.append({
+            "jobId": jid,
+            "sha256": e.get("sha256") or "",
+            "kind": e.get("kind") or "",
+            "at": e.get("at") or "",
+            "title": e.get("title") or e.get("text") or "",
+            "adam": e.get("adam") or "",
+        })
+    fail_reasons: dict[str, int] = {}
+    for e in downloads:
+        if e.get("kind") != "download_fail":
+            continue
+        reason = str(e.get("failReason") or "unknown")
+        fail_reasons[reason] = fail_reasons.get(reason, 0) + 1
+    return {
+        "ok": True,
+        "chat": chat,
+        "events": mine_sorted,
+        "downloads": downloads[:80],
+        "decrypts": decrypts[:80],
+        "proxyRetries": proxies[:40],
+        "storeUrls": store_urls[:20],
+        "recentStoreUrl": (store_urls[0].get("text") if store_urls else "") or "",
+        "loreCodes": lore_codes,
+        "jobs": jobs[:40],
+        "failReasons": sorted(
+            [{"reason": k, "count": v} for k, v in fail_reasons.items()],
+            key=lambda x: (-x["count"], x["reason"]),
+        ),
+        "firstSeenAt": chat.get("firstSeenAt") or "",
+        "lastSeenAt": chat.get("lastSeenAt") or "",
+    }
+
+
+def mutate_chat_suspend(chat_id: str, *, suspended: bool, reason: str = "") -> dict:
+    """Update suspended flag in the shared store-bot stats file."""
+    with LOCK:
+        raw = load_json(STORE_BOT_STATS, {})
+        if not isinstance(raw, dict):
+            raw = {}
+        chats = raw.get("chats") if isinstance(raw.get("chats"), dict) else {}
+        key = str(chat_id)
+        row = chats.get(key) if isinstance(chats.get(key), dict) else None
+        if row is None:
+            for k, v in list(chats.items()):
+                if isinstance(v, dict) and str(v.get("chatId")) == key:
+                    key = k
+                    row = v
+                    break
+        if row is None:
+            row = {
+                "chatId": int(chat_id) if str(chat_id).lstrip("-").isdigit() else chat_id,
+                "username": "",
+                "downloads": 0,
+                "successes": 0,
+                "failures": 0,
+                "decrypts": 0,
+                "uses": 0,
+            }
+            chats[key] = row
+        row["suspended"] = bool(suspended)
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        if suspended:
+            row["suspendedAt"] = now
+            row["suspendedReason"] = " ".join(str(reason or "admin").split())[:160]
+        else:
+            row["suspendedAt"] = ""
+            row["suspendedReason"] = ""
+        raw["chats"] = chats
+        events = raw.get("events") if isinstance(raw.get("events"), list) else []
+        events.append({
+            "at": now,
+            "kind": "user_suspend" if suspended else "user_restore",
+            "chatId": row.get("chatId"),
+            "username": row.get("username") or "",
+            "decrypts": int(row.get("decrypts") or 0),
+            "text": row.get("suspendedReason") or ("suspended" if suspended else "restored"),
+            "title": "Suspended" if suspended else "Restored",
+        })
+        raw["events"] = events[-500:]
+        raw["updatedAt"] = now
+        save_json(STORE_BOT_STATS, raw)
+        return dict(row)
+
+
 def bot_stats_payload() -> dict:
     raw = load_json(STORE_BOT_STATS, {})
     bot = raw.get("bot") if isinstance(raw.get("bot"), dict) else {}
@@ -162,10 +344,12 @@ def bot_stats_payload() -> dict:
             "decrypts": int(totals.get("decrypts") or 0),
             "proxyRetries": int(totals.get("proxyRetries") or 0),
             "transfers": int(totals.get("transfers") or 0),
+            "suspended": sum(1 for c in chats if c.get("suspended")),
             "chats": len(chats),
         },
         "chats": chats,
         "events": events_sorted,
+        "analytics": build_analytics(events),
     }
 
 
@@ -339,6 +523,15 @@ class Handler(BaseHTTPRequestHandler):
             if not admin_authorized(self):
                 return self._json(401, {"error": "unauthorized"})
             return self._json(200, bot_stats_payload())
+        user_match = re.match(r"^/api/admin/bot/user/(-?\d+)$", path or "")
+        if user_match:
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            raw = load_json(STORE_BOT_STATS, {})
+            detail = build_user_detail(raw if isinstance(raw, dict) else {}, user_match.group(1))
+            if not detail:
+                return self._json(404, {"error": "user_not_found"})
+            return self._json(200, detail)
         return self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
@@ -349,6 +542,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._telegram_webhook()
         if path in ("/api/admin/login",):
             return self._admin_login()
+        suspend_match = re.match(
+            r"^/api/admin/bot/user/(-?\d+)/(suspend|restore)$", path or ""
+        )
+        if suspend_match:
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            body = self._read_json()
+            chat_id = suspend_match.group(1)
+            action = suspend_match.group(2)
+            reason = str((body or {}).get("reason") or "").strip()
+            try:
+                row = mutate_chat_suspend(
+                    chat_id,
+                    suspended=(action == "suspend"),
+                    reason=reason,
+                )
+            except Exception as exc:
+                return self._json(500, {"error": str(exc)})
+            return self._json(200, {"ok": True, "chat": row})
         return self._json(404, {"error": "not found"})
 
     def _admin_login(self) -> None:

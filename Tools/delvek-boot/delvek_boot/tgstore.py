@@ -1359,7 +1359,13 @@ class StoreBot:
         timeline.append(row)
 
     def _check_decrypt_quota(self, chat: int) -> bool:
-        """Reject abusive chats when STORE_BOT_DECRYPT_LIMIT is set. Admins bypass."""
+        """Reject suspended / rate-limited chats. Admins bypass quota (not suspend)."""
+        if bot_stats.is_suspended(chat, root=self.data_root):
+            self.emit(Outgoing(
+                chat,
+                "This chat is suspended from Store downloads. Contact an operator.",
+            ))
+            return False
         if store_accounts.is_admin_chat(chat) or open_decrypt_mode():
             return True
         allowed, used, limit = bot_stats.check_decrypt_limit(chat, root=self.data_root)
