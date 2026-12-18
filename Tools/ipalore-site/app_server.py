@@ -193,9 +193,16 @@ def _classify_fail_local(detail: str = "", path: str = "") -> str:
 
 
 def _fail_detail(ev: dict) -> str:
-    return " ".join(
-        str(x or "") for x in (ev.get("title"), ev.get("text"), ev.get("detail"))
-    ).strip()
+    """Prefer title (raw error) over summary text that may include path labels."""
+    title = " ".join(str(ev.get("title") or "").split()).strip()
+    if title:
+        return title
+    text = " ".join(str(ev.get("text") or "").split()).strip()
+    # Strip trailing chips like "· phone FairPlay" that poison classification.
+    if " · " in text:
+        text = text.split(" · ")[0].strip()
+    detail = " ".join(str(ev.get("detail") or "").split()).strip()
+    return title or text or detail
 
 
 def _fail_reason_for(ev: dict) -> str:
