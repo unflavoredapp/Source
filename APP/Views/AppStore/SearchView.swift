@@ -178,9 +178,10 @@ final class VersionListCache: @unchecked Sendable {
     ) {
         guard Self.isUsable(versions) || preserveHistory else { return }
         let previous = get(trackId, deviceFamily: deviceFamily) ?? []
-        let merged = preserveHistory
+        var merged = preserveHistory
             ? Self.union(previous: previous, incoming: versions)
             : versions
+        Self.applyPins(&merged, trackId: trackId)
         guard Self.isUsable(merged) else { return }
         let key = memoryKey(trackId, deviceFamily)
         lock.lock(); storage[key] = merged; lock.unlock()
@@ -193,11 +194,18 @@ final class VersionListCache: @unchecked Sendable {
             if !v.versionId.isEmpty { return "id:\(v.versionId)" }
             return "ver:\(v.versionString.lowercased())"
         }
-        for v in previous { byKey[key(for: v)] = v }
+        let incomingKeys = Set(incoming.map(key(for:)))
+        for v in previous {
+            var copy = v
+            // Survived only via cache — mark for UI unless already pinned.
+            if !incomingKeys.contains(key(for: v)) {
+                copy.keptFromBeforeDelist = true
+            }
+            byKey[key(for: copy)] = copy
+        }
         for v in incoming {
             let k = key(for: v)
             if let old = byKey[k] {
-                // Prefer richer metadata from either side.
                 byKey[k] = StoreAppVersion(
                     versionString: v.versionString.isEmpty ? old.versionString : v.versionString,
                     versionId: v.versionId.isEmpty ? old.versionId : v.versionId,
@@ -206,7 +214,9 @@ final class VersionListCache: @unchecked Sendable {
                     releaseNotes: {
                         let n = v.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                         return n.isEmpty ? old.releaseNotes : v.releaseNotes
-                    }()
+                    }(),
+                    keptFromBeforeDelist: false,
+                    isPinned: old.isPinned || v.isPinned
                 )
             } else {
                 byKey[k] = v
@@ -217,6 +227,40 @@ final class VersionListCache: @unchecked Sendable {
         return merged
     }
 
+    static func applyPins(_ versions: inout [StoreAppVersion], trackId: Int) {
+        for i in versions.indices {
+            let pinned = VersionPinStore.isPinned(trackId: trackId, version: versions[i])
+            versions[i].isPinned = pinned
+        }
+        versions.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            return false
+        }
+        versions.normalizeVersionOrder()
+    }
+
+}
+
+/// Durable pin set so re-listed owned apps keep selected pre-delist evids visible.
+enum VersionPinStore {
+    private static let key = "APP.pinnedVersionEvids"
+
+    private static func token(trackId: Int, version: StoreAppVersion) -> String {
+        if !version.versionId.isEmpty { return "\(trackId)|id:\(version.versionId)" }
+        return "\(trackId)|ver:\(version.versionString.lowercased())"
+    }
+
+    static func isPinned(trackId: Int, version: StoreAppVersion) -> Bool {
+        let set = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        return set.contains(token(trackId: trackId, version: version))
+    }
+
+    static func setPinned(_ pinned: Bool, trackId: Int, version: StoreAppVersion) {
+        var set = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        let t = token(trackId: trackId, version: version)
+        if pinned { set.insert(t) } else { set.remove(t) }
+        UserDefaults.standard.set(Array(set), forKey: key)
+    }
 }
 
 func withTimeout<T>(seconds: Double, operation: @escaping @Sendable () async throws -> T) async throws -> T {
@@ -2165,6 +2209,7 @@ struct SearchView: SwiftUI.View {
 
         if !isRetry, app.trackId > 0,
            var cached = VersionListCache.shared.get(app.trackId, deviceFamily: searchType) {
+            VersionListCache.applyPins(&cached, trackId: app.trackId)
             cached.normalizeVersionOrder()
             availableVersions = cached
             selectedVersionId = cached.first?.versionId ?? ""
@@ -2945,6 +2990,7 @@ struct SearchView: SwiftUI.View {
         let dateLabel = getVersionDate(version: version) ?? ""
         let sizeLabel = selectedApp?.formattedFileSize ?? ""
         let changelog = getVersionChangelog(version: version)
+        let trackId = selectedApp?.trackId ?? 0
 
         return HStack(alignment: .top, spacing: 12) {
             Button {
@@ -2969,7 +3015,27 @@ struct SearchView: SwiftUI.View {
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
+                    if version.keptFromBeforeDelist {
+                        Text("Kept from before delist")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule(style: .continuous).fill(accent.opacity(0.18))
+                            )
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 8)
+                    Button {
+                        toggleVersionPin(version, trackId: trackId)
+                    } label: {
+                        Image(systemName: version.isPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(version.isPinned ? accent : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(version.isPinned ? "Unpin version" : "Pin version")
                     if !dateLabel.isEmpty {
                         Text(dateLabel)
                             .font(.system(size: 11, weight: .semibold))
@@ -3084,6 +3150,27 @@ struct SearchView: SwiftUI.View {
     }
 
     @MainActor
+    private func toggleVersionPin(_ version: StoreAppVersion, trackId: Int) {
+        guard trackId > 0 else { return }
+        let next = !VersionPinStore.isPinned(trackId: trackId, version: version)
+        VersionPinStore.setPinned(next, trackId: trackId, version: version)
+        if let idx = availableVersions.firstIndex(where: {
+            (!$0.versionId.isEmpty && $0.versionId == version.versionId)
+                || ($0.versionId.isEmpty && $0.versionString == version.versionString)
+        }) {
+            availableVersions[idx].isPinned = next
+            if next { availableVersions[idx].keptFromBeforeDelist = true }
+        }
+        VersionListCache.applyPins(&availableVersions, trackId: trackId)
+        VersionListCache.shared.set(
+            availableVersions,
+            for: trackId,
+            deviceFamily: searchType,
+            preserveHistory: purchasedTrackIds.contains(trackId)
+        )
+        SoundEffects.play(.tick)
+    }
+
     private func performPrimaryFetchAction(version: StoreAppVersion?) {
         guard let app = selectedApp else { return }
         if prefersAppStoreCtlPath {

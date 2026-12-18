@@ -312,6 +312,9 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
     private var downloadDestinations: [String: URL] = [:]
     private var downloadStoreItems: [String: DownloadStoreItem] = [:]
     private var downloadDeviceFamilies: [String: DeviceFamily] = [:]
+    /// Context for CDN 403 → re-license → fresh bag retries.
+    private var downloadLicenseContexts: [String: (appIdentifier: String, account: Account, appVersion: String?, maxConnections: Int)] = [:]
+    private var licenseRetriedDownloads: Set<String> = []
     private var startingDownloads: Set<String> = []
     private var segmentedDownloadIds: Set<String> = []
     private var suspendedTaskIds: Set<String> = []
@@ -666,8 +669,15 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
 
         completedDownloads.remove(downloadId)
         isRetryingDownload.remove(downloadId)
+        licenseRetriedDownloads.remove(downloadId)
         startingDownloads.insert(downloadId)
         downloadDeviceFamilies[downloadId] = deviceFamily
+        downloadLicenseContexts[downloadId] = (
+            appIdentifier: appIdentifier,
+            account: account,
+            appVersion: appVersion,
+            maxConnections: maxConnections
+        )
 
         Task { @MainActor in
             defer {
@@ -2239,6 +2249,71 @@ extension AppStoreDownloadManager {
         return "HTTP \(http.statusCode) enc=\(encoding) te=\(transfer) len=\(length) recv=\(task.countOfBytesReceived)/\(task.countOfBytesExpectedToReceive) cache=\(cache) host=\(host)"
     }
 
+    /// On CDN HTTP 403: mint/refresh license, fetch a new song bag, restart the file download once.
+    @discardableResult
+    private func retryCDNAfterLicenseIfNeeded(downloadId: String) -> Bool {
+        let already: Bool = locked { licenseRetriedDownloads.contains(downloadId) }
+        guard !already else { return false }
+        let ctx: (appIdentifier: String, account: Account, appVersion: String?, maxConnections: Int)? = locked {
+            licenseRetriedDownloads.insert(downloadId)
+            return downloadLicenseContexts[downloadId]
+        }
+        guard let ctx,
+              let destination = locked({ downloadDestinations[downloadId] }),
+              let progressHandler = locked({ progressHandlers[downloadId] }),
+              let completion = locked({ completionHandlers[downloadId] })
+        else { return false }
+
+        let family = locked { downloadDeviceFamilies[downloadId] } ?? .phone
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let liveAccount = AppStore.this.selectedAccount ?? ctx.account
+                _ = try? await StoreRequest.shared.purchase(
+                    appIdentifier: ctx.appIdentifier,
+                    account: liveAccount,
+                    deviceFamily: family
+                )
+                let plist = try await StoreRequest.shared.downloadRawPlist(
+                    appIdentifier: ctx.appIdentifier,
+                    account: liveAccount,
+                    appVersion: ctx.appVersion,
+                    deviceFamily: family
+                )
+                guard let songList = plist["songList"] as? [[String: Any]],
+                      let first = songList.first,
+                      let storeItem = self.convertToDownloadStoreItem(from: first)
+                else {
+                    self.safeComplete(
+                        downloadId: downloadId,
+                        result: .failure(.licenseError("dl_err_not_purchased".localized))
+                    )
+                    return
+                }
+                self.locked {
+                    self.directDownloadTasks.removeValue(forKey: downloadId)
+                    self.directDownloadTempFiles.removeValue(forKey: downloadId)
+                    self.directDownloadBytesWritten.removeValue(forKey: downloadId)
+                    self.directDownloadExpectedSize.removeValue(forKey: downloadId)
+                }
+                await self.startFileDownload(
+                    downloadId: downloadId,
+                    storeItem: storeItem,
+                    destinationURL: destination,
+                    maxConnections: ctx.maxConnections,
+                    progressHandler: progressHandler,
+                    completion: completion
+                )
+            } catch {
+                self.safeComplete(
+                    downloadId: downloadId,
+                    result: .failure(.networkError(error))
+                )
+            }
+        }
+        return true
+    }
+
     private func autoRetryBackgroundDownload(downloadId: String) {
         guard !autoRetriedDownloads.contains(downloadId) else { return }
         autoRetriedDownloads.insert(downloadId)
@@ -2289,6 +2364,10 @@ extension AppStoreDownloadManager {
             let nsError = error as NSError
 
             if let storedError = locked({ directDownloadResponseErrors.removeValue(forKey: downloadId) }) {
+                // Arcade / historical CDN URLs often 403 until a fresh GAME license + bag.
+                if storedError.code == 403, retryCDNAfterLicenseIfNeeded(downloadId: downloadId) {
+                    return
+                }
                 safeComplete(downloadId: downloadId, result: .failure(.networkError(storedError)))
                 return
             }

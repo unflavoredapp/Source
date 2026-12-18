@@ -18,9 +18,11 @@ enum AppChangelog {
             dateLabel: "2026-12-18",
             notes: [
                 "Fixed Apple Arcade HTTP 403 download failures, including historical versions and automatic license acquire",
+                "CDN HTTP 403 after bag: re-license → fresh download URL → resume once",
                 "Fixed FairPlay decryption failures on free apps such as Google caused by universal UUID SINFs",
                 "Background silent two-factor verification first, plus iPad keyboard recovery and dismiss bounce damping",
-                "Preserved pre-delisting version history for re-listed apps on owned accounts",
+                "Preserved pre-delisting version history for re-listed apps — badge + pin on kept evids",
+                "Wi‑Fi transfer uses Multipeer resources for large IPAs; Library → Send Nearby",
                 "Removed zip document association while keeping IPA Open In",
             ]
         ),

@@ -4,25 +4,33 @@ import MultipeerConnectivity
 import UIKit
 
 /// Bidirectional same-Wi‑Fi IPA transfer between two ipaLore phones.
+/// Large packages use Multipeer resource APIs (streamed + progress); tiny
+/// payloads can still use the legacy IPA1 data frame as a fallback.
 @MainActor
 final class WiFiIPATransferService: NSObject, ObservableObject {
     static let shared = WiFiIPATransferService()
 
     /// Multipeer service type — max 15 characters, lowercase + hyphens.
     static let serviceType = "ipalore-ipa"
+    /// Prefer resource transfer above this size (MCSession data is unreliable for big IPAs).
+    private static let resourceThreshold: Int64 = 256 * 1024
 
     @Published private(set) var isAdvertising = false
     @Published private(set) var isBrowsing = false
     @Published private(set) var peers: [MCPeerID] = []
+    @Published private(set) var connectedPeers: [MCPeerID] = []
     @Published private(set) var status = "Idle"
     @Published private(set) var progress: Double = 0
     @Published private(set) var lastError: String?
+    /// Library “Send to nearby phone” can stash a file here for the peer picker.
+    @Published var pendingSendURL: URL?
 
     private let peerID: MCPeerID
     private var session: MCSession!
     private var advertiser: MCNearbyServiceAdvertiser?
     private var browser: MCNearbyServiceBrowser?
-    private var receiveFile: (url: URL, handle: FileHandle, expected: UInt64, name: String)?
+    private var sendProgressObserver: NSKeyValueObservation?
+    private var receiveProgressObserver: NSKeyValueObservation?
 
     private override init() {
         let name = UIDevice.current.name
@@ -69,6 +77,11 @@ final class WiFiIPATransferService: NSObject, ObservableObject {
         peers = []
     }
 
+    func ensureReadyForSend() {
+        if !isAdvertising { startAdvertising() }
+        if !isBrowsing { startBrowsing() }
+    }
+
     func invite(_ peer: MCPeerID) {
         browser?.invitePeer(peer, to: session, withContext: nil, timeout: 30)
         status = "Inviting \(peer.displayName)…"
@@ -79,11 +92,45 @@ final class WiFiIPATransferService: NSObject, ObservableObject {
         progress = 0
         status = "Sending \(url.lastPathComponent)…"
         guard session.connectedPeers.contains(peer) else {
-            // Auto-invite then send once connected is complex; require connected peer.
-            lastError = "Not connected to \(peer.displayName) yet — tap the peer first."
+            lastError = "Not connected to \(peer.displayName) yet — tap Invite first."
             status = "Not connected"
             return
         }
+
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        if size > 0, size < Self.resourceThreshold {
+            sendAsDataFrame(url: url, to: peer)
+            return
+        }
+        sendAsResource(url: url, to: peer)
+    }
+
+    private func sendAsResource(url: URL, to peer: MCPeerID) {
+        let name = url.lastPathComponent
+        let progress = session.sendResource(at: url, withName: name, toPeer: peer) { [weak self] error in
+            Task { @MainActor in
+                guard let self else { return }
+                self.sendProgressObserver = nil
+                if let error {
+                    self.lastError = error.localizedDescription
+                    self.status = "Send failed"
+                    self.progress = 0
+                } else {
+                    self.progress = 1
+                    self.status = "Sent \(name)"
+                    self.pendingSendURL = nil
+                }
+            }
+        }
+        sendProgressObserver = progress?.observe(\.fractionCompleted, options: [.new]) { [weak self] prog, _ in
+            Task { @MainActor in
+                self?.progress = prog.fractionCompleted
+                self?.status = String(format: "Sending \(name) · %.0f%%", prog.fractionCompleted * 100)
+            }
+        }
+    }
+
+    private func sendAsDataFrame(url: URL, to peer: MCPeerID) {
         do {
             let data = try Data(contentsOf: url, options: [.mappedIfSafe])
             let name = url.lastPathComponent
@@ -98,6 +145,7 @@ final class WiFiIPATransferService: NSObject, ObservableObject {
             try session.send(header + data, toPeers: [peer], with: .reliable)
             progress = 1
             status = "Sent \(name)"
+            pendingSendURL = nil
         } catch {
             lastError = error.localizedDescription
             status = "Send failed"
@@ -105,11 +153,38 @@ final class WiFiIPATransferService: NSObject, ObservableObject {
     }
 
     func disconnect() {
+        sendProgressObserver = nil
+        receiveProgressObserver = nil
         session.disconnect()
         stopAdvertising()
         stopBrowsing()
+        connectedPeers = []
         status = "Idle"
         progress = 0
+    }
+
+    private func importReceivedFile(at url: URL, named name: String) {
+        let dest = AppPaths.dir("wifi-inbox").appendingPathComponent(name)
+        do {
+            if url.standardizedFileURL != dest.standardizedFileURL {
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.copyItem(at: url, to: dest)
+            }
+            progress = 1
+            status = "Received \(name)"
+            let failures = IncomingIPAImporter.importURLs([dest])
+            if failures.isEmpty {
+                status = "Imported \(name) into Library"
+                TabRouter.shared.select(.downloads)
+            } else {
+                lastError = "Saved but import failed: \(failures.joined(separator: ", "))"
+            }
+        } catch {
+            lastError = error.localizedDescription
+            status = "Receive failed"
+        }
     }
 }
 
@@ -122,10 +197,14 @@ extension WiFiIPATransferService: MCSessionDelegate {
                 if !self.peers.contains(where: { $0.displayName == peerID.displayName }) {
                     self.peers.append(peerID)
                 }
+                if !self.connectedPeers.contains(where: { $0.displayName == peerID.displayName }) {
+                    self.connectedPeers.append(peerID)
+                }
             case .connecting:
                 self.status = "Connecting to \(peerID.displayName)…"
             case .notConnected:
                 self.peers.removeAll { $0.displayName == peerID.displayName }
+                self.connectedPeers.removeAll { $0.displayName == peerID.displayName }
                 self.status = "Disconnected from \(peerID.displayName)"
             @unknown default:
                 break
@@ -135,7 +214,7 @@ extension WiFiIPATransferService: MCSessionDelegate {
 
     nonisolated func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
         Task { @MainActor in
-            self.handleIncoming(data, from: peerID)
+            self.handleIncomingData(data, from: peerID)
         }
     }
 
@@ -151,7 +230,18 @@ extension WiFiIPATransferService: MCSessionDelegate {
         didStartReceivingResourceWithName resourceName: String,
         fromPeer peerID: MCPeerID,
         with progress: Progress
-    ) {}
+    ) {
+        Task { @MainActor in
+            self.status = "Receiving \(resourceName)…"
+            self.progress = 0
+            self.receiveProgressObserver = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] prog, _ in
+                Task { @MainActor in
+                    self?.progress = prog.fractionCompleted
+                    self?.status = String(format: "Receiving \(resourceName) · %.0f%%", prog.fractionCompleted * 100)
+                }
+            }
+        }
+    }
 
     nonisolated func session(
         _ session: MCSession,
@@ -159,10 +249,26 @@ extension WiFiIPATransferService: MCSessionDelegate {
         fromPeer peerID: MCPeerID,
         at localURL: URL?,
         withError error: Error?
-    ) {}
+    ) {
+        Task { @MainActor in
+            self.receiveProgressObserver = nil
+            if let error {
+                self.lastError = error.localizedDescription
+                self.status = "Receive failed"
+                self.progress = 0
+                return
+            }
+            guard let localURL else {
+                self.lastError = "Missing received file"
+                self.status = "Receive failed"
+                return
+            }
+            self.importReceivedFile(at: localURL, named: resourceName)
+        }
+    }
 
     @MainActor
-    private func handleIncoming(_ data: Data, from peer: MCPeerID) {
+    private func handleIncomingData(_ data: Data, from peer: MCPeerID) {
         guard data.count > 16 else {
             lastError = "Truncated transfer from \(peer.displayName)"
             return
@@ -196,15 +302,7 @@ extension WiFiIPATransferService: MCSessionDelegate {
                 try FileManager.default.removeItem(at: dest)
             }
             try body.write(to: dest, options: .atomic)
-            progress = 1
-            status = "Received \(name)"
-            let failures = IncomingIPAImporter.importURLs([dest])
-            if failures.isEmpty {
-                status = "Imported \(name) into Library"
-                TabRouter.shared.select(.downloads)
-            } else {
-                lastError = "Saved but import failed: \(failures.joined(separator: ", "))"
-            }
+            importReceivedFile(at: dest, named: name)
         } catch {
             lastError = error.localizedDescription
             status = "Receive failed"
