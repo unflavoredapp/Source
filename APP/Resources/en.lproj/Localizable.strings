@@ -39,7 +39,7 @@
 "download" = "Download";
 "install" = "INSTALL";
 "card_footer_install" = "Install";
-"powered_by_delvek" = "Made by ᴍƦᴢᴇꜰΛ · Powered by DELvEK.bot";
+"powered_by_delvek" = "Made by ᴍƦᴢᴇꜰΛ · Powered by ipaLore.com";
 "update" = "Update";
 "all" = "All";
 "none" = "None";
@@ -74,7 +74,7 @@
 "language_switch_message" = "The app interface will update immediately after switching languages. Some system components may require a restart to take full effect.";
 "confirm_switch" = "Confirm Switch";
 "icon_default" = "Default";
-"icon_author" = "DELvEK.bot";
+"icon_author" = "ipaLore.com";
 "icon_neon_blue" = "Electric Blue";
 "icon_neon_purple" = "Neon Purple";
 "icon_neon_pink" = "Neon Pink";
@@ -279,13 +279,13 @@
 "settings_about_row_hint" = "App information and version";
 "settings_apple_id_hint" = "Login for App Store fetch";
 "settings_signing_certs_row_hint" = "Manage signing certificates";
-"settings_support_site_title" = "DELvEK";
-"settings_support_site_subtitle" = "DELvEK.bot · Official site";
-"settings_support_delvek_title" = "DELvEK.bot";
-"settings_support_delvek_subtitle" = "DELvEK.bot · Repo and support";
+"settings_support_site_title" = "ipaLore";
+"settings_support_site_subtitle" = "ipaLore.com · Official site";
+"settings_support_delvek_title" = "@ipaLoreBot";
+"settings_support_delvek_subtitle" = "t.me/ipaLoreBot · Store bot";
 "settings_support_create_account" = "Create an AirShare account";
 "settings_support_manage_account" = "Manage AirShare account";
-"settings_support_adid_prefix" = "DBID";
+"settings_support_adid_prefix" = "IL";
 "settings_support_role_member" = "MEMBER";
 "settings_support_role_member_title" = "Member";
 "settings_support_refresh_license" = "Refresh DB License";
@@ -302,7 +302,7 @@
 "settings_about_identity" = "Identity";
 "settings_about_domain" = "Domain";
 "settings_about_license" = "License";
-"settings_about_website" = "Open DELvEK.bot";
+"settings_about_website" = "Open ipaLore.com";
 "settings_about_credits" = "Credits";
 "settings_about_sponsors" = "Sponsors";
 "settings_about_version_line" = "Version {version} · iOS {ios}";
@@ -526,7 +526,7 @@
 "onboarding_continue" = "Continue";
 "onboarding_scanning_title" = "Detecting your device";
 "onboarding_scanning_detail" = "Building your local AirShare identity…";
-"onboarding_detecting_footer" = "Made by ᴍƦᴢᴇꜰΛ · Powered by DELvEK.bot";
+"onboarding_detecting_footer" = "Made by ᴍƦᴢᴇꜰΛ · Powered by ipaLore.com";
 "onboarding_headline_sign" = "Sign anything.\n";
 "onboarding_headline_local" = "Keep it local.";
 "onboarding_subhead" = "Your signing environment lives on this device. No account needed.";

@@ -404,7 +404,7 @@ struct SearchView: SwiftUI.View {
                                 decryptChromeAccountStrip
                             },
                             titleLeading: {
-                                Image("DelvekIcon")
+                                Image("AppLogo")
                                     .resizable()
                                     .scaledToFill()
                                     .frame(width: 26, height: 26)

@@ -36,7 +36,7 @@ enum AirShareBrand {
     static let licenseCodeLength = 12
     static let adminName = "Lore Admin"
     /// Device install id label shown in Settings support footer.
-    static let deviceIdLabel = "loreID"
+    static let deviceIdLabel = "IL"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
     static let sealMaterial = Data("ipalore.com/ipaLore-seal/v1".utf8)

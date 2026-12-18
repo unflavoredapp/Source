@@ -430,8 +430,8 @@ struct TabbarView: View {
         }) {
             VStack(spacing: iconOnly ? 0 : 3) {
                 if tab == .decrypt {
-                    // Love to DELvEK — brand mark on the decrypt dock even though decrypt is on-device.
-                    Image("DelvekIcon")
+                    // ipaLore brand mark on the decrypt dock.
+                    Image("AppLogo")
                         .resizable()
                         .scaledToFill()
                         .frame(width: iconOnly ? 22 : 20, height: iconOnly ? 22 : 20)

@@ -48,7 +48,7 @@ struct SettingsAboutView: View {
                 id: "ipalore",
                 title: "ipaLore.com",
                 detail: "Official site. IPA lore, repos, and decrypted builds.",
-                assetImage: "DelvekIcon",
+                assetImage: "AppLogo",
                 systemImage: nil,
                 url: AirShareBrand.siteURL
             )
