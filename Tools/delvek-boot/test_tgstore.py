@@ -430,6 +430,26 @@ class TgStoreTests(unittest.TestCase):
             self.assertFalse(any("/addaccount" in (m.text or "") for m in out))
             self.assertTrue(any("warming up" in (m.text or "").lower() for m in out))
 
+    def test_ipalore_open_welcome_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            with mock.patch.dict(
+                os.environ,
+                {"STORE_BOT_BRAND": "ipaLore", "STORE_BOT_OPEN": "1"},
+                clear=False,
+            ):
+                bot = StoreBot(book, out.append, spawn=False, data_root=root)
+                bot.handle(Incoming(9, 1, "/start"))
+            welcome = next(m.text or "" for m in out if "ipaLore" in (m.text or ""))
+            self.assertIn("<b>ipaLore</b>", welcome)
+            self.assertIn("Open lore · no VIP · no queue theater", welcome)
+            self.assertIn("FairPlay", welcome)
+            self.assertIn("Storefronts", welcome)
+            self.assertNotIn("4GB", welcome)
+            self.assertNotIn("tg-emoji", welcome)
+
     def test_start_hides_operator_help_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -440,13 +460,20 @@ class TgStoreTests(unittest.TestCase):
             public_bot.handle(Incoming(9, 1, "/start"))
             self.assertFalse(any("/addaccount" in (m.text or "") for m in public_out))
             self.assertFalse(any("/accounts" in (m.text or "") for m in public_out))
-            self.assertTrue(any("<pre>          XIP</pre>" in (m.text or "") for m in public_out))
-            welcome = next(m.text or "" for m in public_out if "XIP" in (m.text or ""))
+            welcome = next(
+                m.text or ""
+                for m in public_out
+                if "apps.apple.com" in (m.text or "") and "Storefronts" in (m.text or "")
+            )
+            self.assertIn("<b>XIPAgent</b>", welcome)
+            self.assertIn("FairPlay", welcome)
             self.assertIn("🇰🇼", welcome)
             self.assertIn("🇦🇺", welcome)
+            self.assertIn("🇮🇹", welcome)
             self.assertNotIn("Austria", welcome)
             self.assertNotIn("Kuwait", welcome)
-            self.assertNotIn(",", welcome.split("We support", 1)[-1])
+            self.assertNotIn(",", welcome.split("Storefronts", 1)[-1])
+            self.assertNotIn("tg-emoji", welcome)
             self.assertTrue(any("4GB" in (m.text or "") for m in public_out))
             self.assertTrue(any(m.parse_mode == "HTML" for m in public_out))
             admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
@@ -454,7 +481,9 @@ class TgStoreTests(unittest.TestCase):
             admin_bot.handle(Incoming(admin, 2, "/start"))
             # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
-            self.assertTrue(any("<pre>          XIP</pre>" in (m.text or "") for m in admin_out))
+            self.assertTrue(
+                any("<b>XIPAgent</b>" in (m.text or "") and "Storefronts" in (m.text or "") for m in admin_out)
+            )
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
             help_bot.handle(Incoming(admin, 3, "/help"))
