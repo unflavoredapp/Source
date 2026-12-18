@@ -350,7 +350,8 @@ class StoreRequest {
         account: Account,
         appVersion: String?,
         deviceFamily: DeviceFamily,
-        retried: Bool
+        retried: Bool,
+        licenseRetried: Bool = false
     ) async throws -> (response: StoreDownloadResponse, rawSongList: [[String: Any]]) {
         let guid = GUIDCache.shared.get()
         var body = downloadBody(appIdentifier: appIdentifier, appVersion: appVersion)
@@ -384,7 +385,8 @@ class StoreRequest {
                             account: fresh,
                             appVersion: appVersion,
                             deviceFamily: deviceFamily,
-                            retried: true
+                            retried: true,
+                            licenseRetried: licenseRetried
                         )
                     }
                     // Mac short /ent/download often returns 2034/2042 while classic
@@ -393,8 +395,17 @@ class StoreRequest {
                     if multiHost { continue }
                     throw lastError ?? StoreError.authenticationFailed
                 }
-                // Soft endpoint miss — try the next host/path before failing hard.
+                // Soft endpoint miss — try Arcade license once, then the next host.
                 if ["5002", "2059"].contains(ft) {
+                    if !licenseRetried {
+                        return try await acquireLicenseThenRedownload(
+                            appIdentifier: appIdentifier,
+                            account: account,
+                            appVersion: appVersion,
+                            deviceFamily: deviceFamily,
+                            retried: retried
+                        )
+                    }
                     lastError = StoreError.fromFailureType(ft)
                     // Phone/pad only hit classic — treat soft misses as final.
                     if !multiHost {
@@ -402,19 +413,37 @@ class StoreRequest {
                     }
                     continue
                 }
-                let response = try parseDownloadResponse(plist: plist)
+                let parsed = try parseDownloadResponse(plist: plist)
                 let rawSongList = plist["songList"] as? [[String: Any]] ?? []
                 // Empty bags from volumeStore must not count as success.
                 guard !rawSongList.isEmpty else {
+                    if !licenseRetried {
+                        return try await acquireLicenseThenRedownload(
+                            appIdentifier: appIdentifier,
+                            account: account,
+                            appVersion: appVersion,
+                            deviceFamily: deviceFamily,
+                            retried: retried
+                        )
+                    }
                     lastError = StoreError.notOwned
                     if !multiHost {
                         throw StoreError.notOwned
                     }
                     continue
                 }
-                return (response, rawSongList)
+                return (parsed, rawSongList)
             } catch let storeError as StoreError {
                 lastError = storeError
+                if !licenseRetried, case .notOwned = storeError {
+                    return try await acquireLicenseThenRedownload(
+                        appIdentifier: appIdentifier,
+                        account: account,
+                        appVersion: appVersion,
+                        deviceFamily: deviceFamily,
+                        retried: retried
+                    )
+                }
                 // Phone/pad: classic DownloadDispatch is authoritative — don't mask
                 // notOwned / invalidResponse by falling through to other hosts.
                 if !multiHost {
@@ -432,6 +461,14 @@ class StoreRequest {
                     // Payment / region — don't burn through endpoints.
                     throw storeError
                 }
+            } catch let status as HTTPStatusError where status.code == 403 && !licenseRetried {
+                return try await acquireLicenseThenRedownload(
+                    appIdentifier: appIdentifier,
+                    account: account,
+                    appVersion: appVersion,
+                    deviceFamily: deviceFamily,
+                    retried: retried
+                )
             } catch {
                 lastError = error
                 if !multiHost {
@@ -440,6 +477,25 @@ class StoreRequest {
             }
         }
         throw lastError ?? StoreError.invalidResponse
+    }
+
+    /// Mint / refresh a Store license (STDQ → GAME for Arcade) then retry download once.
+    private func acquireLicenseThenRedownload(
+        appIdentifier: String,
+        account: Account,
+        appVersion: String?,
+        deviceFamily: DeviceFamily,
+        retried: Bool
+    ) async throws -> (response: StoreDownloadResponse, rawSongList: [[String: Any]]) {
+        _ = try? await purchase(appIdentifier: appIdentifier, account: account, deviceFamily: deviceFamily)
+        return try await performDownload(
+            appIdentifier: appIdentifier,
+            account: account,
+            appVersion: appVersion,
+            deviceFamily: deviceFamily,
+            retried: retried,
+            licenseRetried: true
+        )
     }
 
     func download(appIdentifier: String, directoryServicesIdentifier: String,
@@ -462,7 +518,12 @@ class StoreRequest {
     ) async throws -> StorePurchaseResponse {
         switch deviceFamily {
         case .phone, .pad:
-            return try await performLegacyPhonePurchase(appIdentifier: appIdentifier, account: account)
+            return try await performLegacyPhonePurchase(
+                appIdentifier: appIdentifier,
+                account: account,
+                pricingParameters: "STDQ",
+                triedArcade: false
+            )
         case .mac, .tv, .watch, .vision:
             return try await performPurchase(
                 appIdentifier: appIdentifier,
@@ -475,9 +536,12 @@ class StoreRequest {
     }
 
     /// Pre-#186 buyProduct — no Client-Application / kbsync / serial enrichment.
+    /// Retries with GAME pricing for Apple Arcade titles (failureType 2059).
     private func performLegacyPhonePurchase(
         appIdentifier: String,
-        account: Account
+        account: Account,
+        pricingParameters: String,
+        triedArcade: Bool
     ) async throws -> StorePurchaseResponse {
         let guid = GUIDCache.shared.get()
         let body: [String: Any] = [
@@ -487,7 +551,7 @@ class StoreRequest {
             "hasAskedToFulfillPreorder": "true",
             "hasDoneAgeCheck": "true",
             "price": "0",
-            "pricingParameters": "STDQ",
+            "pricingParameters": pricingParameters,
             "productType": "C",
             "salableAdamId": appIdentifier
         ]
@@ -501,9 +565,10 @@ class StoreRequest {
             guid: guid
         )
         let ft = plistString(plist["failureType"])
+        let customerMessage = plistString(plist["customerMessage"])
         if ft == "5002" {
-            let customerMessage = plistString(plist["customerMessage"]).lowercased()
-            if customerMessage.contains("already purchased") || customerMessage.contains("已购买") {
+            let lower = customerMessage.lowercased()
+            if lower.contains("already purchased") || lower.contains("已购买") {
                 return StorePurchaseResponse(
                     dsPersonId: account.dsPersonId,
                     jingleDocType: "purchaseSuccess",
@@ -514,6 +579,18 @@ class StoreRequest {
             if !customerMessage.isEmpty {
                 throw StoreError.unknown(customerMessage)
             }
+        }
+        // Arcade / subscription-gated free titles need GAME pricing.
+        if ft == "2059", !triedArcade {
+            return try await performLegacyPhonePurchase(
+                appIdentifier: appIdentifier,
+                account: account,
+                pricingParameters: "GAME",
+                triedArcade: true
+            )
+        }
+        if customerMessage.localizedCaseInsensitiveContains("Subscription Required") {
+            throw StoreError.unknown(customerMessage)
         }
         return try parsePurchaseResponse(plist: plist)
     }

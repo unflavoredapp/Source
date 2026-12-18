@@ -13,6 +13,18 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.32",
+            title: "Arcade license, FairPlay SINFs & Store polish",
+            dateLabel: "2026-12-18",
+            notes: [
+                "Fixed Apple Arcade HTTP 403 download failures, including historical versions and automatic license acquire",
+                "Fixed FairPlay decryption failures on free apps such as Google caused by universal UUID SINFs",
+                "Background silent two-factor verification first, plus iPad keyboard recovery and dismiss bounce damping",
+                "Preserved pre-delisting version history for re-listed apps on owned accounts",
+                "Removed zip document association while keeping IPA Open In",
+            ]
+        ),
+        Release(
             version: "4.3.31",
             title: "Wi‑Fi transfer, package tools & install polish",
             dateLabel: "2026-12-18",

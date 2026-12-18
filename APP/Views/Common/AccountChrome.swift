@@ -45,6 +45,8 @@ struct AccountDropdownPanel: View {
     @State private var isLoading = false
     @State private var errorMessage = ""
     @State private var infoMessage = ""
+    @State private var keyboardLift: CGFloat = 0
+    @FocusState private var focusedField: AccountLoginField?
 
     private var signsToday: Int {
         let cal = Calendar.current
@@ -83,11 +85,26 @@ struct AccountDropdownPanel: View {
             y: 8
         )
         .fixedSize(horizontal: true, vertical: true)
+        .offset(y: -keyboardLift)
+        .animation(.interpolatingSpring(stiffness: 260, damping: 28), value: keyboardLift)
         .onChangeCompat(of: showTwoFactorField) { active in
             accountChrome.blocksDismiss = active
+            if active {
+                focusedField = .code
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            updateKeyboardLift(from: note)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.interpolatingSpring(stiffness: 280, damping: 32)) {
+                keyboardLift = 0
+            }
         }
         .onDisappear {
             accountChrome.blocksDismiss = false
+            keyboardLift = 0
+            focusedField = nil
         }
         .fullScreenCover(isPresented: $showCreateFree) {
             CreateFreeAppleIDView(prefersExternalSignIn: true)
@@ -134,7 +151,9 @@ struct AccountDropdownPanel: View {
                     text: $email,
                     placeholder: "enter_apple_id".localized,
                     isSecure: false,
-                    keyboard: .emailAddress
+                    keyboard: .emailAddress,
+                    contentType: .username,
+                    focus: .email
                 )
 
                 HStack(alignment: .bottom, spacing: 8) {
@@ -143,7 +162,9 @@ struct AccountDropdownPanel: View {
                         text: $password,
                         placeholder: "enter_password".localized,
                         isSecure: !showPassword,
-                        keyboard: .default
+                        keyboard: .default,
+                        contentType: .password,
+                        focus: .password
                     )
                     Button {
                         showPassword.toggle()
@@ -163,8 +184,15 @@ struct AccountDropdownPanel: View {
                         text: $code,
                         placeholder: "enter_6digit_code".localized,
                         isSecure: false,
-                        keyboard: .numberPad
+                        keyboard: .numberPad,
+                        contentType: .oneTimeCode,
+                        focus: .code
                     )
+                    .onChangeCompat(of: code) { value in
+                        if value.count == 6, !isLoading {
+                            Task { await authenticate() }
+                        }
+                    }
                     Text("check_trusted_device".localized)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
@@ -602,25 +630,43 @@ struct AccountDropdownPanel: View {
             errorMessage = "enter_full_credentials".localized
             return
         }
-        if showTwoFactorField && code.count != 6 {
-            errorMessage = "enter_6digit_code_verify".localized
-            return
-        }
 
         isLoading = true
         errorMessage = ""
         infoMessage = ""
         accountChrome.blocksDismiss = showTwoFactorField
 
+        // Always try a silent (no-code) verification first. Only send the OTP once
+        // Apple has already asked for it — avoids bouncing the keyboard / dismiss.
+        let trimmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldSendCode = showTwoFactorField && trimmedCode.count == 6
+        if showTwoFactorField && !shouldSendCode {
+            isLoading = false
+            errorMessage = "enter_6digit_code_verify".localized
+            focusedField = .code
+            return
+        }
+
         do {
-            try await appStore.loginAccount(
-                email: email,
-                password: password,
-                code: showTwoFactorField ? code : nil
-            )
+            if shouldSendCode {
+                // Silent password verification first; only send OTP if Apple still requires it.
+                do {
+                    try await appStore.loginAccount(email: email, password: password, code: nil)
+                } catch let storeError as StoreError {
+                    switch storeError {
+                    case .codeRequired, .invalidVerificationCode:
+                        try await appStore.loginAccount(email: email, password: password, code: trimmedCode)
+                    default:
+                        throw storeError
+                    }
+                }
+            } else {
+                try await appStore.loginAccount(email: email, password: password, code: nil)
+            }
             SoundEffects.play(.success)
             isLoading = false
             accountChrome.blocksDismiss = false
+            focusedField = nil
             resetLoginFields()
             // Stay open so the meshed signed-in panel is visible.
             accountChrome.panelShown = true
@@ -631,6 +677,7 @@ struct AccountDropdownPanel: View {
                 switch storeError {
                 case .invalidCredentials:
                     errorMessage = "wrong_credentials".localized
+                    focusedField = .password
                 case .codeRequired:
                     handleTwoFactorAuthRequired()
                 case .invalidVerificationCode:
@@ -638,6 +685,7 @@ struct AccountDropdownPanel: View {
                     errorMessage = "store_err_invalid_code".localized
                     infoMessage = "two_factor_code_intro".localized
                     code = ""
+                    focusedField = .code
                 case .lockedAccount:
                     errorMessage = "account_locked".localized
                 case .networkError:
@@ -654,6 +702,17 @@ struct AccountDropdownPanel: View {
             } else {
                 errorMessage = String(format: "auth_error".localized, error.localizedDescription)
             }
+        }
+    }
+
+    private func updateKeyboardLift(from note: Notification) {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let screen = UIScreen.main.bounds
+        let overlap = max(0, screen.maxY - frame.minY)
+        // Lift just enough for the 2FA field on iPad; damp bounce with spring animation.
+        let target = showTwoFactorField ? min(overlap * 0.55, 220) : min(overlap * 0.35, 140)
+        withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) {
+            keyboardLift = target
         }
     }
 
@@ -685,7 +744,9 @@ struct AccountDropdownPanel: View {
         text: Binding<String>,
         placeholder: String,
         isSecure: Bool,
-        keyboard: UIKeyboardType
+        keyboard: UIKeyboardType,
+        contentType: UITextContentType? = nil,
+        focus: AccountLoginField? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
@@ -701,6 +762,7 @@ struct AccountDropdownPanel: View {
                         .autocorrectionDisabled()
                 }
             }
+            .textContentType(contentType)
             .font(.system(size: 14))
             .foregroundStyle(.primary)
             .padding(.horizontal, 10)
@@ -709,6 +771,7 @@ struct AccountDropdownPanel: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.white.opacity(0.06))
             )
+            .applyAccountLoginFocus($focusedField, field: focus)
         }
     }
 
@@ -732,5 +795,23 @@ struct AccountDropdownPanel: View {
 
     private func countryName(_ code: String) -> String {
         LanguageManager.shared.locale.localizedString(forRegionCode: code) ?? code.uppercased()
+    }
+}
+
+private enum AccountLoginField: Hashable {
+    case email, password, code
+}
+
+private extension View {
+    @ViewBuilder
+    func applyAccountLoginFocus(
+        _ focusedField: FocusState<AccountLoginField?>.Binding,
+        field: AccountLoginField?
+    ) -> some View {
+        if let field {
+            self.focused(focusedField, equals: field)
+        } else {
+            self
+        }
     }
 }

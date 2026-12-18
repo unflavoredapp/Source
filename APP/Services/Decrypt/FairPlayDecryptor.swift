@@ -844,17 +844,20 @@ enum FairPlayDecryptor {
         let paths = manifest["SinfPaths"] as? [String] ?? []
         guard !paths.isEmpty else { return 0 }
 
-        // Prefer an existing on-disk sinf under SC_Info as the seed.
+        // Prefer a personalized on-disk sinf (skip universal UUID placeholders).
         let seed: URL? = {
-            if let first = paths.map({ appDir.appendingPathComponent($0) })
-                .first(where: { manager.fileExists(atPath: $0.path) }) {
-                return first
+            let candidates = paths.map { appDir.appendingPathComponent($0) }
+                .filter { manager.fileExists(atPath: $0.path) }
+            if let preferred = candidates.first(where: { !sinfFileLooksUniversal($0) }) {
+                return preferred
             }
+            if let first = candidates.first { return first }
             guard let contents = try? manager.contentsOfDirectory(
                 at: scInfo,
                 includingPropertiesForKeys: nil
             ) else { return nil }
-            return contents.first(where: { $0.pathExtension.lowercased() == "sinf" })
+            let sinfs = contents.filter { $0.pathExtension.lowercased() == "sinf" }
+            return sinfs.first(where: { !sinfFileLooksUniversal($0) }) ?? sinfs.first
         }()
         guard let seed else { return 0 }
 
@@ -884,9 +887,10 @@ enum FairPlayDecryptor {
               let manifest = plist as? [String: Any] else { return 0 }
 
         let sources = manifest["SinfPaths"] as? [String] ?? []
-        guard let first = sources.first else { return 0 }
-        let sourceURL = appDir.appendingPathComponent(first)
-        guard manager.fileExists(atPath: sourceURL.path) else { return 0 }
+        let existing = sources.map { appDir.appendingPathComponent($0) }
+            .filter { manager.fileExists(atPath: $0.path) }
+        guard let sourceURL = existing.first(where: { !sinfFileLooksUniversal($0) }) ?? existing.first
+        else { return 0 }
 
         var copied = 0
         let targets = manifest["SinfReplicationPaths"] as? [String] ?? []
@@ -922,5 +926,17 @@ enum FairPlayDecryptor {
             }
         }
         return copied
+    }
+
+    /// Universal UUID SINFs (id 0 / all-zero UUID) break FairPlay on free apps like Google.
+    private static func sinfFileLooksUniversal(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return false }
+        let zeroUUID = Data(repeating: 0, count: 16)
+        if data.range(of: zeroUUID) != nil { return true }
+        if let ascii = String(data: data, encoding: .ascii),
+           ascii.contains("00000000-0000-0000-0000-000000000000") {
+            return true
+        }
+        return false
     }
 }

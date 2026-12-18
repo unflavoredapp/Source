@@ -148,24 +148,48 @@ class IPAProcessor: @unchecked Sendable {
     }
 
     /// Decode Store-issued SINF blobs only. Never fabricate licensing metadata.
+    /// Prefer personalized (non-universal UUID) SINFs first — free apps such as Google
+    /// often ship a universal UUID SINF that FairPlay rejects when planted as App.sinf.
     nonisolated private func generateSinfFiles(sinfs: [Any], appName: String) throws -> [Data] {
-        var result: [Data] = []
+        struct RankedSinf {
+            let data: Data
+            let id: Int
+            let universal: Bool
+        }
+        var ranked: [RankedSinf] = []
 
-        for sinf in sinfs {
+        for (index, sinf) in sinfs.enumerated() {
+            let id: Int
+            let data: Data?
             if let sinfInfo = sinf as? DownloadSinfInfo {
-                if let data = Data(base64Encoded: sinfInfo.sinf), !data.isEmpty {
-                    result.append(data)
-                }
+                id = sinfInfo.id
+                data = Data(base64Encoded: sinfInfo.sinf)
             } else if let sinfDict = sinf as? [String: Any],
-                      let sinfString = sinfDict["sinf"] as? String,
-                      let data = Data(base64Encoded: sinfString),
-                      !data.isEmpty {
-                result.append(data)
-            } else if let data = sinf as? Data, !data.isEmpty {
-                result.append(data)
+                      let sinfString = sinfDict["sinf"] as? String {
+                id = sinfDict["id"] as? Int ?? index
+                data = Data(base64Encoded: sinfString)
+            } else if let raw = sinf as? Data {
+                id = index
+                data = raw
+            } else {
+                continue
             }
+            guard let data, !data.isEmpty else { continue }
+            ranked.append(RankedSinf(
+                data: data,
+                id: id,
+                universal: Self.sinfLooksUniversal(data, id: id)
+            ))
         }
 
+        // Personalized first, then non-zero ids, keep original order as tiebreaker.
+        ranked.sort { lhs, rhs in
+            if lhs.universal != rhs.universal { return !lhs.universal && rhs.universal }
+            if (lhs.id == 0) != (rhs.id == 0) { return lhs.id != 0 && rhs.id == 0 }
+            return false
+        }
+
+        let result = ranked.map(\.data)
         guard !result.isEmpty else {
             throw NSError(
                 domain: "IPAProcessing",
@@ -175,6 +199,18 @@ class IPAProcessor: @unchecked Sendable {
             )
         }
         return result
+    }
+
+    /// Universal / placeholder SINFs commonly use id 0 or embed an all-zero UUID.
+    nonisolated private static func sinfLooksUniversal(_ data: Data, id: Int) -> Bool {
+        if id == 0 { return true }
+        let zeroUUID = Data(repeating: 0, count: 16)
+        if data.range(of: zeroUUID) != nil { return true }
+        if let ascii = String(data: data, encoding: .ascii),
+           ascii.contains("00000000-0000-0000-0000-000000000000") {
+            return true
+        }
+        return false
     }
 
     nonisolated private func generateiTunesMetadataPlist(

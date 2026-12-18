@@ -133,7 +133,10 @@ final class VersionListCache: @unchecked Sendable {
     /// Keyed by `"\(trackId):\(deviceFamily.persistenceToken)"` so phone history
     /// never leaks into TV/Mac/Watch/Vision version sheets.
     private var storage: [String: [StoreAppVersion]] = [:]
+    /// Soft cache for UI refresh; owned-history union still reads older disk entries.
     private let maxAge: TimeInterval = 6 * 60 * 60
+    /// Keep pre-delist history around so re-listed owned apps don't lose older evids.
+    private let ownedHistoryMaxAge: TimeInterval = 180 * 24 * 60 * 60
 
     private func memoryKey(_ trackId: Int, _ family: DeviceFamily) -> String {
         "\(trackId):\(family.persistenceToken)"
@@ -159,17 +162,59 @@ final class VersionListCache: @unchecked Sendable {
         guard let persisted = DiskCache.shared.read(
             [StoreAppVersion].self,
             key: diskKey(trackId, deviceFamily),
-            maxAge: maxAge
+            maxAge: ownedHistoryMaxAge
         ), Self.isUsable(persisted) else { return nil }
         lock.lock(); storage[key] = persisted; lock.unlock()
         return persisted
     }
 
-    func set(_ versions: [StoreAppVersion], for trackId: Int, deviceFamily: DeviceFamily = .phone) {
-        guard Self.isUsable(versions) else { return }
+    /// Union incoming versions with any previously cached history so re-listed
+    /// owned apps keep pre-delisting evids Apple no longer returns.
+    func set(
+        _ versions: [StoreAppVersion],
+        for trackId: Int,
+        deviceFamily: DeviceFamily = .phone,
+        preserveHistory: Bool = false
+    ) {
+        guard Self.isUsable(versions) || preserveHistory else { return }
+        let previous = get(trackId, deviceFamily: deviceFamily) ?? []
+        let merged = preserveHistory
+            ? Self.union(previous: previous, incoming: versions)
+            : versions
+        guard Self.isUsable(merged) else { return }
         let key = memoryKey(trackId, deviceFamily)
-        lock.lock(); storage[key] = versions; lock.unlock()
-        DiskCache.shared.write(versions, key: diskKey(trackId, deviceFamily))
+        lock.lock(); storage[key] = merged; lock.unlock()
+        DiskCache.shared.write(merged, key: diskKey(trackId, deviceFamily))
+    }
+
+    static func union(previous: [StoreAppVersion], incoming: [StoreAppVersion]) -> [StoreAppVersion] {
+        var byKey: [String: StoreAppVersion] = [:]
+        func key(for v: StoreAppVersion) -> String {
+            if !v.versionId.isEmpty { return "id:\(v.versionId)" }
+            return "ver:\(v.versionString.lowercased())"
+        }
+        for v in previous { byKey[key(for: v)] = v }
+        for v in incoming {
+            let k = key(for: v)
+            if let old = byKey[k] {
+                // Prefer richer metadata from either side.
+                byKey[k] = StoreAppVersion(
+                    versionString: v.versionString.isEmpty ? old.versionString : v.versionString,
+                    versionId: v.versionId.isEmpty ? old.versionId : v.versionId,
+                    isCurrent: v.isCurrent || old.isCurrent,
+                    releaseDate: v.releaseDate ?? old.releaseDate,
+                    releaseNotes: {
+                        let n = v.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        return n.isEmpty ? old.releaseNotes : v.releaseNotes
+                    }()
+                )
+            } else {
+                byKey[k] = v
+            }
+        }
+        var merged = Array(byKey.values)
+        merged.normalizeVersionOrder()
+        return merged
     }
 
 }
@@ -2372,11 +2417,23 @@ struct SearchView: SwiftUI.View {
                             merged.normalizeVersionOrder()
                         }
 
+                        let owned = self.purchasedTrackIds.contains(trackId)
+                        if owned {
+                            merged = VersionListCache.union(
+                                previous: VersionListCache.shared.get(trackId, deviceFamily: deviceFamily) ?? [],
+                                incoming: merged
+                            )
+                        }
                         self.availableVersions = merged
                         self.versionHistory = hist.sorted { $0.releaseDate > $1.releaseDate }
                         self.versionError = nil
                         self.isLoadingVersions = false
-                        VersionListCache.shared.set(merged, for: trackId, deviceFamily: deviceFamily)
+                        VersionListCache.shared.set(
+                            merged,
+                            for: trackId,
+                            deviceFamily: deviceFamily,
+                            preserveHistory: owned
+                        )
                     }
                 } else if !hist.isEmpty {
                     var fallbackVersions = hist.map { info in
@@ -2391,11 +2448,23 @@ struct SearchView: SwiftUI.View {
                     fallbackVersions.normalizeVersionOrder()
                     await MainActor.run {
                         guard self.selectedApp?.trackId == trackId else { return }
+                        let owned = self.purchasedTrackIds.contains(trackId)
+                        if owned {
+                            fallbackVersions = VersionListCache.union(
+                                previous: VersionListCache.shared.get(trackId, deviceFamily: deviceFamily) ?? [],
+                                incoming: fallbackVersions
+                            )
+                        }
                         self.availableVersions = fallbackVersions
                         self.versionHistory = hist.sorted { $0.releaseDate > $1.releaseDate }
                         self.versionError = nil
                         self.isLoadingVersions = false
-                        VersionListCache.shared.set(fallbackVersions, for: trackId, deviceFamily: deviceFamily)
+                        VersionListCache.shared.set(
+                            fallbackVersions,
+                            for: trackId,
+                            deviceFamily: deviceFamily,
+                            preserveHistory: owned
+                        )
                     }
                 } else {
                     var resolvedApp = targetApp
@@ -2437,7 +2506,13 @@ struct SearchView: SwiftUI.View {
                         self.versionError = nil
                         self.isLoadingVersions = keepLoading
                         if fromPro, resolved.count > 1 {
-                            VersionListCache.shared.set(resolved, for: trackId, deviceFamily: deviceFamily)
+                            let owned = self.purchasedTrackIds.contains(trackId)
+                            VersionListCache.shared.set(
+                                resolved,
+                                for: trackId,
+                                deviceFamily: deviceFamily,
+                                preserveHistory: owned
+                            )
                         }
                     }
 
