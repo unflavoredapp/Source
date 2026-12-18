@@ -160,11 +160,13 @@ class StoreRequest {
             },
             resetProof: { signer.resetStoreProof(guid: guid) },
             execute: { headerProvider in
-                try await HTTPClient.shared.plist(
-                    url, body: bodyData,
+                try await StoreBagProxy.plistWithProxyFallback(
+                    url: url,
+                    body: bodyData,
                     headers: try await headerProvider(url),
                     allowRedirects: true,
-                    refreshHeaders: headerProvider)
+                    refreshHeaders: headerProvider
+                )
             })
 
         guard response.statusCode == 200 else {
@@ -200,11 +202,13 @@ class StoreRequest {
             },
             resetProof: { signer.resetStoreProof(guid: guid) },
             execute: { headerProvider in
-                try await HTTPClient.shared.plist(
-                    url, body: body,
+                try await StoreBagProxy.plistWithProxyFallback(
+                    url: url,
+                    body: body,
                     headers: try await headerProvider(url),
                     allowRedirects: true,
-                    refreshHeaders: headerProvider)
+                    refreshHeaders: headerProvider
+                )
             })
     }
 

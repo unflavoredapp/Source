@@ -317,6 +317,12 @@
               <button class="ghost" type="button" data-revoke="${u.code}">Revoke premium</button>
               <button class="ghost" type="button" data-delete="${u.code}" style="color:#f87171">Delete account</button>
             </div>
+            <div class="muted" style="font-size:12px; margin-top:4px">Device actions (SSE + heartbeat)</div>
+            <div class="actions">
+              <button class="ghost" type="button" data-action-force="${u.code}">Force update</button>
+              <button class="ghost" type="button" data-action-popup="${u.code}">Push popup</button>
+              <button class="ghost" type="button" data-action-retry="${u.code}">Retry last job</button>
+            </div>
           </div>
         </details>`;
       }).join('');
@@ -497,6 +503,34 @@
           }
           await api('DELETE', '/admin/users/' + encodeURIComponent(code));
           await refresh();
+        }
+        if (t.dataset.actionForce) {
+          await api('POST', '/admin/actions', {
+            code: t.dataset.actionForce,
+            type: 'force_update',
+            title: 'Update available',
+            body: 'Admin requested a check for the latest ipaLore build.'
+          });
+          $('listErr').textContent = '';
+          alert('Force update queued for ' + t.dataset.actionForce);
+        }
+        if (t.dataset.actionPopup) {
+          const text = prompt('Popup body for ' + t.dataset.actionPopup + ':', 'Please open Settings → Check for Updates.');
+          if (!text) return;
+          await api('POST', '/admin/actions', {
+            code: t.dataset.actionPopup,
+            type: 'popup',
+            title: 'ipaLore',
+            body: text
+          });
+          alert('Popup queued for ' + t.dataset.actionPopup);
+        }
+        if (t.dataset.actionRetry) {
+          await api('POST', '/admin/actions', {
+            code: t.dataset.actionRetry,
+            type: 'retry_job'
+          });
+          alert('Retry queued for last failed job on ' + t.dataset.actionRetry);
         }
       } catch (e) {
         $('listErr').textContent = e.message || String(e);

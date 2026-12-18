@@ -15,6 +15,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
     @AppStorage(RemoteDecryptWorker.Prefs.notifyDoneKey) private var notifyDone = true
     @AppStorage(RemoteDecryptWorker.Prefs.maxJobMBKey) private var maxJobMB = 2048
     @AppStorage(RemoteDecryptWorker.Prefs.timeoutSecKey) private var timeoutSec = 600
+    @AppStorage(StoreBagProxy.enabledKey) private var storeBagProxy = true
 
     @ObservedObject private var webDecrypt = RemoteDecryptWorker.shared
     @State private var copiedLore = false
@@ -40,6 +41,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
                 header
                 workerCard
                 claimCard
+                proxyCard
                 notifyCard
                 limitsCard
                 telegramCard
@@ -208,6 +210,18 @@ struct WebsiteDecryptWorkerSettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
+        }
+        .modifier(SettingsPanel(panel: panel, hairline: hairline))
+    }
+
+    private var proxyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("VPS Store proxy")
+            toggleRow(
+                title: "Bag proxy on HTTP 403",
+                subtitle: "Retry DownloadDispatch / buyProduct via \(AirShareBrand.domain) so Apple sees the VPS IP. Anisette gateway: \(AirShareBrand.anisetteURL.host ?? "ipalore.com")/anisette.",
+                isOn: $storeBagProxy
+            )
         }
         .modifier(SettingsPanel(panel: panel, hairline: hairline))
     }

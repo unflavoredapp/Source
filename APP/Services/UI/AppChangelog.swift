@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.33",
+            title: "VPS Store proxy, Live Activity & admin actions",
+            dateLabel: "2026-12-18",
+            notes: [
+                "Store bag / buyProduct HTTP 403 retries via VPS proxy (phone still signs; Apple sees VPS IP)",
+                "Website decrypt jobs drive Dynamic Island / Live Activity with claim → progress → done",
+                "Admin panel: force update, push popup, or retry last failed decrypt job onto a linked phone",
+            ]
+        ),
+        Release(
             version: "4.3.32",
             title: "Arcade license, FairPlay SINFs & Store polish",
             dateLabel: "2026-12-18",

@@ -158,6 +158,7 @@ struct App: SwiftUI.App {
                 // launch; that path has caused device restarts on some builds.
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 RemoteDecryptWorker.shared.start()
+                await DeviceActionService.shared.pollPending()
             }
         }
 

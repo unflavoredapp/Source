@@ -249,6 +249,9 @@ struct SettingsView: View {
                 UpdateSheet(checker: updateChecker)
                     .environmentObject(themeManager)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .deviceActionForceUpdate)) { _ in
+                showUpdateSheet = true
+            }
             .alert("icon_set_success".localized, isPresented: $showingIconSuccess) {
                 Button("ok".localized, role: .cancel) { }
             }

@@ -305,19 +305,27 @@ final class RemoteDecryptWorker: ObservableObject {
         wakeTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, Self.isEnabled else { break }
-                await UnLAPIClient.listenPendingJobWake(code: code) { [weak self] items in
-                    // Don't await process here — keep the SSE read loop draining.
-                    Task { @MainActor in
-                        guard let self else { return }
-                        if let job = items.first(where: {
-                            ($0.status ?? "") == "pending" || ($0.status ?? "") == "claimed"
-                        }) {
-                            await self.process(job: job, code: code)
-                        } else {
-                            await self.tick()
+                await UnLAPIClient.listenPendingJobWake(
+                    code: code,
+                    onWake: { [weak self] items in
+                        // Don't await process here — keep the SSE read loop draining.
+                        Task { @MainActor in
+                            guard let self else { return }
+                            if let job = items.first(where: {
+                                ($0.status ?? "") == "pending" || ($0.status ?? "") == "claimed"
+                            }) {
+                                await self.process(job: job, code: code)
+                            } else {
+                                await self.tick()
+                            }
+                        }
+                    },
+                    onActions: { actions in
+                        Task { @MainActor in
+                            await DeviceActionService.shared.handle(actions: actions)
                         }
                     }
-                }
+                )
                 // Stream dropped — brief backoff then reconnect.
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
@@ -435,6 +443,11 @@ final class RemoteDecryptWorker: ObservableObject {
         lastStatus = message
         pendingProgressMessage = message
         if let percent { pendingProgressPercent = percent }
+        DecryptActivityManager.shared.update(
+            key: "web-\(jobId)",
+            step: message,
+            detail: percent.map { "\($0)%" } ?? ""
+        )
         scheduleProgressFlush(jobId: jobId, force: force)
     }
 
@@ -511,6 +524,13 @@ final class RemoteDecryptWorker: ObservableObject {
         let jobId = job.id
         let linkNote = onFastLink ? "" : " · prefer Wi‑Fi for speed"
         lastStatus = "Claiming \(jobId)\(linkNote)…"
+        let islandTitle = job.meta?.trackName ?? jobId
+        DecryptActivityManager.shared.start(
+            key: "web-\(jobId)",
+            title: islandTitle,
+            step: "Claiming…",
+            detail: onFastLink ? "" : "Prefer Wi‑Fi"
+        )
         notifyBackground(
             title: "Website decrypt",
             body: onFastLink ? "Claiming job…" : "Claiming job… Prefer Wi‑Fi for faster download/upload.",
@@ -518,6 +538,7 @@ final class RemoteDecryptWorker: ObservableObject {
         )
         guard await UnLAPIClient.claimJob(id: jobId, code: code) != nil else {
             lastStatus = "Claim failed"
+            DecryptActivityManager.shared.fail(key: "web-\(jobId)", reason: "Claim failed")
             notifyBackground(title: "Website decrypt failed", body: "Claim failed", kind: .fail)
             return
         }
@@ -543,6 +564,7 @@ final class RemoteDecryptWorker: ObservableObject {
                 error: "missing adamId/bundleId"
             )
             lastStatus = "Missing app id"
+            DecryptActivityManager.shared.fail(key: "web-\(jobId)", reason: "Missing app id")
             return
         }
 
@@ -567,6 +589,7 @@ final class RemoteDecryptWorker: ObservableObject {
                     error: "missing version evid — pick a version on the website"
                 )
                 lastStatus = "Missing version evid"
+                DecryptActivityManager.shared.fail(key: "web-\(jobId)", reason: "Missing version evid")
                 return
             }
         }
@@ -790,6 +813,7 @@ final class RemoteDecryptWorker: ObservableObject {
             )
             if ok {
                 lastStatus = vpsOwned ? "VPS fetched \(displayIpa)" : "Uploaded \(displayIpa)"
+                DecryptActivityManager.shared.finish(key: "web-\(jobId)", detail: displayIpa)
                 ActivityLogStore.shared.record(
                     kind: .decrypt,
                     title: vpsOwned ? "VPS pulled decrypt" : "Web decrypt finished",
@@ -836,6 +860,7 @@ final class RemoteDecryptWorker: ObservableObject {
                    (current.status ?? "").lowercased() == "failed" {
                     let detail = (current.error?.isEmpty == false) ? (current.error ?? "Fetch failed") : "Fetch failed"
                     lastStatus = detail
+                    DecryptActivityManager.shared.fail(key: "web-\(jobId)", reason: detail)
                     notifyBackground(title: "Website decrypt failed", body: detail, kind: .fail)
                 } else {
                     _ = await UnLAPIClient.patchJob(
@@ -845,6 +870,10 @@ final class RemoteDecryptWorker: ObservableObject {
                         error: vpsOwned ? "VPS pull of decrypted IPA failed" : "artifact upload failed"
                     )
                     lastStatus = vpsOwned ? "VPS fetch failed" : "Upload failed"
+                    DecryptActivityManager.shared.fail(
+                        key: "web-\(jobId)",
+                        reason: vpsOwned ? "VPS fetch failed" : "Upload failed"
+                    )
                     notifyBackground(
                         title: "Website decrypt failed",
                         body: vpsOwned ? "VPS fetch failed" : "Upload failed",
@@ -861,6 +890,7 @@ final class RemoteDecryptWorker: ObservableObject {
                 error: message
             )
             lastStatus = message
+            DecryptActivityManager.shared.fail(key: "web-\(jobId)", reason: message)
             notifyBackground(title: "Website decrypt failed", body: message, kind: .fail)
         }
     }

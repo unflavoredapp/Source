@@ -1531,6 +1531,11 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (set.size === 0) pendingJobWakeListeners.delete(key);
   }
 
+  /** Exported for admin device-action nudges (same SSE channel as job wakes). */
+  function wakeCode(code, extra) {
+    wakePendingJobListeners(code, extra);
+  }
+
   /** Phone worker: list pending web decrypt jobs for this AS License. */
   app.get(['/v1/jobs/pending', '/jobs/pending'], (req, res) => {
     const code = licenseCodeFrom(req, req.query || {});
@@ -3285,5 +3290,8 @@ module.exports = function mountWebDecryptWorker(deps) {
     return res.json(done);
   }
 
-
+  return {
+    wakeCode,
+    wakePendingJobListeners,
+  };
 };
