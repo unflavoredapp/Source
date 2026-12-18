@@ -911,7 +911,8 @@ final class RemoteDecryptWorker: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "VPS encrypted IPA download failed (\(code))"]
             )
         }
-        if let expected = http.expectedContentLength, expected > 0 {
+        let expected = http.expectedContentLength
+        if expected > 0 {
             try Self.enforceMaxJobSize(bytes: expected)
         }
         let dir = FileManager.default.temporaryDirectory
