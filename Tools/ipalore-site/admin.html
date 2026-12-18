@@ -16,6 +16,7 @@
       --muted: #8b939e;
       --accent: #34c759;
       --danger: #ff453a;
+      --warn: #ff9f0a;
       --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
       --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
     }
@@ -50,11 +51,7 @@
       font-weight: 700;
       letter-spacing: -0.02em;
     }
-    .brand img {
-      width: 28px;
-      height: 28px;
-      border-radius: 7px;
-    }
+    .brand img { width: 28px; height: 28px; border-radius: 7px; }
     .ghost {
       border: 1px solid var(--line);
       background: transparent;
@@ -65,6 +62,7 @@
       cursor: pointer;
     }
     .ghost:hover { color: var(--text); border-color: rgba(255,255,255,0.18); }
+    .ghost.danger { color: var(--danger); border-color: rgba(255,69,58,0.35); }
     h1 {
       margin: 0 0 6px;
       font-size: 1.55rem;
@@ -83,33 +81,21 @@
       padding: 14px;
       margin-bottom: 12px;
     }
-    .row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
+    .row { display: flex; align-items: center; gap: 10px; }
     .dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #ff9f0a;
-      flex: 0 0 auto;
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--warn); flex: 0 0 auto;
     }
     .dot.on { background: var(--accent); box-shadow: 0 0 0 4px rgba(52,199,89,0.15); }
     .mono { font-family: var(--mono); }
     .muted { color: var(--muted); }
     .label-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 4px 0;
-      font-size: 0.78rem;
+      display: flex; justify-content: space-between; gap: 12px;
+      padding: 4px 0; font-size: 0.78rem;
     }
     .label-row span:first-child { color: var(--muted); }
     .label-row span:last-child {
-      font-family: var(--mono);
-      text-align: right;
-      word-break: break-all;
+      font-family: var(--mono); text-align: right; word-break: break-all;
     }
     .grid {
       display: grid;
@@ -117,19 +103,20 @@
       gap: 10px;
       margin-bottom: 12px;
     }
-    .metric {
+    .metric, .stat {
       background: var(--panel);
       border: 1px solid var(--line);
       border-radius: 14px;
       padding: 12px;
     }
-    .metric .k {
+    .metric .k, .stat .k {
       font-size: 0.7rem;
       letter-spacing: 0.06em;
       color: var(--muted);
       font-weight: 650;
+      text-transform: uppercase;
     }
-    .metric .v {
+    .metric .v, .stat .v {
       margin-top: 4px;
       font-size: 1.45rem;
       font-weight: 760;
@@ -137,8 +124,7 @@
     }
     .search {
       width: 100%;
-      border: 0;
-      outline: 0;
+      border: 0; outline: 0;
       background: var(--panel2);
       border-radius: 12px;
       color: var(--text);
@@ -151,66 +137,59 @@
       border-radius: 14px;
       padding: 12px;
       margin-bottom: 8px;
+      cursor: pointer;
+      border: 1px solid transparent;
     }
+    .user:hover { border-color: rgba(52,199,89,0.28); }
+    .user.suspended { border-color: rgba(255,69,58,0.28); }
     .user .name {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-      font-weight: 650;
+      display: flex; justify-content: space-between; gap: 10px; font-weight: 650;
     }
     .user .count { color: var(--accent); font-family: var(--mono); font-size: 0.85rem; }
     .user .meta { margin-top: 4px; color: var(--muted); font-size: 0.78rem; }
     .user .last {
-      margin-top: 4px;
-      color: var(--muted);
-      font-size: 0.78rem;
-      word-break: break-word;
+      margin-top: 4px; color: var(--muted); font-size: 0.78rem; word-break: break-word;
     }
+    .pill {
+      display: inline-flex; align-items: center;
+      padding: 2px 8px; border-radius: 999px;
+      font: 700 0.68rem/1.2 var(--mono);
+      background: rgba(255,255,255,0.06); color: var(--muted);
+    }
+    .pill.ok { background: rgba(52,199,89,0.12); color: var(--accent); }
+    .pill.bad { background: rgba(255,69,58,0.12); color: var(--danger); }
     .log {
       padding: 10px 0;
       border-bottom: 1px solid var(--line);
     }
     .log:last-child { border-bottom: 0; }
     .log .head {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-      align-items: baseline;
+      display: flex; justify-content: space-between; gap: 10px; align-items: baseline;
     }
     .kind {
-      color: var(--accent);
-      font-family: var(--mono);
-      font-size: 0.72rem;
-      font-weight: 750;
+      font: 700 0.68rem/1.2 var(--mono);
       letter-spacing: 0.04em;
+      color: var(--accent);
     }
     .kind.fail { color: var(--danger); }
     .kind.cmd { color: #64d2ff; }
     .kind.url { color: #bf5af2; }
-    .when {
-      color: rgba(255,255,255,0.35);
-      font-family: var(--mono);
-      font-size: 0.7rem;
+    .when { color: var(--muted); font-size: 0.72rem; font-family: var(--mono); }
+    .who { margin-top: 4px; font-weight: 650; font-size: 0.88rem; }
+    .who .decrypts {
+      color: var(--accent); font-family: var(--mono); font-weight: 700;
+      font-size: 0.78rem; margin-left: 6px;
     }
-    .who { margin-top: 3px; font-size: 0.82rem; font-weight: 650; }
-    .body { margin-top: 2px; color: var(--muted); font-size: 0.78rem; word-break: break-word; }
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 6px;
-    }
+    .body { margin-top: 4px; font-size: 0.88rem; word-break: break-word; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
+      display: inline-flex; align-items: center; gap: 4px;
       border: 1px solid var(--line);
       background: rgba(255,255,255,0.03);
       color: var(--muted);
       border-radius: 999px;
       padding: 3px 8px;
       font: 600 0.68rem/1.2 var(--mono);
-      letter-spacing: 0.01em;
     }
     .chip.dur {
       color: var(--accent);
@@ -223,7 +202,7 @@
       background: rgba(255,69,58,0.08);
     }
     .chip.warn {
-      color: #ff9f0a;
+      color: var(--warn);
       border-color: rgba(255,159,10,0.28);
       background: rgba(255,159,10,0.08);
     }
@@ -232,91 +211,101 @@
       border-color: rgba(100,210,255,0.28);
       background: rgba(100,210,255,0.08);
     }
-    .who .decrypts {
-      color: var(--accent);
-      font-family: var(--mono);
-      font-weight: 700;
-      font-size: 0.78rem;
-      margin-left: 6px;
-    }
-    .timeline {
-      margin-top: 8px;
-      padding: 8px 10px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgba(255,255,255,0.02);
+    .bar-row {
       display: grid;
-      gap: 6px;
+      grid-template-columns: 72px 1fr 36px;
+      gap: 8px;
+      align-items: center;
+      margin: 6px 0;
+      font-size: 0.78rem;
+    }
+    .bar-row .lab { color: var(--muted); font-family: var(--mono); }
+    .bar-row .n { text-align: right; font-family: var(--mono); color: var(--muted); }
+    .bar {
+      height: 8px; border-radius: 999px;
+      background: rgba(255,255,255,0.06); overflow: hidden;
+    }
+    .bar > i {
+      display: block; height: 100%; border-radius: 999px;
+      background: var(--accent);
+    }
+    .bar.fail > i { background: var(--danger); }
+    .bar.warn > i { background: var(--warn); }
+    .chart {
+      display: flex; align-items: flex-end; gap: 4px;
+      height: 88px; margin-top: 10px;
+    }
+    .chart .col {
+      flex: 1; min-width: 0;
+      display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+      gap: 4px; height: 100%;
+    }
+    .chart .col .stack {
+      width: 100%;
+      display: flex; flex-direction: column; justify-content: flex-end;
+      height: 72px; border-radius: 4px 4px 0 0; overflow: hidden;
+      background: rgba(255,255,255,0.04);
+    }
+    .chart .col .ok { background: rgba(52,199,89,0.75); width: 100%; }
+    .chart .col .bad { background: rgba(255,69,58,0.7); width: 100%; }
+    .chart .col .d { font-size: 0.58rem; color: var(--muted); font-family: var(--mono); }
+    .profile-head {
+      display: flex; justify-content: space-between; gap: 12px; align-items: flex-start;
+      margin-bottom: 12px;
+    }
+    .profile-head h2 { margin: 0; font-size: 1.35rem; letter-spacing: -0.02em; }
+    .history-block { margin-top: 14px; }
+    .history-block h3 {
+      margin: 0 0 8px; font-size: 0.85rem; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.06em;
+    }
+    .history-block ul {
+      margin: 0; padding: 0; list-style: none;
+    }
+    .history-block li {
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 0.85rem;
+    }
+    .history-block li:last-child { border-bottom: 0; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .timeline {
+      margin-top: 8px; padding: 8px 10px; border-radius: 12px;
+      border: 1px solid var(--line); background: rgba(255,255,255,0.02);
+      display: grid; gap: 6px;
     }
     .timeline .step {
-      display: grid;
-      grid-template-columns: 14px 1fr;
-      gap: 8px;
-      align-items: start;
-      font-size: 0.78rem;
-      color: var(--muted);
+      display: grid; grid-template-columns: 14px 1fr; gap: 8px;
+      align-items: start; font-size: 0.78rem; color: var(--muted);
     }
     .timeline .step .mark {
-      width: 8px;
-      height: 8px;
-      margin-top: 4px;
-      border-radius: 50%;
+      width: 8px; height: 8px; margin-top: 4px; border-radius: 50%;
       background: rgba(255,255,255,0.25);
     }
     .timeline .step.ok .mark { background: var(--accent); }
     .timeline .step.bad .mark { background: var(--danger); }
-    .timeline .step strong {
-      color: var(--text);
-      font-weight: 650;
-      display: block;
-    }
+    .timeline .step strong { color: var(--text); font-weight: 650; display: block; }
     details.tl > summary {
-      cursor: pointer;
-      list-style: none;
-      color: var(--muted);
-      font: 600 0.72rem/1.2 var(--mono);
-      margin-top: 8px;
+      cursor: pointer; list-style: none; color: var(--muted);
+      font: 600 0.72rem/1.2 var(--mono); margin-top: 8px;
     }
     details.tl > summary::-webkit-details-marker { display: none; }
-    .login {
-      max-width: 360px;
-      margin: 18vh auto 0;
-    }
+    .login { max-width: 360px; margin: 18vh auto 0; }
     .login input {
-      width: 100%;
-      border: 1px solid var(--line);
-      background: var(--bg2);
-      color: var(--text);
-      border-radius: 12px;
-      padding: 12px 14px;
-      font: 500 0.95rem/1.2 var(--sans);
-      margin: 10px 0 12px;
+      width: 100%; border: 1px solid var(--line); background: var(--bg2);
+      color: var(--text); border-radius: 12px; padding: 12px 14px;
+      font: 500 0.95rem/1.2 var(--sans); margin: 10px 0 12px;
     }
     .login button, .primary {
-      width: 100%;
-      border: 0;
-      border-radius: 12px;
-      padding: 12px 14px;
-      background: var(--accent);
-      color: #041008;
-      font: 700 0.95rem/1 var(--sans);
-      cursor: pointer;
+      width: 100%; border: 0; border-radius: 12px; padding: 12px 14px;
+      background: var(--accent); color: #041008;
+      font: 700 0.95rem/1 var(--sans); cursor: pointer;
     }
-    .err {
-      color: var(--danger);
-      font-size: 0.85rem;
-      margin: 8px 0 0;
-      min-height: 1.2em;
-    }
-    .section-title {
-      margin: 0 0 4px;
-      font-size: 1rem;
-      font-weight: 750;
-    }
+    .err { color: var(--danger); font-size: 0.85rem; margin: 8px 0 0; min-height: 1.2em; }
+    .section-title { margin: 0 0 4px; font-size: 1rem; font-weight: 750; }
     .hidden { display: none !important; }
     @media (max-width: 520px) {
       .wrap { width: min(100%, calc(100% - 20px)); padding-top: 16px; }
-      .grid { grid-template-columns: 1fr 1fr; }
     }
   </style>
 </head>
@@ -342,27 +331,53 @@
           <span>ipaLore</span>
         </div>
         <div style="display:flex;gap:8px">
+          <button class="ghost hidden" id="backBtn" type="button">← Users</button>
           <button class="ghost" id="refreshBtn" type="button">Refresh</button>
           <button class="ghost" id="logoutBtn" type="button">Log out</button>
         </div>
       </div>
 
-      <h1>Telegram store bot</h1>
-      <p class="sub">Live activity, users, and command logs for @ipaLoreBot.</p>
+      <div id="homePane">
+        <h1>Telegram store bot</h1>
+        <p class="sub">Live activity, users, and ops history for @ipaLoreBot.</p>
 
-      <div class="card" id="botCard"></div>
-      <div class="grid" id="metrics"></div>
+        <div class="card" id="botCard"></div>
+        <div class="grid" id="metrics"></div>
 
-      <div class="card">
-        <div class="section-title">Users</div>
-        <input class="search" id="userSearch" placeholder="Search username / chat id" />
-        <div id="users"></div>
+        <div class="card">
+          <div class="section-title">Failure breakdown</div>
+          <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Why downloads failed</p>
+          <div id="failBreakdown"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Storefront analytics</div>
+          <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Compare US, JP, IN, TR, CA…</p>
+          <div id="storefronts"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Daily activity</div>
+          <p class="muted" style="margin:4px 0 0;font-size:0.82rem">Downloads · last 14 days</p>
+          <div class="chart" id="dailyChart"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Users</div>
+          <input class="search" id="userSearch" placeholder="Search username / chat id" />
+          <div id="users"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Logs</div>
+          <div id="logs"></div>
+        </div>
       </div>
 
-      <div class="card">
-        <div class="section-title">Logs</div>
-        <div id="logs"></div>
+      <div id="profilePane" class="hidden">
+        <div class="card" id="profileCard"></div>
       </div>
+
       <p class="err" id="dashErr"></p>
     </div>
   </div>
@@ -371,21 +386,30 @@
     const KEY = "ipalore.admin.token";
     const loginView = document.getElementById("loginView");
     const dashView = document.getElementById("dashView");
+    const homePane = document.getElementById("homePane");
+    const profilePane = document.getElementById("profilePane");
+    const backBtn = document.getElementById("backBtn");
     const loginErr = document.getElementById("loginErr");
     const dashErr = document.getElementById("dashErr");
 
-    function token() {
-      return localStorage.getItem(KEY) || "";
-    }
+    let cache = null;
+    let profile = null;
+    let view = "home";
 
+    function token() { return localStorage.getItem(KEY) || ""; }
     function setToken(value) {
       if (value) localStorage.setItem(KEY, value);
       else localStorage.removeItem(KEY);
     }
-
     function showDash(on) {
       loginView.classList.toggle("hidden", on);
       dashView.classList.toggle("hidden", !on);
+    }
+    function showView(name) {
+      view = name;
+      homePane.classList.toggle("hidden", name !== "home");
+      profilePane.classList.toggle("hidden", name !== "profile");
+      backBtn.classList.toggle("hidden", name !== "profile");
     }
 
     async function api(path, opts = {}) {
@@ -417,65 +441,6 @@
       return n || ("chat " + (chat.chatId || "?"));
     }
 
-    function render(data) {
-      const bot = data.bot || {};
-      const totals = data.totals || {};
-      const active = !!bot.active;
-      document.getElementById("botCard").innerHTML = `
-        <div class="row" style="margin-bottom:10px">
-          <span class="dot ${active ? "on" : ""}"></span>
-          <strong>${active ? "Active" : "Idle / offline"}</strong>
-          <span style="flex:1"></span>
-          <span class="mono" style="color:var(--accent)">${bot.username ? "@" + esc(bot.username) : ""}</span>
-        </div>
-        ${bot.id != null ? `<div class="label-row"><span>Bot id</span><span>${esc(bot.id)}</span></div>` : ""}
-        ${bot.firstName ? `<div class="label-row"><span>Name</span><span>${esc(bot.firstName)}</span></div>` : ""}
-        ${bot.startedAt ? `<div class="label-row"><span>Started</span><span>${esc(bot.startedAt)}</span></div>` : ""}
-        ${bot.lastPollAt ? `<div class="label-row"><span>Last poll</span><span>${esc(bot.lastPollAt)}</span></div>` : ""}
-        ${bot.lastActivityAt ? `<div class="label-row"><span>Last activity</span><span>${esc(bot.lastActivityAt)}</span></div>` : ""}
-      `;
-
-      const metrics = [
-        ["Users", totals.users || 0],
-        ["Messages", totals.messages || 0],
-        ["Downloads", totals.downloads || 0],
-        ["Decrypts", totals.decrypts || 0],
-        ["Success", totals.successes || 0],
-        ["Failed", totals.failures || 0],
-        ["Proxy retries", totals.proxyRetries || 0],
-        ["Transfers", totals.transfers || 0],
-      ];
-      document.getElementById("metrics").innerHTML = metrics.map(([k, v]) => `
-        <div class="metric"><div class="k">${k.toUpperCase()}</div><div class="v">${esc(v)}</div></div>
-      `).join("");
-
-      const q = (document.getElementById("userSearch").value || "").trim().toLowerCase();
-      const chats = (data.chats || []).filter((c) => {
-        if (!q) return true;
-        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.lastText]
-          .map((x) => String(x || "").toLowerCase()).join(" ");
-        return hay.includes(q);
-      });
-      document.getElementById("users").innerHTML = chats.length
-        ? chats.map((c) => `
-            <div class="user">
-              <div class="name">
-                <span>${esc(displayName(c))}</span>
-                <span class="count">${esc(c.decrypts || 0)} decrypts</span>
-              </div>
-              <div class="meta mono">id ${esc(c.chatId || "")}</div>
-              <div class="meta">Downloads ${esc(c.downloads || 0)} · ok ${esc(c.successes || 0)} · fail ${esc(c.failures || 0)} · uses ${esc(c.uses || 0)}</div>
-              ${c.lastText ? `<div class="last">${esc(c.lastText)}</div>` : ""}
-            </div>
-          `).join("")
-        : `<p class="muted" style="margin:0;font-size:0.85rem">No Telegram users recorded yet.</p>`;
-
-      const events = data.events || [];
-      document.getElementById("logs").innerHTML = events.length
-        ? events.slice(0, 80).map((e) => renderLog(e)).join("")
-        : `<p class="muted" style="margin:0;font-size:0.85rem">No bot events yet.</p>`;
-    }
-
     function kindMeta(kind) {
       const k = String(kind || "event").toLowerCase();
       if (k === "download_ok") return { label: "DOWNLOAD OK", cls: "" };
@@ -484,6 +449,8 @@
       if (k === "decrypt_fail") return { label: "DECRYPT FAIL", cls: "fail" };
       if (k === "proxy_retry") return { label: "PROXY RETRY", cls: "url" };
       if (k === "transferred") return { label: "TRANSFERRED", cls: "cmd" };
+      if (k === "user_suspend") return { label: "SUSPEND", cls: "fail" };
+      if (k === "user_restore") return { label: "RESTORE", cls: "" };
       if (k === "command") return { label: "COMMAND", cls: "cmd" };
       if (k === "store_url") return { label: "STORE URL", cls: "url" };
       if (k === "message") return { label: "MESSAGE", cls: "" };
@@ -496,15 +463,10 @@
       if (Number.isNaN(d.getTime())) return String(iso);
       try {
         return new Intl.DateTimeFormat(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
+          month: "short", day: "numeric",
+          hour: "2-digit", minute: "2-digit", second: "2-digit",
         }).format(d);
-      } catch (_) {
-        return String(iso);
-      }
+      } catch (_) { return String(iso); }
     }
 
     function renderTimeline(steps) {
@@ -534,29 +496,19 @@
       const kind = String(e.kind || "");
       const isDownload = kind.startsWith("download_");
       const chips = [];
-      if (e.duration) {
-        chips.push(`<span class="chip dur">${esc(e.duration)}</span>`);
-      } else if (e.durationS != null) {
-        chips.push(`<span class="chip dur">${esc(String(e.durationS))}s</span>`);
-      }
+      if (e.duration) chips.push(`<span class="chip dur">${esc(e.duration)}</span>`);
+      else if (e.durationS != null) chips.push(`<span class="chip dur">${esc(String(e.durationS))}s</span>`);
       if (e.size) chips.push(`<span class="chip">${esc(e.size)}</span>`);
       if (e.version) chips.push(`<span class="chip">v${esc(e.version)}</span>`);
       if (e.country) chips.push(`<span class="chip">${esc(e.country)}</span>`);
-      if (e.pathLabel || e.path) {
-        chips.push(`<span class="chip">${esc(e.pathLabel || e.path)}</span>`);
-      }
+      if (e.pathLabel || e.path) chips.push(`<span class="chip">${esc(e.pathLabel || e.path)}</span>`);
       if (e.loreCode) chips.push(`<span class="chip">${esc(e.loreCode)}</span>`);
       if (e.adam) chips.push(`<span class="chip">id ${esc(e.adam)}</span>`);
       if (e.jobId) chips.push(`<span class="chip job">${esc(e.jobId)}</span>`);
-      if (e.sha256) {
-        chips.push(`<span class="chip" title="${esc(e.sha256)}">sha ${esc(String(e.sha256).slice(0, 12))}…</span>`);
-      }
+      if (e.sha256) chips.push(`<span class="chip" title="${esc(e.sha256)}">sha ${esc(String(e.sha256).slice(0, 12))}…</span>`);
       if (e.failReason) chips.push(`<span class="chip fail">${esc(e.failReason)}</span>`);
       if (kind === "proxy_retry") chips.push(`<span class="chip warn">retry</span>`);
-      if (!isDownload && !chips.length && kind === "download_fail") {
-        chips.push(`<span class="chip fail">failed</span>`);
-      }
-      const primary = (isDownload || kind.startsWith("decrypt_") || kind === "transferred")
+      const primary = (isDownload || kind.startsWith("decrypt_") || kind === "transferred" || kind.startsWith("user_"))
         ? (title || e.text || "")
         : (e.text || "");
       return `
@@ -569,16 +521,241 @@
           ${primary ? `<div class="body">${esc(primary)}</div>` : ""}
           ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
           ${renderTimeline(e.timeline)}
-        </div>
-      `;
+        </div>`;
     }
 
-    let cache = null;
-    async function reload() {
+    function renderBars(rows, { labelKey, countKey, fail }) {
+      if (!rows || !rows.length) {
+        return `<p class="muted" style="margin:0;font-size:0.82rem">No data yet.</p>`;
+      }
+      const max = Math.max(...rows.map((r) => Number(r[countKey] || 0)), 1);
+      return rows.slice(0, 12).map((r) => {
+        const n = Number(r[countKey] || 0);
+        const pct = Math.max(4, Math.round((n / max) * 100));
+        return `<div class="bar-row">
+          <span class="lab">${esc(r[labelKey])}</span>
+          <div class="bar ${fail ? "fail" : ""}"><i style="width:${pct}%"></i></div>
+          <span class="n">${esc(n)}</span>
+        </div>`;
+      }).join("");
+    }
+
+    function renderDaily(daily) {
+      const rows = (daily || []).slice(-14);
+      if (!rows.length) {
+        document.getElementById("dailyChart").innerHTML =
+          `<p class="muted" style="margin:auto;font-size:0.82rem">No daily activity yet.</p>`;
+        return;
+      }
+      const max = Math.max(...rows.map((d) => Number(d.downloads || 0)), 1);
+      document.getElementById("dailyChart").innerHTML = rows.map((d) => {
+        const total = Number(d.downloads || 0);
+        const ok = Number(d.successes || 0);
+        const bad = Number(d.failures || 0);
+        const h = Math.max(total ? 8 : 2, Math.round((total / max) * 72));
+        const okH = total ? Math.round((ok / total) * h) : 0;
+        const badH = Math.max(0, h - okH);
+        const day = String(d.day || "").slice(5);
+        return `<div class="col" title="${esc(d.day)} · ${total} downloads">
+          <div class="stack">
+            <div class="bad" style="height:${badH}px"></div>
+            <div class="ok" style="height:${okH}px"></div>
+          </div>
+          <div class="d">${esc(day)}</div>
+        </div>`;
+      }).join("");
+    }
+
+    function renderHome(data) {
+      const bot = data.bot || {};
+      const totals = data.totals || {};
+      const analytics = data.analytics || {};
+      const active = !!bot.active;
+      document.getElementById("botCard").innerHTML = `
+        <div class="row" style="margin-bottom:10px">
+          <span class="dot ${active ? "on" : ""}"></span>
+          <strong>${active ? "Active" : "Idle / offline"}</strong>
+          <span style="flex:1"></span>
+          <span class="mono" style="color:var(--accent)">${bot.username ? "@" + esc(bot.username) : ""}</span>
+        </div>
+        ${bot.id != null ? `<div class="label-row"><span>Bot id</span><span>${esc(bot.id)}</span></div>` : ""}
+        ${bot.lastActivityAt ? `<div class="label-row"><span>Last activity</span><span>${esc(bot.lastActivityAt)}</span></div>` : ""}
+        ${totals.suspended ? `<div class="label-row"><span>Suspended</span><span>${esc(totals.suspended)}</span></div>` : ""}
+      `;
+
+      const metrics = [
+        ["Users", totals.users || 0],
+        ["Decrypts", totals.decrypts || 0],
+        ["Downloads", totals.downloads || 0],
+        ["Failed", totals.failures || 0],
+        ["Success", totals.successes || 0],
+        ["Proxy retries", totals.proxyRetries || 0],
+        ["Transfers", totals.transfers || 0],
+        ["Suspended", totals.suspended || 0],
+      ];
+      document.getElementById("metrics").innerHTML = metrics.map(([k, v]) => `
+        <div class="metric"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>
+      `).join("");
+
+      document.getElementById("failBreakdown").innerHTML = renderBars(
+        analytics.failReasons || [],
+        { labelKey: "reason", countKey: "count", fail: true }
+      );
+      document.getElementById("storefronts").innerHTML = (analytics.storefronts || []).length
+        ? (analytics.storefronts || []).slice(0, 12).map((s) => {
+            const total = Number(s.total || 0) || 1;
+            const okPct = Math.round((Number(s.ok || 0) / total) * 100);
+            return `<div class="bar-row">
+              <span class="lab">${esc(s.country)}</span>
+              <div class="bar"><i style="width:${Math.max(4, okPct)}%"></i></div>
+              <span class="n">${esc(s.ok || 0)}/${esc(s.total || 0)}</span>
+            </div>`;
+          }).join("")
+        : `<p class="muted" style="margin:0;font-size:0.82rem">No storefront data yet.</p>`;
+      renderDaily(analytics.daily || []);
+
+      const q = (document.getElementById("userSearch").value || "").trim().toLowerCase();
+      const chats = (data.chats || []).filter((c) => {
+        if (!q) return true;
+        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.lastText]
+          .map((x) => String(x || "").toLowerCase()).join(" ");
+        return hay.includes(q);
+      });
+      document.getElementById("users").innerHTML = chats.length
+        ? chats.map((c) => `
+            <div class="user ${c.suspended ? "suspended" : ""}" data-chat="${esc(c.chatId)}">
+              <div class="name">
+                <span>${esc(displayName(c))} ${c.suspended ? '<span class="pill bad">suspended</span>' : ""}</span>
+                <span class="count">${esc(c.decrypts || 0)} decrypts</span>
+              </div>
+              <div class="meta mono">id ${esc(c.chatId || "")}</div>
+              <div class="meta">Downloads ${esc(c.downloads || 0)} · ok ${esc(c.successes || 0)} · fail ${esc(c.failures || 0)}</div>
+              ${c.lastText ? `<div class="last">${esc(c.lastText)}</div>` : ""}
+            </div>
+          `).join("")
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No Telegram users recorded yet.</p>`;
+
+      const events = data.events || [];
+      document.getElementById("logs").innerHTML = events.length
+        ? events.slice(0, 80).map((e) => renderLog(e)).join("")
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No bot events yet.</p>`;
+    }
+
+    function renderProfile(detail) {
+      const c = detail.chat || {};
+      const name = displayName(c);
+      const suspended = !!c.suspended;
+      document.getElementById("profileCard").innerHTML = `
+        <div class="profile-head">
+          <div>
+            <div class="muted" style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em">Telegram user profile</div>
+            <h2>${esc(name)}</h2>
+            <div class="mono muted" style="margin-top:4px">id ${esc(c.chatId || "")}</div>
+          </div>
+          <span class="pill ${suspended ? "bad" : "ok"}">${suspended ? "suspended" : "active"}</span>
+        </div>
+        <div class="grid">
+          <div class="stat"><div class="k">Downloads</div><div class="v">${esc(c.downloads || 0)}</div></div>
+          <div class="stat"><div class="k">Decrypts</div><div class="v">${esc(c.decrypts || 0)}</div></div>
+          <div class="stat"><div class="k">Successes</div><div class="v">${esc(c.successes || 0)}</div></div>
+          <div class="stat"><div class="k">Failures</div><div class="v">${esc(c.failures || 0)}</div></div>
+        </div>
+        <div class="actions">
+          ${suspended
+            ? `<button class="ghost" type="button" id="restoreBtn">Restore account</button>`
+            : `<button class="ghost danger" type="button" id="suspendBtn">Suspend account</button>`}
+        </div>
+        ${c.suspendedReason ? `<p class="muted" style="margin:10px 0 0;font-size:0.82rem">Reason: ${esc(c.suspendedReason)}</p>` : ""}
+
+        <div class="history-block">
+          <h3>Account history</h3>
+          <ul>
+            <li><strong>Most recent Store URL</strong><div class="muted">${esc(detail.recentStoreUrl || "—")}</div></li>
+            <li><strong>First seen</strong><div class="muted">${esc(detail.firstSeenAt || c.firstSeenAt || "—")}</div></li>
+            <li><strong>Last seen</strong><div class="muted">${esc(detail.lastSeenAt || c.lastSeenAt || "—")}</div></li>
+            <li><strong>Associated license codes</strong><div class="muted">${esc((detail.loreCodes || []).join(", ") || "—")}</div></li>
+          </ul>
+        </div>
+
+        ${(detail.failReasons || []).length ? `
+        <div class="history-block">
+          <h3>Failure breakdown</h3>
+          ${renderBars(detail.failReasons, { labelKey: "reason", countKey: "count", fail: true })}
+        </div>` : ""}
+
+        <div class="history-block">
+          <h3>Job IDs &amp; artifact hashes</h3>
+          ${(detail.jobs || []).length
+            ? `<ul>${detail.jobs.slice(0, 20).map((j) => `
+                <li>
+                  <span class="mono">${esc(j.jobId)}</span>
+                  <div class="muted">${esc(j.title || j.kind || "")}${j.sha256 ? " · sha " + esc(String(j.sha256).slice(0, 12)) + "…" : ""}</div>
+                </li>`).join("")}</ul>`
+            : `<p class="muted" style="margin:0;font-size:0.82rem">No job IDs yet.</p>`}
+        </div>
+
+        <div class="history-block">
+          <h3>Download history</h3>
+          <div>${(detail.downloads || []).slice(0, 40).map(renderLog).join("") || '<p class="muted" style="margin:0;font-size:0.82rem">None</p>'}</div>
+        </div>
+        <div class="history-block">
+          <h3>Decryption history</h3>
+          <div>${(detail.decrypts || []).slice(0, 40).map(renderLog).join("") || '<p class="muted" style="margin:0;font-size:0.82rem">None</p>'}</div>
+        </div>
+        <div class="history-block">
+          <h3>Proxy retry history</h3>
+          <div>${(detail.proxyRetries || []).slice(0, 30).map(renderLog).join("") || '<p class="muted" style="margin:0;font-size:0.82rem">None</p>'}</div>
+        </div>
+      `;
+
+      const suspendBtn = document.getElementById("suspendBtn");
+      const restoreBtn = document.getElementById("restoreBtn");
+      if (suspendBtn) {
+        suspendBtn.onclick = async () => {
+          const reason = prompt("Suspend reason (optional):", "abuse") || "abuse";
+          try {
+            await api("/api/admin/bot/user/" + encodeURIComponent(c.chatId) + "/suspend", {
+              method: "POST",
+              body: JSON.stringify({ reason }),
+            });
+            await openProfile(c.chatId);
+            await reload(false);
+          } catch (err) {
+            dashErr.textContent = err.message || String(err);
+          }
+        };
+      }
+      if (restoreBtn) {
+        restoreBtn.onclick = async () => {
+          try {
+            await api("/api/admin/bot/user/" + encodeURIComponent(c.chatId) + "/restore", {
+              method: "POST",
+              body: JSON.stringify({}),
+            });
+            await openProfile(c.chatId);
+            await reload(false);
+          } catch (err) {
+            dashErr.textContent = err.message || String(err);
+          }
+        };
+      }
+    }
+
+    async function openProfile(chatId) {
+      dashErr.textContent = "";
+      profile = await api("/api/admin/bot/user/" + encodeURIComponent(chatId));
+      renderProfile(profile);
+      showView("profile");
+    }
+
+    async function reload(renderHomeView = true) {
       dashErr.textContent = "";
       try {
         cache = await api("/api/admin/bot");
-        render(cache);
+        if (renderHomeView || view === "home") renderHome(cache);
+        if (view === "profile" && profile && profile.chat) {
+          await openProfile(profile.chat.chatId);
+        }
       } catch (err) {
         if (err.status === 401) {
           setToken("");
@@ -601,6 +778,7 @@
         });
         setToken(out.token);
         showDash(true);
+        showView("home");
         await reload();
       } catch (err) {
         loginErr.textContent = err.message === "unauthorized" ? "Wrong password." : (err.message || String(err));
@@ -611,13 +789,25 @@
       setToken("");
       showDash(false);
     });
-    document.getElementById("refreshBtn").addEventListener("click", reload);
+    document.getElementById("refreshBtn").addEventListener("click", () => reload());
+    backBtn.addEventListener("click", () => {
+      showView("home");
+      if (cache) renderHome(cache);
+    });
     document.getElementById("userSearch").addEventListener("input", () => {
-      if (cache) render(cache);
+      if (cache) renderHome(cache);
+    });
+    document.getElementById("users").addEventListener("click", (ev) => {
+      const el = ev.target.closest("[data-chat]");
+      if (!el) return;
+      openProfile(el.getAttribute("data-chat")).catch((err) => {
+        dashErr.textContent = err.message || String(err);
+      });
     });
 
     if (token()) {
       showDash(true);
+      showView("home");
       reload();
     }
   </script>

@@ -160,6 +160,20 @@ class BotStatsTests(unittest.TestCase):
                 self.assertEqual(used, 1)
                 self.assertEqual(limit, 1)
 
+    def test_suspend_and_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bot_stats.set_suspended(
+                42, suspended=True, reason="abuse", username="bob", root=root
+            )
+            self.assertTrue(bot_stats.is_suspended(42, root=root))
+            snap = bot_stats.snapshot(root)
+            self.assertTrue(snap["chats"]["42"]["suspended"])
+            kinds = [e.get("kind") for e in snap["events"]]
+            self.assertIn("user_suspend", kinds)
+            bot_stats.set_suspended(42, suspended=False, root=root)
+            self.assertFalse(bot_stats.is_suspended(42, root=root))
+
 
 if __name__ == "__main__":
     unittest.main()
