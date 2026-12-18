@@ -16,6 +16,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
     @AppStorage(RemoteDecryptWorker.Prefs.maxJobMBKey) private var maxJobMB = 2048
     @AppStorage(RemoteDecryptWorker.Prefs.timeoutSecKey) private var timeoutSec = 600
     @AppStorage(StoreBagProxy.enabledKey) private var storeBagProxy = true
+    @AppStorage(StoreBagProxy.preferFirstKey) private var storeBagPreferFirst = false
 
     @ObservedObject private var webDecrypt = RemoteDecryptWorker.shared
     @State private var copiedLore = false
@@ -219,9 +220,17 @@ struct WebsiteDecryptWorkerSettingsView: View {
             sectionTitle("VPS Store proxy")
             toggleRow(
                 title: "Bag proxy on HTTP 403",
-                subtitle: "Retry DownloadDispatch / buyProduct (403/421) via \(AirShareBrand.domain) — phone still signs; VPS egress + redirect hops. Anisette: /anisette.",
+                subtitle: "Retry DownloadDispatch / buyProduct (403/421/timeouts) via \(AirShareBrand.domain) — phone still signs; VPS egress + redirect hops.",
                 isOn: $storeBagProxy
             )
+            if storeBagProxy {
+                Divider().opacity(0.35)
+                toggleRow(
+                    title: "Prefer VPS first",
+                    subtitle: "Skip the burned phone IP and send bag/buy through the VPS immediately. Cooldown engages after repeated proxy failures.",
+                    isOn: $storeBagPreferFirst
+                )
+            }
         }
         .modifier(SettingsPanel(panel: panel, hairline: hairline))
     }

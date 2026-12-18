@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.34",
+            title: "Store bag proxy hardened",
+            dateLabel: "2026-12-18",
+            notes: [
+                "Bag proxy v3: SSRF/path gates, base64 validation, rate + inflight caps, header injection strip",
+                "Prefer-VPS-first mode, timeout fallback, cooldown after repeated proxy failures",
+                "Authenticate paths removed from proxy allowlist — bag/buyProduct only",
+            ]
+        ),
+        Release(
             version: "4.3.33",
             title: "VPS Store proxy, Live Activity & admin actions",
             dateLabel: "2026-12-18",
