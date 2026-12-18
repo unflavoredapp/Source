@@ -101,7 +101,7 @@ final class RemoteDecryptWorker: ObservableObject {
     private var timer: Timer?
     /// Fallback poll — SSE wake is primary; this covers dropped streams.
     private let pollInterval: TimeInterval = 4
-    /// Capacity heartbeat so decrypt.team /admin can see this phone online.
+    /// Capacity heartbeat so ipalore.com /admin can see this phone online.
     private var heartbeatTimer: Timer?
     private let heartbeatInterval: TimeInterval = 15
     private var activeObserver: NSObjectProtocol?

@@ -10,7 +10,7 @@ Requires SAP-signed login via ipatool on a VPS (unsigned Store auth → HTTP 403
 
 Preferred FairPlay path — on-device phone worker (no jailbreak):
 
-  STORE_BOT_AS_CODE=DB-XXXXXX-XX     # Delvek Settings license
+  STORE_BOT_AS_CODE=IL-XXXXXX-XX     # ipaLore Settings loreID (or /linklore)
   STORE_BOT_DECRYPT_API=https://ipalore.com
   STORE_BOT_DECRYPT=auto              # auto|phone|appstorectl|ipadecrypt|off
   # Arm Website Decrypt Worker in the app, then paste an App Store URL
@@ -23,7 +23,7 @@ Optional offline decrypt (londek/ipadecrypt, one-time JB mint):
 
 Optional:
   STORE_BOT_DIR=~/.delvek-store-bot
-  STORE_BOT_PUBLIC_BASE=https://delvek.bot/store-ipa
+  STORE_BOT_PUBLIC_BASE=https://ipalore.com/store-ipa
   STORE_BOT_KEYCHAIN_PASS=…          # ipatool file keychain (not Apple ID)
   STORE_BOT_STORE_BACKEND=ipatool|legacy
   STORE_BOT_IPADECRYPT_ROOT=…        # default $STORE_BOT_DIR/ipadecrypt

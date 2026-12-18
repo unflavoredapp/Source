@@ -1,16 +1,18 @@
 {
-  "name": "delvek-anisette",
+  "name": "ipalore-anisette",
   "protocol": "anisette-v3",
-  "base": "https://delvek.bot/anisette",
+  "base": "https://ipalore.com/anisette",
   "servers": [
+    "https://ipalore.com/anisette",
     "https://delvek.bot/anisette",
     "https://airshare.lol/anisette",
     "https://delvek.net/anisette"
   ],
   "gateways": [
+    "https://ipalore.com/anisette",
     "https://delvek.bot/anisette",
     "https://airshare.lol/anisette",
     "https://delvek.net/anisette"
   ],
-  "note": "DELvEK VPS Mac-ADI failover gateway for FairPlayedWork."
+  "note": "ipaLore VPS Mac-ADI failover gateway for FairPlayedWork."
 }

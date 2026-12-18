@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * Anisette-v3 failover gateway for delvek.bot/anisette.
+ * Anisette-v3 failover gateway for ipalore.com/anisette.
  *
  * Clients speak the stock Dadoum/omnisette v3 HTTP + WebSocket protocol
- * against https://delvek.bot/anisette. We fan out to known Mac-ADI backends
+ * against https://ipalore.com/anisette. We fan out to known Mac-ADI backends
  * (never Android-ADI) so public-mirror timeouts / burns do not strand Decrypt.
  */
 
@@ -244,12 +244,15 @@ const PUBLIC_ENDPOINTS = [
 ];
 
 function publicStatus() {
+  const publicBase = String(
+    process.env.UNL_PUBLIC_BASE || process.env.UNL_BOOT_PUBLIC_BASE || 'https://ipalore.com'
+  ).replace(/\/$/, '');
   return {
-    name: 'delvek-anisette',
-    title: 'DELvEK Anisette Gateway',
+    name: 'ipalore-anisette',
+    title: 'ipaLore Anisette Gateway',
     status: 'operational',
     protocol: 'anisette-v3',
-    base: 'https://delvek.bot/anisette',
+    base: `${publicBase}/anisette`,
     backends: BACKENDS.length,
     endpoints: PUBLIC_ENDPOINTS.map((e) => e.path),
     services: PUBLIC_ENDPOINTS.map((e) => ({
@@ -257,7 +260,7 @@ function publicStatus() {
       path: e.path,
       status: 'available',
     })),
-    note: 'Mac-ADI failover gateway for FairPlayedWork / delvek-boot',
+    note: 'Mac-ADI failover gateway for FairPlayedWork / ipaLore',
   };
 }
 
@@ -444,7 +447,7 @@ function mountRoutes(app) {
     // Public health: counts only — never backend hostnames.
     res.json({
       ok: true,
-      service: 'delvek-anisette-gateway',
+      service: 'ipalore-anisette-gateway',
       status: 'operational',
       backends: BACKENDS.length,
       endpoints: PUBLIC_ENDPOINTS.length,

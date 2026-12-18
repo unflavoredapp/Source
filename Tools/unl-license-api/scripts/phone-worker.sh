@@ -17,11 +17,11 @@
 #   ./scripts/phone-worker.sh watch [seconds] [--workers]
 #
 # Env:
-#   UNL_API_BASE     default https://decrypt.team
+#   UNL_API_BASE     default https://ipalore.com
 #   UNL_ADMIN_TOKEN  bearer for admin list (optional auto-load from /opt/unl-license-api/.env)
 set -euo pipefail
 
-BASE="${UNL_API_BASE:-https://decrypt.team}"
+BASE="${UNL_API_BASE:-https://ipalore.com}"
 BASE="${BASE%/}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -77,11 +77,11 @@ curl_json() {
 usage() {
   local color=false
   if [[ -t 1 ]]; then color=true; fi
-  # Shared snail banner + command sheet (same text as curl https://decrypt.team/cli).
+  # Shared snail banner + command sheet (same text as curl https://ipalore.com/cli).
   (
     cd "$ROOT" && UNL_API_BASE="$BASE" node -e "
       const b = require('./workerCliBanner.js');
-      process.stdout.write(b.helpText(process.env.UNL_API_BASE || 'https://decrypt.team', {
+      process.stdout.write(b.helpText(process.env.UNL_API_BASE || 'https://ipalore.com', {
         color: process.argv[1] === 'true'
       }));
     " "$color"

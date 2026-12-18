@@ -124,16 +124,17 @@ function loadXipStats() {
 
 function defaultUpdates() {
   const version = process.env.UNL_APP_VERSION || '1.0.0';
+  const publicBase = String(process.env.UNL_PUBLIC_BASE || 'https://ipalore.com').replace(/\/$/, '');
   return {
     version,
     build: process.env.UNL_APP_BUILD || null,
     name: process.env.UNL_APP_NAME || 'ipaLore',
-    bundle_id: process.env.UNL_APP_BUNDLE_ID || 'lol.airshare.app',
-    icon: process.env.UNL_APP_ICON_URL || 'https://airshare.lol/icon.png',
-    notes: process.env.UNL_APP_NOTES || 'Latest AirShare build.',
-    changelog: process.env.UNL_APP_CHANGELOG || process.env.UNL_APP_NOTES || 'Latest AirShare build.',
-    html_url: 'https://airshare.lol/updates',
-    url: 'https://airshare.lol/updates',
+    bundle_id: process.env.UNL_APP_BUNDLE_ID || 'com.ipaLore.app',
+    icon: process.env.UNL_APP_ICON_URL || `${publicBase}/icon.png`,
+    notes: process.env.UNL_APP_NOTES || 'Latest ipaLore build.',
+    changelog: process.env.UNL_APP_CHANGELOG || process.env.UNL_APP_NOTES || 'Latest ipaLore build.',
+    html_url: `${publicBase}/updates`,
+    url: `${publicBase}/updates`,
     ipa: process.env.UNL_IPA_URL || null,
     size: process.env.UNL_IPA_SIZE ? Number(process.env.UNL_IPA_SIZE) : 0,
     updatedAt: null
@@ -2120,8 +2121,8 @@ app.put('/admin/updates', (req, res) => {
     changelog: notes,
     ipa: body.ipa != null ? body.ipa : current.ipa,
     size: body.size != null ? Number(body.size) || 0 : current.size,
-    html_url: 'https://airshare.lol/updates',
-    url: 'https://airshare.lol/updates',
+    html_url: `${BOOT_PUBLIC_BASE}/updates`,
+    url: `${BOOT_PUBLIC_BASE}/updates`,
     updatedAt: new Date().toISOString()
   };
   saveUpdates(next);

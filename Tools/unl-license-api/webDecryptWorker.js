@@ -675,13 +675,14 @@ module.exports = function mountWebDecryptWorker(deps) {
       .split(',')[0]
       .trim()
       .toLowerCase();
+    if (host.includes('ipalore.com') || !host) return '[ipaLore]';
     if (host.includes('delvek.bot')) return '[DELvEK.BoT]';
-    return '';
+    return '[ipaLore]';
   }
 
   /**
-   * Delvek: `uNYouTube21.49.5[DELvEK.BoT].ipa` (uN + app + version + brand, no “decrypted”).
-   * Other hosts: keep a sanitized .ipa name (no JSON suffix).
+   * ipaLore: `uNYouTube21.49.5[ipaLore].ipa` (uN + app + version + brand).
+   * Legacy Delvek host keeps `[DELvEK.BoT]`.
    */
   function artifactDownloadName(job, brandTag = '') {
     const meta = (job && job.meta) || {};
@@ -691,7 +692,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     const version = String(meta.versionString || '').replace(/[^\w.\-]+/g, '');
     const tag = String(brandTag || '');
     if (tag) {
-      // e.g. uNYouTube21.49.5[DELvEK.BoT].ipa
+      // e.g. uNYouTube21.49.5[ipaLore].ipa
       return `uN${app}${version}${tag}.ipa`;
     }
     let name = meta.fileName
@@ -1314,7 +1315,7 @@ module.exports = function mountWebDecryptWorker(deps) {
   // Phones armed for decrypt.team report here so the site + admin can see capacity.
 
   function publicApiBase(req) {
-    const host = String(req.get('x-forwarded-host') || req.get('host') || 'delvek.bot')
+    const host = String(req.get('x-forwarded-host') || req.get('host') || 'ipalore.com')
       .split(',')[0]
       .trim()
       .toLowerCase();

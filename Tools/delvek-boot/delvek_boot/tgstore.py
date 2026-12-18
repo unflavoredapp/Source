@@ -114,8 +114,8 @@ def result_card_keyboard(*, store_url: str = "") -> dict:
     patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip()
     vip = (os.environ.get("STORE_BOT_VIP_URL") or "").strip()
     if not open_decrypt_mode():
-        patch = patch or "https://delvek.bot"
-        vip = vip or "https://delvek.bot"
+        patch = patch or "https://ipalore.com"
+        vip = vip or "https://ipalore.com"
     row: list[dict] = []
     if patch and patch.lower() not in ("0", "off", "false", "none"):
         row.append({"text": "✨ Patch Help", "url": patch})
