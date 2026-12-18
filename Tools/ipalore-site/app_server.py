@@ -145,11 +145,101 @@ def _day_key(iso: str) -> str:
     return s[:10] if len(s) >= 10 else ""
 
 
+def _classify_fail_local(detail: str = "", path: str = "") -> str:
+    """Mirror bot_stats.classify_fail_reason so analytics works without importing the bot."""
+    d = (detail or "").lower()
+    p = (path or "").lower()
+    if any(
+        x in d
+        for x in (
+            "locked", "rate limit", "rate-limit", "too many requests", "403",
+            "http 421", "account is disabled",
+        )
+    ):
+        return "apple_lock"
+    if any(
+        x in d
+        for x in (
+            "billing problem", "previous purchase", "purchase item", "stdq",
+            "payment", "credit card",
+        )
+    ):
+        return "billing"
+    if any(x in d for x in ("fairplay", "cryptid", "sinf", "amd", "ticket", "kbsync")):
+        return "fairplay"
+    if "timeout" in d or "timed out" in d:
+        return "timeout"
+    if any(
+        x in d
+        for x in (
+            "lore", "license", "il-", "provide the license",
+            "from the phone app", "settings on your phone",
+        )
+    ):
+        return "lore"
+    if "armed" in d or "worker" in d or "queue failed" in d or "queuing" in d:
+        return "worker"
+    if any(x in d for x in ("connection", "reset", "network", "dns", "ssl", "temporarily unavailable")):
+        return "network"
+    if "upload" in d or "telegram" in d or "channel" in d:
+        return "delivery"
+    if "no storefront" in d or "no ready apple" in d or "cooling down" in d:
+        return "pool"
+    if p in ("phone", "appstorectl") and d:
+        return "fairplay"
+    if not d:
+        return "unknown"
+    return "other"
+
+
+def _fail_detail(ev: dict) -> str:
+    """Prefer title (raw error) over summary text that may include path labels."""
+    title = " ".join(str(ev.get("title") or "").split()).strip()
+    if title:
+        return title
+    text = " ".join(str(ev.get("text") or "").split()).strip()
+    # Strip trailing chips like "· phone FairPlay" that poison classification.
+    if " · " in text:
+        text = text.split(" · ")[0].strip()
+    detail = " ".join(str(ev.get("detail") or "").split()).strip()
+    return title or text or detail
+
+
+def _fail_reason_for(ev: dict) -> str:
+    explicit = str(ev.get("failReason") or "").strip()
+    if explicit and explicit.lower() not in ("unknown", "other"):
+        return explicit
+    classified = _classify_fail_local(_fail_detail(ev), str(ev.get("path") or ""))
+    if explicit == "other" and classified == "other":
+        return "other"
+    return classified if classified != "unknown" or not explicit else explicit or classified
+
+
+def _storefront_label(country: str | None) -> str:
+    cc = str(country or "").strip().upper()
+    if not cc or cc in ("?", "NONE", "NULL"):
+        return "Unknown"
+    return cc
+
+
+def _last_n_days(n: int = 14) -> list[str]:
+    """UTC calendar days ending today (inclusive), oldest → newest."""
+    now = time.gmtime()
+    end = time.mktime((now.tm_year, now.tm_mon, now.tm_mday, 0, 0, 0, 0, 0, 0))
+    out: list[str] = []
+    for i in range(n - 1, -1, -1):
+        day = time.gmtime(end - (i * 86400))
+        out.append(time.strftime("%Y-%m-%d", day))
+    return out
+
+
 def build_analytics(events: list) -> dict:
     """Aggregate failure reasons, storefronts, and daily activity from events."""
-    fail_reasons: dict[str, int] = {}
+    fail_reasons: dict[str, dict] = {}
     storefronts: dict[str, dict[str, int]] = {}
     daily: dict[str, dict[str, int]] = {}
+    successes = 0
+    failures = 0
     for ev in events:
         if not isinstance(ev, dict):
             continue
@@ -169,33 +259,46 @@ def build_analytics(events: list) -> dict:
                 bucket["decrypts"] += 1
             elif kind in ("message", "command", "store_url"):
                 bucket["messages"] += 1
+        if kind == "download_ok":
+            successes += 1
         if kind == "download_fail":
-            reason = str(ev.get("failReason") or "unknown").strip() or "unknown"
-            fail_reasons[reason] = fail_reasons.get(reason, 0) + 1
+            failures += 1
+            reason = _fail_reason_for(ev)
+            detail = _fail_detail(ev)
+            row = fail_reasons.setdefault(reason, {"reason": reason, "count": 0, "sample": ""})
+            row["count"] += 1
+            if detail and not row["sample"]:
+                row["sample"] = detail[:180]
         if kind in ("download_ok", "download_fail"):
-            cc = str(ev.get("country") or "?").strip().upper() or "?"
+            cc = _storefront_label(ev.get("country"))
             row = storefronts.setdefault(cc, {"ok": 0, "fail": 0, "total": 0})
             row["total"] += 1
             if kind == "download_ok":
                 row["ok"] += 1
             else:
                 row["fail"] += 1
-    fail_list = sorted(
-        [{"reason": k, "count": v} for k, v in fail_reasons.items()],
-        key=lambda x: (-x["count"], x["reason"]),
-    )
+    fail_list = sorted(fail_reasons.values(), key=lambda x: (-x["count"], x["reason"]))
     store_list = sorted(
         [{"country": k, **v} for k, v in storefronts.items()],
         key=lambda x: (-x["total"], x["country"]),
     )
-    day_list = sorted(
-        [{"day": k, **v} for k, v in daily.items()],
-        key=lambda x: x["day"],
-    )[-30:]
+    # Always emit 14 calendar buckets (empty days included).
+    day_list = []
+    for day in _last_n_days(14):
+        bucket = daily.get(day) or {
+            "downloads": 0, "successes": 0, "failures": 0, "decrypts": 0, "messages": 0
+        }
+        day_list.append({"day": day, **bucket})
+    total = successes + failures
+    success_rate = round((successes / total) * 1000) / 10 if total else 0.0
     return {
         "failReasons": fail_list,
         "storefronts": store_list,
         "daily": day_list,
+        "successRate": success_rate,
+        "successes": successes,
+        "failures": failures,
+        "downloads": total,
     }
 
 
@@ -241,12 +344,16 @@ def build_user_detail(raw: dict, chat_id: str) -> dict | None:
             "title": e.get("title") or e.get("text") or "",
             "adam": e.get("adam") or "",
         })
-    fail_reasons: dict[str, int] = {}
+    fail_reasons: dict[str, dict] = {}
     for e in downloads:
         if e.get("kind") != "download_fail":
             continue
-        reason = str(e.get("failReason") or "unknown")
-        fail_reasons[reason] = fail_reasons.get(reason, 0) + 1
+        reason = _fail_reason_for(e)
+        detail = _fail_detail(e)
+        row = fail_reasons.setdefault(reason, {"reason": reason, "count": 0, "sample": ""})
+        row["count"] += 1
+        if detail and not row["sample"]:
+            row["sample"] = detail[:180]
     return {
         "ok": True,
         "chat": chat,
@@ -259,7 +366,7 @@ def build_user_detail(raw: dict, chat_id: str) -> dict | None:
         "loreCodes": lore_codes,
         "jobs": jobs[:40],
         "failReasons": sorted(
-            [{"reason": k, "count": v} for k, v in fail_reasons.items()],
+            fail_reasons.values(),
             key=lambda x: (-x["count"], x["reason"]),
         ),
         "firstSeenAt": chat.get("firstSeenAt") or "",
