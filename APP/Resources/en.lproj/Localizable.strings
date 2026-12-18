@@ -281,8 +281,8 @@
 "settings_signing_certs_row_hint" = "Manage signing certificates";
 "settings_support_site_title" = "ipaLore";
 "settings_support_site_subtitle" = "ipaLore.com · Official site";
-"settings_support_delvek_title" = "@ipaLoreBot";
-"settings_support_delvek_subtitle" = "t.me/ipaLoreBot · Store bot";
+"settings_support_delvek_title" = "@iFetch_Bot";
+"settings_support_delvek_subtitle" = "t.me/iFetch_Bot · Store bot";
 "settings_support_create_account" = "Create an AirShare account";
 "settings_support_manage_account" = "Manage AirShare account";
 "settings_support_adid_prefix" = "IL";
