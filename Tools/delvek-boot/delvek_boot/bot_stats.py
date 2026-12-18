@@ -223,6 +223,110 @@ def _append_event(data: dict[str, Any], event: dict[str, Any]) -> None:
     data["events"] = events[-_MAX_EVENTS:]
 
 
+def _infer_message_kind(text: str, kind: str) -> str:
+    """Classify inbound Telegram text for the admin log feed."""
+    explicit = (kind or "").strip().lower()
+    if explicit and explicit not in ("message", "msg"):
+        return explicit
+    preview = (text or "").strip()
+    if not preview:
+        return "message"
+    if preview.startswith("/"):
+        return "command"
+    lower = preview.lower()
+    if "apps.apple.com" in lower or "/id" in lower and "apple" in lower:
+        return "store_url"
+    return "message"
+
+
+def format_duration_label(seconds: float | None) -> str:
+    """Compact elapsed label for admin logs (matches Telegram summary style)."""
+    if seconds is None:
+        return ""
+    try:
+        total = max(0, int(round(float(seconds))))
+    except (TypeError, ValueError):
+        return ""
+    if total < 60:
+        return f"{total}s"
+    minutes, secs = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes}m {secs}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m"
+
+
+def _size_label(size_bytes: int | None) -> str:
+    if size_bytes is None:
+        return ""
+    try:
+        n = int(size_bytes)
+    except (TypeError, ValueError):
+        return ""
+    if n <= 0:
+        return ""
+    mb = n / (1024 * 1024)
+    if mb >= 10:
+        return f"{int(round(mb))} MB"
+    if mb >= 1:
+        return f"{mb:.1f} MB"
+    kb = n / 1024
+    if kb >= 1:
+        return f"{int(round(kb))} KB"
+    return f"{n} B"
+
+
+def _path_label(path: str) -> str:
+    key = (path or "").strip().lower()
+    return {
+        "phone": "phone FairPlay",
+        "appstorectl": "AppStoreCTL",
+        "cache": "channel cache",
+        "encrypted": "encrypted IPA",
+        "local": "local decrypt",
+        "pool": "storefront download",
+    }.get(key, path.strip() if path else "")
+
+
+def _download_summary(
+    *,
+    ok: bool,
+    detail: str,
+    adam: str,
+    version: str,
+    country: str,
+    duration_s: float | None,
+    size_bytes: int | None,
+    path: str,
+    lore_code: str,
+) -> str:
+    """Human one-liner stored on the event (works even if UI is old)."""
+    bits: list[str] = []
+    title = " ".join(str(detail or "").split()).strip()
+    if title:
+        bits.append(title[:120])
+    elif adam:
+        bits.append(f"adam {adam}")
+    if version:
+        bits.append(f"v{version}")
+    if country:
+        bits.append(str(country).upper())
+    dur = format_duration_label(duration_s)
+    if dur:
+        bits.append(dur)
+    size = _size_label(size_bytes)
+    if size:
+        bits.append(size)
+    via = _path_label(path)
+    if via:
+        bits.append(via)
+    if lore_code and ok:
+        bits.append(lore_code)
+    if not ok and not title:
+        bits.append("failed")
+    return " · ".join(bits)[:240]
+
+
 def record_message(
     *,
     chat_id: int,
@@ -247,11 +351,12 @@ def record_message(
         row["lastText"] = preview[:160]
         data["totals"]["messages"] = int(data["totals"].get("messages") or 0) + 1
         data["bot"]["lastActivityAt"] = _now()
+        event_kind = _infer_message_kind(preview, kind)
         _append_event(
             data,
             {
                 "at": _now(),
-                "kind": kind,
+                "kind": event_kind,
                 "chatId": int(chat_id),
                 "username": row.get("username") or "",
                 "text": preview[:240],
@@ -268,6 +373,12 @@ def record_download(
     detail: str = "",
     username: str = "",
     root: Path | None = None,
+    duration_s: float | None = None,
+    version: str = "",
+    country: str = "",
+    size_bytes: int | None = None,
+    path: str = "",
+    lore_code: str = "",
 ) -> None:
     with _LOCK:
         data = _load(root)
@@ -281,15 +392,48 @@ def record_download(
             data["totals"]["failures"] = int(data["totals"].get("failures") or 0) + 1
         data["totals"]["downloads"] = int(data["totals"].get("downloads") or 0) + 1
         data["bot"]["lastActivityAt"] = _now()
-        _append_event(
-            data,
-            {
-                "at": _now(),
-                "kind": "download_ok" if ok else "download_fail",
-                "chatId": int(chat_id),
-                "username": row.get("username") or "",
-                "adam": str(adam or ""),
-                "text": str(detail or "")[:240],
-            },
+        dur_label = format_duration_label(duration_s)
+        size_label = _size_label(size_bytes)
+        summary = _download_summary(
+            ok=ok,
+            detail=detail,
+            adam=adam,
+            version=version,
+            country=country,
+            duration_s=duration_s,
+            size_bytes=size_bytes,
+            path=path,
+            lore_code=lore_code,
         )
+        event: dict[str, Any] = {
+            "at": _now(),
+            "kind": "download_ok" if ok else "download_fail",
+            "chatId": int(chat_id),
+            "username": row.get("username") or "",
+            "adam": str(adam or ""),
+            "text": summary,
+            "title": " ".join(str(detail or "").split())[:160],
+            "version": str(version or "").strip(),
+            "country": str(country or "").strip().upper(),
+            "path": str(path or "").strip().lower(),
+            "pathLabel": _path_label(path),
+            "loreCode": str(lore_code or "").strip().upper(),
+        }
+        if duration_s is not None:
+            try:
+                event["durationS"] = round(float(duration_s), 1)
+            except (TypeError, ValueError):
+                pass
+            if dur_label:
+                event["duration"] = dur_label
+        if size_bytes is not None:
+            try:
+                n = int(size_bytes)
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                event["sizeBytes"] = n
+                if size_label:
+                    event["size"] = size_label
+        _append_event(data, event)
         _write(data, root)

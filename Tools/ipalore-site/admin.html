@@ -184,6 +184,9 @@
       font-weight: 750;
       letter-spacing: 0.04em;
     }
+    .kind.fail { color: var(--danger); }
+    .kind.cmd { color: #64d2ff; }
+    .kind.url { color: #bf5af2; }
     .when {
       color: rgba(255,255,255,0.35);
       font-family: var(--mono);
@@ -191,6 +194,34 @@
     }
     .who { margin-top: 3px; font-size: 0.82rem; font-weight: 650; }
     .body { margin-top: 2px; color: var(--muted); font-size: 0.78rem; word-break: break-word; }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.03);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 3px 8px;
+      font: 600 0.68rem/1.2 var(--mono);
+      letter-spacing: 0.01em;
+    }
+    .chip.dur {
+      color: var(--accent);
+      border-color: rgba(52,199,89,0.28);
+      background: rgba(52,199,89,0.08);
+    }
+    .chip.fail {
+      color: var(--danger);
+      border-color: rgba(255,69,58,0.28);
+      background: rgba(255,69,58,0.08);
+    }
     .login {
       max-width: 360px;
       margin: 18vh auto 0;
@@ -383,22 +414,78 @@
 
       const events = data.events || [];
       document.getElementById("logs").innerHTML = events.length
-        ? events.slice(0, 80).map((e) => {
-            const who = e.username ? "@" + e.username
-              : (e.chatId != null ? "chat " + e.chatId : "—");
-            return `
-              <div class="log">
-                <div class="head">
-                  <span class="kind">${esc((e.kind || "event").toUpperCase())}</span>
-                  <span class="when">${esc(e.at || "")}</span>
-                </div>
-                <div class="who">${esc(who)}</div>
-                ${e.adam ? `<div class="body mono">adam ${esc(e.adam)}</div>` : ""}
-                ${e.text ? `<div class="body">${esc(e.text)}</div>` : ""}
-              </div>
-            `;
-          }).join("")
+        ? events.slice(0, 80).map((e) => renderLog(e)).join("")
         : `<p class="muted" style="margin:0;font-size:0.85rem">No bot events yet.</p>`;
+    }
+
+    function kindMeta(kind) {
+      const k = String(kind || "event").toLowerCase();
+      if (k === "download_ok") return { label: "DOWNLOAD OK", cls: "" };
+      if (k === "download_fail") return { label: "DOWNLOAD FAIL", cls: "fail" };
+      if (k === "command") return { label: "COMMAND", cls: "cmd" };
+      if (k === "store_url") return { label: "STORE URL", cls: "url" };
+      if (k === "message") return { label: "MESSAGE", cls: "" };
+      return { label: k.replace(/_/g, " ").toUpperCase(), cls: "" };
+    }
+
+    function formatWhen(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
+      try {
+        return new Intl.DateTimeFormat(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }).format(d);
+      } catch (_) {
+        return String(iso);
+      }
+    }
+
+    function renderLog(e) {
+      const meta = kindMeta(e.kind);
+      const who = e.username ? "@" + e.username
+        : (e.chatId != null ? "chat " + e.chatId : "—");
+      const title = e.title || "";
+      const isDownload = String(e.kind || "").startsWith("download_");
+      const chips = [];
+      if (e.duration) {
+        chips.push(`<span class="chip dur">${esc(e.duration)}</span>`);
+      } else if (e.durationS != null) {
+        chips.push(`<span class="chip dur">${esc(String(e.durationS))}s</span>`);
+      }
+      if (e.size) chips.push(`<span class="chip">${esc(e.size)}</span>`);
+      if (e.version) chips.push(`<span class="chip">v${esc(e.version)}</span>`);
+      if (e.country) chips.push(`<span class="chip">${esc(e.country)}</span>`);
+      if (e.pathLabel || e.path) {
+        chips.push(`<span class="chip">${esc(e.pathLabel || e.path)}</span>`);
+      }
+      if (e.loreCode) chips.push(`<span class="chip">${esc(e.loreCode)}</span>`);
+      if (e.adam) chips.push(`<span class="chip">id ${esc(e.adam)}</span>`);
+      if (!isDownload && !chips.length && e.kind === "download_fail") {
+        chips.push(`<span class="chip fail">failed</span>`);
+      }
+      const primary = isDownload
+        ? (title || e.text || "")
+        : (e.text || "");
+      const secondary = isDownload && title && e.text && e.text !== title
+        ? "" // structured chips cover the rest; avoid duplicating the summary line
+        : "";
+      return `
+        <div class="log">
+          <div class="head">
+            <span class="kind ${meta.cls}">${esc(meta.label)}</span>
+            <span class="when" title="${esc(e.at || "")}">${esc(formatWhen(e.at))}</span>
+          </div>
+          <div class="who">${esc(who)}</div>
+          ${primary ? `<div class="body">${esc(primary)}</div>` : ""}
+          ${secondary ? `<div class="body">${esc(secondary)}</div>` : ""}
+          ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
+        </div>
+      `;
     }
 
     let cache = null;
