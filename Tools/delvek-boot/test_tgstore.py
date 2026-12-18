@@ -444,8 +444,9 @@ class TgStoreTests(unittest.TestCase):
                 bot.handle(Incoming(9, 1, "/start"))
             welcome = next(m.text or "" for m in out if "ipaLore" in (m.text or ""))
             self.assertIn("<b>ipaLore</b>", welcome)
-            self.assertIn("Open decrypt · no VIP gate", welcome)
-            self.assertIn("FairPlay decrypt", welcome)
+            self.assertIn("Open lore · no VIP · no queue theater", welcome)
+            self.assertIn("FairPlay", welcome)
+            self.assertIn("Storefronts", welcome)
             self.assertNotIn("4GB", welcome)
             self.assertNotIn("tg-emoji", welcome)
 
@@ -462,16 +463,16 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in public_out
-                if "apps.apple.com" in (m.text or "") and "We support" in (m.text or "")
+                if "apps.apple.com" in (m.text or "") and "Storefronts" in (m.text or "")
             )
             self.assertIn("<b>XIPAgent</b>", welcome)
-            self.assertIn("FairPlay decrypt", welcome)
+            self.assertIn("FairPlay", welcome)
             self.assertIn("🇰🇼", welcome)
             self.assertIn("🇦🇺", welcome)
             self.assertIn("🇮🇹", welcome)
             self.assertNotIn("Austria", welcome)
             self.assertNotIn("Kuwait", welcome)
-            self.assertNotIn(",", welcome.split("We support", 1)[-1])
+            self.assertNotIn(",", welcome.split("Storefronts", 1)[-1])
             self.assertNotIn("tg-emoji", welcome)
             self.assertTrue(any("4GB" in (m.text or "") for m in public_out))
             self.assertTrue(any(m.parse_mode == "HTML" for m in public_out))
@@ -481,7 +482,7 @@ class TgStoreTests(unittest.TestCase):
             # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
             self.assertTrue(
-                any("<b>XIPAgent</b>" in (m.text or "") and "We support" in (m.text or "") for m in admin_out)
+                any("<b>XIPAgent</b>" in (m.text or "") and "Storefronts" in (m.text or "") for m in admin_out)
             )
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)

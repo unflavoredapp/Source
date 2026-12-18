@@ -701,18 +701,21 @@ class StoreBot:
         brand = brand_tag()
         lines = [
             f"<b>{brand}</b>",
-            "Paste an <code>apps.apple.com</code> URL",
-            "🔢 → pick a version",
-            "🔓 → FairPlay decrypt",
-            "📦 → get your IPA",
+            "<i>App Store in · FairPlay out · IPA in your pocket</i>",
+            "",
+            "Drop an <code>apps.apple.com</code> link",
+            "① choose the build",
+            "② phone unlocks FairPlay",
+            "③ we hand you the file",
             "",
         ]
         if open_decrypt_mode():
-            lines.append("Open decrypt · no VIP gate")
+            lines.append("Open lore · no VIP · no queue theater")
         else:
-            lines.append("Free decrypts · up to 4GB · rate limit 5")
+            lines.append("Guest lore · up to 4GB · 5 decrypts")
         lines.extend([
-            "We support",
+            "",
+            "Storefronts",
             "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇮🇹🇹🇷🇯🇵🇨🇦🇵🇹🇫🇷🇰🇼",
         ])
         return "\n".join(lines)
