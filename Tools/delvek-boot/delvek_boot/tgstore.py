@@ -698,23 +698,17 @@ class StoreBot:
 
     def _public_welcome_text(self) -> str:
         # Unicode flags render as animated stickers on Telegram iOS/Android.
-        brand = brand_tag()
         lines = [
-            f"<b>{brand}</b>",
-            "<i>App Store in · FairPlay out · IPA in your pocket</i>",
-            "",
             "Drop an <code>apps.apple.com</code> link",
             "① choose the build",
             "② phone unlocks FairPlay",
             "③ we hand you the file",
             "",
         ]
-        if open_decrypt_mode():
-            lines.append("Open lore · no VIP · no queue theater")
-        else:
+        if not open_decrypt_mode():
             lines.append("Guest lore · up to 4GB · 5 decrypts")
+            lines.append("")
         lines.extend([
-            "",
             "Storefronts",
             "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇮🇹🇹🇷🇯🇵🇨🇦🇵🇹🇫🇷🇰🇼",
         ])
