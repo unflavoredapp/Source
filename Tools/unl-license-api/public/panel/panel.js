@@ -2,12 +2,13 @@
 
 /**
  * ipaLore admin panel — Node render (same pattern as public/www/decrypt.js).
- * Styles live in ./css.js; browser logic is inlined by render().
+ * Styles: ./css.js · vault: ./pageCrypto.js (AES-GCM when pageKey set).
  */
 
 const { styles } = require('./css');
+const pageCrypto = require('./pageCrypto');
 
-/** Browser script — string concat only so it can sit inside the page shell. */
+/** Browser script for the unlocked app (string concat only). */
 const CLIENT = `
 (function () {
   const API = location.origin;
@@ -35,7 +36,8 @@ const CLIENT = `
   }
 
   function showApp(loggedIn) {
-    $('loginView').hidden = loggedIn;
+    const login = $('loginView');
+    if (login) login.hidden = loggedIn;
     $('appView').hidden = !loggedIn;
     $('headerActions').hidden = !loggedIn;
   }
@@ -59,6 +61,48 @@ const CLIENT = `
       return '<div class="card stat"><div class="label">' + pair[0]
         + '</div><div class="value">' + pair[1] + '</div></div>';
     }).join('');
+  }
+
+  function setBagProxyPill(ok, label) {
+    const el = $('bagProxyPill');
+    if (!el) return;
+    el.className = ok ? 'pill ok' : 'pill muted';
+    el.textContent = label;
+  }
+
+  async function refreshBagProxy() {
+    const meta = $('bagProxyMeta');
+    const grid = $('bagProxyStats');
+    if (!grid) return;
+    try {
+      const res = await fetch(API + '/v1/store/bag/health', { headers: { Accept: 'application/json' } });
+      const st = await res.json();
+      if (!res.ok || !st.ok) throw new Error(st.error || ('HTTP ' + res.status));
+      const m = st.metrics || {};
+      const cards = [
+        ['Requests', m.requests != null ? m.requests : 0],
+        ['2xx', m.success2xx != null ? m.success2xx : 0],
+        ['Upstream 4xx', m.upstream4xx != null ? m.upstream4xx : 0],
+        ['Rejected', m.rejected != null ? m.rejected : 0]
+      ];
+      grid.innerHTML = cards.map(function (pair) {
+        return '<div class="card stat"><div class="label">' + pair[0]
+          + '</div><div class="value">' + pair[1] + '</div></div>';
+      }).join('');
+      setBagProxyPill(true, 'v' + (st.version != null ? st.version : '?'));
+      const started = m.startedAt ? new Date(m.startedAt).toLocaleString() : '—';
+      const errN = m.errors != null ? m.errors : 0;
+      const up5 = m.upstream5xx != null ? m.upstream5xx : 0;
+      if (meta) {
+        meta.textContent = 'Since ' + started + ' · errors ' + errN + ' · upstream 5xx ' + up5
+          + ' · cap ' + (st.maxRequestsPerMin || 40) + '/min · inflight '
+          + (st.maxInflightPerCode || 4);
+      }
+    } catch (e) {
+      setBagProxyPill(false, 'down');
+      if (meta) meta.textContent = e.message || String(e);
+      grid.innerHTML = '';
+    }
   }
 
   function premiumBadge(item) {
@@ -195,7 +239,7 @@ const CLIENT = `
     users = data.items || [];
     renderStats(data);
     renderList();
-    await refreshTelegram();
+    await Promise.all([refreshTelegram(), refreshBagProxy()]);
   }
 
   async function grant(target, amount, unit) {
@@ -208,23 +252,29 @@ const CLIENT = `
     return api('PUT', '/admin/premium', body);
   }
 
-  $('loginBtn').onclick = async function () {
-    $('loginErr').textContent = '';
-    const value = $('tokenInput').value.trim();
-    if (!value) { $('loginErr').textContent = 'Token required'; return; }
-    sessionStorage.setItem(TOKEN_KEY, value);
-    try {
-      await refresh();
-      showApp(true);
-    } catch (e) {
-      sessionStorage.removeItem(TOKEN_KEY);
-      $('loginErr').textContent = e.message || String(e);
-    }
-  };
+  const loginBtn = $('loginBtn');
+  if (loginBtn) {
+    loginBtn.onclick = async function () {
+      $('loginErr').textContent = '';
+      const value = $('tokenInput').value.trim();
+      if (!value) { $('loginErr').textContent = 'Token required'; return; }
+      sessionStorage.setItem(TOKEN_KEY, value);
+      try {
+        await refresh();
+        showApp(true);
+      } catch (e) {
+        sessionStorage.removeItem(TOKEN_KEY);
+        $('loginErr').textContent = e.message || String(e);
+      }
+    };
+  }
 
   $('logoutBtn').onclick = function () {
     sessionStorage.removeItem(TOKEN_KEY);
     showApp(false);
+    if ($('lockToken')) {
+      location.reload();
+    }
   };
   $('refreshBtn').onclick = function () {
     refresh().catch(function (e) { $('listErr').textContent = e.message; });
@@ -366,46 +416,22 @@ const CLIENT = `
 })();
 `;
 
-function render(_opts = {}) {
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#0a0a0b" />
-  <title>ipaLore Admin</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
-  <style>
-${styles}
-  </style>
-</head>
-<body>
-  <header>
-    <h1>ipa<span>Lore</span> Admin</h1>
-    <div class="row" id="headerActions" hidden>
-      <button class="ghost" type="button" id="refreshBtn">Refresh</button>
-      <button class="ghost" type="button" id="logoutBtn">Log out</button>
-    </div>
-  </header>
-
-  <main>
-    <section class="card login" id="loginView">
-      <div>
-        <div class="label muted">Admin bearer token</div>
-        <h2 style="margin:4px 0 0">Sign in to manage installs</h2>
-      </div>
-      <label>Admin token
-        <input id="tokenInput" type="password" autocomplete="off" placeholder="Paste admin token" />
-      </label>
-      <button type="button" id="loginBtn">Open panel</button>
-      <div class="err" id="loginErr"></div>
-      <p class="muted">Token stays in this browser only (sessionStorage). Same token as <code>/opt/unl-license-api/.env</code>.</p>
-    </section>
-
+function appViewHtml() {
+  return `
     <section id="appView" hidden>
       <div class="grid" id="stats"></div>
+
+      <div class="card" id="bagProxyCard" style="margin-top:16px">
+        <div class="toolbar" style="margin:0 0 12px">
+          <div>
+            <div class="muted" style="font-size:12px; text-transform:uppercase; letter-spacing:0.06em">Store bag proxy</div>
+            <h2 style="margin:4px 0 0; font-size:18px">VPS egress health</h2>
+          </div>
+          <div id="bagProxyPill" class="pill muted">…</div>
+        </div>
+        <div class="grid" id="bagProxyStats"></div>
+        <div class="muted" id="bagProxyMeta" style="margin-top:10px; font-size:12px"></div>
+      </div>
 
       <div class="card" id="tgCard" style="margin-top:16px">
         <div class="toolbar" style="margin:0 0 12px">
@@ -480,14 +506,178 @@ ${styles}
 
       <div id="list"></div>
       <div class="err" id="listErr"></div>
-    </section>
+    </section>`;
+}
+
+function loginViewHtml() {
+  return `
+    <section class="card login" id="loginView">
+      <div>
+        <div class="label muted">Admin bearer token</div>
+        <h2 style="margin:4px 0 0">Sign in to manage installs</h2>
+      </div>
+      <label>Admin token
+        <input id="tokenInput" type="password" autocomplete="off" placeholder="Paste admin token" />
+      </label>
+      <button type="button" id="loginBtn">Open panel</button>
+      <div class="err" id="loginErr"></div>
+      <p class="muted">Token stays in this browser only (sessionStorage). Same token as <code>/opt/unl-license-api/.env</code>.</p>
+    </section>`;
+}
+
+function documentShell({ mainInner, scriptInner, extraHead = '' }) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0a0a0b" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>ipaLore Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+${styles}
+  </style>
+  ${extraHead}
+</head>
+<body>
+  <header>
+    <h1>ipa<span>Lore</span> Admin</h1>
+    <div class="row" id="headerActions" hidden>
+      <button class="ghost" type="button" id="refreshBtn">Refresh</button>
+      <button class="ghost" type="button" id="logoutBtn">Log out</button>
+    </div>
+  </header>
+
+  <main>
+${mainInner}
   </main>
 
   <script>
-${CLIENT}
+${scriptInner}
   </script>
 </body>
 </html>`;
 }
 
-module.exports = { render, styles };
+function plaintextPage() {
+  return documentShell({
+    mainInner: loginViewHtml() + appViewHtml(),
+    scriptInner: CLIENT,
+  });
+}
+
+/** Browser bootstrap that unlocks the AES vault with the admin token. */
+function lockBootstrap() {
+  return `
+(function () {
+  const TOKEN_KEY = 'unl_admin_token';
+  const vaultEl = document.getElementById('panelVault');
+  const errEl = document.getElementById('lockErr');
+  const input = document.getElementById('lockToken');
+  const btn = document.getElementById('lockBtn');
+
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function deriveKey(password, salt, iter) {
+    const enc = new TextEncoder();
+    const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: salt, iterations: iter, hash: 'SHA-256' },
+      base,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+  }
+
+  async function unlock(password) {
+    const payload = JSON.parse(vaultEl.textContent);
+    const key = await deriveKey(password, b64ToBytes(payload.salt), payload.iter || 120000);
+    const iv = b64ToBytes(payload.iv);
+    const data = b64ToBytes(payload.data);
+    const tag = b64ToBytes(payload.tag);
+    const packed = new Uint8Array(data.length + tag.length);
+    packed.set(data, 0);
+    packed.set(tag, data.length);
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv }, key, packed);
+    const plain = new TextDecoder().decode(plainBuf);
+    sessionStorage.setItem(TOKEN_KEY, password);
+    document.open();
+    document.write(plain);
+    document.close();
+  }
+
+  async function tryStored() {
+    const stored = sessionStorage.getItem(TOKEN_KEY) || '';
+    if (!stored) return;
+    try {
+      await unlock(stored);
+    } catch (_) {
+      sessionStorage.removeItem(TOKEN_KEY);
+    }
+  }
+
+  btn.onclick = async function () {
+    errEl.textContent = '';
+    const value = (input.value || '').trim();
+    if (!value) { errEl.textContent = 'Token required'; return; }
+    btn.disabled = true;
+    try {
+      await unlock(value);
+    } catch (e) {
+      errEl.textContent = 'Could not unlock — wrong token or damaged vault.';
+      btn.disabled = false;
+    }
+  };
+  input.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') btn.click();
+  });
+  tryStored();
+})();
+`;
+}
+
+function lockedPage(vaultJson) {
+  const safeJson = JSON.stringify(vaultJson).replace(/</g, '\\u003c');
+  const main = `
+    <section class="card login" id="lockView">
+      <div>
+        <div class="label muted">Encrypted admin panel</div>
+        <h2 style="margin:4px 0 0">Unlock with admin token</h2>
+      </div>
+      <label>Admin token
+        <input id="lockToken" type="password" autocomplete="off" placeholder="Paste admin token" />
+      </label>
+      <button type="button" id="lockBtn">Unlock panel</button>
+      <div class="err" id="lockErr"></div>
+      <p class="muted">Page body is AES-256-GCM encrypted. The same <code>UNL_ADMIN_TOKEN</code> unlocks the UI and authorizes API calls.</p>
+    </section>
+    <script type="application/json" id="panelVault">${safeJson}</script>
+  `;
+  return documentShell({
+    mainInner: main,
+    scriptInner: lockBootstrap(),
+  });
+}
+
+/**
+ * @param {{ pageKey?: string }} [opts]
+ * pageKey — usually UNL_ADMIN_TOKEN. Empty → plaintext (local/dev).
+ */
+function render(opts = {}) {
+  const pageKey = String(opts.pageKey != null ? opts.pageKey : '').trim();
+  const plain = plaintextPage();
+  if (!pageKey) return plain;
+  const vault = pageCrypto.encryptUtf8(plain, pageKey);
+  return lockedPage(vault);
+}
+
+module.exports = { render, styles, plaintextPage };

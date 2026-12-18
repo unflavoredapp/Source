@@ -2506,8 +2506,14 @@ app.use((req, _res, next) => {
   next();
 });
 
-// API identity (nginx serves the marketing site at / on ipalore.com).
-app.get(['/', '/index', '/index.html', '/v1', '/v1/'], (_req, res) => {
+// Marketing home (JS-rendered). API identity stays on /v1.
+const ipaloreHome = require('./public/www/home');
+app.get(['/', '/index', '/index.html'], (_req, res) => {
+  res.type('html').send(ipaloreHome.render({
+    botHandle: process.env.UNL_TELEGRAM_BOT || 'ipaLoreBot'
+  }));
+});
+app.get(['/v1', '/v1/'], (_req, res) => {
   res.json({
     ok: true,
     name: API_NAME,
@@ -2517,6 +2523,8 @@ app.get(['/', '/index', '/index.html', '/v1', '/v1/'], (_req, res) => {
     health: '/health',
     worker: '/v1/worker',
     panel: '/panel/',
+    home: '/',
+    decrypt: '/decrypt',
     docs: 'IL- loreID · FairPlay worker · jobs · updates · mail · admin'
   });
 });
@@ -2539,10 +2547,13 @@ app.get([
   }));
 });
 
-// Web admin panel (JS-rendered like /decrypt) — before bare `/:code` catch-all.
+// Web admin panel (JS-rendered + AES vault when UNL_ADMIN_TOKEN set).
 const ipalorePanel = require('./public/panel/panel');
 app.get(['/panel', '/panel/', '/panel/index.html'], (_req, res) => {
-  res.type('html').send(ipalorePanel.render());
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('html').send(ipalorePanel.render({
+    pageKey: ADMIN_TOKEN || process.env.UNL_PANEL_PAGE_KEY || ''
+  }));
 });
 
 // Optional boot assets (legacy a-Shell installer tree). Not linked from the

@@ -1,6 +1,8 @@
 # ipaLore License API
 
-ipaLore-native API for **loreIDs** (`IL-XXXXXX-XX`), phone FairPlay workers, decrypt jobs, updates, mail, and admin census. Hosted at `https://ipalore.com` (Node on `127.0.0.1:3010`, nginx proxies `/v1/` and related paths).
+ipaLore-native API for **loreIDs** (`IL-XXXXXX-XX`), phone FairPlay workers, decrypt jobs, updates, mail, and admin census. Hosted at `https://ipalore.com` (Node on `127.0.0.1:3010`, nginx proxies `/`, `/v1/`, `/decrypt`, `/panel/`, and related paths).
+
+Marketing `/`, `/decrypt`, and `/panel` are **JS-rendered** (`public/www/home.js`, `decrypt.js`, `panel/panel.js`). `/panel` is AES-256-GCM encrypted when `UNL_ADMIN_TOKEN` is set (unlock with the same token).
 
 Legacy `DB-` / `AS-` / `UnL-` codes still validate. Delvek / AirShare / decrypt.team marketing landings are **not** served.
 
@@ -36,7 +38,9 @@ tar -C Tools/unl-license-api -czf - --exclude=node_modules . \
 | Method | Path | Notes |
 |--------|------|-------|
 | `GET` | `/health` | Liveness |
+| `GET` | `/` | Marketing home (`public/www/home.js`) |
 | `GET` | `/v1` | API identity JSON |
+| `GET` | `/panel/` | Admin UI (AES vault when `UNL_ADMIN_TOKEN` set) |
 | `POST` | `/v1/register` | First launch loreID check-in |
 | `POST` | `/v1/heartbeat` | Census ping |
 | `POST` | `/v1/worker/heartbeat` | Armed FairPlay phone keep-alive |
@@ -49,7 +53,6 @@ tar -C Tools/unl-license-api -czf - --exclude=node_modules . \
 | `GET` | `/v1/store/versions` | App Store version history |
 | `GET` | `/updates` | App update feed |
 | `GET` | `/v1/mail` | In-app mail |
-| `GET` | `/panel/` | Admin UI rendered from `public/panel/panel.js` (`UNL_ADMIN_TOKEN`) |
 | `GET` | `/admin/users` | Census (bearer admin) |
 
 Headers: `X-IL-Code` / `X-lore-code` / `X-loreID` (also `X-AS-Code` / `X-DB-Code` for legacy).
