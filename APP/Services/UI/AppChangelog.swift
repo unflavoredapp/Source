@@ -13,6 +13,14 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.35",
+            title: "Store bag proxy identity encoding",
+            dateLabel: "2026-12-18",
+            notes: [
+                "VPS bag proxy forces Accept-Encoding: identity upstream so Apple gzip cannot break base64 plist",
+            ]
+        ),
+        Release(
             version: "4.3.34",
             title: "Store bag proxy hardened",
             dateLabel: "2026-12-18",

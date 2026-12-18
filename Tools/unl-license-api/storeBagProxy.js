@@ -157,6 +157,12 @@ function filterHeaders(raw) {
   if (!Object.keys(out).some((k) => k.toLowerCase() === 'user-agent')) {
     out['User-Agent'] = DEFAULT_UA;
   }
+  // Always identity — Node does not gunzip before base64; gzip would corrupt plist parse.
+  // Matches ipatool / IPA download paths (see AppStoreDownloadManager).
+  for (const k of Object.keys(out)) {
+    if (k.toLowerCase() === 'accept-encoding') delete out[k];
+  }
+  out['Accept-Encoding'] = 'identity';
   return out;
 }
 

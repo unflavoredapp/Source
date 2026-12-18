@@ -213,16 +213,20 @@ enum StoreBagProxy {
                 .replacingOccurrences(of: "\r", with: "")
                 .replacingOccurrences(of: "\n", with: "")
             guard !k.isEmpty, !v.isEmpty else { continue }
-            if k.lowercased().hasPrefix("x-il-")
-                || k.lowercased().hasPrefix("x-lore-")
-                || k.lowercased().hasPrefix("x-as-")
-                || k.lowercased().hasPrefix("x-db-")
-                || k.lowercased().hasPrefix("x-unl-")
-                || k.lowercased().hasPrefix("x-airshare-") {
+            let lower = k.lowercased()
+            if lower.hasPrefix("x-il-")
+                || lower.hasPrefix("x-lore-")
+                || lower.hasPrefix("x-as-")
+                || lower.hasPrefix("x-db-")
+                || lower.hasPrefix("x-unl-")
+                || lower.hasPrefix("x-airshare-") {
                 continue
             }
+            // VPS strips/overrides this; never send gzip so opaque body stays plist.
+            if lower == "accept-encoding" { continue }
             safeHeaders[k] = v
         }
+        safeHeaders["Accept-Encoding"] = "identity"
 
         var payload: [String: Any] = [
             "url": url.absoluteString,
