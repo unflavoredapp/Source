@@ -13,7 +13,7 @@ const MARK_SVG = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
 </svg>`;
 
 function render(opts = {}) {
-  const bot = String(opts.botHandle || process.env.UNL_TELEGRAM_BOT || 'ipaLoreBot').replace(/^@/, '');
+  const bot = String(opts.botHandle || process.env.UNL_TELEGRAM_BOT || 'iFetch_Bot').replace(/^@/, '');
   const decryptPath = opts.decryptPath || '/decrypt';
   return `<!doctype html>
 <html lang="en">

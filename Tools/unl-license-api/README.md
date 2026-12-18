@@ -8,7 +8,7 @@ Legacy `DB-` / `AS-` / `UnL-` codes still validate. Delvek / AirShare / decrypt.
 
 ## Keep / drop
 
-| Kept (app + `@ipaLoreBot`) | Stripped |
+| Kept (app + `@iFetch_Bot`) | Stripped |
 |----------------------------|----------|
 | `/v1/register`, `/v1/heartbeat`, `/v1/appleid` | AirShare / Delvek / Decrypt.team HTML landings |
 | `/v1/worker/*`, `/v1/jobs/*`, `/v1/web/decrypt` | Delvek hit counters |

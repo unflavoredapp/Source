@@ -2510,7 +2510,7 @@ app.use((req, _res, next) => {
 const ipaloreHome = require('./public/www/home');
 app.get(['/', '/index', '/index.html'], (_req, res) => {
   res.type('html').send(ipaloreHome.render({
-    botHandle: process.env.UNL_TELEGRAM_BOT || 'ipaLoreBot'
+    botHandle: process.env.UNL_TELEGRAM_BOT || 'iFetch_Bot'
   }));
 });
 app.get(['/v1', '/v1/'], (_req, res) => {

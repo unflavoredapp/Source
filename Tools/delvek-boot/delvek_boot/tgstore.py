@@ -760,7 +760,7 @@ class StoreBot:
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@", 1)[0].lower()
         if cmd == "/start":
-            # Deep-link from ipaLore Settings: t.me/ipaLoreBot?start=IL_XXXXXX_XX
+            # Deep-link from ipaLore Settings: t.me/iFetch_Bot?start=IL_XXXXXX_XX
             payload = arg.strip()
             if payload:
                 self._link_lore_from_payload(chat, payload)

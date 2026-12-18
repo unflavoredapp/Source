@@ -5,7 +5,7 @@ Static pages for `ipalore.com` and the local `app_server.py` (hit counter, repo 
 ## Admin console
 
 - URL: `https://ipalore.com/admin`
-- Reads `@ipaLoreBot` activity from `/var/lib/ipalore-store-bot/xip/stats.json`
+- Reads `@iFetch_Bot` activity from `/var/lib/ipalore-store-bot/xip/stats.json`
 - Auth: `ADMIN_PASSWORD` / `ADMIN_TOKEN` in `/opt/ipalore/secrets/admin.env`
 - Event kinds: `DOWNLOAD OK/FAIL`, `DECRYPT OK/FAIL`, `PROXY RETRY`, `TRANSFERRED`, `STORE URL`, `COMMAND`
 - Each log row shows `@user · N decrypts`; user list sorts by activity with decrypt counts
