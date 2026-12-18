@@ -697,29 +697,23 @@ class StoreBot:
         )
 
     def _public_welcome_text(self) -> str:
-        # Unicode flags render as animated flag stickers on Telegram iOS/Android.
-        # Telegram has no text-align; pad so the brand reads centered.
-        free = tg_status.free_emoji()
+        # Unicode flags render as animated stickers on Telegram iOS/Android.
         brand = brand_tag()
-        pad = max(0, (22 - len(brand)) // 2)
         lines = [
-            f"{free}",
-            f"<pre>{' ' * pad}{brand}</pre>",
-            f"{free}",
+            f"<b>{brand}</b>",
             "Paste an <code>apps.apple.com</code> URL",
             "🔢 → pick a version",
-            "🔓 → decrypt",
+            "🔓 → FairPlay decrypt",
             "📦 → get your IPA",
             "",
         ]
         if open_decrypt_mode():
-            lines.append(f"{free} Open decrypt · no VIP gate")
+            lines.append("Open decrypt · no VIP gate")
         else:
-            lines.append(f"{free} Free decrypts up to 4GB | rate 5 decrypts")
-            lines.append(f"{free} Free · No VIP")
+            lines.append("Free decrypts · up to 4GB · rate limit 5")
         lines.extend([
             "We support",
-            "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇳🇬🇹🇷🇯🇵🇨🇦🇮🇳🇫🇷🇰🇼",
+            "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇮🇹🇹🇷🇯🇵🇨🇦🇵🇹🇫🇷🇰🇼",
         ])
         return "\n".join(lines)
 
