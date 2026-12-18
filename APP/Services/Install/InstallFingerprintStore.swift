@@ -69,7 +69,7 @@ struct InstallFingerprintLog: Codable, Equatable {
         ]
     }
 
-    /// Collapse any longer minted form down to `DB-XXXXXX-XX` (or legacy `AS-…` / `UnL-…`).
+    /// Collapse any longer minted form down to `IL-XXXXXX-XX` (or legacy `DB-…` / `AS-…` / `UnL-…`).
     func normalized() -> InstallFingerprintLog {
         let short = Self.shortCode(from: code) ?? code
         guard short != code || short != core else { return self }
@@ -124,18 +124,19 @@ struct InstallFingerprintLog: Codable, Equatable {
     }
 
     static func shortCode(from value: String) -> String? {
-        // DB-XXXXXX-XX (current) · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX
+        // IL-XXXXXX-XX (current) · DB-XXXXXX-XX · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX
         let parts = value.split(separator: "-").map(String.init)
         guard parts.count >= 2 else { return nil }
         let rawPrefix = parts[0].uppercased()
 
-        if rawPrefix == "DB" {
-            // DB-EGXLBK-00
+        if rawPrefix == "IL" || rawPrefix == "DB" {
+            // IL-EGXLBK-00 / DB-EGXLBK-00 — normalize brand mint to IL-
             guard parts.count >= 3 else { return nil }
             let a = String(parts[1].prefix(6)).uppercased()
             let b = String(parts[2].prefix(2)).uppercased()
             guard a.count == 6, b.count == 2 else { return nil }
-            return "DB-\(a)-\(b)"
+            let prefix = AirShareBrand.licenseCodePrefix.uppercased()
+            return "\(prefix)-\(a)-\(b)"
         }
 
         guard parts.count >= 4 else { return nil }
@@ -690,7 +691,7 @@ final class InstallFingerprintStore: ObservableObject {
     // MARK: - Mint
 
     private static func mint() -> InstallFingerprintLog {
-        // Two random seeds → sealed into DB-XXXXXX-XX (e.g. DB-EGXLBK-00).
+        // Two random seeds → sealed into IL-XXXXXX-XX (e.g. IL-EGXLBK-00).
         let seedA = randomHex(bytes: 4)
         let seedB = randomHex(bytes: 4)
         let head = String(randomHex(bytes: 3).prefix(6)) // XXXXXX
