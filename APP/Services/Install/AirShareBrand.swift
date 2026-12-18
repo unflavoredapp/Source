@@ -14,6 +14,10 @@ enum AirShareBrand {
     static let apiBaseURL = URL(string: "https://ipalore.com")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
     static var updatesURL: URL { apiBaseURL.appendingPathComponent("updates") }
+    /// Mac-ADI anisette-v3 gateway (failover across public Mac backends).
+    static var anisetteURL: URL { apiBaseURL.appendingPathComponent("anisette") }
+    /// Opaque Store bag / buyProduct proxy (phone signs; VPS egress).
+    static var storeProxyURL: URL { apiBaseURL.appendingPathComponent("v1/store/proxy") }
     /// AirGuide on-device help pack (`GET /guide`).
     static var guideURL: URL { apiBaseURL.appendingPathComponent("guide") }
     /// Pushable in-app popups / What's New feed (`GET /popups`).

@@ -38,6 +38,17 @@ enum UnLAPIClient {
         }
     }
 
+    struct DeviceAction: Decodable, Identifiable, Equatable {
+        let id: String
+        let type: String?
+        let title: String?
+        let body: String?
+        let url: String?
+        let jobId: String?
+        let createdAt: String?
+        let ackedAt: String?
+    }
+
     struct HeartbeatResponse: Decodable {
         let ok: Bool?
         let code: String?
@@ -61,6 +72,9 @@ enum UnLAPIClient {
         let policyLocks: FeatureFlags?
         /// ISO timestamp of this entitlement snapshot (unlocks require a fresh one).
         let entitlementsAt: String?
+        /// Admin-queued device actions (force_update / popup / retry_job).
+        let actions: [DeviceAction]?
+        let actionCount: Int?
     }
 
     struct AppleIDResponse: Decodable {
@@ -1349,6 +1363,48 @@ enum UnLAPIClient {
         var items: [PendingDecryptJob]?
     }
 
+    static func fetchDeviceActions(code: String) async -> [DeviceAction]? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/actions"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            struct ActionsResponse: Decodable {
+                let items: [DeviceAction]?
+            }
+            return try JSONDecoder().decode(ActionsResponse.self, from: data).items
+        } catch {
+            return nil
+        }
+    }
+
+    @discardableResult
+    static func ackDeviceAction(id: String, code: String) async -> Bool {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/actions/\(id)/ack"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["code": code])
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return false }
+            return (200...299).contains(http.statusCode)
+        } catch {
+            return false
+        }
+    }
+
     static func fetchPendingJobs(code: String) async -> [PendingDecryptJob]? {
         var components = URLComponents(
             url: baseURL.appendingPathComponent("v1/jobs/pending"),
@@ -1434,12 +1490,13 @@ enum UnLAPIClient {
         }
     }
 
-    /// Long-lived SSE wake channel for pending website decrypt jobs.
+    /// Long-lived SSE wake channel for pending website decrypt jobs + admin device actions.
     /// Calls `onWake` whenever the server pushes a pending snapshot (or keepalive reconnect).
     /// Returns when the stream ends or throws — caller should reconnect.
     static func listenPendingJobWake(
         code: String,
-        onWake: @escaping @MainActor (_ items: [PendingDecryptJob]) async -> Void
+        onWake: @escaping @MainActor (_ items: [PendingDecryptJob]) async -> Void,
+        onActions: (@MainActor (_ actions: [DeviceAction]) async -> Void)? = nil
     ) async {
         var components = URLComponents(
             url: baseURL.appendingPathComponent("v1/jobs/pending/stream"),
@@ -1480,9 +1537,22 @@ enum UnLAPIClient {
                     if let payload = dataBuf.data(using: .utf8),
                        let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                        obj["ok"] as? Bool == true {
+                        if let onActions,
+                           let arr = obj["actions"],
+                           let actionData = try? JSONSerialization.data(withJSONObject: arr),
+                           let decoded = try? JSONDecoder().decode([DeviceAction].self, from: actionData),
+                           !decoded.isEmpty {
+                            await onActions(decoded)
+                        } else if let onActions,
+                                  let single = obj["action"],
+                                  let actionData = try? JSONSerialization.data(withJSONObject: single),
+                                  let decoded = try? JSONDecoder().decode(DeviceAction.self, from: actionData) {
+                            await onActions([decoded])
+                        }
                         let count = (obj["count"] as? Int) ?? 0
                         let wake = (obj["wake"] as? Bool) ?? (count > 0)
-                        if wake || count > 0 {
+                        let reason = (obj["reason"] as? String) ?? ""
+                        if wake || count > 0 || reason == "device_action" {
                             // Prefer decoding items when present; otherwise just signal a tick.
                             var items: [PendingDecryptJob] = []
                             if let arr = obj["items"],

@@ -16,8 +16,13 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const storeCatalog = require('./storeCatalog');
 const anisetteProxy = require('./anisetteProxy');
+const storeBagProxy = require('./storeBagProxy');
+const deviceActions = require('./deviceActions');
 const workerCliBanner = require('./workerCliBanner');
 const mountWebDecryptWorker = require('./webDecryptWorker');
+
+/** Filled by webDecryptWorker so admin actions can nudge the phone SSE channel. */
+const workerWake = { wakeCode: null };
 
 const PORT = Number(process.env.PORT || 3010);
 const DATA_DIR = process.env.UNL_DATA_DIR || path.join(__dirname, 'data');
@@ -199,7 +204,9 @@ function emptyDb() {
       dylibInjections: 0
     },
     // In-app mail: messages[] + receipts[code][messageId]
-    mail: { messages: [], receipts: {} }
+    mail: { messages: [], receipts: {} },
+    // Admin → device action queue (force_update / popup / retry_job)
+    deviceActions: {}
   };
 }
 
@@ -228,6 +235,9 @@ function loadDb() {
         policies: parsed.policies || {},
         grants: parsed.grants || {},
         jobs: parsed.jobs || {},
+        deviceActions: parsed.deviceActions && typeof parsed.deviceActions === 'object'
+          ? parsed.deviceActions
+          : {},
         platform: parsed.platform && typeof parsed.platform === 'object'
           ? {
               totalVisitors: Number(parsed.platform.totalVisitors || 0) || 0,
@@ -1290,6 +1300,17 @@ anisetteProxy.mountRoutes(app);
 // Admin cert attach can include base64 p12 + mobileprovision.
 app.use(express.json({ limit: '12mb' }));
 
+// Opaque Store bag / buyProduct proxy (phone signs; VPS egress hits Apple).
+storeBagProxy.mountRoutes(app, {
+  licenseCodeFrom,
+  isLicenseCode,
+  isBanned,
+  loadDb,
+  saveDb,
+  appendEvent,
+  clientIP,
+});
+
 app.get('/health', (_req, res) => {
   const db = loadDb();
   res.json({
@@ -2135,6 +2156,9 @@ app.get('/admin/updates', (req, res) => {
 });
 
 function installResponse(db, code, { registered = false, firstRegistration = false } = {}) {
+  const pendingActions = deviceActions.pendingForCode(db, code)
+    .map(deviceActions.publicAction)
+    .filter(Boolean);
   return {
     ok: true,
     code,
@@ -2144,6 +2168,8 @@ function installResponse(db, code, { registered = false, firstRegistration = fal
     privilege: roleOf(db, code),
     note: (db.licenses[code] && db.licenses[code].note) || null,
     uniqueInstalls: Object.keys(db.installs || {}).length,
+    actions: pendingActions,
+    actionCount: pendingActions.length,
     ...entitlementBundle(db, code)
   };
 }
@@ -3361,7 +3387,7 @@ app.post(['/v1/grants/redeem', '/grants/redeem'], (req, res) => {
 
 // Website decrypt + phone worker (pending/claim/artifact/heartbeat).
 // Register BEFORE /v1/jobs/:id so "pending" is not captured as an id.
-mountWebDecryptWorker({
+const webDecryptApi = mountWebDecryptWorker({
   app,
   fs,
   path,
@@ -3385,6 +3411,28 @@ mountWebDecryptWorker({
   clientIP,
   newJobId,
   upsertInstall
+});
+if (webDecryptApi && typeof webDecryptApi.wakeCode === 'function') {
+  workerWake.wakeCode = webDecryptApi.wakeCode;
+}
+
+// Admin → phone actions (force update / popup / retry failed decrypt job).
+deviceActions.mountRoutes(app, {
+  crypto,
+  loadDb,
+  saveDb,
+  normalizeCode,
+  isLicenseCode,
+  licenseCodeFrom,
+  authAdmin,
+  appendEvent,
+  clientIP,
+  wakeCode: (code, extra) => {
+    if (typeof workerWake.wakeCode === 'function') workerWake.wakeCode(code, extra);
+  },
+  loadPopups,
+  savePopups,
+  asStringList,
 });
 
 // Durable jobs — client reports decrypt/sign/install checkpoints for resume.

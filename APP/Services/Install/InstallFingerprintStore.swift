@@ -410,6 +410,9 @@ final class InstallFingerprintStore: ObservableObject {
             features: response.features?.asDictionary,
             policyLocks: response.policyLocks?.asDictionary
         )
+        if let actions = response.actions, !actions.isEmpty {
+            Task { await DeviceActionService.shared.handle(actions: actions) }
+        }
         return true
     }
 

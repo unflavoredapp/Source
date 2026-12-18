@@ -150,6 +150,29 @@ final class InAppPopupStore: ObservableObject {
         )
     }
 
+    /// Immediate admin-pushed sheet (also used when action arrives over SSE before /popups refresh).
+    func enqueueAdminPopup(id: String, title: String, body: String, url: URL? = nil) {
+        guard !id.isEmpty, !seenIDs.contains(id) else { return }
+        guard pending?.id != id, !queue.contains(where: { $0.id == id }) else { return }
+        let notes = body
+            .components(separatedBy: CharacterSet.newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        queue.insert(
+            PresentedPopup(
+                id: id,
+                title: title.isEmpty ? AirShareBrand.displayName : title,
+                heading: title.isEmpty ? AirShareBrand.displayName : title,
+                subtitle: nil,
+                notes: notes.isEmpty ? [body] : notes,
+                url: url,
+                source: .remote
+            ),
+            at: 0
+        )
+        presentNext()
+    }
+
     private func enqueueRemote(_ popups: [RemotePopup]) {
         let appVersion = UpdateChecker.shared.currentVersion
         let fingerprint = InstallFingerprintStore.shared
