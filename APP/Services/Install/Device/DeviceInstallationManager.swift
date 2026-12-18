@@ -147,7 +147,10 @@ final class DeviceInstallationManager: ObservableObject {
             try Task.checkCancellation()
             guard isCurrent() else { throw CancellationError() }
             if self.needsConnectionRecovery {
-                self.configuredMode = nil
+                // Cellular-native: keep session when mode still matches (no airplane bounce).
+                if !(Self.cellularNativeInstallEnabled && self.configuredMode == mode) {
+                    self.configuredMode = nil
+                }
                 self.needsConnectionRecovery = false
             }
             try await self.prepare(mode)
@@ -236,7 +239,9 @@ final class DeviceInstallationManager: ObservableObject {
             }
             try Task.checkCancellation()
             if self.needsConnectionRecovery {
-                self.configuredMode = nil
+                if !(Self.cellularNativeInstallEnabled && self.configuredMode == mode) {
+                    self.configuredMode = nil
+                }
                 self.needsConnectionRecovery = false
             }
             try await self.prepare(mode)
@@ -287,12 +292,19 @@ final class DeviceInstallationManager: ObservableObject {
         } onCancel: { operation.cancel() }
     }
 
+    /// When enabled (default), keep the local VPN/pairing session usable on cellular
+    /// so native installs don't require airplane mode.
+    static var cellularNativeInstallEnabled: Bool {
+        UserDefaults.standard.object(forKey: "APP.cellularNativeInstall") as? Bool ?? true
+    }
+
     private func prepare(_ mode: DeviceConnectionMode) async throws {
         if let setupFailure { throw setupFailure }
         // VPN status can change when cellular returns even while established
         // native streams keep working. Preserve that session for later apps,
         // just as Manual Setup does. An actual install error requests recovery
         // after active leases drain; status alone must not discard the tunnel.
+        // Cellular-native mode (default) keeps a ready session without airplane mode.
         if configuredMode == mode { return }
         phase = .connecting
         do {

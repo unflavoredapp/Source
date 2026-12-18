@@ -215,10 +215,15 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Used to unlock hidden signing records and the signing library.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Local network access is required for native device pairing and for the temporary OTA install server.</string>
+	<string>Local network access is required for native device pairing, Wi‑Fi IPA transfer between nearby phones, and the temporary OTA install server.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>ipaLore can use a low-power location pulse to keep installs and decrypt jobs alive while the app is in the background.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>ipaLore optionally uses background location (significant-change / ultra-low power) so native installs and decrypt can finish after you leave the app — never for tracking.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_remotepairing-pairable-host._tcp</string>
+		<string>_ipalore-ipa._tcp</string>
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
@@ -233,6 +238,7 @@
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
+		<string>location</string>
 		<string>remote-notification</string>
 	</array>
 	<key>UIFileSharingEnabled</key>

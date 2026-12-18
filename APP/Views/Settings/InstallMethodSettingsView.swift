@@ -23,6 +23,9 @@ struct InstallMethodSettingsView: View {
     @AppStorage(AppAutoUpdater.certRefreshKey) private var certRefresh = false
     @AppStorage("APP.uploadChunkMB") private var chunkMB = 4
     @AppStorage(BackgroundKeepAlive.enabledKey) private var keepAlive = true
+    @AppStorage(BackgroundKeepAlive.locationKeepAliveKey) private var locationKeepAlive = false
+    @AppStorage("APP.autoInstallAfterSign") private var autoInstallAfterSign = false
+    @AppStorage("APP.cellularNativeInstall") private var cellularNativeInstall = true
     @AppStorage(BackgroundKeepAlive.songTitleKey) private var songTitle = ""
     @ObservedObject private var keepAliveEngine = BackgroundKeepAlive.shared
     @ObservedObject private var appStoreCtl = AppStoreCtl.shared
@@ -133,6 +136,9 @@ struct InstallMethodSettingsView: View {
                 }
                 chunkCard
                 keepAliveCard
+                locationKeepAliveCard
+                autoInstallCard
+                cellularNativeCard
                 songCard
                 StorageCleanCard()
                     .environmentObject(themeManager)
@@ -608,8 +614,66 @@ struct InstallMethodSettingsView: View {
                         RemoteDecryptWorker.shared.setEnabled(true)
                     } else if !on {
                         BackgroundKeepAlive.shared.end(BackgroundKeepAlive.webDecryptHoldID)
+                        locationKeepAlive = false
+                        BackgroundKeepAlive.shared.refreshLocationPulse()
                     }
                 }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(panel))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(hairline, lineWidth: 1))
+    }
+
+    private var locationKeepAliveCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "location.north.line.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(accent)
+                .frame(width: 38, height: 38)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Location keep-alive").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                Text("Ultra-low-power location pulse while installs/decrypts run").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Toggle("", isOn: $locationKeepAlive).labelsHidden().tint(accent)
+                .disabled(!keepAlive)
+                .onChange(of: locationKeepAlive) { _ in
+                    BackgroundKeepAlive.shared.refreshLocationPulse()
+                }
+        }
+        .padding(14)
+        .opacity(keepAlive ? 1 : 0.45)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(panel))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(hairline, lineWidth: 1))
+    }
+
+    private var autoInstallCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.down.app.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(accent)
+                .frame(width: 38, height: 38)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Auto-install after sign").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                Text("Synced with Sign sheet · prompt install when signing finishes").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Toggle("", isOn: $autoInstallAfterSign).labelsHidden().tint(accent)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(panel))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(hairline, lineWidth: 1))
+    }
+
+    private var cellularNativeCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "antenna.radiowaves.left.and.right").font(.system(size: 17, weight: .semibold)).foregroundStyle(accent)
+                .frame(width: 38, height: 38)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Cellular native install").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                Text("Keep the local VPN session when you’re on data — no airplane mode").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Toggle("", isOn: $cellularNativeInstall).labelsHidden().tint(accent)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(panel))

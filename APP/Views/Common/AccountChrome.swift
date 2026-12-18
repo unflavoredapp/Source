@@ -300,6 +300,10 @@ struct AccountDropdownPanel: View {
                     compactStat("\(history.records.count)", "total")
                 }
 
+                if !appStore.otherAccounts().isEmpty {
+                    quickAccountSwitcher
+                }
+
                 signedInActionGrid
 
                 Text(fingerprint.log.bundleID)
@@ -398,6 +402,51 @@ struct AccountDropdownPanel: View {
                 .accessibilityLabel("sign_out".localized)
             }
             .padding(.top, 2)
+        }
+    }
+
+    private var quickAccountSwitcher: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Switch Apple ID")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.secondary)
+            ForEach(appStore.otherAccounts(), id: \.email) { account in
+                Button {
+                    SoundEffects.play(.tap)
+                    appStore.switchToAccount(account)
+                } label: {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(themeManager.accentColor.opacity(0.2))
+                            .frame(width: 28, height: 28)
+                            .overlay(
+                                Text(String(account.email.prefix(1)).uppercased())
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(themeManager.accentColor)
+                            )
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(account.email)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(account.countryCode.uppercased())
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(themeManager.accentColor.opacity(0.85))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.06))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 

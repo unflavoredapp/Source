@@ -35,7 +35,7 @@ struct SignView: SwiftUI.View {
     @State private var useTargetProfiles = false
     @State private var extensionChoices: [String: ExtensionCredentialChoice] = [:]
     @State private var showExtensionCredentials = false
-    @State private var autoInstallAfterSign = true
+    @AppStorage("APP.autoInstallAfterSign") private var autoInstallAfterSign = false
     @State private var didAutoInstall = false
     @State private var didSeedDefaultInjection = false
     @State private var isLoadingIPA = false
