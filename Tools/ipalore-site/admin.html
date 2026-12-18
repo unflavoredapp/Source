@@ -222,6 +222,62 @@
       border-color: rgba(255,69,58,0.28);
       background: rgba(255,69,58,0.08);
     }
+    .chip.warn {
+      color: #ff9f0a;
+      border-color: rgba(255,159,10,0.28);
+      background: rgba(255,159,10,0.08);
+    }
+    .chip.job {
+      color: #64d2ff;
+      border-color: rgba(100,210,255,0.28);
+      background: rgba(100,210,255,0.08);
+    }
+    .who .decrypts {
+      color: var(--accent);
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 0.78rem;
+      margin-left: 6px;
+    }
+    .timeline {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.02);
+      display: grid;
+      gap: 6px;
+    }
+    .timeline .step {
+      display: grid;
+      grid-template-columns: 14px 1fr;
+      gap: 8px;
+      align-items: start;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .timeline .step .mark {
+      width: 8px;
+      height: 8px;
+      margin-top: 4px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.25);
+    }
+    .timeline .step.ok .mark { background: var(--accent); }
+    .timeline .step.bad .mark { background: var(--danger); }
+    .timeline .step strong {
+      color: var(--text);
+      font-weight: 650;
+      display: block;
+    }
+    details.tl > summary {
+      cursor: pointer;
+      list-style: none;
+      color: var(--muted);
+      font: 600 0.72rem/1.2 var(--mono);
+      margin-top: 8px;
+    }
+    details.tl > summary::-webkit-details-marker { display: none; }
     .login {
       max-width: 360px;
       margin: 18vh auto 0;
@@ -383,9 +439,11 @@
         ["Users", totals.users || 0],
         ["Messages", totals.messages || 0],
         ["Downloads", totals.downloads || 0],
+        ["Decrypts", totals.decrypts || 0],
         ["Success", totals.successes || 0],
         ["Failed", totals.failures || 0],
-        ["Chats", totals.chats || (data.chats || []).length],
+        ["Proxy retries", totals.proxyRetries || 0],
+        ["Transfers", totals.transfers || 0],
       ];
       document.getElementById("metrics").innerHTML = metrics.map(([k, v]) => `
         <div class="metric"><div class="k">${k.toUpperCase()}</div><div class="v">${esc(v)}</div></div>
@@ -403,10 +461,10 @@
             <div class="user">
               <div class="name">
                 <span>${esc(displayName(c))}</span>
-                <span class="count">${esc(c.uses || 0)}×</span>
+                <span class="count">${esc(c.decrypts || 0)} decrypts</span>
               </div>
               <div class="meta mono">id ${esc(c.chatId || "")}</div>
-              <div class="meta">Downloads ${esc(c.downloads || 0)} · ok ${esc(c.successes || 0)} · fail ${esc(c.failures || 0)}</div>
+              <div class="meta">Downloads ${esc(c.downloads || 0)} · ok ${esc(c.successes || 0)} · fail ${esc(c.failures || 0)} · uses ${esc(c.uses || 0)}</div>
               ${c.lastText ? `<div class="last">${esc(c.lastText)}</div>` : ""}
             </div>
           `).join("")
@@ -422,6 +480,10 @@
       const k = String(kind || "event").toLowerCase();
       if (k === "download_ok") return { label: "DOWNLOAD OK", cls: "" };
       if (k === "download_fail") return { label: "DOWNLOAD FAIL", cls: "fail" };
+      if (k === "decrypt_ok") return { label: "DECRYPT OK", cls: "" };
+      if (k === "decrypt_fail") return { label: "DECRYPT FAIL", cls: "fail" };
+      if (k === "proxy_retry") return { label: "PROXY RETRY", cls: "url" };
+      if (k === "transferred") return { label: "TRANSFERRED", cls: "cmd" };
       if (k === "command") return { label: "COMMAND", cls: "cmd" };
       if (k === "store_url") return { label: "STORE URL", cls: "url" };
       if (k === "message") return { label: "MESSAGE", cls: "" };
@@ -445,12 +507,32 @@
       }
     }
 
+    function renderTimeline(steps) {
+      if (!Array.isArray(steps) || !steps.length) return "";
+      const rows = steps.map((s) => {
+        const ok = s.ok === true;
+        const bad = s.ok === false;
+        const cls = ok ? "ok" : (bad ? "bad" : "");
+        return `<div class="step ${cls}"><span class="mark"></span><div>
+          <strong>${esc(s.step || "")}</strong>
+          ${s.detail ? esc(s.detail) : ""}
+        </div></div>`;
+      }).join("");
+      return `<details class="tl"><summary>Timeline · ${steps.length} steps</summary>
+        <div class="timeline">${rows}</div></details>`;
+    }
+
     function renderLog(e) {
       const meta = kindMeta(e.kind);
-      const who = e.username ? "@" + e.username
+      const whoBase = e.username ? "@" + e.username
         : (e.chatId != null ? "chat " + e.chatId : "—");
+      const decryptN = e.decrypts != null ? Number(e.decrypts) : null;
+      const who = decryptN != null && !Number.isNaN(decryptN)
+        ? `${esc(whoBase)}<span class="decrypts">${esc(decryptN)} decrypts</span>`
+        : esc(whoBase);
       const title = e.title || "";
-      const isDownload = String(e.kind || "").startsWith("download_");
+      const kind = String(e.kind || "");
+      const isDownload = kind.startsWith("download_");
       const chips = [];
       if (e.duration) {
         chips.push(`<span class="chip dur">${esc(e.duration)}</span>`);
@@ -465,25 +547,28 @@
       }
       if (e.loreCode) chips.push(`<span class="chip">${esc(e.loreCode)}</span>`);
       if (e.adam) chips.push(`<span class="chip">id ${esc(e.adam)}</span>`);
-      if (!isDownload && !chips.length && e.kind === "download_fail") {
+      if (e.jobId) chips.push(`<span class="chip job">${esc(e.jobId)}</span>`);
+      if (e.sha256) {
+        chips.push(`<span class="chip" title="${esc(e.sha256)}">sha ${esc(String(e.sha256).slice(0, 12))}…</span>`);
+      }
+      if (e.failReason) chips.push(`<span class="chip fail">${esc(e.failReason)}</span>`);
+      if (kind === "proxy_retry") chips.push(`<span class="chip warn">retry</span>`);
+      if (!isDownload && !chips.length && kind === "download_fail") {
         chips.push(`<span class="chip fail">failed</span>`);
       }
-      const primary = isDownload
+      const primary = (isDownload || kind.startsWith("decrypt_") || kind === "transferred")
         ? (title || e.text || "")
         : (e.text || "");
-      const secondary = isDownload && title && e.text && e.text !== title
-        ? "" // structured chips cover the rest; avoid duplicating the summary line
-        : "";
       return `
         <div class="log">
           <div class="head">
             <span class="kind ${meta.cls}">${esc(meta.label)}</span>
             <span class="when" title="${esc(e.at || "")}">${esc(formatWhen(e.at))}</span>
           </div>
-          <div class="who">${esc(who)}</div>
+          <div class="who">${who}</div>
           ${primary ? `<div class="body">${esc(primary)}</div>` : ""}
-          ${secondary ? `<div class="body">${esc(secondary)}</div>` : ""}
           ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
+          ${renderTimeline(e.timeline)}
         </div>
       `;
     }

@@ -1301,8 +1301,12 @@ class StoreBot:
         deliver: Path | None = None,
         size_bytes: int | None = None,
         lore_code: str = "",
+        job_id: str = "",
+        sha256: str = "",
+        fail_reason: str = "",
+        timeline: list | None = None,
     ) -> None:
-        """Write a rich admin-console download event (duration, size, path)."""
+        """Write a rich admin-console download event (duration, size, path, job)."""
         bytes_out = size_bytes
         if bytes_out is None and deliver is not None:
             try:
@@ -1310,6 +1314,15 @@ class StoreBot:
                     bytes_out = int(deliver.stat().st_size)
             except OSError:
                 bytes_out = None
+        digest = (sha256 or "").strip().lower()
+        if not digest and ok and deliver is not None:
+            try:
+                if deliver.is_file():
+                    from .storefetch import sha256_file
+
+                    digest = sha256_file(deliver)
+            except Exception:
+                digest = ""
         bot_stats.record_download(
             chat_id=chat,
             adam=adam,
@@ -1322,7 +1335,43 @@ class StoreBot:
             size_bytes=bytes_out,
             path=path,
             lore_code=lore_code,
+            job_id=job_id,
+            sha256=digest,
+            fail_reason=fail_reason,
+            timeline=timeline,
         )
+
+    def _timeline_step(
+        self,
+        timeline: list,
+        step: str,
+        *,
+        detail: str = "",
+        ok: bool | None = None,
+    ) -> None:
+        row: dict = {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "step": step,
+            "detail": detail,
+        }
+        if ok is not None:
+            row["ok"] = bool(ok)
+        timeline.append(row)
+
+    def _check_decrypt_quota(self, chat: int) -> bool:
+        """Reject abusive chats when STORE_BOT_DECRYPT_LIMIT is set. Admins bypass."""
+        if store_accounts.is_admin_chat(chat) or open_decrypt_mode():
+            return True
+        allowed, used, limit = bot_stats.check_decrypt_limit(chat, root=self.data_root)
+        if allowed:
+            return True
+        window_h = (os.environ.get("STORE_BOT_DECRYPT_WINDOW_H") or "24").strip() or "24"
+        self.emit(Outgoing(
+            chat,
+            f"Decrypt limit reached ({used}/{limit} in {window_h}h). "
+            "Try again later, or ask an operator to raise STORE_BOT_DECRYPT_LIMIT.",
+        ))
+        return False
 
     def _link_lore_from_payload(self, chat: int, payload: str) -> None:
         try:
@@ -1383,6 +1432,8 @@ class StoreBot:
         version_id: str = "",
         version_string: str = "",
     ) -> None:
+        if not self._check_decrypt_quota(chat):
+            return
         candidates = self.pool.pick_for_country(country)
         if not candidates and ipadecrypt_fetch.decrypt_mode() != "appstorectl":
             self.emit(Outgoing(chat, self._no_pool_account_message(chat, country)))
@@ -1505,6 +1556,17 @@ class StoreBot:
                 size_n = int(cached_size) if cached_size is not None else None
             except (TypeError, ValueError):
                 size_n = None
+            job_id = f"cache-{adam}-{version}-{chat}"
+            bot_stats.record_transfer(
+                chat_id=chat,
+                detail=app_name or adam,
+                adam=adam,
+                version=version,
+                size_bytes=size_n,
+                path="cache",
+                job_id=job_id,
+                root=self.data_root,
+            )
             self._note_download(
                 chat,
                 adam=adam,
@@ -1515,6 +1577,15 @@ class StoreBot:
                 country=country,
                 path="cache",
                 size_bytes=size_n,
+                job_id=job_id,
+                timeline=[
+                    {
+                        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        "step": "Channel cache",
+                        "detail": "Copied existing IPA",
+                        "ok": True,
+                    }
+                ],
             )
             return True
         except Exception as e:
@@ -1657,6 +1728,8 @@ class StoreBot:
     ) -> None:
         stamp = int(time.time())
         started_at = time.time()
+        job_id = f"{adam}-{chat}-{stamp}"
+        timeline: list[dict] = []
         card = lookup_app_card(adam, country)
         phone_code = self._phone_code_for(chat)
         phone_path = self._wants_phone_decrypt(chat)
@@ -1667,6 +1740,12 @@ class StoreBot:
         )
         status = tg_status.StatusPanel(chat, self.emit, steps=steps)
         try:
+            self._timeline_step(
+                timeline,
+                "Request accepted",
+                detail=source_url or f"adam {adam}",
+                ok=True,
+            )
             versions = card.get("versions") if isinstance(card.get("versions"), list) else []
             if not versions:
                 versions = lookup_app_versions(adam, country=country)
@@ -1689,6 +1768,12 @@ class StoreBot:
             if version:
                 title = f"{title} · v{version}"
             status.start(title)
+            self._timeline_step(
+                timeline,
+                "Catalog resolved",
+                detail=title,
+                ok=True,
+            )
 
             def progress(line: str) -> None:
                 step, detail = tg_status.map_progress_to_step(line)
@@ -1729,6 +1814,7 @@ class StoreBot:
                 decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
                 status.set_step(0, detail="AppStoreCTL…")
                 try:
+                    decrypt_meta: dict = {}
                     deliver = phone_decrypt.decrypt(
                         adam,
                         decrypted,
@@ -1739,6 +1825,22 @@ class StoreBot:
                         bundle_id=bundle_id,
                         decrypt_via="appstorectl",
                         code=phone_code or None,
+                        meta_out=decrypt_meta,
+                    )
+                    fp_job = str(decrypt_meta.get("jobId") or job_id)
+                    self._timeline_step(
+                        timeline, "AppStoreCTL", detail=fp_job, ok=True
+                    )
+                    bot_stats.record_decrypt(
+                        chat_id=chat,
+                        adam=adam,
+                        ok=True,
+                        detail=str(card.get("trackName") or adam),
+                        job_id=fp_job,
+                        lore_code=phone_code,
+                        path="appstorectl",
+                        duration_s=max(0.0, time.time() - started_at),
+                        root=self.data_root,
                     )
                     status.set_step(2 if phone_path else 1, detail="Uploading…")
                     self._deliver(
@@ -1749,6 +1851,7 @@ class StoreBot:
                         country=country,
                         card=card,
                     )
+                    self._timeline_step(timeline, "Delivered", ok=True)
                     status.finish(delete=True)
                     self._note_download(
                         chat,
@@ -1761,6 +1864,8 @@ class StoreBot:
                         path="appstorectl",
                         deliver=deliver,
                         lore_code=phone_code,
+                        job_id=fp_job,
+                        timeline=timeline,
                     )
                     return
                 except StoreFetchError as e:
@@ -1770,6 +1875,21 @@ class StoreBot:
                         "Arm Website Decrypt Worker on a jailbroken phone with "
                         "Prefer AppStoreCTL, keep Delvek open, then retry.\n"
                         f"{err}"
+                    )
+                    reason = bot_stats.classify_fail_reason(err, path="appstorectl")
+                    bot_stats.record_decrypt(
+                        chat_id=chat,
+                        adam=adam,
+                        ok=False,
+                        detail=err,
+                        job_id=job_id,
+                        lore_code=phone_code,
+                        path="appstorectl",
+                        fail_reason=reason,
+                        root=self.data_root,
+                    )
+                    self._timeline_step(
+                        timeline, "AppStoreCTL failed", detail=reason, ok=False
                     )
                     self._note_download(
                         chat,
@@ -1781,6 +1901,9 @@ class StoreBot:
                         country=country,
                         path="appstorectl",
                         lore_code=phone_code,
+                        job_id=job_id,
+                        fail_reason=reason,
+                        timeline=timeline,
                     )
                     return
 
@@ -1814,6 +1937,12 @@ class StoreBot:
                             self.download_fn(session, adam, dest, progress)
                     used = acc
                     self.pool.mark_success(acc.email)
+                    self._timeline_step(
+                        timeline,
+                        "IPA download",
+                        detail=f"{acc.country} storefront",
+                        ok=True,
+                    )
                     break
                 except StoreFetchError as e:
                     last_error = e
@@ -1832,6 +1961,21 @@ class StoreBot:
                         if rotate in ("1", "true", "yes", "on"):
                             rotated = self.pool.rotate_proxy(acc.email)
                             if rotated and rotated.proxy != acc.proxy:
+                                bot_stats.record_proxy_retry(
+                                    chat_id=chat,
+                                    adam=adam,
+                                    job_id=job_id,
+                                    detail=f"{acc.country} locked — rotated sticky proxy",
+                                    from_path="direct",
+                                    to_path="bag_proxy",
+                                    root=self.data_root,
+                                )
+                                self._timeline_step(
+                                    timeline,
+                                    "Proxy retry",
+                                    detail="sticky egress rotated",
+                                    ok=True,
+                                )
                                 status.set_detail(
                                     f"{acc.country} locked — rotated proxy, stopping"
                                 )
@@ -1844,6 +1988,21 @@ class StoreBot:
                                 f"{acc.country} locked/rate-limited — stopping"
                             )
                         break
+                    bot_stats.record_proxy_retry(
+                        chat_id=chat,
+                        adam=adam,
+                        job_id=job_id,
+                        detail=f"{acc.country} failed — trying next storefront",
+                        from_path="direct",
+                        to_path="pool",
+                        root=self.data_root,
+                    )
+                    self._timeline_step(
+                        timeline,
+                        "Storefront retry",
+                        detail=f"{acc.country} → next",
+                        ok=True,
+                    )
                     status.set_detail(f"{acc.country} failed — trying next…")
                     continue
             if used is None:
@@ -1854,6 +2013,8 @@ class StoreBot:
                 decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
                 try:
                     status.set_step(1, detail="FairPlay…")
+                    decrypt_meta = {}
+                    decrypt_started = time.time()
                     deliver = phone_decrypt.decrypt(
                         adam,
                         decrypted,
@@ -1863,6 +2024,25 @@ class StoreBot:
                         version_id=evid or None,
                         version_string=version or None,
                         code=phone_code or None,
+                        meta_out=decrypt_meta,
+                    )
+                    fp_job = str(decrypt_meta.get("jobId") or job_id)
+                    self._timeline_step(
+                        timeline,
+                        "FairPlay processing",
+                        detail=fp_job,
+                        ok=True,
+                    )
+                    bot_stats.record_decrypt(
+                        chat_id=chat,
+                        adam=adam,
+                        ok=True,
+                        detail=str(card.get("trackName") or adam),
+                        job_id=fp_job,
+                        lore_code=phone_code,
+                        path="phone",
+                        duration_s=max(0.0, time.time() - decrypt_started),
+                        root=self.data_root,
                     )
                     status.set_step(2, detail="Uploading…")
                     self._deliver(
@@ -1873,6 +2053,7 @@ class StoreBot:
                         country=country,
                         card=card,
                     )
+                    self._timeline_step(timeline, "DOWNLOAD OK", ok=True)
                     status.finish(delete=True)
                     self._note_download(
                         chat,
@@ -1885,6 +2066,8 @@ class StoreBot:
                         path="phone",
                         deliver=deliver,
                         lore_code=phone_code,
+                        job_id=fp_job,
+                        timeline=timeline,
                     )
                     return
                 except StoreFetchError as e:
@@ -1892,6 +2075,21 @@ class StoreBot:
                     # Phone already decrypted — never ship encrypted as a "success".
                     waiting_pull = "ready_for_pull" in err or "Library pull" in err
                     linked = self._linked_lore(chat)
+                    reason = bot_stats.classify_fail_reason(err, path="phone")
+                    bot_stats.record_decrypt(
+                        chat_id=chat,
+                        adam=adam,
+                        ok=False,
+                        detail=err,
+                        job_id=job_id,
+                        lore_code=phone_code or linked,
+                        path="phone",
+                        fail_reason=reason,
+                        root=self.data_root,
+                    )
+                    self._timeline_step(
+                        timeline, "FairPlay failed", detail=reason, ok=False
+                    )
                     # Linked loreID / forced phone mode → fail closed (no encrypted IPA).
                     if mode == "phone" or waiting_pull or linked:
                         status.fail(
@@ -1909,8 +2107,20 @@ class StoreBot:
                             country=country,
                             path="phone",
                             lore_code=phone_code or linked,
+                            job_id=job_id,
+                            fail_reason=reason,
+                            timeline=timeline,
                         )
                         return
+                    bot_stats.record_proxy_retry(
+                        chat_id=chat,
+                        adam=adam,
+                        job_id=job_id,
+                        detail="Phone FairPlay unavailable — falling back to encrypted IPA",
+                        from_path="phone",
+                        to_path="encrypted",
+                        root=self.data_root,
+                    )
                     status.set_detail("Phone decrypt unavailable — encrypted IPA…")
 
             deliver = dest
@@ -1926,6 +2136,7 @@ class StoreBot:
                         progress=progress,
                     )
                     deliver_path = "local"
+                    self._timeline_step(timeline, "Local decrypt", ok=True)
             except StoreFetchError as e:
                 status.set_detail(f"Offline decrypt skipped: {e}")
             status.set_step(deliver_step, detail="Uploading…")
@@ -1937,6 +2148,7 @@ class StoreBot:
                 country=country,
                 card=card,
             )
+            self._timeline_step(timeline, "DOWNLOAD OK", ok=True)
             status.finish(delete=True)
             self._note_download(
                 chat,
@@ -1948,9 +2160,18 @@ class StoreBot:
                 country=country,
                 path=deliver_path,
                 deliver=deliver,
+                job_id=job_id,
+                timeline=timeline,
             )
         except StoreFetchError as e:
             status.fail(str(e))
+            reason = bot_stats.classify_fail_reason(str(e), path="pool")
+            self._timeline_step(
+                timeline if "timeline" in locals() else [],
+                "Failed",
+                detail=reason,
+                ok=False,
+            )
             self._note_download(
                 chat,
                 adam=adam,
@@ -1960,9 +2181,13 @@ class StoreBot:
                 version=version if "version" in locals() else "",
                 country=country,
                 path="pool",
+                job_id=job_id if "job_id" in locals() else "",
+                fail_reason=reason,
+                timeline=timeline if "timeline" in locals() else None,
             )
         except Exception as e:
             status.fail(str(e))
+            reason = bot_stats.classify_fail_reason(str(e), path="pool")
             self._note_download(
                 chat,
                 adam=adam,
@@ -1972,6 +2197,9 @@ class StoreBot:
                 version=version if "version" in locals() else "",
                 country=country,
                 path="pool",
+                job_id=job_id if "job_id" in locals() else "",
+                fail_reason=reason,
+                timeline=timeline if "timeline" in locals() else None,
             )
         finally:
             self.book.set_step(chat, "")

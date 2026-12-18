@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
@@ -45,6 +47,12 @@ class BotStatsTests(unittest.TestCase):
                 size_bytes=12 * 1024 * 1024,
                 path="phone",
                 lore_code="IL-AD7B1E-8A",
+                job_id="job-1",
+                sha256="a" * 64,
+                timeline=[
+                    {"step": "Request accepted", "detail": "adam 1", "ok": True},
+                    {"step": "FairPlay", "detail": "job-1", "ok": True},
+                ],
             )
             snap = bot_stats.snapshot(root)
             self.assertEqual(snap["bot"]["username"], "xip_store_bot")
@@ -64,6 +72,9 @@ class BotStatsTests(unittest.TestCase):
             self.assertEqual(ev.get("country"), "US")
             self.assertEqual(ev.get("size"), "12 MB")
             self.assertEqual(ev.get("pathLabel"), "phone FairPlay")
+            self.assertEqual(ev.get("jobId"), "job-1")
+            self.assertEqual(ev.get("sha256"), "a" * 64)
+            self.assertEqual(len(ev.get("timeline") or []), 2)
             self.assertIn("45s", ev.get("text") or "")
             self.assertTrue((root / "xip" / "stats.json").is_file())
 
@@ -83,6 +94,71 @@ class BotStatsTests(unittest.TestCase):
             kinds = [e.get("kind") for e in snap2["events"]]
             self.assertIn("command", kinds)
             self.assertIn("store_url", kinds)
+
+    def test_ops_events_decrypt_proxy_transfer_and_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bot_stats.record_decrypt(
+                chat_id=1,
+                adam="99",
+                ok=True,
+                detail="App",
+                username="bob",
+                job_id="j2",
+                lore_code="IL-AAAAAA-AA",
+                path="phone",
+                root=root,
+            )
+            bot_stats.record_proxy_retry(
+                chat_id=1,
+                adam="99",
+                detail="US failed — next",
+                from_path="direct",
+                to_path="pool",
+                job_id="j2",
+                root=root,
+            )
+            bot_stats.record_transfer(
+                chat_id=1,
+                adam="99",
+                detail="App",
+                version="1.0",
+                size_bytes=1024 * 1024,
+                path="cache",
+                job_id="j2",
+                root=root,
+            )
+            bot_stats.record_download(
+                chat_id=1,
+                adam="99",
+                ok=False,
+                detail="Apple ID locked",
+                path="pool",
+                root=root,
+            )
+            snap = bot_stats.snapshot(root)
+            chat = snap["chats"]["1"]
+            self.assertEqual(chat["decrypts"], 1)
+            self.assertEqual(chat["proxyRetries"], 1)
+            self.assertEqual(chat["transfers"], 1)
+            self.assertEqual(snap["totals"]["decrypts"], 1)
+            kinds = [e.get("kind") for e in snap["events"]]
+            self.assertIn("decrypt_ok", kinds)
+            self.assertIn("proxy_retry", kinds)
+            self.assertIn("transferred", kinds)
+            fail = [e for e in snap["events"] if e.get("kind") == "download_fail"][0]
+            self.assertEqual(fail.get("failReason"), "apple_lock")
+            self.assertEqual(fail.get("decrypts"), 1)
+
+            with mock.patch.dict(
+                os.environ,
+                {"STORE_BOT_DECRYPT_LIMIT": "1", "STORE_BOT_DECRYPT_WINDOW_H": "24"},
+                clear=False,
+            ):
+                allowed, used, limit = bot_stats.check_decrypt_limit(1, root=root)
+                self.assertFalse(allowed)
+                self.assertEqual(used, 1)
+                self.assertEqual(limit, 1)
 
 
 if __name__ == "__main__":
