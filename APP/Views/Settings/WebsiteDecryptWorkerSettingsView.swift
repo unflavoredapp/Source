@@ -265,7 +265,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
                 .disabled(loreCode.isEmpty)
             }
 
-            Text("Open @ipaLoreBot with your loreID so store downloads decrypt on this phone.")
+            Text("Open @iFetch_Bot with your loreID so store downloads decrypt on this phone.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 

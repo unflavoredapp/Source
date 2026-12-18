@@ -70,7 +70,7 @@ final class RemoteDecryptWorker: ObservableObject {
         static var telegramBotURL: String {
             get {
                 let raw = (UserDefaults.standard.string(forKey: telegramBotURLKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return raw.isEmpty ? "https://t.me/ipaLoreBot" : raw
+                return raw.isEmpty ? "https://t.me/iFetch_Bot" : raw
             }
             set {
                 let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)

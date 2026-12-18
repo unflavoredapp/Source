@@ -185,7 +185,7 @@ struct SettingsView: View {
                                 title: "settings_support_delvek_title".localized,
                                 subtitle: "settings_support_delvek_subtitle".localized,
                                 assetImage: "AppLogo",
-                                url: URL(string: "https://t.me/ipaLoreBot")!
+                                url: URL(string: "https://t.me/iFetch_Bot")!
                             )
                         }
 
