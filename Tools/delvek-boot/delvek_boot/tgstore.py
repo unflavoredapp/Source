@@ -1291,6 +1291,43 @@ class StoreBot:
         """Per-chat loreID link, else the process ``STORE_BOT_AS_CODE``."""
         return store_accounts.get_lore_link(self.data_root, chat) or phone_decrypt.as_code()
 
+    def _note_download(
+        self,
+        chat: int,
+        *,
+        adam: str,
+        ok: bool,
+        started_at: float,
+        detail: str = "",
+        version: str = "",
+        country: str = "",
+        path: str = "",
+        deliver: Path | None = None,
+        size_bytes: int | None = None,
+        lore_code: str = "",
+    ) -> None:
+        """Write a rich admin-console download event (duration, size, path)."""
+        bytes_out = size_bytes
+        if bytes_out is None and deliver is not None:
+            try:
+                if deliver.is_file():
+                    bytes_out = int(deliver.stat().st_size)
+            except OSError:
+                bytes_out = None
+        bot_stats.record_download(
+            chat_id=chat,
+            adam=adam,
+            ok=ok,
+            detail=detail,
+            root=self.data_root,
+            duration_s=max(0.0, time.time() - started_at),
+            version=version,
+            country=country,
+            size_bytes=bytes_out,
+            path=path,
+            lore_code=lore_code,
+        )
+
     def _link_lore_from_payload(self, chat: int, payload: str) -> None:
         try:
             code = store_accounts.set_lore_link(self.data_root, chat, payload)
@@ -1432,6 +1469,7 @@ class StoreBot:
         version: str,
         card: dict,
         started_at: float,
+        country: str = "",
     ) -> bool:
         """If this adam+version is already on the channel, copy it and return True."""
         cached = channel_cache.lookup(adam, version, root=self.data_root)
@@ -1461,6 +1499,22 @@ class StoreBot:
                 parse_mode="HTML",
                 reply_markup=result_card_keyboard(store_url=store_url),
             ))
+            cached_size = cached.get("fileSize") or cached.get("sizeBytes")
+            try:
+                size_n = int(cached_size) if cached_size is not None else None
+            except (TypeError, ValueError):
+                size_n = None
+            self._note_download(
+                chat,
+                adam=adam,
+                ok=True,
+                started_at=started_at,
+                detail=app_name or adam,
+                version=version,
+                country=country,
+                path="cache",
+                size_bytes=size_n,
+            )
             return True
         except Exception as e:
             self.emit(Outgoing(chat, f"Channel cache miss/retry: {e}"))
@@ -1650,6 +1704,7 @@ class StoreBot:
                     version=version,
                     card=card,
                     started_at=started_at,
+                    country=country,
                 )
             ):
                 status.finish(delete=True)
@@ -1692,12 +1747,17 @@ class StoreBot:
                         card=card,
                     )
                     status.finish(delete=True)
-                    bot_stats.record_download(
-                        chat_id=chat,
+                    self._note_download(
+                        chat,
                         adam=adam,
                         ok=True,
+                        started_at=started_at,
                         detail=str(card.get("trackName") or adam),
-                        root=self.data_root,
+                        version=version,
+                        country=country,
+                        path="appstorectl",
+                        deliver=deliver,
+                        lore_code=phone_code,
                     )
                     return
                 except StoreFetchError as e:
@@ -1708,12 +1768,16 @@ class StoreBot:
                         "Prefer AppStoreCTL, keep Delvek open, then retry.\n"
                         f"{err}"
                     )
-                    bot_stats.record_download(
-                        chat_id=chat,
+                    self._note_download(
+                        chat,
                         adam=adam,
                         ok=False,
+                        started_at=started_at,
                         detail=err,
-                        root=self.data_root,
+                        version=version,
+                        country=country,
+                        path="appstorectl",
+                        lore_code=phone_code,
                     )
                     return
 
@@ -1807,12 +1871,17 @@ class StoreBot:
                         card=card,
                     )
                     status.finish(delete=True)
-                    bot_stats.record_download(
-                        chat_id=chat,
+                    self._note_download(
+                        chat,
                         adam=adam,
                         ok=True,
+                        started_at=started_at,
                         detail=str(card.get("trackName") or adam),
-                        root=self.data_root,
+                        version=version,
+                        country=country,
+                        path="phone",
+                        deliver=deliver,
+                        lore_code=phone_code,
                     )
                     return
                 except StoreFetchError as e:
@@ -1824,18 +1893,23 @@ class StoreBot:
                             "Phone decrypted it, but the VPS grab did not finish. "
                             "Keep Delvek open and tap the version again."
                         )
-                        bot_stats.record_download(
-                            chat_id=chat,
+                        self._note_download(
+                            chat,
                             adam=adam,
                             ok=False,
+                            started_at=started_at,
                             detail=err,
-                            root=self.data_root,
+                            version=version,
+                            country=country,
+                            path="phone",
+                            lore_code=phone_code,
                         )
                         return
                     status.set_detail("Phone decrypt unavailable — encrypted IPA…")
 
             deliver = dest
             deliver_step = 1 if not phone_path else 2
+            deliver_path = "encrypted"
             try:
                 if ipadecrypt_fetch.should_decrypt(self.data_root, dsid=used.dsid):
                     decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"
@@ -1845,6 +1919,7 @@ class StoreBot:
                         data_root=self.data_root,
                         progress=progress,
                     )
+                    deliver_path = "local"
             except StoreFetchError as e:
                 status.set_detail(f"Offline decrypt skipped: {e}")
             status.set_step(deliver_step, detail="Uploading…")
@@ -1857,30 +1932,40 @@ class StoreBot:
                 card=card,
             )
             status.finish(delete=True)
-            bot_stats.record_download(
-                chat_id=chat,
+            self._note_download(
+                chat,
                 adam=adam,
                 ok=True,
+                started_at=started_at,
                 detail=str(card.get("trackName") or adam),
-                root=self.data_root,
+                version=version,
+                country=country,
+                path=deliver_path,
+                deliver=deliver,
             )
         except StoreFetchError as e:
             status.fail(str(e))
-            bot_stats.record_download(
-                chat_id=chat,
+            self._note_download(
+                chat,
                 adam=adam,
                 ok=False,
+                started_at=started_at,
                 detail=str(e),
-                root=self.data_root,
+                version=version if "version" in locals() else "",
+                country=country,
+                path="pool",
             )
         except Exception as e:
             status.fail(str(e))
-            bot_stats.record_download(
-                chat_id=chat,
+            self._note_download(
+                chat,
                 adam=adam,
                 ok=False,
+                started_at=started_at,
                 detail=str(e),
-                root=self.data_root,
+                version=version if "version" in locals() else "",
+                country=country,
+                path="pool",
             )
         finally:
             self.book.set_step(chat, "")
