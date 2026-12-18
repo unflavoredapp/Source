@@ -42,6 +42,14 @@ def as_code() -> str:
     return ""
 
 
+def resolve_code(code: str | None = None) -> str:
+    """Prefer an explicit loreID (per-chat link), else the process env license."""
+    explicit = (code or "").strip().upper()
+    if explicit:
+        return explicit
+    return as_code()
+
+
 def jb_as_code() -> str:
     """Second license for the jailbreak AppStoreCTL worker (optional)."""
     for key in ("STORE_BOT_JB_AS_CODE", "STORE_BOT_JB_LICENSE"):
@@ -66,8 +74,8 @@ def artifacts_dir() -> Path:
     return Path("/opt/unl-license-api/data/artifacts")
 
 
-def available() -> bool:
-    return bool(as_code())
+def available(code: str | None = None) -> bool:
+    return bool(resolve_code(code))
 
 
 def fetch_worker_status(code: str | None = None) -> dict:
@@ -127,18 +135,22 @@ def _worker_state_label(payload: dict | None, *, error: str | None = None) -> st
     return "OFFLINE"
 
 
-def format_worker_status() -> str:
+def format_worker_status(code: str | None = None) -> str:
     """Telegram ``/worker`` — phone worker status (JB line only if configured)."""
-    phone_code = as_code()
+    phone_code = resolve_code(code)
     jb_code = jb_as_code()
+    linked = bool((code or "").strip()) and phone_code == (code or "").strip().upper()
 
     if phone_code:
         try:
             phone_line = _worker_state_label(fetch_worker_status(phone_code))
         except StoreFetchError as e:
             phone_line = _worker_state_label(None, error=str(e))
+        phone_line = f"{phone_line} · {phone_code}"
+        if linked:
+            phone_line += " (linked)"
     else:
-        phone_line = "unset · set STORE_BOT_AS_CODE"
+        phone_line = "unset · link loreID (/linklore) or set STORE_BOT_AS_CODE"
 
     lines = [f"Phone worker: {phone_line}"]
     # Optional second license for a jailbreak AppStoreCTL phone — omit when unused.
@@ -154,9 +166,9 @@ def format_worker_status() -> str:
     return "\n".join(lines)
 
 
-def _with_api_env(fn: Callable[[], object]) -> object:
+def _with_api_env(fn: Callable[[], object], *, code: str | None = None) -> object:
     """Point delvek-boot api/config at the store-bot decrypt host + license."""
-    code = as_code()
+    license_code = resolve_code(code)
     base = decrypt_api_base()
     prev = {
         "AS_CODE": os.environ.get("AS_CODE"),
@@ -164,8 +176,8 @@ def _with_api_env(fn: Callable[[], object]) -> object:
         "UNL_DECRYPT_API": os.environ.get("UNL_DECRYPT_API"),
         "DELVEK_BOOT_DECRYPT_API": os.environ.get("DELVEK_BOOT_DECRYPT_API"),
     }
-    os.environ["AS_CODE"] = code
-    os.environ["DELVEK_BOOT_AS_CODE"] = code
+    os.environ["AS_CODE"] = license_code
+    os.environ["DELVEK_BOOT_AS_CODE"] = license_code
     os.environ["UNL_DECRYPT_API"] = base
     os.environ["DELVEK_BOOT_DECRYPT_API"] = base
     try:
@@ -178,7 +190,7 @@ def _with_api_env(fn: Callable[[], object]) -> object:
                 os.environ[key] = val
 
 
-def latest_version(adam_id: str) -> tuple[str, str]:
+def latest_version(adam_id: str, *, code: str | None = None) -> tuple[str, str]:
     """Return (versionId/evid, versionString) for the newest known build."""
     adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
     if not adam:
@@ -188,7 +200,7 @@ def latest_version(adam_id: str) -> tuple[str, str]:
         return api.store_versions(adam)
 
     try:
-        payload = _with_api_env(_lookup)  # type: ignore[arg-type]
+        payload = _with_api_env(_lookup, code=code)  # type: ignore[arg-type]
     except api.APIError as e:
         raise StoreFetchError(f"version lookup failed: {e}") from e
     rows = []
@@ -515,15 +527,18 @@ def decrypt(
     version_string: str | None = None,
     bundle_id: str | None = None,
     decrypt_via: str | None = None,
+    code: str | None = None,
 ) -> Path:
     """Queue on-device decrypt; when ``encrypted_ipa`` is set, VPS owns the IPA handoff.
 
     ``decrypt_via="appstorectl"`` skips the VPS encrypted IPA and asks a jailbroken
     phone worker to install+export via AppStoreCTL (device App Store account).
+    ``code`` selects a linked loreID for this chat; otherwise ``STORE_BOT_AS_CODE``.
     """
-    if not available():
+    license_code = resolve_code(code)
+    if not license_code:
         raise StoreFetchError(
-            "phone decrypt needs STORE_BOT_AS_CODE (DB-/MS-/AS- from Delvek Settings)"
+            "phone decrypt needs a linked loreID (/linklore) or STORE_BOT_AS_CODE"
         )
     adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
     via = (decrypt_via or "").strip().lower()
@@ -538,7 +553,7 @@ def decrypt(
     evid = "".join(ch for ch in str(version_id or "") if ch.isdigit())
     vstr = str(version_string or "").strip()
     if not evid and not ctl:
-        evid, latest_label = latest_version(adam)
+        evid, latest_label = latest_version(adam, code=license_code)
         if not vstr:
             vstr = latest_label
     if ctl and not evid:
@@ -569,14 +584,14 @@ def decrypt(
             track_name=track_name,
             version_string=vstr or None,
             bundle_id=bid or None,
-            as_code=as_code(),
+            as_code=license_code,
             encrypted_ipa_url=None,
             vps_owned=pull_delivery,
             decrypt_via=via or None,
         )
 
     try:
-        queued = _with_api_env(_queue)  # type: ignore[arg-type]
+        queued = _with_api_env(_queue, code=license_code)  # type: ignore[arg-type]
     except api.APIError as e:
         raise StoreFetchError(f"queue failed: {e}") from e
     if not isinstance(queued, dict):
@@ -604,7 +619,7 @@ def decrypt(
         return api.poll_decrypt(job_id, timeout_s=timeout_s, interval=2.5)
 
     try:
-        done = _with_api_env(_poll)  # type: ignore[arg-type]
+        done = _with_api_env(_poll, code=license_code)  # type: ignore[arg-type]
     except api.APIError as e:
         raise StoreFetchError(f"poll failed: {e}") from e
     if not isinstance(done, dict):
@@ -643,7 +658,7 @@ def decrypt(
         return api.download_decrypt_artifact(job_id, dest)
 
     try:
-        path = _with_api_env(_download)  # type: ignore[arg-type]
+        path = _with_api_env(_download, code=license_code)  # type: ignore[arg-type]
     except Exception as e:
         raise StoreFetchError(f"artifact download failed: {e}") from e
     out = Path(path) if path else dest

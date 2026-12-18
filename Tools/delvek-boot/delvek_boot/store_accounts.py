@@ -328,6 +328,76 @@ def set_welcome_commands_enabled(root: Path, enabled: bool) -> bool:
     return bool(enabled)
 
 
+_LORE_CODE_RE = re.compile(
+    r"^(?:(?:IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}|(?:AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2})$",
+    re.IGNORECASE,
+)
+
+
+def normalize_lore_payload(raw: str) -> str:
+    """Turn a Telegram ``/start`` payload or pasted loreID into ``IL-XXXXXX-XX``.
+
+    Telegram start parameters cannot contain ``-``, so the app deep-links with
+    underscores (``IL_AD7B1E_8A``). Dashes, spaces, and case are normalized.
+    """
+    text = (raw or "").strip().upper()
+    if not text:
+        return ""
+    # Strip accidental URL wrappers / bot command prefixes.
+    if "START=" in text:
+        text = text.split("START=", 1)[-1]
+    text = text.split("?", 1)[0].split("&", 1)[0]
+    text = text.replace("%2D", "-").replace("%5F", "_")
+    text = text.replace("_", "-")
+    text = re.sub(r"[^A-Z0-9-]", "", text)
+    if _LORE_CODE_RE.match(text):
+        return text
+    return ""
+
+
+def _lore_links(settings: dict) -> dict[str, str]:
+    raw = settings.get("loreLinks")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    for key, value in raw.items():
+        chat_key = str(key).strip()
+        code = normalize_lore_payload(str(value or ""))
+        if chat_key and code:
+            out[chat_key] = code
+    return out
+
+
+def get_lore_link(root: Path, chat_id: int) -> str:
+    """Return the loreID linked to this Telegram chat, or empty."""
+    settings = load_bot_settings(root)
+    return _lore_links(settings).get(str(int(chat_id)), "")
+
+
+def set_lore_link(root: Path, chat_id: int, code: str) -> str:
+    """Persist a chat → loreID mapping used for phone FairPlay decrypt."""
+    normalized = normalize_lore_payload(code)
+    if not normalized:
+        raise ValueError("invalid loreID")
+    settings = load_bot_settings(root)
+    links = _lore_links(settings)
+    links[str(int(chat_id))] = normalized
+    settings["loreLinks"] = links
+    save_bot_settings(root, settings)
+    return normalized
+
+
+def clear_lore_link(root: Path, chat_id: int) -> bool:
+    """Remove a chat → loreID mapping. Returns True when something was cleared."""
+    settings = load_bot_settings(root)
+    links = _lore_links(settings)
+    removed = links.pop(str(int(chat_id)), None) is not None
+    if removed:
+        settings["loreLinks"] = links
+        save_bot_settings(root, settings)
+    return removed
+
+
 def _env_int(name: str, default: int) -> int:
     raw = (os.environ.get(name) or "").strip()
     if not raw:

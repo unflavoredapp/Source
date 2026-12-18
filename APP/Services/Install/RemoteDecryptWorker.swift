@@ -20,6 +20,78 @@ final class RemoteDecryptWorker: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
+    /// User-tunable worker preferences (Settings › Website decrypt worker).
+    enum Prefs {
+        static let autoClaimKey = "APP.webDecrypt.autoClaim"
+        static let wifiOnlyKey = "APP.webDecrypt.wifiOnly"
+        static let notifyClaimKey = "APP.webDecrypt.notifyClaim"
+        static let notifyFailKey = "APP.webDecrypt.notifyFail"
+        static let notifyDoneKey = "APP.webDecrypt.notifyDone"
+        /// Soft cap in MB for VPS encrypted IPA download (0 = unlimited).
+        static let maxJobMBKey = "APP.webDecrypt.maxJobMB"
+        /// HTTP download timeout for encrypted IPA (seconds).
+        static let timeoutSecKey = "APP.webDecrypt.timeoutSec"
+        static let telegramBotURLKey = "APP.webDecrypt.telegramBotURL"
+
+        static var autoClaim: Bool {
+            get { UserDefaults.standard.object(forKey: autoClaimKey) as? Bool ?? true }
+            set { UserDefaults.standard.set(newValue, forKey: autoClaimKey) }
+        }
+        static var wifiOnly: Bool {
+            get { UserDefaults.standard.object(forKey: wifiOnlyKey) as? Bool ?? false }
+            set { UserDefaults.standard.set(newValue, forKey: wifiOnlyKey) }
+        }
+        static var notifyClaim: Bool {
+            get { UserDefaults.standard.object(forKey: notifyClaimKey) as? Bool ?? true }
+            set { UserDefaults.standard.set(newValue, forKey: notifyClaimKey) }
+        }
+        static var notifyFail: Bool {
+            get { UserDefaults.standard.object(forKey: notifyFailKey) as? Bool ?? true }
+            set { UserDefaults.standard.set(newValue, forKey: notifyFailKey) }
+        }
+        static var notifyDone: Bool {
+            get { UserDefaults.standard.object(forKey: notifyDoneKey) as? Bool ?? true }
+            set { UserDefaults.standard.set(newValue, forKey: notifyDoneKey) }
+        }
+        static var maxJobMB: Int {
+            get {
+                let raw = UserDefaults.standard.object(forKey: maxJobMBKey) as? Int
+                return max(0, raw ?? 2048)
+            }
+            set { UserDefaults.standard.set(max(0, newValue), forKey: maxJobMBKey) }
+        }
+        static var timeoutSec: Int {
+            get {
+                let raw = UserDefaults.standard.object(forKey: timeoutSecKey) as? Int ?? 600
+                return min(3600, max(60, raw))
+            }
+            set { UserDefaults.standard.set(min(3600, max(60, newValue)), forKey: timeoutSecKey) }
+        }
+        static var telegramBotURL: String {
+            get {
+                let raw = (UserDefaults.standard.string(forKey: telegramBotURLKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return raw.isEmpty ? "https://t.me/ipaLoreBot" : raw
+            }
+            set {
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                UserDefaults.standard.set(trimmed, forKey: telegramBotURLKey)
+            }
+        }
+
+        /// Deep-link that seeds `/start IL_XXXXXX_XX` on the store bot.
+        static func telegramLinkURL(for code: String) -> URL? {
+            let base = telegramBotURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard var components = URLComponents(string: base) else { return URL(string: base) }
+            let payload = code
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "-", with: "_")
+            if !payload.isEmpty {
+                components.queryItems = [URLQueryItem(name: "start", value: payload)]
+            }
+            return components.url ?? URL(string: base)
+        }
+    }
+
     @Published private(set) var isBusy = false
     @Published private(set) var isArmed = false
     /// True only after delvek.bot ACKs a worker heartbeat (local “armed” alone is not enough).
@@ -269,13 +341,24 @@ final class RemoteDecryptWorker: ObservableObject {
         if InstallFingerprintStore.shared.featureEnabled("decrypt") == false {
             return
         }
+        if Prefs.wifiOnly, !onFastLink {
+            lastStatus = "Waiting for Wi‑Fi (prefer Wi‑Fi only is on)"
+            return
+        }
         // Re-assert keep-alive each poll so a settings flip / audio interrupt can't drop us.
         armKeepAlive()
         renewArmedBackgroundTask()
         guard let jobs = await UnLAPIClient.fetchPendingJobs(code: code), !jobs.isEmpty else {
             return
         }
-        guard let job = jobs.first(where: { ($0.status ?? "") == "pending" || ($0.status ?? "") == "claimed" }) else {
+        let pendingOrClaimed = jobs.filter {
+            let status = ($0.status ?? "").lowercased()
+            return status == "pending" || status == "claimed"
+        }
+        guard let job = pendingOrClaimed.first else { return }
+        let status = (job.status ?? "").lowercased()
+        if status == "pending", !Prefs.autoClaim {
+            lastStatus = "Job waiting · auto-claim off"
             return
         }
         await process(job: job, code: code)
@@ -308,7 +391,17 @@ final class RemoteDecryptWorker: ObservableObject {
         backgroundTask = .invalid
     }
 
-    private func notifyBackground(title: String, body: String) {
+    private enum NotifyKind {
+        case claim, fail, done
+    }
+
+    private func notifyBackground(title: String, body: String, kind: NotifyKind) {
+        switch kind {
+        case .claim where !Prefs.notifyClaim: return
+        case .fail where !Prefs.notifyFail: return
+        case .done where !Prefs.notifyDone: return
+        default: break
+        }
         guard UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = title
@@ -420,10 +513,12 @@ final class RemoteDecryptWorker: ObservableObject {
         lastStatus = "Claiming \(jobId)\(linkNote)…"
         notifyBackground(
             title: "Website decrypt",
-            body: onFastLink ? "Claiming job…" : "Claiming job… Prefer Wi‑Fi for faster download/upload."
+            body: onFastLink ? "Claiming job…" : "Claiming job… Prefer Wi‑Fi for faster download/upload.",
+            kind: .claim
         )
         guard await UnLAPIClient.claimJob(id: jobId, code: code) != nil else {
             lastStatus = "Claim failed"
+            notifyBackground(title: "Website decrypt failed", body: "Claim failed", kind: .fail)
             return
         }
         _ = await UnLAPIClient.patchJob(
@@ -490,7 +585,7 @@ final class RemoteDecryptWorker: ObservableObject {
             : (vpsOwned
                 ? "Decrypting VPS IPA \(title)\(versionNote)…"
                 : "Decrypting \(title)\(versionNote)…")
-        notifyBackground(title: "Website decrypt", body: "\(title)\(versionNote)")
+        notifyBackground(title: "Website decrypt", body: "\(title)\(versionNote)", kind: .claim)
         var startMeta: [String: Any] = [
             "progressMessage": wantsAppStoreCtl
                 ? "AppStoreCTL install + export\(versionNote)…"
@@ -709,7 +804,8 @@ final class RemoteDecryptWorker: ObservableObject {
                 )
                 notifyBackground(
                     title: vpsOwned ? "VPS fetched decrypt" : "Website decrypt done",
-                    body: displayIpa
+                    body: displayIpa,
+                    kind: .done
                 )
 
                 let removeBid = {
@@ -740,7 +836,7 @@ final class RemoteDecryptWorker: ObservableObject {
                    (current.status ?? "").lowercased() == "failed" {
                     let detail = (current.error?.isEmpty == false) ? (current.error ?? "Fetch failed") : "Fetch failed"
                     lastStatus = detail
-                    notifyBackground(title: "Website decrypt failed", body: detail)
+                    notifyBackground(title: "Website decrypt failed", body: detail, kind: .fail)
                 } else {
                     _ = await UnLAPIClient.patchJob(
                         id: jobId,
@@ -751,7 +847,8 @@ final class RemoteDecryptWorker: ObservableObject {
                     lastStatus = vpsOwned ? "VPS fetch failed" : "Upload failed"
                     notifyBackground(
                         title: "Website decrypt failed",
-                        body: vpsOwned ? "VPS fetch failed" : "Upload failed"
+                        body: vpsOwned ? "VPS fetch failed" : "Upload failed",
+                        kind: .fail
                     )
                 }
             }
@@ -764,7 +861,7 @@ final class RemoteDecryptWorker: ObservableObject {
                 error: message
             )
             lastStatus = message
-            notifyBackground(title: "Website decrypt failed", body: message)
+            notifyBackground(title: "Website decrypt failed", body: message, kind: .fail)
         }
     }
 
@@ -801,7 +898,7 @@ final class RemoteDecryptWorker: ObservableObject {
     ) async throws -> URL {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 600
+        request.timeoutInterval = TimeInterval(Prefs.timeoutSec)
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         AirShareBrand.applyLicenseHeaders(to: &request, code: code)
         onProgress("Downloading encrypted IPA from VPS…", 5)
@@ -814,6 +911,9 @@ final class RemoteDecryptWorker: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "VPS encrypted IPA download failed (\(code))"]
             )
         }
+        if let expected = http.expectedContentLength, expected > 0 {
+            try Self.enforceMaxJobSize(bytes: expected)
+        }
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("vps-encrypted-\(jobId)", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
@@ -824,7 +924,24 @@ final class RemoteDecryptWorker: ObservableObject {
         }
         try FileManager.default.moveItem(at: tempURL, to: dest)
         let bytes = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        try Self.enforceMaxJobSize(bytes: Int64(bytes))
         onProgress("VPS IPA ready (\(bytes / (1024 * 1024)) MB)…", 40)
         return dest
+    }
+
+    private static func enforceMaxJobSize(bytes: Int64) throws {
+        let capMB = Prefs.maxJobMB
+        guard capMB > 0 else { return }
+        let capBytes = Int64(capMB) * 1024 * 1024
+        guard bytes > capBytes else { return }
+        let mb = max(1, bytes / (1024 * 1024))
+        throw NSError(
+            domain: "RemoteDecryptWorker",
+            code: 413,
+            userInfo: [
+                NSLocalizedDescriptionKey:
+                    "Job too large (\(mb) MB). Limit is \(capMB) MB — raise it in Website decrypt worker settings."
+            ]
+        )
     }
 }
