@@ -1614,24 +1614,33 @@ const ICON_DECRYPT = `
 </svg>`.trim();
 
 function render(opts = {}) {
-  // brand: 'delvek' | 'decryptTeam' | 'airshare' (legacy decryptTeam bool still honored)
+  // brand: 'ipalore' (default) | legacy 'delvek' | 'decryptTeam' | 'airshare'
   const brand = opts.brand
-    || (opts.decryptTeam === true ? 'decryptTeam' : 'airshare');
+    || (opts.decryptTeam === true ? 'decryptTeam' : 'ipalore');
+  const ipalore = brand === 'ipalore';
   const decryptTeam = brand === 'decryptTeam';
   const delvekBot = brand === 'delvek';
-  const teamBrowse = decryptTeam || delvekBot;
-  const pageTitle = delvekBot
-    ? 'Decrypt · Delvek.bot'
-    : (decryptTeam ? 'Decrypt · Decrypt.team' : 'Decrypt · AirShare.lol');
-  const brandHtml = delvekBot
-    ? 'DELvEK<span>.bot</span>'
-    : (decryptTeam ? 'Decrypt<span>.team</span>' : 'Air<span>Share</span>.lol');
-  const editionLabel = delvekBot
-    ? 'Delvek.bot edition'
-    : (decryptTeam ? 'Decrypt.team edition' : 'AirShare edition');
-  const poweredBy = delvekBot
-    ? 'Powered by Delvek.bot'
-    : (decryptTeam ? 'Powered by Decrypt.Team' : 'Powered by AirShare.lol');
+  const teamBrowse = decryptTeam || delvekBot || ipalore;
+  const pageTitle = ipalore
+    ? 'Decrypt · ipaLore'
+    : (delvekBot
+      ? 'Decrypt · Delvek.bot'
+      : (decryptTeam ? 'Decrypt · Decrypt.team' : 'Decrypt · AirShare.lol'));
+  const brandHtml = ipalore
+    ? 'ipa<span>Lore</span>'
+    : (delvekBot
+      ? 'DELvEK<span>.bot</span>'
+      : (decryptTeam ? 'Decrypt<span>.team</span>' : 'Air<span>Share</span>.lol'));
+  const editionLabel = ipalore
+    ? 'ipaLore.com'
+    : (delvekBot
+      ? 'Delvek.bot edition'
+      : (decryptTeam ? 'Decrypt.team edition' : 'AirShare edition'));
+  const poweredBy = ipalore
+    ? 'Powered by ipaLore.com'
+    : (delvekBot
+      ? 'Powered by Delvek.bot'
+      : (decryptTeam ? 'Powered by Decrypt.Team' : 'Powered by AirShare.lol'));
   const themeColor = teamBrowse ? '#000000' : '#0a0a0b';
   const teamBlack = teamBrowse
     ? `
@@ -1649,9 +1658,16 @@ body {
   const markHtml = decryptTeam
     ? '<img src="/assets/decrypt-team-logo.png?v=8" width="42" height="42" alt="Decrypt.team" />'
     : MARK_SVG;
-  const logBrandHtml = snailBrandHtml({ brand });
+  const logBrandHtml = snailBrandHtml({ brand: ipalore ? 'ipalore' : brand });
   const logBrandJson = JSON.stringify(logBrandHtml);
-  const heroHtml = decryptTeam
+  const heroHtml = ipalore
+    ? `
+      <header class="team-hero">
+        <div class="delvek-hero-mark" aria-hidden="true">${MARK_SVG}</div>
+        <h1 class="delvek-hero-title">ipa<span>Lore</span></h1>
+        <p>Search any App Store app — FairPlay decrypt on your phone. No Apple ID on the site.</p>
+      </header>`
+    : (decryptTeam
     ? `
       <header class="team-hero">
         <img src="/assets/decrypt-team-logo.png?v=8" width="320" height="320" alt="Decrypt.team" />
@@ -1664,7 +1680,7 @@ body {
         <h1 class="delvek-hero-title">DELvEK<span>.bot</span></h1>
         <p>Search any App Store app — decrypt from the web. No Apple ID on the site.</p>
       </header>`
-      : '');
+      : ''));
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1737,7 +1753,7 @@ body {
         </details>
         <details>
           <summary>Upload failed</summary>
-          <p>The phone finished decrypt work but could not ship the IPA. Keep ${delvekBot ? 'Delvek' : (decryptTeam ? 'the phone app' : 'AirShare')} open on Wi‑Fi and tap Decrypt again.</p>
+          <p>The phone finished decrypt work but could not ship the IPA. Keep ${ipalore ? 'ipaLore' : (delvekBot ? 'Delvek' : (decryptTeam ? 'the phone app' : 'AirShare'))} open on Wi‑Fi and tap Decrypt again.</p>
         </details>
         <details>
           <summary>Logs &amp; privacy</summary>
@@ -1977,11 +1993,11 @@ body {
   const uploadMeterFill = $('uploadMeterFill');
   const uploadMeterPct = $('uploadMeterPct');
   const uploadMeterLabel = $('uploadMeterLabel');
-  // Site owner phone worker — same model as decrypt.team.
-  // Every visitor queues to this license; the owner's Delvek/AirShare phone claims jobs.
-  const OWNER_WORKER_CODE = ${delvekBot
-    ? "'DB-EGXLBK-00'"
-    : "'AS-A914F-5A4-51'"};
+  // Site owner phone worker — every visitor queues to this loreID.
+  // Set UNL_OWNER_WORKER_CODE on the API (IL-… from ipaLore Settings).
+  const OWNER_WORKER_CODE = ${JSON.stringify(
+    String(opts.ownerCode || (delvekBot ? 'DB-EGXLBK-00' : (decryptTeam || ipalore ? '' : 'AS-A914F-5A4-51'))).trim().toUpperCase()
+  )};
   const STAGE_ORDER = ['prepare', 'decrypt', 'pack', 'verify'];
   const STAGE_LABELS = {
     prepare: 'Preparing package',
@@ -2659,7 +2675,7 @@ body {
     const text = String(app.description || '').trim();
     if (!text) {
       return [
-        ${delvekBot ? "'Decrypt on your Delvek phone'," : (decryptTeam ? "'Decrypt on your phone'," : "'Decrypt on your AirShare phone',")}
+        ${ipalore ? "'Decrypt on your ipaLore phone'," : (delvekBot ? "'Decrypt on your Delvek phone'," : (decryptTeam ? "'Decrypt on your phone'," : "'Decrypt on your AirShare phone',"))}
         'Pick any listed version',
         'IPA uploads back here when finished'
       ];

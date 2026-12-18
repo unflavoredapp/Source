@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * AS License + install census API (AirShare / airshare.lol)
+ * ipaLore license + FairPlay worker API (ipalore.com)
  *
- * Tracks every sideloaded AS License code (legacy UnL-… still accepted),
- * optional Apple ID bindings, privilege/premium, and admin-attached signing
- * certificates for premium installs.
+ * Tracks IL- loreIDs (legacy DB-/AS-/UnL- still accepted), phone worker
+ * heartbeats, decrypt jobs, updates, mail, and admin census. Delvek /
+ * AirShare / decrypt.team marketing surfaces are not served here.
  */
 
 const express = require('express');
@@ -27,14 +27,14 @@ const MAX_ARTIFACT_BYTES = Math.max(
   64 * 1024 * 1024,
   Number(process.env.UNL_MAX_ARTIFACT_BYTES || 1800 * 1024 * 1024) || (1800 * 1024 * 1024)
 );
-const BOOT_PUBLIC_BASE = String(process.env.UNL_BOOT_PUBLIC_BASE || 'https://airshare.lol').replace(/\/$/, '');
+const BOOT_PUBLIC_BASE = String(process.env.UNL_BOOT_PUBLIC_BASE || process.env.UNL_PUBLIC_BASE || 'https://ipalore.com').replace(/\/$/, '');
+const API_NAME = String(process.env.UNL_API_NAME || 'ipaLore API').trim() || 'ipaLore API';
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
 const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
 const AIRGUIDE_DATA_PATH = path.join(DATA_DIR, 'airguide.json');
 const POPUPS_PATH = path.join(__dirname, 'public', 'popups.json');
 const POPUPS_DATA_PATH = path.join(DATA_DIR, 'popups.json');
-const DELVEK_HITS_PATH = path.join(DATA_DIR, 'delvek-hits.json');
 const XIP_STATS_PATH = process.env.XIP_STATS_PATH
   || path.join(DATA_DIR, 'xip', 'stats.json');
 const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
@@ -42,6 +42,7 @@ const ADMIN_TOKEN = process.env.UNL_ADMIN_TOKEN || '';
 function loadXipStats() {
   const candidates = [
     XIP_STATS_PATH,
+    path.join('/var/lib/ipalore-store-bot', 'xip', 'stats.json'),
     path.join('/var/lib/store-bot', 'xip', 'stats.json'),
     path.join(DATA_DIR, 'xip', 'stats.json')
   ];
@@ -121,55 +122,12 @@ function loadXipStats() {
   };
 }
 
-function loadDelvekHits() {
-  try {
-    const raw = fs.readFileSync(DELVEK_HITS_PATH, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const n = Number(parsed.hits);
-      const hits = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
-      const seen =
-        parsed.seen && typeof parsed.seen === 'object' && !Array.isArray(parsed.seen)
-          ? parsed.seen
-          : {};
-      return { hits, seen };
-    }
-  } catch (_) {}
-  return { hits: 0, seen: {} };
-}
-
-function bumpDelvekHits(ip) {
-  const now = Date.now();
-  const cutoff = now - 24 * 60 * 60 * 1000;
-  const state = loadDelvekHits();
-  const seen = {};
-  for (const [addr, ts] of Object.entries(state.seen || {})) {
-    const t = Number(ts);
-    if (Number.isFinite(t) && t >= cutoff) seen[addr] = t;
-  }
-  const key = ip == null ? '' : String(ip).trim();
-  if (key && seen[key] != null) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = DELVEK_HITS_PATH + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ hits: state.hits, seen }, null, 2));
-    fs.renameSync(tmp, DELVEK_HITS_PATH);
-    return state.hits;
-  }
-  const hits = state.hits + 1;
-  if (key) seen[key] = now;
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = DELVEK_HITS_PATH + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ hits, seen }, null, 2));
-  fs.renameSync(tmp, DELVEK_HITS_PATH);
-  return hits;
-}
-
 function defaultUpdates() {
-  const version = process.env.UNL_APP_VERSION || '0.1.0';
+  const version = process.env.UNL_APP_VERSION || '1.0.0';
   return {
     version,
     build: process.env.UNL_APP_BUILD || null,
-    name: process.env.UNL_APP_NAME || 'AirShare',
+    name: process.env.UNL_APP_NAME || 'ipaLore',
     bundle_id: process.env.UNL_APP_BUNDLE_ID || 'lol.airshare.app',
     icon: process.env.UNL_APP_ICON_URL || 'https://airshare.lol/icon.png',
     notes: process.env.UNL_APP_NOTES || 'Latest AirShare build.',
@@ -1335,7 +1293,9 @@ app.get('/health', (_req, res) => {
   const db = loadDb();
   res.json({
     ok: true,
-    service: 'as-license-api',
+    name: API_NAME,
+    service: 'ipalore-license-api',
+    brand: 'ipaLore',
     installs: Object.keys(db.installs || {}).length,
     licenses: Object.keys(db.licenses || {}).length,
     appleIds: Object.keys(db.appleIds || {}).length
@@ -2496,34 +2456,11 @@ app.delete(['/v1/certificates/:id', '/certificates/:id'], (req, res) => {
   });
 });
 
-// AirShare.lol / delvek.bot / decrypt pages — Node-rendered from public/www/*.js.
-const airshareSite = require('./public/www/site');
-const delvekSite = require('./public/www/site-delvek');
-const airshareDecrypt = require('./public/www/decrypt');
-const decryptTeamSite = require('./public/www/decryptTeam');
+// Optional web decrypt UI (ipaLore-branded). Marketing landings for other
+// products are not served — the public site is static at /var/www/ipalore.
+const ipaloreDecrypt = require('./public/www/decrypt');
 const WWW_DIR = path.join(__dirname, 'public', 'www');
 
-function requestHost(req) {
-  const raw = String(req.headers['x-forwarded-host'] || req.headers.host || req.hostname || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  return raw.replace(/:\d+$/, '');
-}
-
-function isDecryptTeamHost(req) {
-  const host = requestHost(req);
-  return host === 'decrypt.team'
-    || host === 'www.decrypt.team'
-    || host.endsWith('.decrypt.team');
-}
-
-function isDelvekHost(req) {
-  const host = requestHost(req);
-  return host === 'delvek.bot' || host === 'www.delvek.bot';
-}
-
-// Logo / favicon for Decrypt.team (and shared assets).
 app.use('/assets', express.static(WWW_DIR, {
   index: false,
   maxAge: '1h',
@@ -2534,29 +2471,30 @@ app.use('/assets', express.static(WWW_DIR, {
   }
 }));
 
-// Collapse Apache ProxyPassMatch oddities like "//" before routing.
+// Collapse proxy oddities like "//" before routing.
 app.use((req, _res, next) => {
   if (typeof req.url === 'string' && req.url.startsWith('//')) {
     req.url = '/' + req.url.replace(/^\/+/, '');
   }
   next();
 });
-app.get(['/', '/index', '/index.html'], (req, res) => {
-  if (isDecryptTeamHost(req)) {
-    return res.type('html').send(decryptTeamSite.render());
-  }
-  if (isDelvekHost(req)) {
-    return res.type('html').send(delvekSite.render({ hits: bumpDelvekHits(clientIP(req)) }));
-  }
-  res.type('html').send(airshareSite.render());
+
+// API identity (nginx serves the marketing site at / on ipalore.com).
+app.get(['/', '/index', '/index.html', '/v1', '/v1/'], (_req, res) => {
+  res.json({
+    ok: true,
+    name: API_NAME,
+    brand: 'ipaLore',
+    domain: 'ipalore.com',
+    lorePrefix: 'IL',
+    health: '/health',
+    worker: '/v1/worker',
+    panel: '/panel/',
+    docs: 'IL- loreID · FairPlay worker · jobs · updates · mail · admin'
+  });
 });
 
-// Explicit Decrypt.team landing (works while DNS settles).
-app.get(['/team', '/team/', '/decrypt-team', '/decrypt-team/'], (_req, res) => {
-  res.type('html').send(decryptTeamSite.render());
-});
-
-// App detail + versions + Decrypt (search hits land here via /decrypt?id=).
+// App detail + versions + Decrypt UI (optional; Telegram bot is primary).
 app.get([
   '/decrypt',
   '/decrypt/',
@@ -2567,12 +2505,10 @@ app.get([
   '/panel/decrypt',
   '/panel/decrypt/',
   '/panel/decrypt/index.html'
-], (req, res) => {
-  res.type('html').send(airshareDecrypt.render({
-    // delvek.bot gets its own brand — do not reuse Decrypt.TEAM chrome.
-    brand: isDelvekHost(req)
-      ? 'delvek'
-      : (isDecryptTeamHost(req) ? 'decryptTeam' : 'airshare')
+], (_req, res) => {
+  res.type('html').send(ipaloreDecrypt.render({
+    brand: 'ipalore',
+    ownerCode: String(process.env.UNL_OWNER_WORKER_CODE || '').trim().toUpperCase()
   }));
 });
 
@@ -2583,9 +2519,8 @@ app.get(['/panel', '/panel/'], (_req, res) => {
   res.sendFile(path.join(PANEL_DIR, 'index.html'));
 });
 
-// DELvEK boot — a-Shell installer + importable zip (site-hosted).
-// Prefer https://delvek.net/boot/… (Hostinger mirror of the same files);
-// airshare.lol/boot is the live VPS copy from this tree.
+// Optional boot assets (legacy a-Shell installer tree). Not linked from the
+// ipaLore marketing site; kept for local tooling / mirrors.
 const BOOT_PUBLIC_DIR = path.join(__dirname, 'public', 'boot');
 app.use(
   '/boot',
