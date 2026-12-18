@@ -33,11 +33,28 @@ final class IconCache: @unchecked Sendable {
         if !dup { loading.insert(url) }
         inflight.unlock()
         if dup {
-            for _ in 0..<40 {
+            // Wait for the in-flight load (up to ~4s), then try once ourselves.
+            for _ in 0..<80 {
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 if let img = cached(url) { return img }
+                inflight.lock()
+                let still = loading.contains(url)
+                inflight.unlock()
+                if !still { break }
             }
-            return nil
+            if let img = cached(url) { return img }
+            // Fall through to a fresh load if the first attempt left the cache empty.
+            inflight.lock()
+            let taken = loading.contains(url)
+            if !taken { loading.insert(url) }
+            inflight.unlock()
+            if taken {
+                for _ in 0..<40 {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    if let img = cached(url) { return img }
+                }
+                return cached(url)
+            }
         }
         defer {
             inflight.lock()
@@ -115,10 +132,22 @@ struct CachedIcon: View {
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
         .task(id: url) {
-            guard let url, image == nil, IconCache.shared.cached(url) == nil else { return }
+            guard let url else {
+                image = nil
+                return
+            }
+            // Always re-resolve when the URL changes (don't keep a stale @State image).
+            if let hit = IconCache.shared.cached(url) {
+                image = hit
+                return
+            }
+            image = nil
             if let loaded = await IconCache.shared.load(url, maxPixel: max(side * 3, 192)) {
                 withAnimation(.easeIn(duration: 0.12)) { image = loaded }
             }
+        }
+        .onChangeCompat(of: url) { _ in
+            image = url.flatMap { IconCache.shared.cached($0) }
         }
     }
 }

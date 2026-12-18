@@ -1,12 +1,16 @@
 import SwiftUI
 
-/// Shared Decrypt / Sign long-press menu used by Library cards and Telegram TestFlight rows.
+/// Shared Decrypt / Sign / Inspect / Repackage long-press menu used by Library cards and Telegram TestFlight rows.
 struct LibraryAppActionsOverlay: View {
     let title: String
     var decryptTitle: String = "dc_action".localized
     var showsSign: Bool = true
+    var showsInspect: Bool = true
+    var showsRepackage: Bool = true
     let onDecrypt: () -> Void
     let onSign: () -> Void
+    var onInspect: (() -> Void)? = nil
+    var onRepackage: (() -> Void)? = nil
     let onDismiss: () -> Void
 
     @EnvironmentObject private var themeManager: ThemeManager
@@ -31,27 +35,53 @@ struct LibraryAppActionsOverlay: View {
                         .lineLimit(1)
                         .padding(.horizontal, 8)
 
-                    HStack(spacing: Spacing.lg) {
-                        optionCard(
-                            title: decryptTitle,
-                            preview: { decryptToolPreview },
-                            action: onDecrypt
-                        )
-
-                        if showsSign {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Spacing.lg) {
                             optionCard(
-                                title: "library_action_sign".localized,
-                                preview: {
-                                    Image(systemName: "signature")
-                                        .font(.system(size: 28, weight: .semibold))
-                                        .foregroundStyle(themeManager.accentColor)
-                                },
-                                action: onSign
+                                title: decryptTitle,
+                                preview: { decryptToolPreview },
+                                action: onDecrypt
                             )
+
+                            if showsSign {
+                                optionCard(
+                                    title: "library_action_sign".localized,
+                                    preview: {
+                                        Image(systemName: "signature")
+                                            .font(.system(size: 28, weight: .semibold))
+                                            .foregroundStyle(themeManager.accentColor)
+                                    },
+                                    action: onSign
+                                )
+                            }
+
+                            if showsInspect, onInspect != nil {
+                                optionCard(
+                                    title: "Inspect",
+                                    preview: {
+                                        Image(systemName: "magnifyingglass")
+                                            .font(.system(size: 28, weight: .semibold))
+                                            .foregroundStyle(themeManager.accentColor)
+                                    },
+                                    action: { onInspect?() }
+                                )
+                            }
+
+                            if showsRepackage, onRepackage != nil {
+                                optionCard(
+                                    title: "Repackage",
+                                    preview: {
+                                        Image(systemName: "shippingbox.and.arrow.backward")
+                                            .font(.system(size: 26, weight: .semibold))
+                                            .foregroundStyle(themeManager.accentColor)
+                                    },
+                                    action: { onRepackage?() }
+                                )
+                            }
                         }
+                        .padding(.horizontal, Spacing.lg)
                     }
                 }
-                .padding(.horizontal, Spacing.lg)
                 .padding(.bottom, 96)
             }
         }

@@ -873,6 +873,7 @@ class SimpleHTTPServer: NSObject, @unchecked Sendable {
 
 enum DownloadSheet: Identifiable {
     case details(DownloadRequest)
+    case inspect(URL, String)
     case decryptedFiles
     case decryptTool
     case sign(URL)
@@ -881,6 +882,8 @@ enum DownloadSheet: Identifiable {
         switch self {
         case .details(let request):
             return "details-\(request.id.uuidString)"
+        case .inspect(let url, _):
+            return "inspect-\(url.path)"
         case .decryptedFiles:
             return "decrypted-files"
         case .decryptTool:
@@ -1204,6 +1207,9 @@ struct DownloadView: SwiftUI.View {
                 )
                 .environmentObject(themeManager)
             }
+        case .inspect(let url, let name):
+            PackageInspectorSheet(ipaURL: url, appName: name)
+                .environmentObject(themeManager)
         case .decryptedFiles:
             DecryptedFilesView()
                 .environmentObject(themeManager)
@@ -1332,6 +1338,8 @@ struct DownloadView: SwiftUI.View {
             title: request.package.name,
             decryptTitle: isMacPackage ? "dc_action_unwrap".localized : "dc_action".localized,
             showsSign: !isMacPackage,
+            showsInspect: !isMacPackage && request.localFilePath != nil,
+            showsRepackage: !isMacPackage && request.localFilePath != nil,
             onDecrypt: {
                 actionsTarget = nil
                 decryptTriggerID = request.id
@@ -1343,6 +1351,21 @@ struct DownloadView: SwiftUI.View {
                 guard url.pathExtension.lowercased() != "pkg" else { return }
                 // Only the global Tabbar fullScreenCover — stacking a
                 // second SignView sheet left an empty "No IPA" sheet under X.
+                SigningHandoff.shared.send(url, presentSheet: true)
+            },
+            onInspect: {
+                actionsTarget = nil
+                guard let path = request.localFilePath else { return }
+                let url = URL(fileURLWithPath: path)
+                guard url.pathExtension.lowercased() != "pkg" else { return }
+                activeSheet = .inspect(url, request.package.name)
+            },
+            onRepackage: {
+                actionsTarget = nil
+                guard let path = request.localFilePath else { return }
+                let url = URL(fileURLWithPath: path)
+                guard url.pathExtension.lowercased() != "pkg" else { return }
+                // Open Sign sheet with the IPA loaded — use Repackage on the action bar.
                 SigningHandoff.shared.send(url, presentSheet: true)
             },
             onDismiss: {

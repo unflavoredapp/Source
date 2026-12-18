@@ -13,6 +13,17 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.31",
+            title: "Wi‑Fi transfer, package tools & install polish",
+            dateLabel: "2026-12-18",
+            notes: [
+                "Bidirectional Wi‑Fi transfer, local IPA repackager & deep package inspector",
+                "Optional ultra-low-power background location keep-alive",
+                "Airplane-mode-free cellular native install workflow & loopback Shortcuts action",
+                "Quick account switcher polish, dual-page auto-install sync & icon cache fix",
+            ]
+        ),
+        Release(
             version: "4.3.30",
             title: "Version 3.8.9 (build 389)",
             dateLabel: "2026-12-12",

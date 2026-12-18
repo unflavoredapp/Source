@@ -129,6 +129,10 @@ struct TabbarView: View {
             .onAppear {
                 themePalette.startCycleIfNeeded()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .ipaloreOpenInstallMethod)) { _ in
+                selectedTab = .settings
+                accountChrome.presentInstallMethod = true
+            }
             .sheet(isPresented: $accountChrome.presentInstallLog) {
                 NavigationStack {
                     InstallLogView()

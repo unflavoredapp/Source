@@ -10,6 +10,7 @@
 
 import AVFoundation
 import Combine
+import CoreLocation
 import UIKit
 import UserNotifications
 
@@ -18,6 +19,11 @@ final class BackgroundKeepAlive: ObservableObject {
     static let shared = BackgroundKeepAlive()
     static let enabledKey = "APP.keepAlive"
     static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    /// Optional ultra-low-power location pulse while a keep-alive hold is active.
+    static let locationKeepAliveKey = "APP.locationKeepAlive"
+    static var locationKeepAliveEnabled: Bool {
+        UserDefaults.standard.bool(forKey: locationKeepAliveKey)
+    }
     /// Persistent service holds (e.g. website decrypt worker) — never idle-teardown these.
     static let webDecryptHoldID = "web-decrypt"
     private static let persistentHoldIDs: Set<String> = [webDecryptHoldID]
@@ -27,6 +33,7 @@ final class BackgroundKeepAlive: ObservableObject {
 
     @Published private(set) var isHolding = false
     @Published private(set) var isPreviewing = false
+    @Published private(set) var locationPulseActive = false
     private var songPlayer: AVAudioPlayer?
     private var previewPlayer: AVAudioPlayer?
 
@@ -40,6 +47,17 @@ final class BackgroundKeepAlive: ObservableObject {
     private var lastBody = ""
     private var idleSince: Date?
     private var resumeAttempts = 0
+    private lazy var locationManager: CLLocationManager = {
+        let m = CLLocationManager()
+        m.delegate = locationDelegate
+        m.desiredAccuracy = kCLLocationAccuracyThreeKilometers
+        m.distanceFilter = 500
+        m.pausesLocationUpdatesAutomatically = true
+        m.allowsBackgroundLocationUpdates = true
+        m.showsBackgroundLocationIndicator = false
+        return m
+    }()
+    private let locationDelegate = LocationPulseDelegate()
 
     private init() {}
 
@@ -118,6 +136,7 @@ final class BackgroundKeepAlive: ObservableObject {
         guard first else { return }
         stopPreview()
         beginAudio()
+        syncLocationPulse()
         lastPercent = -1; lastBody = ""; idleSince = nil
         ticker = Timer.publish(every: 2, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -133,6 +152,15 @@ final class BackgroundKeepAlive: ObservableObject {
     func begin(_ id: String) { start(id) }
     func end(_ id: String) { stop(id) }
 
+    /// Call when the location keep-alive toggle flips while a hold is already active.
+    func refreshLocationPulse() {
+        guard isHolding else {
+            stopLocationPulse()
+            return
+        }
+        syncLocationPulse()
+    }
+
     private func teardown(announceFinish: Bool) {
         // Keep persistent service holds (website decrypt worker) armed across install idle.
         let persistent = holds.intersection(Self.persistentHoldIDs)
@@ -140,6 +168,7 @@ final class BackgroundKeepAlive: ObservableObject {
         if !holds.isEmpty {
             // Still holding web-decrypt (etc.) — keep the audio session alive.
             idleSince = nil
+            syncLocationPulse()
             guard announceFinish, UIApplication.shared.applicationState != .active else { return }
             let installer = NativeInstaller.shared
             if installer.stage == .done {
@@ -149,6 +178,7 @@ final class BackgroundKeepAlive: ObservableObject {
         }
         ticker = nil
         endAudio()
+        stopLocationPulse()
         isHolding = false
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.bannerID])
         guard announceFinish, UIApplication.shared.applicationState != .active else { return }
@@ -156,6 +186,39 @@ final class BackgroundKeepAlive: ObservableObject {
         guard installer.stage == .done else { return }
         post(id: "app.install.done", title: "Installed", body: "It's on your Home Screen.", quiet: false)
     }
+
+    // MARK: Optional location pulse (ULP)
+
+    private func syncLocationPulse() {
+        guard Self.locationKeepAliveEnabled, !holds.isEmpty else {
+            stopLocationPulse()
+            return
+        }
+        startLocationPulse()
+    }
+
+    private func startLocationPulse() {
+        let status = locationManager.authorizationStatus
+        switch status {
+        case .notDetermined:
+            locationManager.requestAlwaysAuthorization()
+            return
+        case .authorizedAlways, .authorizedWhenInUse:
+            break
+        default:
+            stopLocationPulse()
+            return
+        }
+        locationManager.startMonitoringSignificantLocationChanges()
+        locationPulseActive = true
+    }
+
+    private func stopLocationPulse() {
+        guard locationPulseActive else { return }
+        locationManager.stopMonitoringSignificantLocationChanges()
+        locationPulseActive = false
+    }
+
 
     // MARK: Silent audio
 
@@ -331,5 +394,18 @@ final class BackgroundKeepAlive: ObservableObject {
         }
         let request = UNNotificationRequest(identifier: id, content: c, trigger: nil)
         Task { try? await UNUserNotificationCenter.current().add(request) }
+    }
+}
+
+/// Minimal CLLocationManagerDelegate — auth changes restart the pulse when allowed.
+private final class LocationPulseDelegate: NSObject, CLLocationManagerDelegate {
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            BackgroundKeepAlive.shared.refreshLocationPulse()
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // Ignore transient location errors; audio keep-alive remains primary.
     }
 }

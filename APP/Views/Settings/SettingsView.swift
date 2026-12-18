@@ -112,6 +112,17 @@ struct SettingsView: View {
                             installMethodRow
                             divider
                             settingsLink(
+                                title: "Wi‑Fi Transfer",
+                                subtitle: WiFiIPATransferService.shared.status == "Idle"
+                                    ? "Send & receive IPAs between nearby phones"
+                                    : WiFiIPATransferService.shared.status,
+                                systemImage: "wifi",
+                                destination: WiFiTransferSettingsView()
+                                    .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
+                            )
+                            divider
+                            settingsLink(
                                 title: "Website decrypt worker",
                                 subtitle: RemoteDecryptWorker.shared.lastStatus
                                     ?? "Arm FairPlay phone jobs for \(AirShareBrand.displayName)",
