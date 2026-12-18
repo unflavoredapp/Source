@@ -102,7 +102,7 @@ struct DecryptView: SwiftUI.View {
                             .environmentObject(themeManager)
                     },
                     titleLeading: {
-                        Image("DelvekIcon")
+                        Image("AppLogo")
                             .resizable()
                             .scaledToFill()
                             .frame(width: 26, height: 26)

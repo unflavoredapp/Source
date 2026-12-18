@@ -163,8 +163,8 @@ struct SettingsView: View {
                             supportExternalRow(
                                 title: "settings_support_delvek_title".localized,
                                 subtitle: "settings_support_delvek_subtitle".localized,
-                                assetImage: "DelvekIcon",
-                                url: AirShareBrand.delvekURL
+                                assetImage: "AppLogo",
+                                url: URL(string: "https://t.me/ipaLoreBot")!
                             )
                         }
 
@@ -573,7 +573,7 @@ struct SettingsView: View {
         .buttonStyle(PlainButtonStyle(), sound: .tick)
     }
 
-    /// DBID footer — compact status strip under Support.
+    /// IL footer — compact status strip under Support.
     private var supportAccountFooter: some View {
         let role = installFingerprint.privilege
         let adidLabel = "\("settings_support_adid_prefix".localized): \(installFingerprint.code)"
