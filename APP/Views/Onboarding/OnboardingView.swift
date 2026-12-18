@@ -561,14 +561,14 @@ struct OnboardingView: View {
     // MARK: - 2b. Welcome Screen — FairPlay initializer (terminal mock)
     // ═══════════════════════════════════════════════════════════════════
 
-    /// Exact DELvEK banner ASCII from the provided art (no `#`).
-    private static let delvekAsciiArt: [String] = [
-        "      /========\\      ========\\  ==\\       (==)     (==)      ========\\     ==\\      ,==\\",
-        "     |==----===\\    |==----==/  |==|      |==|     |==|     |==----==/    |==|    /==/ ",
-        "     |==|    \\==|   |==|---     |==|      |==|    /==/      |==|---       |==|  ,==/'  ",
-        "     |==|     |==|  |==|----    |==|       \\==\\  /==/       |==|----      |==| ===='   ",
-        "    /==|    ,/==/   |==|____\\   |==|        \\==\\/==/        |==|____\\     |==|  \\==\\   ",
-        "   /==|____/==/     |==|____/   |==|____\\    \\====/         |==|____/     |==|   \\==\\  "
+    /// Compact ipaLore banner ASCII (replaces legacy DELvEK block art).
+    private static let brandAsciiArt: [String] = [
+        "  _             _                 ",
+        " (_)_ __   __ _| |     ___  _ __ ___ ",
+        " | | '_ \\ / _` | |    / _ \\| '__/ _ \\",
+        " | | |_) | (_| | |___| (_) | | |  __/",
+        " |_| .__/ \\__,_|_____|\\___/|_|  \\___|",
+        "   |_|                              "
     ]
 
     private static let bootGreen = Color(red: 0.22, green: 0.95, blue: 0.35)
@@ -585,8 +585,12 @@ struct OnboardingView: View {
 
     private var welcomeAppVersion: String {
         // Always Bundle — fingerprint.log can stay stuck on an old mint (e.g. 0.1.0).
+        // Skip duplicate build when marketing version == CFBundleVersion (e.g. 3.8.9).
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        if build.isEmpty || build == version {
+            return "v\(version)"
+        }
         return "v\(version) (\(build))"
     }
 
@@ -630,9 +634,9 @@ struct OnboardingView: View {
             .foregroundColor(accent)
 
             VStack(spacing: 0) {
-                ForEach(Array(Self.delvekAsciiArt.enumerated()), id: \.offset) { _, line in
+                ForEach(Array(Self.brandAsciiArt.enumerated()), id: \.offset) { _, line in
                     Text(line)
-                        .font(.system(size: 5.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
                         .foregroundColor(accent)
                         .shadow(color: accent.opacity(0.55), radius: 5, x: 0, y: 0)
                         .lineLimit(1)
@@ -685,7 +689,7 @@ struct OnboardingView: View {
         }()
         let code: String = {
             let c = effectiveMDID.isEmpty ? log.code : effectiveMDID
-            return c.isEmpty ? "DB-······-··" : c
+            return c.isEmpty ? "\(AirShareBrand.licenseCodePrefix)-······-··" : c
         }()
 
         var steps: [WelcomeCliStep] = []
@@ -720,7 +724,8 @@ struct OnboardingView: View {
 
         push(stamp(1.442018) + "Scanning FairPlay capabilities…", .kernel, pause: 0.11)
         push(stamp(1.510022) + "Syncing with \(AirShareBrand.delvekDomain) mirrors…", .kernel, pause: 0.18)
-        push(stamp(1.602028) + "\(brand) \(version) (\(build)) — ready.", .kernel, pause: 0.10)
+        let readyVersion = (build.isEmpty || build == version) ? version : "\(version) (\(build))"
+        push(stamp(1.602028) + "\(brand) \(readyVersion) — ready.", .kernel, pause: 0.10)
         // Identity / DEVICE PASS appended after diagnostics in animateWelcomeScreen.
         _ = code // keep mint path warm for identity finale
 
@@ -1160,7 +1165,7 @@ struct OnboardingView: View {
 
             let code: String = {
                 let c = effectiveMDID.isEmpty ? fingerprint.log.code : effectiveMDID
-                return c.isEmpty ? "DB-······-··" : c
+                return c.isEmpty ? "\(AirShareBrand.licenseCodePrefix)-······-··" : c
             }()
 
             // Identity milestone

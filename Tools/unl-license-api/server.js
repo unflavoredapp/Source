@@ -300,9 +300,9 @@ function normalizeCode(code) {
 }
 
 function isLicenseCode(code) {
-  // DB-XXXXXX-XX (Delvek.bot current) · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX (legacy)
+  // IL-XXXXXX-XX (ipaLore) · DB-XXXXXX-XX · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX (legacy)
   const c = String(code || '');
-  if (/^DB-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(c)) return true;
+  if (/^(IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(c)) return true;
   return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(c);
 }
 /** @deprecated use isLicenseCode — kept for call sites / older scripts */
@@ -312,7 +312,10 @@ function licenseCodeFrom(req, body = {}) {
   return normalizeCode(
     body.code ||
       body.db ||
+      body.il ||
       body.identity ||
+      req.get('x-il-code') ||
+      req.get('x-lore-code') ||
       req.get('x-db-code') ||
       req.get('x-as-code') ||
       req.get('x-unl-code') ||

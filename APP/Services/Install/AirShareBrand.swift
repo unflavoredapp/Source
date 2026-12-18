@@ -30,10 +30,9 @@ enum AirShareBrand {
     static let userAgentPrefix = "ipaLore"
     /// Product name for the install license / DEVICE PASS.
     static let licenseName = "Lore ID"
-    /// Public code prefix — `DB-XXXXXX-XX` (legacy `MS-…` / `AS-…` / `UnL-…` still accepted).
-    /// Kept as `DB` so existing Delvek license API + phone worker codes keep working.
-    static let licenseCodePrefix = "DB"
-    /// Exact public code shape length including dashes (`DB-EGXLBK-00` → 12).
+    /// Public code prefix — `IL-XXXXXX-XX` (legacy `DB-…` / `MS-…` / `AS-…` / `UnL-…` still accepted).
+    static let licenseCodePrefix = "IL"
+    /// Exact public code shape length including dashes (`IL-EGXLBK-00` → 12).
     static let licenseCodeLength = 12
     static let adminName = "Lore Admin"
     /// Device install id label shown in Settings support footer.
