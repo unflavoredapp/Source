@@ -532,10 +532,12 @@
       return rows.slice(0, 12).map((r) => {
         const n = Number(r[countKey] || 0);
         const pct = Math.max(4, Math.round((n / max) * 100));
+        const sample = r.sample ? `<div class="muted" style="grid-column:1/-1;font-size:0.72rem;margin:-2px 0 6px;word-break:break-word">${esc(r.sample)}</div>` : "";
         return `<div class="bar-row">
           <span class="lab">${esc(r[labelKey])}</span>
           <div class="bar ${fail ? "fail" : ""}"><i style="width:${pct}%"></i></div>
           <span class="n">${esc(n)}</span>
+          ${sample}
         </div>`;
       }).join("");
     }
@@ -551,8 +553,7 @@
       document.getElementById("dailyChart").innerHTML = rows.map((d) => {
         const total = Number(d.downloads || 0);
         const ok = Number(d.successes || 0);
-        const bad = Number(d.failures || 0);
-        const h = Math.max(total ? 8 : 2, Math.round((total / max) * 72));
+        const h = total ? Math.max(8, Math.round((total / max) * 72)) : 2;
         const okH = total ? Math.round((ok / total) * h) : 0;
         const badH = Math.max(0, h - okH);
         const day = String(d.day || "").slice(5);
@@ -583,14 +584,19 @@
         ${totals.suspended ? `<div class="label-row"><span>Suspended</span><span>${esc(totals.suspended)}</span></div>` : ""}
       `;
 
+      const rate = analytics.successRate != null
+        ? `${analytics.successRate}%`
+        : (totals.downloads
+          ? `${Math.round((1000 * (totals.successes || 0)) / totals.downloads) / 10}%`
+          : "—");
       const metrics = [
         ["Users", totals.users || 0],
         ["Decrypts", totals.decrypts || 0],
         ["Downloads", totals.downloads || 0],
-        ["Failed", totals.failures || 0],
+        ["Success rate", rate],
         ["Success", totals.successes || 0],
+        ["Failed", totals.failures || 0],
         ["Proxy retries", totals.proxyRetries || 0],
-        ["Transfers", totals.transfers || 0],
         ["Suspended", totals.suspended || 0],
       ];
       document.getElementById("metrics").innerHTML = metrics.map(([k, v]) => `

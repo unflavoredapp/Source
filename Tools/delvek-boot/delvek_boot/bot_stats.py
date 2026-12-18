@@ -308,20 +308,55 @@ def classify_fail_reason(detail: str = "", *, path: str = "") -> str:
     """Short categorized failure code for admin chips."""
     d = (detail or "").lower()
     p = (path or "").lower()
-    if any(x in d for x in ("locked", "rate limit", "rate-limit", "too many requests", "403")):
+    if any(
+        x in d
+        for x in (
+            "locked",
+            "rate limit",
+            "rate-limit",
+            "too many requests",
+            "403",
+            "http 421",
+            "account is disabled",
+        )
+    ):
         return "apple_lock"
-    if any(x in d for x in ("fairplay", "cryptid", "sinf", "amd", "ticket")):
+    if any(
+        x in d
+        for x in (
+            "billing problem",
+            "previous purchase",
+            "purchase item",
+            "stdq",
+            "payment",
+            "credit card",
+        )
+    ):
+        return "billing"
+    if any(x in d for x in ("fairplay", "cryptid", "sinf", "amd", "ticket", "kbsync")):
         return "fairplay"
     if "timeout" in d or "timed out" in d:
         return "timeout"
-    if "queue" in d or "worker" in d or "armed" in d:
-        return "worker"
-    if "lore" in d or "license" in d or "il-" in d:
+    if any(
+        x in d
+        for x in (
+            "lore",
+            "license",
+            "il-",
+            "provide the license",
+            "from the phone app",
+            "settings on your phone",
+        )
+    ):
         return "lore"
-    if any(x in d for x in ("connection", "reset", "network", "dns", "ssl")):
+    if "armed" in d or "worker" in d or "queue failed" in d or "queuing" in d:
+        return "worker"
+    if any(x in d for x in ("connection", "reset", "network", "dns", "ssl", "temporarily unavailable")):
         return "network"
     if "upload" in d or "telegram" in d or "channel" in d:
         return "delivery"
+    if "no storefront" in d or "no ready apple" in d or "cooling down" in d:
+        return "pool"
     if p in ("phone", "appstorectl") and d:
         return "fairplay"
     if not d:
@@ -564,12 +599,14 @@ def record_download(
             "pathLabel": _path_label(path),
             "loreCode": str(lore_code or "").strip().upper(),
         }
+        if not event["country"]:
+            event["country"] = ""  # analytics maps blank → Unknown
         if job_id:
             event["jobId"] = str(job_id).strip()
         if sha256:
             event["sha256"] = str(sha256).strip().lower()[:64]
-        if reason and not ok:
-            event["failReason"] = reason
+        if not ok:
+            event["failReason"] = reason or classify_fail_reason(detail, path=path)
         steps = _normalize_timeline(timeline)
         if steps:
             event["timeline"] = steps
