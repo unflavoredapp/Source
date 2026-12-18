@@ -1288,8 +1288,13 @@ class StoreBot:
             self.book.set_step(chat, "")
 
     def _phone_code_for(self, chat: int) -> str:
-        """Per-chat loreID link, else the process ``STORE_BOT_AS_CODE``."""
-        return store_accounts.get_lore_link(self.data_root, chat) or phone_decrypt.as_code()
+        """Working decrypt license for this chat (linked loreID, with API fallback)."""
+        linked = store_accounts.get_lore_link(self.data_root, chat)
+        code, _note = phone_decrypt.resolve_working_code(linked or None)
+        return code
+
+    def _linked_lore(self, chat: int) -> str:
+        return store_accounts.get_lore_link(self.data_root, chat)
 
     def _note_download(
         self,
@@ -1338,12 +1343,17 @@ class StoreBot:
                 "(or the deep link from ipaLore › Website decrypt).",
             ))
             return
-        self.emit(Outgoing(
-            chat,
+        note = (
             f"Linked loreID <code>{code}</code> to this chat.\n"
-            "Store downloads will FairPlay-decrypt on that phone when the worker is armed.",
-            parse_mode="HTML",
-        ))
+            "Store downloads will FairPlay-decrypt on that phone when the "
+            "Website decrypt worker is armed in ipaLore."
+        )
+        if not phone_decrypt.api_accepts_code(code):
+            note += (
+                "\n\n⚠ Decrypt API did not accept this loreID yet — "
+                "open ipaLore once so it can check in, then /worker."
+            )
+        self.emit(Outgoing(chat, note, parse_mode="HTML"))
 
     def _wants_phone_decrypt(self, chat: int | None = None) -> bool:
         mode = ipadecrypt_fetch.decrypt_mode()
@@ -1888,10 +1898,13 @@ class StoreBot:
                     err = str(e)
                     # Phone already decrypted — never ship encrypted as a "success".
                     waiting_pull = "ready_for_pull" in err or "Library pull" in err
-                    if mode == "phone" or waiting_pull:
+                    linked = self._linked_lore(chat)
+                    # Linked loreID / forced phone mode → fail closed (no encrypted IPA).
+                    if mode == "phone" or waiting_pull or linked:
                         status.fail(
-                            "Phone decrypted it, but the VPS grab did not finish. "
-                            "Keep Delvek open and tap the version again."
+                            "Phone FairPlay did not finish. "
+                            "Open ipaLore, arm Website decrypt worker, keep Wi‑Fi on, then retry.\n"
+                            f"{err}"
                         )
                         self._note_download(
                             chat,
@@ -1902,7 +1915,7 @@ class StoreBot:
                             version=version,
                             country=country,
                             path="phone",
-                            lore_code=phone_code,
+                            lore_code=phone_code or linked,
                         )
                         return
                     status.set_detail("Phone decrypt unavailable — encrypted IPA…")

@@ -9,6 +9,11 @@
 // Plain strings only (avoid template literals — ASCII may include backticks).
 const HANDLE = 'Mrzefv';
 const BRANDS = {
+  ipalore: {
+    wordmark: 'IPALORE.COM',
+    tagline: 'fairplay from the web',
+    defaultBase: 'https://ipalore.com'
+  },
   delvek: {
     wordmark: 'DELVEK.BOT',
     tagline: 'fairplay from the web',
@@ -31,10 +36,12 @@ const WORDMARK = BRANDS.decryptTeam.wordmark;
 const TAGLINE = BRANDS.decryptTeam.tagline;
 
 function resolveBrand(brand) {
-  const key = String(brand || 'decryptTeam');
+  const key = String(brand || 'ipalore');
+  if (key === 'ipalore' || key === 'ipalore.com' || key === 'ipaLore') return BRANDS.ipalore;
   if (key === 'delvek' || key === 'delvek.bot' || key === 'delvekBot') return BRANDS.delvek;
   if (key === 'airshare' || key === 'airshare.lol') return BRANDS.airshare;
-  return BRANDS.decryptTeam;
+  if (key === 'decryptTeam' || key === 'decrypt.team') return BRANDS.decryptTeam;
+  return BRANDS.ipalore;
 }
 
 // Big monospace “Mrzefv” wordmark (# only — survives curl / log panels).

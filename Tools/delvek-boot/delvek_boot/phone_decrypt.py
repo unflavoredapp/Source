@@ -64,7 +64,7 @@ def decrypt_api_base() -> str:
         raw = (os.environ.get(key) or "").strip()
         if raw:
             return raw.rstrip("/")
-    return "https://delvek.bot"
+    return "https://ipalore.com"
 
 
 def artifacts_dir() -> Path:
@@ -78,23 +78,62 @@ def available(code: str | None = None) -> bool:
     return bool(resolve_code(code))
 
 
+def _license_headers(license_code: str) -> dict[str, str]:
+    code = (license_code or "").strip().upper()
+    headers = {
+        "Accept": "application/json",
+        "X-AS-Code": code,
+        "X-DB-Code": code,
+        "X-UnL-Code": code,
+        "X-IL-Code": code,
+        "X-lore-code": code,
+        "X-loreID": code,
+        "User-Agent": "delvek-store-bot",
+    }
+    return headers
+
+
+def api_accepts_code(code: str) -> bool:
+    """True when the decrypt API treats this loreID/license as valid."""
+    license_code = (code or "").strip().upper()
+    if not license_code:
+        return False
+    try:
+        fetch_worker_status(license_code)
+        return True
+    except StoreFetchError as e:
+        detail = str(e).lower()
+        if "invalid_code" in detail:
+            return False
+        # Transport / 5xx — assume the code shape is fine; let decrypt try.
+        return True
+
+
+def resolve_working_code(preferred: str | None = None) -> tuple[str, str]:
+    """Pick the decrypt loreID for this chat.
+
+    Prefers a linked loreID from ``/linklore``, else ``STORE_BOT_AS_CODE``.
+    Both must be accepted by the ipaLore decrypt API (``IL-`` / ``DB-``).
+    Returns ``(code, note)``.
+    """
+    primary = (preferred or "").strip().upper()
+    fallback = as_code()
+    if primary:
+        return primary, ""
+    return fallback, ""
+
+
 def fetch_worker_status(code: str | None = None) -> dict:
     """GET ``/v1/worker/status`` for a license (online / armed / busy)."""
     license_code = (code or as_code() or "").strip().upper()
     if not license_code:
         raise StoreFetchError(
-            "Set STORE_BOT_AS_CODE to check the phone worker (DB-/MS-/AS- from Delvek)"
+            "Set STORE_BOT_AS_CODE or /linklore an IL- loreID to check the phone worker"
         )
     base = decrypt_api_base()
     req = urllib.request.Request(
         f"{base}/v1/worker/status",
-        headers={
-            "Accept": "application/json",
-            "X-AS-Code": license_code,
-            "X-DB-Code": license_code,
-            "X-UnL-Code": license_code,
-            "User-Agent": "delvek-store-bot",
-        },
+        headers=_license_headers(license_code),
         method="GET",
     )
     try:

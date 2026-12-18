@@ -65,7 +65,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Website decrypt worker")
                 .font(.system(size: 22, weight: .bold))
-            Text("Arm \(AirShareBrand.displayName) so delvek.bot can hand FairPlay jobs to this phone. Keep Wi‑Fi on while armed.")
+            Text("Arm \(AirShareBrand.displayName) so ipalore.com can hand FairPlay jobs to this phone. Keep Wi‑Fi on while armed.")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
         }

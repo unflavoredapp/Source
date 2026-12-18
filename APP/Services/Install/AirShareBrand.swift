@@ -10,9 +10,8 @@ enum AirShareBrand {
     /// Partner / repo catalog (shared public repo JSON).
     static let delvekURL = URL(string: "https://delvek.net")!
     static let delvekDomain = "DELvEK.net"
-    /// License / update / admin / website-decrypt worker API.
-    /// Stays on delvek.bot until ipaLore hosts its own license API.
-    static let apiBaseURL = URL(string: "https://delvek.bot")!
+    /// License / update / website-decrypt worker API (ipaLore-hosted).
+    static let apiBaseURL = URL(string: "https://ipalore.com")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
     static var updatesURL: URL { apiBaseURL.appendingPathComponent("updates") }
     /// AirGuide on-device help pack (`GET /guide`).
