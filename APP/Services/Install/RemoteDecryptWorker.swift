@@ -114,7 +114,7 @@ final class RemoteDecryptWorker: ObservableObject {
         renewArmedBackgroundTask()
         startWakeStream()
         startWorkerHeartbeat()
-        lastStatus = "Connecting to delvek.bot…"
+        lastStatus = "Connecting to \(AirShareBrand.domain)…"
         Task {
             // Census register/heartbeat creates the install row the website requires.
             _ = await InstallFingerprintStore.shared.reportHeartbeat()
@@ -165,13 +165,13 @@ final class RemoteDecryptWorker: ObservableObject {
             isSynced = true
             if !busy {
                 lastStatus = onFastLink
-                    ? "Synced with delvek.bot · \(code) · Wi‑Fi"
-                    : "Synced with delvek.bot · \(code)"
+                    ? "Synced with \(AirShareBrand.domain) · \(code) · Wi‑Fi"
+                    : "Synced with \(AirShareBrand.domain) · \(code)"
             }
         } else {
             isSynced = false
             if !busy {
-                lastStatus = "Not synced · \(code) — keep Delvek open on Wi‑Fi"
+                lastStatus = "Not synced · \(code) — keep \(AirShareBrand.displayName) open on Wi‑Fi"
             }
         }
     }

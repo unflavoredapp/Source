@@ -111,6 +111,16 @@ struct SettingsView: View {
                         settingsSection(header: "settings_section_advanced".localized) {
                             installMethodRow
                             divider
+                            settingsLink(
+                                title: "Website decrypt worker",
+                                subtitle: RemoteDecryptWorker.shared.lastStatus
+                                    ?? "Arm FairPlay phone jobs for \(AirShareBrand.displayName)",
+                                systemImage: "globe",
+                                destination: WebsiteDecryptWorkerSettingsView()
+                                    .environmentObject(themeManager)
+                                    .environmentObject(tabBarStyleManager)
+                            )
+                            divider
                             updateRow
                             divider
                             settingsLink(
