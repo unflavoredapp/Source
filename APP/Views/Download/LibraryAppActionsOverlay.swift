@@ -7,10 +7,12 @@ struct LibraryAppActionsOverlay: View {
     var showsSign: Bool = true
     var showsInspect: Bool = true
     var showsRepackage: Bool = true
+    var showsSendNearby: Bool = true
     let onDecrypt: () -> Void
     let onSign: () -> Void
     var onInspect: (() -> Void)? = nil
     var onRepackage: (() -> Void)? = nil
+    var onSendNearby: (() -> Void)? = nil
     let onDismiss: () -> Void
 
     @EnvironmentObject private var themeManager: ThemeManager
@@ -76,6 +78,18 @@ struct LibraryAppActionsOverlay: View {
                                             .foregroundStyle(themeManager.accentColor)
                                     },
                                     action: { onRepackage?() }
+                                )
+                            }
+
+                            if showsSendNearby, onSendNearby != nil {
+                                optionCard(
+                                    title: "Send Nearby",
+                                    preview: {
+                                        Image(systemName: "wifi")
+                                            .font(.system(size: 26, weight: .semibold))
+                                            .foregroundStyle(themeManager.accentColor)
+                                    },
+                                    action: { onSendNearby?() }
                                 )
                             }
                         }

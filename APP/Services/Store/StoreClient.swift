@@ -7,15 +7,47 @@ public struct StoreAppVersion: Codable, Identifiable {
     public var isCurrent: Bool
     public var releaseDate: Date?
     public var releaseNotes: String?
+    /// True when this evid was kept from a richer pre-delist cache after Apple’s live list shrank.
+    public var keptFromBeforeDelist: Bool
+    /// User-pinned so it survives later thinner refreshes.
+    public var isPinned: Bool
 
-    public init(versionString: String, versionId: String, isCurrent: Bool, releaseDate: Date? = nil, releaseNotes: String? = nil) {
+    public init(
+        versionString: String,
+        versionId: String,
+        isCurrent: Bool,
+        releaseDate: Date? = nil,
+        releaseNotes: String? = nil,
+        keptFromBeforeDelist: Bool = false,
+        isPinned: Bool = false
+    ) {
         self.id = UUID()
         self.versionString = versionString
         self.versionId = versionId
         self.isCurrent = isCurrent
         self.releaseDate = releaseDate
         self.releaseNotes = releaseNotes
+        self.keptFromBeforeDelist = keptFromBeforeDelist
+        self.isPinned = isPinned
     }
+
+    enum CodingKeys: String, CodingKey {
+        case id, versionString, versionId, isCurrent, releaseDate, releaseNotes
+        case keptFromBeforeDelist, isPinned
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        versionString = try c.decode(String.self, forKey: .versionString)
+        versionId = try c.decode(String.self, forKey: .versionId)
+        isCurrent = try c.decodeIfPresent(Bool.self, forKey: .isCurrent) ?? false
+        releaseDate = try c.decodeIfPresent(Date.self, forKey: .releaseDate)
+        releaseNotes = try c.decodeIfPresent(String.self, forKey: .releaseNotes)
+        keptFromBeforeDelist = try c.decodeIfPresent(Bool.self, forKey: .keptFromBeforeDelist) ?? false
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+    }
+}
 
     public var displayName: String {
         return isCurrent ? "version_current_suffix".localized(versionString) : versionString

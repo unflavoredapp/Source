@@ -874,6 +874,7 @@ class SimpleHTTPServer: NSObject, @unchecked Sendable {
 enum DownloadSheet: Identifiable {
     case details(DownloadRequest)
     case inspect(URL, String)
+    case sendNearby(URL, String)
     case decryptedFiles
     case decryptTool
     case sign(URL)
@@ -884,6 +885,8 @@ enum DownloadSheet: Identifiable {
             return "details-\(request.id.uuidString)"
         case .inspect(let url, _):
             return "inspect-\(url.path)"
+        case .sendNearby(let url, _):
+            return "send-\(url.path)"
         case .decryptedFiles:
             return "decrypted-files"
         case .decryptTool:
@@ -1210,6 +1213,9 @@ struct DownloadView: SwiftUI.View {
         case .inspect(let url, let name):
             PackageInspectorSheet(ipaURL: url, appName: name)
                 .environmentObject(themeManager)
+        case .sendNearby(let url, let name):
+            WiFiSendPeerSheet(ipaURL: url, appName: name)
+                .environmentObject(themeManager)
         case .decryptedFiles:
             DecryptedFilesView()
                 .environmentObject(themeManager)
@@ -1340,6 +1346,7 @@ struct DownloadView: SwiftUI.View {
             showsSign: !isMacPackage,
             showsInspect: !isMacPackage && request.localFilePath != nil,
             showsRepackage: !isMacPackage && request.localFilePath != nil,
+            showsSendNearby: !isMacPackage && request.localFilePath != nil,
             onDecrypt: {
                 actionsTarget = nil
                 decryptTriggerID = request.id
@@ -1367,6 +1374,13 @@ struct DownloadView: SwiftUI.View {
                 guard url.pathExtension.lowercased() != "pkg" else { return }
                 // Open Sign sheet with the IPA loaded — use Repackage on the action bar.
                 SigningHandoff.shared.send(url, presentSheet: true)
+            },
+            onSendNearby: {
+                actionsTarget = nil
+                guard let path = request.localFilePath else { return }
+                let url = URL(fileURLWithPath: path)
+                guard url.pathExtension.lowercased() != "pkg" else { return }
+                activeSheet = .sendNearby(url, request.package.name)
             },
             onDismiss: {
                 actionsTarget = nil

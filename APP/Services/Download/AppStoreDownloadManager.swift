@@ -148,24 +148,48 @@ class IPAProcessor: @unchecked Sendable {
     }
 
     /// Decode Store-issued SINF blobs only. Never fabricate licensing metadata.
+    /// Prefer personalized (non-universal UUID) SINFs first — free apps such as Google
+    /// often ship a universal UUID SINF that FairPlay rejects when planted as App.sinf.
     nonisolated private func generateSinfFiles(sinfs: [Any], appName: String) throws -> [Data] {
-        var result: [Data] = []
+        struct RankedSinf {
+            let data: Data
+            let id: Int
+            let universal: Bool
+        }
+        var ranked: [RankedSinf] = []
 
-        for sinf in sinfs {
+        for (index, sinf) in sinfs.enumerated() {
+            let id: Int
+            let data: Data?
             if let sinfInfo = sinf as? DownloadSinfInfo {
-                if let data = Data(base64Encoded: sinfInfo.sinf), !data.isEmpty {
-                    result.append(data)
-                }
+                id = sinfInfo.id
+                data = Data(base64Encoded: sinfInfo.sinf)
             } else if let sinfDict = sinf as? [String: Any],
-                      let sinfString = sinfDict["sinf"] as? String,
-                      let data = Data(base64Encoded: sinfString),
-                      !data.isEmpty {
-                result.append(data)
-            } else if let data = sinf as? Data, !data.isEmpty {
-                result.append(data)
+                      let sinfString = sinfDict["sinf"] as? String {
+                id = sinfDict["id"] as? Int ?? index
+                data = Data(base64Encoded: sinfString)
+            } else if let raw = sinf as? Data {
+                id = index
+                data = raw
+            } else {
+                continue
             }
+            guard let data, !data.isEmpty else { continue }
+            ranked.append(RankedSinf(
+                data: data,
+                id: id,
+                universal: Self.sinfLooksUniversal(data, id: id)
+            ))
         }
 
+        // Personalized first, then non-zero ids, keep original order as tiebreaker.
+        ranked.sort { lhs, rhs in
+            if lhs.universal != rhs.universal { return !lhs.universal && rhs.universal }
+            if (lhs.id == 0) != (rhs.id == 0) { return lhs.id != 0 && rhs.id == 0 }
+            return false
+        }
+
+        let result = ranked.map(\.data)
         guard !result.isEmpty else {
             throw NSError(
                 domain: "IPAProcessing",
@@ -175,6 +199,18 @@ class IPAProcessor: @unchecked Sendable {
             )
         }
         return result
+    }
+
+    /// Universal / placeholder SINFs commonly use id 0 or embed an all-zero UUID.
+    nonisolated private static func sinfLooksUniversal(_ data: Data, id: Int) -> Bool {
+        if id == 0 { return true }
+        let zeroUUID = Data(repeating: 0, count: 16)
+        if data.range(of: zeroUUID) != nil { return true }
+        if let ascii = String(data: data, encoding: .ascii),
+           ascii.contains("00000000-0000-0000-0000-000000000000") {
+            return true
+        }
+        return false
     }
 
     nonisolated private func generateiTunesMetadataPlist(
@@ -276,6 +312,9 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
     private var downloadDestinations: [String: URL] = [:]
     private var downloadStoreItems: [String: DownloadStoreItem] = [:]
     private var downloadDeviceFamilies: [String: DeviceFamily] = [:]
+    /// Context for CDN 403 → re-license → fresh bag retries.
+    private var downloadLicenseContexts: [String: (appIdentifier: String, account: Account, appVersion: String?, maxConnections: Int)] = [:]
+    private var licenseRetriedDownloads: Set<String> = []
     private var startingDownloads: Set<String> = []
     private var segmentedDownloadIds: Set<String> = []
     private var suspendedTaskIds: Set<String> = []
@@ -630,8 +669,15 @@ class AppStoreDownloadManager: NSObject, ObservableObject, URLSessionDownloadDel
 
         completedDownloads.remove(downloadId)
         isRetryingDownload.remove(downloadId)
+        licenseRetriedDownloads.remove(downloadId)
         startingDownloads.insert(downloadId)
         downloadDeviceFamilies[downloadId] = deviceFamily
+        downloadLicenseContexts[downloadId] = (
+            appIdentifier: appIdentifier,
+            account: account,
+            appVersion: appVersion,
+            maxConnections: maxConnections
+        )
 
         Task { @MainActor in
             defer {
@@ -2203,6 +2249,71 @@ extension AppStoreDownloadManager {
         return "HTTP \(http.statusCode) enc=\(encoding) te=\(transfer) len=\(length) recv=\(task.countOfBytesReceived)/\(task.countOfBytesExpectedToReceive) cache=\(cache) host=\(host)"
     }
 
+    /// On CDN HTTP 403: mint/refresh license, fetch a new song bag, restart the file download once.
+    @discardableResult
+    private func retryCDNAfterLicenseIfNeeded(downloadId: String) -> Bool {
+        let already: Bool = locked { licenseRetriedDownloads.contains(downloadId) }
+        guard !already else { return false }
+        let ctx: (appIdentifier: String, account: Account, appVersion: String?, maxConnections: Int)? = locked {
+            licenseRetriedDownloads.insert(downloadId)
+            return downloadLicenseContexts[downloadId]
+        }
+        guard let ctx,
+              let destination = locked({ downloadDestinations[downloadId] }),
+              let progressHandler = locked({ progressHandlers[downloadId] }),
+              let completion = locked({ completionHandlers[downloadId] })
+        else { return false }
+
+        let family = locked { downloadDeviceFamilies[downloadId] } ?? .phone
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let liveAccount = AppStore.this.selectedAccount ?? ctx.account
+                _ = try? await StoreRequest.shared.purchase(
+                    appIdentifier: ctx.appIdentifier,
+                    account: liveAccount,
+                    deviceFamily: family
+                )
+                let plist = try await StoreRequest.shared.downloadRawPlist(
+                    appIdentifier: ctx.appIdentifier,
+                    account: liveAccount,
+                    appVersion: ctx.appVersion,
+                    deviceFamily: family
+                )
+                guard let songList = plist["songList"] as? [[String: Any]],
+                      let first = songList.first,
+                      let storeItem = self.convertToDownloadStoreItem(from: first)
+                else {
+                    self.safeComplete(
+                        downloadId: downloadId,
+                        result: .failure(.licenseError("dl_err_not_purchased".localized))
+                    )
+                    return
+                }
+                self.locked {
+                    self.directDownloadTasks.removeValue(forKey: downloadId)
+                    self.directDownloadTempFiles.removeValue(forKey: downloadId)
+                    self.directDownloadBytesWritten.removeValue(forKey: downloadId)
+                    self.directDownloadExpectedSize.removeValue(forKey: downloadId)
+                }
+                await self.startFileDownload(
+                    downloadId: downloadId,
+                    storeItem: storeItem,
+                    destinationURL: destination,
+                    maxConnections: ctx.maxConnections,
+                    progressHandler: progressHandler,
+                    completion: completion
+                )
+            } catch {
+                self.safeComplete(
+                    downloadId: downloadId,
+                    result: .failure(.networkError(error))
+                )
+            }
+        }
+        return true
+    }
+
     private func autoRetryBackgroundDownload(downloadId: String) {
         guard !autoRetriedDownloads.contains(downloadId) else { return }
         autoRetriedDownloads.insert(downloadId)
@@ -2253,6 +2364,10 @@ extension AppStoreDownloadManager {
             let nsError = error as NSError
 
             if let storedError = locked({ directDownloadResponseErrors.removeValue(forKey: downloadId) }) {
+                // Arcade / historical CDN URLs often 403 until a fresh GAME license + bag.
+                if storedError.code == 403, retryCDNAfterLicenseIfNeeded(downloadId: downloadId) {
+                    return
+                }
                 safeComplete(downloadId: downloadId, result: .failure(.networkError(storedError)))
                 return
             }
