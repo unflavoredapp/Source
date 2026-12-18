@@ -17,7 +17,7 @@ enum AppChangelog {
             title: "VPS Store proxy, Live Activity & admin actions",
             dateLabel: "2026-12-18",
             notes: [
-                "Store bag / buyProduct HTTP 403 retries via VPS proxy (phone still signs; Apple sees VPS IP)",
+                "Store bag proxy v2: VPS egress + Apple redirect hops on DownloadDispatch/buyProduct 403/421",
                 "Website decrypt jobs drive Dynamic Island / Live Activity with claim → progress → done",
                 "Admin panel: force update, push popup, or retry last failed decrypt job onto a linked phone",
             ]
