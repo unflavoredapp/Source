@@ -1,8 +1,23 @@
 # Example nginx snippets for ipalore.com → ipaLore license API (:3010)
-# Marketing site stays on /var/www/ipalore. Exact /admin is the bot console HTML.
+# Marketing `/` is Node-rendered (public/www/home.js). Keep /var/www/ipalore for
+# static assets (icon.png, etc.). Exact /admin is the Telegram bot console HTML.
 #
 #   # merge into the SSL server block for ipalore.com
 #   nginx -t && systemctl reload nginx
+
+    # ipaLore marketing home (JS render from license API)
+    location = / {
+        proxy_pass http://127.0.0.1:3010/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+    }
+    location = /index.html {
+        proxy_pass http://127.0.0.1:3010/index.html;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+    }
 
     # ipaLore license / FairPlay worker API
     location /v1/ {
