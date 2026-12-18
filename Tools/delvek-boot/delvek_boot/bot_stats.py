@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -11,7 +12,8 @@ from typing import Any
 
 
 _LOCK = threading.Lock()
-_MAX_EVENTS = 400
+_MAX_EVENTS = 500
+_MAX_DECRYPT_ATS = 200
 
 
 def _now() -> str:
@@ -40,9 +42,7 @@ def mirror_paths() -> list[Path]:
     artifacts = (os.environ.get("STORE_BOT_ARTIFACTS_DIR") or "").strip()
     if artifacts:
         out.append(Path(artifacts).resolve().parent / "xip" / "stats.json")
-    # Common VPS layout.
     out.append(Path("/opt/unl-license-api/data/xip/stats.json"))
-    # De-dupe while preserving order.
     seen: set[str] = set()
     unique: list[Path] = []
     for path in out:
@@ -71,6 +71,9 @@ def _empty() -> dict[str, Any]:
             "downloads": 0,
             "successes": 0,
             "failures": 0,
+            "decrypts": 0,
+            "proxyRetries": 0,
+            "transfers": 0,
             "users": 0,
         },
         "chats": {},
@@ -108,7 +111,6 @@ def _write(data: dict[str, Any], root: Path | None = None) -> None:
     active = False
     if last:
         try:
-            # Rough active window: 2 minutes.
             stamp = time.mktime(time.strptime(last, "%Y-%m-%dT%H:%M:%SZ"))
             active = (time.time() - stamp) <= 120
         except (OverflowError, ValueError):
@@ -136,7 +138,6 @@ def _write(data: dict[str, Any], root: Path | None = None) -> None:
 def snapshot(root: Path | None = None) -> dict[str, Any]:
     with _LOCK:
         data = _load(root)
-        # Refresh active flag for readers.
         _write(data, root)
         return _load(root)
 
@@ -200,10 +201,19 @@ def _ensure_chat(
             "downloads": 0,
             "successes": 0,
             "failures": 0,
+            "decrypts": 0,
+            "proxyRetries": 0,
+            "transfers": 0,
+            "decryptAts": [],
             "firstSeenAt": _now(),
             "lastSeenAt": _now(),
             "lastText": "",
         }
+    # Backfill for older stats.json rows.
+    row.setdefault("decrypts", 0)
+    row.setdefault("proxyRetries", 0)
+    row.setdefault("transfers", 0)
+    row.setdefault("decryptAts", [])
     if username:
         row["username"] = str(username).lstrip("@")
     if first_name:
@@ -224,7 +234,6 @@ def _append_event(data: dict[str, Any], event: dict[str, Any]) -> None:
 
 
 def _infer_message_kind(text: str, kind: str) -> str:
-    """Classify inbound Telegram text for the admin log feed."""
     explicit = (kind or "").strip().lower()
     if explicit and explicit not in ("message", "msg"):
         return explicit
@@ -234,13 +243,12 @@ def _infer_message_kind(text: str, kind: str) -> str:
     if preview.startswith("/"):
         return "command"
     lower = preview.lower()
-    if "apps.apple.com" in lower or "/id" in lower and "apple" in lower:
+    if "apps.apple.com" in lower or ("/id" in lower and "apple" in lower):
         return "store_url"
     return "message"
 
 
 def format_duration_label(seconds: float | None) -> str:
-    """Compact elapsed label for admin logs (matches Telegram summary style)."""
     if seconds is None:
         return ""
     try:
@@ -285,7 +293,34 @@ def _path_label(path: str) -> str:
         "encrypted": "encrypted IPA",
         "local": "local decrypt",
         "pool": "storefront download",
+        "bag_proxy": "VPS bag proxy",
+        "direct": "direct Store",
     }.get(key, path.strip() if path else "")
+
+
+def classify_fail_reason(detail: str = "", *, path: str = "") -> str:
+    """Short categorized failure code for admin chips."""
+    d = (detail or "").lower()
+    p = (path or "").lower()
+    if any(x in d for x in ("locked", "rate limit", "rate-limit", "too many requests", "403")):
+        return "apple_lock"
+    if any(x in d for x in ("fairplay", "cryptid", "sinf", "amd", "ticket")):
+        return "fairplay"
+    if "timeout" in d or "timed out" in d:
+        return "timeout"
+    if "queue" in d or "worker" in d or "armed" in d:
+        return "worker"
+    if "lore" in d or "license" in d or "il-" in d:
+        return "lore"
+    if any(x in d for x in ("connection", "reset", "network", "dns", "ssl")):
+        return "network"
+    if "upload" in d or "telegram" in d or "channel" in d:
+        return "delivery"
+    if p in ("phone", "appstorectl") and d:
+        return "fairplay"
+    if not d:
+        return "unknown"
+    return "other"
 
 
 def _download_summary(
@@ -299,8 +334,8 @@ def _download_summary(
     size_bytes: int | None,
     path: str,
     lore_code: str,
+    fail_reason: str = "",
 ) -> str:
-    """Human one-liner stored on the event (works even if UI is old)."""
     bits: list[str] = []
     title = " ".join(str(detail or "").split()).strip()
     if title:
@@ -322,9 +357,103 @@ def _download_summary(
         bits.append(via)
     if lore_code and ok:
         bits.append(lore_code)
-    if not ok and not title:
-        bits.append("failed")
+    if not ok:
+        reason = fail_reason or classify_fail_reason(detail, path=path)
+        if reason:
+            bits.append(reason)
+        if not title:
+            bits.append("failed")
     return " · ".join(bits)[:240]
+
+
+def _normalize_timeline(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for row in raw[:40]:
+        if not isinstance(row, dict):
+            continue
+        step = str(row.get("step") or row.get("label") or "").strip()
+        if not step:
+            continue
+        item: dict[str, Any] = {
+            "step": step[:80],
+            "detail": str(row.get("detail") or "")[:160],
+            "at": str(row.get("at") or _now()),
+        }
+        if "ok" in row:
+            item["ok"] = bool(row.get("ok"))
+        out.append(item)
+    return out
+
+
+def _bump_decrypt_ats(row: dict[str, Any]) -> None:
+    ats = row.get("decryptAts")
+    if not isinstance(ats, list):
+        ats = []
+    ats.append(_now())
+    row["decryptAts"] = ats[-_MAX_DECRYPT_ATS:]
+
+
+def decrypt_limit_config() -> tuple[int, int]:
+    """Return (max_decrypts, window_seconds). 0 max = disabled."""
+    try:
+        limit = int((os.environ.get("STORE_BOT_DECRYPT_LIMIT") or "0").strip() or "0")
+    except ValueError:
+        limit = 0
+    try:
+        hours = float((os.environ.get("STORE_BOT_DECRYPT_WINDOW_H") or "24").strip() or "24")
+    except ValueError:
+        hours = 24.0
+    window = max(0, int(hours * 3600))
+    return max(0, limit), window
+
+
+def _parse_iso(stamp: str) -> float | None:
+    try:
+        return time.mktime(time.strptime(str(stamp), "%Y-%m-%dT%H:%M:%SZ"))
+    except (OverflowError, TypeError, ValueError):
+        return None
+
+
+def decrypt_count_for_chat(
+    chat_id: int,
+    *,
+    root: Path | None = None,
+    window_s: int | None = None,
+) -> int:
+    """Decrypts for a chat (lifetime, or inside window when window_s > 0)."""
+    with _LOCK:
+        data = _load(root)
+        row = data.get("chats", {}).get(_chat_key(chat_id))
+        if not isinstance(row, dict):
+            return 0
+        if not window_s:
+            return int(row.get("decrypts") or 0)
+        cutoff = time.time() - window_s
+        ats = row.get("decryptAts") if isinstance(row.get("decryptAts"), list) else []
+        n = 0
+        for stamp in ats:
+            ts = _parse_iso(str(stamp))
+            if ts is not None and ts >= cutoff:
+                n += 1
+        # Fallback when ats missing on legacy rows.
+        if not ats and int(row.get("decrypts") or 0):
+            return int(row.get("decrypts") or 0)
+        return n
+
+
+def check_decrypt_limit(
+    chat_id: int,
+    *,
+    root: Path | None = None,
+) -> tuple[bool, int, int]:
+    """(allowed, used, limit). limit 0 → always allowed."""
+    limit, window = decrypt_limit_config()
+    if limit <= 0:
+        return True, decrypt_count_for_chat(chat_id, root=root), 0
+    used = decrypt_count_for_chat(chat_id, root=root, window_s=window or None)
+    return used < limit, used, limit
 
 
 def record_message(
@@ -359,6 +488,7 @@ def record_message(
                 "kind": event_kind,
                 "chatId": int(chat_id),
                 "username": row.get("username") or "",
+                "decrypts": int(row.get("decrypts") or 0),
                 "text": preview[:240],
             },
         )
@@ -379,6 +509,10 @@ def record_download(
     size_bytes: int | None = None,
     path: str = "",
     lore_code: str = "",
+    job_id: str = "",
+    sha256: str = "",
+    fail_reason: str = "",
+    timeline: list[dict[str, Any]] | None = None,
 ) -> None:
     with _LOCK:
         data = _load(root)
@@ -392,6 +526,9 @@ def record_download(
             data["totals"]["failures"] = int(data["totals"].get("failures") or 0) + 1
         data["totals"]["downloads"] = int(data["totals"].get("downloads") or 0) + 1
         data["bot"]["lastActivityAt"] = _now()
+        reason = (fail_reason or "").strip() or (
+            "" if ok else classify_fail_reason(detail, path=path)
+        )
         dur_label = format_duration_label(duration_s)
         size_label = _size_label(size_bytes)
         summary = _download_summary(
@@ -404,12 +541,14 @@ def record_download(
             size_bytes=size_bytes,
             path=path,
             lore_code=lore_code,
+            fail_reason=reason,
         )
         event: dict[str, Any] = {
             "at": _now(),
             "kind": "download_ok" if ok else "download_fail",
             "chatId": int(chat_id),
             "username": row.get("username") or "",
+            "decrypts": int(row.get("decrypts") or 0),
             "adam": str(adam or ""),
             "text": summary,
             "title": " ".join(str(detail or "").split())[:160],
@@ -419,6 +558,15 @@ def record_download(
             "pathLabel": _path_label(path),
             "loreCode": str(lore_code or "").strip().upper(),
         }
+        if job_id:
+            event["jobId"] = str(job_id).strip()
+        if sha256:
+            event["sha256"] = str(sha256).strip().lower()[:64]
+        if reason and not ok:
+            event["failReason"] = reason
+        steps = _normalize_timeline(timeline)
+        if steps:
+            event["timeline"] = steps
         if duration_s is not None:
             try:
                 event["durationS"] = round(float(duration_s), 1)
@@ -437,3 +585,152 @@ def record_download(
                     event["size"] = size_label
         _append_event(data, event)
         _write(data, root)
+
+
+def record_decrypt(
+    *,
+    chat_id: int,
+    adam: str = "",
+    ok: bool = True,
+    detail: str = "",
+    username: str = "",
+    root: Path | None = None,
+    job_id: str = "",
+    lore_code: str = "",
+    path: str = "phone",
+    duration_s: float | None = None,
+    fail_reason: str = "",
+) -> None:
+    with _LOCK:
+        data = _load(root)
+        row = _ensure_chat(data, chat_id=chat_id, username=username)
+        if ok:
+            row["decrypts"] = int(row.get("decrypts") or 0) + 1
+            data["totals"]["decrypts"] = int(data["totals"].get("decrypts") or 0) + 1
+            _bump_decrypt_ats(row)
+        data["bot"]["lastActivityAt"] = _now()
+        reason = (fail_reason or "").strip() or (
+            "" if ok else classify_fail_reason(detail, path=path)
+        )
+        event: dict[str, Any] = {
+            "at": _now(),
+            "kind": "decrypt_ok" if ok else "decrypt_fail",
+            "chatId": int(chat_id),
+            "username": row.get("username") or "",
+            "decrypts": int(row.get("decrypts") or 0),
+            "adam": str(adam or ""),
+            "title": " ".join(str(detail or "").split())[:160],
+            "text": " ".join(str(detail or "").split())[:240]
+            or ("FairPlay ok" if ok else (reason or "decrypt failed")),
+            "path": str(path or "").strip().lower(),
+            "pathLabel": _path_label(path),
+            "loreCode": str(lore_code or "").strip().upper(),
+        }
+        if job_id:
+            event["jobId"] = str(job_id).strip()
+        if reason and not ok:
+            event["failReason"] = reason
+        if duration_s is not None:
+            try:
+                event["durationS"] = round(float(duration_s), 1)
+            except (TypeError, ValueError):
+                pass
+            label = format_duration_label(duration_s)
+            if label:
+                event["duration"] = label
+        _append_event(data, event)
+        _write(data, root)
+
+
+def record_proxy_retry(
+    *,
+    chat_id: int,
+    detail: str = "",
+    username: str = "",
+    root: Path | None = None,
+    adam: str = "",
+    job_id: str = "",
+    from_path: str = "direct",
+    to_path: str = "bag_proxy",
+) -> None:
+    with _LOCK:
+        data = _load(root)
+        row = _ensure_chat(data, chat_id=chat_id, username=username)
+        row["proxyRetries"] = int(row.get("proxyRetries") or 0) + 1
+        data["totals"]["proxyRetries"] = int(data["totals"].get("proxyRetries") or 0) + 1
+        data["bot"]["lastActivityAt"] = _now()
+        via = f"{_path_label(from_path) or from_path} → {_path_label(to_path) or to_path}"
+        text = " ".join(str(detail or via).split())[:240]
+        event: dict[str, Any] = {
+            "at": _now(),
+            "kind": "proxy_retry",
+            "chatId": int(chat_id),
+            "username": row.get("username") or "",
+            "decrypts": int(row.get("decrypts") or 0),
+            "adam": str(adam or ""),
+            "text": text or via,
+            "title": text or via,
+            "fromPath": str(from_path or "").strip().lower(),
+            "toPath": str(to_path or "").strip().lower(),
+            "pathLabel": via,
+        }
+        if job_id:
+            event["jobId"] = str(job_id).strip()
+        _append_event(data, event)
+        _write(data, root)
+
+
+def record_transfer(
+    *,
+    chat_id: int,
+    detail: str = "",
+    username: str = "",
+    root: Path | None = None,
+    adam: str = "",
+    job_id: str = "",
+    size_bytes: int | None = None,
+    version: str = "",
+    path: str = "cache",
+) -> None:
+    with _LOCK:
+        data = _load(root)
+        row = _ensure_chat(data, chat_id=chat_id, username=username)
+        row["transfers"] = int(row.get("transfers") or 0) + 1
+        data["totals"]["transfers"] = int(data["totals"].get("transfers") or 0) + 1
+        data["bot"]["lastActivityAt"] = _now()
+        size_label = _size_label(size_bytes)
+        title = " ".join(str(detail or "").split())[:160]
+        bits = [b for b in [title, version and f"v{version}", size_label, _path_label(path)] if b]
+        event: dict[str, Any] = {
+            "at": _now(),
+            "kind": "transferred",
+            "chatId": int(chat_id),
+            "username": row.get("username") or "",
+            "decrypts": int(row.get("decrypts") or 0),
+            "adam": str(adam or ""),
+            "title": title,
+            "text": " · ".join(bits)[:240] or "transferred",
+            "version": str(version or "").strip(),
+            "path": str(path or "").strip().lower(),
+            "pathLabel": _path_label(path),
+        }
+        if job_id:
+            event["jobId"] = str(job_id).strip()
+        if size_bytes is not None:
+            try:
+                n = int(size_bytes)
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                event["sizeBytes"] = n
+                if size_label:
+                    event["size"] = size_label
+        _append_event(data, event)
+        _write(data, root)
+
+
+_SHA_RE = re.compile(r"^[a-f0-9]{64}$")
+
+
+def is_sha256(value: str) -> bool:
+    return bool(_SHA_RE.match((value or "").strip().lower()))

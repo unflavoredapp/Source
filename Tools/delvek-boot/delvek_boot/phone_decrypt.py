@@ -570,6 +570,7 @@ def decrypt(
     bundle_id: str | None = None,
     decrypt_via: str | None = None,
     code: str | None = None,
+    meta_out: dict | None = None,
 ) -> Path:
     """Queue on-device decrypt; when ``encrypted_ipa`` is set, VPS owns the IPA handoff.
 
@@ -642,6 +643,9 @@ def decrypt(
     job_id = str(job.get("id") or "").strip()
     if not job_id:
         raise StoreFetchError(f"queue failed: {queued.get('error') or queued.get('message') or queued}")
+    if isinstance(meta_out, dict):
+        meta_out["jobId"] = job_id
+        meta_out["loreCode"] = license_code
 
     if vps_owned:
         assert encrypted_ipa is not None
