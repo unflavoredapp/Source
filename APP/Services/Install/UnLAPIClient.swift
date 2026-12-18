@@ -1395,7 +1395,7 @@ enum UnLAPIClient {
         var onlineWindowMs: Int?
     }
 
-    /// Keep the website decrypt worker visible to delvek.bot / admin capacity APIs.
+    /// Keep the website decrypt worker visible to ipalore.com capacity APIs.
     @discardableResult
     static func workerHeartbeat(
         code: String,

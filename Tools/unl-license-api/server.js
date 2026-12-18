@@ -316,6 +316,7 @@ function licenseCodeFrom(req, body = {}) {
       body.identity ||
       req.get('x-il-code') ||
       req.get('x-lore-code') ||
+      req.get('x-loreid') ||
       req.get('x-db-code') ||
       req.get('x-as-code') ||
       req.get('x-unl-code') ||
@@ -2621,7 +2622,7 @@ app.get('/:code', (req, res, next) => {
 function sendLicenseLookup(res, rawCode) {
   const code = normalizeCode(rawCode);
   if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'Expected DB-XXXXXX-XX (e.g. DB-EGXLBK-00); legacy AS-/UnL- still accepted' });
+    return res.status(400).json({ error: 'invalid_code', message: 'Expected IL-XXXXXX-XX (e.g. IL-AD7B1E-8A); DB-/AS-/UnL- still accepted' });
   }
   const db = loadDb();
   const row = db.licenses[code];

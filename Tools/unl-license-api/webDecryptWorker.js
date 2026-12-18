@@ -1322,11 +1322,12 @@ module.exports = function mountWebDecryptWorker(deps) {
       .split(',')[0]
       .trim()
       .toLowerCase();
+    if (host.includes('ipalore.com')) return `${proto}://ipalore.com`;
     if (host.includes('delvek.bot')) return `${proto}://delvek.bot`;
     if (host.includes('decrypt.team')) return `${proto}://decrypt.team`;
     if (host.includes('airshare.lol')) return `${proto}://airshare.lol`;
     if (host) return `${proto}://${host}`;
-    return 'https://delvek.bot';
+    return 'https://ipalore.com';
   }
 
   function workerBrandForReq(req) {
@@ -1334,15 +1335,17 @@ module.exports = function mountWebDecryptWorker(deps) {
       .split(',')[0]
       .trim()
       .toLowerCase();
+    if (host.includes('ipalore.com')) return 'ipalore';
     if (host.includes('delvek.bot')) return 'delvek';
     if (host.includes('airshare.lol')) return 'airshare';
     if (host.includes('decrypt.team')) return 'decryptTeam';
-    return 'delvek';
+    return 'ipalore';
   }
 
-  /** User-facing phone app name for errors (never say AirShare on delvek.bot). */
+  /** User-facing phone app name for errors. */
   function phoneAppForReq(req) {
     const brand = workerBrandForReq(req);
+    if (brand === 'ipalore') return 'ipaLore';
     if (brand === 'delvek') return 'Delvek';
     if (brand === 'airshare') return 'AirShare';
     return 'the phone app';
@@ -1350,6 +1353,14 @@ module.exports = function mountWebDecryptWorker(deps) {
 
   function licenseCopyForReq(req) {
     const app = phoneAppForReq(req);
+    if (workerBrandForReq(req) === 'ipalore') {
+      return {
+        needCode: `Provide the IL-… loreID from ipaLore Settings on your phone`,
+        notCheckedIn: `Owner phone has not synced to ipalore.com yet — open ipaLore, leave Website decrypt worker ON, and keep the app open until Settings shows Synced`,
+        workerOffline: `Owner phone is offline — open ipaLore with Website decrypt worker ON (Wi‑Fi)`,
+        banned: `This ipaLore loreID is banned`
+      };
+    }
     if (workerBrandForReq(req) === 'delvek') {
       return {
         needCode: `Provide the DB-… license from Delvek Settings on your phone`,

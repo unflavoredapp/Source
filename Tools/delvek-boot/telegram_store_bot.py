@@ -11,7 +11,7 @@ Requires SAP-signed login via ipatool on a VPS (unsigned Store auth → HTTP 403
 Preferred FairPlay path — on-device phone worker (no jailbreak):
 
   STORE_BOT_AS_CODE=DB-XXXXXX-XX     # Delvek Settings license
-  STORE_BOT_DECRYPT_API=https://delvek.bot
+  STORE_BOT_DECRYPT_API=https://ipalore.com
   STORE_BOT_DECRYPT=auto              # auto|phone|appstorectl|ipadecrypt|off
   # Arm Website Decrypt Worker in the app, then paste an App Store URL
   # and tap the version button (not only latest).

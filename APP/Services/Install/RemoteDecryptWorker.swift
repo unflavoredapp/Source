@@ -3,7 +3,7 @@ import Network
 import UIKit
 import UserNotifications
 
-/// Polls delvek.bot for website-queued decrypt jobs, then either:
+/// Polls ipalore.com for website-queued decrypt jobs, then either:
 /// - FairPlay-decrypts a VPS-staged encrypted IPA, or
 /// - runs AppStoreCTL install+export on jailbreak (`decryptVia=appstorectl`),
 /// then lets the VPS Library-pull the IPA (same handoff as Signing).
@@ -94,7 +94,7 @@ final class RemoteDecryptWorker: ObservableObject {
 
     @Published private(set) var isBusy = false
     @Published private(set) var isArmed = false
-    /// True only after delvek.bot ACKs a worker heartbeat (local “armed” alone is not enough).
+    /// True only after ipalore.com ACKs a worker heartbeat (local “armed” alone is not enough).
     @Published private(set) var isSynced = false
     @Published private(set) var lastStatus: String?
 
