@@ -2,7 +2,7 @@
 
 /**
  * Website decrypt + phone worker routes/helpers ported from main.
- * Mounted into unl-license-api so delvek.bot /decrypt matches the Delvek app worker.
+ * Mounted into the ipaLore license API — FairPlay phone worker + web decrypt jobs.
  */
 module.exports = function mountWebDecryptWorker(deps) {
   const {
@@ -860,7 +860,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
   }
 
-  /** Website → queue decrypt for a phone license (Delvek DB-… / legacy AS-…). */
+  /** Website → queue decrypt for a phone loreID (IL-… / legacy DB-/AS-…). */
   app.post(['/v1/web/decrypt', '/web/decrypt'], (req, res) => {
     const body = req.body || {};
     const copy = licenseCopyForReq(req);
