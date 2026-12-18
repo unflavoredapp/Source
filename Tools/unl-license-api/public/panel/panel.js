@@ -1,0 +1,493 @@
+'use strict';
+
+/**
+ * ipaLore admin panel — Node render (same pattern as public/www/decrypt.js).
+ * Styles live in ./css.js; browser logic is inlined by render().
+ */
+
+const { styles } = require('./css');
+
+/** Browser script — string concat only so it can sit inside the page shell. */
+const CLIENT = `
+(function () {
+  const API = location.origin;
+  const TOKEN_KEY = 'unl_admin_token';
+  let users = [];
+
+  const $ = (id) => document.getElementById(id);
+  const token = () => sessionStorage.getItem(TOKEN_KEY) || '';
+
+  async function api(method, path, body) {
+    const res = await fetch(API + path, {
+      method: method,
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token()
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
+    if (!res.ok) throw new Error(data.error || data.message || ('HTTP ' + res.status));
+    return data;
+  }
+
+  function showApp(loggedIn) {
+    $('loginView').hidden = loggedIn;
+    $('appView').hidden = !loggedIn;
+    $('headerActions').hidden = !loggedIn;
+  }
+
+  function fmtRemaining(sec) {
+    if (sec == null) return '—';
+    if (sec < 60) return sec + 's';
+    if (sec < 3600) return Math.floor(sec / 60) + 'm';
+    if (sec < 86400) return Math.floor(sec / 3600) + 'h';
+    return Math.floor(sec / 86400) + 'd';
+  }
+
+  function renderStats(payload) {
+    const cards = [
+      ['Unique installs', payload.uniqueInstalls != null ? payload.uniqueInstalls : 0],
+      ['Licensed codes', payload.licensedCodes != null ? payload.licensedCodes : 0],
+      ['Apple ID binds', payload.appleIdBindings != null ? payload.appleIdBindings : 0],
+      ['Listed', payload.count != null ? payload.count : 0]
+    ];
+    $('stats').innerHTML = cards.map(function (pair) {
+      return '<div class="card stat"><div class="label">' + pair[0]
+        + '</div><div class="value">' + pair[1] + '</div></div>';
+    }).join('');
+  }
+
+  function premiumBadge(item) {
+    if (item.premiumLifetime) return '<span class="pill ok">lifetime</span>';
+    if (item.premium) {
+      return '<span class="pill ok">premium · ' + fmtRemaining(item.remainingSeconds) + '</span>';
+    }
+    return '<span class="pill muted">standard</span>';
+  }
+
+  function filtered() {
+    const q = ($('search').value || '').trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(function (u) {
+      const hay = [
+        u.code,
+        u.role,
+        u.note,
+        (u.appleIds || []).map(function (a) { return a.email || a; }),
+        u.install && u.install.deviceModel,
+        u.install && u.install.version,
+        u.install && u.install.lastAppleID
+      ].flat().filter(Boolean).join(' ').toLowerCase();
+      return hay.indexOf(q) !== -1;
+    });
+  }
+
+  function roleOptions(selected) {
+    return ['standard', 'vip', 'licensed', 'operator'].map(function (r) {
+      return '<option value="' + r + '"' + (selected === r ? ' selected' : '') + '>' + r + '</option>';
+    }).join('');
+  }
+
+  function renderList() {
+    const items = filtered();
+    if (!items.length) {
+      $('list').innerHTML = '<p class="muted">No installs match.</p>';
+      return;
+    }
+    $('list').innerHTML = items.map(function (u) {
+      const emails = (u.appleIds || []).map(function (a) { return a.email || a; }).join(', ') || '—';
+      const device = (u.install && u.install.deviceModel) || '—';
+      const seen = (u.install && u.install.lastSeenAt)
+        ? new Date(u.install.lastSeenAt).toLocaleString()
+        : '—';
+      const heartbeats = (u.install && u.install.heartbeatCount != null) ? u.install.heartbeatCount : 0;
+      const status = (u.install && u.install.status) || '—';
+      return ''
+        + '<details class="user">'
+        + '<summary>'
+        + '<div><code>' + u.code + '</code>'
+        + '<div class="muted" style="font-size:12px;margin-top:2px">' + emails + '</div></div>'
+        + '<div><span class="pill">' + (u.role || 'standard') + '</span></div>'
+        + '<div>' + premiumBadge(u) + '</div>'
+        + '<div class="muted" style="font-size:12px">' + device + '<br/>' + seen + '</div>'
+        + '</summary>'
+        + '<div class="detail">'
+        + '<div class="muted">Status: ' + status + ' · heartbeats: ' + heartbeats
+        + ' · expires: ' + (u.premiumExpiresAt || '—') + '</div>'
+        + '<div class="row">'
+        + '<label>Role<select data-role="' + u.code + '">' + roleOptions(u.role) + '</select></label>'
+        + '<button type="button" data-set-role="' + u.code + '">Save role</button>'
+        + '</div>'
+        + '<div class="row">'
+        + '<label>Amount<input data-amount="' + u.code + '" type="number" min="1" value="3" style="width:88px" /></label>'
+        + '<label>Unit<select data-unit="' + u.code + '">'
+        + '<option value="minutes">minutes</option>'
+        + '<option value="hours">hours</option>'
+        + '<option value="days" selected>days</option>'
+        + '<option value="weeks">weeks</option>'
+        + '<option value="months">months</option>'
+        + '<option value="years">years</option>'
+        + '<option value="lifetime">lifetime</option>'
+        + '</select></label>'
+        + '<button type="button" data-grant="' + u.code + '">Grant premium</button>'
+        + '<button class="ghost" type="button" data-revoke="' + u.code + '">Revoke premium</button>'
+        + '<button class="ghost" type="button" data-delete="' + u.code + '" style="color:#f87171">Delete account</button>'
+        + '</div>'
+        + '<div class="muted" style="font-size:12px; margin-top:4px">Device actions (SSE + heartbeat)</div>'
+        + '<div class="actions">'
+        + '<button class="ghost" type="button" data-action-force="' + u.code + '">Force update</button>'
+        + '<button class="ghost" type="button" data-action-popup="' + u.code + '">Push popup</button>'
+        + '<button class="ghost" type="button" data-action-retry="' + u.code + '">Retry last job</button>'
+        + '</div>'
+        + '</div>'
+        + '</details>';
+    }).join('');
+  }
+
+  function setTgPill(status, authorized) {
+    const el = $('tgStatusPill');
+    el.className = 'pill muted';
+    if (authorized) {
+      el.className = 'pill ok';
+      el.textContent = 'connected';
+    } else if (status === 'code_sent' || status === 'need_2fa') {
+      el.className = 'pill';
+      el.textContent = status === 'need_2fa' ? 'need 2FA' : 'code sent';
+    } else if (status === 'configured') {
+      el.textContent = 'configured';
+    } else {
+      el.textContent = status || 'disconnected';
+    }
+  }
+
+  async function refreshTelegram() {
+    $('tgErr').textContent = '';
+    try {
+      const st = await api('GET', '/admin/telegram/status');
+      setTgPill(st.status, st.authorized === true);
+      $('tgCodeRow').hidden = !(st.pendingCode || st.status === 'code_sent' || st.status === 'need_2fa');
+      if (st.apiId && !$('tgApiId').value) $('tgApiId').value = String(st.apiId);
+      if (st.apiHashSet) $('tgApiHash').placeholder = '(saved on VPS — leave blank to reuse)';
+      if (st.channel && !$('tgChannel').value) $('tgChannel').value = st.channel;
+      const bits = [];
+      if (st.phoneMasked) bits.push('phone ' + st.phoneMasked);
+      if (st.username) bits.push('@' + st.username);
+      if (st.premium != null) bits.push(st.premium ? 'Premium' : 'not Premium');
+      if (st.apiIdSet) bits.push('api id set');
+      if (st.apiHashSet) bits.push('api hash saved');
+      if (st.channel) bits.push('channel ' + st.channel);
+      $('tgMeta').textContent = bits.join(' · ') || 'Not connected yet.';
+      return st;
+    } catch (e) {
+      setTgPill('error', false);
+      $('tgErr').textContent = e.message || String(e);
+      return null;
+    }
+  }
+
+  async function refresh() {
+    $('listErr').textContent = '';
+    const data = await api('GET', '/admin/users');
+    users = data.items || [];
+    renderStats(data);
+    renderList();
+    await refreshTelegram();
+  }
+
+  async function grant(target, amount, unit) {
+    const body = target.indexOf('@') !== -1 ? { email: target } : { code: target };
+    if (unit === 'lifetime') body.lifetime = true;
+    else {
+      body.amount = Number(amount);
+      body.unit = unit;
+    }
+    return api('PUT', '/admin/premium', body);
+  }
+
+  $('loginBtn').onclick = async function () {
+    $('loginErr').textContent = '';
+    const value = $('tokenInput').value.trim();
+    if (!value) { $('loginErr').textContent = 'Token required'; return; }
+    sessionStorage.setItem(TOKEN_KEY, value);
+    try {
+      await refresh();
+      showApp(true);
+    } catch (e) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      $('loginErr').textContent = e.message || String(e);
+    }
+  };
+
+  $('logoutBtn').onclick = function () {
+    sessionStorage.removeItem(TOKEN_KEY);
+    showApp(false);
+  };
+  $('refreshBtn').onclick = function () {
+    refresh().catch(function (e) { $('listErr').textContent = e.message; });
+  };
+  $('search').oninput = function () { renderList(); };
+
+  $('tgRefreshBtn').onclick = function () { refreshTelegram(); };
+  $('tgConnectBtn').onclick = async function () {
+    $('tgErr').textContent = '';
+    try {
+      const apiIdRaw = ($('tgApiId').value || '').trim();
+      const body = {
+        phone: ($('tgPhone').value || '').trim(),
+        channel: ($('tgChannel').value || '').trim()
+      };
+      if (apiIdRaw) body.apiId = Number(apiIdRaw);
+      const apiHash = ($('tgApiHash').value || '').trim();
+      if (apiHash) body.apiHash = apiHash;
+      const res = await api('POST', '/admin/telegram/connect', body);
+      $('tgCodeRow').hidden = res.status !== 'code_sent' && res.status !== 'need_2fa';
+      await refreshTelegram();
+      if (res.status === 'code_sent') {
+        $('tgMeta').textContent = res.message
+          || ('Code sent for ' + (res.phone || res.phoneMasked || 'your number') + '. Open Telegram app — not SMS.');
+        if (res.phone) $('tgPhone').value = res.phone;
+      }
+    } catch (e) {
+      $('tgErr').textContent = e.message || String(e);
+    }
+  };
+  $('tgCodeBtn').onclick = async function () {
+    $('tgErr').textContent = '';
+    try {
+      const body = {
+        code: ($('tgCode').value || '').trim(),
+        password: ($('tgPassword').value || '').trim()
+      };
+      const res = await api('POST', '/admin/telegram/code', body);
+      if (res.status === 'need_2fa') {
+        $('tgCodeRow').hidden = false;
+        $('tgMeta').textContent = 'Account has 2FA — enter cloud password.';
+        return;
+      }
+      $('tgCode').value = '';
+      $('tgPassword').value = '';
+      await refreshTelegram();
+    } catch (e) {
+      $('tgErr').textContent = e.message || String(e);
+    }
+  };
+  $('tgDisconnectBtn').onclick = async function () {
+    $('tgErr').textContent = '';
+    try {
+      await api('POST', '/admin/telegram/disconnect', {});
+      await refreshTelegram();
+    } catch (e) {
+      $('tgErr').textContent = e.message || String(e);
+    }
+  };
+
+  $('quickGrantBtn').onclick = async function () {
+    $('quickErr').textContent = '';
+    try {
+      await grant($('quickTarget').value.trim(), $('quickAmount').value, $('quickUnit').value);
+      await refresh();
+    } catch (e) {
+      $('quickErr').textContent = e.message || String(e);
+    }
+  };
+
+  $('list').onclick = async function (ev) {
+    const t = ev.target;
+    if (!(t instanceof HTMLElement)) return;
+    try {
+      if (t.dataset.setRole) {
+        const code = t.dataset.setRole;
+        const role = document.querySelector('select[data-role="' + code + '"]').value;
+        await api('PUT', '/admin/licenses/' + encodeURIComponent(code), { role: role });
+        await refresh();
+      }
+      if (t.dataset.grant) {
+        const code = t.dataset.grant;
+        const amount = document.querySelector('input[data-amount="' + code + '"]').value;
+        const unit = document.querySelector('select[data-unit="' + code + '"]').value;
+        await grant(code, amount, unit);
+        await refresh();
+      }
+      if (t.dataset.revoke) {
+        await api('PUT', '/admin/licenses/' + encodeURIComponent(t.dataset.revoke) + '/premium', { premium: false });
+        await refresh();
+      }
+      if (t.dataset.delete) {
+        const code = t.dataset.delete;
+        if (!confirm('Permanently delete ' + code + '? Install, role, Apple IDs, certs, and jobs will be removed.')) {
+          return;
+        }
+        await api('DELETE', '/admin/users/' + encodeURIComponent(code));
+        await refresh();
+      }
+      if (t.dataset.actionForce) {
+        await api('POST', '/admin/actions', {
+          code: t.dataset.actionForce,
+          type: 'force_update',
+          title: 'Update available',
+          body: 'Admin requested a check for the latest ipaLore build.'
+        });
+        $('listErr').textContent = '';
+        alert('Force update queued for ' + t.dataset.actionForce);
+      }
+      if (t.dataset.actionPopup) {
+        const text = prompt('Popup body for ' + t.dataset.actionPopup + ':', 'Please open Settings → Check for Updates.');
+        if (!text) return;
+        await api('POST', '/admin/actions', {
+          code: t.dataset.actionPopup,
+          type: 'popup',
+          title: 'ipaLore',
+          body: text
+        });
+        alert('Popup queued for ' + t.dataset.actionPopup);
+      }
+      if (t.dataset.actionRetry) {
+        await api('POST', '/admin/actions', {
+          code: t.dataset.actionRetry,
+          type: 'retry_job'
+        });
+        alert('Retry queued for last failed job on ' + t.dataset.actionRetry);
+      }
+    } catch (e) {
+      $('listErr').textContent = e.message || String(e);
+    }
+  };
+
+  if (token()) {
+    refresh().then(function () { showApp(true); }).catch(function () {
+      sessionStorage.removeItem(TOKEN_KEY);
+      showApp(false);
+    });
+  }
+})();
+`;
+
+function render(_opts = {}) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0a0a0b" />
+  <title>ipaLore Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+${styles}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ipa<span>Lore</span> Admin</h1>
+    <div class="row" id="headerActions" hidden>
+      <button class="ghost" type="button" id="refreshBtn">Refresh</button>
+      <button class="ghost" type="button" id="logoutBtn">Log out</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card login" id="loginView">
+      <div>
+        <div class="label muted">Admin bearer token</div>
+        <h2 style="margin:4px 0 0">Sign in to manage installs</h2>
+      </div>
+      <label>Admin token
+        <input id="tokenInput" type="password" autocomplete="off" placeholder="Paste admin token" />
+      </label>
+      <button type="button" id="loginBtn">Open panel</button>
+      <div class="err" id="loginErr"></div>
+      <p class="muted">Token stays in this browser only (sessionStorage). Same token as <code>/opt/unl-license-api/.env</code>.</p>
+    </section>
+
+    <section id="appView" hidden>
+      <div class="grid" id="stats"></div>
+
+      <div class="card" id="tgCard" style="margin-top:16px">
+        <div class="toolbar" style="margin:0 0 12px">
+          <div>
+            <div class="muted" style="font-size:12px; text-transform:uppercase; letter-spacing:0.06em">Telegram</div>
+            <h2 style="margin:4px 0 0; font-size:18px">Channel / Premium connect</h2>
+          </div>
+          <div id="tgStatusPill" class="pill muted">checking…</div>
+        </div>
+        <p class="muted" style="margin-top:0">Connect the Premium account that uploads IPAs to your staging channel. API id/hash from <a href="https://my.telegram.org" target="_blank" rel="noopener">my.telegram.org</a>. Login codes arrive <strong style="color:var(--text); font-weight:600">inside the Telegram app</strong> — not as SMS.</p>
+        <div class="row" style="align-items:end">
+          <label>API id
+            <input id="tgApiId" inputmode="numeric" placeholder="12345678" />
+          </label>
+          <label style="flex:1; min-width:220px">API hash
+            <input id="tgApiHash" type="password" autocomplete="off" placeholder="app api_hash" />
+          </label>
+          <label>Phone (+country)
+            <input id="tgPhone" placeholder="+1567…" />
+          </label>
+          <label style="flex:1; min-width:180px">Channel
+            <input id="tgChannel" placeholder="-100… / invite / @name" />
+          </label>
+        </div>
+        <div class="row" id="tgCodeRow" style="margin-top:10px" hidden>
+          <label>Login code
+            <input id="tgCode" inputmode="numeric" placeholder="12345" />
+          </label>
+          <label>2FA password (if asked)
+            <input id="tgPassword" type="password" autocomplete="off" placeholder="optional" />
+          </label>
+          <button type="button" id="tgCodeBtn">Verify code</button>
+        </div>
+        <div class="actions" style="margin-top:12px">
+          <button type="button" id="tgConnectBtn">Send login code</button>
+          <button class="ghost" type="button" id="tgRefreshBtn">Refresh status</button>
+          <button class="ghost" type="button" id="tgDisconnectBtn">Disconnect</button>
+        </div>
+        <div class="muted" id="tgMeta" style="margin-top:10px; font-size:12px"></div>
+        <div class="err" id="tgErr"></div>
+      </div>
+
+      <div class="toolbar">
+        <label style="flex:1; min-width:220px">Search
+          <input id="search" placeholder="loreID, email, device…" />
+        </label>
+        <div class="card" style="padding:12px; flex:1.2">
+          <div class="muted" style="margin-bottom:8px; font-size:12px; text-transform:uppercase; letter-spacing:0.06em">Quick grant</div>
+          <div class="row">
+            <label>Code or email
+              <input id="quickTarget" placeholder="IL-… or email" />
+            </label>
+            <label>Amount
+              <input id="quickAmount" type="number" min="1" value="3" style="width:88px" />
+            </label>
+            <label>Unit
+              <select id="quickUnit">
+                <option value="minutes">minutes</option>
+                <option value="hours">hours</option>
+                <option value="days" selected>days</option>
+                <option value="weeks">weeks</option>
+                <option value="months">months</option>
+                <option value="years">years</option>
+                <option value="lifetime">lifetime</option>
+              </select>
+            </label>
+            <button type="button" id="quickGrantBtn">Grant premium</button>
+          </div>
+          <div class="err" id="quickErr"></div>
+        </div>
+      </div>
+
+      <div id="list"></div>
+      <div class="err" id="listErr"></div>
+    </section>
+  </main>
+
+  <script>
+${CLIENT}
+  </script>
+</body>
+</html>`;
+}
+
+module.exports = { render, styles };

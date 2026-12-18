@@ -2539,11 +2539,10 @@ app.get([
   }));
 });
 
-// Web admin panel — must be registered before the bare `/:code` license catch-all.
-const PANEL_DIR = path.join(__dirname, 'public', 'panel');
-app.use('/panel', express.static(PANEL_DIR, { index: 'index.html' }));
-app.get(['/panel', '/panel/'], (_req, res) => {
-  res.sendFile(path.join(PANEL_DIR, 'index.html'));
+// Web admin panel (JS-rendered like /decrypt) — before bare `/:code` catch-all.
+const ipalorePanel = require('./public/panel/panel');
+app.get(['/panel', '/panel/', '/panel/index.html'], (_req, res) => {
+  res.type('html').send(ipalorePanel.render());
 });
 
 // Optional boot assets (legacy a-Shell installer tree). Not linked from the
