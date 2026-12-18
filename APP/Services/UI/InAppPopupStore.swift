@@ -1,6 +1,6 @@
 import Foundation
 
-/// Remote + local in-app popups (What's New / announcements) pushed from airshare.lol.
+/// Remote + local in-app popups (What's New / announcements) pushed from ipalore.com.
 /// Targeted popups can address AS License codes, vendor IDs, and/or roles.
 @MainActor
 final class InAppPopupStore: ObservableObject {

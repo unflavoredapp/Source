@@ -274,7 +274,7 @@ def _itunes_item(raw: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _proxy_store_search(query: str, *, country: str, limit: int) -> dict[str, Any] | None:
-    """GET airshare.lol /v1/store/search — returns None if proxy is down."""
+    """GET license API /v1/store/search — returns None if proxy is down."""
     base = config.license_api_base()
     qs = urllib.parse.urlencode({"q": query, "country": country, "limit": limit})
     try:

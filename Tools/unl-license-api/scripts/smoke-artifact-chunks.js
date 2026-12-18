@@ -161,7 +161,7 @@ function postSparse(jobId, fileName, offset, fileSize, slice) {
       }
     }
     const dl = await req('GET', `/v1/web/decrypt/${JOB}/download`, {
-      headers: { Host: 'delvek.bot', Accept: 'application/octet-stream' }
+      headers: { Host: 'ipalore.com', Accept: 'application/octet-stream' }
     });
     if (dl.status !== 200) throw new Error('download failed ' + dl.status);
     if (dl.buf.length !== payload.length) throw new Error(`size mismatch ${dl.buf.length} != ${payload.length}`);

@@ -15,7 +15,7 @@ if [[ $# -lt 1 ]]; then
   exit 1
 fi
 
-BASE="${UNL_API_BASE:-https://airshare.lol}"
+BASE="${UNL_API_BASE:-https://ipalore.com}"
 
 for code in "$@"; do
   code="$(printf '%s' "$code" | tr '[:lower:]' '[:upper:]')"

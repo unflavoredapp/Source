@@ -6,7 +6,7 @@
 # Usage (on the VPS, as root — no sudo needed):
 #   ./fetch-delvek-ipa.sh                 # latest app-* release
 #   ./fetch-delvek-ipa.sh 3.8.9           # specific version
-#   DEST_DIR=/var/www/delvek.bot/releases ./fetch-delvek-ipa.sh 3.8.9
+#   DEST_DIR=/var/www/ipalore.com/releases ./fetch-delvek-ipa.sh 3.8.9
 #   PUBLISH=1 ./fetch-delvek-ipa.sh 3.8.9 # also PUT /admin/updates
 #
 # Or skip the VPS mirror entirely and point the feed at GitHub:
@@ -16,8 +16,8 @@ set -euo pipefail
 
 REPO="${REPO:-unflavoredapp/Source}"
 VERSION="${1:-}"
-DEST_DIR="${DEST_DIR:-/var/www/delvek.bot/releases}"
-API_BASE="${UNL_API_BASE:-https://delvek.bot}"
+DEST_DIR="${DEST_DIR:-/var/www/ipalore.com/releases}"
+API_BASE="${UNL_API_BASE:-https://ipalore.com}"
 PUBLISH="${PUBLISH:-0}"
 
 if [[ -z "$VERSION" ]]; then

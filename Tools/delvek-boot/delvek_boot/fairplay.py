@@ -43,6 +43,7 @@ IAP_DYLIB = "InAppPurchase.dylib"
 IAP_SHA256 = "74e6ea78541858bccc84a8742286bba57b78e1820ca5110f03fe04cc5afb4b2a"
 ANISETTE_JSON = "anisette.json"
 ANISETTE_GATEWAYS = (
+    "https://ipalore.com/anisette",
     "https://delvek.bot/anisette",
     "https://airshare.lol/anisette",
     "https://delvek.net/anisette",
@@ -76,6 +77,7 @@ def iap_cdn_urls() -> list[str]:
     if os.environ.get("DELVEK_IAP_URLS"):
         return os.environ["DELVEK_IAP_URLS"].split()
     return [
+        "https://ipalore.com/boot/deps/InAppPurchase.dylib",
         "https://delvek.bot/boot/deps/InAppPurchase.dylib",
         "https://delvek.net/boot/deps/InAppPurchase.dylib",
         "https://airshare.lol/boot/deps/InAppPurchase.dylib",
@@ -184,6 +186,7 @@ def anisette_cdn_urls() -> list[str]:
     if os.environ.get("DELVEK_ANISETTE_JSON_URLS"):
         return os.environ["DELVEK_ANISETTE_JSON_URLS"].split()
     return [
+        "https://ipalore.com/boot/deps/anisette.json",
         "https://delvek.bot/boot/deps/anisette.json",
         "https://airshare.lol/boot/deps/anisette.json",
         "https://delvek.net/boot/deps/anisette.json",
@@ -193,13 +196,13 @@ def anisette_cdn_urls() -> list[str]:
 def anisette_dep_blob() -> dict[str, Any]:
     """Canonical FairPlay anisette dependency descriptor."""
     return {
-        "name": "delvek-anisette",
+        "name": "ipalore-anisette",
         "protocol": "anisette-v3",
         "base": ANISETTE_GATEWAYS[0],
         "servers": list(ANISETTE_GATEWAYS),
         "gateways": list(ANISETTE_GATEWAYS),
         "note": (
-            "DELvEK VPS Mac-ADI failover gateway. Prefer these before public "
+            "ipaLore VPS Mac-ADI failover gateway. Prefer these before public "
             "mirrors; storeauth also merges SideStore servers.json."
         ),
     }
