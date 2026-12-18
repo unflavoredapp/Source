@@ -88,5 +88,13 @@ assert(!filtered['X-IL-Code'], 'strip license header');
 assert(!filtered.Host && !filtered.host, 'strip host');
 assert(filtered['X-Bad'] === 'line1Injected: yes' || filtered['X-Bad'] === 'line1Injected: yes'.replace(/\s/g, ''), 'strip crlf');
 assert(Object.keys(filtered).some((k) => k.toLowerCase() === 'user-agent'), 'default ua');
+assert(filtered['Accept-Encoding'] === 'identity', 'force identity encoding');
+
+const withGzip = proxy.filterHeaders({
+  'Accept-Encoding': 'gzip, deflate, br',
+  'User-Agent': 'Configurator/2.21',
+});
+assert(withGzip['Accept-Encoding'] === 'identity', 'override client gzip');
+assert(!Object.keys(withGzip).some((k) => k !== 'Accept-Encoding' && k.toLowerCase() === 'accept-encoding'), 'single ae');
 
 console.log('smoke-store-bag-proxy: ok');
