@@ -49,7 +49,7 @@ tar -C Tools/unl-license-api -czf - --exclude=node_modules . \
 | `GET` | `/v1/store/versions` | App Store version history |
 | `GET` | `/updates` | App update feed |
 | `GET` | `/v1/mail` | In-app mail |
-| `GET` | `/panel/` | Admin UI (`UNL_ADMIN_TOKEN`) |
+| `GET` | `/panel/` | Admin UI rendered from `public/panel/panel.js` (`UNL_ADMIN_TOKEN`) |
 | `GET` | `/admin/users` | Census (bearer admin) |
 
 Headers: `X-IL-Code` / `X-lore-code` / `X-loreID` (also `X-AS-Code` / `X-DB-Code` for legacy).
