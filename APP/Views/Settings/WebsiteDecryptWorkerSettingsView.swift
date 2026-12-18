@@ -219,7 +219,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
             sectionTitle("VPS Store proxy")
             toggleRow(
                 title: "Bag proxy on HTTP 403",
-                subtitle: "Retry DownloadDispatch / buyProduct via \(AirShareBrand.domain) so Apple sees the VPS IP. Anisette gateway: \(AirShareBrand.anisetteURL.host ?? "ipalore.com")/anisette.",
+                subtitle: "Retry DownloadDispatch / buyProduct (403/421) via \(AirShareBrand.domain) — phone still signs; VPS egress + redirect hops. Anisette: /anisette.",
                 isOn: $storeBagProxy
             )
         }

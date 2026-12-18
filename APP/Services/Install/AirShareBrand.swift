@@ -17,7 +17,9 @@ enum AirShareBrand {
     /// Mac-ADI anisette-v3 gateway (failover across public Mac backends).
     static var anisetteURL: URL { apiBaseURL.appendingPathComponent("anisette") }
     /// Opaque Store bag / buyProduct proxy (phone signs; VPS egress).
+    /// Alias `/v1/store/bag` is also mounted on the API.
     static var storeProxyURL: URL { apiBaseURL.appendingPathComponent("v1/store/proxy") }
+    static var storeBagURL: URL { apiBaseURL.appendingPathComponent("v1/store/bag") }
     /// AirGuide on-device help pack (`GET /guide`).
     static var guideURL: URL { apiBaseURL.appendingPathComponent("guide") }
     /// Pushable in-app popups / What's New feed (`GET /popups`).
