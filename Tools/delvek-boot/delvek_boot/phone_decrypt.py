@@ -212,11 +212,14 @@ def _with_api_env(fn: Callable[[], object], *, code: str | None = None) -> objec
     prev = {
         "AS_CODE": os.environ.get("AS_CODE"),
         "DELVEK_BOOT_AS_CODE": os.environ.get("DELVEK_BOOT_AS_CODE"),
+        "STORE_BOT_DECRYPT_API": os.environ.get("STORE_BOT_DECRYPT_API"),
         "UNL_DECRYPT_API": os.environ.get("UNL_DECRYPT_API"),
         "DELVEK_BOOT_DECRYPT_API": os.environ.get("DELVEK_BOOT_DECRYPT_API"),
     }
     os.environ["AS_CODE"] = license_code
     os.environ["DELVEK_BOOT_AS_CODE"] = license_code
+    # Keep config.decrypt_api_base() and phone_decrypt.decrypt_api_base() aligned.
+    os.environ["STORE_BOT_DECRYPT_API"] = base
     os.environ["UNL_DECRYPT_API"] = base
     os.environ["DELVEK_BOOT_DECRYPT_API"] = base
     try:

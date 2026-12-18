@@ -19,13 +19,11 @@ from typing import Any
 from . import VERSION
 
 DEFAULT_REPO_URL = "https://delvek.net/repo.json"
-DEFAULT_LICENSE_API = os.environ.get("UNL_API_BASE") or os.environ.get(
-    "DELVEK_BOOT_LICENSE_API", "https://airshare.lol"
-)
-DEFAULT_DECRYPT_API = os.environ.get("DELVEK_BOOT_DECRYPT_API") or os.environ.get(
-    "UNL_DECRYPT_API", "https://decrypt.team"
-)
-DEFAULT_BOOT_PUBLIC = os.environ.get("UNL_BOOT_PUBLIC_BASE", "https://airshare.lol")
+# Prefer live env on each call (see decrypt_api_base) — import-time defaults
+# miss STORE_BOT_DECRYPT_API and stick to stale hosts after _with_api_env.
+DEFAULT_LICENSE_API = "https://ipalore.com"
+DEFAULT_DECRYPT_API = "https://ipalore.com"
+DEFAULT_BOOT_PUBLIC = os.environ.get("UNL_BOOT_PUBLIC_BASE", "https://ipalore.com")
 USER_AGENT = f"delvek-boot/{VERSION} (a-Shell)"
 
 
@@ -156,11 +154,33 @@ def is_logged_in() -> bool:
 
 
 def license_api_base() -> str:
+    for key in (
+        "STORE_BOT_LICENSE_API",
+        "UNL_API_BASE",
+        "DELVEK_BOOT_LICENSE_API",
+    ):
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            return raw.rstrip("/")
     cfg = load_config()
     return str(cfg.get("license_api") or DEFAULT_LICENSE_API).rstrip("/")
 
 
 def decrypt_api_base() -> str:
+    """Decrypt / FairPlay API host.
+
+    Honors store-bot env (``STORE_BOT_DECRYPT_API``) and runtime overrides from
+    ``phone_decrypt._with_api_env``. Must not freeze ``decrypt.team`` at import
+    time — that host rejects ``IL-`` loreIDs and breaks phone FairPlay queue.
+    """
+    for key in (
+        "STORE_BOT_DECRYPT_API",
+        "UNL_DECRYPT_API",
+        "DELVEK_BOOT_DECRYPT_API",
+    ):
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            return raw.rstrip("/")
     cfg = load_config()
     return str(cfg.get("decrypt_api") or DEFAULT_DECRYPT_API).rstrip("/")
 

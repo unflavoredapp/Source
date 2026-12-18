@@ -14,6 +14,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from delvek_boot import config as boot_config  # noqa: E402
 from delvek_boot import phone_decrypt  # noqa: E402
 from delvek_boot.storefetch import StoreFetchError, StoreSession  # noqa: E402
 from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
@@ -24,6 +25,40 @@ class PhoneDecryptTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"STORE_BOT_AS_CODE": "DB-TEST01-00"}, clear=False):
             self.assertTrue(phone_decrypt.available())
             self.assertEqual(phone_decrypt.as_code(), "DB-TEST01-00")
+
+    def test_config_decrypt_api_base_honors_store_bot_env(self) -> None:
+        """api.web_decrypt must not stick to import-time decrypt.team."""
+        with mock.patch.dict(
+            os.environ,
+            {
+                "STORE_BOT_DECRYPT_API": "https://ipalore.com",
+                "UNL_DECRYPT_API": "https://decrypt.team",
+                "DELVEK_BOOT_DECRYPT_API": "https://decrypt.team",
+            },
+            clear=False,
+        ):
+            self.assertEqual(boot_config.decrypt_api_base(), "https://ipalore.com")
+            self.assertEqual(phone_decrypt.decrypt_api_base(), "https://ipalore.com")
+
+    def test_with_api_env_aligns_config_decrypt_host(self) -> None:
+        seen: list[str] = []
+
+        def capture() -> str:
+            seen.append(boot_config.decrypt_api_base())
+            return "ok"
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "STORE_BOT_AS_CODE": "IL-AD7B1E-8A",
+                "STORE_BOT_DECRYPT_API": "https://ipalore.com",
+                "UNL_DECRYPT_API": "",
+                "DELVEK_BOOT_DECRYPT_API": "",
+            },
+            clear=False,
+        ):
+            phone_decrypt._with_api_env(capture, code="IL-AD7B1E-8A")
+        self.assertEqual(seen, ["https://ipalore.com"])
 
     def test_decrypt_stages_encrypted_and_takes_local_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as td:

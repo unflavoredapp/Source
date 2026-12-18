@@ -1,7 +1,7 @@
-"""HTTP client for airshare.lol boot stage + decrypt.team decrypt.
+"""HTTP client for ipaLore license/decrypt API (and legacy hosts).
 
 App Store search/versions prefer the license API proxy
-(`/v1/store/search`, `/v1/store/versions` on airshare.lol), then fall back to
+(`/v1/store/search`, `/v1/store/versions`), then fall back to
 iTunes + Agzy/Bilin/iosdump mirrors when the proxy is unreachable.
 """
 
@@ -57,6 +57,8 @@ def _headers(as_code: str | None = None, extra: dict[str, str] | None = None) ->
     }
     code = (as_code or config.get_as_code() or "").strip()
     if code:
+        h["X-IL-Code"] = code
+        h["X-lore-code"] = code
         h["X-DB-Code"] = code
         h["X-AS-Code"] = code  # legacy alias
         h["X-UnL-Code"] = code
