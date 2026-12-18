@@ -49,32 +49,76 @@ from delvek_boot import tg_user_send  # noqa: E402
 from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
 
 
-def _api(token: str, method: str, *, body: bytes | None = None, content_type: str | None = None) -> dict:
+def _is_transient_telegram_error(exc: BaseException) -> bool:
+    """True for connection resets / timeouts that often clear on retry."""
+    if isinstance(exc, TimeoutError):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        if isinstance(reason, TimeoutError):
+            return True
+        text = str(reason or exc).lower()
+        return any(
+            needle in text
+            for needle in (
+                "connection reset",
+                "errno 104",
+                "timed out",
+                "temporary failure",
+                "broken pipe",
+                "connection aborted",
+                "network is unreachable",
+            )
+        )
+    text = str(exc).lower()
+    return "connection reset" in text or "errno 104" in text
+
+
+def _api(
+    token: str,
+    method: str,
+    *,
+    body: bytes | None = None,
+    content_type: str | None = None,
+    attempts: int = 4,
+) -> dict:
     url = f"https://api.telegram.org/bot{token}/{method}"
     headers = {}
     if content_type:
         headers["Content-Type"] = content_type
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=70) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        # Telegram returns JSON error bodies with HTTP 400; surface the description
-        # instead of the opaque "HTTP Error 400: Bad Request" from urllib.
-        raw = ""
+    last_err: BaseException | None = None
+    tries = max(1, int(attempts))
+    for attempt in range(tries):
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            raw = e.read().decode("utf-8", errors="replace")
-            data = json.loads(raw) if raw else {}
-        except Exception:
-            data = {}
-        if isinstance(data, dict) and data.get("description"):
-            raise RuntimeError(f"telegram {method} failed: {data}") from e
-        raise RuntimeError(
-            f"telegram {method} failed: HTTP {e.code} {data or raw or e.reason}"
-        ) from e
-    if not isinstance(data, dict) or not data.get("ok"):
-        raise RuntimeError(f"telegram {method} failed: {data}")
-    return data
+            with urllib.request.urlopen(req, timeout=70) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            # Telegram returns JSON error bodies with HTTP 400; surface the description
+            # instead of the opaque "HTTP Error 400: Bad Request" from urllib.
+            raw = ""
+            try:
+                raw = e.read().decode("utf-8", errors="replace")
+                data = json.loads(raw) if raw else {}
+            except Exception:
+                data = {}
+            if isinstance(data, dict) and data.get("description"):
+                raise RuntimeError(f"telegram {method} failed: {data}") from e
+            raise RuntimeError(
+                f"telegram {method} failed: HTTP {e.code} {data or raw or e.reason}"
+            ) from e
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            last_err = e
+            if attempt + 1 >= tries or not _is_transient_telegram_error(e):
+                raise
+            # 0.6s, 1.2s, 2.4s… — Telegram API blips (RST) are usually brief.
+            time.sleep(0.6 * (2**attempt))
+            continue
+        if not isinstance(data, dict) or not data.get("ok"):
+            raise RuntimeError(f"telegram {method} failed: {data}")
+        return data
+    assert last_err is not None
+    raise last_err
 
 
 def _json_call(token: str, method: str, payload: dict) -> dict:

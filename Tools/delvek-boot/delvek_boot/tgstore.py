@@ -1527,7 +1527,9 @@ class StoreBot:
             )
             return True
         except Exception as e:
-            self.emit(Outgoing(chat, f"Channel cache miss/retry: {e}"))
+            # Transient Telegram blips (connection reset) should not spam the user —
+            # fall through to a fresh download/decrypt quietly.
+            print(f"channel cache copy failed for {adam} v{version}: {e}", flush=True)
             return False
 
     def _deliver(
