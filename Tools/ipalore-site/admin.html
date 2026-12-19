@@ -150,6 +150,45 @@
     .user .last {
       margin-top: 4px; color: var(--muted); font-size: 0.78rem; word-break: break-word;
     }
+    .worker {
+      margin-top: 6px;
+      color: var(--muted);
+      font: 600 0.74rem/1.35 var(--mono);
+      word-break: break-word;
+    }
+    .worker.on { color: var(--accent); }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    .filters button {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.03);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 5px 10px;
+      font: 700 0.68rem/1.2 var(--mono);
+      cursor: pointer;
+    }
+    .filters button.on {
+      color: var(--accent);
+      border-color: rgba(52,199,89,0.35);
+      background: rgba(52,199,89,0.1);
+    }
+    .jobs { margin-top: 6px; display: grid; gap: 4px; }
+    .jobline {
+      color: var(--muted);
+      font: 600 0.72rem/1.35 var(--mono);
+      word-break: break-word;
+    }
+    .phone-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .phone-actions button {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.04);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 5px 10px;
+      font: 700 0.68rem/1.2 var(--sans);
+      cursor: pointer;
+    }
+    .phone-actions button.danger { color: var(--danger); }
     .pill {
       display: inline-flex; align-items: center;
       padding: 2px 8px; border-radius: 999px;
@@ -337,12 +376,27 @@
         </div>
       </div>
 
+      <p class="err" id="actionNote"></p>
+
       <div id="homePane">
         <h1>Telegram store bot</h1>
         <p class="sub">Live activity, users, and ops history for @iFetch_Bot.</p>
 
         <div class="card" id="botCard"></div>
         <div class="grid" id="metrics"></div>
+
+        <div class="card">
+          <div class="section-title">Phone workers</div>
+          <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Linked phone check-ins. Online means a heartbeat in the last 45 seconds. This page refreshes every 15 seconds.</p>
+          <div class="filters" id="phoneFilters">
+            <button type="button" data-phone-filter="all" class="on">All</button>
+            <button type="button" data-phone-filter="offline">Offline</button>
+            <button type="button" data-phone-filter="busy">Busy</button>
+            <button type="button" data-phone-filter="low-battery">Battery ≤ 20%</button>
+            <button type="button" data-phone-filter="low-disk">Disk &lt; 1024 MB</button>
+          </div>
+          <div id="workers"></div>
+        </div>
 
         <div class="card">
           <div class="section-title">Failure breakdown</div>
@@ -377,12 +431,20 @@
 
         <div class="card">
           <div class="section-title">Users</div>
-          <input class="search" id="userSearch" placeholder="Search username / chat id" />
+          <input class="search" id="userSearch" placeholder="Search username / chat id / license code" />
           <div id="users"></div>
         </div>
 
         <div class="card">
           <div class="section-title">Logs</div>
+          <div class="filters" id="logFilters">
+            <button type="button" data-log-filter="all" class="on">All</button>
+            <button type="button" data-log-filter="download">Downloads</button>
+            <button type="button" data-log-filter="decrypt">Decrypts</button>
+            <button type="button" data-log-filter="fail">Failures</button>
+            <button type="button" data-log-filter="proxy">Proxy retries</button>
+            <button type="button" data-log-filter="phone">Phone</button>
+          </div>
           <div id="logs"></div>
         </div>
       </div>
@@ -404,11 +466,16 @@
     const backBtn = document.getElementById("backBtn");
     const loginErr = document.getElementById("loginErr");
     const dashErr = document.getElementById("dashErr");
+    const actionNote = document.getElementById("actionNote");
 
     let cache = null;
     let profile = null;
     let view = "home";
     let repoCatalog = null;
+    let phoneFilter = "all";
+    let logFilter = "all";
+    let refreshTimer = null;
+    let phoneActionNote = { code: "", text: "", ok: true };
 
     function token() { return localStorage.getItem(KEY) || ""; }
     function setToken(value) {
@@ -498,6 +565,101 @@
         <div class="timeline">${rows}</div></details>`;
     }
 
+    function formatAge(seconds) {
+      const n = Number(seconds);
+      if (!Number.isFinite(n) || n < 0) return "";
+      if (n < 60) return Math.round(n) + "s ago";
+      if (n < 3600) return Math.round(n / 60) + "m ago";
+      return Math.round(n / 3600) + "h ago";
+    }
+
+    function workerBits(w) {
+      if (!w || !w.lastBeatAt) return ["never checked in"];
+      const bits = [w.online ? "online" : "offline"];
+      if (w.armed) bits.push("armed");
+      if (w.busy) bits.push("busy");
+      if (w.link) bits.push(w.link);
+      if (w.appState) bits.push(w.appState);
+      if (w.battery != null && Number(w.battery) >= 0) bits.push(String(w.battery) + "%");
+      if (w.lowPower) bits.push("low power");
+      if (w.freeDiskMB != null) bits.push(String(w.freeDiskMB) + " MB free");
+      if (w.deviceModel) bits.push(w.deviceModel);
+      if (w.systemVersion) bits.push("iOS " + w.systemVersion);
+      if (w.jobId) bits.push("job " + w.jobId);
+      if (w.version) bits.push("v" + w.version + (w.build ? " (" + w.build + ")" : ""));
+      const age = w.beatAgeS != null ? formatAge(w.beatAgeS) : "";
+      bits.push(age ? "beat " + age : "beat " + formatWhen(w.lastBeatAt));
+      return bits;
+    }
+
+    function matchesPhoneFilter(w) {
+      if (phoneFilter === "all") return true;
+      if (!w) return false;
+      if (phoneFilter === "offline") return !!w.lastBeatAt && !w.online;
+      if (phoneFilter === "busy") return !!w.busy;
+      if (phoneFilter === "low-battery") return w.battery != null && Number(w.battery) <= 20;
+      if (phoneFilter === "low-disk") return w.freeDiskMB != null && Number(w.freeDiskMB) < 1024;
+      return true;
+    }
+
+    function matchesLogFilter(e) {
+      const kind = String((e && e.kind) || "");
+      if (logFilter === "all") return true;
+      if (logFilter === "download") return kind.startsWith("download_");
+      if (logFilter === "decrypt") return kind.startsWith("decrypt_");
+      if (logFilter === "fail") return kind.endsWith("_fail") || kind === "download_fail" || kind === "decrypt_fail";
+      if (logFilter === "proxy") return kind === "proxy_retry";
+      if (logFilter === "phone") return !!(e && e.loreCode);
+      return true;
+    }
+
+    function jobLines(w) {
+      const jobs = (w && w.jobs) || [];
+      if (!jobs.length) return "";
+      return `<div class="jobs">${jobs.map((j) => {
+        const wait = j.waitS != null ? " · waiting " + formatAge(j.waitS).replace(" ago", "") : "";
+        const title = j.title ? " · " + j.title : "";
+        return `<div class="jobline">${esc(j.id)} · ${esc(j.status || "")}${j.phase ? " · " + esc(j.phase) : ""}${esc(title)}${esc(wait)}</div>`;
+      }).join("")}</div>`;
+    }
+
+    function phoneActions(w, ready) {
+      if (!w || !w.code) return "";
+      if (!ready) return `<div class="muted" style="margin-top:6px;font-size:0.75rem">Phone actions need the license API token on the stats server.</div>`;
+      const open = ((w.jobs || []).length > 0) || !!w.jobId;
+      const note = phoneActionNote.code === w.code && phoneActionNote.text
+        ? `<div class="worker ${phoneActionNote.ok ? "on" : ""}">${esc(phoneActionNote.text)}</div>`
+        : "";
+      return `${note}<div class="phone-actions">
+        <button type="button" data-phone-action="ping" data-code="${esc(w.code)}">Ping</button>
+        <button type="button" data-phone-action="wake" data-code="${esc(w.code)}">Wake</button>
+        ${open ? `<button class="danger" type="button" data-phone-action="cancel_job" data-code="${esc(w.code)}">Cancel job</button>` : ""}
+      </div>`;
+    }
+
+    function workerLine(w) {
+      const code = w && w.code ? w.code + " · " : "";
+      return "Phone · " + code + workerBits(w).join(" · ");
+    }
+
+    function workerChips(w) {
+      if (!w) return [];
+      const chips = [];
+      if (!w.lastBeatAt) {
+        chips.push(`<span class="chip">phone never checked in</span>`);
+        return chips;
+      }
+      chips.push(`<span class="chip ${w.online ? "dur" : "fail"}">${w.online ? "phone online" : "phone offline"}</span>`);
+      if (w.armed) chips.push(`<span class="chip dur">armed</span>`);
+      if (w.busy) chips.push(`<span class="chip job">busy</span>`);
+      if (w.link) chips.push(`<span class="chip">${esc(w.link)}</span>`);
+      if (w.appState) chips.push(`<span class="chip">${esc(w.appState)}</span>`);
+      if (w.battery != null && Number(w.battery) >= 0) chips.push(`<span class="chip">${esc(w.battery)}%</span>`);
+      if (w.lowPower) chips.push(`<span class="chip warn">low power</span>`);
+      if (w.freeDiskMB != null) chips.push(`<span class="chip">${esc(w.freeDiskMB)} MB free</span>`);
+      return chips;
+    }
+
     function renderLog(e) {
       const meta = kindMeta(e.kind);
       const whoBase = e.username ? "@" + e.username
@@ -517,6 +679,7 @@
       if (e.country) chips.push(`<span class="chip">${esc(e.country)}</span>`);
       if (e.pathLabel || e.path) chips.push(`<span class="chip">${esc(e.pathLabel || e.path)}</span>`);
       if (e.loreCode) chips.push(`<span class="chip">${esc(e.loreCode)}</span>`);
+      chips.push(...workerChips(e.worker));
       if (e.adam) chips.push(`<span class="chip">id ${esc(e.adam)}</span>`);
       if (e.jobId) chips.push(`<span class="chip job">${esc(e.jobId)}</span>`);
       if (e.sha256) chips.push(`<span class="chip" title="${esc(e.sha256)}">sha ${esc(String(e.sha256).slice(0, 12))}…</span>`);
@@ -612,7 +775,29 @@
         ["Failed", totals.failures || 0],
         ["Proxy retries", totals.proxyRetries || 0],
         ["Suspended", totals.suspended || 0],
+        ["Phones online", totals.phoneWorkersOnline || 0],
       ];
+
+      const workerError = data.workersError || "";
+      const actionsReady = !!(data.phoneActions && data.phoneActions.ready);
+      const workers = (data.workers || []).filter(matchesPhoneFilter);
+      document.querySelectorAll("#phoneFilters [data-phone-filter]").forEach((btn) => {
+        btn.classList.toggle("on", btn.getAttribute("data-phone-filter") === phoneFilter);
+      });
+      document.getElementById("workers").innerHTML = workerError
+        ? `<p class="muted" style="margin:0;font-size:0.85rem">${esc(workerError)}</p>`
+        : (workers.length
+          ? workers.map((w) => `
+              <div class="user">
+                <div class="name">
+                  <span class="mono">${esc(w.code || "")}</span>
+                  <span class="pill ${w.online ? "ok" : ""}">${w.online ? "online" : (w.lastBeatAt ? "offline" : "waiting")}</span>
+                </div>
+                <div class="worker ${w.online ? "on" : ""}">${esc(workerBits(w).join(" · "))}</div>
+                ${jobLines(w)}
+                ${phoneActions(w, actionsReady)}
+              </div>`).join("")
+          : `<p class="muted" style="margin:0;font-size:0.85rem">${phoneFilter === "all" ? "No phone has checked in yet." : "No phones match this filter."}</p>`);
       document.getElementById("metrics").innerHTML = metrics.map(([k, v]) => `
         <div class="metric"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>
       `).join("");
@@ -637,7 +822,7 @@
       const q = (document.getElementById("userSearch").value || "").trim().toLowerCase();
       const chats = (data.chats || []).filter((c) => {
         if (!q) return true;
-        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.lastText]
+        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.lastText, ...(c.loreCodes || [])]
           .map((x) => String(x || "").toLowerCase()).join(" ");
         return hay.includes(q);
       });
@@ -650,15 +835,19 @@
               </div>
               <div class="meta mono">id ${esc(c.chatId || "")}</div>
               <div class="meta">Downloads ${esc(c.downloads || 0)} · ok ${esc(c.successes || 0)} · fail ${esc(c.failures || 0)}</div>
+              ${(c.workers || []).map((w) => `<div class="worker ${w.online ? "on" : ""}">${esc(workerLine(w))}</div>`).join("")}
               ${c.lastText ? `<div class="last">${esc(c.lastText)}</div>` : ""}
             </div>
           `).join("")
         : `<p class="muted" style="margin:0;font-size:0.85rem">No Telegram users recorded yet.</p>`;
 
-      const events = data.events || [];
+      document.querySelectorAll("#logFilters [data-log-filter]").forEach((btn) => {
+        btn.classList.toggle("on", btn.getAttribute("data-log-filter") === logFilter);
+      });
+      const events = (data.events || []).filter(matchesLogFilter);
       document.getElementById("logs").innerHTML = events.length
         ? events.slice(0, 80).map((e) => renderLog(e)).join("")
-        : `<p class="muted" style="margin:0;font-size:0.85rem">No bot events yet.</p>`;
+        : `<p class="muted" style="margin:0;font-size:0.85rem">${logFilter === "all" ? "No bot events yet." : "No logs match this filter."}</p>`;
     }
 
     function renderProfile(detail) {
@@ -695,6 +884,18 @@
             <li><strong>Last seen</strong><div class="muted">${esc(detail.lastSeenAt || c.lastSeenAt || "—")}</div></li>
             <li><strong>Associated license codes</strong><div class="muted">${esc((detail.loreCodes || []).join(", ") || "—")}</div></li>
           </ul>
+        </div>
+
+        <div class="history-block">
+          <h3>Phone worker</h3>
+          ${detail.workersError
+            ? `<p class="muted" style="margin:0;font-size:0.82rem">${esc(detail.workersError)}</p>`
+            : ((detail.workers || []).length
+              ? (detail.workers || []).map((w) => `
+                  <div class="worker ${w.online ? "on" : ""}">${esc(workerLine(w))}</div>
+                  ${jobLines(w)}
+                  ${phoneActions(w, !!(detail.phoneActions && detail.phoneActions.ready))}`).join("")
+              : `<p class="muted" style="margin:0;font-size:0.82rem">No license code on this user’s jobs yet.</p>`)}
         </div>
 
         ${(detail.failReasons || []).length ? `
@@ -799,6 +1000,7 @@
         setToken(out.token);
         showDash(true);
         showView("home");
+        startRefresh();
         await reload();
       } catch (err) {
         loginErr.textContent = err.message === "unauthorized" ? "Wrong password." : (err.message || String(err));
@@ -808,8 +1010,65 @@
     document.getElementById("logoutBtn").addEventListener("click", () => {
       setToken("");
       showDash(false);
+      if (refreshTimer) clearInterval(refreshTimer);
+      refreshTimer = null;
     });
     document.getElementById("refreshBtn").addEventListener("click", () => reload());
+    document.getElementById("phoneFilters").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-phone-filter]");
+      if (!btn) return;
+      phoneFilter = btn.getAttribute("data-phone-filter") || "all";
+      if (cache) renderHome(cache);
+    });
+    document.getElementById("logFilters").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-log-filter]");
+      if (!btn) return;
+      logFilter = btn.getAttribute("data-log-filter") || "all";
+      if (cache) renderHome(cache);
+    });
+    async function sendPhoneAction(code, type) {
+      if (type === "cancel_job" && !confirm("Cancel the open decrypt job for " + code + "?")) {
+        phoneActionNote = { code: "", text: "", ok: true };
+        actionNote.textContent = "";
+        if (view === "profile" && profile) renderProfile(profile);
+        else if (cache) renderHome(cache);
+        return;
+      }
+      dashErr.textContent = "";
+      actionNote.textContent = "";
+      try {
+        const out = await api("/api/admin/phone-action", {
+          method: "POST",
+          body: JSON.stringify({ code, type }),
+        });
+        const label = type === "cancel_job" ? "Cancel" : (type === "wake" ? "Wake" : "Ping");
+        const text = label + " queued for " + code + (out.action && out.action.id ? " · " + out.action.id : "");
+        phoneActionNote = { code, text, ok: true };
+        actionNote.style.color = "var(--accent)";
+        actionNote.textContent = text;
+        await reload(view === "home");
+      } catch (err) {
+        const text = err.message || String(err);
+        phoneActionNote = { code, text, ok: false };
+        actionNote.style.color = "";
+        actionNote.textContent = text;
+        if (view === "profile" && profile) renderProfile(profile);
+        else if (cache) renderHome(cache);
+      }
+    }
+    document.getElementById("dashView").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-phone-action]");
+      if (!btn) return;
+      ev.preventDefault();
+      sendPhoneAction(btn.getAttribute("data-code"), btn.getAttribute("data-phone-action"));
+    });
+    function startRefresh() {
+      if (refreshTimer) clearInterval(refreshTimer);
+      refreshTimer = setInterval(() => {
+        if (!token() || dashView.classList.contains("hidden")) return;
+        reload(view === "home");
+      }, 15000);
+    }
     backBtn.addEventListener("click", () => {
       showView("home");
       if (cache) renderHome(cache);
@@ -893,6 +1152,7 @@
     if (token()) {
       showDash(true);
       showView("home");
+      startRefresh();
       reload();
     }
   </script>

@@ -266,6 +266,7 @@ enum UnLAPIClient {
         let lastIPAddress: String?
         let ips: [String]?
         let ipHistory: [String]?
+        let worker: WorkerState?
 
         var displayAppleName: String? {
             [lastAppleIDName, appleName]
@@ -1440,6 +1441,10 @@ enum UnLAPIClient {
         var version: String?
         var build: String?
         var beatCount: Int?
+        var battery: Int?
+        var lowPower: Bool?
+        var appState: String?
+        var freeDiskMB: Int?
     }
 
     struct WorkerHeartbeatResponse: Decodable {
@@ -1449,6 +1454,26 @@ enum UnLAPIClient {
         var nextJobId: String?
         var pollHintMs: Int?
         var onlineWindowMs: Int?
+        var actions: [DeviceAction]?
+        var actionCount: Int?
+    }
+
+    private static func appStateLabel() -> String {
+        switch UIApplication.shared.applicationState {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        case .background: return "background"
+        @unknown default: return "unknown"
+        }
+    }
+
+    private static func freeDiskMegabytes() -> Int? {
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+        guard let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let bytes = values.volumeAvailableCapacityForImportantUsage else {
+            return nil
+        }
+        return Int(bytes / 1_048_576)
     }
 
     /// Keep the website decrypt worker visible to ipalore.com capacity APIs.
@@ -1468,14 +1493,24 @@ enum UnLAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         AirShareBrand.applyLicenseHeaders(to: &request, code: code)
         let info = Bundle.main.infoDictionary
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let battery = UIDevice.current.batteryLevel
         var body: [String: Any] = [
             "code": code,
             "armed": armed,
             "busy": busy,
             "systemVersion": UIDevice.current.systemVersion,
             "version": info?["CFBundleShortVersionString"] as? String ?? "",
-            "build": info?["CFBundleVersion"] as? String ?? ""
+            "build": info?["CFBundleVersion"] as? String ?? "",
+            "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
+            "appState": appStateLabel()
         ]
+        if battery >= 0 {
+            body["battery"] = Int((battery * 100).rounded())
+        }
+        if let freeMB = freeDiskMegabytes() {
+            body["freeDiskMB"] = freeMB
+        }
         if let status { body["status"] = status }
         if let link { body["link"] = link }
         // Always send jobId so idle beats clear a finished job (omit → stale Active job on /worker).

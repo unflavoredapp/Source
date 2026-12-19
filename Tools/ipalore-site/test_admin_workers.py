@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Website /admin should attach live phone worker check-ins."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+TMP = tempfile.TemporaryDirectory()
+TMP_PATH = Path(TMP.name)
+STATS = TMP_PATH / "stats.json"
+LICENSES = TMP_PATH / "licenses.json"
+NOW = datetime.now(timezone.utc)
+FRESH = (NOW - timedelta(seconds=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
+STALE = (NOW - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+STATS.write_text(json.dumps({
+    "updatedAt": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "bot": {"active": True, "username": "iFetch_Bot"},
+    "totals": {"users": 1, "downloads": 1, "successes": 1, "decrypts": 1},
+    "chats": {
+        "42": {
+            "chatId": 42,
+            "username": "ada",
+            "downloads": 1,
+            "successes": 1,
+            "failures": 0,
+            "decrypts": 1,
+            "lastSeenAt": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "lastText": "decrypt",
+        }
+    },
+    "events": [
+        {
+            "at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "kind": "decrypt_ok",
+            "chatId": 42,
+            "username": "ada",
+            "decrypts": 1,
+            "loreCode": "il-abc123-xy",
+            "jobId": "job_live",
+            "title": "Notes",
+        }
+    ],
+}))
+LICENSES.write_text(json.dumps({
+    "installs": {
+        "IL-ABC123-XY": {
+            "code": "IL-ABC123-XY",
+            "deviceModel": "iPhone15,2",
+            "systemVersion": "18.1",
+            "worker": {
+                "lastBeatAt": FRESH,
+                "armed": True,
+                "busy": True,
+                "link": "sse",
+                "jobId": "job_live",
+                "battery": 64,
+                "lowPower": False,
+                "appState": "background",
+                "freeDiskMB": 1200,
+                "version": "3.8.9",
+                "build": "389",
+                "beatCount": 3,
+            },
+        },
+        "IL-OLD000-ZZ": {
+            "code": "IL-OLD000-ZZ",
+            "deviceModel": "iPhone14,5",
+            "systemVersion": "17.6",
+            "worker": {
+                "lastBeatAt": STALE,
+                "armed": True,
+                "busy": True,
+                "battery": 10,
+                "freeDiskMB": 400,
+                "appState": "active",
+            },
+        },
+    },
+    "jobs": {
+        "job_live": {
+            "id": "job_live",
+            "code": "IL-ABC123-XY",
+            "type": "decrypt",
+            "status": "running",
+            "phase": "decrypting",
+            "claimedBy": "IL-ABC123-XY",
+            "createdAt": FRESH,
+            "updatedAt": FRESH,
+            "meta": {"trackName": "Notes"},
+        },
+        "job_wait": {
+            "id": "job_wait",
+            "code": "IL-ABC123-XY",
+            "type": "decrypt",
+            "status": "pending",
+            "phase": "queued",
+            "createdAt": STALE,
+            "updatedAt": STALE,
+            "meta": {"trackName": "Maps"},
+        },
+        "job_done": {
+            "id": "job_done",
+            "code": "IL-ABC123-XY",
+            "type": "decrypt",
+            "status": "completed",
+            "phase": "done",
+            "createdAt": STALE,
+        },
+    },
+}))
+
+os.environ["IPALORE_BOT_STATS"] = str(STATS)
+os.environ["IPALORE_LICENSE_DB"] = str(LICENSES)
+
+import app_server  # noqa: E402
+
+
+class AdminWorkerTests(unittest.TestCase):
+    def test_home_payload_shows_phone_check_in(self):
+        payload = app_server.bot_stats_payload()
+        self.assertEqual(payload["workersError"], "")
+        self.assertEqual(payload["totals"]["phoneWorkersOnline"], 1)
+        self.assertEqual(payload["totals"]["phoneWorkersArmed"], 1)
+        live = next(row for row in payload["workers"] if row["code"] == "IL-ABC123-XY")
+        self.assertTrue(live["online"])
+        self.assertTrue(live["armed"])
+        self.assertTrue(live["busy"])
+        self.assertEqual(live["battery"], 64)
+        self.assertEqual(live["appState"], "background")
+        self.assertEqual(live["freeDiskMB"], 1200)
+        self.assertEqual(live["deviceModel"], "iPhone15,2")
+        self.assertEqual(live["systemVersion"], "18.1")
+        self.assertIsNotNone(live["beatAgeS"])
+        self.assertLessEqual(live["beatAgeS"], 45)
+        self.assertEqual([job["id"] for job in live["jobs"]], ["job_wait", "job_live"])
+        self.assertEqual(live["jobs"][0]["title"], "Maps")
+        self.assertGreaterEqual(live["jobs"][0]["waitS"], 60)
+        stale = next(row for row in payload["workers"] if row["code"] == "IL-OLD000-ZZ")
+        self.assertFalse(stale["online"])
+        self.assertFalse(stale["armed"])
+        self.assertFalse(stale["busy"])
+        self.assertEqual(stale["deviceModel"], "iPhone14,5")
+        self.assertGreater(stale["beatAgeS"], 45)
+        chat = payload["chats"][0]
+        self.assertEqual(chat["loreCodes"], ["IL-ABC123-XY"])
+        self.assertEqual(chat["workers"][0]["battery"], 64)
+        event = payload["events"][0]
+        self.assertEqual(event["loreCode"], "IL-ABC123-XY")
+        self.assertEqual(event["worker"]["jobId"], "job_live")
+        self.assertEqual(event["worker"]["link"], "sse")
+
+    def test_profile_shows_associated_phone(self):
+        detail = app_server.build_user_detail(json.loads(STATS.read_text()), "42")
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail["loreCodes"], ["IL-ABC123-XY"])
+        worker = detail["workers"][0]
+        self.assertTrue(worker["online"])
+        self.assertEqual(worker["appState"], "background")
+        self.assertEqual(detail["decrypts"][0]["worker"]["battery"], 64)
+
+    def test_missing_license_store_does_not_break_console(self):
+        missing = TMP_PATH / "missing.json"
+        original = app_server.LICENSE_DB
+        app_server.LICENSE_DB = missing
+        try:
+            payload = app_server.bot_stats_payload()
+        finally:
+            app_server.LICENSE_DB = original
+        self.assertIn("not found", payload["workersError"])
+        self.assertEqual(payload["workers"], [])
+        self.assertEqual(payload["chats"][0]["username"], "ada")
+
+    def test_phone_action_forwards_to_license_api(self):
+        seen = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                seen["path"] = self.path
+                seen["auth"] = self.headers.get("Authorization")
+                seen["body"] = json.loads(self.rfile.read(length).decode())
+                payload = json.dumps({"ok": True, "action": {"id": "act_1", "type": seen["body"].get("type")}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        previous_base = os.environ.get("UNL_API_BASE")
+        previous_token = os.environ.get("UNL_ADMIN_TOKEN")
+        os.environ["UNL_API_BASE"] = f"http://127.0.0.1:{server.server_address[1]}"
+        os.environ["UNL_ADMIN_TOKEN"] = "license-admin-token"
+        try:
+            status, payload = app_server.queue_phone_action("il-abc123-xy", "ping")
+        finally:
+            server.shutdown()
+            server.server_close()
+            if previous_base is None:
+                os.environ.pop("UNL_API_BASE", None)
+            else:
+                os.environ["UNL_API_BASE"] = previous_base
+            if previous_token is None:
+                os.environ.pop("UNL_ADMIN_TOKEN", None)
+            else:
+                os.environ["UNL_ADMIN_TOKEN"] = previous_token
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["action"]["id"], "act_1")
+        self.assertEqual(seen["path"], "/admin/actions")
+        self.assertEqual(seen["auth"], "Bearer license-admin-token")
+        self.assertEqual(seen["body"]["code"], "IL-ABC123-XY")
+        self.assertEqual(seen["body"]["type"], "ping")
+
+    def test_phone_action_rejects_unknown_type(self):
+        status, payload = app_server.queue_phone_action("IL-ABC123-XY", "force_update")
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_action_type")
+
+
+if __name__ == "__main__":
+    unittest.main()

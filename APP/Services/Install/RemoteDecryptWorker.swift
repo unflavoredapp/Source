@@ -97,6 +97,8 @@ final class RemoteDecryptWorker: ObservableObject {
     /// True only after ipalore.com ACKs a worker heartbeat (local “armed” alone is not enough).
     @Published private(set) var isSynced = false
     @Published private(set) var lastStatus: String?
+    /// Job the VPS asked this phone to stop. Cleared when the worker goes idle.
+    private var cancelRequestedJobId: String?
 
     private var timer: Timer?
     /// Fallback poll — SSE wake is primary; this covers dropped streams.
@@ -235,6 +237,9 @@ final class RemoteDecryptWorker: ObservableObject {
         }
         if response?.ok == true {
             isSynced = true
+            if let actions = response?.actions, !actions.isEmpty {
+                await DeviceActionService.shared.handle(actions: actions)
+            }
             if !busy {
                 lastStatus = onFastLink
                     ? "Synced with \(AirShareBrand.domain) · \(code) · Wi‑Fi"
@@ -340,11 +345,19 @@ final class RemoteDecryptWorker: ObservableObject {
         wakeTask = nil
     }
 
+    /// Immediate check-in so an admin ping refreshes worker status without waiting for the 15s timer.
+    func pingNow() async {
+        await beatWorker()
+    }
+
     func tick() async {
         guard Self.isEnabled else { return }
-        guard !isBusy else { return }
         let code = InstallFingerprintStore.shared.code
         guard !code.isEmpty else { return }
+        // Heartbeat already carries actions; this poll covers a dropped SSE stream,
+        // including cancel while a job is already running.
+        await DeviceActionService.shared.pollPending()
+        guard !isBusy else { return }
         // Feature kill-switch — honor server entitlement.
         if InstallFingerprintStore.shared.featureEnabled("decrypt") == false {
             return
@@ -505,6 +518,34 @@ final class RemoteDecryptWorker: ObservableObject {
         )
     }
 
+    /// Admin cancel: drop a waiting job, or stop the in-flight one at the next checkpoint.
+    func requestCancel(jobId: String?) {
+        let target = (jobId?.isEmpty == false) ? jobId : activeJobId
+        guard let target, !target.isEmpty else { return }
+        cancelRequestedJobId = target
+        if activeJobId == target {
+            lastStatus = "Cancel requested · \(target)"
+        }
+    }
+
+    private func shouldAbort(jobId: String) -> Bool {
+        cancelRequestedJobId == jobId
+    }
+
+    private func abortCancelled(jobId: String) async {
+        _ = await UnLAPIClient.patchJob(
+            id: jobId,
+            phase: "cancelled",
+            status: "cancelled",
+            error: "Cancelled by admin"
+        )
+        lastStatus = "Cancelled \(jobId)"
+        DecryptActivityManager.shared.fail(key: "web-\(jobId)", reason: "Cancelled")
+        if cancelRequestedJobId == jobId {
+            cancelRequestedJobId = nil
+        }
+    }
+
     private func process(job: UnLAPIClient.PendingDecryptJob, code: String) async {
         guard !isBusy else { return }
         isBusy = true
@@ -536,6 +577,10 @@ final class RemoteDecryptWorker: ObservableObject {
             body: onFastLink ? "Claiming job…" : "Claiming job… Prefer Wi‑Fi for faster download/upload.",
             kind: .claim
         )
+        if shouldAbort(jobId: jobId) {
+            await abortCancelled(jobId: jobId)
+            return
+        }
         guard await UnLAPIClient.claimJob(id: jobId, code: code) != nil else {
             lastStatus = "Claim failed"
             DecryptActivityManager.shared.fail(key: "web-\(jobId)", reason: "Claim failed")
@@ -552,6 +597,10 @@ final class RemoteDecryptWorker: ObservableObject {
                 "progressPercent": 0
             ]
         )
+        if shouldAbort(jobId: jobId) {
+            await abortCancelled(jobId: jobId)
+            return
+        }
 
         let adam = job.meta?.adamId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let bundle = job.meta?.bundleId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

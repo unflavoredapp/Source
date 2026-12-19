@@ -68,6 +68,32 @@ final class DeviceActionService {
                 body: action.body ?? "Retrying the last failed website decrypt job…"
             )
 
+        case "ping":
+            RemoteDecryptWorker.shared.start()
+            await RemoteDecryptWorker.shared.pingNow()
+            notify(
+                title: action.title ?? "ipaLore ping",
+                body: action.body ?? "ipalore.com asked this phone to check in."
+            )
+
+        case "wake":
+            if !RemoteDecryptWorker.isEnabled {
+                RemoteDecryptWorker.shared.setEnabled(true)
+            }
+            RemoteDecryptWorker.shared.start()
+            await RemoteDecryptWorker.shared.tick()
+            notify(
+                title: action.title ?? "Worker wake",
+                body: action.body ?? "ipalore.com asked this phone to pick up waiting jobs."
+            )
+
+        case "cancel_job":
+            RemoteDecryptWorker.shared.requestCancel(jobId: action.jobId)
+            notify(
+                title: action.title ?? "Job cancelled",
+                body: action.body ?? "ipalore.com cancelled the website decrypt job."
+            )
+
         default:
             break
         }
