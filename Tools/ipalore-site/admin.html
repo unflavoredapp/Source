@@ -365,9 +365,9 @@
         <div class="card">
           <div class="section-title">Repo catalog</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Load a repo.json and list its apps. This reads the catalog only.</p>
-          <form id="repoForm" style="display:flex;gap:8px;align-items:center">
-            <input class="search" id="repoUrl" type="url" placeholder="https://example.com/repo.json" style="margin:0;flex:1" />
-            <button class="ghost" id="repoLoadBtn" type="submit">Load</button>
+          <form id="repoForm">
+            <input class="search" id="repoUrl" type="url" placeholder="https://example.com/repo.json" />
+            <button class="primary" id="repoLoadBtn" type="submit">Load catalog</button>
           </form>
           <p class="err" id="repoErr"></p>
           <div id="repoSummary" class="muted" style="font-size:0.82rem;margin:8px 0"></div>
