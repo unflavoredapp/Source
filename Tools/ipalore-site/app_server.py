@@ -338,14 +338,30 @@ def _num_or_none(value):
     return number
 
 
-def public_worker_view(code: str, worker, now: float) -> dict:
+OPEN_JOB_STATUSES = {"pending", "claimed", "running"}
+PHONE_ACTION_TYPES = {"ping", "wake", "cancel_job"}
+LICENSE_CODE_RE = re.compile(
+    r"^(?:(?:IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}|(?:AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2})$",
+    re.I,
+)
+
+
+def is_license_code(code: str) -> bool:
+    return bool(LICENSE_CODE_RE.match(str(code or "").strip()))
+
+
+def public_worker_view(code: str, worker, now: float, install: dict | None = None) -> dict:
     row = worker if isinstance(worker, dict) else {}
+    device = install if isinstance(install, dict) else {}
     beat = row.get("lastBeatAt") or None
     beat_ts = _parse_iso_ts(beat) if beat else None
     online = beat_ts is not None and (now - beat_ts) <= WORKER_ONLINE_S
     battery = _num_or_none(row.get("battery"))
     disk = _num_or_none(row.get("freeDiskMB"))
     low = row.get("lowPower")
+    age = None
+    if beat_ts is not None:
+        age = max(0, int(now - beat_ts))
     return {
         "code": code,
         "online": online,
@@ -355,7 +371,9 @@ def public_worker_view(code: str, worker, now: float) -> dict:
         "link": str(row["link"]) if row.get("link") is not None else None,
         "jobId": str(row["jobId"]) if row.get("jobId") is not None else None,
         "lastBeatAt": beat,
-        "systemVersion": row.get("systemVersion") or None,
+        "beatAgeS": age,
+        "deviceModel": device.get("deviceModel") or row.get("deviceModel") or None,
+        "systemVersion": row.get("systemVersion") or device.get("systemVersion") or None,
         "version": row.get("version") or None,
         "build": row.get("build") or None,
         "beatCount": int(row.get("beatCount") or 0),
@@ -363,27 +381,74 @@ def public_worker_view(code: str, worker, now: float) -> dict:
         "lowPower": None if low is None else bool(low),
         "appState": str(row["appState"]) if row.get("appState") is not None else None,
         "freeDiskMB": disk,
+        "jobs": [],
     }
 
 
-def load_license_workers(now: float | None = None) -> tuple[dict[str, dict], str]:
-    """Read phone worker check-ins from the license DB. Read-only."""
-    stamp = time.time() if now is None else now
+def public_open_job(job: dict, now: float) -> dict:
+    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+    created = job.get("createdAt") or None
+    created_ts = _parse_iso_ts(created) if created else None
+    return {
+        "id": str(job.get("id") or ""),
+        "code": str(job.get("code") or "").strip().upper(),
+        "claimedBy": str(job.get("claimedBy") or "").strip().upper() or None,
+        "status": str(job.get("status") or ""),
+        "phase": str(job.get("phase") or ""),
+        "title": str(meta.get("trackName") or job.get("title") or ""),
+        "createdAt": created,
+        "updatedAt": job.get("updatedAt") or None,
+        "waitS": max(0, int(now - created_ts)) if created_ts is not None else None,
+    }
+
+
+def open_jobs_by_code(jobs, now: float) -> dict[str, list[dict]]:
+    by_code: dict[str, list[dict]] = {}
+    if not isinstance(jobs, dict):
+        return by_code
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        if str(job.get("type") or "") != "decrypt":
+            continue
+        if str(job.get("status") or "").lower() not in OPEN_JOB_STATUSES:
+            continue
+        view = public_open_job(job, now)
+        codes = {view["code"], view["claimedBy"] or ""}
+        for code in codes:
+            if code:
+                by_code.setdefault(code, []).append(view)
+    for rows in by_code.values():
+        rows.sort(key=lambda row: str(row.get("createdAt") or ""))
+    return by_code
+
+
+def _read_license_db() -> tuple[dict | None, str]:
     if not LICENSE_DB.exists():
-        return {}, f"license store not found ({LICENSE_DB})"
+        return None, f"license store not found ({LICENSE_DB})"
     try:
         raw = json.loads(LICENSE_DB.read_text())
     except OSError as exc:
-        return {}, f"license store unreadable: {exc}"
+        return None, f"license store unreadable: {exc}"
     except json.JSONDecodeError:
         time.sleep(0.05)
         try:
             raw = json.loads(LICENSE_DB.read_text())
         except Exception as exc:
-            return {}, f"license store unreadable: {exc}"
+            return None, f"license store unreadable: {exc}"
     if not isinstance(raw, dict):
-        return {}, "license store is not an object"
+        return None, "license store is not an object"
+    return raw, ""
+
+
+def load_license_workers(now: float | None = None) -> tuple[dict[str, dict], str]:
+    """Read phone worker check-ins and open decrypt jobs. Read-only."""
+    stamp = time.time() if now is None else now
+    raw, error = _read_license_db()
+    if raw is None:
+        return {}, error
     installs = raw.get("installs") if isinstance(raw.get("installs"), dict) else {}
+    jobs = open_jobs_by_code(raw.get("jobs"), stamp)
     out: dict[str, dict] = {}
     for key, install in installs.items():
         if not isinstance(install, dict):
@@ -391,8 +456,94 @@ def load_license_workers(now: float | None = None) -> tuple[dict[str, dict], str
         code = str(install.get("code") or key or "").strip().upper()
         if not code:
             continue
-        out[code] = public_worker_view(code, install.get("worker"), stamp)
+        view = public_worker_view(code, install.get("worker"), stamp, install)
+        view["jobs"] = jobs.get(code, [])
+        out[code] = view
+    for code, rows in jobs.items():
+        if code not in out:
+            view = public_worker_view(code, None, stamp)
+            view["jobs"] = rows
+            out[code] = view
     return out, ""
+
+
+def license_api_base() -> str:
+    return (
+        os.environ.get("UNL_API_BASE")
+        or os.environ.get("IPALORE_LICENSE_API")
+        or "http://127.0.0.1:3010"
+    ).rstrip("/")
+
+
+def license_admin_token() -> str:
+    token = (os.environ.get("UNL_ADMIN_TOKEN") or "").strip()
+    if token:
+        return token
+    paths = []
+    env_file = (os.environ.get("UNL_ENV_FILE") or "").strip()
+    if env_file:
+        paths.append(Path(env_file))
+    paths.extend([
+        Path("/opt/unl-license-api/.env"),
+        Path("/opt/ipalore/secrets/license.env"),
+    ])
+    for path in paths:
+        found = (load_env_file(path).get("UNL_ADMIN_TOKEN") or "").strip()
+        if found:
+            return found
+    return ""
+
+
+def phone_actions_status() -> dict:
+    if not license_admin_token():
+        return {"ready": False, "error": "license admin token is not configured"}
+    return {"ready": True, "error": ""}
+
+
+def queue_phone_action(code: str, action_type: str) -> tuple[int, dict]:
+    key = str(code or "").strip().upper()
+    kind = str(action_type or "").strip().lower()
+    if not is_license_code(key):
+        return 400, {"error": "invalid_code"}
+    if kind not in PHONE_ACTION_TYPES:
+        return 400, {"error": "invalid_action_type"}
+    token = license_admin_token()
+    if not token:
+        return 503, {"error": "license admin token is not configured"}
+    body = {"code": key, "type": kind}
+    if kind == "ping":
+        body["title"] = "ipaLore ping"
+        body["body"] = "Admin asked this phone to check in."
+    elif kind == "wake":
+        body["title"] = "Worker wake"
+        body["body"] = "Admin asked this phone to pick up waiting jobs."
+    payload = json.dumps(body).encode()
+    req = urllib.request.Request(
+        license_api_base() + "/admin/actions",
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token,
+            "X-UNL-Admin-Token": token,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = resp.read().decode()
+            data = json.loads(raw) if raw else {}
+            return resp.status, data if isinstance(data, dict) else {"ok": True}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode()
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            data = {"error": raw or exc.reason}
+        if not isinstance(data, dict):
+            data = {"error": "action_failed"}
+        return exc.code, data
+    except Exception as exc:
+        return 502, {"error": "license_api_unreachable", "message": str(exc)}
 
 
 def lore_codes_by_chat(events: list) -> dict[str, list[str]]:
@@ -509,6 +660,7 @@ def build_user_detail(raw: dict, chat_id: str) -> dict | None:
         "loreCodes": lore_codes,
         "workers": workers_for_codes(lore_codes, workers_by_code),
         "workersError": workers_error,
+        "phoneActions": phone_actions_status(),
         "jobs": jobs[:40],
         "failReasons": sorted(
             fail_reasons.values(),
@@ -591,7 +743,7 @@ def bot_stats_payload() -> dict:
     # Newest first for the log feed.
     events_sorted = attach_event_workers(list(reversed(events[-200:])), workers_by_code)
     checked_in = sorted(
-        [row for row in workers_by_code.values() if row.get("lastBeatAt")],
+        [row for row in workers_by_code.values() if row.get("lastBeatAt") or row.get("jobs")],
         key=lambda row: str(row.get("lastBeatAt") or ""),
         reverse=True,
     )
@@ -621,6 +773,7 @@ def bot_stats_payload() -> dict:
         "workers": checked_in,
         "workerSummary": phone,
         "workersError": workers_error,
+        "phoneActions": phone_actions_status(),
     }
 
 
@@ -813,6 +966,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._telegram_webhook()
         if path in ("/api/admin/login",):
             return self._admin_login()
+        if path in ("/api/admin/phone-action",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            body = self._read_json() or {}
+            status, payload = queue_phone_action(body.get("code"), body.get("type"))
+            return self._json(status, payload)
         suspend_match = re.match(
             r"^/api/admin/bot/user/(-?\d+)/(suspend|restore)$", path or ""
         )
