@@ -111,7 +111,7 @@
     .choice {
       display: flex;
       align-items: flex-start;
-      gap: 10px;
+      gap: 4px;
       color: #fff;
       text-decoration: none;
     }
@@ -158,22 +158,20 @@
 
     .ifetch-row {
       display: flex;
+      flex-direction: column;
       align-items: flex-start;
-      gap: 10px;
+      gap: 6px;
     }
 
     .web-decrypt {
-      flex: 0 0 auto;
-      margin-top: 2px;
-      border: 1px solid rgba(57,255,138,0.45);
-      border-radius: 999px;
-      padding: 6px 10px;
+      margin-left: 76px;
+      padding: 2px 0;
       color: #fff;
       font-size: 0.68rem;
       letter-spacing: 0.06em;
       text-transform: uppercase;
       text-decoration: none;
-      white-space: nowrap;
+      line-height: 1.25;
     }
 
     .connector {
@@ -209,8 +207,8 @@
     }
 
     @keyframes bob {
-      0%, 100% { transform: translate(-50%, -50%); }
-      50% { transform: translate(-50%, calc(-50% - 6px)); }
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-6px); }
     }
 
     .bottombar {
@@ -333,14 +331,9 @@
       .choice span {
         font-size: 0.66rem;
       }
-      .ifetch-row {
-        flex-direction: column;
-        gap: 6px;
-      }
       .web-decrypt {
-        margin-left: 54px;
+        margin-left: 48px;
         font-size: 0.6rem;
-        padding: 5px 8px;
       }
     }
 
@@ -367,14 +360,6 @@
             <path id="flowB" class="alt" d="" />
           </svg>
           <div class="choices" id="choices">
-            <a class="choice" href="https://github.com/unflavoredapp/Source/releases/download/app-3.8.9/ipaLore-3.8.9.ipa">
-              <img src="/ipalore-icon.png?v=1" width="72" height="72" alt="ipaLore">
-              <span>
-                <strong>ipaLore</strong>
-                <em>Download IPA</em>
-                <small>Get the ipaLore app and browse the repository for the latest apps to sideload.</small>
-              </span>
-            </a>
             <div class="ifetch-row">
               <a class="choice" href="https://t.me/iFetch_Bot" target="_blank" rel="noopener noreferrer">
                 <img id="ifetchIcon" src="/icon.png?v=ifetch" width="72" height="72" alt="iFetch">
@@ -384,8 +369,16 @@
                   <small>Decrypt any App Store app, even on iOS 27.</small>
                 </span>
               </a>
-              <a class="web-decrypt" href="/decrypt">Web decrypt</a>
+              <a class="web-decrypt" href="/decrypt">Try Our Beta Version of Web Decrypt</a>
             </div>
+            <a class="choice" href="https://github.com/unflavoredapp/Source/releases/download/app-3.8.9/ipaLore-3.8.9.ipa">
+              <img src="/ipalore-icon.png?v=1" width="72" height="72" alt="ipaLore">
+              <span>
+                <strong>ipaLore</strong>
+                <em>Download IPA</em>
+                <small>Get the ipaLore app and browse the repository for the latest apps to sideload.</small>
+              </span>
+            </a>
           </div>
         </div>
         <!-- spacer so scroll behavior is obvious when content grows -->
