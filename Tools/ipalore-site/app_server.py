@@ -502,6 +502,22 @@ def phone_actions_status() -> dict:
     return {"ready": True, "error": ""}
 
 
+def _license_action_error(raw: str, reason: str) -> dict:
+    text = (raw or "").strip()
+    if text.startswith("<") or "<html" in text[:240].lower():
+        return {
+            "error": "Phone actions are not available on the license API.",
+            "message": "The license API did not accept this phone action.",
+        }
+    try:
+        data = json.loads(text) if text else {}
+    except json.JSONDecodeError:
+        data = {"error": text or str(reason or "action_failed")}
+    if not isinstance(data, dict):
+        return {"error": "action_failed"}
+    return data
+
+
 def queue_phone_action(code: str, action_type: str) -> tuple[int, dict]:
     key = str(code or "").strip().upper()
     kind = str(action_type or "").strip().lower()
@@ -536,13 +552,8 @@ def queue_phone_action(code: str, action_type: str) -> tuple[int, dict]:
             data = json.loads(raw) if raw else {}
             return resp.status, data if isinstance(data, dict) else {"ok": True}
     except urllib.error.HTTPError as exc:
-        raw = exc.read().decode()
-        try:
-            data = json.loads(raw) if raw else {}
-        except json.JSONDecodeError:
-            data = {"error": raw or exc.reason}
-        if not isinstance(data, dict):
-            data = {"error": "action_failed"}
+        raw = exc.read().decode(errors="replace")
+        data = _license_action_error(raw, exc.reason)
         return exc.code, data
     except Exception as exc:
         return 502, {"error": "license_api_unreachable", "message": str(exc)}

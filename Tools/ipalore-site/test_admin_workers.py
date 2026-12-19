@@ -232,6 +232,43 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(payload["error"], "invalid_action_type")
 
+    def test_phone_action_hides_html_license_errors(self):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def do_POST(self):
+                body = b"<!DOCTYPE html><html><body><pre>Cannot POST /admin/actions</pre></body></html>"
+                self.send_response(404)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        previous_base = os.environ.get("UNL_API_BASE")
+        previous_token = os.environ.get("UNL_ADMIN_TOKEN")
+        os.environ["UNL_API_BASE"] = f"http://127.0.0.1:{server.server_address[1]}"
+        os.environ["UNL_ADMIN_TOKEN"] = "license-admin-token"
+        try:
+            status, payload = app_server.queue_phone_action("IL-ABC123-XY", "ping")
+        finally:
+            server.shutdown()
+            server.server_close()
+            if previous_base is None:
+                os.environ.pop("UNL_API_BASE", None)
+            else:
+                os.environ["UNL_API_BASE"] = previous_base
+            if previous_token is None:
+                os.environ.pop("UNL_ADMIN_TOKEN", None)
+            else:
+                os.environ["UNL_ADMIN_TOKEN"] = previous_token
+        self.assertEqual(status, 404)
+        self.assertEqual(payload["error"], "Phone actions are not available on the license API.")
+        self.assertNotIn("<html", payload["error"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()
