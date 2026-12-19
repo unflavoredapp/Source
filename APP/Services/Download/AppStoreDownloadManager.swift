@@ -2281,8 +2281,7 @@ extension AppStoreDownloadManager {
                     deviceFamily: family
                 )
                 guard let songList = plist["songList"] as? [[String: Any]],
-                      let first = songList.first,
-                      let storeItem = self.convertToDownloadStoreItem(from: first)
+                      let first = songList.first
                 else {
                     self.safeComplete(
                         downloadId: downloadId,
@@ -2290,6 +2289,7 @@ extension AppStoreDownloadManager {
                     )
                     return
                 }
+                let storeItem = self.convertToDownloadStoreItem(from: first)
                 self.locked {
                     self.directDownloadTasks.removeValue(forKey: downloadId)
                     self.directDownloadTempFiles.removeValue(forKey: downloadId)
