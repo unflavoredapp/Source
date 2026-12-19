@@ -266,6 +266,7 @@ enum UnLAPIClient {
         let lastIPAddress: String?
         let ips: [String]?
         let ipHistory: [String]?
+        let worker: WorkerState?
 
         var displayAppleName: String? {
             [lastAppleIDName, appleName]

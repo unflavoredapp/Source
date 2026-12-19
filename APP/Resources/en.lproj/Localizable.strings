@@ -1968,6 +1968,14 @@ Re-sign the app with a developer certificate that carries it (free certificates 
 "settings_unl_admin_log_filter_role_group" = "Role group";
 "settings_unl_admin_log_filter_notable" = "Notable";
 "settings_unl_admin_log_filter_ip" = "IP";
+"settings_unl_admin_log_filter_worker" = "Worker";
+"settings_unl_admin_log_filter_device_action" = "Phone actions";
+"settings_unl_admin_worker_title" = "Phone worker";
+"settings_unl_admin_worker_online" = "online";
+"settings_unl_admin_worker_offline" = "offline";
+"settings_unl_admin_worker_armed" = "armed";
+"settings_unl_admin_worker_busy" = "busy";
+"settings_unl_admin_worker_low_power" = "low power";
 "settings_unl_admin_retention_title" = "Retention";
 "settings_unl_admin_stat_active" = "Active 24h";
 "settings_unl_admin_stat_banned" = "Banned";

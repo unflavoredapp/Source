@@ -964,7 +964,7 @@ private struct UnLAdminUserCard: View {
     private static let featureKeys = ["decrypt", "sign", "inject", "certificates", "updates", "admin"]
 
     private enum LogFilter: String, CaseIterable, Identifiable {
-        case notable, all, mint, register, heartbeat, appleid, role, staff, roleGroup = "role_group", premium, ban, features, ip
+        case notable, all, mint, register, heartbeat, worker, deviceAction = "device_action", appleid, role, staff, roleGroup = "role_group", premium, ban, features, ip
         var id: String { rawValue }
 
         var title: String {
@@ -974,6 +974,8 @@ private struct UnLAdminUserCard: View {
             case .mint: return "settings_unl_admin_log_filter_mint".localized
             case .register: return "settings_unl_admin_log_filter_register".localized
             case .heartbeat: return "settings_unl_admin_log_filter_heartbeat".localized
+            case .worker: return "settings_unl_admin_log_filter_worker".localized
+            case .deviceAction: return "settings_unl_admin_log_filter_device_action".localized
             case .appleid: return "settings_unl_admin_log_filter_appleid".localized
             case .role: return "settings_unl_admin_log_filter_role".localized
             case .staff: return "settings_unl_admin_log_filter_staff".localized
@@ -1106,6 +1108,23 @@ private struct UnLAdminUserCard: View {
         }
     }
 
+    private var workerSummary: String? {
+        guard let worker = user.install?.worker, worker.lastBeatAt != nil else { return nil }
+        var bits: [String] = ["settings_unl_admin_worker_title".localized]
+        bits.append((worker.online == true)
+            ? "settings_unl_admin_worker_online".localized
+            : "settings_unl_admin_worker_offline".localized)
+        if worker.armed == true { bits.append("settings_unl_admin_worker_armed".localized) }
+        if worker.busy == true { bits.append("settings_unl_admin_worker_busy".localized) }
+        if let link = worker.link, !link.isEmpty { bits.append(link) }
+        if let state = worker.appState, !state.isEmpty { bits.append(state) }
+        if let battery = worker.battery, battery >= 0 { bits.append("\(battery)%") }
+        if worker.lowPower == true { bits.append("settings_unl_admin_worker_low_power".localized) }
+        if let disk = worker.freeDiskMB { bits.append("\(disk) MB") }
+        if let job = worker.jobId, !job.isEmpty { bits.append(job) }
+        return bits.joined(separator: " · ")
+    }
+
     private var heartbeatSummaryLabel: String {
         let count = activity.heartbeatCount ?? user.install?.heartbeatCount ?? 0
         let rate = activity.heartbeatsPerDay ?? user.install?.heartbeatsPerDay ?? 0
@@ -1117,9 +1136,15 @@ private struct UnLAdminUserCard: View {
         switch logFilter {
         case .notable:
             // Hide routine heartbeats — IP/version changes still show under Heartbeat filter.
+            // Worker check-ins stay visible so phone health shows in the audit log.
             return events.filter { event in
                 let kind = (event.kind ?? "").lowercased()
                 return kind != "heartbeat"
+            }
+        case .deviceAction:
+            return events.filter { event in
+                let kind = (event.kind ?? "").lowercased()
+                return kind == "device_action" || kind == "device_action_ack"
             }
         case .all:
             return events
@@ -1200,6 +1225,13 @@ private struct UnLAdminUserCard: View {
                             activityStatusChip
                             infoChip("calendar", daysInstalledLabel)
                             infoChip("waveform.path.ecg", activityLevelLabel)
+                        }
+
+                        if let workerSummary {
+                            Text(workerSummary)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         HStack(spacing: 8) {

@@ -138,6 +138,11 @@ function waitReady() {
     if (beat.json.worker.battery !== 64 || beat.json.worker.appState !== 'background') {
       throw new Error('health fields missing: ' + JSON.stringify(beat.json.worker));
     }
+    const logs = await req('GET', '/admin/users/' + encodeURIComponent(CODE) + '/logs?kind=worker', null, true);
+    const workerEvents = (logs.json && (logs.json.events || logs.json.logs)) || [];
+    if (!workerEvents.some((e) => String(e.message || '').includes('64%') && String(e.message || '').includes('background'))) {
+      throw new Error('admin audit missing worker health: ' + JSON.stringify(logs.json));
+    }
     const types = (beat.json.actions || []).map((a) => a.type);
     if (!types.includes('ping')) {
       throw new Error('heartbeat did not return ping action: ' + JSON.stringify(beat.json.actions));
