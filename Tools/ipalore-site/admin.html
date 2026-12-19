@@ -363,6 +363,19 @@
         </div>
 
         <div class="card">
+          <div class="section-title">Repo catalog</div>
+          <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Load a repo.json and list its apps. This reads the catalog only.</p>
+          <form id="repoForm" style="display:flex;gap:8px;align-items:center">
+            <input class="search" id="repoUrl" type="url" placeholder="https://example.com/repo.json" style="margin:0;flex:1" />
+            <button class="ghost" id="repoLoadBtn" type="submit">Load</button>
+          </form>
+          <p class="err" id="repoErr"></p>
+          <div id="repoSummary" class="muted" style="font-size:0.82rem;margin:8px 0"></div>
+          <input class="search hidden" id="repoSearch" placeholder="Filter apps" />
+          <div id="repoApps"></div>
+        </div>
+
+        <div class="card">
           <div class="section-title">Users</div>
           <input class="search" id="userSearch" placeholder="Search username / chat id" />
           <div id="users"></div>
@@ -395,6 +408,7 @@
     let cache = null;
     let profile = null;
     let view = "home";
+    let repoCatalog = null;
 
     function token() { return localStorage.getItem(KEY) || ""; }
     function setToken(value) {
@@ -803,6 +817,71 @@
     document.getElementById("userSearch").addEventListener("input", () => {
       if (cache) renderHome(cache);
     });
+
+    function formatBytes(n) {
+      const v = Number(n) || 0;
+      if (v >= 1e9) return (v / 1e9).toFixed(2) + " GB";
+      if (v >= 1e6) return (v / 1e6).toFixed(1) + " MB";
+      if (v >= 1e3) return (v / 1e3).toFixed(0) + " KB";
+      return v + " B";
+    }
+
+    function renderRepoCatalog() {
+      const summary = document.getElementById("repoSummary");
+      const list = document.getElementById("repoApps");
+      const search = document.getElementById("repoSearch");
+      if (!repoCatalog) {
+        summary.textContent = "";
+        list.innerHTML = "";
+        search.classList.add("hidden");
+        return;
+      }
+      const q = (search.value || "").trim().toLowerCase();
+      const apps = (repoCatalog.apps || []).filter((app) => {
+        if (!q) return true;
+        return [app.name, app.bundleIdentifier, app.version, app.developer]
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      });
+      const title = repoCatalog.name || "Repo";
+      summary.textContent = `${title} · ${repoCatalog.count} apps · ${formatBytes(repoCatalog.totalSize)} listed`;
+      search.classList.remove("hidden");
+      const shown = apps.slice(0, 80);
+      list.innerHTML = shown.map((app) => `
+        <div class="user" style="cursor:default">
+          <div class="name"><span>${esc(app.name)}</span><span class="count">${esc(app.version || "—")}</span></div>
+          <div class="meta">${esc(app.bundleIdentifier || "—")}${app.developer ? " · " + esc(app.developer) : ""}</div>
+          <div class="last">${app.size ? esc(formatBytes(app.size)) : "size unknown"}${app.hasDownloadURL ? " · download URL present" : " · no download URL"}</div>
+        </div>
+      `).join("") || `<p class="muted" style="margin:0;font-size:0.82rem">No matching apps.</p>`;
+      if (apps.length > shown.length) {
+        list.innerHTML += `<p class="muted" style="margin:8px 0 0;font-size:0.82rem">Showing ${shown.length} of ${apps.length}. Filter to narrow the list.</p>`;
+      }
+    }
+
+    document.getElementById("repoForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const errEl = document.getElementById("repoErr");
+      const btn = document.getElementById("repoLoadBtn");
+      errEl.textContent = "";
+      btn.disabled = true;
+      try {
+        repoCatalog = await api("/api/admin/repo/catalog", {
+          method: "POST",
+          body: JSON.stringify({ url: document.getElementById("repoUrl").value.trim() }),
+        });
+        document.getElementById("repoSearch").value = "";
+        renderRepoCatalog();
+      } catch (err) {
+        repoCatalog = null;
+        renderRepoCatalog();
+        errEl.textContent = err.message || String(err);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("repoSearch").addEventListener("input", renderRepoCatalog);
     document.getElementById("users").addEventListener("click", (ev) => {
       const el = ev.target.closest("[data-chat]");
       if (!el) return;

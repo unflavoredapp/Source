@@ -10,6 +10,7 @@ Static pages for `ipalore.com` and the local `app_server.py` (hit counter, repo 
 - Event kinds: `DOWNLOAD OK/FAIL`, `DECRYPT OK/FAIL`, `PROXY RETRY`, `TRANSFERRED`, `STORE URL`, `COMMAND`
 - Each log row shows `@user · N decrypts`; user list sorts by activity with decrypt counts
 - Optional abuse gate on the bot: `STORE_BOT_DECRYPT_LIMIT` + `STORE_BOT_DECRYPT_WINDOW_H` (default 24h)
+- Repo catalog: admin can load a public `https` `repo.json` and list apps (name, bundle, version, size). This fetches the JSON only.
 
 ```bash
 # on VPS

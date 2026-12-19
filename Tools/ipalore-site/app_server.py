@@ -2,9 +2,11 @@
 """ipaLore API: hit counter + Telegram channel IPA ingest + apps listing."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -460,6 +462,159 @@ def bot_stats_payload() -> dict:
     }
 
 
+REPO_JSON_MAX_BYTES = 12 * 1024 * 1024
+REPO_JSON_MAX_APPS = 8000
+
+
+def _public_https_url(url: str) -> str:
+    raw = (url or "").strip()
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("Repo URL must be https")
+    if parsed.username or parsed.password:
+        raise ValueError("Repo URL must not include credentials")
+    host = parsed.hostname
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve host: {host}") from exc
+    if not infos:
+        raise ValueError(f"Could not resolve host: {host}")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            raise ValueError("Repo host must be a public address")
+    return raw
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def fetch_repo_json(url: str) -> tuple[str, object]:
+    """Fetch a public https repo.json. Returns (final_url, parsed JSON)."""
+    current = _public_https_url(url)
+    opener = urllib.request.build_opener(_NoRedirect)
+    for _ in range(4):
+        req = urllib.request.Request(
+            current,
+            headers={"User-Agent": "ipaLore-admin/1.0", "Accept": "application/json"},
+            method="GET",
+        )
+        try:
+            with opener.open(req, timeout=45) as resp:
+                raw = resp.read(REPO_JSON_MAX_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                location = exc.headers.get("Location")
+                if not location:
+                    raise ValueError("Repo redirect missing Location") from exc
+                current = _public_https_url(urllib.parse.urljoin(current, location))
+                continue
+            raise ValueError(f"Repo HTTP {exc.code}") from exc
+        except urllib.error.URLError as exc:
+            raise ValueError(f"Repo fetch failed: {exc.reason}") from exc
+        if len(raw) > REPO_JSON_MAX_BYTES:
+            raise ValueError("Repo JSON is too large")
+        try:
+            return current, json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            raise ValueError("Repo response is not JSON") from exc
+    raise ValueError("Too many repo redirects")
+
+
+def _catalog_rows(data: object) -> list:
+    if isinstance(data, list):
+        return [row for row in data if isinstance(row, dict)]
+    if not isinstance(data, dict):
+        raise ValueError("Repo root must be an object or array")
+    rows = (
+        data.get("apps")
+        or data.get("Applications")
+        or data.get("items")
+        or data.get("packages")
+        or []
+    )
+    if not isinstance(rows, list):
+        raise ValueError("Repo apps must be a list")
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _catalog_app(row: dict) -> dict | None:
+    name = row.get("name") or row.get("displayName") or row.get("title")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    versions = row.get("versions") if isinstance(row.get("versions"), list) else []
+    v0 = versions[0] if versions and isinstance(versions[0], dict) else {}
+    bundle = (
+        row.get("bundleIdentifier")
+        or row.get("bundleID")
+        or row.get("bundle")
+        or row.get("identifier")
+        or ""
+    )
+    version = row.get("version") or v0.get("version") or row.get("versionString") or ""
+    size = row.get("size")
+    if size in (None, "") and v0:
+        size = v0.get("size")
+    size_bytes = None
+    if isinstance(size, (int, float)) and size > 0:
+        size_bytes = int(size)
+    elif isinstance(size, str) and size.strip().isdigit():
+        size_bytes = int(size.strip())
+    download = (
+        row.get("downloadURL")
+        or row.get("downloadUrl")
+        or v0.get("downloadURL")
+        or row.get("ipa")
+        or ""
+    )
+    developer = (
+        row.get("developerName")
+        or row.get("developer")
+        or row.get("subtitle")
+        or ""
+    )
+    return {
+        "name": name.strip(),
+        "bundleIdentifier": str(bundle),
+        "version": str(version),
+        "developer": str(developer),
+        "size": size_bytes,
+        "hasDownloadURL": bool(str(download).strip()),
+    }
+
+
+def build_repo_catalog(url: str) -> dict:
+    final_url, data = fetch_repo_json(url)
+    rows = _catalog_rows(data)
+    apps = []
+    total_size = 0
+    sized = 0
+    for row in rows:
+        app = _catalog_app(row)
+        if not app:
+            continue
+        apps.append(app)
+        if app["size"]:
+            total_size += app["size"]
+            sized += 1
+        if len(apps) >= REPO_JSON_MAX_APPS:
+            break
+    name = ""
+    if isinstance(data, dict):
+        name = str(data.get("name") or data.get("repoName") or data.get("title") or "")
+    return {
+        "url": final_url,
+        "name": name,
+        "count": len(apps),
+        "sized": sized,
+        "totalSize": total_size,
+        "apps": apps,
+    }
+
+
 def fetch_repo(force: bool = False) -> dict:
     now = time.time()
     with REPO_LOCK:
@@ -649,6 +804,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._telegram_webhook()
         if path in ("/api/admin/login",):
             return self._admin_login()
+        if path in ("/api/admin/repo/catalog",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            body = self._read_json()
+            url = str((body or {}).get("url") or "").strip()
+            if not url:
+                return self._json(400, {"error": "url_required"})
+            try:
+                return self._json(200, build_repo_catalog(url))
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception as exc:
+                return self._json(502, {"error": str(exc)})
         suspend_match = re.match(
             r"^/api/admin/bot/user/(-?\d+)/(suspend|restore)$", path or ""
         )
