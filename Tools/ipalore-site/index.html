@@ -111,7 +111,7 @@
     .choice {
       display: flex;
       align-items: flex-start;
-      gap: 10px;
+      gap: 4px;
       color: #fff;
       text-decoration: none;
     }
@@ -165,9 +165,7 @@
     .web-decrypt {
       flex: 0 0 auto;
       margin-top: 2px;
-      border: 1px solid rgba(57,255,138,0.45);
-      border-radius: 999px;
-      padding: 6px 10px;
+      padding: 2px 0;
       color: #fff;
       font-size: 0.68rem;
       letter-spacing: 0.06em;
@@ -209,8 +207,8 @@
     }
 
     @keyframes bob {
-      0%, 100% { transform: translate(-50%, -50%); }
-      50% { transform: translate(-50%, calc(-50% - 6px)); }
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-6px); }
     }
 
     .bottombar {
@@ -338,9 +336,9 @@
         gap: 6px;
       }
       .web-decrypt {
-        margin-left: 54px;
+        margin-left: 48px;
         font-size: 0.6rem;
-        padding: 5px 8px;
+        padding: 2px 0;
       }
     }
 
