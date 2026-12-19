@@ -1121,6 +1121,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._telegram_webhook()
         if path in ("/api/admin/login",):
             return self._admin_login()
+        if path in ("/api/admin/phone-action",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            body = self._read_json() or {}
+            status, payload = queue_phone_action(body.get("code"), body.get("type"))
+            return self._json(status, payload)
         if path in ("/api/admin/repo/catalog",):
             if not admin_authorized(self):
                 return self._json(401, {"error": "unauthorized"})
@@ -1134,12 +1140,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(exc)})
             except Exception as exc:
                 return self._json(502, {"error": str(exc)})
-        if path in ("/api/admin/phone-action",):
-            if not admin_authorized(self):
-                return self._json(401, {"error": "unauthorized"})
-            body = self._read_json() or {}
-            status, payload = queue_phone_action(body.get("code"), body.get("type"))
-            return self._json(status, payload)
         suspend_match = re.match(
             r"^/api/admin/bot/user/(-?\d+)/(suspend|restore)$", path or ""
         )
