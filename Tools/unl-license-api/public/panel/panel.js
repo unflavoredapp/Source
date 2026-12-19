@@ -181,8 +181,12 @@ const CLIENT = `
         + '<button class="ghost" type="button" data-revoke="' + u.code + '">Revoke premium</button>'
         + '<button class="ghost" type="button" data-delete="' + u.code + '" style="color:#f87171">Delete account</button>'
         + '</div>'
-        + '<div class="muted" style="font-size:12px; margin-top:4px">Device actions (SSE + heartbeat)</div>'
+        + '<div class="muted" style="font-size:12px; margin-top:4px">' + workerLine(u) + '</div>'
+        + '<div class="muted" style="font-size:12px; margin-top:4px">Device actions (phone pulls these on heartbeat / SSE)</div>'
         + '<div class="actions">'
+        + '<button class="ghost" type="button" data-action-ping="' + u.code + '">Ping phone</button>'
+        + '<button class="ghost" type="button" data-action-wake="' + u.code + '">Wake worker</button>'
+        + '<button class="ghost" type="button" data-action-cancel="' + u.code + '">Cancel job</button>'
         + '<button class="ghost" type="button" data-action-force="' + u.code + '">Force update</button>'
         + '<button class="ghost" type="button" data-action-popup="' + u.code + '">Push popup</button>'
         + '<button class="ghost" type="button" data-action-retry="' + u.code + '">Retry last job</button>'
@@ -345,6 +349,24 @@ const CLIENT = `
     }
   };
 
+  function workerLine(u) {
+    const w = u && u.install && u.install.worker;
+    if (!w || !w.lastBeatAt) return 'Phone worker: never checked in';
+    const bits = [];
+    bits.push(w.online ? 'online' : 'offline');
+    if (w.armed) bits.push('armed');
+    if (w.busy) bits.push('busy');
+    if (w.link) bits.push(w.link);
+    if (w.appState) bits.push(w.appState);
+    if (w.battery != null && w.battery >= 0) bits.push(w.battery + '%');
+    if (w.lowPower) bits.push('low power');
+    if (w.freeDiskMB != null) bits.push(w.freeDiskMB + ' MB free');
+    if (w.jobId) bits.push('job ' + w.jobId);
+    if (w.version) bits.push('v' + w.version + (w.build ? ' (' + w.build + ')' : ''));
+    bits.push('beat ' + w.lastBeatAt);
+    return 'Phone worker: ' + bits.join(' · ');
+  }
+
   $('list').onclick = async function (ev) {
     const t = ev.target;
     if (!(t instanceof HTMLElement)) return;
@@ -373,6 +395,31 @@ const CLIENT = `
         }
         await api('DELETE', '/admin/users/' + encodeURIComponent(code));
         await refresh();
+      }
+      if (t.dataset.actionPing) {
+        await api('POST', '/admin/actions', {
+          code: t.dataset.actionPing,
+          type: 'ping',
+          title: 'ipaLore ping',
+          body: 'Admin asked this phone to check in.'
+        });
+        alert('Ping queued for ' + t.dataset.actionPing);
+      }
+      if (t.dataset.actionWake) {
+        await api('POST', '/admin/actions', {
+          code: t.dataset.actionWake,
+          type: 'wake',
+          title: 'Worker wake',
+          body: 'Admin asked this phone to pick up waiting jobs.'
+        });
+        alert('Wake queued for ' + t.dataset.actionWake);
+      }
+      if (t.dataset.actionCancel) {
+        await api('POST', '/admin/actions', {
+          code: t.dataset.actionCancel,
+          type: 'cancel_job'
+        });
+        alert('Cancel queued for ' + t.dataset.actionCancel);
       }
       if (t.dataset.actionForce) {
         await api('POST', '/admin/actions', {

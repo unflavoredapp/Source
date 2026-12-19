@@ -4,6 +4,8 @@
  * Website decrypt + phone worker routes/helpers ported from main.
  * Mounted into the ipaLore license API — FairPlay phone worker + web decrypt jobs.
  */
+const deviceActions = require('./deviceActions');
+
 module.exports = function mountWebDecryptWorker(deps) {
   const {
     app,
@@ -182,7 +184,11 @@ module.exports = function mountWebDecryptWorker(deps) {
         systemVersion: null,
         version: null,
         build: null,
-        beatCount: 0
+        beatCount: 0,
+        battery: null,
+        lowPower: null,
+        appState: null,
+        freeDiskMB: null
       };
     }
     const online = workerIsOnline(worker, now);
@@ -197,7 +203,11 @@ module.exports = function mountWebDecryptWorker(deps) {
       systemVersion: worker.systemVersion || null,
       version: worker.version || null,
       build: worker.build || null,
-      beatCount: Number(worker.beatCount || 0)
+      beatCount: Number(worker.beatCount || 0),
+      battery: worker.battery == null ? null : Number(worker.battery),
+      lowPower: worker.lowPower == null ? null : Boolean(worker.lowPower),
+      appState: worker.appState != null ? String(worker.appState) : null,
+      freeDiskMB: worker.freeDiskMB == null ? null : Number(worker.freeDiskMB)
     };
   }
 
@@ -266,6 +276,14 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (body.systemVersion != null) worker.systemVersion = String(body.systemVersion).slice(0, 32);
     if (body.version != null) worker.version = String(body.version).slice(0, 32);
     if (body.build != null) worker.build = String(body.build).slice(0, 32);
+    if (body.battery != null && Number.isFinite(Number(body.battery))) {
+      worker.battery = Math.max(-1, Math.min(100, Math.round(Number(body.battery))));
+    }
+    if (body.lowPower != null) worker.lowPower = Boolean(body.lowPower);
+    if (body.appState != null) worker.appState = String(body.appState).slice(0, 24);
+    if (body.freeDiskMB != null && Number.isFinite(Number(body.freeDiskMB))) {
+      worker.freeDiskMB = Math.max(0, Math.round(Number(body.freeDiskMB)));
+    }
     install.lastSeenAt = nowIso;
     return publicWorkerView(worker);
   }
@@ -1403,7 +1421,11 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
     const db = loadDb();
     const worker = touchPhoneWorker(db, code, body, req);
-    const pending = pendingDecryptItemsForCode(db, normalizeCode(code));
+    const key = normalizeCode(code);
+    const pending = pendingDecryptItemsForCode(db, key);
+    const actions = deviceActions.pendingForCode(db, key)
+      .map(deviceActions.publicAction)
+      .filter(Boolean);
     saveDb(db);
     res.json({
       ok: true,
@@ -1411,7 +1433,9 @@ module.exports = function mountWebDecryptWorker(deps) {
       pendingCount: pending.length,
       nextJobId: pending[0] ? pending[0].id : null,
       pollHintMs: 4000,
-      onlineWindowMs: WORKER_ONLINE_MS
+      onlineWindowMs: WORKER_ONLINE_MS,
+      actions,
+      actionCount: actions.length
     });
   });
 
