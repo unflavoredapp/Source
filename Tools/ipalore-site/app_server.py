@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,6 +27,15 @@ STORE_BOT_STATS = Path(
     os.environ.get("IPALORE_BOT_STATS")
     or "/var/lib/ipalore-store-bot/xip/stats.json"
 )
+LICENSE_DB = Path(
+    os.environ.get("IPALORE_LICENSE_DB")
+    or (
+        str(Path(os.environ["UNL_DATA_DIR"]) / "licenses.json")
+        if os.environ.get("UNL_DATA_DIR")
+        else "/opt/unl-license-api/data/licenses.json"
+    )
+)
+WORKER_ONLINE_S = 45
 LOCK = threading.Lock()
 
 try:
@@ -302,6 +312,137 @@ def build_analytics(events: list) -> dict:
     }
 
 
+def _parse_iso_ts(value) -> float | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return None
+
+
+def _num_or_none(value):
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number:  # NaN
+        return None
+    if number.is_integer():
+        return int(number)
+    return number
+
+
+def public_worker_view(code: str, worker, now: float) -> dict:
+    row = worker if isinstance(worker, dict) else {}
+    beat = row.get("lastBeatAt") or None
+    beat_ts = _parse_iso_ts(beat) if beat else None
+    online = beat_ts is not None and (now - beat_ts) <= WORKER_ONLINE_S
+    battery = _num_or_none(row.get("battery"))
+    disk = _num_or_none(row.get("freeDiskMB"))
+    low = row.get("lowPower")
+    return {
+        "code": code,
+        "online": online,
+        "armed": bool(online and row.get("armed") is True),
+        "busy": bool(online and row.get("busy") is True),
+        "status": str(row["status"]) if row.get("status") is not None else None,
+        "link": str(row["link"]) if row.get("link") is not None else None,
+        "jobId": str(row["jobId"]) if row.get("jobId") is not None else None,
+        "lastBeatAt": beat,
+        "systemVersion": row.get("systemVersion") or None,
+        "version": row.get("version") or None,
+        "build": row.get("build") or None,
+        "beatCount": int(row.get("beatCount") or 0),
+        "battery": battery,
+        "lowPower": None if low is None else bool(low),
+        "appState": str(row["appState"]) if row.get("appState") is not None else None,
+        "freeDiskMB": disk,
+    }
+
+
+def load_license_workers(now: float | None = None) -> tuple[dict[str, dict], str]:
+    """Read phone worker check-ins from the license DB. Read-only."""
+    stamp = time.time() if now is None else now
+    if not LICENSE_DB.exists():
+        return {}, f"license store not found ({LICENSE_DB})"
+    try:
+        raw = json.loads(LICENSE_DB.read_text())
+    except OSError as exc:
+        return {}, f"license store unreadable: {exc}"
+    except json.JSONDecodeError:
+        time.sleep(0.05)
+        try:
+            raw = json.loads(LICENSE_DB.read_text())
+        except Exception as exc:
+            return {}, f"license store unreadable: {exc}"
+    if not isinstance(raw, dict):
+        return {}, "license store is not an object"
+    installs = raw.get("installs") if isinstance(raw.get("installs"), dict) else {}
+    out: dict[str, dict] = {}
+    for key, install in installs.items():
+        if not isinstance(install, dict):
+            continue
+        code = str(install.get("code") or key or "").strip().upper()
+        if not code:
+            continue
+        out[code] = public_worker_view(code, install.get("worker"), stamp)
+    return out, ""
+
+
+def lore_codes_by_chat(events: list) -> dict[str, list[str]]:
+    found: dict[str, set[str]] = {}
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        code = str(event.get("loreCode") or "").strip().upper()
+        chat_id = str(event.get("chatId") or "").strip()
+        if not code or not chat_id:
+            continue
+        found.setdefault(chat_id, set()).add(code)
+    return {chat_id: sorted(codes) for chat_id, codes in found.items()}
+
+
+def workers_for_codes(codes: list[str], by_code: dict[str, dict]) -> list[dict]:
+    rows = []
+    for code in codes:
+        row = by_code.get(code)
+        if row:
+            rows.append(row)
+        else:
+            rows.append(public_worker_view(code, None, time.time()))
+    return rows
+
+
+def attach_event_workers(events: list, by_code: dict[str, dict]) -> list:
+    attached = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        row = dict(event)
+        code = str(row.get("loreCode") or "").strip().upper()
+        if code:
+            row["loreCode"] = code
+            row["worker"] = by_code.get(code) or public_worker_view(code, None, time.time())
+        attached.append(row)
+    return attached
+
+
+def worker_summary(by_code: dict[str, dict]) -> dict:
+    checked = [row for row in by_code.values() if row.get("lastBeatAt")]
+    return {
+        "online": sum(1 for row in checked if row.get("online")),
+        "armed": sum(1 for row in checked if row.get("armed")),
+        "busy": sum(1 for row in checked if row.get("busy")),
+        "checkedIn": len(checked),
+    }
+
+
 def build_user_detail(raw: dict, chat_id: str) -> dict | None:
     chats_map = raw.get("chats") if isinstance(raw.get("chats"), dict) else {}
     chat = chats_map.get(str(chat_id))
@@ -320,15 +461,17 @@ def build_user_detail(raw: dict, chat_id: str) -> dict | None:
         if isinstance(e, dict) and str(e.get("chatId") or "") == cid
     ]
     mine_sorted = list(reversed(mine[-200:]))
-    downloads = [e for e in mine_sorted if str(e.get("kind") or "").startswith("download_")]
-    decrypts = [e for e in mine_sorted if str(e.get("kind") or "").startswith("decrypt_")]
-    proxies = [e for e in mine_sorted if e.get("kind") == "proxy_retry"]
-    store_urls = [e for e in mine_sorted if e.get("kind") == "store_url"]
     lore_codes = sorted({
         str(e.get("loreCode") or "").strip().upper()
         for e in mine
         if isinstance(e, dict) and e.get("loreCode")
     })
+    workers_by_code, workers_error = load_license_workers()
+    mine_sorted = attach_event_workers(mine_sorted, workers_by_code)
+    downloads = [e for e in mine_sorted if str(e.get("kind") or "").startswith("download_")]
+    decrypts = [e for e in mine_sorted if str(e.get("kind") or "").startswith("decrypt_")]
+    proxies = [e for e in mine_sorted if e.get("kind") == "proxy_retry"]
+    store_urls = [e for e in mine_sorted if e.get("kind") == "store_url"]
     jobs = []
     seen_jobs: set[str] = set()
     for e in mine_sorted:
@@ -364,6 +507,8 @@ def build_user_detail(raw: dict, chat_id: str) -> dict | None:
         "storeUrls": store_urls[:20],
         "recentStoreUrl": (store_urls[0].get("text") if store_urls else "") or "",
         "loreCodes": lore_codes,
+        "workers": workers_for_codes(lore_codes, workers_by_code),
+        "workersError": workers_error,
         "jobs": jobs[:40],
         "failReasons": sorted(
             fail_reasons.values(),
@@ -431,13 +576,26 @@ def bot_stats_payload() -> dict:
     totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
     chats_map = raw.get("chats") if isinstance(raw.get("chats"), dict) else {}
     events = raw.get("events") if isinstance(raw.get("events"), list) else []
-    chats = sorted(
-        [c for c in chats_map.values() if isinstance(c, dict)],
-        key=lambda c: str(c.get("lastSeenAt") or ""),
+    workers_by_code, workers_error = load_license_workers()
+    codes_by_chat = lore_codes_by_chat(events)
+    chats = []
+    for chat in chats_map.values():
+        if not isinstance(chat, dict):
+            continue
+        row = dict(chat)
+        codes = codes_by_chat.get(str(row.get("chatId") or ""), [])
+        row["loreCodes"] = codes
+        row["workers"] = workers_for_codes(codes, workers_by_code)
+        chats.append(row)
+    chats.sort(key=lambda c: str(c.get("lastSeenAt") or ""), reverse=True)
+    # Newest first for the log feed.
+    events_sorted = attach_event_workers(list(reversed(events[-200:])), workers_by_code)
+    checked_in = sorted(
+        [row for row in workers_by_code.values() if row.get("lastBeatAt")],
+        key=lambda row: str(row.get("lastBeatAt") or ""),
         reverse=True,
     )
-    # Newest first for the log feed.
-    events_sorted = list(reversed(events[-200:]))
+    phone = worker_summary(workers_by_code)
     return {
         "ok": True,
         "updatedAt": raw.get("updatedAt"),
@@ -453,10 +611,16 @@ def bot_stats_payload() -> dict:
             "transfers": int(totals.get("transfers") or 0),
             "suspended": sum(1 for c in chats if c.get("suspended")),
             "chats": len(chats),
+            "phoneWorkersOnline": phone["online"],
+            "phoneWorkersArmed": phone["armed"],
+            "phoneWorkersBusy": phone["busy"],
         },
         "chats": chats,
         "events": events_sorted,
         "analytics": build_analytics(events),
+        "workers": checked_in,
+        "workerSummary": phone,
+        "workersError": workers_error,
     }
 
 
@@ -725,10 +889,16 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    if not STATS_FILE.exists():
-        save_json(STATS_FILE, {"hits": 0, "visitors": []})
-    if not APPS_FILE.exists():
-        save_apps([])
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        FILES_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    if DATA.exists():
+        if not STATS_FILE.exists():
+            save_json(STATS_FILE, {"hits": 0, "visitors": []})
+        if not APPS_FILE.exists():
+            save_apps([])
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.serve_forever()
 

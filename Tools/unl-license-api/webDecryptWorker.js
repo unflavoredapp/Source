@@ -285,7 +285,61 @@ module.exports = function mountWebDecryptWorker(deps) {
       worker.freeDiskMB = Math.max(0, Math.round(Number(body.freeDiskMB)));
     }
     install.lastSeenAt = nowIso;
+    maybeAppendWorkerAudit(db, key, worker, req);
     return publicWorkerView(worker);
+  }
+
+  function workerAuditKey(worker) {
+    const battery = worker.battery == null || !Number.isFinite(Number(worker.battery))
+      ? ''
+      : String(Math.floor(Number(worker.battery) / 10) * 10);
+    return [
+      worker.armed ? '1' : '0',
+      worker.busy ? '1' : '0',
+      worker.link || '',
+      worker.appState || '',
+      battery,
+      worker.lowPower ? '1' : '0',
+      worker.jobId || ''
+    ].join('|');
+  }
+
+  function workerAuditMessage(worker) {
+    const bits = ['Phone worker'];
+    bits.push(worker.armed ? 'armed' : 'disarmed');
+    if (worker.busy) bits.push('busy');
+    if (worker.link) bits.push(String(worker.link));
+    if (worker.appState) bits.push(String(worker.appState));
+    if (worker.battery != null && Number(worker.battery) >= 0) bits.push(`${worker.battery}%`);
+    if (worker.lowPower) bits.push('low power');
+    if (worker.freeDiskMB != null) bits.push(`${worker.freeDiskMB} MB free`);
+    if (worker.jobId) bits.push(`job ${worker.jobId}`);
+    if (worker.status) bits.push(String(worker.status).slice(0, 80));
+    return bits.join(' · ');
+  }
+
+  function maybeAppendWorkerAudit(db, code, worker, req) {
+    if (typeof appendEvent !== 'function') return;
+    const key = workerAuditKey(worker);
+    if (worker.lastAuditKey === key) return;
+    worker.lastAuditKey = key;
+    appendEvent(db, code, {
+      kind: 'worker',
+      message: workerAuditMessage(worker),
+      ip: req ? clientIP(req) : null,
+      deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
+      meta: {
+        armed: Boolean(worker.armed),
+        busy: Boolean(worker.busy),
+        link: worker.link || null,
+        appState: worker.appState || null,
+        battery: worker.battery == null ? null : Number(worker.battery),
+        lowPower: worker.lowPower == null ? null : Boolean(worker.lowPower),
+        freeDiskMB: worker.freeDiskMB == null ? null : Number(worker.freeDiskMB),
+        jobId: worker.jobId || null,
+        status: worker.status || null
+      }
+    });
   }
 
   app.get(['/v1/platform/stats', '/platform/stats'], (req, res) => {

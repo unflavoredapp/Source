@@ -150,6 +150,13 @@
     .user .last {
       margin-top: 4px; color: var(--muted); font-size: 0.78rem; word-break: break-word;
     }
+    .worker {
+      margin-top: 6px;
+      color: var(--muted);
+      font: 600 0.74rem/1.35 var(--mono);
+      word-break: break-word;
+    }
+    .worker.on { color: var(--accent); }
     .pill {
       display: inline-flex; align-items: center;
       padding: 2px 8px; border-radius: 999px;
@@ -345,6 +352,12 @@
         <div class="grid" id="metrics"></div>
 
         <div class="card">
+          <div class="section-title">Phone workers</div>
+          <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Linked phone check-ins. Online means a heartbeat in the last 45 seconds.</p>
+          <div id="workers"></div>
+        </div>
+
+        <div class="card">
           <div class="section-title">Failure breakdown</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Why downloads failed</p>
           <div id="failBreakdown"></div>
@@ -364,7 +377,7 @@
 
         <div class="card">
           <div class="section-title">Users</div>
-          <input class="search" id="userSearch" placeholder="Search username / chat id" />
+          <input class="search" id="userSearch" placeholder="Search username / chat id / license code" />
           <div id="users"></div>
         </div>
 
@@ -484,6 +497,45 @@
         <div class="timeline">${rows}</div></details>`;
     }
 
+    function workerBits(w) {
+      if (!w || !w.lastBeatAt) return ["never checked in"];
+      const bits = [w.online ? "online" : "offline"];
+      if (w.armed) bits.push("armed");
+      if (w.busy) bits.push("busy");
+      if (w.link) bits.push(w.link);
+      if (w.appState) bits.push(w.appState);
+      if (w.battery != null && Number(w.battery) >= 0) bits.push(String(w.battery) + "%");
+      if (w.lowPower) bits.push("low power");
+      if (w.freeDiskMB != null) bits.push(String(w.freeDiskMB) + " MB free");
+      if (w.jobId) bits.push("job " + w.jobId);
+      if (w.version) bits.push("v" + w.version + (w.build ? " (" + w.build + ")" : ""));
+      bits.push("beat " + formatWhen(w.lastBeatAt));
+      return bits;
+    }
+
+    function workerLine(w) {
+      const code = w && w.code ? w.code + " · " : "";
+      return "Phone · " + code + workerBits(w).join(" · ");
+    }
+
+    function workerChips(w) {
+      if (!w) return [];
+      const chips = [];
+      if (!w.lastBeatAt) {
+        chips.push(`<span class="chip">phone never checked in</span>`);
+        return chips;
+      }
+      chips.push(`<span class="chip ${w.online ? "dur" : "fail"}">${w.online ? "phone online" : "phone offline"}</span>`);
+      if (w.armed) chips.push(`<span class="chip dur">armed</span>`);
+      if (w.busy) chips.push(`<span class="chip job">busy</span>`);
+      if (w.link) chips.push(`<span class="chip">${esc(w.link)}</span>`);
+      if (w.appState) chips.push(`<span class="chip">${esc(w.appState)}</span>`);
+      if (w.battery != null && Number(w.battery) >= 0) chips.push(`<span class="chip">${esc(w.battery)}%</span>`);
+      if (w.lowPower) chips.push(`<span class="chip warn">low power</span>`);
+      if (w.freeDiskMB != null) chips.push(`<span class="chip">${esc(w.freeDiskMB)} MB free</span>`);
+      return chips;
+    }
+
     function renderLog(e) {
       const meta = kindMeta(e.kind);
       const whoBase = e.username ? "@" + e.username
@@ -503,6 +555,7 @@
       if (e.country) chips.push(`<span class="chip">${esc(e.country)}</span>`);
       if (e.pathLabel || e.path) chips.push(`<span class="chip">${esc(e.pathLabel || e.path)}</span>`);
       if (e.loreCode) chips.push(`<span class="chip">${esc(e.loreCode)}</span>`);
+      chips.push(...workerChips(e.worker));
       if (e.adam) chips.push(`<span class="chip">id ${esc(e.adam)}</span>`);
       if (e.jobId) chips.push(`<span class="chip job">${esc(e.jobId)}</span>`);
       if (e.sha256) chips.push(`<span class="chip" title="${esc(e.sha256)}">sha ${esc(String(e.sha256).slice(0, 12))}…</span>`);
@@ -598,7 +651,23 @@
         ["Failed", totals.failures || 0],
         ["Proxy retries", totals.proxyRetries || 0],
         ["Suspended", totals.suspended || 0],
+        ["Phones online", totals.phoneWorkersOnline || 0],
       ];
+
+      const workerError = data.workersError || "";
+      const workers = data.workers || [];
+      document.getElementById("workers").innerHTML = workerError
+        ? `<p class="muted" style="margin:0;font-size:0.85rem">${esc(workerError)}</p>`
+        : (workers.length
+          ? workers.map((w) => `
+              <div class="user">
+                <div class="name">
+                  <span class="mono">${esc(w.code || "")}</span>
+                  <span class="pill ${w.online ? "ok" : ""}">${w.online ? "online" : "offline"}</span>
+                </div>
+                <div class="worker ${w.online ? "on" : ""}">${esc(workerBits(w).join(" · "))}</div>
+              </div>`).join("")
+          : `<p class="muted" style="margin:0;font-size:0.85rem">No phone has checked in yet.</p>`);
       document.getElementById("metrics").innerHTML = metrics.map(([k, v]) => `
         <div class="metric"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>
       `).join("");
@@ -623,7 +692,7 @@
       const q = (document.getElementById("userSearch").value || "").trim().toLowerCase();
       const chats = (data.chats || []).filter((c) => {
         if (!q) return true;
-        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.lastText]
+        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.lastText, ...(c.loreCodes || [])]
           .map((x) => String(x || "").toLowerCase()).join(" ");
         return hay.includes(q);
       });
@@ -636,6 +705,7 @@
               </div>
               <div class="meta mono">id ${esc(c.chatId || "")}</div>
               <div class="meta">Downloads ${esc(c.downloads || 0)} · ok ${esc(c.successes || 0)} · fail ${esc(c.failures || 0)}</div>
+              ${(c.workers || []).map((w) => `<div class="worker ${w.online ? "on" : ""}">${esc(workerLine(w))}</div>`).join("")}
               ${c.lastText ? `<div class="last">${esc(c.lastText)}</div>` : ""}
             </div>
           `).join("")
@@ -681,6 +751,15 @@
             <li><strong>Last seen</strong><div class="muted">${esc(detail.lastSeenAt || c.lastSeenAt || "—")}</div></li>
             <li><strong>Associated license codes</strong><div class="muted">${esc((detail.loreCodes || []).join(", ") || "—")}</div></li>
           </ul>
+        </div>
+
+        <div class="history-block">
+          <h3>Phone worker</h3>
+          ${detail.workersError
+            ? `<p class="muted" style="margin:0;font-size:0.82rem">${esc(detail.workersError)}</p>`
+            : ((detail.workers || []).length
+              ? (detail.workers || []).map((w) => `<div class="worker ${w.online ? "on" : ""}">${esc(workerLine(w))}</div>`).join("")
+              : `<p class="muted" style="margin:0;font-size:0.82rem">No license code on this user’s jobs yet.</p>`)}
         </div>
 
         ${(detail.failReasons || []).length ? `
