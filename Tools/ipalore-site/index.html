@@ -98,18 +98,19 @@
 
     .choices {
       position: absolute;
-      left: 58%;
-      top: 8%;
-      width: min(38%, 250px);
+      left: 56%;
+      top: 58%;
+      transform: translateY(-50%);
+      width: min(40%, 280px);
       z-index: 3;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 16px;
     }
 
     .choice {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 10px;
       color: #fff;
       text-decoration: none;
@@ -145,26 +146,14 @@
       text-transform: uppercase;
     }
 
-    .intro {
-      position: absolute;
-      left: 58%;
-      top: 62%;
-      transform: translateY(-50%);
-      width: min(36%, 280px);
-      margin: 0;
-      z-index: 3;
-      text-align: left;
+    .choice small {
       color: var(--fg);
-      font-size: clamp(0.78rem, 1.7vw, 0.95rem);
-      line-height: 1.5;
-      letter-spacing: 0.02em;
+      font-size: 0.92em;
+      letter-spacing: 0.01em;
+      line-height: 1.35;
       font-weight: 400;
-      opacity: 0.92;
-    }
-
-    .intro strong {
-      color: #fff;
-      font-weight: 600;
+      text-transform: none;
+      opacity: 0.9;
     }
 
     .connector {
@@ -313,23 +302,16 @@
         max-width: 52%;
       }
       .choices {
-        left: 52%;
-        top: 4%;
-        width: 48%;
-        gap: 8px;
+        left: 50%;
+        top: 58%;
+        width: 50%;
+        gap: 12px;
       }
       .choice img {
         width: clamp(44px, 14vw, 64px);
       }
       .choice span {
-        font-size: 0.68rem;
-      }
-      .intro {
-        left: 52%;
-        top: 68%;
-        width: 46%;
-        font-size: 0.68rem;
-        line-height: 1.4;
+        font-size: 0.66rem;
       }
     }
 
@@ -358,17 +340,21 @@
           <div class="choices" id="choices">
             <a class="choice" href="https://github.com/unflavoredapp/Source/releases/download/app-3.8.9/ipaLore-3.8.9.ipa">
               <img src="/ipalore-icon.png?v=1" width="72" height="72" alt="ipaLore">
-              <span><strong>ipaLore</strong><em>Download IPA</em></span>
+              <span>
+                <strong>ipaLore</strong>
+                <em>Download IPA</em>
+                <small>Get the ipaLore app and browse the repository for the latest apps to sideload.</small>
+              </span>
             </a>
             <a class="choice" href="https://t.me/iFetch_Bot" target="_blank" rel="noopener noreferrer">
               <img src="/icon.png?v=ifetch" width="72" height="72" alt="iFetch">
-              <span><strong>iFetch</strong><em>Open Telegram</em></span>
+              <span>
+                <strong>iFetch</strong>
+                <em>Open Telegram</em>
+                <small>Decrypt any App Store app, even on iOS 27.</small>
+              </span>
             </a>
           </div>
-          <p class="intro" id="intro">
-            <strong>iFetch</strong> can decrypt any App Store app, even on iOS 27.
-            Use the <strong>ipaLore</strong> repository to find the latest apps to sideload.
-          </p>
         </div>
         <!-- spacer so scroll behavior is obvious when content grows -->
         <div style="height: 1px" aria-hidden="true"></div>
