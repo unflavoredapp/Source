@@ -16,6 +16,7 @@ Static pages for `ipalore.com` and the local `app_server.py` (hit counter, repo 
 - Ping, wake, and cancel go to the license API at `UNL_API_BASE` (default `http://127.0.0.1:3010`) with `UNL_ADMIN_TOKEN`. The website admin password stays separate from that token
 - The console refreshes every 15 seconds while it is open
 - Optional abuse gate on the bot: `STORE_BOT_DECRYPT_LIMIT` + `STORE_BOT_DECRYPT_WINDOW_H` (default 24h)
+- Repo catalog: admin can load a public `https` `repo.json` and list apps (name, bundle, version, size). This fetches the JSON only.
 
 ```bash
 # on VPS
