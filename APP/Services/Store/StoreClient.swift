@@ -47,7 +47,6 @@ public struct StoreAppVersion: Codable, Identifiable {
         keptFromBeforeDelist = try c.decodeIfPresent(Bool.self, forKey: .keptFromBeforeDelist) ?? false
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
-}
 
     public var displayName: String {
         return isCurrent ? "version_current_suffix".localized(versionString) : versionString
