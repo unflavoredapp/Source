@@ -7,6 +7,9 @@
  *   force_update — phone runs UpdateChecker + presents update sheet
  *   popup        — targeted in-app popup (also appended to /popups feed)
  *   retry_job    — re-queue last failed (or named) decrypt job for the phone worker
+ *   ping         — phone sends an immediate worker heartbeat
+ *   wake         — phone re-arms the worker and claims waiting jobs
+ *   cancel_job   — cancel the active or named decrypt job for this phone
  */
 
 function ensureActions(db) {
@@ -55,7 +58,7 @@ function enqueue(db, {
 }) {
   const key = String(code || '').toUpperCase();
   const t = String(type || '').trim().toLowerCase();
-  if (!['force_update', 'popup', 'retry_job'].includes(t)) {
+  if (!['force_update', 'popup', 'retry_job', 'ping', 'wake', 'cancel_job'].includes(t)) {
     const err = new Error('invalid_action_type');
     err.code = 'invalid_action_type';
     throw err;
@@ -91,6 +94,42 @@ function ack(db, code, actionId) {
 /**
  * Reset a failed decrypt job (or the latest failed one) back to pending.
  */
+function cancelJob(db, code, jobId) {
+  const key = String(code || '').toUpperCase();
+  const jobs = db.jobs && typeof db.jobs === 'object' ? db.jobs : {};
+  const open = new Set(['pending', 'claimed', 'running']);
+  let job = null;
+  if (jobId && jobs[jobId]) {
+    job = jobs[jobId];
+  } else {
+    const live = Object.values(jobs)
+      .filter((j) => j
+        && j.code === key
+        && j.type === 'decrypt'
+        && open.has(String(j.status || '').toLowerCase()))
+      .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+    job = live[0] || null;
+  }
+  if (!job || job.code !== key) {
+    const err = new Error('no_open_job');
+    err.code = 'no_open_job';
+    throw err;
+  }
+  const status = String(job.status || '').toLowerCase();
+  if (!open.has(status)) {
+    const err = new Error('job_not_open');
+    err.code = 'job_not_open';
+    throw err;
+  }
+  const now = new Date().toISOString();
+  job.status = 'cancelled';
+  job.phase = 'cancelled';
+  job.error = 'Cancelled by admin';
+  job.updatedAt = now;
+  job.meta = { ...(job.meta || {}), cancelledAt: now, cancelSource: 'admin_action' };
+  return job;
+}
+
 function retryFailedJob(db, code, jobId) {
   const key = String(code || '').toUpperCase();
   const jobs = db.jobs && typeof db.jobs === 'object' ? db.jobs : {};
@@ -177,10 +216,14 @@ function mountRoutes(app, deps) {
     const type = String(body.type || body.action || '').trim().toLowerCase();
     const db = loadDb();
     let retriedJob = null;
+    let cancelledJob = null;
 
     try {
       if (type === 'retry_job') {
         retriedJob = retryFailedJob(db, code, body.jobId || body.job);
+      }
+      if (type === 'cancel_job') {
+        cancelledJob = cancelJob(db, code, body.jobId || body.job);
       }
 
       if (type === 'popup') {
@@ -218,13 +261,15 @@ function mountRoutes(app, deps) {
         title: body.title,
         body: body.body || body.text || body.message,
         url: body.url,
-        jobId: retriedJob ? retriedJob.id : (body.jobId || null),
+        jobId: retriedJob
+          ? retriedJob.id
+          : (cancelledJob ? cancelledJob.id : (body.jobId || null)),
         meta: body.meta,
       });
 
       appendEvent(db, code, {
         kind: 'device_action',
-        message: `Admin queued ${type}${retriedJob ? ` · job ${retriedJob.id}` : ''}`,
+        message: `Admin queued ${type}${retriedJob ? ` · job ${retriedJob.id}` : ''}${cancelledJob ? ` · cancelled ${cancelledJob.id}` : ''}`,
         ip: clientIP(req),
         meta: {
           actionId: action.id,
@@ -247,11 +292,13 @@ function mountRoutes(app, deps) {
         action: publicAction(action),
         job: retriedJob
           ? { id: retriedJob.id, status: retriedJob.status, phase: retriedJob.phase }
-          : null,
+          : (cancelledJob
+            ? { id: cancelledJob.id, status: cancelledJob.status, phase: cancelledJob.phase }
+            : null),
       });
     } catch (err) {
       const codeName = err && err.code ? String(err.code) : 'action_failed';
-      const status = codeName === 'no_failed_job' || codeName === 'invalid_action_type' ? 400 : 500;
+      const status = ['no_failed_job', 'no_open_job', 'job_not_open', 'invalid_action_type'].includes(codeName) ? 400 : 500;
       return res.status(status).json({
         error: codeName,
         message: String(err && err.message || err),
@@ -289,5 +336,6 @@ module.exports = {
   enqueue,
   ack,
   retryFailedJob,
+  cancelJob,
   ensureActions,
 };

@@ -13,6 +13,16 @@ enum AppChangelog {
     /// Newest first.
     static let releases: [Release] = [
         Release(
+            version: "4.3.36",
+            title: "VPS phone link",
+            dateLabel: "2026-12-19",
+            notes: [
+                "Worker heartbeat now carries pending admin actions, so the VPS can reach the phone even if the wake stream drops",
+                "Admin panel: ping, wake, and cancel the linked phone worker",
+                "Phone reports battery, Low Power Mode, app state, and free disk on each check-in",
+            ]
+        ),
+        Release(
             version: "4.3.35",
             title: "Store bag proxy identity encoding",
             dateLabel: "2026-12-18",
