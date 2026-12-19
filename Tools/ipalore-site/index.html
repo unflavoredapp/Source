@@ -156,6 +156,26 @@
       opacity: 0.9;
     }
 
+    .ifetch-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .web-decrypt {
+      flex: 0 0 auto;
+      margin-top: 2px;
+      border: 1px solid rgba(57,255,138,0.45);
+      border-radius: 999px;
+      padding: 6px 10px;
+      color: #fff;
+      font-size: 0.68rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
     .connector {
       position: absolute;
       inset: 0;
@@ -298,13 +318,13 @@
       .phone {
         left: 0%;
         top: 58%;
-        height: 78%;
-        max-width: 52%;
+        height: 74%;
+        max-width: 46%;
       }
       .choices {
-        left: 50%;
+        left: 52%;
         top: 58%;
-        width: 50%;
+        width: 48%;
         gap: 12px;
       }
       .choice img {
@@ -312,6 +332,15 @@
       }
       .choice span {
         font-size: 0.66rem;
+      }
+      .ifetch-row {
+        flex-direction: column;
+        gap: 6px;
+      }
+      .web-decrypt {
+        margin-left: 54px;
+        font-size: 0.6rem;
+        padding: 5px 8px;
       }
     }
 
@@ -346,14 +375,17 @@
                 <small>Get the ipaLore app and browse the repository for the latest apps to sideload.</small>
               </span>
             </a>
-            <a class="choice" href="https://t.me/iFetch_Bot" target="_blank" rel="noopener noreferrer">
-              <img src="/icon.png?v=ifetch" width="72" height="72" alt="iFetch">
-              <span>
-                <strong>iFetch</strong>
-                <em>Open Telegram</em>
-                <small>Decrypt any App Store app, even on iOS 27.</small>
-              </span>
-            </a>
+            <div class="ifetch-row">
+              <a class="choice" href="https://t.me/iFetch_Bot" target="_blank" rel="noopener noreferrer">
+                <img id="ifetchIcon" src="/icon.png?v=ifetch" width="72" height="72" alt="iFetch">
+                <span>
+                  <strong>iFetch</strong>
+                  <em>Open Telegram</em>
+                  <small>Decrypt any App Store app, even on iOS 27.</small>
+                </span>
+              </a>
+              <a class="web-decrypt" href="/decrypt">Web decrypt</a>
+            </div>
           </div>
         </div>
         <!-- spacer so scroll behavior is obvious when content grows -->
@@ -383,7 +415,7 @@
     (function () {
       var scene = document.getElementById('scene');
       var phone = document.getElementById('phone');
-      var icon = document.getElementById('choices');
+      var icon = document.getElementById('ifetchIcon');
       var flowA = document.getElementById('flowA');
       var flowB = document.getElementById('flowB');
       var content = document.getElementById('content');
@@ -412,8 +444,8 @@
 
         var x1 = p.right - s.left - 1;
         var y1 = p.top + p.height * 0.22 - s.top;
-        var x2 = i.left - s.left;
-        var y2 = i.top + i.height * 0.35 - s.top;
+        var x2 = i.left + i.width * 0.1 - s.left;
+        var y2 = i.top + i.height * 0.55 - s.top;
 
         var vx1 = (x1 / s.width) * 1000;
         var vy1 = (y1 / s.height) * 640;
@@ -441,7 +473,7 @@
 
       if (phone.complete) bind(); else phone.addEventListener('load', bind);
       document.querySelectorAll('.choice img').forEach(function (img) {
-        if (img.complete) bind(); else img.addEventListener('load', bind);
+        if (!img.complete) img.addEventListener('load', bind);
       });
       bind();
       window.addEventListener('resize', updateConnector);
