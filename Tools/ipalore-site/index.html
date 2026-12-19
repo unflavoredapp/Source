@@ -96,24 +96,59 @@
       filter: none;
     }
 
-    .icon {
+    .choices {
       position: absolute;
-      left: 68%;
-      top: 16%;
-      transform: translate(-50%, -50%);
-      width: clamp(72px, 14vw, 112px);
-      height: auto;
+      left: 58%;
+      top: 8%;
+      width: min(38%, 250px);
       z-index: 3;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .choice {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #fff;
+      text-decoration: none;
+    }
+
+    .choice img {
+      width: clamp(52px, 9vw, 72px);
+      height: auto;
+      flex: 0 0 auto;
       user-select: none;
       -webkit-user-drag: none;
-      filter: none;
       animation: bob 4.8s ease-in-out infinite;
+    }
+
+    .choice span {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: clamp(0.72rem, 1.5vw, 0.86rem);
+      letter-spacing: 0.04em;
+      line-height: 1.25;
+    }
+
+    .choice strong {
+      font-weight: 650;
+    }
+
+    .choice em {
+      font-style: normal;
+      color: var(--muted);
+      font-size: 0.78em;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
     }
 
     .intro {
       position: absolute;
       left: 58%;
-      top: 48%;
+      top: 62%;
       transform: translateY(-50%);
       width: min(36%, 280px);
       margin: 0;
@@ -277,22 +312,29 @@
         height: 78%;
         max-width: 52%;
       }
-      .icon {
-        left: 78%;
-        top: 14%;
-        width: clamp(64px, 18vw, 88px);
+      .choices {
+        left: 52%;
+        top: 4%;
+        width: 48%;
+        gap: 8px;
+      }
+      .choice img {
+        width: clamp(44px, 14vw, 64px);
+      }
+      .choice span {
+        font-size: 0.68rem;
       }
       .intro {
-        left: 54%;
-        top: 52%;
-        width: 44%;
-        font-size: 0.72rem;
-        line-height: 1.45;
+        left: 52%;
+        top: 68%;
+        width: 46%;
+        font-size: 0.68rem;
+        line-height: 1.4;
       }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .icon, .connector path { animation: none; }
+      .choice img, .connector path { animation: none; }
     }
   </style>
 </head>
@@ -313,7 +355,16 @@
             <path id="flowA" d="" />
             <path id="flowB" class="alt" d="" />
           </svg>
-          <img class="icon" id="icon" src="/icon.png?v=ifetch" width="112" height="112" alt="ipaLore">
+          <div class="choices" id="choices">
+            <a class="choice" href="https://github.com/unflavoredapp/Source/releases/download/app-3.8.9/ipaLore-3.8.9.ipa">
+              <img src="/ipalore-icon.png?v=1" width="72" height="72" alt="ipaLore">
+              <span><strong>ipaLore</strong><em>Download IPA</em></span>
+            </a>
+            <a class="choice" href="https://t.me/iFetch_Bot" target="_blank" rel="noopener noreferrer">
+              <img src="/icon.png?v=ifetch" width="72" height="72" alt="iFetch">
+              <span><strong>iFetch</strong><em>Open Telegram</em></span>
+            </a>
+          </div>
           <p class="intro" id="intro">
             <strong>iFetch</strong> can decrypt any App Store app, even on iOS 27.
             Use the <strong>ipaLore</strong> repository to find the latest apps to sideload.
@@ -346,7 +397,7 @@
     (function () {
       var scene = document.getElementById('scene');
       var phone = document.getElementById('phone');
-      var icon = document.getElementById('icon');
+      var icon = document.getElementById('choices');
       var flowA = document.getElementById('flowA');
       var flowB = document.getElementById('flowB');
       var content = document.getElementById('content');
@@ -375,8 +426,8 @@
 
         var x1 = p.right - s.left - 1;
         var y1 = p.top + p.height * 0.22 - s.top;
-        var x2 = i.left + i.width * 0.1 - s.left;
-        var y2 = i.top + i.height * 0.55 - s.top;
+        var x2 = i.left - s.left;
+        var y2 = i.top + i.height * 0.35 - s.top;
 
         var vx1 = (x1 / s.width) * 1000;
         var vy1 = (y1 / s.height) * 640;
@@ -403,7 +454,10 @@
       }
 
       if (phone.complete) bind(); else phone.addEventListener('load', bind);
-      if (icon.complete) bind(); else icon.addEventListener('load', bind);
+      document.querySelectorAll('.choice img').forEach(function (img) {
+        if (img.complete) bind(); else img.addEventListener('load', bind);
+      });
+      bind();
       window.addEventListener('resize', updateConnector);
       content.addEventListener('scroll', updateConnector, { passive: true });
       if (window.ResizeObserver) new ResizeObserver(updateConnector).observe(scene);
