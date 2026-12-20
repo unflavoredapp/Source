@@ -259,19 +259,206 @@
         "</div>" +
       "</div>" +
       "<div class=\"meta\">" +
-        "<p><small>Version</small><strong>" + esc(app.version || "—") + "</strong></p>" +
+        "<p><small>Version</small><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
         "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
-        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/ipalore-icon.png\" alt=\"\"><strong>ipaLore</strong></span></p>" +
+        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
       "</div>" +
-      (file
-        ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>"
-        : "<p class=\"empty\">Download is unavailable.</p>") +
+      "<div class=\"app-versions\">" +
+        "<h2>Versions</h2>" +
+        "<p class=\"hint left\" id=\"versionQuota\">Loading versions…</p>" +
+        "<div class=\"version-list\" id=\"appVersionList\"></div>" +
+        "<div class=\"pager\" id=\"appVersionPager\"></div>" +
+        "<div id=\"versionAction\">" +
+          (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
+        "</div>" +
+        "<div class=\"decrypt-run\" id=\"versionRun\" hidden>" +
+          "<div class=\"decrypt-bars\" id=\"versionBars\">" +
+            "<label>Download <span class=\"bar\"><i id=\"versionBarDownload\"></i></span></label>" +
+            "<label>Decrypt <span class=\"bar\"><i id=\"versionBarDecrypt\"></i></span></label>" +
+            "<label>Save <span class=\"bar\"><i id=\"versionBarSave\"></i></span></label>" +
+          "</div>" +
+          "<pre class=\"decrypt-log\" id=\"versionLog\"></pre>" +
+        "</div>" +
+      "</div>" +
       "<p class=\"library-add\"><button class=\"btn ghost\" id=\"libraryAdd\" type=\"button\">Add to library</button></p>";
     bindIconFallback(root);
     var banner = root.querySelector(".banner");
     if (banner && wash) banner.style.backgroundImage = "url(\"" + wash.replace(/"/g, "") + "\")";
     paintFooter(apps);
+    loadAppVersions(app);
+  }
+
+  var appVersionState = { app: null, versions: [], page: 1, selected: "", quota: null, poll: 0 };
+
+  function versionNote(row) {
+    if (row.decrypted) return "Decrypted";
+    var requests = (appVersionState.quota && appVersionState.quota.requests) || [];
+    var mine = requests.filter(function (item) { return String(item.versionId || "") === String(row.versionId || ""); })[0];
+    if (mine && mine.status === "waiting") return "Waiting for approval";
+    if (mine && mine.jobId && mine.status !== "denied") return "Decrypting";
+    if (row.isCurrent) return "Current version";
+    return row.releaseDate ? String(row.releaseDate).slice(0, 10) : "Not decrypted";
+  }
+
+  function selectedVersion() {
+    return appVersionState.versions.filter(function (row) {
+      return String(row.versionId || row.versionString) === appVersionState.selected;
+    })[0] || null;
+  }
+
+  function paintVersionAction() {
+    var box = $("versionAction");
+    var row = selectedVersion();
+    if (!box || !row) return;
+    var versionLabel = $("detailVersion");
+    if (versionLabel) versionLabel.textContent = row.versionString || "—";
+    if (row.decrypted && safeFile(row.file)) {
+      box.innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(row.file)) + "\">Download for free</a>";
+      return;
+    }
+    var quota = appVersionState.quota || {};
+    var requests = quota.requests || [];
+    var mine = requests.filter(function (item) { return String(item.versionId || "") === String(row.versionId || ""); })[0];
+    if (mine && mine.status === "waiting") {
+      box.innerHTML = "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
+      return;
+    }
+    if (mine && mine.jobId && mine.status !== "denied" && mine.status !== "failed") {
+      box.innerHTML = "<p class=\"decrypt-ready\">Decrypting " + esc(row.versionString) + "…</p>";
+      watchAppVersionJob(mine.jobId);
+      return;
+    }
+    if (!quota.signedIn) {
+      box.innerHTML = "<a class=\"download\" href=\"/login\">Log in to decrypt</a>";
+      return;
+    }
+    if (quota.unlimited || Number(quota.freeDecryptsLeft || 0) > 0) {
+      var left = quota.unlimited ? "Unlimited decrypts" : (quota.freeDecryptsLeft + " decrypt" + (Number(quota.freeDecryptsLeft) === 1 ? "" : "s") + " left");
+      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">Decrypt</button><p class=\"hint left\">" + esc(left) + "</p>";
+    } else {
+      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">Request</button><p class=\"hint left\">No decrypts left. Staff will approve this request.</p>";
+    }
+    var button = $("versionDecrypt");
+    if (button) button.addEventListener("click", function () { startAppVersion(row); });
+  }
+
+  function renderAppVersionPage() {
+    var list = $("appVersionList");
+    var pager = $("appVersionPager");
+    if (!list) return;
+    var size = 8;
+    var pages = Math.max(1, Math.ceil(appVersionState.versions.length / size));
+    if (appVersionState.page > pages) appVersionState.page = pages;
+    var start = (appVersionState.page - 1) * size;
+    list.innerHTML = appVersionState.versions.slice(start, start + size).map(function (row) {
+      var key = String(row.versionId || row.versionString);
+      var on = key === appVersionState.selected ? " on" : "";
+      return "<button type=\"button\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\"><strong>" + esc(row.versionString) + "</strong><span>" + esc(versionNote(row)) + "</span></button>";
+    }).join("");
+    list.querySelectorAll("button").forEach(function (button) {
+      button.addEventListener("click", function () {
+        appVersionState.selected = button.getAttribute("data-version") || "";
+        renderAppVersionPage();
+        paintVersionAction();
+      });
+    });
+    if (pager) {
+      pager.hidden = appVersionState.versions.length <= size;
+      pager.innerHTML =
+        (appVersionState.page > 1 ? "<button type=\"button\" id=\"appVersionPrev\">‹</button>" : "") +
+        "<span>Page " + appVersionState.page + " of " + pages + "</span>" +
+        (appVersionState.page < pages ? "<button type=\"button\" id=\"appVersionNext\">›</button>" : "");
+      var prev = $("appVersionPrev");
+      var next = $("appVersionNext");
+      if (prev) prev.addEventListener("click", function () { appVersionState.page -= 1; renderAppVersionPage(); });
+      if (next) next.addEventListener("click", function () { appVersionState.page += 1; renderAppVersionPage(); });
+    }
+    paintVersionAction();
+  }
+
+  function loadAppVersions(app) {
+    appVersionState.app = app;
+    appVersionState.page = 1;
+    fetch("/api/app/versions?id=" + encodeURIComponent(app.id || ""), { credentials: "same-origin" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        appVersionState.versions = Array.isArray(data.versions) ? data.versions : [];
+        appVersionState.quota = data;
+        var current = appVersionState.versions.filter(function (row) { return row.versionString === app.version; })[0]
+          || appVersionState.versions.filter(function (row) { return row.decrypted; })[0]
+          || appVersionState.versions[0];
+        appVersionState.selected = current ? String(current.versionId || current.versionString) : "";
+        var index = appVersionState.versions.indexOf(current);
+        if (index >= 0) appVersionState.page = Math.floor(index / 8) + 1;
+        if ($("versionQuota")) {
+          $("versionQuota").textContent = appVersionState.versions.length
+            ? (appVersionState.versions.length + " versions")
+            : "No versions found.";
+        }
+        renderAppVersionPage();
+      })
+      .catch(function () {
+        if ($("versionQuota")) $("versionQuota").textContent = "Versions are unavailable.";
+      });
+  }
+
+  function startAppVersion(row) {
+    var app = appVersionState.app || {};
+    var button = $("versionDecrypt");
+    if (button) button.disabled = true;
+    fetch("/api/account/app-version", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: app.id, versionId: row.versionId })
+    }).then(function (res) {
+      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+    }).then(function (result) {
+      if (!result.ok) {
+        if ($("versionAction")) {
+          $("versionAction").innerHTML = "<p class=\"request-error\">" + esc((result.body && result.body.error) || "Could not start that version.") + "</p>";
+        }
+        return;
+      }
+      loadAppVersions(app);
+    }).catch(function () {
+      if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"request-error\">Could not start that version.</p>";
+    });
+  }
+
+  function watchAppVersionJob(jobId) {
+    if (appVersionState.poll) return;
+    var run = $("versionRun");
+    if (run) run.hidden = false;
+    function tick() {
+      fetch("/api/account/job?id=" + encodeURIComponent(jobId), { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          var job = data.job || {};
+          var bars = stageBars(job);
+          setBar("versionBarDownload", bars[0]);
+          setBar("versionBarDecrypt", bars[1]);
+          setBar("versionBarSave", bars[2]);
+          var logs = Array.isArray(job.logs) ? job.logs : [];
+          if ($("versionLog")) {
+            $("versionLog").textContent = logs.slice(-8).map(function (row) { return row && row.message ? row.message : ""; }).filter(Boolean).join("\n") || "Working";
+          }
+          if (job.status === "completed" || (job.meta && job.meta.artifactReady)) {
+            clearInterval(appVersionState.poll);
+            appVersionState.poll = 0;
+            if (run) run.hidden = true;
+            if (appVersionState.app) loadAppVersions(appVersionState.app);
+          } else if (job.status === "failed" || job.status === "cancelled") {
+            clearInterval(appVersionState.poll);
+            appVersionState.poll = 0;
+            if ($("versionLog")) $("versionLog").textContent = job.error || "Decrypt stopped";
+          }
+        })
+        .catch(function () {});
+    }
+    tick();
+    appVersionState.poll = setInterval(tick, 1500);
   }
 
   function decryptTarget(raw) {

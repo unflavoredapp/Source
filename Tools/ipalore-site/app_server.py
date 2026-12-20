@@ -211,6 +211,7 @@ def _dedupe_key(row: dict) -> str:
 
 ICON_CACHE = DATA / "icon-cache.json"
 WEB_LOGIN_FILE = Path(os.environ.get("IPALORE_WEB_LOGIN") or (DATA / "web-login.json"))
+APPROVALS_FILE = Path(os.environ.get("IPALORE_APPROVALS") or (DATA / "decrypt-approvals.json"))
 WEB_LOGIN_SECRET = Path(os.environ.get("IPALORE_WEB_LOGIN_SECRET") or (DATA / "web-login-secret"))
 LOGIN_TTL_S = 10 * 60
 SESSION_TTL_S = 30 * 24 * 3600
@@ -785,6 +786,300 @@ def account_job(user: dict, job_id: str) -> tuple:
     return 200, payload
 
 
+def _approval_locked():
+    APPROVALS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(APPROVALS_FILE.with_suffix(".lock"), "a+", encoding="utf-8")
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    return handle
+
+
+def _approvals_load() -> dict:
+    data = load_json(APPROVALS_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    rows = data.get("requests")
+    if not isinstance(rows, list):
+        rows = []
+    data["requests"] = [row for row in rows if isinstance(row, dict)]
+    return data
+
+
+def _approvals_save(data: dict) -> None:
+    save_json(APPROVALS_FILE, data)
+
+
+def _library_row(app_id: str) -> dict:
+    app_id = str(app_id or "").strip()
+    for row in library_apps():
+        if str(row.get("id") or "") == app_id:
+            return row
+    return {}
+
+
+def _decrypted_versions(app: dict) -> dict:
+    bundle = str(app.get("bundleId") or "").strip()
+    title = _display_title(str(app.get("title") or ""), str(app.get("name") or "")).lower()
+    found = {}
+    rows = []
+    for item in load_apps():
+        if isinstance(item, dict):
+            row = dict(item)
+            row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
+            row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+            rows.append(row)
+    rows.extend(web_decrypt_apps())
+    for row in rows:
+        row_bundle = str(row.get("bundleId") or "").strip()
+        row_title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
+        same = (bundle and row_bundle and bundle == row_bundle) or (title and row_title == title)
+        if not same:
+            continue
+        version = str(row.get("version") or "").strip()
+        file_url = str(row.get("file") or "").strip()
+        if not version or not file_url or version in found:
+            continue
+        found[version] = {
+            "jobId": str(row.get("id") or ""),
+            "file": file_url,
+        }
+    return found
+
+
+def _user_app_requests(user: dict | None, app: dict) -> list:
+    if not user:
+        return []
+    adam = str(app.get("trackId") or "")
+    app_id = str(app.get("id") or "")
+    title = str(app.get("title") or "").lower()
+    out = []
+    for item in account_snapshot(user).get("requests") or []:
+        if not isinstance(item, dict):
+            continue
+        if app_id and str(item.get("appId") or "") == app_id:
+            out.append(item)
+        elif adam and str(item.get("adamId") or "") == adam:
+            out.append(item)
+        elif title and str(item.get("trackName") or item.get("query") or "").lower() == title:
+            out.append(item)
+    return out
+
+
+def app_versions_payload(app_id: str, user: dict | None) -> tuple:
+    app = _library_row(app_id)
+    if not app:
+        return 404, {"error": "That IPA is not in the library."}
+    track_id = str(app.get("trackId") or "").strip()
+    store_versions = _store_versions(track_id) if track_id else []
+    decrypted = _decrypted_versions(app)
+    versions = []
+    seen = set()
+    for row in store_versions:
+        if not isinstance(row, dict):
+            continue
+        version_id = str(row.get("versionId") or "").strip()
+        version = str(row.get("versionString") or "").strip()
+        if not version_id or not version or version in seen:
+            continue
+        seen.add(version)
+        ready = decrypted.get(version) or {}
+        versions.append({
+            "versionString": version,
+            "versionId": version_id,
+            "releaseDate": str(row.get("releaseDate") or ""),
+            "isCurrent": bool(row.get("isCurrent")),
+            "decrypted": bool(ready.get("file")),
+            "file": str(ready.get("file") or ""),
+            "jobId": str(ready.get("jobId") or ""),
+        })
+    for version, ready in decrypted.items():
+        if version in seen:
+            continue
+        versions.append({
+            "versionString": version,
+            "versionId": "",
+            "releaseDate": "",
+            "isCurrent": False,
+            "decrypted": True,
+            "file": ready.get("file") or "",
+            "jobId": ready.get("jobId") or "",
+        })
+    signed_in = bool(user and user.get("id"))
+    return 200, {
+        "ok": True,
+        "appId": str(app.get("id") or ""),
+        "trackId": track_id,
+        "versions": versions,
+        "signedIn": signed_in,
+        "unlimited": bool(signed_in and is_site_admin(user)),
+        "freeDecryptsLeft": free_decrypts_left(user) if signed_in else 0,
+        "requests": _user_app_requests(user if signed_in else None, app),
+    }
+
+
+def _chosen_store_version(app: dict, version_id: str) -> dict:
+    track_id = str(app.get("trackId") or "").strip()
+    version_id = str(version_id or "").strip()
+    for row in _store_versions(track_id) if track_id else []:
+        if isinstance(row, dict) and str(row.get("versionId") or "") == version_id:
+            return {
+                "adamId": track_id,
+                "bundleId": str(app.get("bundleId") or ""),
+                "trackName": str(app.get("title") or ""),
+                "artworkUrl": str(app.get("icon") or ""),
+                "versionId": version_id,
+                "versionString": str(row.get("versionString") or ""),
+                "appId": str(app.get("id") or ""),
+            }
+    raise ValueError("That version is not available for this app.")
+
+
+def act_on_app_version(user: dict, app_id: str, version_id: str) -> tuple:
+    app = _library_row(app_id)
+    if not app:
+        return 404, {"error": "That IPA is not in the library."}
+    chosen = _chosen_store_version(app, version_id)
+    ready = _decrypted_versions(app).get(chosen["versionString"])
+    if ready and ready.get("file"):
+        return 200, {"ok": True, "status": "download", "file": ready["file"], "jobId": ready.get("jobId") or ""}
+    for item in _user_app_requests(user, app):
+        if str(item.get("versionId") or "") != chosen["versionId"]:
+            continue
+        if item.get("status") == "waiting":
+            return 200, {"ok": True, "status": "waiting", "request": item}
+        if item.get("jobId") and item.get("status") not in ("failed", "cancelled", "denied"):
+            return 200, {"ok": True, "status": "queued", "jobId": item.get("jobId"), "request": item}
+    unlimited = is_site_admin(user)
+    left = free_decrypts_left(user)
+    if unlimited or left > 0:
+        bot = bot_capacity()
+        if not bot.get("available"):
+            return 409, {"error": "The bot is not available to queue this request.", "botAvailable": False}
+        queued = queue_owner_decrypt(chosen)
+        item = add_decrypt_request(
+            user,
+            chosen["trackName"] or chosen["adamId"],
+            status="queued",
+            job_id=queued["jobId"],
+            consume=not unlimited,
+            app=chosen,
+        )
+        return 200, {
+            "ok": True,
+            "status": "queued",
+            "jobId": queued["jobId"],
+            "request": item,
+            "unlimited": unlimited,
+            "freeDecryptsLeft": free_decrypts_left(user),
+        }
+    item = add_decrypt_request(
+        user,
+        chosen["trackName"] or chosen["adamId"],
+        status="waiting",
+        app=chosen,
+    )
+    handle = _approval_locked()
+    try:
+        data = _approvals_load()
+        data["requests"].insert(0, {
+            "id": item["id"],
+            "userId": int(user.get("id") or 0),
+            "username": str(user.get("username") or ""),
+            "appId": chosen["appId"],
+            "adamId": chosen["adamId"],
+            "bundleId": chosen["bundleId"],
+            "trackName": chosen["trackName"],
+            "artworkUrl": chosen["artworkUrl"],
+            "versionId": chosen["versionId"],
+            "versionString": chosen["versionString"],
+            "status": "waiting",
+            "at": int(time.time()),
+            "jobId": "",
+        })
+        data["requests"] = data["requests"][:200]
+        _approvals_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+    return 200, {"ok": True, "status": "waiting", "request": item}
+
+
+def list_decrypt_approvals() -> list:
+    handle = _approval_locked()
+    try:
+        data = _approvals_load()
+        return [row for row in data["requests"] if row.get("status") == "waiting"]
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _set_user_request_status(user_id: int, request_id: str, status: str, job_id: str = "") -> None:
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = (data.get("accounts") or {}).get(str(int(user_id)))
+        if not isinstance(row, dict):
+            return
+        for item in row.get("requests") or []:
+            if isinstance(item, dict) and str(item.get("id") or "") == request_id:
+                item["status"] = status
+                if job_id:
+                    item["jobId"] = job_id
+                break
+        _login_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def decide_decrypt_approval(request_id: str, approve: bool) -> tuple:
+    request_id = str(request_id or "").strip()
+    handle = _approval_locked()
+    try:
+        data = _approvals_load()
+        row = next((item for item in data["requests"] if str(item.get("id") or "") == request_id), None)
+        if not row or row.get("status") != "waiting":
+            return 404, {"error": "That request is not waiting."}
+        if not approve:
+            row["status"] = "denied"
+            _approvals_save(data)
+            user_id = int(row.get("userId") or 0)
+        else:
+            chosen = {
+                "adamId": str(row.get("adamId") or ""),
+                "bundleId": str(row.get("bundleId") or ""),
+                "trackName": str(row.get("trackName") or ""),
+                "artworkUrl": str(row.get("artworkUrl") or ""),
+                "versionString": str(row.get("versionString") or ""),
+                "versionId": str(row.get("versionId") or ""),
+            }
+            user_id = int(row.get("userId") or 0)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+    if not approve:
+        _set_user_request_status(user_id, request_id, "denied")
+        return 200, {"ok": True, "status": "denied"}
+    bot = bot_capacity()
+    if not bot.get("available"):
+        return 409, {"error": "The bot is not available to queue this request."}
+    queued = queue_owner_decrypt(chosen)
+    handle = _approval_locked()
+    try:
+        data = _approvals_load()
+        for item in data["requests"]:
+            if str(item.get("id") or "") == request_id:
+                item["status"] = "approved"
+                item["jobId"] = queued["jobId"]
+                break
+        _approvals_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+    _set_user_request_status(user_id, request_id, "queued", queued["jobId"])
+    return 200, {"ok": True, "status": "queued", "jobId": queued["jobId"]}
+
+
 def add_decrypt_request(
     user: dict,
     query: str,
@@ -806,6 +1101,9 @@ def add_decrypt_request(
         "trackName": str(app.get("trackName") or ""),
         "artworkUrl": str(app.get("artworkUrl") or ""),
         "versionString": str(app.get("versionString") or ""),
+        "versionId": str(app.get("versionId") or ""),
+        "adamId": str(app.get("adamId") or ""),
+        "appId": str(app.get("appId") or ""),
     }
     handle = _login_locked()
     try:
@@ -2038,6 +2336,15 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/apps", "/apps"):
             apps = library_apps()
             return self._json(200, {"apps": apps, "count": len(apps)})
+        if path in ("/api/app/versions",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            user = current_web_user(self)
+            status, payload = app_versions_payload(qs.get("id", [""])[0], user or None)
+            return self._json(status, payload)
+        if path in ("/api/admin/decrypt-requests",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            return self._json(200, {"requests": list_decrypt_approvals()})
         if path in ("/api/repo", "/repo"):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
@@ -2128,6 +2435,9 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         status, payload = lookup_request_app(user, body.get("query"))
                     return self._json(status, payload)
+                if path == "/api/account/app-version":
+                    status, payload = act_on_app_version(user, body.get("id"), body.get("versionId"))
+                    return self._json(status, payload)
                 if path == "/api/account/library":
                     library = set_library_app(user, body.get("id"), body.get("add", True) is not False)
                     return self._json(200, {"ok": True, "library": library})
@@ -2146,6 +2456,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"error": "unauthorized"})
             body = self._read_json() or {}
             status, payload = queue_phone_action(body.get("code"), body.get("type"))
+            return self._json(status, payload)
+        if path in ("/api/admin/decrypt-requests",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            body = self._read_json() or {}
+            action = str(body.get("action") or "").strip()
+            if action not in ("approve", "deny"):
+                return self._json(400, {"error": "Choose approve or deny."})
+            status, payload = decide_decrypt_approval(body.get("id"), action == "approve")
             return self._json(status, payload)
         if path in ("/api/admin/repo/catalog",):
             if not admin_authorized(self):

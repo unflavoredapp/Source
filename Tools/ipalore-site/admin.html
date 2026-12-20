@@ -386,6 +386,12 @@
         <div class="grid" id="metrics"></div>
 
         <div class="card">
+          <div class="section-title">Decrypt requests</div>
+          <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Users with no decrypts left wait here for approval.</p>
+          <div id="decryptRequests"><p class="muted">No requests waiting.</p></div>
+        </div>
+
+        <div class="card">
           <div class="section-title">Phone workers</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Linked phone check-ins. Online means a heartbeat in the last 45 seconds. This page refreshes every 15 seconds.</p>
           <div class="filters" id="phoneFilters">
@@ -969,11 +975,39 @@
       showView("profile");
     }
 
+    async function renderDecryptRequests() {
+      const root = document.getElementById("decryptRequests");
+      if (!root) return;
+      const data = await api("/api/admin/decrypt-requests");
+      const rows = Array.isArray(data.requests) ? data.requests : [];
+      if (!rows.length) {
+        root.innerHTML = "<p class=\"muted\">No requests waiting.</p>";
+        return;
+      }
+      root.innerHTML = rows.map((row) => {
+        const who = row.username ? ("@" + row.username) : ("user " + row.userId);
+        return "<div class=\"user\" style=\"margin-top:8px\"><div><strong>" + esc(row.trackName || "App") + " · " + esc(row.versionString || "") + "</strong><div class=\"muted\">" + esc(who) + "</div></div><div style=\"display:flex;gap:8px\"><button type=\"button\" data-approve=\"" + esc(row.id) + "\">Approve</button><button class=\"ghost\" type=\"button\" data-deny=\"" + esc(row.id) + "\">Deny</button></div></div>";
+      }).join("");
+      root.querySelectorAll("[data-approve]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          await api("/api/admin/decrypt-requests", { method: "POST", body: JSON.stringify({ id: button.getAttribute("data-approve"), action: "approve" }) });
+          await renderDecryptRequests();
+        });
+      });
+      root.querySelectorAll("[data-deny]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          await api("/api/admin/decrypt-requests", { method: "POST", body: JSON.stringify({ id: button.getAttribute("data-deny"), action: "deny" }) });
+          await renderDecryptRequests();
+        });
+      });
+    }
+
     async function reload(renderHomeView = true) {
       dashErr.textContent = "";
       try {
         cache = await api("/api/admin/bot");
         if (renderHomeView || view === "home") renderHome(cache);
+        await renderDecryptRequests();
         if (view === "profile" && profile && profile.chat) {
           await openProfile(profile.chat.chatId);
         }
