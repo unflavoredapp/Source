@@ -362,6 +362,15 @@ button, input { font: inherit; }
   color: #f2f2f7;
 }
 .device-line { margin-top: 2px; font-size: 12px; color: #d1d1d6; }
+.device-icons, .compat-line, #detailCompat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.banner-side .device-icons { justify-content: flex-end; }
+.device-icon { display: inline-flex; color: #d1d1d6; }
+#detailCompat { margin-top: 4px; }
+#detailCompat span { font-size: 16px; font-weight: 500; }
 .changelog {
   margin: 8px 0 14px;
   font-size: 13px;
@@ -423,6 +432,11 @@ button, input { font: inherit; }
   scroll-snap-align: center;
   background: #1c1c1e;
 }
+.shots-empty {
+  min-height: 280px;
+  align-items: center;
+}
+.shots-empty p { margin: 0; color: var(--muted); font-size: 14px; }
 .dots {
   display: flex;
   justify-content: center;
@@ -724,6 +738,19 @@ button, input { font: inherit; }
 .request-page h1, .library-page h1 { margin: 8px 0 16px; font-size: 28px; font-weight: 500; }
 .request-page label, .stack-form label { display: block; margin-bottom: 8px; font-size: 14px; }
 .hint.left { text-align: left; }
+.platform-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.platform-pick button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: #f2f2f7;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.platform-pick button.on { background: #f2f2f7; color: #111; border-color: #f2f2f7; }
+.app-versions .platform-pick { margin: 0 0 12px; }
 .request-go { border-radius: 10px; min-width: 108px; margin-top: 12px; }
 .request-example { margin-bottom: 4px; }
 .request-error { color: #ff5a5a; font-size: 13px; margin: 10px 0 0; }

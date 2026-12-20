@@ -90,7 +90,7 @@ def _stage(job_id: str, ipa: Path) -> None:
     _request("PUT", f"{_api_base()}/v1/jobs/{job_id}/encrypted", data, headers)
 
 
-def _download(adam: str, evid: str, dest: Path) -> None:
+def _download(adam: str, evid: str, dest: Path, platform: str = "iphone") -> None:
     data_root = Path(
         os.environ.get("STORE_BOT_DIR") or "/var/lib/ipalore-store-bot"
     )
@@ -103,6 +103,14 @@ def _download(adam: str, evid: str, dest: Path) -> None:
     last_error: Exception | None = None
     for acc in accounts:
         try:
+            plat = str(platform or "iphone").strip().lower() or "iphone"
+            if plat not in ("iphone", "ios"):
+                ipatool_fetch.purchase_license(
+                    adam,
+                    root=data_root,
+                    account_id=acc.account_id,
+                    platform=plat,
+                )
             ipatool_fetch.download(
                 acc.as_session(),
                 adam,
@@ -110,6 +118,7 @@ def _download(adam: str, evid: str, dest: Path) -> None:
                 root=data_root,
                 account_id=acc.account_id,
                 external_version_id=evid,
+                platform=plat,
             )
             pool.mark_success(acc.email)
             return
@@ -127,9 +136,16 @@ def main(argv: list[str]) -> int:
     _load_env_file(Path("/opt/ipalore/secrets/store-bot.env"))
     _load_env_file(Path("/opt/unl-license-api/.env"))
     if len(argv) < 4:
-        print("usage: web_vps_fetch.py JOB_ID ADAM_ID VERSION_ID", file=sys.stderr)
+        print("usage: web_vps_fetch.py JOB_ID ADAM_ID VERSION_ID [PLATFORM]", file=sys.stderr)
         return 2
     job_id, adam, evid = argv[1].strip(), argv[2].strip(), argv[3].strip()
+    platform = argv[4].strip().lower() if len(argv) > 4 else "iphone"
+    if platform in ("tv", "tvos", "appletvos"):
+        platform = "appletv"
+    elif platform in ("vision", "xros"):
+        platform = "visionos"
+    elif platform not in ("iphone", "appletv", "visionos"):
+        platform = "iphone"
     if not job_id or not adam or not evid:
         print("job, adam id, and version id are required", file=sys.stderr)
         return 2
@@ -143,8 +159,8 @@ def main(argv: list[str]) -> int:
     with lock_path.open("a+") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         try:
-            print(f"VPS downloading {adam} evid {evid} for {job_id}", flush=True)
-            _download(adam, evid, dest)
+            print(f"VPS downloading {adam} evid {evid} ({platform}) for {job_id}", flush=True)
+            _download(adam, evid, dest, platform)
             if not dest.is_file() or dest.stat().st_size < 64:
                 raise StoreFetchError("VPS download produced no IPA")
             _stage(job_id, dest)

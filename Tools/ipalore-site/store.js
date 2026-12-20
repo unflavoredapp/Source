@@ -298,10 +298,12 @@
         (genre ? "<span>›</span><a href=\"/apps?genre=" + encodeURIComponent(genre) + "\">" + esc(genre) + "</a>" : "") +
         "<span>›</span><span class=\"here\">" + esc(app.title || "App") + "</span>";
     }
-    var shots = Array.isArray(app.screenshots) ? app.screenshots.filter(function (url) {
+    var startPlatform = downloadPlatform(app.platform);
+    appVersionState.platform = startPlatform;
+    var shots = startPlatform === "iphone" && Array.isArray(app.screenshots) ? app.screenshots.filter(function (url) {
       return String(url).indexOf("https://") === 0;
     }) : [];
-    var wash = shots[0] || iconOf(app);
+    var wash = (Array.isArray(app.screenshots) && app.screenshots[0]) || iconOf(app);
     var file = safeFile(app.file);
     var store = String(app.storeUrl || "");
     if (store.indexOf("https://") !== 0) store = "";
@@ -323,12 +325,18 @@
                 "<small>" + esc(ratings(app.ratingCount)) + "</small>" +
               "</div>" +
             "</div>" +
-            "<p class=\"device-line\" id=\"deviceLine\">" + esc((Array.isArray(app.devices) && app.devices.length) ? app.devices.join(" · ") : "iPhone · iPad") + "</p>" +
+            "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
           "</div>" +
         "</div>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
       "</section>" +
       "<div class=\"app-versions\">" +
+        "<div class=\"platform-pick\" id=\"appPlatformPick\" role=\"group\" aria-label=\"Platform\">" +
+          "<button type=\"button\" data-platform=\"iphone\" class=\"on\">iOS</button>" +
+          "<button type=\"button\" data-platform=\"appletv\">tvOS</button>" +
+          "<button type=\"button\" data-platform=\"visionos\">visionOS</button>" +
+          "<button type=\"button\" data-platform=\"testflight\">TestFlight</button>" +
+        "</div>" +
         "<div id=\"versionAction\">" +
           (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
         "</div>" +
@@ -341,13 +349,7 @@
           "<pre class=\"decrypt-log\" id=\"versionLog\"></pre>" +
         "</div>" +
       "</div>" +
-      (shots.length
-        ? "<div class=\"shots\">" + shots.map(function (url) {
-            return "<img alt=\"\" src=\"" + esc(url) + "\">";
-          }).join("") + "</div><div class=\"dots\">" + shots.map(function (_, i) {
-            return "<i" + (i === 0 ? " class=\"on\"" : "") + "></i>";
-          }).join("") + "</div>"
-        : "") +
+      "<div id=\"shotBlock\">" + shotMarkup(shots) + "</div>" +
       "<div class=\"facts\">" +
         "<div class=\"fact\"><b>REGIONS</b><strong>US</strong><span>App Store</span></div>" +
         "<div class=\"fact\"><b>SIZE</b><strong id=\"detailSize\">" + esc(mb(app.size || app.storeSize)) + "</strong><span>MB</span></div>" +
@@ -358,7 +360,7 @@
       "<div class=\"meta\">" +
         "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\"><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
-        "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
+        "<p><small>Compatibility</small><strong id=\"detailCompat\">" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
       "</div>" +
 ""
@@ -369,12 +371,97 @@
     loadAppVersions(app);
   }
 
-  var appVersionState = { app: null, versions: [], page: 1, selected: "", quota: null, poll: 0 };
+  var appVersionState = { app: null, versions: [], page: 1, selected: "", quota: null, poll: 0, platform: "iphone" };
+
+  function downloadPlatform(value) {
+    var raw = String(value || "iphone").toLowerCase();
+    if (raw === "appletv" || raw === "tvos" || raw === "tv") return "appletv";
+    if (raw === "visionos" || raw === "vision") return "visionos";
+    return "iphone";
+  }
+
+  function uiPlatform(value) {
+    var raw = String(value || "iphone").toLowerCase();
+    if (raw === "testflight" || raw === "tf") return "testflight";
+    return downloadPlatform(raw);
+  }
+
+  var DEVICE_ICONS = {
+    "iPhone": "M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 15h2",
+    "iPad": "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm5 15h2",
+    "iPod": "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zm1 3h6v7H9zm3 10.2a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2z",
+    "Apple TV": "M4 6h16v10H4zm5 12h6M12 16v2",
+    "Apple Vision": "M3 10c2.2-3 5-4.5 9-4.5S18.8 7 21 10c-1.2 3.2-3.4 5-6 5-1.2 0-2.2-.6-3-1.6C11.2 14.4 10.2 15 9 15c-2.6 0-4.8-1.8-6-5z",
+    "TestFlight": "M4 12l16-7-4 14-4-5-5-2zm8 2l2 5"
+  };
+
+  function deviceIcon(name) {
+    var path = DEVICE_ICONS[name] || DEVICE_ICONS.iPhone;
+    return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"" + path + "\"/></svg></span>";
+  }
+
+  function deviceIcons(names) {
+    return (names || []).map(deviceIcon).join("");
+  }
+
+  function shotMarkup(shots) {
+    if (!shots.length) return "<div class=\"shots shots-empty\"><p>No screenshots for this platform.</p></div>";
+    return "<div class=\"shots\">" + shots.map(function (url) {
+      return "<img alt=\"\" src=\"" + esc(url) + "\">";
+    }).join("") + "</div><div class=\"dots\">" + shots.map(function (_, i) {
+      return "<i" + (i === 0 ? " class=\"on\"" : "") + "></i>";
+    }).join("") + "</div>";
+  }
+
+  function paintAppPresentation(app, presentation) {
+    var view = presentation || {};
+    var platform = uiPlatform(view.platform || appVersionState.platform);
+    var devices = Array.isArray(view.devices) && view.devices.length ? view.devices : (
+      platform === "appletv" ? ["Apple TV"]
+        : platform === "visionos" ? ["Apple Vision"]
+        : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
+        : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
+    );
+    if ($("deviceLine")) $("deviceLine").innerHTML = deviceIcons(devices);
+    if ($("detailCompat")) {
+      var compat = view.compat || (platform === "appletv" ? "tvOS" : platform === "visionos" ? "visionOS" : platform === "testflight" ? "TestFlight" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
+      $("detailCompat").innerHTML = deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
+    }
+    var shots = Array.isArray(view.screenshots) ? view.screenshots.filter(function (url) {
+      return String(url).indexOf("https://") === 0;
+    }) : [];
+    if ($("shotBlock") && (presentation || platform !== "iphone")) $("shotBlock").innerHTML = shotMarkup(shots);
+  }
+
+  function platformLabel(value) {
+    var plat = uiPlatform(value);
+    if (plat === "appletv") return "tvOS";
+    if (plat === "visionos") return "visionOS";
+    if (plat === "testflight") return "TestFlight";
+    return "";
+  }
+
+  function paintPlatformPick(root, platform, onPick) {
+    if (!root) return;
+    root.querySelectorAll("button").forEach(function (button) {
+      var on = button.getAttribute("data-platform") === platform;
+      button.classList.toggle("on", on);
+      if (!button.getAttribute("data-bound")) {
+        button.setAttribute("data-bound", "1");
+        button.addEventListener("click", function () {
+          onPick(button.getAttribute("data-platform") || "iphone");
+        });
+      }
+    });
+  }
 
   function versionNote(row) {
     if (row.decrypted) return "Decrypted";
     var requests = (appVersionState.quota && appVersionState.quota.requests) || [];
-    var mine = requests.filter(function (item) { return String(item.versionId || "") === String(row.versionId || ""); })[0];
+    var mine = requests.filter(function (item) {
+      return String(item.versionId || "") === String(row.versionId || "")
+        && downloadPlatform(item.platform) === downloadPlatform(appVersionState.platform);
+    })[0];
     if (mine && mine.status === "waiting") return "Waiting for approval";
     if (mine && mine.jobId && mine.status !== "denied" && mine.status !== "failed" && mine.status !== "cancelled") return "Decrypting";
     if (row.isCurrent) return "Current version";
@@ -414,7 +501,10 @@
     }
     var quota = appVersionState.quota || {};
     var requests = quota.requests || [];
-    var mine = requests.filter(function (item) { return String(item.versionId || "") === String(row.versionId || ""); })[0];
+    var mine = requests.filter(function (item) {
+      return String(item.versionId || "") === String(row.versionId || "")
+        && downloadPlatform(item.platform) === downloadPlatform(appVersionState.platform);
+    })[0];
     if (mine && mine.status === "waiting") {
       box.innerHTML = "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
       return;
@@ -476,9 +566,21 @@
   function loadAppVersions(app) {
     appVersionState.app = app;
     appVersionState.page = 1;
-    fetch("/api/app/versions?id=" + encodeURIComponent(app.id || ""), { credentials: "same-origin" })
-      .then(function (res) { return res.json(); })
-      .then(function (data) {
+    paintPlatformPick($("appPlatformPick"), appVersionState.platform, function (platform) {
+      appVersionState.platform = uiPlatform(platform);
+      loadAppVersions(app);
+    });
+    var platformName = platformLabel(appVersionState.platform) || "iOS";
+    paintAppPresentation(app, null);
+    if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">Loading " + platformName + " versions…</p>";
+    if ($("versionQuota")) $("versionQuota").textContent = "";
+    fetch("/api/app/versions?id=" + encodeURIComponent(app.id || "") + "&platform=" + encodeURIComponent(appVersionState.platform), { credentials: "same-origin" })
+      .then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+      })
+      .then(function (result) {
+        var data = result.body || {};
+        if (!result.ok) throw new Error(data.error || "Could not list versions.");
         var seen = {};
         appVersionState.versions = (Array.isArray(data.versions) ? data.versions : []).filter(function (row) {
           var key = String((row && row.versionString) || "");
@@ -487,6 +589,7 @@
           return true;
         });
         appVersionState.quota = data;
+        paintAppPresentation(app, data.presentation || null);
         var current = appVersionState.versions.filter(function (row) { return row.versionString === app.version; })[0]
           || appVersionState.versions.filter(function (row) { return row.decrypted; })[0]
           || appVersionState.versions[0];
@@ -494,10 +597,19 @@
         if ($("versionQuota")) {
           $("versionQuota").textContent = appVersionState.versions.length ? String(appVersionState.versions.length) : "";
         }
+        if (!appVersionState.versions.length) {
+          if ($("detailVersion")) $("detailVersion").textContent = "—";
+          if ($("detailSize")) $("detailSize").textContent = "—";
+          if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">No " + platformName + " versions for this app.</p>";
+          return;
+        }
         renderAppVersionPage();
       })
       .catch(function () {
+        appVersionState.versions = [];
         if ($("versionQuota")) $("versionQuota").textContent = "";
+        if ($("detailVersion")) $("detailVersion").textContent = "—";
+        if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"request-error\">Could not list " + platformName + " versions.</p>";
       });
   }
 
@@ -509,7 +621,7 @@
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: app.id, versionId: row.versionId })
+      body: JSON.stringify({ id: app.id, versionId: row.versionId, platform: downloadPlatform(appVersionState.platform) })
     }).then(function (res) {
       return res.json().then(function (body) { return { ok: res.ok, body: body }; });
     }).then(function (result) {
@@ -1081,7 +1193,39 @@
     });
   }
 
-  var versionState = { query: "", versions: [], selected: "" };
+  var versionState = { query: "", versions: [], selected: "", platform: "iphone" };
+  var requestPlatform = "iphone";
+
+  function requestPlatformValue() {
+    return requestPlatform === "testflight" ? "iphone" : downloadPlatform(requestPlatform);
+  }
+
+  function paintRequestPlatform() {
+    paintPlatformPick($("platformPick"), requestPlatform, function (platform) {
+      requestPlatform = platform || "iphone";
+      paintRequestPlatform();
+      var input = $("requestUrl");
+      var example = $("requestExample");
+      var label = document.querySelector("label[for='requestUrl']");
+      if (requestPlatform === "testflight") {
+        if (label) label.textContent = "TestFlight link";
+        if (input) input.placeholder = "https://testflight.apple.com/join/…";
+        if (example) example.textContent = "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID";
+      } else if (requestPlatform === "appletv") {
+        if (label) label.textContent = "Apple TV app";
+        if (input) input.placeholder = "Youtube";
+        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+      } else if (requestPlatform === "visionos") {
+        if (label) label.textContent = "Vision Pro app";
+        if (input) input.placeholder = "Youtube";
+        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+      } else {
+        if (label) label.textContent = "App Store URL";
+        if (input) input.placeholder = "Youtube";
+        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+      }
+    });
+  }
 
   function requestVersionNote(row) {
     if (row.decrypted) return "Decrypted";
@@ -1111,6 +1255,7 @@
     var pick = $("versionPick");
     if (!pick) return;
     versionState.query = query;
+    versionState.platform = downloadPlatform(data.platform || requestPlatformValue());
     versionState.versions = Array.isArray(data.versions) ? data.versions : [];
     var current = versionState.versions.filter(function (row) { return row.isCurrent; })[0] || versionState.versions[0];
     versionState.selected = current ? String(current.versionId || current.versionString) : "";
@@ -1180,7 +1325,7 @@
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: versionState.query, versionId: versionId })
+      body: JSON.stringify({ query: versionState.query, versionId: versionId, platform: versionState.platform })
     }).then(function (res) {
       return res.json().then(function (body) { return { res: res, body: body }; });
     }).then(function (result) {
@@ -1212,6 +1357,7 @@
     var preset = params().get("q") || params().get("id");
     if (input && preset) input.value = preset;
     paintRequestStatus();
+    paintRequestPlatform();
     if (!form) return;
     form.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -1236,7 +1382,7 @@
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: query })
+          body: JSON.stringify({ query: query, platform: requestPlatformValue() })
         }).then(function (res) {
           return res.json().then(function (body) { return { res: res, body: body }; });
         }).then(function (result) {
@@ -1368,7 +1514,7 @@
             var state = requestStateLabel(item);
             var label = item.trackName || item.query || "Request";
             var version = item.versionString ? String(item.versionString) : "";
-            var meta = [version, ago(item.at)].filter(Boolean).join(" · ");
+            var meta = [platformLabel(item.platform), version, ago(item.at)].filter(Boolean).join(" · ");
             var action = "";
             if (item.ready && item.jobId) {
               action = "<a class=\"request-action\" href=\"/v1/web/decrypt/" + encodeURIComponent(item.jobId) + "/download\">Download</a>";

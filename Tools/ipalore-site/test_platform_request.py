@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Website requests can list tvOS, visionOS, and TestFlight apps."""
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TMP = tempfile.TemporaryDirectory()
+TMP_PATH = Path(TMP.name)
+os.environ["IPALORE_WEB_LOGIN"] = str(TMP_PATH / "web-login.json")
+os.environ["IPALORE_WEB_LOGIN_SECRET"] = str(TMP_PATH / "web-login-secret")
+os.environ["IPALORE_APPROVALS"] = str(TMP_PATH / "decrypt-approvals.json")
+os.environ["IPALORE_LICENSE_DB"] = str(TMP_PATH / "licenses.json")
+os.environ["IPALORE_ARTIFACTS"] = str(TMP_PATH / "artifacts")
+
+import app_server  # noqa: E402
+
+
+YOUTUBE = {
+    "trackId": 544007664,
+    "bundleId": "com.google.ios.youtube",
+    "trackName": "YouTube",
+    "artworkUrl512": "https://example.com/youtube.png",
+    "price": 0,
+}
+
+
+class PlatformRequestTest(unittest.TestCase):
+    def test_platform_names(self) -> None:
+        self.assertEqual(app_server._download_platform("tvOS"), "appletv")
+        self.assertEqual(app_server._download_platform("vision"), "visionos")
+        self.assertEqual(app_server._download_platform("testflight"), "iphone")
+        self.assertEqual(app_server._platform_label("appletv"), "tvOS")
+
+    def test_tvos_lookup_uses_platform_versions(self) -> None:
+        versions = [
+            {"versionString": "4.54.01", "versionId": "882130306"},
+            {"versionString": "4.51.01", "versionId": "870000001"},
+        ]
+        with mock.patch.object(app_server, "_itunes_result_by_id", return_value=YOUTUBE), mock.patch.object(
+            app_server, "_store_versions", return_value=versions
+        ) as listed:
+            app = app_server.resolve_request_app("544007664", "appletv")
+        listed.assert_called_once_with("544007664", "appletv")
+        self.assertEqual(app["platform"], "appletv")
+        self.assertEqual(app["versions"][0]["versionString"], "4.54.01")
+        self.assertTrue(app["versions"][0]["isCurrent"])
+
+    def test_testflight_link_resolves_before_versions(self) -> None:
+        versions = [{"versionString": "21.50.4", "versionId": "1", "isCurrent": True}]
+        with mock.patch.object(app_server, "_adam_from_testflight", return_value="544007664") as resolved, mock.patch.object(
+            app_server, "_itunes_result_by_id", return_value=YOUTUBE
+        ), mock.patch.object(app_server, "_store_versions", return_value=versions):
+            app = app_server.resolve_request_app("https://testflight.apple.com/join/abcd1234", "testflight")
+        resolved.assert_called_once()
+        self.assertEqual(app["adamId"], "544007664")
+        self.assertEqual(app["platform"], "iphone")
+
+    def test_queue_sends_platform(self) -> None:
+        captured = {}
+
+        class Resp:
+            def read(self):
+                return b'{"job":{"id":"job_tv"}}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_open(req, timeout=20):
+            captured["body"] = req.data
+            return Resp()
+
+        with mock.patch.object(app_server, "_owner_worker_code", return_value="OWNER"), mock.patch(
+            "urllib.request.urlopen", side_effect=fake_open
+        ):
+            queued = app_server.queue_owner_decrypt({
+                "adamId": "544007664",
+                "versionId": "882130306",
+                "versionString": "4.54.01",
+                "platform": "appletv",
+            })
+        self.assertEqual(queued["jobId"], "job_tv")
+        self.assertIn(b'"platform": "appletv"', captured["body"])
+
+    def test_tvos_presentation_uses_apple_tv_screenshots(self) -> None:
+        def fake_lookup(adam_id, entity="software"):
+            if entity == "tvSoftware":
+                return {
+                    "minimumOsVersion": "13.0",
+                    "appletvScreenshotUrls": ["https://example.com/tv.png"],
+                    "supportedDevices": ["AppleTV4-AppleTV4"],
+                }
+            return {
+                "minimumOsVersion": "17.0",
+                "screenshotUrls": ["https://example.com/phone.png"],
+                "supportedDevices": ["iPhone15-iPhone15", "iPadAir-iPadAir"],
+            }
+
+        app_server._PRESENTATION_CACHE.clear()
+        with mock.patch.object(app_server, "_itunes_result_by_id", side_effect=fake_lookup):
+            tv = app_server._platform_presentation("544007664", "appletv")
+            phone = app_server._platform_presentation("544007664", "iphone")
+            flight = app_server._platform_presentation("544007664", "iphone", True)
+        self.assertEqual(tv["devices"], ["Apple TV"])
+        self.assertEqual(tv["screenshots"], ["https://example.com/tv.png"])
+        self.assertEqual(tv["compat"], "tvOS 13.0+")
+        self.assertEqual(phone["devices"], ["iPhone", "iPad"])
+        self.assertEqual(phone["screenshots"], ["https://example.com/phone.png"])
+        self.assertEqual(flight["devices"][0], "TestFlight")
+        self.assertIn("TestFlight", flight["compat"])
+
+    def test_tvos_library_versions_ignore_ios_decrypts(self) -> None:
+        app = {
+            "id": "job_youtube",
+            "title": "YouTube",
+            "name": "YouTube.ipa",
+            "version": "21.50.4",
+            "bundleId": "com.google.ios.youtube",
+            "trackId": 544007664,
+            "icon": "https://example.com/youtube.png",
+        }
+        versions = [{"versionString": "4.54.01", "versionId": "882130306"}]
+        with mock.patch.object(app_server, "_library_row", return_value=app), mock.patch.object(
+            app_server, "_store_versions", return_value=versions
+        ), mock.patch.object(
+            app_server,
+            "_decrypted_versions",
+            return_value={},
+        ) as decrypted:
+            status, payload = app_server.app_versions_payload("job_youtube", None, "appletv")
+        self.assertEqual(status, 200)
+        decrypted.assert_called_once()
+        self.assertEqual(decrypted.call_args.args[1], "appletv")
+        self.assertEqual(payload["platform"], "appletv")
+        self.assertEqual(payload["versions"][0]["versionString"], "4.54.01")
+        self.assertFalse(payload["versions"][0]["decrypted"])
+
+
+if __name__ == "__main__":
+    unittest.main()
