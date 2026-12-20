@@ -1074,6 +1074,30 @@ module.exports = function mountWebDecryptWorker(deps) {
   });
 
   /** Recent web decrypt jobs for this phone license (history strip). */
+  function failStalledWebPull(db, job) {
+    if (!job || job.source !== 'web' || job.status !== 'running') return false;
+    const phase = String(job.phase || '');
+    if (phase !== 'pulling' && phase !== 'ready_for_pull') return false;
+    if (job.meta && job.meta.artifactReady) return false;
+    if (fs.existsSync(artifactPathFor(job.id))) return false;
+    const stamp = Date.parse(job.updatedAt || '');
+    if (!Number.isFinite(stamp) || Date.now() - stamp < 180000) return false;
+    const now = new Date().toISOString();
+    job.status = 'failed';
+    job.phase = 'pull_failed';
+    job.error = 'Phone stopped before sending the decrypted IPA. Open ipaLore and try again.';
+    job.updatedAt = now;
+    job.history = Array.isArray(job.history) ? job.history : [];
+    job.history.push({
+      at: now,
+      phase: 'pull_failed',
+      status: 'failed',
+      message: job.error
+    });
+    db.jobs[job.id] = job;
+    return true;
+  }
+
   app.get(['/v1/web/decrypt/history', '/web/decrypt/history'], (req, res) => {
     const copy = licenseCopyForReq(req);
     const code = normalizeCode(
@@ -1087,6 +1111,11 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
     const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 20));
     const db = loadDb();
+    let stalled = false;
+    for (const job of Object.values(db.jobs || {})) {
+      if (failStalledWebPull(db, job)) stalled = true;
+    }
+    if (stalled) saveDb(db);
     const items = Object.values(db.jobs || {})
       .filter((j) => j
         && normalizeCode(j.code) === code
@@ -1113,6 +1142,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     const db = loadDb();
     const job = db.jobs[id];
     if (!job || job.source !== 'web') return res.status(404).json({ error: 'not_found' });
+    if (failStalledWebPull(db, job)) saveDb(db);
     const hasArtifact = Boolean(job.meta && job.meta.artifactReady) || fs.existsSync(artifactPathFor(id));
     res.json({
       ok: true,
