@@ -813,6 +813,25 @@ class TgStoreTests(unittest.TestCase):
                 self.assertIsNotNone(msg)
                 self.assertIn("proxies", (msg or "").lower())
 
+    def test_tv_link_and_inline_payload(self) -> None:
+        from delvek_boot.tgstore import inline_start_payload, ipa_cryptid, platform_from_text, strip_bot_mention
+
+        self.assertEqual(platform_from_text("/tv https://apps.apple.com/app/id1"), "appletv")
+        self.assertEqual(platform_from_text("https://apps.apple.com/app/id1?platform=tv"), "appletv")
+        self.assertEqual(platform_from_text("vision 544007664"), "visionos")
+        self.assertEqual(platform_from_text("544007664"), "iphone")
+        self.assertEqual(inline_start_payload("544007664", "appletv"), "tv_544007664")
+        self.assertEqual(strip_bot_mention("@iFetch_Bot tv 544007664"), "tv 544007664")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "plain.ipa"
+            import plistlib
+            import zipfile
+            info = plistlib.dumps({"CFBundleExecutable": "App", "CFBundleShortVersionString": "1.0"})
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("Payload/App.app/Info.plist", info)
+                archive.writestr("Payload/App.app/App", b"not-macho")
+            self.assertIsNone(ipa_cryptid(path))
+
     def test_channel_gate_blocks_until_joined(self) -> None:
         from delvek_boot.tgstore import split_query_version
 

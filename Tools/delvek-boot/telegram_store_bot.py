@@ -460,25 +460,33 @@ def main() -> int:
                 inline_id = str(inline.get("id") or "")
                 results = []
                 if query:
-                    from delvek_boot.tgstore import resolve_store_adam
+                    from delvek_boot.tgstore import inline_start_payload, platform_from_text, resolve_store_adam
+                    platform = platform_from_text(query)
+                    lookup = query
+                    for prefix in ("tv ", "vision ", "/tv ", "/vision "):
+                        if lookup.lower().startswith(prefix):
+                            lookup = lookup[len(prefix):].strip()
+                            break
                     adam = ""
                     try:
-                        adam = resolve_store_adam(query)
+                        adam = resolve_store_adam(lookup)
                     except Exception:
                         adam = ""
                     if adam:
+                        label = {"appletv": "tvOS", "visionos": "visionOS"}.get(platform, "iOS")
+                        payload = inline_start_payload(adam, platform)
                         results.append({
                             "type": "article",
-                            "id": adam,
-                            "title": "Decrypt this app",
-                            "description": query[:120],
+                            "id": f"{platform}-{adam}"[:64],
+                            "title": f"Decrypt {label} build",
+                            "description": lookup[:120],
                             "input_message_content": {
-                                "message_text": f"Open @iFetch_Bot and send this to decrypt:\n{query}"
+                                "message_text": f"Pick a {label} version in @iFetch_Bot:\n{lookup}"
                             },
                             "reply_markup": {
                                 "inline_keyboard": [[{
-                                    "text": "Open bot",
-                                    "url": f"https://t.me/iFetch_Bot?start=app_{adam}",
+                                    "text": "Choose version",
+                                    "url": f"https://t.me/iFetch_Bot?start={payload}",
                                 }]]
                             },
                         })
@@ -516,6 +524,7 @@ def main() -> int:
                     username=str(sender.get("username") or ""),
                     first_name=str(sender.get("first_name") or ""),
                     last_name=str(sender.get("last_name") or ""),
+                    user_id=int(sender.get("id") or chat_id),
                     callback_query_id=cq_id,
                     callback_data=str(callback.get("data") or ""),
                 ))
@@ -536,6 +545,7 @@ def main() -> int:
                 username=str(sender.get("username") or chat.get("username") or ""),
                 first_name=str(sender.get("first_name") or chat.get("first_name") or ""),
                 last_name=str(sender.get("last_name") or chat.get("last_name") or ""),
+                user_id=int(sender.get("id") or chat_id),
             ))
 
 

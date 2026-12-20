@@ -13,6 +13,7 @@ import os
 import plistlib
 import queue
 import re
+import struct
 import zipfile
 import threading
 import time
@@ -229,6 +230,7 @@ class Incoming:
     last_name: str = ""
     callback_query_id: str = ""
     callback_data: str = ""
+    user_id: int = 0
 
 
 @dataclass
@@ -264,6 +266,70 @@ def branded_ipa_name(*, app_name: str, version: str, fallback: str, platform: st
     if ver:
         return f"{stem}_v{ver}-[{tag}].ipa"
     return f"{stem}-[{tag}].ipa"
+
+
+def platform_from_text(text: str) -> str:
+    """tvOS or visionOS when the link or inline query asks for that build."""
+    raw = str(text or "").strip().lower()
+    if raw.startswith("tv ") or raw.startswith("/tv ") or "platform=tv" in raw or "platform=appletv" in raw:
+        return "appletv"
+    if raw.startswith("vision ") or raw.startswith("/vision ") or "platform=vision" in raw:
+        return "visionos"
+    return "iphone"
+
+
+def strip_bot_mention(text: str) -> str:
+    raw = str(text or "").strip()
+    if raw.lower().startswith("@ifetch_bot"):
+        return raw.split(None, 1)[1].strip() if " " in raw else ""
+    return raw
+
+
+def inline_start_payload(adam: str, platform: str) -> str:
+    adam_digits = "".join(ch for ch in str(adam or "") if ch.isdigit())
+    if platform == "appletv":
+        return f"tv_{adam_digits}"
+    if platform == "visionos":
+        return f"vision_{adam_digits}"
+    return f"app_{adam_digits}"
+
+
+def ipa_cryptid(path: Path) -> int | None:
+    """FairPlay cryptid of the main binary. 0 means decrypted. None if unreadable."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            plist_name = next(
+                name for name in archive.namelist()
+                if name.startswith("Payload/") and name.endswith(".app/Info.plist") and name.count("/") == 2
+            )
+            info = plistlib.loads(archive.read(plist_name))
+            exe = str((info or {}).get("CFBundleExecutable") or "").strip()
+            if not exe:
+                return None
+            data = archive.read(plist_name.rsplit("/", 1)[0] + "/" + exe)
+    except (OSError, StopIteration, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError):
+        return None
+    if len(data) < 32:
+        return None
+    magic = struct.unpack_from("<I", data, 0)[0]
+    if magic in (0xFEEDFACF, 0xCFFAEDFE):
+        header = 32
+    elif magic in (0xFEEDFACE, 0xCEFAEDFE):
+        header = 28
+    else:
+        return None
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    offset = header
+    for _ in range(ncmds):
+        if offset + 8 > len(data):
+            return None
+        cmd, cmdsize = struct.unpack_from("<II", data, offset)
+        if cmdsize < 8:
+            return None
+        if cmd in (0x21, 0x2C) and offset + 20 <= len(data):
+            return struct.unpack_from("<I", data, offset + 16)[0]
+        offset += cmdsize
+    return 0
 
 
 def ipa_platform_label(path: Path) -> str:
@@ -893,6 +959,7 @@ class StoreBot:
         self._picker_platform: dict[int, str] = {}
         self._lang: dict[int, str] = {}
         self._member_cache: dict[int, tuple[float, bool]] = {}
+        self._version_cache: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
 
     def _operator_help_text(self) -> str:
         flow = (
@@ -985,19 +1052,20 @@ class StoreBot:
             rows.append(join_row)
         return {"inline_keyboard": rows}
 
-    def _member_ok(self, chat: int, *, refresh: bool = False) -> bool:
-        if not join_required() or store_accounts.is_admin_chat(chat):
+    def _member_ok(self, chat: int, *, refresh: bool = False, user_id: int = 0) -> bool:
+        who = int(user_id or chat)
+        if not join_required() or store_accounts.is_admin_chat(who) or store_accounts.is_admin_chat(chat):
             return True
         now = time.time()
-        cached = self._member_cache.get(chat)
+        cached = self._member_cache.get(who)
         if not refresh and cached and now - cached[0] < 45:
             return cached[1]
-        ok = user_in_channel(chat)
-        self._member_cache[chat] = (now, ok)
+        ok = user_in_channel(who)
+        self._member_cache[who] = (now, ok)
         return ok
 
-    def _require_channel(self, chat: int) -> bool:
-        if self._member_ok(chat):
+    def _require_channel(self, chat: int, user_id: int = 0) -> bool:
+        if self._member_ok(chat, user_id=user_id):
             return True
         self._emit_welcome(chat, for_start=True)
         return False
@@ -1020,8 +1088,9 @@ class StoreBot:
         ))
 
     def handle(self, msg: Incoming) -> None:
-        text = (msg.text or "").strip()
+        text = strip_bot_mention(msg.text or "")
         chat = msg.chat_id
+        who = int(msg.user_id or chat)
         if not text:
             return
         try:
@@ -1063,7 +1132,7 @@ class StoreBot:
             # Deep-link from ipaLore Settings: t.me/iFetch_Bot?start=IL_XXXXXX_XX
             # Website Login: t.me/iFetch_Bot?start=login_<code>
             payload = arg.strip()
-            if not self._member_ok(chat):
+            if not self._member_ok(chat, user_id=who):
                 self._emit_welcome(chat, for_start=True)
                 if payload.startswith("login_"):
                     self.emit(Outgoing(chat, "Join the channel, tap I've joined, then open the login link again."))
@@ -1074,6 +1143,12 @@ class StoreBot:
             if payload.startswith("app_") and payload[4:].isdigit():
                 self._offer_versions(chat, payload[4:], country="US", source_url=payload)
                 return
+            if payload.startswith("tv_") and payload[3:].isdigit():
+                self._offer_versions(chat, payload[3:], country="US", source_url=payload, platform="appletv")
+                return
+            if payload.startswith("vision_") and payload[7:].isdigit():
+                self._offer_versions(chat, payload[7:], country="US", source_url=payload, platform="visionos")
+                return
             if payload:
                 self._link_lore_from_payload(chat, payload)
             # Clean welcome by default. Admins can opt into listing operator
@@ -1081,14 +1156,15 @@ class StoreBot:
             self._emit_welcome(chat, for_start=True)
             return
         if text in ("I've joined", "我已加入"):
-            if self._member_ok(chat, refresh=True):
+            if self._member_ok(chat, refresh=True, user_id=who):
                 self.emit(Outgoing(chat, "You're in. Send an App Store link, App ID, or Bundle ID."))
                 self._emit_welcome(chat, for_start=True)
             else:
                 self.emit(Outgoing(chat, "I still don't see you in the channel. Join, then tap I've joined."))
                 self._emit_welcome(chat, for_start=True)
             return
-        if not self._require_channel(chat):
+        if not self._member_ok(chat, user_id=who):
+            self._emit_welcome(chat, for_start=True)
             return
         if text in ("Older version", "旧版本"):
             self.book.set_step(chat, "version")
@@ -1317,18 +1393,25 @@ class StoreBot:
             or _BUNDLE_RE.match(text)
         ):
             country = extract_country_code(text)
-            self._offer_versions(chat, adam, country=country, source_url=text)
+            self._offer_versions(
+                chat,
+                adam,
+                country=country,
+                source_url=text,
+                platform=platform_from_text(text),
+            )
             return
         self.emit(Outgoing(chat, "Send an App Store link, App ID, or Bundle ID."))
 
     def handle_callback(self, msg: Incoming) -> None:
         """Handle inline version-picker taps and pagination."""
         chat = msg.chat_id
+        who = int(msg.user_id or chat)
         data = str(msg.callback_data or "").strip()
         if data == "p:noop":
             return
         if data == "m:joined":
-            if self._member_ok(chat, refresh=True):
+            if self._member_ok(chat, refresh=True, user_id=who):
                 self.emit(Outgoing(chat, "You're in. Send an App Store link, App ID, or Bundle ID."))
                 self._emit_welcome(chat, for_start=True)
             else:
@@ -1338,7 +1421,7 @@ class StoreBot:
             self._lang[chat] = "en" if self._lang_for(chat) == "zh" else "zh"
             self._emit_welcome(chat, for_start=True)
             return
-        if not self._require_channel(chat):
+        if not self._require_channel(chat, who):
             return
         if data == "m:older":
             self.book.set_step(chat, "version")
@@ -1449,8 +1532,14 @@ class StoreBot:
 
     def _versions_for(self, adam: str, *, country: str, platform: str) -> list[dict]:
         plat = platform or "iphone"
+        cache_key = (str(adam), str(country or "us").lower(), plat)
+        cached = self._version_cache.get(cache_key)
+        if cached and time.time() - cached[0] < 600:
+            return list(cached[1])
         if plat in ("", "iphone", "ios"):
-            return lookup_app_versions(adam, country=country)
+            rows = lookup_app_versions(adam, country=country)
+            self._version_cache[cache_key] = (time.time(), rows)
+            return rows
         accounts = self.pool.list_accounts()
         if not accounts or not ipatool_fetch.available():
             return []
@@ -1461,12 +1550,14 @@ class StoreBot:
                 account_id=accounts[0].account_id,
                 platform=plat,
             )
-            return ipatool_fetch.list_versions(
+            rows = ipatool_fetch.list_versions(
                 adam,
                 root=self.data_root,
                 account_id=accounts[0].account_id,
                 platform=plat,
             )
+            self._version_cache[cache_key] = (time.time(), rows)
+            return rows
         except Exception:
             return []
 
@@ -2535,6 +2626,16 @@ class StoreBot:
             if ipa_version and not version:
                 version = ipa_version
                 card["version"] = ipa_version
+            got_platform = ipa_platform_label(dest)
+            want_platform = {"appletv": "tvOS", "visionos": "visionOS"}.get(platform or "iphone", "")
+            if want_platform and got_platform and got_platform != want_platform:
+                raise StoreFetchError(
+                    f"Downloaded a {got_platform} build, but {want_platform} was requested."
+                )
+            if not want_platform and got_platform in ("tvOS", "visionOS"):
+                raise StoreFetchError(
+                    f"Downloaded a {got_platform} build. Send /tv or /vision for that platform."
+                )
 
             # Prefer: VPS IPA → phone FairPlay → VPS fetch/upload to Telegram.
             if mode != "off" and mode in ("phone", "auto") and phone_decrypt.available(phone_code):
@@ -2555,6 +2656,8 @@ class StoreBot:
                         meta_out=decrypt_meta,
                     )
                     fp_job = str(decrypt_meta.get("jobId") or job_id)
+                    if ipa_cryptid(deliver) not in (0, None):
+                        raise StoreFetchError("Decrypt finished but the IPA is still encrypted.")
                     self._timeline_step(
                         timeline,
                         "FairPlay processing",
