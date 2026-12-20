@@ -91,6 +91,7 @@ def store(
     min_os: str = "",
     store_url: str = "",
     evid: str = "",
+    log_id: str = "",
     root: Path | None = None,
 ) -> dict[str, Any]:
     key = cache_key(adam, version)
@@ -110,6 +111,7 @@ def store(
         "bundleId": bundle_id,
         "minimumOsVersion": min_os,
         "trackViewUrl": store_url,
+        "logId": str(log_id or ""),
         "storedAt": _now(),
         "hits": 0,
     }

@@ -13,6 +13,7 @@ import os
 import plistlib
 import queue
 import re
+import secrets
 import struct
 import zipfile
 import threading
@@ -400,17 +401,35 @@ def open_decrypt_mode() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
-def result_card_keyboard(*, store_url: str = "") -> dict:
+def result_card_keyboard(*, store_url: str = "", log_id: str = "") -> dict:
     patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip() or "https://t.me/iFetch_Bot"
-    vip = (os.environ.get("STORE_BOT_VIP_URL") or "").strip() or "https://ipalore.com/upgrade"
     row: list[dict] = []
     if patch.lower() not in ("0", "off", "false", "none"):
         row.append({"text": "✨ Patch Help", "url": patch})
-    if vip.lower() not in ("0", "off", "false", "none"):
-        row.append({"text": "⭐ Get VIP", "url": vip})
-    if not row:
-        return {"inline_keyboard": []}
+    token = "".join(ch for ch in str(log_id or "") if ch.isalnum())[:24] or "none"
+    row.append({"text": "📄 Logs", "callback_data": f"log:{token}"})
     return {"inline_keyboard": [row]}
+
+
+def _decrypt_log_path(root: Path, log_id: str) -> Path:
+    token = "".join(ch for ch in str(log_id or "") if ch.isalnum())[:24]
+    return Path(root) / "decrypt-logs" / f"{token}.txt"
+
+
+def save_decrypt_log(root: Path, text: str) -> str:
+    log_id = secrets.token_hex(8)
+    path = _decrypt_log_path(root, log_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(str(text or "").strip() + "\n", encoding="utf-8")
+    return log_id
+
+
+def load_decrypt_log(root: Path, log_id: str) -> str:
+    path = _decrypt_log_path(root, log_id)
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def format_duration(seconds: float) -> str:
@@ -1447,6 +1466,9 @@ class StoreBot:
         data = str(msg.callback_data or "").strip()
         if data == "p:noop":
             return
+        if data.startswith("log:"):
+            self._send_decrypt_log(chat, who, data.split(":", 1)[1])
+            return
         if data == "m:joined":
             if self._member_ok(chat, refresh=True, user_id=who):
                 self.emit(Outgoing(chat, "You're in. Send an App Store link, App ID, or Bundle ID."))
@@ -2159,6 +2181,24 @@ class StoreBot:
         caption = "\n".join(lines)
         return caption[:1024]
 
+    def _send_decrypt_log(self, chat: int, user_id: int, log_id: str) -> None:
+        text = load_decrypt_log(self.data_root, log_id)
+        dest = int(user_id or chat) if int(chat) < 0 else int(chat)
+        if not text:
+            self.emit(Outgoing(dest, "No decryption log is saved for this post."))
+            return
+        if len(text) <= 3500:
+            safe = (
+                text.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+            )
+            self.emit(Outgoing(dest, f"<pre>{safe}</pre>", parse_mode="HTML"))
+            return
+        path = self.out_dir / f"decrypt-log-{log_id}.txt"
+        path.write_text(text + "\n", encoding="utf-8")
+        self.emit(Outgoing(dest, "Decryption log", document=path))
+
     def _paint_channel_post(self, channel_id, message_id, caption: str, keyboard: dict) -> None:
         try:
             chat_id = int(channel_id)
@@ -2207,7 +2247,7 @@ class StoreBot:
             elapsed_s=elapsed,
             platform=platform,
         )
-        keyboard = result_card_keyboard(store_url=store_url)
+        keyboard = result_card_keyboard(store_url=store_url, log_id=str(cached.get("logId") or ""))
         self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), caption, keyboard)
         try:
             channel_cache.bump_hit(adam, version, root=self.data_root)
@@ -2271,6 +2311,7 @@ class StoreBot:
         adam: str = "",
         country: str = "US",
         card: dict | None = None,
+        log_id: str = "",
     ) -> None:
         size = deliver.stat().st_size if deliver.is_file() else 0
         elapsed = max(0.0, time.time() - started_at)
@@ -2316,7 +2357,7 @@ class StoreBot:
                 elapsed_s=elapsed,
                 platform=platform,
             )
-            keyboard = result_card_keyboard(store_url=store_url)
+            keyboard = result_card_keyboard(store_url=store_url, log_id=log_id)
             try:
                 cached = channel_cache.lookup(adam, version, root=self.data_root) if adam and version else None
                 if cached:
@@ -2350,6 +2391,7 @@ class StoreBot:
                         bundle_id=bundle_id,
                         min_os=min_os,
                         store_url=store_url,
+                        log_id=log_id,
                         root=self.data_root,
                     )
                 self.emit(Outgoing(
@@ -2386,7 +2428,7 @@ class StoreBot:
             elapsed_s=elapsed,
             platform=platform,
         )
-        keyboard = result_card_keyboard(store_url=store_url)
+        keyboard = result_card_keyboard(store_url=store_url, log_id=log_id)
         if icon_path and icon_path.is_file():
             self.emit(Outgoing(chat, caption, photo=icon_path))
             if too_large:
@@ -2467,12 +2509,28 @@ class StoreBot:
                 ok=True,
             )
 
+            log_lines: list[str] = []
+
             def progress(line: str) -> None:
+                text = str(line or "").strip()
+                if text:
+                    log_lines.append(text)
                 step, detail = tg_status.map_progress_to_step(line)
                 if step is not None:
                     status.set_step(step, detail=detail)
                 elif detail:
                     status.set_detail(detail)
+
+            def saved_log() -> str:
+                steps = []
+                for row in timeline:
+                    bit = str(row.get("step") or "").strip()
+                    detail = str(row.get("detail") or "").strip()
+                    if bit and detail:
+                        steps.append(f"{bit}: {detail}")
+                    elif bit:
+                        steps.append(bit)
+                return "\n".join(steps + log_lines)
 
             # Channel host cache: same adam+version → copy existing channel IPA.
             if (
@@ -2543,6 +2601,7 @@ class StoreBot:
                         adam=adam,
                         country=country,
                         card=card,
+                        log_id=save_decrypt_log(self.data_root, saved_log()),
                     )
                     self._timeline_step(timeline, "Delivered", ok=True)
                     status.finish(delete=True)
@@ -2766,6 +2825,7 @@ class StoreBot:
                         adam=adam,
                         country=country,
                         card=card,
+                        log_id=save_decrypt_log(self.data_root, saved_log()),
                     )
                     self._timeline_step(timeline, "DOWNLOAD OK", ok=True)
                     status.finish(delete=True)
@@ -2862,6 +2922,7 @@ class StoreBot:
                 adam=adam,
                 country=country,
                 card=card,
+                log_id=save_decrypt_log(self.data_root, saved_log()),
             )
             self._timeline_step(timeline, "DOWNLOAD OK", ok=True)
             status.finish(delete=True)
