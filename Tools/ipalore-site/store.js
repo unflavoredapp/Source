@@ -614,6 +614,10 @@
     var art = String((item && item.artworkUrl) || "");
     if (art.indexOf("https://") === 0) return art;
     var app = appById(item && (item.appId || item.jobId));
+    if (!app) {
+      var title = String((item && (item.trackName || item.query)) || "").toLowerCase();
+      app = apps.filter(function (row) { return String(row.title || "").toLowerCase() === title; })[0] || null;
+    }
     return iconOf(app || {});
   }
   function isDecryptRequest(item) {
