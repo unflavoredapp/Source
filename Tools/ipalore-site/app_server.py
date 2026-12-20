@@ -191,7 +191,10 @@ def _display_title(title: str, name: str) -> str:
     raw = (title or name or "App").strip()
     raw = re.sub(r"\.(ipa|tipa)$", "", raw, flags=re.I)
     raw = re.sub(r"\[(?:ipaLore|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
-    raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"-decrypted$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+(?:-decrypted)?$", "", raw, flags=re.I).strip(" _-")
+    if re.fullmatch(r"[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)+", raw):
+        raw = raw.split(".")[-1]
     raw = raw.replace("_", " ").strip()
     return raw or "App"
 

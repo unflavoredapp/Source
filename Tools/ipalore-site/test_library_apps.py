@@ -67,6 +67,10 @@ class LibraryAppsTest(unittest.TestCase):
             "TestFlight",
         )
         self.assertEqual(app_server._version_from_name("TestFlight_v3.4.4-[ipaLore].ipa"), "3.4.4")
+        self.assertEqual(
+            app_server._display_title("com.apple.TestFlight_4.4.1-decrypted", "com.apple.TestFlight_4.4.1-decrypted.ipa"),
+            "TestFlight",
+        )
 
 
 if __name__ == "__main__":
