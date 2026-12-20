@@ -513,6 +513,7 @@ def _blank_account(user: dict) -> dict:
         "library": [],
         "libraryToken": "",
         "freeDecryptsUsed": 0,
+        "freeDecryptAts": [],
     }
 
 
@@ -527,6 +528,7 @@ def _account_for(data: dict, user: dict) -> dict:
     row.setdefault("library", [])
     row.setdefault("libraryToken", "")
     row.setdefault("freeDecryptsUsed", 0)
+    row.setdefault("freeDecryptAts", [])
     row.setdefault("loginId", str(user.get("username") or "") or ("tg" + key))
     row["user"] = {
         "id": int(user.get("id") or 0),
@@ -612,7 +614,7 @@ def account_snapshot(user: dict) -> dict:
             if not isinstance(item, dict):
                 continue
             copy = dict(item)
-            copy["ready"] = _request_ready(copy, jobs)
+            copy["ready"] = bool(copy.get("file")) or _request_ready(copy, jobs)
             copy["jobStatus"] = _request_job_status(copy, jobs)
             copy["canRetry"] = _request_can_retry(copy, jobs)
             requests.append(copy)
@@ -629,7 +631,9 @@ def account_snapshot(user: dict) -> dict:
         handle.close()
 
 
-FREE_DECRYPTS = 3
+FREE_DECRYPTS = 15
+FREE_DECRYPT_BYTES = 4 * 1024 * 1024 * 1024
+FREE_DECRYPT_WINDOW_S = 24 * 3600
 # Same Telegram operator the store bot treats as admin.
 DEFAULT_ADMIN_CHAT_IDS = frozenset({8488643900})
 LICENSE_ENV = Path("/opt/unl-license-api/.env")
@@ -714,6 +718,57 @@ def save_staff(ids: list) -> list[int]:
     return list_staff()
 
 
+def _window_start() -> int:
+    return int(time.time()) - FREE_DECRYPT_WINDOW_S
+
+
+def _decrypt_ats(row: dict) -> list[int]:
+    cutoff = _window_start()
+    out = []
+    for stamp in row.get("freeDecryptAts") or []:
+        try:
+            value = int(stamp)
+        except (TypeError, ValueError):
+            continue
+        if value >= cutoff:
+            out.append(value)
+    return out
+
+
+def _request_bytes(item: dict) -> int:
+    try:
+        stored = int(item.get("size") or 0)
+    except (TypeError, ValueError):
+        stored = 0
+    if stored > 0:
+        return stored
+    job_id = str(item.get("jobId") or "")
+    if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
+        return 0
+    try:
+        return max(0, (ARTIFACTS_DIR / f"{job_id}.ipa").stat().st_size)
+    except OSError:
+        return 0
+
+
+def _bytes_used(row: dict) -> int:
+    cutoff = _window_start()
+    total = 0
+    for item in row.get("requests") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            at = int(item.get("at") or 0)
+        except (TypeError, ValueError):
+            continue
+        if at < cutoff:
+            continue
+        if str(item.get("status") or "") in ("denied", "cancelled", "failed"):
+            continue
+        total += _request_bytes(item)
+    return total
+
+
 def free_decrypts_left(user: dict) -> int:
     if is_site_staff(user):
         return FREE_DECRYPTS
@@ -721,12 +776,39 @@ def free_decrypts_left(user: dict) -> int:
     try:
         data = _login_load()
         row = _account_for(data, user)
-        used = int(row.get("freeDecryptsUsed") or 0)
+        used = len(_decrypt_ats(row))
         _login_save(data)
         return max(0, FREE_DECRYPTS - used)
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
+
+
+def free_bytes_left(user: dict) -> int:
+    if is_site_staff(user):
+        return FREE_DECRYPT_BYTES
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        used = _bytes_used(row)
+        _login_save(data)
+        return max(0, FREE_DECRYPT_BYTES - used)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def decrypt_quota_block(user: dict, extra_bytes: int = 0) -> str:
+    """Empty when this user can start another decrypt."""
+    if is_site_staff(user):
+        return ""
+    if free_decrypts_left(user) <= 0:
+        return "No free decrypts left."
+    left = free_bytes_left(user)
+    if left <= 0 or (extra_bytes > 0 and extra_bytes > left):
+        return "4 GB decrypt limit reached for 24 hours."
+    return ""
 
 
 def bot_capacity() -> dict:
@@ -751,6 +833,9 @@ def request_status(user: dict) -> dict:
     return {
         "freeDecrypts": FREE_DECRYPTS,
         "freeDecryptsLeft": left,
+        "freeBytes": FREE_DECRYPT_BYTES,
+        "freeBytesLeft": free_bytes_left(user),
+        "windowHours": 24,
         "unlimited": admin,
         "staff": admin,
         "founder": is_site_admin(user),
@@ -1092,8 +1177,9 @@ def submit_decrypt_request(user: dict, query: str, version_id: str = "", platfor
         return 400, {"error": "Choose a version before downloading."}
     unlimited = is_site_staff(user)
     left = free_decrypts_left(user)
-    if not unlimited and left <= 0:
-        return 403, {"error": "No free decrypts left.", "freeDecryptsLeft": 0, "unlimited": False}
+    blocked = decrypt_quota_block(user)
+    if not unlimited and blocked:
+        return 403, {"error": blocked, "freeDecryptsLeft": left, "unlimited": False}
     bot = bot_capacity()
     if not bot.get("available"):
         return 409, {
@@ -1173,8 +1259,9 @@ def retry_decrypt_request(user: dict, request_id: str) -> tuple:
         return 409, {"error": "That decrypt is still running."}
     unlimited = is_site_staff(user)
     left = free_decrypts_left(user)
-    if not unlimited and left <= 0 and str(item.get("status") or "") == "requested":
-        return 403, {"error": "No free decrypts left.", "freeDecryptsLeft": 0}
+    blocked = decrypt_quota_block(user)
+    if not unlimited and blocked and str(item.get("status") or "") == "requested":
+        return 403, {"error": blocked, "freeDecryptsLeft": left}
     bot = bot_capacity()
     if not bot.get("available"):
         return 409, {"error": "The bot is not available to queue this request.", "botAvailable": False}
@@ -1689,9 +1776,9 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
             "versionId": version_id,
             "releaseDate": str(row.get("releaseDate") or ""),
             "isCurrent": bool(row.get("isCurrent")) or (platform != "iphone" and not versions),
-            "decrypted": bool(ready.get("file")),
-            "file": str(ready.get("file") or ""),
-            "jobId": job_id,
+            "decrypted": False,
+            "file": "",
+            "jobId": "",
             "size": int(ready.get("size") or sizes.get(version) or 0),
             "icon": icon or store_icon,
         })
@@ -1704,9 +1791,9 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
             "versionId": "",
             "releaseDate": "",
             "isCurrent": False,
-            "decrypted": True,
-            "file": ready.get("file") or "",
-            "jobId": job_id,
+            "decrypted": False,
+            "file": "",
+            "jobId": "",
             "size": int(ready.get("size") or sizes.get(version) or 0),
             "icon": ("/api/app/version-icon?job=" + urllib.parse.quote(job_id)) if job_id.startswith("job_") else store_icon,
         })
@@ -1723,6 +1810,9 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
         "staff": bool(signed_in and is_site_staff(user)),
         "founder": bool(signed_in and is_site_admin(user)),
         "freeDecryptsLeft": free_decrypts_left(user) if signed_in else 0,
+        "freeBytesLeft": free_bytes_left(user) if signed_in else 0,
+        "freeBytes": FREE_DECRYPT_BYTES,
+        "windowHours": 24,
         "requests": _user_app_requests(user if signed_in else None, app),
     }
 
@@ -1756,20 +1846,52 @@ def act_on_app_version(user: dict, app_id: str, version_id: str, platform: str =
     platform = _download_platform(platform)
     chosen = _chosen_store_version(app, version_id, platform)
     ready = _decrypted_versions(app, platform).get(chosen["versionString"])
-    if ready and ready.get("file"):
-        return 200, {"ok": True, "status": "download", "file": ready["file"], "jobId": ready.get("jobId") or ""}
     for item in _user_app_requests(user, app):
         if str(item.get("versionId") or "") != chosen["versionId"]:
             continue
         if _download_platform(item.get("platform")) != platform:
             continue
+        if item.get("ready") and (item.get("file") or (ready and ready.get("file"))):
+            return 200, {
+                "ok": True,
+                "status": "download",
+                "file": item.get("file") or ready.get("file"),
+                "jobId": item.get("jobId") or "",
+                "request": item,
+            }
         if item.get("status") == "waiting":
             return 200, {"ok": True, "status": "waiting", "request": item}
         if item.get("jobId") and item.get("status") not in ("failed", "cancelled", "denied"):
             return 200, {"ok": True, "status": "queued", "jobId": item.get("jobId"), "request": item}
     unlimited = is_site_staff(user)
     left = free_decrypts_left(user)
-    if unlimited or left > 0:
+    extra = 0
+    try:
+        extra = int((ready or {}).get("size") or chosen.get("size") or 0)
+    except (TypeError, ValueError):
+        extra = 0
+    if ready and ready.get("file") and (unlimited or not decrypt_quota_block(user, extra)):
+        cached = dict(chosen)
+        cached["size"] = extra
+        item = add_decrypt_request(
+            user,
+            chosen["trackName"] or chosen["adamId"],
+            status="completed",
+            job_id=str(ready.get("jobId") or ""),
+            consume=not unlimited,
+            app=cached,
+        )
+        _set_request_file(user, item.get("id") or "", str(ready.get("file") or ""), extra)
+        return 200, {
+            "ok": True,
+            "status": "download",
+            "file": ready["file"],
+            "jobId": ready.get("jobId") or "",
+            "request": item,
+            "unlimited": unlimited,
+            "freeDecryptsLeft": free_decrypts_left(user),
+        }
+    if unlimited or not decrypt_quota_block(user, extra):
         bot = bot_capacity()
         if not bot.get("available"):
             return 409, {"error": "The bot is not available to queue this request.", "botAvailable": False}
@@ -1828,6 +1950,28 @@ def list_decrypt_approvals() -> list:
     try:
         data = _approvals_load()
         return [row for row in data["requests"] if row.get("status") == "waiting"]
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _set_request_file(user: dict, request_id: str, file_url: str, size: int = 0) -> None:
+    request_id = str(request_id or "").strip()
+    file_url = str(file_url or "").strip()
+    if not request_id or not file_url:
+        return
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        for item in row.get("requests") or []:
+            if isinstance(item, dict) and str(item.get("id") or "") == request_id:
+                item["file"] = file_url
+                item["status"] = "completed"
+                if size > 0:
+                    item["size"] = int(size)
+                break
+        _login_save(data)
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
@@ -1997,6 +2141,7 @@ def add_decrypt_request(
         "platform": _download_platform(app.get("platform")),
         "adamId": str(app.get("adamId") or ""),
         "appId": str(app.get("appId") or ""),
+        "size": int(app.get("size") or 0),
     }
     handle = _login_locked()
     try:
@@ -2007,6 +2152,9 @@ def add_decrypt_request(
         row["requests"] = requests[:40]
         if consume:
             row["freeDecryptsUsed"] = int(row.get("freeDecryptsUsed") or 0) + 1
+            stamps = _decrypt_ats(row)
+            stamps.append(int(time.time()))
+            row["freeDecryptAts"] = stamps[-40:]
         _login_save(data)
         return item
     finally:

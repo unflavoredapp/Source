@@ -16,7 +16,7 @@ Static pages for `ipalore.com` and the local `app_server.py` (hit counter, repo 
 - Ping, wake, and cancel go to the license API at `UNL_API_BASE` (default `http://127.0.0.1:3010`) with `UNL_ADMIN_TOKEN`. The website admin password stays separate from that token
 - The console refreshes every 15 seconds while it is open
 - Repo catalog loads a public https `repo.json` and lists apps. The fetch allows public addresses only
-- Optional abuse gate on the bot: `STORE_BOT_DECRYPT_LIMIT` + `STORE_BOT_DECRYPT_WINDOW_H` (default 24h)
+- Each signed-in user gets 15 decrypts and 4 GB every 24 hours. Staff stay unlimited. The bot uses the same limits (`STORE_BOT_DECRYPT_LIMIT`, `STORE_BOT_DECRYPT_BYTES`, `STORE_BOT_DECRYPT_WINDOW_H`).
 
 Public pages: `/` search and recent updates, `/apps` category browse, `/app?id=` detail with download, `/request` decrypt requests, `/library` personal library, and `/login`. `/api/apps` includes App Store genre, seller, rating, and screenshots. `/login` signs in with @iFetch_Bot: the site issues a one-time `start=login_` link, the bot confirms the Telegram account, and the page stores the session. After that, Settings can save a password for the same account. Requesting a decrypt requires that session.
 

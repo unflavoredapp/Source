@@ -504,16 +504,16 @@
     var app = appVersionState.app || {};
     if ($("detailSize")) $("detailSize").textContent = mb(row.size || app.size || app.storeSize);
     showDetailIcon(app, row);
-    if (row.decrypted && safeFile(row.file)) {
-      box.innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(row.file)) + "\">Download for free</a>";
-      return;
-    }
     var quota = appVersionState.quota || {};
     var requests = quota.requests || [];
     var mine = requests.filter(function (item) {
       return String(item.versionId || "") === String(row.versionId || "")
         && downloadPlatform(item.platform) === downloadPlatform(appVersionState.platform);
     })[0];
+    if (mine && mine.ready && safeFile(mine.file)) {
+      box.innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(mine.file)) + "\">Download for free</a>";
+      return;
+    }
     if (mine && mine.status === "waiting") {
       box.innerHTML = "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
       return;
@@ -527,12 +527,12 @@
       box.innerHTML = "<a class=\"download\" href=\"/login\">Log in to decrypt</a>";
       return;
     }
-    if (quota.unlimited || Number(quota.freeDecryptsLeft || 0) > 0) {
-      var left = quota.staff || quota.unlimited ? "Push this version to the phone worker" : (quota.freeDecryptsLeft + " decrypt" + (Number(quota.freeDecryptsLeft) === 1 ? "" : "s") + " left");
+    if (quota.unlimited || (Number(quota.freeDecryptsLeft || 0) > 0 && Number(quota.freeBytesLeft || 1) > 0)) {
+      var left = quota.staff || quota.unlimited ? "Push this version to the phone worker" : quotaHint(quota);
       var label = quota.staff || quota.unlimited ? "Push to phone" : "Decrypt";
       box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + label + "</button><p class=\"hint left\">" + esc(left) + "</p>";
     } else {
-      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">Request</button><p class=\"hint left\">No decrypts left. Staff will approve this request.</p>";
+      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">Request</button><p class=\"hint left\">" + esc(quotaHint(quota) || "No decrypts left.") + " Staff will approve this request.</p>";
     }
     var button = $("versionDecrypt");
     if (button) button.addEventListener("click", function () { startAppVersion(row); });
@@ -638,6 +638,10 @@
         if ($("versionAction")) {
           $("versionAction").innerHTML = "<p class=\"request-error\">" + esc((result.body && result.body.error) || "Could not start that version.") + "</p>";
         }
+        return;
+      }
+      if (result.body && result.body.status === "download" && safeFile(result.body.file) && $("versionAction")) {
+        $("versionAction").innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(result.body.file)) + "\">Download for free</a>";
         return;
       }
       loadAppVersions(app);
@@ -1041,6 +1045,14 @@
     });
   }
 
+  function quotaHint(data) {
+    data = data || {};
+    var decrypts = Number(data.freeDecryptsLeft || 0);
+    var bytes = Number(data.freeBytesLeft || 0);
+    var gb = (bytes / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, "");
+    return decrypts + " decrypt" + (decrypts === 1 ? "" : "s") + " left · " + gb + " GB left · 24 hours";
+  }
+
   function paintRequestStatus() {
     var status = $("requestStatus");
     if (!status) return;
@@ -1053,9 +1065,7 @@
         .then(function (res) { return res.json(); })
         .then(function (data) {
           var bot = data.botAvailable ? "Bot available" : "Bot unavailable";
-          var quota = data.unlimited
-            ? "Unlimited decrypts"
-            : (Number(data.freeDecryptsLeft || 0) + " free decrypt" + (Number(data.freeDecryptsLeft || 0) === 1 ? "" : "s") + " left");
+          var quota = data.unlimited ? "Unlimited decrypts" : quotaHint(data);
           status.hidden = false;
           status.textContent = bot + " · " + quota;
         })

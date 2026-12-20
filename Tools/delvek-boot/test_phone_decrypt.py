@@ -480,7 +480,7 @@ class PhoneDecryptTests(unittest.TestCase):
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(str(docs[0].document).endswith(".decrypted.ipa"))
-            self.assertTrue(any("⏱" in (m.text or "") for m in out if m.document or m.photo))
+            self.assertTrue(any("⏰" in (m.text or "") or "🕐" in (m.text or "") or "⏱" in (m.text or "") for m in out if m.document or m.photo))
             self.assertTrue(any(m.parse_mode == "HTML" for m in out))
 
     def test_bot_requires_pool_account_for_phone_path(self) -> None:
