@@ -596,6 +596,13 @@
     var source = String((user && (user.firstName || user.username)) || "U").replace(/[^A-Za-z0-9]/g, "");
     return (source.slice(0, 2) || "U").toUpperCase();
   }
+  function avatarHtml(user) {
+    var photo = String((user && user.photo) || "");
+    if (photo.indexOf("/api/account/avatar") === 0) {
+      return "<span class=\"avatar\"><img src=\"" + esc(photo) + "\" alt=\"\"></span>";
+    }
+    return "<span class=\"avatar\">" + esc(initials(user)) + "</span>";
+  }
 
   function closeMenu() {
     var menu = document.getElementById("accountMenu");
@@ -738,7 +745,15 @@
       var button = document.createElement("button");
       button.type = "button";
       button.className = "account-btn";
-      button.innerHTML = "<span class=\"avatar\">" + esc(initials(user)) + "</span>";
+      button.innerHTML = avatarHtml(user);
+      var photo = button.querySelector("img");
+      if (photo) {
+        photo.addEventListener("error", function () {
+          photo.remove();
+          var mark = button.querySelector(".avatar");
+          if (mark) mark.textContent = initials(user);
+        });
+      }
       button.setAttribute("aria-label", "Account");
       button.setAttribute("aria-haspopup", "true");
       button.addEventListener("click", function (event) {

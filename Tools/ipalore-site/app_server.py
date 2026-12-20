@@ -216,6 +216,8 @@ def _dedupe_key(row: dict) -> str:
 
 ICON_CACHE = DATA / "icon-cache.json"
 WEB_LOGIN_FILE = Path(os.environ.get("IPALORE_WEB_LOGIN") or (DATA / "web-login.json"))
+AVATAR_DIR = Path(os.environ.get("IPALORE_AVATARS") or (DATA / "avatars"))
+AVATAR_TTL_S = 24 * 3600
 APPROVALS_FILE = Path(os.environ.get("IPALORE_APPROVALS") or (DATA / "decrypt-approvals.json"))
 STAFF_FILE = Path(os.environ.get("IPALORE_STAFF") or (DATA / "staff.json"))
 VERSION_SIZE_CACHE = Path(os.environ.get("IPALORE_VERSION_SIZES") or (DATA / "version-sizes.json"))
@@ -380,6 +382,81 @@ def poll_web_login(code: str) -> tuple:
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
+
+
+def avatar_file(user_id: int) -> Path:
+    return AVATAR_DIR / f"{int(user_id)}.jpg"
+
+
+def _largest_profile_photo(payload: dict) -> str:
+    result = payload.get("result") if isinstance(payload, dict) else None
+    photos = result.get("photos") if isinstance(result, dict) else None
+    if not isinstance(photos, list) or not photos or not isinstance(photos[0], list):
+        return ""
+    best = ""
+    best_width = -1
+    for item in photos[0]:
+        if not isinstance(item, dict):
+            continue
+        file_id = str(item.get("file_id") or "")
+        try:
+            width = int(item.get("width") or 0)
+        except (TypeError, ValueError):
+            width = 0
+        if file_id and width >= best_width:
+            best = file_id
+            best_width = width
+    return best
+
+
+def ensure_user_avatar(user: dict) -> str:
+    try:
+        user_id = int(user.get("id") or 0)
+    except (TypeError, ValueError):
+        return ""
+    if user_id <= 0 or not BOT_TOKEN:
+        return ""
+    dest = avatar_file(user_id)
+    try:
+        fresh = dest.is_file() and dest.stat().st_size > 32 and (time.time() - dest.stat().st_mtime) < AVATAR_TTL_S
+    except OSError:
+        fresh = False
+    if not fresh:
+        try:
+            photos = tg_api("getUserProfilePhotos", {"user_id": user_id, "limit": 1}, timeout=8)
+            file_id = _largest_profile_photo(photos if isinstance(photos, dict) else {})
+            if file_id:
+                meta = tg_api("getFile", {"file_id": file_id}, timeout=8)
+                file_path = str(((meta or {}).get("result") or {}).get("file_path") or "")
+                if file_path and ".." not in file_path and not file_path.startswith("/"):
+                    url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_path}"
+                    with urllib.request.urlopen(url, timeout=12) as resp:
+                        data = resp.read(2_000_000)
+                    if data:
+                        AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+                        tmp = dest.with_suffix(".tmp")
+                        tmp.write_bytes(data)
+                        tmp.replace(dest)
+        except (urllib.error.URLError, TimeoutError, OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+            pass
+    try:
+        if dest.is_file() and dest.stat().st_size > 32:
+            return "/api/account/avatar?v=" + str(int(dest.stat().st_mtime))
+    except OSError:
+        return ""
+    return ""
+
+
+def public_web_user(user: dict) -> dict:
+    row = {
+        "id": int(user.get("id") or 0),
+        "username": str(user.get("username") or ""),
+        "firstName": str(user.get("firstName") or ""),
+    }
+    photo = ensure_user_avatar(user)
+    if photo:
+        row["photo"] = photo
+    return row
 
 
 def current_web_user(handler: BaseHTTPRequestHandler) -> dict:
@@ -2814,7 +2891,31 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(status, payload, cookie)
         if path in ("/api/login/me",):
             user = current_web_user(self)
-            return self._json(200, {"user": user or None})
+            return self._json(200, {"user": public_web_user(user) if user else None})
+        if path in ("/api/account/avatar",):
+            user = current_web_user(self)
+            if not user:
+                return self._json(401, {"error": "signed_out"})
+            try:
+                user_id = int(user.get("id") or 0)
+            except (TypeError, ValueError):
+                user_id = 0
+            dest = avatar_file(user_id) if user_id > 0 else None
+            try:
+                data = dest.read_bytes() if dest and dest.is_file() else b""
+            except OSError:
+                data = b""
+            if len(data) < 32:
+                return self._json(404, {"error": "not found"})
+            kind = "image/png" if data.startswith(b"\x89PNG") else "image/jpeg"
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=300")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path in ("/api/account",):
             user = current_web_user(self)
             if not user:
