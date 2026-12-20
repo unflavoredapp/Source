@@ -362,6 +362,15 @@ button, input { font: inherit; }
   color: #f2f2f7;
 }
 .device-line { margin-top: 2px; font-size: 12px; color: #d1d1d6; }
+.device-icons, .compat-line, #detailCompat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.banner-side .device-icons { justify-content: flex-end; }
+.device-icon { display: inline-flex; color: #d1d1d6; }
+#detailCompat { margin-top: 4px; }
+#detailCompat span { font-size: 16px; font-weight: 500; }
 .changelog {
   margin: 8px 0 14px;
   font-size: 13px;

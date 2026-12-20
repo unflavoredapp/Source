@@ -298,10 +298,12 @@
         (genre ? "<span>›</span><a href=\"/apps?genre=" + encodeURIComponent(genre) + "\">" + esc(genre) + "</a>" : "") +
         "<span>›</span><span class=\"here\">" + esc(app.title || "App") + "</span>";
     }
-    var shots = Array.isArray(app.screenshots) ? app.screenshots.filter(function (url) {
+    var startPlatform = downloadPlatform(app.platform);
+    appVersionState.platform = startPlatform;
+    var shots = startPlatform === "iphone" && Array.isArray(app.screenshots) ? app.screenshots.filter(function (url) {
       return String(url).indexOf("https://") === 0;
     }) : [];
-    var wash = shots[0] || iconOf(app);
+    var wash = (Array.isArray(app.screenshots) && app.screenshots[0]) || iconOf(app);
     var file = safeFile(app.file);
     var store = String(app.storeUrl || "");
     if (store.indexOf("https://") !== 0) store = "";
@@ -323,7 +325,7 @@
                 "<small>" + esc(ratings(app.ratingCount)) + "</small>" +
               "</div>" +
             "</div>" +
-            "<p class=\"device-line\" id=\"deviceLine\">" + esc((Array.isArray(app.devices) && app.devices.length) ? app.devices.join(" · ") : "iPhone · iPad") + "</p>" +
+            "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
           "</div>" +
         "</div>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
@@ -333,6 +335,7 @@
           "<button type=\"button\" data-platform=\"iphone\" class=\"on\">iOS</button>" +
           "<button type=\"button\" data-platform=\"appletv\">tvOS</button>" +
           "<button type=\"button\" data-platform=\"visionos\">visionOS</button>" +
+          "<button type=\"button\" data-platform=\"testflight\">TestFlight</button>" +
         "</div>" +
         "<div id=\"versionAction\">" +
           (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
@@ -346,13 +349,7 @@
           "<pre class=\"decrypt-log\" id=\"versionLog\"></pre>" +
         "</div>" +
       "</div>" +
-      (shots.length
-        ? "<div class=\"shots\">" + shots.map(function (url) {
-            return "<img alt=\"\" src=\"" + esc(url) + "\">";
-          }).join("") + "</div><div class=\"dots\">" + shots.map(function (_, i) {
-            return "<i" + (i === 0 ? " class=\"on\"" : "") + "></i>";
-          }).join("") + "</div>"
-        : "") +
+      "<div id=\"shotBlock\">" + shotMarkup(shots) + "</div>" +
       "<div class=\"facts\">" +
         "<div class=\"fact\"><b>REGIONS</b><strong>US</strong><span>App Store</span></div>" +
         "<div class=\"fact\"><b>SIZE</b><strong id=\"detailSize\">" + esc(mb(app.size || app.storeSize)) + "</strong><span>MB</span></div>" +
@@ -383,10 +380,64 @@
     return "iphone";
   }
 
+  function uiPlatform(value) {
+    var raw = String(value || "iphone").toLowerCase();
+    if (raw === "testflight" || raw === "tf") return "testflight";
+    return downloadPlatform(raw);
+  }
+
+  var DEVICE_ICONS = {
+    "iPhone": "M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 15h2",
+    "iPad": "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm5 15h2",
+    "iPod": "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zm1 3h6v7H9zm3 10.2a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2z",
+    "Apple TV": "M4 6h16v10H4zm5 12h6M12 16v2",
+    "Apple Vision": "M3 10c2.2-3 5-4.5 9-4.5S18.8 7 21 10c-1.2 3.2-3.4 5-6 5-1.2 0-2.2-.6-3-1.6C11.2 14.4 10.2 15 9 15c-2.6 0-4.8-1.8-6-5z",
+    "TestFlight": "M4 12l16-7-4 14-4-5-5-2zm8 2l2 5"
+  };
+
+  function deviceIcon(name) {
+    var path = DEVICE_ICONS[name] || DEVICE_ICONS.iPhone;
+    return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"" + path + "\"/></svg></span>";
+  }
+
+  function deviceIcons(names) {
+    return (names || []).map(deviceIcon).join("");
+  }
+
+  function shotMarkup(shots) {
+    if (!shots.length) return "";
+    return "<div class=\"shots\">" + shots.map(function (url) {
+      return "<img alt=\"\" src=\"" + esc(url) + "\">";
+    }).join("") + "</div><div class=\"dots\">" + shots.map(function (_, i) {
+      return "<i" + (i === 0 ? " class=\"on\"" : "") + "></i>";
+    }).join("") + "</div>";
+  }
+
+  function paintAppPresentation(app, presentation) {
+    var view = presentation || {};
+    var platform = uiPlatform(view.platform || appVersionState.platform);
+    var devices = Array.isArray(view.devices) && view.devices.length ? view.devices : (
+      platform === "appletv" ? ["Apple TV"]
+        : platform === "visionos" ? ["Apple Vision"]
+        : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
+        : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
+    );
+    if ($("deviceLine")) $("deviceLine").innerHTML = deviceIcons(devices);
+    if ($("detailCompat")) {
+      var compat = view.compat || (platform === "appletv" ? "tvOS" : platform === "visionos" ? "visionOS" : platform === "testflight" ? "TestFlight" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
+      $("detailCompat").innerHTML = deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
+    }
+    var shots = Array.isArray(view.screenshots) ? view.screenshots.filter(function (url) {
+      return String(url).indexOf("https://") === 0;
+    }) : [];
+    if ($("shotBlock") && (presentation || platform !== "iphone")) $("shotBlock").innerHTML = shotMarkup(shots);
+  }
+
   function platformLabel(value) {
-    var plat = downloadPlatform(value);
+    var plat = uiPlatform(value);
     if (plat === "appletv") return "tvOS";
     if (plat === "visionos") return "visionOS";
+    if (plat === "testflight") return "TestFlight";
     return "";
   }
 
@@ -516,20 +567,11 @@
     appVersionState.app = app;
     appVersionState.page = 1;
     paintPlatformPick($("appPlatformPick"), appVersionState.platform, function (platform) {
-      appVersionState.platform = downloadPlatform(platform);
+      appVersionState.platform = uiPlatform(platform);
       loadAppVersions(app);
     });
     var platformName = platformLabel(appVersionState.platform) || "iOS";
-    if ($("deviceLine")) {
-      $("deviceLine").textContent = appVersionState.platform === "appletv"
-        ? "Apple TV"
-        : (appVersionState.platform === "visionos" ? "Apple Vision" : ((Array.isArray(app.devices) && app.devices.length) ? app.devices.join(" · ") : "iPhone · iPad"));
-    }
-    if ($("detailCompat")) {
-      $("detailCompat").textContent = appVersionState.platform === "appletv"
-        ? "tvOS"
-        : (appVersionState.platform === "visionos" ? "visionOS" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
-    }
+    paintAppPresentation(app, null);
     if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">Loading " + platformName + " versions…</p>";
     if ($("versionQuota")) $("versionQuota").textContent = "";
     fetch("/api/app/versions?id=" + encodeURIComponent(app.id || "") + "&platform=" + encodeURIComponent(appVersionState.platform), { credentials: "same-origin" })
@@ -547,6 +589,7 @@
           return true;
         });
         appVersionState.quota = data;
+        paintAppPresentation(app, data.presentation || null);
         var current = appVersionState.versions.filter(function (row) { return row.versionString === app.version; })[0]
           || appVersionState.versions.filter(function (row) { return row.decrypted; })[0]
           || appVersionState.versions[0];
@@ -577,7 +620,7 @@
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: app.id, versionId: row.versionId, platform: appVersionState.platform })
+      body: JSON.stringify({ id: app.id, versionId: row.versionId, platform: downloadPlatform(appVersionState.platform) })
     }).then(function (res) {
       return res.json().then(function (body) { return { ok: res.ok, body: body }; });
     }).then(function (result) {

@@ -88,6 +88,33 @@ class PlatformRequestTest(unittest.TestCase):
         self.assertEqual(queued["jobId"], "job_tv")
         self.assertIn(b'"platform": "appletv"', captured["body"])
 
+    def test_tvos_presentation_uses_apple_tv_screenshots(self) -> None:
+        def fake_lookup(adam_id, entity="software"):
+            if entity == "tvSoftware":
+                return {
+                    "minimumOsVersion": "13.0",
+                    "appletvScreenshotUrls": ["https://example.com/tv.png"],
+                    "supportedDevices": ["AppleTV4-AppleTV4"],
+                }
+            return {
+                "minimumOsVersion": "17.0",
+                "screenshotUrls": ["https://example.com/phone.png"],
+                "supportedDevices": ["iPhone15-iPhone15", "iPadAir-iPadAir"],
+            }
+
+        app_server._PRESENTATION_CACHE.clear()
+        with mock.patch.object(app_server, "_itunes_result_by_id", side_effect=fake_lookup):
+            tv = app_server._platform_presentation("544007664", "appletv")
+            phone = app_server._platform_presentation("544007664", "iphone")
+            flight = app_server._platform_presentation("544007664", "iphone", True)
+        self.assertEqual(tv["devices"], ["Apple TV"])
+        self.assertEqual(tv["screenshots"], ["https://example.com/tv.png"])
+        self.assertEqual(tv["compat"], "tvOS 13.0+")
+        self.assertEqual(phone["devices"], ["iPhone", "iPad"])
+        self.assertEqual(phone["screenshots"], ["https://example.com/phone.png"])
+        self.assertEqual(flight["devices"][0], "TestFlight")
+        self.assertIn("TestFlight", flight["compat"])
+
     def test_tvos_library_versions_ignore_ios_decrypts(self) -> None:
         app = {
             "id": "job_youtube",

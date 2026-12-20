@@ -985,8 +985,13 @@ def lookup_request_app(user: dict, query: str, platform: str = "iphone") -> tupl
     }
 
 
-def _itunes_result_by_id(adam_id: str) -> dict:
-    query = "https://itunes.apple.com/lookup?country=us&id=" + urllib.parse.quote(adam_id)
+def _itunes_result_by_id(adam_id: str, entity: str = "software") -> dict:
+    query = (
+        "https://itunes.apple.com/lookup?country=us&id="
+        + urllib.parse.quote(adam_id)
+        + "&entity="
+        + urllib.parse.quote(entity or "software")
+    )
     try:
         with urllib.request.urlopen(query, timeout=6) as resp:
             payload = json.loads(resp.read().decode() or "{}")
@@ -1540,10 +1545,82 @@ def _version_sizes(track_id: str) -> dict:
     return sizes
 
 
+_PRESENTATION_CACHE: dict = {}
+
+
+def _device_families(result: dict) -> list:
+    devices = []
+    for item in result.get("supportedDevices") or []:
+        name = str(item or "")
+        family = ""
+        if name.startswith("iPhone"):
+            family = "iPhone"
+        elif name.startswith("iPad"):
+            family = "iPad"
+        elif name.startswith("iPod"):
+            family = "iPod"
+        elif name.startswith("AppleTV"):
+            family = "Apple TV"
+        elif name.startswith("AppleVision"):
+            family = "Apple Vision"
+        if family and family not in devices:
+            devices.append(family)
+    return devices
+
+
+def _platform_presentation(track_id: str, platform: str, testflight: bool = False) -> dict:
+    """Screenshots, devices, and OS text for the selected app-page platform."""
+    platform = _download_platform(platform)
+    key = (str(track_id), platform, bool(testflight))
+    cached = _PRESENTATION_CACHE.get(key)
+    if isinstance(cached, dict) and time.time() - float(cached.get("at") or 0) < 600:
+        return dict(cached["view"])
+    if platform == "appletv":
+        result = _itunes_result_by_id(track_id, "tvSoftware") if track_id else {}
+        shots = _https_list(result.get("appletvScreenshotUrls"))[:10]
+        devices = ["Apple TV"]
+        min_os = str(result.get("minimumOsVersion") or "").strip()
+        compat = f"tvOS {min_os}+" if min_os else "tvOS"
+    elif platform == "visionos":
+        result = _itunes_result_by_id(track_id) if track_id else {}
+        families = _device_families(result)
+        vision = "Apple Vision" in families
+        shots = _https_list(result.get("screenshotUrls"))[:10] if vision else []
+        devices = ["Apple Vision"]
+        min_os = str(result.get("minimumOsVersion") or "").strip() if vision else ""
+        compat = f"visionOS {min_os}+" if min_os else "visionOS"
+    else:
+        result = _itunes_result_by_id(track_id) if track_id else {}
+        shots = (_https_list(result.get("screenshotUrls")) + _https_list(result.get("ipadScreenshotUrls")))[:10]
+        devices = [name for name in _device_families(result) if name in ("iPhone", "iPad", "iPod")]
+        if testflight:
+            devices = ["TestFlight"] + devices
+        min_os = str(result.get("minimumOsVersion") or "").strip()
+        if testflight:
+            compat = f"TestFlight · iOS {min_os}+" if min_os else "TestFlight"
+        elif min_os and devices == ["iPhone"]:
+            compat = f"iOS {min_os}+"
+        elif min_os:
+            compat = f"iOS or iPadOS {min_os}+"
+        else:
+            compat = "iOS"
+    view = {
+        "platform": "testflight" if testflight else platform,
+        "devices": devices,
+        "screenshots": shots,
+        "minOs": min_os,
+        "compat": compat,
+    }
+    _PRESENTATION_CACHE[key] = {"at": time.time(), "view": dict(view)}
+    return view
+
+
 def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone") -> tuple:
     app = _library_row(app_id)
     if not app:
         return 404, {"error": "That IPA is not in the library."}
+    raw_platform = str(platform or "iphone").strip().lower()
+    testflight = raw_platform in ("testflight", "tf")
     platform = _download_platform(platform)
     track_id = str(app.get("trackId") or "").strip()
     store_versions = _store_versions(track_id, platform) if track_id else []
@@ -1598,7 +1675,8 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
         "ok": True,
         "appId": str(app.get("id") or ""),
         "trackId": track_id,
-        "platform": platform,
+        "platform": "testflight" if testflight else platform,
+        "presentation": _platform_presentation(track_id, platform, testflight),
         "versions": versions,
         "signedIn": signed_in,
         "unlimited": bool(signed_in and is_site_staff(user)),
