@@ -198,7 +198,8 @@ def _version_from_name(name: str) -> str:
 def _display_title(title: str, name: str) -> str:
     raw = (title or name or "App").strip()
     raw = re.sub(r"\.(ipa|tipa)$", "", raw, flags=re.I)
-    raw = re.sub(r"\[(?:ipaLore|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"\[(?:ipaLore|iFetch_Bot|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"^uN(?=[A-Za-z])", "", raw)
     raw = re.sub(r"-decrypted$", "", raw, flags=re.I).strip(" _-")
     raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+(?:-decrypted)?$", "", raw, flags=re.I).strip(" _-")
     raw = raw.replace("_", " ").strip()

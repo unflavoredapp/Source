@@ -754,14 +754,13 @@ module.exports = function mountWebDecryptWorker(deps) {
       .split(',')[0]
       .trim()
       .toLowerCase();
-    if (host.includes('ipalore.com') || !host) return '[ipaLore]';
     if (host.includes('delvek.bot')) return '[DELvEK.BoT]';
-    return '[ipaLore]';
+    return '[iFetch_Bot]';
   }
 
   /**
-   * ipaLore: `uNYouTube21.49.5[ipaLore].ipa` (uN + app + version + brand).
-   * Legacy Delvek host keeps `[DELvEK.BoT]`.
+   * ipaLore: `YouTube21.49.5[iFetch_Bot].ipa` (app + version + brand).
+   * Legacy Delvek host keeps `uN` + `[DELvEK.BoT]`.
    */
   function artifactDownloadName(job, brandTag = '') {
     const meta = (job && job.meta) || {};
@@ -770,9 +769,11 @@ module.exports = function mountWebDecryptWorker(deps) {
       .replace(/\.+$/g, '');
     const version = String(meta.versionString || '').replace(/[^\w.\-]+/g, '');
     const tag = String(brandTag || '');
-    if (tag) {
-      // e.g. uNYouTube21.49.5[ipaLore].ipa
+    if (tag === '[DELvEK.BoT]') {
       return `uN${app}${version}${tag}.ipa`;
+    }
+    if (tag) {
+      return `${app || 'app'}${version}[iFetch_Bot].ipa`;
     }
     let name = meta.fileName
       ? String(meta.fileName)
@@ -786,7 +787,20 @@ module.exports = function mountWebDecryptWorker(deps) {
   }
 
   function brandedWebIpaName(job) {
-    return artifactDownloadName(job, '[DELvEK.BoT]');
+    return artifactDownloadName(job, '[iFetch_Bot]');
+  }
+
+  function stampDecryptedBy(ipaPath) {
+    const script = path.join(__dirname, 'scripts', 'stamp_ifetch_plist.py');
+    if (!fs.existsSync(script) || !fs.existsSync(ipaPath)) {
+      throw new Error('stamp_ifetch_plist unavailable');
+    }
+    execFileSync('python3', [script, ipaPath], {
+      encoding: 'utf8',
+      timeout: 180000,
+      maxBuffer: 2 * 1024 * 1024
+    });
+    return fs.statSync(ipaPath).size;
   }
 
   /** Swap phone upload names (…-decrypted.ipa) for the public uN… brand name. */
@@ -1934,6 +1948,30 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
 
     const verification = verify.ok === true ? 'clean' : (verify.skipped ? 'skipped' : 'clean');
+    try {
+      bytes = stampDecryptedBy(dest);
+    } catch (err) {
+      try { fs.unlinkSync(dest); } catch (_) {}
+      const failMsg = 'Could not write decrypted-by credit · ' + String(err && err.message || err);
+      job.meta = {
+        ...(job.meta || {}),
+        artifactReady: false,
+        fileName: safeName,
+        fileBytes: bytes,
+        uploadedAt: now,
+        progressMessage: failMsg,
+        verification: 'failed',
+        verificationSummary: failMsg
+      };
+      job.status = 'failed';
+      job.phase = 'verify_failed';
+      job.error = failMsg;
+      job.updatedAt = now;
+      job.history.push({ at: now, phase: 'verify_failed', status: 'failed', message: failMsg, percent: 99 });
+      db.jobs[id] = job;
+      saveDb(db);
+      return { error: 'stamp_failed', message: failMsg, status: 422, job: publicJobView(job) };
+    }
     job.meta = {
       ...(job.meta || {}),
       artifactReady: true,

@@ -109,7 +109,7 @@ class Outgoing:
 
 
 def brand_tag() -> str:
-    # Override per deploy: STORE_BOT_BRAND=ipaLore on the ipaLore VPS copy;
+    # Override per deploy: STORE_BOT_BRAND=iFetch_Bot on the ipaLore VPS copy;
     # existing XIPAgent hosts keep STORE_BOT_BRAND=XIPAgent (or this default).
     return (os.environ.get("STORE_BOT_BRAND") or "XIPAgent").strip() or "XIPAgent"
 
