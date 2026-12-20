@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ipaLore — Decrypted</title>
-  <meta name="description" content="Search decrypted IPAs from iFetch web decrypt and the ipaLore channel.">
+  <meta name="description" content="Decrypted IPAs from iFetch and the ipaLore channel.">
   <link rel="icon" href="/icon.png?v=ifetch" type="image/png">
   <link rel="apple-touch-icon" href="/icon.png?v=ifetch">
   <style>
@@ -23,178 +23,128 @@
       -webkit-font-smoothing: antialiased;
       overflow: hidden;
     }
-    .page {
-      height: 100vh;
-      height: 100dvh;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
+    .page { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
     .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      display: flex;
-      align-items: center;
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; flex-wrap: wrap;
       gap: clamp(1rem, 4vw, 2.25rem);
       flex-shrink: 0;
       padding: 14px var(--bar-pad);
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(0,0,0,0.72);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
       font-size: clamp(11px, 2.4vw, 13px);
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
+      letter-spacing: 0.16em; text-transform: uppercase;
     }
     .topbar a { color: var(--muted); text-decoration: none; }
     .topbar a:hover { color: #cfcfcf; }
     .topbar a.active { color: #fff; }
     .content {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      overflow-x: hidden;
+      flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
       -webkit-overflow-scrolling: touch;
-      padding: 22px var(--bar-pad) 72px;
+      padding: 12px var(--bar-pad) 28px;
     }
-    .hero {
-      max-width: 720px;
-      margin: 0 auto 28px;
-      text-align: center;
-    }
-    .hero h1 {
-      margin: 0 0 8px;
-      font-size: clamp(1.4rem, 4vw, 2rem);
-      letter-spacing: 0.08em;
-      font-weight: 600;
-    }
-    .hero p {
-      margin: 0 0 16px;
+    .lead {
+      margin: 0 0 1rem;
       color: var(--muted);
-      font-size: 0.82rem;
-      line-height: 1.5;
-    }
-    .find {
-      display: flex;
-      gap: 8px;
-      border: 1px solid rgba(255,255,255,0.12);
-      border-radius: 14px;
-      padding: 8px;
-      background: #101012;
-    }
-    .find input {
-      flex: 1;
-      min-width: 0;
-      border: 0;
-      background: transparent;
-      color: #fff;
-      font: inherit;
-      font-size: 0.92rem;
-      padding: 8px 10px;
-      outline: none;
-    }
-    .find a, .request a {
-      color: #04140a;
-      background: var(--line);
-      text-decoration: none;
-      font-weight: 700;
-      border-radius: 10px;
-      padding: 10px 12px;
-      white-space: nowrap;
-      font-size: 0.78rem;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-    }
-    .section-label {
-      margin: 0 0 12px;
-      color: var(--muted);
-      font-size: 0.72rem;
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
-    }
-    .status, .library, .request { margin-left: auto; margin-right: auto; max-width: 980px; }
-    .library { margin-bottom: 28px; }
-    .list { display: grid; gap: 8px; }
-    .row, .card {
-      display: grid;
-      grid-template-columns: 52px minmax(0, 1fr) auto;
-      gap: 12px;
-      align-items: center;
-      padding: 10px;
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 14px;
-      background: #0c0c0d;
-      color: inherit;
-      text-decoration: none;
-    }
-    .row:hover, .card:hover { border-color: rgba(57, 255, 138, 0.45); }
-    .icon {
-      width: 52px;
-      height: 52px;
-      border-radius: 12px;
-      object-fit: cover;
-      background: #1a1a1c;
-    }
-    .icon.fallback {
-      display: grid;
-      place-items: center;
-      color: var(--line);
-      font-size: 1.1rem;
-      font-weight: 700;
-    }
-    .name {
-      margin: 0;
-      color: #fff;
-      font-size: 0.95rem;
-      line-height: 1.3;
-      word-break: break-word;
-    }
-    .meta {
-      margin: 4px 0 0;
-      color: var(--muted);
-      font-size: 0.72rem;
-      letter-spacing: 0.04em;
-    }
-    .get {
-      color: var(--line);
       font-size: 0.72rem;
       letter-spacing: 0.12em;
       text-transform: uppercase;
     }
-    .grid { display: grid; gap: 8px; }
-    .empty, .status {
+    .lead a { color: var(--line); text-decoration: none; }
+    .list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.75rem 0.85rem;
+    }
+    .row {
+      position: relative;
+      display: grid;
+      grid-template-columns: 40px minmax(0, 1fr);
+      grid-template-rows: auto auto;
+      column-gap: 0.55rem;
+      row-gap: 0.12rem;
+      align-items: start;
+      padding: 0.55rem 3.2rem 0.55rem 0;
+      text-decoration: none;
+      color: inherit;
+      min-width: 0;
+    }
+    .row:hover .name { color: var(--line); }
+    .app-icon {
+      grid-row: 1 / span 2;
+      width: 40px; height: 40px; border-radius: 10px;
+      object-fit: cover; background: #111;
+    }
+    .name {
+      margin: 0;
+      font-size: 0.78rem;
+      letter-spacing: 0.03em;
+      color: #fff;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .meta {
+      margin: 0;
       color: var(--muted);
-      font-size: 0.85rem;
-      line-height: 1.5;
+      font-size: 0.58rem;
+      letter-spacing: 0.04em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .request {
-      max-width: 980px;
-      margin: 0 auto;
-      padding: 16px;
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 14px;
-    }
-    .request p { margin: 0 0 12px; color: var(--fg); font-size: 0.85rem; line-height: 1.5; }
-    .bottombar {
-      position: sticky;
-      bottom: 0;
-      z-index: 20;
-      display: flex;
-      justify-content: flex-end;
-      padding: 14px var(--bar-pad) calc(14px + env(safe-area-inset-bottom, 0px));
-      font-size: clamp(12px, 2.6vw, 15px);
-      letter-spacing: 0.16em;
+    .version {
+      position: absolute;
+      right: 0;
+      bottom: 0.45rem;
+      color: var(--muted);
+      font-size: 0.58rem;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
+      white-space: nowrap;
     }
-    .users { margin: 0; color: var(--muted); }
+    .empty { color: var(--muted); letter-spacing: 0.08em; font-size: 0.85rem; }
+    .bottombar {
+      position: sticky; bottom: 0; z-index: 20;
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 1rem; flex-shrink: 0;
+      padding: 14px var(--bar-pad) calc(14px + env(safe-area-inset-bottom, 0px));
+      background: transparent;
+      font-size: clamp(12px, 2.6vw, 15px);
+      letter-spacing: 0.16em; text-transform: uppercase;
+    }
+    .search-wrap {
+      display: block; min-width: 0; flex: 1; max-width: min(360px, 55%);
+      transition: max-width 0.25s ease;
+    }
+    .search-wrap.is-expanded { max-width: none; flex: 1 1 auto; }
+    .search-input {
+      width: 100%; background: transparent; border: 0; border-radius: 0;
+      color: #fff; font: inherit; font-size: inherit;
+      letter-spacing: 0.16em; text-transform: uppercase;
+      padding: 0; outline: none; caret-color: var(--line);
+    }
+    .search-input::placeholder { color: var(--muted); letter-spacing: 0.16em; text-transform: uppercase; opacity: 1; }
+    .users {
+      margin: 0; color: var(--muted); opacity: 0;
+      transition: opacity .25s ease;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .users.ready { opacity: 1; }
+    .users.is-hidden { opacity: 0 !important; width: 0; max-width: 0; overflow: hidden; }
     .users strong { color: #fff; font-weight: 600; margin-right: 0.4em; }
+    @media (min-width: 900px) {
+      .app-icon { width: 44px; height: 44px; }
+      .name { font-size: 0.88rem; }
+      .meta, .version { font-size: 0.62rem; }
+    }
     @media (max-width: 640px) {
-      .topbar { gap: 1rem; font-size: 11px; letter-spacing: 0.1em; padding: 12px 18px; flex-wrap: wrap; }
-      .content { padding: 16px 18px 20px; }
-      .row, .card { grid-template-columns: 44px minmax(0, 1fr); }
-      .icon { width: 44px; height: 44px; }
-      .get { display: none; }
-      .find { flex-direction: column; }
+      .topbar { gap: 1rem; font-size: 11px; letter-spacing: 0.1em; padding: 12px 18px; }
+      .bottombar { font-size: 12px; letter-spacing: 0.12em; padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px)); }
+      .content { padding: 10px 18px 20px; }
+      .list { gap: 0.65rem 0.7rem; }
+      .app-icon { width: 36px; height: 36px; border-radius: 9px; }
+      .row { grid-template-columns: 36px minmax(0, 1fr); padding-right: 2.6rem; }
+      .name { font-size: 0.72rem; }
+      .meta, .version { font-size: 0.54rem; }
+      .search-wrap { max-width: 64%; }
     }
   </style>
 </head>
@@ -208,31 +158,15 @@
     </nav>
 
     <div class="content">
-      <header class="hero">
-        <h1>Decrypted</h1>
-        <p>Search the library by app name, version, or file. If it is not here, decrypt it.</p>
-        <form class="find" id="searchForm" role="search">
-          <input id="searchInput" type="search" placeholder="Name, version, or App Store app" aria-label="Search decrypted apps" autocomplete="off">
-          <a href="/decrypt">Decrypt</a>
-        </form>
-      </header>
-
-      <p class="status" id="status">Loading…</p>
-
-      <section class="library">
-        <h2 class="section-label">Library</h2>
-        <div class="grid" id="grid"></div>
-        <p class="empty" id="empty" hidden>No decrypted apps match that search.</p>
-      </section>
-
-      <section class="request">
-        <h2 class="section-label">Request a decrypt</h2>
-        <p>Search the App Store on the decrypt page, pick a version, and the finished IPA is added here.</p>
-        <a href="/decrypt">Open web decrypt</a>
-      </section>
+      <p class="lead"><span id="status">Loading</span> · <a href="/decrypt">Web decrypt</a></p>
+      <div class="list" id="list"></div>
+      <p class="empty" id="empty" hidden>No matches.</p>
     </div>
 
     <footer class="bottombar">
+      <form class="search-wrap" id="searchForm" action="#" method="get" role="search">
+        <input class="search-input" id="searchInput" name="q" type="search" placeholder="Search" aria-label="Search" autocomplete="off" spellcheck="false">
+      </form>
       <p class="users" id="usersLine"><strong id="users">—</strong>registered users</p>
     </footer>
   </div>
@@ -255,98 +189,88 @@
         var t = Number(unix) || 0;
         if (!t) return '';
         var sec = Math.max(0, Math.round(Date.now() / 1000 - t));
-        if (sec < 60) return 'just now';
-        if (sec < 3600) return Math.floor(sec / 60) + ' min ago';
-        if (sec < 86400) return Math.floor(sec / 3600) + ' hr ago';
-        var days = Math.floor(sec / 86400);
-        if (days < 30) return days + (days === 1 ? ' day ago' : ' days ago');
-        var months = Math.floor(days / 30);
-        return months + (months === 1 ? ' month ago' : ' months ago');
+        if (sec < 3600) return Math.max(1, Math.floor(sec / 60)) + 'm';
+        if (sec < 86400) return Math.floor(sec / 3600) + 'h';
+        return Math.floor(sec / 86400) + 'd';
       }
 
       function safeFile(url) {
         var value = String(url || '');
         if (value.indexOf('/files/') === 0 || value.indexOf('/v1/web/decrypt/') === 0) return value;
-        return '';
+        return '#';
       }
 
-      function iconNode(app) {
-        if (app.icon && String(app.icon).indexOf('https://') === 0) {
-          var img = document.createElement('img');
-          img.className = 'icon';
-          img.src = app.icon;
-          img.alt = '';
-          return img;
-        }
-        var mark = document.createElement('div');
-        mark.className = 'icon fallback';
-        mark.textContent = String(app.title || app.name || '?').slice(0, 1).toUpperCase();
-        return mark;
-      }
-
-      function row(app, className) {
-        var href = safeFile(app.file);
-        var el = document.createElement(href ? 'a' : 'div');
-        el.className = className;
-        if (href) {
-          el.href = href;
-          el.setAttribute('download', '');
-        }
-        el.appendChild(iconNode(app));
-        var copy = document.createElement('div');
-        var name = document.createElement('p');
-        name.className = 'name';
-        name.textContent = app.title || app.name || 'App';
-        var meta = document.createElement('p');
-        meta.className = 'meta';
-        meta.textContent = [app.version ? ('v' + app.version) : '', fmtBytes(app.size), ago(app.date)]
-          .filter(Boolean).join(' · ');
-        copy.appendChild(name);
-        copy.appendChild(meta);
-        el.appendChild(copy);
-        var get = document.createElement('span');
-        get.className = 'get';
-        get.textContent = 'Download';
-        el.appendChild(get);
-        return el;
-      }
-
-      function matches(app, q) {
-        if (!q) return true;
-        var blob = [app.title, app.name, app.version, app.bundleId, app.caption].join(' ').toLowerCase();
-        return blob.indexOf(q) >= 0;
-      }
-
-      function render() {
-        var q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
-        var list = all.filter(function (app) { return matches(app, q); });
-        var grid = document.getElementById('grid');
+      function render(list) {
+        var root = document.getElementById('list');
         var empty = document.getElementById('empty');
-        grid.innerHTML = '';
+        root.innerHTML = '';
         document.getElementById('status').textContent = list.length + (list.length === 1 ? ' app' : ' apps');
-        if (!list.length) {
-          empty.hidden = false;
-          return;
-        }
-        empty.hidden = true;
-        list.forEach(function (app) { grid.appendChild(row(app, 'row')); });
+        empty.hidden = list.length > 0;
+        list.forEach(function (app) {
+          var el = document.createElement('a');
+          el.className = 'row';
+          el.href = safeFile(app.file);
+          el.setAttribute('download', '');
+          var img = document.createElement('img');
+          img.className = 'app-icon';
+          img.alt = '';
+          img.loading = 'lazy';
+          img.referrerPolicy = 'no-referrer';
+          img.src = (app.icon && String(app.icon).indexOf('https://') === 0) ? app.icon : '/icon.png';
+          img.onerror = function () { this.src = '/icon.png'; };
+          var name = document.createElement('p');
+          name.className = 'name';
+          name.textContent = app.title || app.name || 'App';
+          var meta = document.createElement('p');
+          meta.className = 'meta';
+          meta.textContent = [fmtBytes(app.size), ago(app.date)].filter(Boolean).join(' · ');
+          var version = document.createElement('span');
+          version.className = 'version';
+          version.textContent = app.version ? ('v' + app.version) : '';
+          el.appendChild(img);
+          el.appendChild(name);
+          el.appendChild(meta);
+          el.appendChild(version);
+          root.appendChild(el);
+        });
+      }
+
+      function applySearch() {
+        var q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+        if (!q) return render(all);
+        render(all.filter(function (app) {
+          var blob = [app.title, app.name, app.version, app.bundleId].join(' ').toLowerCase();
+          return blob.indexOf(q) >= 0;
+        }));
       }
 
       fetch('/api/apps').then(function (r) { return r.json(); }).then(function (data) {
         all = data.apps || [];
-        render();
+        applySearch();
       }).catch(function () {
         document.getElementById('status').textContent = 'Unavailable';
         document.getElementById('empty').hidden = false;
       });
       fetch('/api/hit', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
         document.getElementById('users').textContent = fmt(d.registered_users || 0);
+        document.getElementById('usersLine').classList.add('ready');
       }).catch(function () {});
-      document.getElementById('searchInput').addEventListener('input', render);
+      document.getElementById('searchInput').addEventListener('input', applySearch);
       document.getElementById('searchForm').addEventListener('submit', function (e) {
         e.preventDefault();
-        render();
+        applySearch();
       });
+      var input = document.getElementById('searchInput');
+      var users = document.getElementById('usersLine');
+      var wrap = document.getElementById('searchForm');
+      function syncExpand() {
+        var active = document.activeElement === input || !!(input.value || '').trim();
+        users.classList.toggle('is-hidden', active);
+        wrap.classList.toggle('is-expanded', active);
+      }
+      input.addEventListener('focus', syncExpand);
+      input.addEventListener('blur', function () { setTimeout(syncExpand, 120); });
+      input.addEventListener('input', syncExpand);
     })();
   </script>
 </body>
