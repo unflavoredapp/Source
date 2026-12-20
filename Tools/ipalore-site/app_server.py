@@ -574,6 +574,30 @@ def _request_ready(item: dict, jobs: dict) -> bool:
         return False
 
 
+def _request_job_status(item: dict, jobs: dict) -> str:
+    job_id = str(item.get("jobId") or "")
+    job = jobs.get(job_id) if job_id else None
+    if not isinstance(job, dict):
+        return ""
+    return str(job.get("status") or "")
+
+
+def _request_can_retry(item: dict, jobs: dict) -> bool:
+    if _request_ready(item, jobs):
+        return False
+    status = str(item.get("status") or "")
+    if status in ("waiting", "denied"):
+        return False
+    if not (item.get("versionId") or item.get("versionString")):
+        return False
+    if not (item.get("adamId") or item.get("query") or item.get("trackName")):
+        return False
+    job_status = _request_job_status(item, jobs)
+    if not job_status:
+        return True
+    return job_status in ("failed", "cancelled", "completed")
+
+
 def account_snapshot(user: dict) -> dict:
     handle = _login_locked()
     try:
@@ -587,6 +611,8 @@ def account_snapshot(user: dict) -> dict:
                 continue
             copy = dict(item)
             copy["ready"] = _request_ready(copy, jobs)
+            copy["jobStatus"] = _request_job_status(copy, jobs)
+            copy["canRetry"] = _request_can_retry(copy, jobs)
             requests.append(copy)
         return {
             "user": row["user"],
@@ -936,6 +962,79 @@ def submit_decrypt_request(user: dict, query: str, version_id: str = "") -> tupl
         "unlimited": unlimited,
         "botAvailable": True,
     }
+
+
+def _owned_request(user: dict, request_id: str) -> dict:
+    request_id = str(request_id or "").strip()
+    if not request_id:
+        return {}
+    for item in account_snapshot(user).get("requests") or []:
+        if isinstance(item, dict) and str(item.get("id") or "") == request_id:
+            return item
+    return {}
+
+
+def _resolve_retry_version(item: dict) -> dict:
+    query = str(item.get("adamId") or item.get("query") or item.get("trackName") or "").strip()
+    if not query:
+        raise ValueError("This request has no app to push.")
+    app = resolve_request_app(query)
+    version_id = str(item.get("versionId") or "").strip()
+    version = str(item.get("versionString") or "").strip()
+    chosen = None
+    for row in app.get("versions") or []:
+        if version_id and str(row.get("versionId") or "") == version_id:
+            chosen = row
+            break
+        if not version_id and version and str(row.get("versionString") or "") == version:
+            chosen = row
+            break
+    if not chosen:
+        raise ValueError("That version is not available for this app.")
+    app["versionId"] = chosen["versionId"]
+    app["versionString"] = chosen["versionString"]
+    return app
+
+
+def retry_decrypt_request(user: dict, request_id: str) -> tuple:
+    item = _owned_request(user, request_id)
+    if not item:
+        return 404, {"error": "That request is not on this account."}
+    if item.get("ready"):
+        return 409, {"error": "That decrypt is already finished."}
+    if not item.get("canRetry"):
+        return 409, {"error": "That decrypt is still running."}
+    unlimited = is_site_staff(user)
+    left = free_decrypts_left(user)
+    if not unlimited and left <= 0 and str(item.get("status") or "") == "requested":
+        return 403, {"error": "No free decrypts left.", "freeDecryptsLeft": 0}
+    bot = bot_capacity()
+    if not bot.get("available"):
+        return 409, {"error": "The bot is not available to queue this request.", "botAvailable": False}
+    try:
+        app = _resolve_retry_version(item)
+        queued = queue_owner_decrypt(app)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+    job_id = str(queued.get("jobId") or "")
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        for saved in row.get("requests") or []:
+            if isinstance(saved, dict) and str(saved.get("id") or "") == str(item.get("id") or ""):
+                saved["status"] = "queued"
+                saved["jobId"] = job_id
+                saved["versionId"] = app.get("versionId") or saved.get("versionId") or ""
+                saved["versionString"] = app.get("versionString") or saved.get("versionString") or ""
+                saved["adamId"] = app.get("adamId") or saved.get("adamId") or ""
+                saved["at"] = int(time.time())
+                break
+        _login_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+    return 200, {"ok": True, "status": "queued", "jobId": job_id, "requestId": item.get("id")}
 
 
 def account_job(user: dict, job_id: str) -> tuple:
@@ -3014,6 +3113,9 @@ class Handler(BaseHTTPRequestHandler):
                         status, payload = submit_decrypt_request(user, body.get("query"), body.get("versionId"))
                     else:
                         status, payload = lookup_request_app(user, body.get("query"))
+                    return self._json(status, payload)
+                if path == "/api/account/request-retry":
+                    status, payload = retry_decrypt_request(user, body.get("id"))
                     return self._json(status, payload)
                 if path == "/api/account/app-version":
                     status, payload = act_on_app_version(user, body.get("id"), body.get("versionId"))

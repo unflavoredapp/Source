@@ -1309,13 +1309,45 @@
     return match ? appHref(match) : "";
   }
   function requestStateLabel(item) {
+    if (item && item.ready) return "Finished";
+    var job = String((item && item.jobStatus) || "").toLowerCase();
     var status = String((item && item.status) || "").toLowerCase();
-    if (status === "queued") return "Queued";
+    if (job === "failed" || job === "cancelled" || status === "failed" || status === "cancelled") return "Failed";
+    if (item && item.jobId && !job) return "Stopped";
+    if (status === "queued" || job === "running" || job === "queued" || job === "claimed") return "Decrypting";
     if (status === "waiting") return "Waiting";
     if (status === "denied") return "Denied";
-    if (status === "failed" || status === "cancelled") return "Failed";
-    if (status === "completed") return "Ready";
     return "Requested";
+  }
+  function requestStateClass(item) {
+    if (item && item.ready) return "completed";
+    if (item && item.canRetry) return "failed";
+    return String((item && item.status) || "requested").toLowerCase();
+  }
+  function pushRequestAgain(button) {
+    var id = button.getAttribute("data-retry") || "";
+    if (!id) return;
+    button.disabled = true;
+    button.textContent = "Pushing…";
+    fetch("/api/account/request-retry", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: id })
+    }).then(function (res) {
+      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+    }).then(function (result) {
+      if (!result.ok) {
+        button.disabled = false;
+        button.textContent = "Push again";
+        button.title = (result.body && result.body.error) || "Could not push that decrypt again.";
+        return;
+      }
+      renderRequests();
+    }).catch(function () {
+      button.disabled = false;
+      button.textContent = "Push again";
+    });
   }
   function renderRequests() {
     requireAccount(function () {
@@ -1336,10 +1368,16 @@
             var label = item.trackName || item.query || "Request";
             var version = item.versionString ? String(item.versionString) : "";
             var meta = [version, ago(item.at)].filter(Boolean).join(" · ");
+            var action = "";
+            if (item.ready && item.jobId) {
+              action = "<a class=\"request-action\" href=\"/v1/web/decrypt/" + encodeURIComponent(item.jobId) + "/download\">Download</a>";
+            } else if (item.canRetry) {
+              action = "<button class=\"request-action\" type=\"button\" data-retry=\"" + esc(item.id || "") + "\">Push again</button>";
+            }
             var body =
               "<img data-fallback src=\"" + esc(requestIcon(item)) + "\" alt=\"\">" +
               "<span><strong>" + esc(label) + "</strong><small>" + esc(meta) + "</small></span>" +
-              "<em class=\"request-state " + esc(String(item.status || "requested").toLowerCase()) + "\">" + esc(state) + "</em>";
+              "<span class=\"request-side\"><em class=\"request-state " + esc(requestStateClass(item)) + "\">" + esc(state) + "</em>" + action + "</span>";
             var href = requestPageHref(item);
             if (href) {
               return "<a class=\"request-item\" href=\"" + esc(href) + "\">" + body + "</a>";
@@ -1347,6 +1385,16 @@
             return "<div class=\"request-item\">" + body + "</div>";
           }).join("");
           bindIconFallback(root);
+          root.querySelectorAll("[data-retry]").forEach(function (button) {
+            button.addEventListener("click", function (event) {
+              event.preventDefault();
+              event.stopPropagation();
+              pushRequestAgain(button);
+            });
+          });
+          root.querySelectorAll(".request-action").forEach(function (link) {
+            link.addEventListener("click", function (event) { event.stopPropagation(); });
+          });
         }
         if ($("requestsEmpty")) {
           $("requestsEmpty").hidden = list.length > 0;
