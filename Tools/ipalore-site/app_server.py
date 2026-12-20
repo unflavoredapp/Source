@@ -1580,6 +1580,18 @@ def _store_record(result: dict) -> dict:
     if not store_url.startswith("https://"):
         store_url = ""
     screenshots = _https_list(result.get("screenshotUrls")) + _https_list(result.get("ipadScreenshotUrls"))
+    devices = []
+    for item in result.get("supportedDevices") or []:
+        name = str(item or "")
+        family = ""
+        if name.startswith("iPhone"):
+            family = "iPhone"
+        elif name.startswith("iPad"):
+            family = "iPad"
+        elif name.startswith("iPod"):
+            family = "iPod"
+        if family and family not in devices:
+            devices.append(family)
     return {
         "icon": _https_icon(result.get("artworkUrl512") or result.get("artworkUrl100") or ""),
         "bundleId": str(result.get("bundleId") or "").strip(),
@@ -1592,6 +1604,8 @@ def _store_record(result: dict) -> dict:
         "minOs": str(result.get("minimumOsVersion") or "").strip(),
         "storeUrl": store_url,
         "storeSize": store_size,
+        "releaseNotes": str(result.get("releaseNotes") or "").strip(),
+        "devices": devices,
     }
 
 
@@ -1602,7 +1616,7 @@ def _store_for(row: dict, cache: dict) -> dict:
     if not key:
         return {}
     cached = cache.get(key)
-    if isinstance(cached, dict) and (cached.get("trackId") or cached.get("genre") or cached.get("seller")):
+    if isinstance(cached, dict) and (cached.get("trackId") or cached.get("genre") or cached.get("seller")) and "releaseNotes" in cached:
         return cached
     record = _store_record(_itunes_result(bundle_id, title))
     if not record and isinstance(cached, str) and cached:
@@ -1630,6 +1644,8 @@ def _apply_store(row: dict, cache: dict) -> None:
     row["minOs"] = str(store.get("minOs") or "")
     row["storeUrl"] = str(store.get("storeUrl") or "")
     row["storeSize"] = int(store.get("storeSize") or 0)
+    row["releaseNotes"] = str(store.get("releaseNotes") or "")
+    row["devices"] = list(store.get("devices") or [])
 
 
 def library_apps() -> list:
