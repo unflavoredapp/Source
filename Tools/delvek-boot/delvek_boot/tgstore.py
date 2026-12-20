@@ -10,8 +10,10 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import plistlib
 import queue
 import re
+import zipfile
 import threading
 import time
 import urllib.error
@@ -251,14 +253,41 @@ def brand_tag() -> str:
     return (os.environ.get("STORE_BOT_BRAND") or "XIPAgent").strip() or "XIPAgent"
 
 
-def branded_ipa_name(*, app_name: str, version: str, fallback: str) -> str:
+def branded_ipa_name(*, app_name: str, version: str, fallback: str, platform: str = "") -> str:
     stem = "".join(ch for ch in (app_name or "") if ch.isalnum() or ch in (" ", "-", "_"))
     stem = "_".join(stem.split()) or Path(fallback).stem
     ver = (version or "").strip()
     tag = brand_tag()
+    plat = str(platform or "").strip()
+    if plat:
+        stem = f"{stem}_{plat}"
     if ver:
         return f"{stem}_v{ver}-[{tag}].ipa"
     return f"{stem}-[{tag}].ipa"
+
+
+def ipa_platform_label(path: Path) -> str:
+    """tvOS or visionOS when the IPA itself is not an iPhone build."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = [
+                name for name in archive.namelist()
+                if name.startswith("Payload/") and name.endswith(".app/Info.plist") and name.count("/") == 2
+            ]
+            if not names:
+                return ""
+            info = plistlib.loads(archive.read(names[0]))
+    except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError):
+        return ""
+    if not isinstance(info, dict):
+        return ""
+    platform = str(info.get("DTPlatformName") or "").strip().lower()
+    family = info.get("UIDeviceFamily") if isinstance(info.get("UIDeviceFamily"), list) else []
+    if platform in ("appletvos", "tvos") or family == [3]:
+        return "tvOS"
+    if platform in ("xros", "visionos") or 7 in family:
+        return "visionOS"
+    return ""
 
 
 def result_card_caption(
@@ -268,11 +297,14 @@ def result_card_caption(
     min_os: str,
     store_url: str,
     elapsed_s: float | None = None,
+    platform: str = "",
 ) -> str:
     """HTML caption matching the FastDecrypt-style IPA card."""
     lines: list[str] = []
     if bundle_id:
         lines.append(f"📁 <code>{bundle_id}</code>")
+    if platform:
+        lines.append(f"📺 {platform}")
     ver_bits = []
     if version:
         ver_bits.append(f"Version: {version}")
@@ -1947,9 +1979,12 @@ class StoreBot:
         too_large: bool,
         bundle_id: str = "",
         versions: list[dict] | None = None,
+        platform: str = "",
     ) -> str:
         title = app_name or deliver.stem
         lines = [title]
+        if platform:
+            lines.append(platform)
         if bundle_id:
             lines.append(bundle_id)
         if version:
@@ -1977,6 +2012,8 @@ class StoreBot:
             limit=6,
         )
         lines = [title]
+        if platform:
+            lines.append(platform)
         if bundle_id:
             lines.append(bundle_id)
         if version:
@@ -2094,6 +2131,7 @@ class StoreBot:
         app_name = str(info.get("trackName") or "").strip()
         version = str(info.get("version") or "").strip()
         bundle_id = str(info.get("bundleId") or "").strip()
+        platform = ipa_platform_label(deliver)
         min_os = str(info.get("minimumOsVersion") or "").strip()
         store_url = str(info.get("trackViewUrl") or "").strip()
         if adam and not store_url:
@@ -2116,6 +2154,7 @@ class StoreBot:
                 app_name=app_name,
                 version=version,
                 fallback=deliver.name,
+                platform=platform,
             )
             card_caption = result_card_caption(
                 bundle_id=bundle_id,
@@ -2123,6 +2162,7 @@ class StoreBot:
                 min_os=min_os,
                 store_url=store_url,
                 elapsed_s=elapsed,
+                platform=platform,
             )
             keyboard = result_card_keyboard(store_url=store_url)
             try:
@@ -2182,6 +2222,7 @@ class StoreBot:
             too_large=too_large,
             bundle_id=bundle_id,
             versions=versions,
+            platform=platform,
         )
         if icon_path and icon_path.is_file():
             self.emit(Outgoing(chat, caption, photo=icon_path))
