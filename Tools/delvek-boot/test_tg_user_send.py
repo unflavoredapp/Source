@@ -97,11 +97,8 @@ class TgUserSendTests(unittest.TestCase):
         )
         self.assertIn("tvOS", tv_caption)
         self.assertIn("App Store Link", caption)
-        with mock.patch.dict(os.environ, {"STORE_BOT_OPEN": "0"}, clear=False):
-            kb = result_card_keyboard()
-            self.assertEqual(len(kb["inline_keyboard"][0]), 2)
-            self.assertIn("Patch Help", kb["inline_keyboard"][0][0]["text"])
-            self.assertIn("Get VIP", kb["inline_keyboard"][0][1]["text"])
+        self.assertIn("🕐", caption)
+        self.assertIn("📺 tvOS", tv_caption)
         with mock.patch.dict(
             os.environ,
             {
@@ -111,8 +108,12 @@ class TgUserSendTests(unittest.TestCase):
             },
             clear=False,
         ):
-            open_kb = result_card_keyboard()
-            self.assertEqual(open_kb["inline_keyboard"], [])
+            kb = result_card_keyboard()
+            self.assertEqual(len(kb["inline_keyboard"][0]), 2)
+            self.assertEqual(kb["inline_keyboard"][0][0]["text"], "✨ Patch Help")
+            self.assertEqual(kb["inline_keyboard"][0][1]["text"], "⭐ Get VIP")
+            self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/iFetch_Bot")
+            self.assertEqual(kb["inline_keyboard"][0][1]["url"], "https://ipalore.com/upgrade")
 
 
 if __name__ == "__main__":

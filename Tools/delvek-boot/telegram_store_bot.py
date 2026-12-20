@@ -236,6 +236,22 @@ def emit_telegram(token: str, msg: Outgoing) -> int | None:
         if isinstance(result, dict) and result.get("message_id"):
             return int(result["message_id"])
         return None
+    if msg.edit_caption and msg.edit_message_id:
+        payload = {
+            "chat_id": msg.chat_id,
+            "message_id": int(msg.edit_message_id),
+            "caption": (msg.text or "")[:1024],
+        }
+        if msg.parse_mode:
+            payload["parse_mode"] = msg.parse_mode
+        if msg.reply_markup:
+            payload["reply_markup"] = msg.reply_markup
+        try:
+            _json_call(token, "editMessageCaption", payload)
+        except RuntimeError as e:
+            if "message is not modified" not in str(e).lower():
+                print(f"channel caption edit failed: {e}", flush=True)
+        return int(msg.edit_message_id)
     if msg.text:
         payload = {
             "chat_id": msg.chat_id,
