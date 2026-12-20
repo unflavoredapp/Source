@@ -115,6 +115,7 @@
   function paintFooter(list) {
     var slot = $("footer");
     if (slot) slot.outerHTML = footerHtml(list);
+    if (signedInUser) paintLoginLinks(signedInUser);
   }
 
   function bindIconFallback(root) {
@@ -324,7 +325,7 @@
     menu.className = "menu";
     menu.innerHTML =
       "<a href=\"/requests\">My requests</a>" +
-      "<a href=\"/settings#password\">Change password</a>" +
+      "<a href=\"/password\">Change password</a>" +
       "<a href=\"/settings\">Settings</a>" +
       "<a href=\"/library\">My Library</a>" +
       "<a href=\"/upgrade\">Upgrade</a>" +
@@ -340,8 +341,16 @@
     }
   }
 
+  var signedInUser = null;
+
   function paintLoginLinks(user) {
+    signedInUser = user || null;
     document.querySelectorAll("a.login").forEach(function (link) {
+      if (link.closest(".foot")) {
+        link.href = user ? "/settings" : "/login";
+        link.textContent = user ? "Account" : "Login";
+        return;
+      }
       if (!user) {
         link.href = "/login";
         link.textContent = "Login";
@@ -350,7 +359,7 @@
       var button = document.createElement("button");
       button.type = "button";
       button.className = "account-btn";
-      button.innerHTML = "<span class=\"avatar\">" + esc(initials(user)) + "</span>";
+      button.innerHTML = "<span class=\"account-mark\" aria-hidden=\"true\"></span><span class=\"avatar\">" + esc(initials(user)) + "</span>";
       button.setAttribute("aria-label", "Account");
       button.addEventListener("click", function (event) {
         event.stopPropagation();
@@ -554,7 +563,10 @@
             return "<a class=\"request-item\" href=\"" + esc(href) + "\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(ago(item.at)) + "</span></a>";
           }).join("");
         }
-        if ($("requestsEmpty")) $("requestsEmpty").hidden = list.length > 0;
+        if ($("requestsEmpty")) {
+          $("requestsEmpty").hidden = list.length > 0;
+          $("requestsEmpty").textContent = "No requests found.";
+        }
         paintFooter(apps);
       });
     });
@@ -627,9 +639,17 @@
     if (page === "request") renderRequest();
     if (page === "library") renderLibrary();
     if (page === "requests") renderRequests();
-    if (page === "settings") requireAccount(renderSettings);
-    if (page === "redeem") requireAccount(function () { renderRedeem(); });
-    if (page === "upgrade") requireAccount(function () {});
+    if (page === "settings" || page === "password" || page === "redeem") requireAccount(function () {});
+    if (page === "upgrade") requireAccount(function () {
+      var pay = $("payBtn");
+      if (!pay) return;
+      pay.addEventListener("click", function () {
+        var status = $("payStatus");
+        if (!status) return;
+        status.hidden = false;
+        status.textContent = "Crypto payment is not connected yet.";
+      });
+    });
     fetch("/api/apps").then(function (res) { return res.json(); }).then(function (data) {
       apps = Array.isArray(data.apps) ? data.apps : [];
       if (page === "home") renderHome();
@@ -655,7 +675,7 @@
           });
         }
       }
-      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "upgrade" || page === "redeem") paintFooter(apps);
+      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem") paintFooter(apps);
     }).catch(function () {
       var empty = $("empty") || $("recent");
       if (empty) empty.textContent = "Library unavailable.";

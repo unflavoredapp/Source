@@ -127,6 +127,9 @@
     location = /settings {
         try_files /settings.html =404;
     }
+    location = /password {
+        try_files /password.html =404;
+    }
     location = /upgrade {
         try_files /upgrade.html =404;
     }

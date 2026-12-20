@@ -463,6 +463,82 @@ button, input { font: inherit; }
 }
 .login-submit { width: 100%; border-radius: 10px; }
 .back-home { color: var(--muted); text-decoration: none; font-size: 13px; }
+.account-mark {
+  width: 16px;
+  height: 14px;
+  border: 1.5px solid #d1d1d6;
+  border-radius: 2px;
+  display: inline-block;
+  position: relative;
+}
+.account-mark:before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 3px;
+  height: 1.5px;
+  background: #d1d1d6;
+  box-shadow: 0 3px 0 #d1d1d6;
+}
+.account-page { padding: 6px var(--pad) 8px; }
+.account-page h1 { margin: 10px 0 8px; font-size: 28px; font-weight: 500; }
+.account-empty { margin: 0; color: #d1d1d6; font-size: 14px; }
+.construction {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 28px var(--pad) 8px;
+}
+.construction h1 { margin: 0 0 6px; font-size: 22px; }
+.construction p { margin: 0; color: #d1d1d6; font-size: 14px; line-height: 1.4; }
+.construction-icon {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border: 3px solid #8e8e93;
+  border-radius: 10px;
+  position: relative;
+}
+.construction-icon:after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 3px solid #8e8e93;
+  border-radius: 50%;
+  right: -10px;
+  top: 18px;
+  background: #121212;
+}
+.upgrade-page { text-align: left; }
+.plan {
+  width: min(280px, 100%);
+  margin: 28px auto 18px;
+  background: #1c1c1e;
+  border-radius: 16px;
+  padding: 22px 20px 18px;
+  text-align: center;
+}
+.plan h2 { margin: 0; font-size: 20px; }
+.price { margin: 8px 0 14px; }
+.price strong { font-size: 28px; }
+.price span { color: var(--muted); font-size: 13px; }
+.plan ul { text-align: left; margin: 0 0 16px; padding-left: 18px; color: #f2f2f7; font-size: 14px; }
+.plan li { margin: 0 0 6px; }
+.pay {
+  width: 100%;
+  height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: #f5a623;
+  color: #1a1a1a;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pay-note, .pay-status { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+.upgrade-notes { color: #d1d1d6; font-size: 13px; padding-left: 18px; }
+.upgrade-notes li { margin: 0 0 6px; }
 .account-btn {
   margin-left: auto;
   border: 0;
