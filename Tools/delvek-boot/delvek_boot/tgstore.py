@@ -150,9 +150,24 @@ def _adam_from_bundle(bundle_id: str) -> str:
     except Exception:
         return ""
     items = data.get("items") if isinstance(data, dict) else None
-    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+    if not isinstance(items, list):
         return ""
-    return str(items[0].get("trackId") or "").strip()
+    want = bundle_id.strip().lower()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("bundleId") or "").strip().lower() == want:
+            return str(item.get("trackId") or "").strip()
+    try:
+        data = api._itunes_store_search(bundle_id, country="us", limit=1)
+    except Exception:
+        return ""
+    items = data.get("items") if isinstance(data, dict) else None
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and str(item.get("bundleId") or "").strip().lower() == want:
+                return str(item.get("trackId") or "").strip()
+    return ""
 
 
 _TESTFLIGHT_APP_ID = "899247664"
@@ -850,7 +865,13 @@ def lookup_app_card(adam: str, country: str) -> dict:
     except Exception:
         data = {}
     items = data.get("items") if isinstance(data, dict) else None
-    if not isinstance(items, list) or not items:
+    want = "".join(ch for ch in str(adam or "") if ch.isdigit())
+    matched = []
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and str(item.get("trackId") or "").strip() == want:
+                matched.append(item)
+    if not matched:
         from . import delisted
 
         meta = delisted.metadata_for_adam(adam, country=country)
@@ -869,7 +890,7 @@ def lookup_app_card(adam: str, country: str) -> dict:
             "versions": versions,
             "artworkUrl": str(meta.get("artworkUrl") or "").strip(),
         }
-    row = items[0] if isinstance(items[0], dict) else {}
+    row = matched[0]
     versions = lookup_app_versions(adam, country=country)
     current = str(row.get("version") or "").strip()
     if not current and versions:
