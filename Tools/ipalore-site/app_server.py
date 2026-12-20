@@ -185,6 +185,7 @@ def web_decrypt_apps() -> list:
             "file": f"/v1/web/decrypt/{job_id}/download",
             "icon": _https_icon(meta.get("artworkUrl")),
             "bundleId": str(meta.get("bundleId") or "").strip(),
+            "trackId": int(str(meta.get("adamId") or "0") or 0) if str(meta.get("adamId") or "").isdigit() else 0,
             "platform": _download_platform(platform),
             "date": _iso_unix(job.get("updatedAt") or job.get("createdAt")),
             "source": "web",
@@ -2347,13 +2348,18 @@ def _store_record(result: dict) -> dict:
 def _store_for(row: dict, cache: dict) -> dict:
     bundle_id = str(row.get("bundleId") or "").strip()
     title = str(row.get("title") or "").strip()
-    key = bundle_id or title.lower()
+    track_id = str(row.get("trackId") or "").strip()
+    key = track_id or bundle_id or title.lower()
     if not key:
         return {}
     cached = cache.get(key)
     if isinstance(cached, dict) and (cached.get("trackId") or cached.get("genre") or cached.get("seller")) and "releaseNotes" in cached:
-        return cached
-    record = _store_record(_itunes_result(bundle_id, title))
+        if not track_id or str(cached.get("trackId") or "") == track_id:
+            return cached
+    if track_id.isdigit():
+        record = _store_record(_itunes_result_by_id(track_id))
+    else:
+        record = _store_record(_itunes_result(bundle_id, title))
     if not record and isinstance(cached, str) and cached:
         record = {"icon": cached}
     if record:
