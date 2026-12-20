@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#121212">
   <link rel="icon" href="/ipalore-icon.png" type="image/png">
   <link rel="apple-touch-icon" href="/ipalore-icon.png">
-  <link rel="stylesheet" href="/store.css?v=34">
+  <link rel="stylesheet" href="/store.css?v=35">
 </head>
 <body class="home" data-page="home">
   <div class="home-login">
@@ -27,14 +27,21 @@
     <p class="hint">Use Name, App ID or AppStore link<br>Example: YouTube, 544007664 or https://apps.apple.com/us/app/youtube/id544007664</p>
     <div class="actions">
       <button class="btn primary" type="submit" form="searchForm">Search</button>
-      <a class="btn ghost" id="requestBtn" href="/request">Request decrypt</a>
+      <a class="btn ghost" id="requestBtn" href="/request"><img class="ui-icon" src="/icons/transfer.png?v=1" alt="" aria-hidden="true">Request decrypt</a>
     </div>
   </main>
   <section class="recent">
     <h2>Recent Updates</h2>
-    <div class="recent-grid" id="recent"></div>
+    <div class="recent-grid" id="recent" aria-busy="true">
+      <span class="recent-skel" aria-hidden="true"></span>
+      <span class="recent-skel" aria-hidden="true"></span>
+      <span class="recent-skel" aria-hidden="true"></span>
+      <span class="recent-skel" aria-hidden="true"></span>
+      <span class="recent-skel" aria-hidden="true"></span>
+      <span class="recent-skel" aria-hidden="true"></span>
+    </div>
   </section>
   <div id="footer"></div>
-  <script src="/store.js?v=52"></script>
+  <script src="/store.js?v=53"></script>
 </body>
 </html>

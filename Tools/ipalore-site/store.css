@@ -9,7 +9,7 @@
   --pad: 16px;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); }
+html, body { margin: 0; background: var(--bg); color: var(--text); color-scheme: dark; }
 body {
   min-height: 100vh;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
@@ -83,6 +83,8 @@ button, input { font: inherit; }
   line-height: 1.2;
 }
 .home-users strong {
+  display: inline-block;
+  min-width: 1.6em;
   color: #fff;
   font-weight: 650;
 }
@@ -188,6 +190,7 @@ button, input { font: inherit; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   font-size: 15px;
   cursor: pointer;
   background: transparent;
@@ -235,6 +238,54 @@ button, input { font: inherit; }
   font-weight: 500;
 }
 .recent span { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.recent-skel {
+  display: block;
+  min-height: 116px;
+}
+.recent-skel::before {
+  content: "";
+  display: block;
+  width: 72px;
+  height: 72px;
+  margin: 0 auto;
+  border-radius: 16px;
+  background: #1c1c1e;
+}
+.recent-skel::after {
+  content: "";
+  display: block;
+  width: 64%;
+  height: 10px;
+  margin: 10px auto 0;
+  border-radius: 999px;
+  background: #1c1c1e;
+}
+#footer { min-height: 352px; }
+.skel-icon, .skel-line {
+  display: block;
+  background: #1c1c1e;
+}
+.skel-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  flex: none;
+}
+.skel-line {
+  width: 148px;
+  height: 14px;
+  margin-top: 8px;
+  border-radius: 999px;
+}
+.skel-line.short { width: 88px; height: 10px; }
+.banner-skel { min-height: 132px; }
+.download-slot {
+  height: 48px;
+  margin-top: 14px;
+  border-radius: 12px;
+  background: #1c1c1e;
+}
+.shots-skel { min-height: 302px; }
 
 .crumbs {
   display: flex;
@@ -990,12 +1041,14 @@ button.download { width: 100%; border: 0; cursor: pointer; }
 .login-go { margin-top: 18px; min-width: 220px; }
 
 @media (min-width: 760px) {
+  #footer { min-height: 205px; }
   :root { --pad: 28px; }
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 1080px; margin: 0 auto; }
   .chips, .recent-grid, .facts, .meta, .shots { max-width: 1080px; margin-left: auto; margin-right: auto; }
   .recent-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); max-width: 760px; }
   .chips { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .shots img { height: 340px; }
+  .shots-skel { min-height: 362px; }
   .home .hero { padding-top: 48px; }
 }
 @media (max-width: 420px) {
