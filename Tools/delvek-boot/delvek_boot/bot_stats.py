@@ -323,6 +323,8 @@ def classify_fail_reason(detail: str = "", *, path: str = "") -> str:
         )
     ):
         return "apple_lock"
+    if "no longer on the app store" in d or "temporarily unavailable" in d:
+        return "unavailable"
     if any(
         x in d
         for x in (

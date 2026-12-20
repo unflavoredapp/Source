@@ -124,8 +124,9 @@ async function resolveApp(raw, { country = DEFAULT_COUNTRY } = {}) {
   if (!trimmed) return null;
   const adam = extractAdamID(trimmed);
   if (adam) {
-    const hit = await lookupById(adam, { country });
-    if (hit) return hit;
+    // A numeric id is an exact lookup. Falling through to text search returns
+    // unrelated apps whose descriptions happen to contain those digits.
+    return await lookupById(adam, { country });
   }
   if (trimmed.includes('.') && !trimmed.includes(' ') && !looksLikeStoreURL(trimmed)) {
     const hit = await lookupByBundle(trimmed, { country });

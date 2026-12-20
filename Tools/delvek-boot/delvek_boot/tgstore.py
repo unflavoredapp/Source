@@ -882,7 +882,7 @@ def lookup_app_card(adam: str, country: str) -> dict:
         if not current and versions:
             current = str(versions[0].get("versionString") or "").strip()
         return {
-            "trackName": str(meta.get("trackName") or "").strip(),
+            "trackName": str(meta.get("trackName") or adam).strip(),
             "bundleId": str(meta.get("bundleId") or "").strip(),
             "version": current,
             "minimumOsVersion": "",
@@ -1925,6 +1925,17 @@ class StoreBot:
             return list(cached[1])
         if plat in ("", "iphone", "ios"):
             rows = lookup_app_versions(adam, country=country)
+            if not rows:
+                # Delisted apps drop out of the public history mirrors. An account
+                # that already owns the app can still list its Store versions.
+                accounts = self.pool.list_accounts()
+                if accounts and ipatool_fetch.available():
+                    rows = ipatool_fetch.list_versions(
+                        adam,
+                        root=self.data_root,
+                        account_id=accounts[0].account_id,
+                        platform="iphone",
+                    )
             self._remember_versions(cache_key, rows)
             return rows
         accounts = self.pool.list_accounts()

@@ -549,7 +549,10 @@ def download(
         if matches:
             shutil.copy2(matches[-1], dest)
             return dest
-    raise StoreFetchError(_failure_message(rows, blob))
+    message = _failure_message(rows, blob)
+    from . import delisted
+
+    raise StoreFetchError(delisted.explain_download_error(adam, message))
 
 
 def purchase_license(
