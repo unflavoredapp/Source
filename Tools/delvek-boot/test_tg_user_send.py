@@ -111,9 +111,16 @@ class TgUserSendTests(unittest.TestCase):
             kb = result_card_keyboard()
             self.assertEqual(len(kb["inline_keyboard"][0]), 2)
             self.assertEqual(kb["inline_keyboard"][0][0]["text"], "✨ Patch Help")
-            self.assertEqual(kb["inline_keyboard"][0][1]["text"], "⭐ Get VIP")
+            self.assertEqual(kb["inline_keyboard"][0][1]["text"], "📄 Logs")
             self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/iFetch_Bot")
-            self.assertEqual(kb["inline_keyboard"][0][1]["url"], "https://ipalore.com/upgrade")
+            self.assertEqual(kb["inline_keyboard"][0][1]["callback_data"], "log:none")
+            with tempfile.TemporaryDirectory() as td:
+                from delvek_boot.tgstore import load_decrypt_log, save_decrypt_log
+
+                log_id = save_decrypt_log(Path(td), "Download app\nDecrypt finished")
+                self.assertEqual(load_decrypt_log(Path(td), log_id), "Download app\nDecrypt finished")
+                logged = result_card_keyboard(log_id=log_id)
+                self.assertEqual(logged["inline_keyboard"][0][1]["callback_data"], f"log:{log_id}")
 
 
 if __name__ == "__main__":
