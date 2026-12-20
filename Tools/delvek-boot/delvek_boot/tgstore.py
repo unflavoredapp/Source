@@ -1204,7 +1204,6 @@ class StoreBot:
         if lang == "zh":
             lines.extend([
                 "• 最新版：发送 App Store 链接、App ID 或 Bundle ID",
-                "• 旧版本：/version 加上链接和版本号",
                 "• 其他平台：/tv、/vision、/ipad、/watch",
                 f"• 任意聊天：输入 @{bot_name} 和链接",
                 "• TestFlight：/tf 加上 App ID、Bundle ID 或链接",
@@ -1214,7 +1213,6 @@ class StoreBot:
             return "\n".join(lines)
         lines.extend([
             "• Latest: send an App Store link, App ID or Bundle ID, then pick a version",
-            "• Older version: /version with the link and version",
             "• Other platforms: /tv, /vision, /ipad, /watch",
             f"• Any chat: type @{bot_name} and the link",
             "• TestFlight: /tf &lt;App ID|Bundle ID|link&gt; to download",
@@ -1420,10 +1418,6 @@ class StoreBot:
         if not self._member_ok(chat, user_id=who):
             self._emit_welcome(chat, for_start=True)
             return
-        if text in ("Older version", "旧版本"):
-            self.book.set_step(chat, "version")
-            self.emit(Outgoing(chat, "Send the App Store link and the version. Example: /version 544007664 21.50.4"))
-            return
         if text in ("My quota", "我的额度"):
             self._emit_quota(chat)
             return
@@ -1437,14 +1431,6 @@ class StoreBot:
             return
         if cmd in ("/quota", "/myquota"):
             self._emit_quota(chat)
-            return
-        if cmd == "/version":
-            query, version = split_query_version(arg)
-            if not query or not version:
-                self.book.set_step(chat, "version")
-                self.emit(Outgoing(chat, "Usage: /version <App Store link, App ID, or Bundle ID> <version>"))
-                return
-            self._start_named_version(chat, query, version, platform="iphone")
             return
         if cmd in ("/tv", "/vision", "/ipad", "/watch", "/tf"):
             platform = {"/tv": "appletv", "/vision": "visionos", "/ipad": "ipad", "/watch": "watchos", "/tf": "iphone"}[cmd]
@@ -1682,10 +1668,6 @@ class StoreBot:
             return
         if not self._require_channel(chat, who):
             return
-        if data == "m:older":
-            self.book.set_step(chat, "version")
-            self.emit(Outgoing(chat, "Send the App Store link and the version. Example: /version 544007664 21.50.4"))
-            return
         if data == "m:quota":
             self._emit_quota(chat)
             return
@@ -1855,7 +1837,7 @@ class StoreBot:
             self.emit(Outgoing(chat, "Could not find that app. Send an App Store link, App ID, or Bundle ID."))
             return
         if not version:
-            self.emit(Outgoing(chat, "Send the version too. Example: /version 544007664 21.50.4"))
+            self.emit(Outgoing(chat, "Send the App Store link, then pick a version."))
             return
         country = extract_country_code(query) or "US"
         versions = self._versions_for(adam, country=country, platform=platform)
