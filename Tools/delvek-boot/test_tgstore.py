@@ -445,11 +445,12 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in out
-                if "apps.apple.com" in (m.text or "") and "Storefronts" in (m.text or "")
+                if "/version" in (m.text or "") and "/tv" in (m.text or "")
             )
-            self.assertIn("FairPlay", welcome)
-            self.assertIn("Storefronts", welcome)
-            self.assertNotIn("ipaLore", welcome)
+            self.assertIn("Bundle ID", welcome)
+            self.assertIn("/vision", welcome)
+            self.assertIn("/tf", welcome)
+            self.assertIn("@ipaLore", welcome)
             self.assertNotIn("Open lore", welcome)
             self.assertNotIn("IPA in your pocket", welcome)
             self.assertNotIn("4GB", welcome)
@@ -468,25 +469,23 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in public_out
-                if "apps.apple.com" in (m.text or "") and "Storefronts" in (m.text or "")
+                if "/version" in (m.text or "") and "/tv" in (m.text or "")
             )
-            self.assertIn("FairPlay", welcome)
-            self.assertIn("🇰🇼", welcome)
-            self.assertIn("🇦🇺", welcome)
-            self.assertIn("🇮🇹", welcome)
-            self.assertNotIn("Austria", welcome)
-            self.assertNotIn("Kuwait", welcome)
-            self.assertNotIn(",", welcome.split("Storefronts", 1)[-1])
+            self.assertIn("@iFetch_Bot", welcome)
+            self.assertIn("/tf", welcome)
             self.assertNotIn("tg-emoji", welcome)
-            self.assertTrue(any("4GB" in (m.text or "") for m in public_out))
             self.assertTrue(any(m.parse_mode == "HTML" for m in public_out))
+            self.assertTrue(any(
+                m.reply_markup and m.reply_markup.get("inline_keyboard")
+                for m in public_out
+            ))
             admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
             admin_bot = StoreBot(book, admin_out.append, spawn=False, data_root=root)
             admin_bot.handle(Incoming(admin, 2, "/start"))
             # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
             self.assertTrue(
-                any("Storefronts" in (m.text or "") and "apps.apple.com" in (m.text or "") for m in admin_out)
+                any("/version" in (m.text or "") and "/tv" in (m.text or "") for m in admin_out)
             )
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
@@ -810,6 +809,35 @@ class TgStoreTests(unittest.TestCase):
                 msg = store_accounts.check_login_safety(empty)
                 self.assertIsNotNone(msg)
                 self.assertIn("proxies", (msg or "").lower())
+
+    def test_channel_gate_blocks_until_joined(self) -> None:
+        from delvek_boot.tgstore import split_query_version
+
+        self.assertEqual(split_query_version("544007664 21.50.4"), ("544007664", "21.50.4"))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            bot = StoreBot(book, out.append, spawn=False, data_root=root)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "STORE_BOT_TOKEN": "token",
+                    "STORE_BOT_TG_CHANNEL": "-1001",
+                    "STORE_BOT_JOIN_URL": "https://t.me/+example",
+                },
+                clear=False,
+            ), mock.patch("delvek_boot.tgstore.user_in_channel", return_value=False):
+                bot.handle(Incoming(9, 1, "/start"))
+                bot.handle(Incoming(9, 2, "544007664"))
+            welcome = "\n".join(m.text or "" for m in out)
+            self.assertIn("join the channel", welcome.lower())
+            self.assertTrue(any(
+                m.reply_markup
+                and any(btn.get("url") == "https://t.me/+example" for row in m.reply_markup.get("inline_keyboard") or [] for btn in row)
+                for m in out
+            ))
+            self.assertFalse(any("warming up" in (m.text or "").lower() for m in out))
 
     def test_start_login_payload_confirms_website_login(self) -> None:
         with tempfile.TemporaryDirectory() as td:

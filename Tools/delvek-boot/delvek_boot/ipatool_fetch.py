@@ -474,6 +474,7 @@ def download(
     progress: ProgressFn | None = None,
     purchase: bool = True,
     external_version_id: str = "",
+    platform: str = "",
 ) -> Path:
     """Download an IPA with the operator (or legacy per-chat) ipatool keychain."""
     adam = re.sub(r"\D", "", str(adam_id or ""))
@@ -518,6 +519,9 @@ def download(
     ]
     if evid:
         args.extend(["--external-version-id", evid])
+    plat = str(platform or "").strip().lower()
+    if plat and plat not in ("iphone", "ios"):
+        args.extend(["--platform", plat])
     if purchase:
         args.append("--purchase")
     code_rc, blob = _run(
@@ -545,6 +549,106 @@ def download(
             shutil.copy2(matches[-1], dest)
             return dest
     raise StoreFetchError(_failure_message(rows, blob))
+
+
+def purchase_license(
+    adam_id: str,
+    *,
+    root: Path,
+    account_id: str,
+    platform: str = "iphone",
+) -> None:
+    adam = re.sub(r"\D", "", str(adam_id or ""))
+    if not adam or not account_id:
+        return
+    plat = str(platform or "iphone").strip().lower() or "iphone"
+    args = ["purchase", "--app-id", adam]
+    if plat not in ("iphone", "ios"):
+        args.extend(["--platform", plat])
+    _run(args, root=root, account_id=account_id, timeout=90)
+
+
+def list_versions(
+    adam_id: str,
+    *,
+    root: Path,
+    account_id: str,
+    platform: str = "iphone",
+) -> list[dict]:
+    """Version history for one platform. Empty when ipatool cannot list it."""
+    adam = re.sub(r"\D", "", str(adam_id or ""))
+    if not adam or not account_id:
+        return []
+    plat = str(platform or "iphone").strip().lower() or "iphone"
+    code_rc, blob = _run(
+        ["list-versions", "--app-id", adam, "--platform", plat],
+        root=root,
+        account_id=account_id,
+        timeout=90,
+    )
+    if code_rc != 0:
+        return []
+    rows = _json_lines(blob)
+    found: list = []
+    for row in rows:
+        raw = row.get("versions") or row.get("externalVersionIdentifiers") or row.get("items")
+        if isinstance(raw, list):
+            found = raw
+            break
+    out: list[dict] = []
+    for item in found:
+        if isinstance(item, dict):
+            evid = str(
+                item.get("externalVersionId")
+                or item.get("externalVersionID")
+                or item.get("versionId")
+                or item.get("id")
+                or ""
+            ).strip()
+            label = str(
+                item.get("version")
+                or item.get("versionString")
+                or item.get("displayVersion")
+                or evid
+            ).strip()
+        else:
+            evid = str(item or "").strip()
+            label = evid
+        if evid:
+            out.append({"versionString": label or evid, "versionId": evid})
+    # ipatool lists newest last. Show newest first, and fill display versions
+    # for the builds the picker can offer.
+    out.reverse()
+    for row in out[:12]:
+        if row["versionString"] != row["versionId"]:
+            continue
+        meta_rc, meta_blob = _run(
+            [
+                "get-version-metadata",
+                "--app-id",
+                adam,
+                "--external-version-id",
+                row["versionId"],
+                "--platform",
+                plat,
+            ],
+            root=root,
+            account_id=account_id,
+            timeout=45,
+        )
+        if meta_rc != 0:
+            continue
+        for meta in _json_lines(meta_blob):
+            label = str(
+                meta.get("displayVersion")
+                or meta.get("version")
+                or meta.get("bundleShortVersionString")
+                or ""
+            ).strip()
+            if label:
+                row["versionString"] = label
+                break
+    return out
 
 
 def is_ipatool_session(session: StoreSession | None) -> bool:
