@@ -103,7 +103,7 @@
         "</div>" +
         "<div><h4>TRENDING IPAS</h4><ul>" + (trending || "<li>YouTube ipa</li>") + "</ul></div>" +
         "<div><h4>CONNECT</h4><ul>" +
-          "<li><a href=\"/decrypt\">Request decrypt</a></li>" +
+          "<li><a href=\"/request\">Request decrypt</a></li>" +
           "<li><a href=\"https://t.me/iFetch_Bot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul></div>" +
@@ -277,8 +277,8 @@
   function decryptTarget(raw) {
     var value = String(raw || "").trim();
     var idMatch = value.match(/\/id(\d{5,})/i) || value.match(/^(\d{6,})$/);
-    if (idMatch) return "/decrypt?id=" + encodeURIComponent(idMatch[1]);
-    if (/^https:\/\/apps\.apple\.com\//i.test(value)) return "/decrypt?q=" + encodeURIComponent(value);
+    if (idMatch) return "/request?q=" + encodeURIComponent(idMatch[1]);
+    if (/^https:\/\/apps\.apple\.com\//i.test(value)) return "/request?q=" + encodeURIComponent(value);
     return "";
   }
 
@@ -471,7 +471,7 @@
     var form = $("requestForm");
     var error = $("requestError");
     var input = $("requestUrl");
-    var preset = params().get("q");
+    var preset = params().get("q") || params().get("id");
     if (input && preset) input.value = preset;
     if (!form) return;
     form.addEventListener("submit", function (event) {
@@ -501,7 +501,7 @@
         }).then(function (res) {
           if (res.status === 401) throw new Error("login");
           if (!res.ok) throw new Error("request");
-          location.href = decryptTarget(query) || ("/decrypt?q=" + encodeURIComponent(query));
+          location.href = "/requests";
         }).catch(function () {
           if (error) {
             error.hidden = false;
@@ -559,8 +559,7 @@
         var root = $("requestList");
         if (root) {
           root.innerHTML = list.map(function (item) {
-            var href = decryptTarget(item.query) || ("/decrypt?q=" + encodeURIComponent(item.query || ""));
-            return "<a class=\"request-item\" href=\"" + esc(href) + "\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(ago(item.at)) + "</span></a>";
+            return "<div class=\"request-item\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(ago(item.at)) + "</span></div>";
           }).join("");
         }
         if ($("requestsEmpty")) {

@@ -94,10 +94,13 @@
         proxy_read_timeout 3600s;
     }
     location /decrypt {
-        proxy_pass http://127.0.0.1:3010/decrypt;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
+        return 302 /request$is_args$args;
+    }
+    location = /v1/decrypt {
+        return 302 /request;
+    }
+    location = /v1/decrypt/ {
+        return 302 /request;
     }
     location /panel/ {
         proxy_pass http://127.0.0.1:3010/panel/;
