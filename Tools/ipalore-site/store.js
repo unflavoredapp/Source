@@ -478,20 +478,28 @@
       fetch("/api/account/request-status", { credentials: "same-origin" })
         .then(function (res) { return res.json(); })
         .then(function (data) {
-          var left = Number(data.freeDecryptsLeft || 0);
           var bot = data.botAvailable ? "Bot available" : "Bot unavailable";
+          var quota = data.unlimited
+            ? "Unlimited decrypts"
+            : (Number(data.freeDecryptsLeft || 0) + " free decrypt" + (Number(data.freeDecryptsLeft || 0) === 1 ? "" : "s") + " left");
           status.hidden = false;
-          status.textContent = bot + " · " + left + " free decrypt" + (left === 1 ? "" : "s") + " left";
+          status.textContent = bot + " · " + quota;
         })
         .catch(function () { status.hidden = true; });
     });
   }
 
   var decryptPoll = 0;
+  var decryptRedirect = false;
 
   function setBar(id, pct) {
     var bar = $(id);
     if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  }
+
+  function jobReady(job, data) {
+    var meta = (job && job.meta) || {};
+    return job.status === "completed" || (meta.artifactReady && (data.downloadPath || job.id));
   }
 
   function stageBars(job) {
@@ -499,12 +507,32 @@
     var phase = String(job.phase || job.status || "").toLowerCase();
     if (job.status === "completed") return [100, 100, 100];
     if (/save|upload|artifact|fetch|pull/.test(phase) || pct >= 70) {
-      return [100, 100, Math.max(8, Math.min(99, pct))];
+      return [100, 100, Math.max(8, Math.min(92, pct))];
     }
     if (/decrypt|fairplay|extract/.test(phase) || pct >= 35) {
       return [100, Math.max(8, Math.min(99, pct)), 0];
     }
     return [Math.max(8, pct || 8), 0, 0];
+  }
+
+  function showDecryptReady(jobId, data, go) {
+    var download = (data && data.downloadPath) || ("/v1/web/decrypt/" + jobId + "/download");
+    var appPath = (data && data.appPath) || ("/app?id=" + encodeURIComponent(jobId));
+    if ($("decryptBars")) $("decryptBars").hidden = true;
+    if ($("decryptLog")) $("decryptLog").hidden = true;
+    if ($("decryptReady")) $("decryptReady").hidden = false;
+    var link = $("decryptDownload");
+    if (link) {
+      link.hidden = false;
+      link.href = download;
+    }
+    var open = $("decryptApp");
+    if (open) {
+      open.hidden = false;
+      open.href = appPath;
+    }
+    paintRequestStatus();
+    if (go) location.assign(appPath);
   }
 
   function showDecryptRun(request) {
@@ -525,16 +553,29 @@
       $("decryptLog").hidden = false;
       $("decryptLog").textContent = "Queued";
     }
+    if ($("decryptReady")) $("decryptReady").hidden = true;
     if ($("decryptDownload")) $("decryptDownload").hidden = true;
+    if ($("decryptApp")) $("decryptApp").hidden = true;
     pollDecryptJob(request.jobId);
   }
 
   function pollDecryptJob(jobId) {
     if (decryptPoll) clearInterval(decryptPoll);
+    var sawProgress = false;
     function tick() {
       fetch("/api/account/job?id=" + encodeURIComponent(jobId), { credentials: "same-origin" })
-        .then(function (res) { return res.json(); })
-        .then(function (data) {
+        .then(function (res) {
+          return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+        })
+        .then(function (result) {
+          var data = result.body || {};
+          if (!result.ok) {
+            if ($("decryptLog")) {
+              $("decryptLog").hidden = false;
+              $("decryptLog").textContent = data.error || "Could not read decrypt progress.";
+            }
+            return;
+          }
           var job = data.job || {};
           var bars = stageBars(job);
           setBar("barDownload", bars[0]);
@@ -544,32 +585,34 @@
           var lines = logs.slice(-14).map(function (row) {
             return row && row.message ? row.message : "";
           }).filter(Boolean);
-          if ($("decryptLog") && job.status !== "completed") {
+          var ready = jobReady(job, data);
+          if (!ready) sawProgress = true;
+          if ($("decryptLog") && !ready) {
             $("decryptLog").hidden = false;
             $("decryptLog").textContent = lines.join("\n") || (job.meta && job.meta.progressMessage) || "Working";
             $("decryptLog").scrollTop = $("decryptLog").scrollHeight;
           }
-          if (job.status === "completed") {
+          if (ready) {
             clearInterval(decryptPoll);
             decryptPoll = 0;
-            if ($("decryptBars")) $("decryptBars").hidden = true;
-            if ($("decryptLog")) $("decryptLog").hidden = true;
-            var link = $("decryptDownload");
-            if (link && data.downloadPath) {
-              link.hidden = false;
-              link.href = data.downloadPath;
-            }
-            paintRequestStatus();
+            var go = decryptRedirect || sawProgress;
+            decryptRedirect = false;
+            showDecryptReady(jobId, data, go);
           } else if (job.status === "failed" || job.status === "cancelled") {
             clearInterval(decryptPoll);
             decryptPoll = 0;
+            decryptRedirect = false;
             if ($("decryptLog")) {
               $("decryptLog").hidden = false;
               $("decryptLog").textContent = (lines.join("\n") || job.error || "Decrypt stopped");
             }
           }
         })
-        .catch(function () {});
+        .catch(function () {
+          if ($("decryptLog") && !$("decryptLog").textContent) {
+            $("decryptLog").textContent = "Could not read decrypt progress.";
+          }
+        });
     }
     tick();
     decryptPoll = setInterval(tick, 1500);
@@ -656,6 +699,7 @@
         return;
       }
       if ($("versionPick")) $("versionPick").hidden = true;
+      decryptRedirect = true;
       showDecryptRun(result.body.request || {});
       paintRequestStatus();
     }).catch(function () {
@@ -770,7 +814,12 @@
         if (root) {
           root.innerHTML = list.map(function (item) {
             var state = item.status === "queued" ? "Queued" : (item.status || "Requested");
-            return "<div class=\"request-item\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(state) + " · " + esc(ago(item.at)) + "</span></div>";
+            var label = item.trackName || item.query || "Request";
+            var body = "<strong>" + esc(label) + "</strong><span>" + esc(state) + " · " + esc(ago(item.at)) + "</span>";
+            if (item.jobId) {
+              return "<a class=\"request-item\" href=\"/app?id=" + encodeURIComponent(item.jobId) + "\">" + body + "</a>";
+            }
+            return "<div class=\"request-item\">" + body + "</div>";
           }).join("");
         }
         if ($("requestsEmpty")) {
