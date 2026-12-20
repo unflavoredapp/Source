@@ -259,7 +259,7 @@
         "</div>" +
       "</div>" +
       "<div class=\"meta\">" +
-        "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Version</small><span class=\"version-select-wrap\"><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><select id=\"versionSelect\" aria-label=\"Choose a version\"></select><span class=\"version-chevron\" aria-hidden=\"true\"></span></span></p>" +
+        "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><select id=\"versionSelect\" aria-label=\"Choose a version\"></select><span class=\"version-chevron\" aria-hidden=\"true\"></span></span></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
         "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
