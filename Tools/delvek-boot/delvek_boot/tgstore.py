@@ -1176,7 +1176,6 @@ class StoreBot:
 
     def _public_welcome_text(self, chat: int, *, joined: bool) -> str:
         lang = self._lang_for(chat)
-        bot_name = (os.environ.get("STORE_BOT_BRAND") or "iFetch_Bot").lstrip("@")
         language = "中文" if lang == "zh" else "English"
         usa = "兼容 USA" if lang == "zh" else "Compatible with USA"
         lines = [
@@ -1204,18 +1203,12 @@ class StoreBot:
         if lang == "zh":
             lines.extend([
                 "• 最新版：发送 App Store 链接、App ID 或 Bundle ID",
-                "• 其他平台：/tv、/vision、/ipad、/watch",
-                f"• 任意聊天：输入 @{bot_name} 和链接",
-                "• TestFlight：/tf 加上 App ID、Bundle ID 或链接",
                 "",
                 "这里只解密应用，不会破解。付费应用无法使用。",
             ])
             return "\n".join(lines)
         lines.extend([
             "• Latest: send an App Store link, App ID or Bundle ID, then pick a version",
-            "• Other platforms: /tv, /vision, /ipad, /watch",
-            f"• Any chat: type @{bot_name} and the link",
-            "• TestFlight: /tf &lt;App ID|Bundle ID|link&gt; to download",
             "",
             "This only decrypts apps. It doesn't crack them. Paid apps won't work.",
         ])
