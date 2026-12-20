@@ -24,8 +24,11 @@ button, input { font: inherit; }
   color: var(--blue);
   text-decoration: none;
   font-size: 15px;
+  display: inline-flex;
+  align-items: center;
 }
 .login:hover { text-decoration: underline; }
+.top .login:hover, .home-login .login:hover { text-decoration: none; opacity: 0.8; }
 
 .top {
   display: flex;
@@ -196,7 +199,8 @@ button, input { font: inherit; }
   font-size: 13px;
   flex-wrap: wrap;
 }
-.crumbs a { color: var(--muted); text-decoration: none; }
+.crumbs a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; }
+.crumbs a[aria-label="Home"] svg { width: 20px; height: 20px; }
 .crumbs .here { color: #d1d1d6; }
 
 .chips {
@@ -206,12 +210,14 @@ button, input { font: inherit; }
   padding: 10px var(--pad) 6px;
 }
 .chips a {
-  min-height: 42px;
+  min-height: 54px;
   border: 1px solid var(--line);
   border-radius: 10px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   text-align: center;
   text-decoration: none;
   color: #f2f2f7;
@@ -220,6 +226,7 @@ button, input { font: inherit; }
   padding: 8px 5px;
   background: #161618;
 }
+.chips a svg { color: #d1d1d6; }
 .chips a.on { border-color: var(--blue); color: #fff; }
 
 .grid {
