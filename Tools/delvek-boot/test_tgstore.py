@@ -490,6 +490,8 @@ class TgStoreTests(unittest.TestCase):
                 for btn in row
             ]
             self.assertIn("Change language", labels)
+            self.assertIn("My quota", labels)
+            self.assertNotIn("Older version", labels)
             self.assertNotIn("中文", labels)
 
     def test_start_hides_operator_help_by_default(self) -> None:

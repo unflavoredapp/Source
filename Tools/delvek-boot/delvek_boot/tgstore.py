@@ -1225,11 +1225,9 @@ class StoreBot:
 
     def _welcome_keyboard(self, chat: int, *, joined: bool) -> dict:
         lang = self._lang_for(chat)
-        older = "旧版本" if lang == "zh" else "Older version"
         quota = "我的额度" if lang == "zh" else "My quota"
         language = "Change language"
         rows = [[
-            tg_status.premium_button(older, emoji="new", callback_data="m:older"),
             tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
         ], [
             tg_status.premium_button(language, emoji="language", callback_data="m:lang"),
