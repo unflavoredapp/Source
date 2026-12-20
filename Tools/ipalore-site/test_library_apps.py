@@ -60,6 +60,9 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertEqual(row["file"], "/v1/web/decrypt/job_ready1/download")
         self.assertEqual(row["source"], "web")
         self.assertGreater(row["date"], 0)
+        self.assertTrue(app_server._request_ready({"jobId": "job_ready1"}, app_server._decrypt_jobs()))
+        self.assertFalse(app_server._request_ready({"jobId": "job_failed"}, app_server._decrypt_jobs()))
+        self.assertFalse(app_server._request_ready({"jobId": "job_missing"}, app_server._decrypt_jobs()))
 
     def test_channel_filename_becomes_a_clean_title(self) -> None:
         self.assertEqual(

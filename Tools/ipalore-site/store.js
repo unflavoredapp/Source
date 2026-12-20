@@ -663,7 +663,7 @@
       }).join("");
       var requests = Array.isArray(account.requests) ? account.requests : [];
       var decryptRows = requests.filter(isDecryptRequest).map(function (item) {
-        var note = [item.versionString, item.status === "queued" ? "Decrypt" : (item.status || "Decrypt")].filter(Boolean).join(" · ");
+        var note = [item.versionString, item.ready ? "Ready" : (item.status === "queued" ? "Decrypting" : (item.status || "Decrypt"))].filter(Boolean).join(" · ");
         return appsMenuRow(requestHref(item), requestIcon(item), item.trackName || item.query || "App", note);
       }).join("");
       var requestRows = requests.filter(function (item) { return !isDecryptRequest(item); }).map(function (item) {
@@ -676,6 +676,7 @@
         appsMenuSection("Decrypts", decryptRows, "No decrypts yet.") +
         appsMenuSection("Requests", requestRows, "No requests yet.");
       bindIconFallback(menu);
+      markReadyDecryptsSeen(account);
     }).catch(function () {
       if (document.getElementById("appsMenu")) menu.innerHTML = "<p class=\"apps-empty\">Could not load your apps.</p>";
     });
@@ -714,6 +715,56 @@
   }
 
   var signedInUser = null;
+  var decryptBadgeTimer = 0;
+
+  function seenDecryptMap() {
+    var key = "ipalore-seen-decrypts-" + String((signedInUser && signedInUser.id) || "");
+    try { return JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function readyDecrypts(account) {
+    return ((account && account.requests) || []).filter(function (item) {
+      return item && item.ready && item.jobId;
+    });
+  }
+  function paintDecryptBadge(account) {
+    var btn = document.querySelector(".apps-btn");
+    if (!btn) return;
+    var seen = seenDecryptMap();
+    var unseen = readyDecrypts(account).filter(function (item) { return !seen[item.jobId]; });
+    var badge = btn.querySelector(".apps-badge");
+    if (!unseen.length) {
+      if (badge) badge.remove();
+      btn.setAttribute("aria-label", "Library, decrypts, and requests");
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement("i");
+      badge.className = "apps-badge";
+      badge.setAttribute("aria-hidden", "true");
+      btn.appendChild(badge);
+    }
+    badge.textContent = unseen.length > 9 ? "9+" : String(unseen.length);
+    btn.setAttribute("aria-label", unseen.length + (unseen.length === 1 ? " decrypt ready" : " decrypts ready"));
+  }
+  function markReadyDecryptsSeen(account) {
+    if (!signedInUser) return;
+    var seen = seenDecryptMap();
+    readyDecrypts(account).forEach(function (item) { seen[item.jobId] = 1; });
+    try { localStorage.setItem("ipalore-seen-decrypts-" + String(signedInUser.id || ""), JSON.stringify(seen)); } catch (e) {}
+    paintDecryptBadge(account);
+  }
+  function refreshDecryptBadge() {
+    if (!signedInUser) return;
+    fetch("/api/account", { credentials: "same-origin" })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (account) { if (account) paintDecryptBadge(account); })
+      .catch(function () {});
+  }
+  function startDecryptBadgeWatch() {
+    if (decryptBadgeTimer) clearInterval(decryptBadgeTimer);
+    refreshDecryptBadge();
+    decryptBadgeTimer = setInterval(refreshDecryptBadge, 8000);
+  }
 
   function paintLoginLinks(user) {
     signedInUser = user || null;
@@ -776,6 +827,7 @@
     }).then(function (data) {
       var user = data && data.user ? data.user : null;
       paintLoginLinks(user);
+      if (user) startDecryptBadgeWatch();
       return user;
     }).catch(function () { return null; });
   }
