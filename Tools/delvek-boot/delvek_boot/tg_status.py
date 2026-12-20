@@ -103,17 +103,19 @@ class StatusPanel:
 
     def render(self) -> str:
         title = (self.title or "App").strip()
-        lines = ["Processing", "", _escape(title), ""]
+        lines = ["🗒 Processing", "", _escape(title), ""]
         for idx, label in enumerate(self.steps):
             if self.failed and idx == self.active:
                 mark = "❌"
             elif idx < self.active or (not self.failed and self.active >= len(self.steps)):
-                mark = "✅"
+                mark = "☑️"
             else:
                 mark = "○"
             text = _escape(label)
             if not self.failed and idx == self.active and self.active < len(self.steps):
                 lines.append(f"{mark} <b>{text}</b> •••")
+            elif idx < self.active or (not self.failed and self.active >= len(self.steps)):
+                lines.append(f"{mark} {text}")
             else:
                 lines.append(f"{mark} {text}")
         if self.failed and self.detail:
