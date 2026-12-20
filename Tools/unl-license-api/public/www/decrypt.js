@@ -2693,7 +2693,9 @@ body {
     const app = String(meta.trackName || '').replace(/[^\\w.\\-]+/g, '').replace(/\\.+$/g, '');
     const version = String(meta.versionString || '').replace(/[^\\w.\\-]+/g, '');
     ${delvekBot ? `return 'uN' + app + version + '[DELvEK.BoT].ipa';` : `
-    let name = String(meta.fileName || ((app || 'app') + (version ? ('_' + version) : '') + '.ipa'))
+    let name = String(meta.fileName || ((app || 'app') + version + '[iFetch_Bot].ipa'))
+      .replace(/^uN/, '')
+      .replace(/\\[ipaLore\\]/gi, '[iFetch_Bot]')
       .replace(/\\[DELvEK\\.BoT\\]/gi, '')
       .replace(/[^\\w.\\[\\]\\-]+/g, '_')
       .replace(/\\.json$/i, '');

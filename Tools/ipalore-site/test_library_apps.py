@@ -68,6 +68,12 @@ class LibraryAppsTest(unittest.TestCase):
         )
         self.assertEqual(app_server._version_from_name("TestFlight_v3.4.4-[ipaLore].ipa"), "3.4.4")
         self.assertEqual(
+            app_server._display_title("YouTube", "YouTube21.50.4[iFetch_Bot].ipa"),
+            "YouTube",
+        )
+        self.assertNotIn("ipaLore", app_server._display_title("", "uNYouTube[ipaLore].ipa"))
+        self.assertNotIn("uN", app_server._display_title("", "uNYouTube[ipaLore].ipa"))
+        self.assertEqual(
             app_server._display_title(
                 "com.apple.TestFlight 4.4.1-decrypted",
                 "com.apple.TestFlight_4.4.1-decrypted.ipa",
