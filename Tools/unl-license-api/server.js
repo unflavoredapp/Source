@@ -3864,12 +3864,36 @@ app.get(['/v1/store/search', '/store/search'], async (req, res) => {
   }
 });
 
+const platformVersionCache = new Map();
+
+function platformVersions(adamId, platform) {
+  const key = `${adamId}:${platform}`;
+  const cached = platformVersionCache.get(key);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.versions;
+  const script = String(process.env.STORE_PLATFORM_VERSIONS || '/opt/ipalore/store-bot/delvek_boot/platform_versions.py');
+  const raw = execFileSync('python3', [script, adamId, platform], {
+    encoding: 'utf8',
+    timeout: 120000,
+    maxBuffer: 2 * 1024 * 1024
+  });
+  const payload = JSON.parse(String(raw || '').trim() || '{}');
+  const versions = Array.isArray(payload.versions) ? payload.versions : [];
+  if (versions.length) platformVersionCache.set(key, { at: Date.now(), versions });
+  return versions;
+}
+
 app.get(['/v1/store/versions', '/store/versions'], async (req, res) => {
   const id = String(req.query.id || req.query.adamId || '').trim();
   const country = String(req.query.country || 'us').trim().toLowerCase() || 'us';
+  const platformRaw = String(req.query.platform || 'iphone').trim().toLowerCase();
+  const platform = (platformRaw === 'appletv' || platformRaw === 'tvos' || platformRaw === 'tv')
+    ? 'appletv'
+    : ((platformRaw === 'visionos' || platformRaw === 'vision') ? 'visionos' : 'iphone');
   if (!id) return res.status(400).json({ error: 'missing_id' });
   try {
-    const versions = await storeCatalog.getAppVersions(id, { country });
+    const versions = platform === 'iphone'
+      ? await storeCatalog.getAppVersions(id, { country })
+      : platformVersions(storeCatalog.extractAdamID(id) || id, platform);
     res.json({
       ok: true,
       adamId: storeCatalog.extractAdamID(id) || id,

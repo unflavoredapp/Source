@@ -13,7 +13,6 @@ import re
 import secrets
 import socket
 import struct
-import sys
 import threading
 import time
 import zipfile
@@ -175,6 +174,7 @@ def web_decrypt_apps() -> list:
         title = str(meta.get("trackName") or meta.get("fileName") or job_id).strip()
         version = str(meta.get("versionString") or "").strip()
         file_name = str(meta.get("fileName") or f"{title}.ipa").strip()
+        platform = meta.get("platform") or _artifact_platform(artifact, file_name)
         out.append({
             "id": job_id,
             "name": file_name,
@@ -185,7 +185,7 @@ def web_decrypt_apps() -> list:
             "file": f"/v1/web/decrypt/{job_id}/download",
             "icon": _https_icon(meta.get("artworkUrl")),
             "bundleId": str(meta.get("bundleId") or "").strip(),
-            "platform": _download_platform(meta.get("platform")),
+            "platform": _download_platform(platform),
             "date": _iso_unix(job.get("updatedAt") or job.get("createdAt")),
             "source": "web",
         })
@@ -797,6 +797,38 @@ def _platform_label(platform: str) -> str:
     return "iOS"
 
 
+_ARTIFACT_PLATFORM_CACHE: dict = {}
+
+
+def _artifact_platform(path: Path, name: str = "") -> str:
+    named = _platform_from_name(name)
+    if named != "iphone":
+        return named
+    key = str(path)
+    cached = _ARTIFACT_PLATFORM_CACHE.get(key)
+    if cached:
+        return cached
+    platform = "iphone"
+    try:
+        with zipfile.ZipFile(path) as archive:
+            infos = [
+                item for item in archive.namelist()
+                if item.startswith("Payload/") and item.endswith(".app/Info.plist") and item.count("/") == 2
+            ]
+            info = plistlib.loads(archive.read(infos[0])) if infos else {}
+    except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError, IndexError):
+        info = {}
+    if isinstance(info, dict):
+        declared = str(info.get("DTPlatformName") or "").strip().lower()
+        family = info.get("UIDeviceFamily") if isinstance(info.get("UIDeviceFamily"), list) else []
+        if declared == "appletvos" or family == [3]:
+            platform = "appletv"
+        elif declared in ("xros", "visionos") or 7 in family:
+            platform = "visionos"
+    _ARTIFACT_PLATFORM_CACHE[key] = platform
+    return platform
+
+
 def _platform_from_name(name: str) -> str:
     text = str(name or "")
     if "(tvOS)" in text or "tvOS" in text:
@@ -833,67 +865,28 @@ def _adam_from_testflight(url: str) -> str:
     return str(result.get("trackId") or "").strip()
 
 
-def _store_bot_code() -> Path | None:
-    for candidate in (
-        Path(os.environ.get("STORE_BOT_CODE") or ""),
-        Path("/opt/ipalore/store-bot"),
-        Path(__file__).resolve().parent.parent / "delvek-boot",
-    ):
-        if candidate and (candidate / "delvek_boot" / "ipatool_fetch.py").is_file():
-            return candidate
-    return None
-
-
 def _ipatool_versions(adam_id: str, platform: str) -> list:
-    """tvOS and visionOS history comes from ipatool, same as the Telegram bot."""
+    """tvOS and visionOS history is listed by the license API, which can read the Store account."""
     key = (str(adam_id), platform)
     now = time.time()
     with _PLATFORM_VERSION_LOCK:
         cached = _PLATFORM_VERSION_CACHE.get(key)
         if cached and now - cached[0] < 600:
             return list(cached[1])
-    code = _store_bot_code()
-    if code is None:
-        return []
-    if str(code) not in sys.path:
-        sys.path.insert(0, str(code))
+    url = (
+        DECRYPT_API.rstrip("/")
+        + "/v1/store/versions?id="
+        + urllib.parse.quote(adam_id)
+        + "&platform="
+        + urllib.parse.quote(platform)
+    )
     try:
-        from delvek_boot import ipatool_fetch, store_accounts
-    except Exception:
+        with urllib.request.urlopen(url, timeout=120) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
         return []
-    data_root = Path(os.environ.get("STORE_BOT_DIR") or "/var/lib/ipalore-store-bot")
-    try:
-        accounts = store_accounts.AccountPool(data_root).list_accounts()
-    except Exception:
-        return []
-    ready = [acc for acc in accounts if not getattr(acc, "cooling_down", False)] or list(accounts)
-    rows: list = []
-    for acc in ready:
-        try:
-            ipatool_fetch.purchase_license(
-                adam_id,
-                root=data_root,
-                account_id=acc.account_id,
-                platform=platform,
-            )
-            found = ipatool_fetch.list_versions(
-                adam_id,
-                root=data_root,
-                account_id=acc.account_id,
-                platform=platform,
-            )
-        except Exception:
-            found = []
-        labeled = [
-            row for row in found
-            if isinstance(row, dict)
-            and str(row.get("versionId") or "").strip()
-            and str(row.get("versionString") or "").strip()
-            and str(row.get("versionString") or "").strip() != str(row.get("versionId") or "").strip()
-        ]
-        if labeled:
-            rows = labeled
-            break
+    rows = payload.get("versions") if isinstance(payload, dict) else None
+    rows = rows if isinstance(rows, list) else []
     if rows:
         with _PLATFORM_VERSION_LOCK:
             _PLATFORM_VERSION_CACHE[key] = (time.time(), list(rows))
@@ -3150,11 +3143,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/app/versions",):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             user = current_web_user(self)
-            status, payload = app_versions_payload(
-                qs.get("id", [""])[0],
-                user or None,
-                qs.get("platform", ["iphone"])[0],
-            )
+            try:
+                status, payload = app_versions_payload(
+                    qs.get("id", [""])[0],
+                    user or None,
+                    qs.get("platform", ["iphone"])[0],
+                )
+            except Exception:
+                return self._json(502, {"error": "Could not list versions for that platform."})
             return self._json(status, payload)
         if path in ("/api/admin/decrypt-requests",):
             if not admin_authorized(self):

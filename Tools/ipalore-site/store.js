@@ -519,9 +519,16 @@
       appVersionState.platform = downloadPlatform(platform);
       loadAppVersions(app);
     });
+    var platformName = platformLabel(appVersionState.platform) || "iOS";
+    if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">Loading " + platformName + " versions…</p>";
+    if ($("versionQuota")) $("versionQuota").textContent = "";
     fetch("/api/app/versions?id=" + encodeURIComponent(app.id || "") + "&platform=" + encodeURIComponent(appVersionState.platform), { credentials: "same-origin" })
-      .then(function (res) { return res.json(); })
-      .then(function (data) {
+      .then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+      })
+      .then(function (result) {
+        var data = result.body || {};
+        if (!result.ok) throw new Error(data.error || "Could not list versions.");
         var seen = {};
         appVersionState.versions = (Array.isArray(data.versions) ? data.versions : []).filter(function (row) {
           var key = String((row && row.versionString) || "");
@@ -537,10 +544,18 @@
         if ($("versionQuota")) {
           $("versionQuota").textContent = appVersionState.versions.length ? String(appVersionState.versions.length) : "";
         }
+        if (!appVersionState.versions.length) {
+          if ($("detailVersion")) $("detailVersion").textContent = "—";
+          if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">No " + platformName + " versions for this app.</p>";
+          return;
+        }
         renderAppVersionPage();
       })
       .catch(function () {
+        appVersionState.versions = [];
         if ($("versionQuota")) $("versionQuota").textContent = "";
+        if ($("detailVersion")) $("detailVersion").textContent = "—";
+        if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"request-error\">Could not list " + platformName + " versions.</p>";
       });
   }
 
