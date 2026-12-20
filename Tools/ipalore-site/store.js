@@ -244,6 +244,8 @@
             "<small>" + esc(ratings(app.ratingCount)) + "</small>" +
           "</div>" +
         "</div>" +
+        "<p class=\"device-line\" id=\"deviceLine\">" + esc((Array.isArray(app.devices) && app.devices.length) ? app.devices.join(" · ") : "iPhone · iPad") + "</p>" +
+        "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
       "</section>" +
       "<div class=\"app-versions\">" +
         "<div id=\"versionAction\">" +

@@ -302,6 +302,21 @@ button, input { font: inherit; }
   overflow: hidden;
   background: #1a1a1a center / cover no-repeat;
 }
+.device-line, .changelog {
+  position: relative;
+  margin: 0;
+  padding: 0 var(--pad);
+  color: #f2f2f7;
+}
+.device-line { margin-top: 2px; font-size: 13px; color: #d1d1d6; }
+.changelog {
+  margin: 8px 0 14px;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  max-height: 5.6em;
+  overflow: auto;
+}
 .banner .wash {
   position: absolute;
   inset: -20px;
@@ -640,7 +655,7 @@ button.download { width: 100%; border: 0; cursor: pointer; }
   height: 40px;
   border: 0;
   border-radius: 50%;
-  background: rgba(28,28,30,.82);
+  background: transparent;
   color: #f2f2f7;
   display: inline-flex;
   align-items: center;
