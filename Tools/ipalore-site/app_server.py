@@ -580,16 +580,45 @@ def resolve_request_app(query: str) -> dict:
         raise ValueError("Paid apps are not supported.")
     track_id = str(result.get("trackId") or adam_id or "").strip()
     versions = _store_versions(track_id)
-    current = next((row for row in versions if row.get("isCurrent")), versions[0] if versions else None)
-    if not current or not current.get("versionId"):
+    if not versions:
         raise ValueError("No App Store version is available for that app.")
     return {
         "adamId": track_id,
         "bundleId": str(result.get("bundleId") or ""),
         "trackName": str(result.get("trackName") or query),
         "artworkUrl": str(result.get("artworkUrl512") or result.get("artworkUrl100") or ""),
-        "versionString": str(current.get("versionString") or result.get("version") or ""),
-        "versionId": str(current.get("versionId") or ""),
+        "versions": [
+            {
+                "versionString": str(row.get("versionString") or ""),
+                "versionId": str(row.get("versionId") or ""),
+                "releaseDate": str(row.get("releaseDate") or ""),
+                "isCurrent": bool(row.get("isCurrent")),
+            }
+            for row in versions
+            if isinstance(row, dict) and row.get("versionId")
+        ],
+    }
+
+
+def lookup_request_app(user: dict, query: str) -> tuple:
+    query = str(query or "").strip()
+    if not query:
+        return 400, {"error": "Paste an App Store URL or app name."}
+    try:
+        app = resolve_request_app(query)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+    return 200, {
+        "ok": True,
+        "app": {
+            "adamId": app["adamId"],
+            "trackName": app["trackName"],
+            "artworkUrl": app["artworkUrl"],
+            "bundleId": app["bundleId"],
+        },
+        "versions": app["versions"],
+        "freeDecryptsLeft": free_decrypts_left(user),
+        "botAvailable": bool(bot_capacity().get("available")),
     }
 
 
@@ -655,10 +684,13 @@ def queue_owner_decrypt(app: dict) -> dict:
     return {"jobId": job_id, "versionString": app.get("versionString") or ""}
 
 
-def submit_decrypt_request(user: dict, query: str) -> tuple:
+def submit_decrypt_request(user: dict, query: str, version_id: str = "") -> tuple:
     query = str(query or "").strip()
+    version_id = str(version_id or "").strip()
     if not query:
         return 400, {"error": "Paste an App Store URL or app name."}
+    if not version_id:
+        return 400, {"error": "Choose a version before downloading."}
     left = free_decrypts_left(user)
     if left <= 0:
         return 403, {"error": "No free decrypts left.", "freeDecryptsLeft": 0}
@@ -671,6 +703,11 @@ def submit_decrypt_request(user: dict, query: str) -> tuple:
         }
     try:
         app = resolve_request_app(query)
+        chosen = next((row for row in app["versions"] if row.get("versionId") == version_id), None)
+        if not chosen:
+            raise ValueError("That version is not available for this app.")
+        app["versionId"] = chosen["versionId"]
+        app["versionString"] = chosen["versionString"]
         queued = queue_owner_decrypt(app)
     except ValueError as exc:
         return 400, {"error": str(exc), "freeDecryptsLeft": left, "botAvailable": True}
@@ -2046,7 +2083,10 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json() or {}
             try:
                 if path == "/api/account/request":
-                    status, payload = submit_decrypt_request(user, body.get("query"))
+                    if body.get("versionId"):
+                        status, payload = submit_decrypt_request(user, body.get("query"), body.get("versionId"))
+                    else:
+                        status, payload = lookup_request_app(user, body.get("query"))
                     return self._json(status, payload)
                 if path == "/api/account/library":
                     library = set_library_app(user, body.get("id"), body.get("add", True) is not False)

@@ -585,6 +585,87 @@
     });
   }
 
+  var versionState = { query: "", versions: [], page: 1 };
+
+  function showVersionPick(query, data) {
+    var pick = $("versionPick");
+    if (!pick) return;
+    versionState.query = query;
+    versionState.versions = Array.isArray(data.versions) ? data.versions : [];
+    versionState.page = 1;
+    pick.hidden = false;
+    if ($("decryptRun")) $("decryptRun").hidden = true;
+    var app = data.app || {};
+    if ($("versionName")) $("versionName").textContent = app.trackName || query;
+    if ($("versionIcon")) {
+      $("versionIcon").src = (app.artworkUrl && String(app.artworkUrl).indexOf("https://") === 0)
+        ? app.artworkUrl
+        : "/ipalore-icon.png";
+    }
+    renderVersionPage();
+  }
+
+  function renderVersionPage() {
+    var list = $("versionList");
+    var pager = $("versionPager");
+    if (!list) return;
+    var size = 20;
+    var pages = Math.max(1, Math.ceil(versionState.versions.length / size));
+    if (versionState.page > pages) versionState.page = pages;
+    var slice = versionState.versions.slice((versionState.page - 1) * size, versionState.page * size);
+    list.innerHTML = slice.map(function (row) {
+      var label = row.versionString || row.versionId;
+      var note = row.isCurrent ? "Current" : (row.releaseDate ? String(row.releaseDate).slice(0, 10) : "");
+      return "<button type=\"button\" data-version=\"" + esc(row.versionId) + "\"><strong>" + esc(label) + "</strong><span>" + esc(note) + "</span></button>";
+    }).join("");
+    list.querySelectorAll("button").forEach(function (button) {
+      button.addEventListener("click", function () {
+        queueChosenVersion(button.getAttribute("data-version") || "");
+      });
+    });
+    if (pager) {
+      pager.hidden = versionState.versions.length <= size;
+      pager.innerHTML =
+        (versionState.page > 1 ? "<button type=\"button\" id=\"versionPrev\">‹</button>" : "") +
+        "<span>Page " + versionState.page + "</span>" +
+        (versionState.page < pages ? "<button type=\"button\" id=\"versionNext\">›</button>" : "");
+      var prev = $("versionPrev");
+      var next = $("versionNext");
+      if (prev) prev.addEventListener("click", function () { versionState.page -= 1; renderVersionPage(); });
+      if (next) next.addEventListener("click", function () { versionState.page += 1; renderVersionPage(); });
+    }
+  }
+
+  function queueChosenVersion(versionId) {
+    var error = $("requestError");
+    if (!versionId) return;
+    fetch("/api/account/request", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: versionState.query, versionId: versionId })
+    }).then(function (res) {
+      return res.json().then(function (body) { return { res: res, body: body }; });
+    }).then(function (result) {
+      if (!result.res.ok) {
+        if (error) {
+          error.hidden = false;
+          error.textContent = (result.body && result.body.error) || "Could not queue that version.";
+        }
+        paintRequestStatus();
+        return;
+      }
+      if ($("versionPick")) $("versionPick").hidden = true;
+      showDecryptRun(result.body.request || {});
+      paintRequestStatus();
+    }).catch(function () {
+      if (error) {
+        error.hidden = false;
+        error.textContent = "Could not queue that version.";
+      }
+    });
+  }
+
   function renderRequest() {
     var form = $("requestForm");
     var error = $("requestError");
@@ -625,16 +706,16 @@
           if (!result.res.ok) {
             if (error) {
               error.hidden = false;
-              error.textContent = (result.body && result.body.error) || "Could not queue that request.";
+              error.textContent = (result.body && result.body.error) || "Could not find that app.";
             }
             paintRequestStatus();
             return;
           }
-          showDecryptRun(result.body.request || {});
+          showVersionPick(query, result.body);
         }).catch(function () {
           if (error) {
             error.hidden = false;
-            error.textContent = "Could not save that request.";
+            error.textContent = "Could not find that app.";
           }
         });
       });
