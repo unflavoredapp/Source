@@ -284,7 +284,16 @@ button, input { font: inherit; }
   color: var(--text);
   font-size: 14px;
 }
-.pager a { min-width: 34px; }
+.pager a, .pager button { min-width: 34px; }
+.pager button {
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: #1c1c1e;
+  color: var(--text);
+  font-size: 18px;
+  cursor: pointer;
+}
 
 .detail { padding-bottom: 28px; }
 .banner {
@@ -598,6 +607,10 @@ button, input { font: inherit; }
 .version-list { display: grid; gap: 8px; }
 .version-list button {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   text-align: left;
   border: 0;
   border-radius: 12px;
@@ -606,12 +619,31 @@ button, input { font: inherit; }
   padding: 12px 14px;
   cursor: pointer;
 }
-.version-list button span { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
-.version-list button.on { outline: 2px solid var(--blue); }
-.app-versions { margin-top: 22px; }
+.version-copy { min-width: 0; }
+.version-copy span { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.version-copy strong { display: block; font-size: 16px; }
+.version-check { display: none; color: #30d158; font-size: 20px; line-height: 1; }
+.version-list button.on .version-check { display: block; }
+.app-versions { margin-top: 22px; padding: 0 var(--pad); }
 .app-versions h2 { margin: 0 0 8px; font-size: 20px; font-weight: 500; }
-.app-versions .download { margin-top: 14px; }
+.app-versions .pager { padding-left: 0; padding-right: 0; }
+.app-versions .download, .app-versions .hint, .app-versions .decrypt-ready { margin-left: 0; margin-right: 0; }
+.app-versions .download { margin-top: 14px; width: 100%; }
 button.download { width: 100%; border: 0; cursor: pointer; }
+.library-add { display: flex; justify-content: center; margin: 14px 0 0; }
+.library-icon {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: #1c1c1e;
+  color: #f2f2f7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.library-icon.on { color: #30d158; }
 .decrypt-run { margin-top: 22px; }
 .decrypt-icon { width: 72px; height: 72px; border-radius: 16px; object-fit: cover; background: #1c1c1e; }
 .decrypt-name { margin: 10px 0 12px; font-size: 16px; }
