@@ -50,7 +50,7 @@ class StatusPanel:
     emit: EmitFn
     title: str = ""
     message_id: int | None = None
-    steps: list[str] = field(default_factory=lambda: ["Download", "Phone decrypt", "Deliver"])
+    steps: list[str] = field(default_factory=lambda: ["Download app", "Decrypt", "Upload"])
     active: int = 0
     detail: str = ""
     failed: bool = False
@@ -102,21 +102,22 @@ class StatusPanel:
             self._send_or_edit(force=True)
 
     def render(self) -> str:
-        head = free_emoji()
-        title = (self.title or "Working").strip()
-        lines = [f"{head} <b>{_escape(title)}</b>"]
+        title = (self.title or "App").strip()
+        lines = ["Processing", "", _escape(title), ""]
         for idx, label in enumerate(self.steps):
             if self.failed and idx == self.active:
                 mark = "❌"
             elif idx < self.active or (not self.failed and self.active >= len(self.steps)):
-                mark = done_emoji() if self._custom_ok else "✅"
-            elif idx == self.active:
-                mark = loading_emoji() if self._custom_ok else "⏳"
+                mark = "✅"
             else:
-                mark = "·"
-            lines.append(f"{mark} {_escape(label)}")
-        if self.detail:
-            lines.append(f"<i>{_escape(self.detail)}</i>")
+                mark = "○"
+            text = _escape(label)
+            if not self.failed and idx == self.active and self.active < len(self.steps):
+                lines.append(f"{mark} <b>{text}</b> •••")
+            else:
+                lines.append(f"{mark} {text}")
+        if self.failed and self.detail:
+            lines.extend(["", _escape(self.detail)])
         return "\n".join(lines)
 
     def _emit_safe(self, out: object) -> int | None:
