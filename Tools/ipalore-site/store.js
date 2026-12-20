@@ -1140,9 +1140,10 @@
         return;
       }
       if ($("versionPick")) $("versionPick").hidden = true;
-      decryptRedirect = true;
-      showDecryptRun(result.body.request || {});
+      if ($("decryptRun")) $("decryptRun").hidden = true;
+      if ($("requestVersionMenu")) $("requestVersionMenu").hidden = true;
       paintRequestStatus();
+      if (document.querySelector(".apps-btn")) openAppsMenu();
     }).catch(function () {
       if (error) {
         error.hidden = false;
@@ -1158,7 +1159,6 @@
     var preset = params().get("q") || params().get("id");
     if (input && preset) input.value = preset;
     paintRequestStatus();
-    resumeDecryptRun();
     if (!form) return;
     form.addEventListener("submit", function (event) {
       event.preventDefault();
