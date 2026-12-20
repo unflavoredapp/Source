@@ -91,8 +91,9 @@
     return days + (days === 1 ? " day ago" : " days ago");
   }
   function shortName(title) {
-    var name = String(title || "App");
-    return name.length > 14 ? name.slice(0, 13) + "…" : name;
+    var name = String(title || "App").trim();
+    var cut = name.split(/\s+[-–—|]\s+|:\s+/)[0].trim();
+    return cut || name;
   }
   function mb(size) {
     var n = Number(size) || 0;
