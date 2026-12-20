@@ -604,63 +604,32 @@ button, input { font: inherit; }
 .version-pick { margin-top: 22px; }
 .version-app { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
 .version-app img { width: 56px; height: 56px; border-radius: 14px; object-fit: cover; background: #1c1c1e; }
-.version-drop {
-  width: 100%;
-  display: flex;
+.version-select-wrap {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border: 0;
-  border-radius: 12px;
-  background: #1c1c1e;
-  color: #fff;
-  padding: 12px 14px;
-  cursor: pointer;
-  text-align: left;
+  gap: 8px;
+  margin-top: 2px;
 }
-.version-drop-label strong { display: block; font-size: 16px; font-weight: 500; }
-.version-drop-label small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
-.version-drop-value { display: flex; align-items: center; gap: 8px; color: #f2f2f7; font-size: 16px; }
+.version-select-wrap strong { display: inline; margin-top: 0; }
+.version-select-wrap select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
 .version-chevron {
-  width: 8px;
-  height: 8px;
-  border-right: 2px solid #d1d1d6;
-  border-bottom: 2px solid #d1d1d6;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid #d1d1d6;
+  border-bottom: 1.5px solid #d1d1d6;
   transform: rotate(45deg);
-  margin-top: -4px;
+  margin-top: -3px;
 }
-.version-drop.open .version-chevron { transform: rotate(-135deg); margin-top: 4px; }
-.version-menu {
-  display: grid;
-  gap: 6px;
-  max-height: 280px;
-  overflow: auto;
-  margin-top: 8px;
-  padding: 6px;
-  border-radius: 12px;
-  background: #161618;
-}
-.version-menu[hidden] { display: none; }
-.version-menu button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
-  border: 0;
-  border-radius: 10px;
-  background: #1c1c1e;
-  color: #fff;
-  padding: 10px 12px;
-  cursor: pointer;
-}
-.version-copy { min-width: 0; }
-.version-copy span { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
-.version-copy strong { display: block; font-size: 16px; }
-.version-check { display: none; color: #30d158; font-size: 20px; line-height: 1; }
-.version-menu button.on .version-check { display: block; }
-.app-versions { margin-top: 18px; padding: 0 var(--pad); }
+.version-meta small + small, .version-meta #versionQuota { display: block; margin-top: 2px; }
+.app-versions { margin-top: 8px; padding: 0 var(--pad); }
 .app-versions .download, .app-versions .hint, .app-versions .decrypt-ready { margin-left: 0; margin-right: 0; }
 .app-versions .download { margin-top: 14px; width: 100%; }
 button.download { width: 100%; border: 0; cursor: pointer; }

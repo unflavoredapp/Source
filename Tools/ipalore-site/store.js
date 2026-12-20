@@ -259,17 +259,12 @@
         "</div>" +
       "</div>" +
       "<div class=\"meta\">" +
-        "<p><small>Version</small><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong></p>" +
+        "<p class=\"version-meta\"><small>Version</small><span class=\"version-select-wrap\"><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><select id=\"versionSelect\" aria-label=\"Choose a version\"></select><span class=\"version-chevron\" aria-hidden=\"true\"></span></span><small id=\"versionQuota\">Loading versions…</small></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
         "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
       "</div>" +
       "<div class=\"app-versions\">" +
-        "<button class=\"version-drop\" id=\"versionDrop\" type=\"button\" aria-expanded=\"false\" aria-controls=\"appVersionList\">" +
-          "<span class=\"version-drop-label\"><strong>Versions</strong><small id=\"versionQuota\">Loading versions…</small></span>" +
-          "<span class=\"version-drop-value\"><span id=\"versionDropNumber\">" + esc(app.version || "—") + "</span><span class=\"version-chevron\" aria-hidden=\"true\"></span></span>" +
-        "</button>" +
-        "<div class=\"version-menu\" id=\"appVersionList\" hidden></div>" +
         "<div id=\"versionAction\">" +
           (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
         "</div>" +
@@ -349,43 +344,20 @@
     if (button) button.addEventListener("click", function () { startAppVersion(row); });
   }
 
-  function setVersionMenu(open) {
-    var list = $("appVersionList");
-    var drop = $("versionDrop");
-    if (!list || !drop) return;
-    list.hidden = !open;
-    drop.setAttribute("aria-expanded", open ? "true" : "false");
-    drop.classList.toggle("open", open);
-    if (open) {
-      var selected = list.querySelector("button.on");
-      if (selected) selected.scrollIntoView({ block: "nearest" });
-    }
-  }
-
   function renderAppVersionPage() {
-    var list = $("appVersionList");
-    if (!list) return;
-    var row = selectedVersion();
-    if ($("versionDropNumber")) $("versionDropNumber").textContent = row ? row.versionString : "—";
-    list.innerHTML = appVersionState.versions.map(function (item) {
+    var select = $("versionSelect");
+    if (!select) return;
+    select.innerHTML = appVersionState.versions.map(function (item) {
       var key = String(item.versionId || item.versionString);
-      var on = key === appVersionState.selected ? " on" : "";
       var note = item.decrypted ? "Decrypted" : versionNote(item);
-      return "<button type=\"button\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\"><span class=\"version-copy\"><strong>" + esc(item.versionString) + "</strong><span>" + esc(note) + "</span></span><span class=\"version-check\" aria-hidden=\"true\">✓</span></button>";
+      var selected = key === appVersionState.selected ? " selected" : "";
+      return "<option value=\"" + esc(key) + "\"" + selected + ">" + esc(item.versionString + " · " + note) + "</option>";
     }).join("");
-    list.querySelectorAll("button").forEach(function (button) {
-      button.addEventListener("click", function () {
-        appVersionState.selected = button.getAttribute("data-version") || "";
-        renderAppVersionPage();
+    if (!select.getAttribute("data-bound")) {
+      select.setAttribute("data-bound", "1");
+      select.addEventListener("change", function () {
+        appVersionState.selected = select.value || "";
         paintVersionAction();
-        setVersionMenu(false);
-      });
-    });
-    var drop = $("versionDrop");
-    if (drop && !drop.getAttribute("data-bound")) {
-      drop.setAttribute("data-bound", "1");
-      drop.addEventListener("click", function () {
-        setVersionMenu(list.hidden);
       });
     }
     paintVersionAction();
