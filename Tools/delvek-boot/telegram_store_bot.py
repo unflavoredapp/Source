@@ -260,6 +260,13 @@ def _markup_has_premium(markup: dict | None) -> bool:
 
 
 def _emit_telegram(token: str, msg: Outgoing) -> int | None:
+    if msg.callback_query_id and msg.callback_alert:
+        _json_call(token, "answerCallbackQuery", {
+            "callback_query_id": msg.callback_query_id,
+            "text": msg.callback_alert[:200],
+            "show_alert": True,
+        })
+        return None
     if msg.delete_message_id:
         try:
             _json_call(token, "deleteMessage", {
@@ -649,7 +656,7 @@ def main() -> int:
                 if chat_id is None:
                     continue
                 cq_id = str(callback.get("id") or "")
-                if cq_id:
+                if cq_id and str(callback.get("data") or "") != "m:quota":
                     try:
                         _json_call(token, "answerCallbackQuery", {"callback_query_id": cq_id})
                     except (urllib.error.URLError, RuntimeError, TimeoutError):

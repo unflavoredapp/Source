@@ -469,7 +469,9 @@ class TgStoreTests(unittest.TestCase):
             self.assertNotIn("/watch", welcome)
             self.assertIn("Apple Watch", welcome)
             self.assertIn("Compatible with USA", welcome)
-            self.assertIn("English", welcome.splitlines()[0])
+            self.assertIn("ipaLore", welcome.splitlines()[0])
+            self.assertIn("English", welcome)
+            self.assertIn("it doesn't crack them; paid apps won't work.", welcome)
             self.assertIn("Devices", welcome)
             self.assertNotIn("Used 0/15 decrypts", welcome)
             self.assertNotIn("4 GB", welcome)
@@ -504,6 +506,11 @@ class TgStoreTests(unittest.TestCase):
             self.assertIn("• Send an App Store link", welcome)
             self.assertNotIn("Older version", labels)
             self.assertNotIn("中文", labels)
+            out.clear()
+            bot.handle_callback(Incoming(9, 2, "", callback_query_id="cq1", callback_data="m:quota"))
+            alert = next(m for m in out if m.callback_alert)
+            self.assertEqual(alert.callback_alert, "Remaining today: 15/15 apps.")
+            self.assertTrue(alert.callback_query_id)
 
     def test_start_hides_operator_help_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as td:
