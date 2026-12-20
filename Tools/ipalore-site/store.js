@@ -600,6 +600,83 @@
   function closeMenu() {
     var menu = document.getElementById("accountMenu");
     if (menu) menu.remove();
+    var appsMenu = document.getElementById("appsMenu");
+    if (appsMenu) appsMenu.remove();
+  }
+  function appById(id) {
+    return apps.filter(function (app) { return String(app.id) === String(id); })[0] || null;
+  }
+  function requestHref(item) {
+    var id = String((item && (item.appId || item.jobId)) || "");
+    return id ? "/app?id=" + encodeURIComponent(id) : "/requests";
+  }
+  function requestIcon(item) {
+    var art = String((item && item.artworkUrl) || "");
+    if (art.indexOf("https://") === 0) return art;
+    var app = appById(item && (item.appId || item.jobId));
+    return iconOf(app || {});
+  }
+  function isDecryptRequest(item) {
+    var status = String((item && item.status) || "");
+    return !!(item && item.jobId) && status !== "failed" && status !== "cancelled" && status !== "denied" && status !== "waiting";
+  }
+  function appsMenuRow(href, icon, title, note) {
+    return "<a href=\"" + esc(href) + "\"><img data-fallback src=\"" + esc(icon) + "\" alt=\"\"><span><strong>" + esc(title) + "</strong><small>" + esc(note) + "</small></span></a>";
+  }
+  function appsMenuSection(title, rows, empty) {
+    return "<h3>" + esc(title) + "</h3>" + (rows || "<p class=\"apps-empty\">" + esc(empty) + "</p>");
+  }
+  function openAppsMenu() {
+    closeMenu();
+    var menu = document.createElement("div");
+    menu.id = "appsMenu";
+    menu.className = "apps-menu";
+    menu.innerHTML = "<p class=\"apps-empty\">Loading…</p>";
+    menu.addEventListener("click", function (event) { event.stopPropagation(); });
+    document.body.appendChild(menu);
+    Promise.all([
+      fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); }),
+      apps.length ? Promise.resolve({ apps: apps }) : fetch("/api/apps").then(function (res) { return res.json(); })
+    ]).then(function (pair) {
+      if (!document.getElementById("appsMenu")) return;
+      if (!pair[0].ok) {
+        location.href = "/login";
+        return;
+      }
+      var account = pair[0].body || {};
+      if (pair[1] && Array.isArray(pair[1].apps)) apps = pair[1].apps;
+      var libraryRows = (account.library || []).map(function (id) {
+        var app = appById(id);
+        if (!app) return "";
+        return appsMenuRow(appHref(app), iconOf(app), app.title || "App", app.version || "Library");
+      }).join("");
+      var requests = Array.isArray(account.requests) ? account.requests : [];
+      var decryptRows = requests.filter(isDecryptRequest).map(function (item) {
+        var note = [item.versionString, item.status === "queued" ? "Decrypt" : (item.status || "Decrypt")].filter(Boolean).join(" · ");
+        return appsMenuRow(requestHref(item), requestIcon(item), item.trackName || item.query || "App", note);
+      }).join("");
+      var requestRows = requests.filter(function (item) { return !isDecryptRequest(item); }).map(function (item) {
+        var state = item.status === "waiting" ? "Waiting for approval" : (item.status === "queued" ? "Queued" : (item.status || "Requested"));
+        var note = [item.versionString, state].filter(Boolean).join(" · ");
+        return appsMenuRow(requestHref(item), requestIcon(item), item.trackName || item.query || "App", note);
+      }).join("");
+      menu.innerHTML =
+        appsMenuSection("Library", libraryRows, "No apps in your library.") +
+        appsMenuSection("Decrypts", decryptRows, "No decrypts yet.") +
+        appsMenuSection("Requests", requestRows, "No requests yet.");
+      bindIconFallback(menu);
+    }).catch(function () {
+      if (document.getElementById("appsMenu")) menu.innerHTML = "<p class=\"apps-empty\">Could not load your apps.</p>";
+    });
+  }
+  function paintRegisteredUsers() {
+    var slot = $("registeredUsers");
+    if (!slot) return;
+    fetch("/api/stats").then(function (res) { return res.json(); }).then(function (data) {
+      var count = Number(data && data.registered_users);
+      if (!isFinite(count) || count < 0) return;
+      slot.innerHTML = "<strong>" + esc(count.toLocaleString("en-US")) + "</strong> registered users";
+    }).catch(function () {});
   }
 
   function openMenu() {
@@ -641,17 +718,36 @@
         link.innerHTML = LOGIN_ICON;
         return;
       }
+      var tools = document.createElement("div");
+      tools.className = "account-tools";
+      var appsButton = document.createElement("button");
+      appsButton.type = "button";
+      appsButton.className = "apps-btn";
+      appsButton.innerHTML = "<span class=\"account-mark\" aria-hidden=\"true\"></span>";
+      appsButton.setAttribute("aria-label", "Library, decrypts, and requests");
+      appsButton.setAttribute("aria-haspopup", "true");
+      appsButton.addEventListener("click", function (event) {
+        event.stopPropagation();
+        if (document.getElementById("appsMenu")) closeMenu();
+        else openAppsMenu();
+      });
       var button = document.createElement("button");
       button.type = "button";
       button.className = "account-btn";
-      button.innerHTML = "<span class=\"account-mark\" aria-hidden=\"true\"></span><span class=\"avatar\">" + esc(initials(user)) + "</span>";
+      button.innerHTML = "<span class=\"avatar\">" + esc(initials(user)) + "</span>";
       button.setAttribute("aria-label", "Account");
+      button.setAttribute("aria-haspopup", "true");
       button.addEventListener("click", function (event) {
         event.stopPropagation();
         if (document.getElementById("accountMenu")) closeMenu();
-        else openMenu();
+        else {
+          closeMenu();
+          openMenu();
+        }
       });
-      link.replaceWith(button);
+      tools.appendChild(appsButton);
+      tools.appendChild(button);
+      link.replaceWith(tools);
     });
   }
 
@@ -1180,6 +1276,7 @@
       });
     }
     document.addEventListener("click", closeMenu);
+    paintRegisteredUsers();
     if (page === "request") renderRequest();
     if (page === "library") renderLibrary();
     if (page === "requests") renderRequests();
