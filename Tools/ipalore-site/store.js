@@ -238,12 +238,26 @@
             "<img id=\"detailIcon\" data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
             "<div><h1>" + esc(app.title || "App") + "</h1><p>" + esc(app.seller || "ipaLore") + "</p></div>" +
           "</div>" +
+          "<button class=\"library-icon\" id=\"libraryAdd\" type=\"button\" aria-label=\"Favorite\" title=\"Favorite\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M12 20s-7-4.4-7-9.2C5 8 6.8 6.4 9 6.4c1.3 0 2.4.6 3 1.6.6-1 1.7-1.6 3-1.6 2.2 0 4 1.6 4 4.4C19 15.6 12 20 12 20z\"/></svg></button>" +
           "<div class=\"score\">" +
             "<div class=\"stars\" aria-label=\"" + esc(String(app.rating || "")) + " stars\">" + stars(app.rating) + "</div>" +
             "<small>" + esc(ratings(app.ratingCount)) + "</small>" +
           "</div>" +
         "</div>" +
       "</section>" +
+      "<div class=\"app-versions\">" +
+        "<div id=\"versionAction\">" +
+          (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
+        "</div>" +
+        "<div class=\"decrypt-run\" id=\"versionRun\" hidden>" +
+          "<div class=\"decrypt-bars\" id=\"versionBars\">" +
+            "<label>Download <span class=\"bar\"><i id=\"versionBarDownload\"></i></span></label>" +
+            "<label>Decrypt <span class=\"bar\"><i id=\"versionBarDecrypt\"></i></span></label>" +
+            "<label>Save <span class=\"bar\"><i id=\"versionBarSave\"></i></span></label>" +
+          "</div>" +
+          "<pre class=\"decrypt-log\" id=\"versionLog\"></pre>" +
+        "</div>" +
+      "</div>" +
       (shots.length
         ? "<div class=\"shots\">" + shots.map(function (url) {
             return "<img alt=\"\" src=\"" + esc(url) + "\">";
@@ -264,20 +278,7 @@
         "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
       "</div>" +
-      "<div class=\"app-versions\">" +
-        "<div id=\"versionAction\">" +
-          (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
-        "</div>" +
-        "<div class=\"decrypt-run\" id=\"versionRun\" hidden>" +
-          "<div class=\"decrypt-bars\" id=\"versionBars\">" +
-            "<label>Download <span class=\"bar\"><i id=\"versionBarDownload\"></i></span></label>" +
-            "<label>Decrypt <span class=\"bar\"><i id=\"versionBarDecrypt\"></i></span></label>" +
-            "<label>Save <span class=\"bar\"><i id=\"versionBarSave\"></i></span></label>" +
-          "</div>" +
-          "<pre class=\"decrypt-log\" id=\"versionLog\"></pre>" +
-        "</div>" +
-      "</div>" +
-      "<p class=\"library-add\"><button class=\"library-icon\" id=\"libraryAdd\" type=\"button\" aria-label=\"Add to library\" title=\"Add to library\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-3.2L6 20V5a1 1 0 0 1 1-1z\"/></svg></button></p>";
+""
     bindIconFallback(root);
     var banner = root.querySelector(".banner");
     if (banner && wash) banner.style.backgroundImage = "url(\"" + wash.replace(/"/g, "") + "\")";
@@ -1106,8 +1107,8 @@
                 body: JSON.stringify({ id: id, add: true })
               }).then(function () {
                 add.classList.add("on");
-                add.setAttribute("aria-label", "Added to library");
-                add.setAttribute("title", "Added to library");
+                add.setAttribute("aria-label", "Favorited");
+                add.setAttribute("title", "Favorited");
               });
             });
           });

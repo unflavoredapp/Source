@@ -319,10 +319,12 @@ button, input { font: inherit; }
 .banner-row {
   position: relative;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding: 18px var(--pad) 16px;
 }
+.banner-row .library-icon { flex-shrink: 0; margin-left: auto; }
 .who { display: flex; gap: 12px; min-width: 0; }
 .who img {
   width: 64px;
@@ -633,20 +635,21 @@ button, input { font: inherit; }
 .app-versions .download, .app-versions .hint, .app-versions .decrypt-ready { margin-left: 0; margin-right: 0; }
 .app-versions .download { margin-top: 14px; width: 100%; }
 button.download { width: 100%; border: 0; cursor: pointer; }
-.library-add { display: flex; justify-content: center; margin: 14px 0 0; }
 .library-icon {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border: 0;
   border-radius: 50%;
-  background: #1c1c1e;
+  background: rgba(28,28,30,.82);
   color: #f2f2f7;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
 }
-.library-icon.on { color: #30d158; }
+.library-icon.on { color: #ff4d6d; }
+.library-icon.on path { fill: currentColor; }
+.app-versions { margin-top: 12px; }
 .decrypt-run { margin-top: 22px; }
 .decrypt-icon { width: 72px; height: 72px; border-radius: 16px; object-fit: cover; background: #1c1c1e; }
 .decrypt-name { margin: 10px 0 12px; font-size: 16px; }
