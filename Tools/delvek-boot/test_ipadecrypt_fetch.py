@@ -108,7 +108,7 @@ class IpaDecryptFetchTests(unittest.TestCase):
             _seed_mint(root / "ipadecrypt", "42")
             out: list[Outgoing] = []
 
-            def download(session, adam, dest, progress, chat_id=None, account_id=None, version_id=""):
+            def download(session, adam, dest, progress, chat_id=None, account_id=None, version_id="", platform=""):
                 dest.write_bytes(b"PK\x03\x04" + b"e" * 64)
                 return dest
 

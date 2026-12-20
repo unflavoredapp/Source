@@ -484,17 +484,38 @@ def format_versions_block(
 VERSION_PAGE_SIZE = 6
 
 
+def _platform_callback_code(platform: str) -> str:
+    plat = str(platform or "iphone").strip().lower()
+    if plat == "appletv":
+        return "t"
+    if plat == "visionos":
+        return "x"
+    return ""
+
+
+def _platform_from_callback_code(code: str) -> str:
+    if code == "t":
+        return "appletv"
+    if code == "x":
+        return "visionos"
+    return "iphone"
+
+
 def version_pick_callback_data(
     *,
     adam: str,
     country: str,
     version_id: str,
+    platform: str = "iphone",
 ) -> str:
     """Compact callback_data for a version button (Telegram ≤64 bytes)."""
     adam_digits = "".join(ch for ch in str(adam or "") if ch.isdigit())
     cc = (store_accounts.normalize_country(country) or "US").upper()
     evid = "".join(ch for ch in str(version_id or "") if ch.isdigit())
     data = f"v:{adam_digits}:{cc}:{evid}"
+    code = _platform_callback_code(platform)
+    if code:
+        data = f"{data}:{code}"
     return data[:64]
 
 
@@ -503,46 +524,52 @@ def version_page_callback_data(
     adam: str,
     country: str,
     page: int,
+    platform: str = "iphone",
 ) -> str:
     """Compact callback_data for version-list pagination."""
     adam_digits = "".join(ch for ch in str(adam or "") if ch.isdigit())
     cc = (store_accounts.normalize_country(country) or "US").upper()
     page_n = max(0, int(page))
     data = f"p:{adam_digits}:{cc}:{page_n}"
+    code = _platform_callback_code(platform)
+    if code:
+        data = f"{data}:{code}"
     return data[:64]
 
 
-def parse_version_pick_callback(data: str) -> tuple[str, str, str] | None:
+def parse_version_pick_callback(data: str) -> tuple[str, str, str, str] | None:
     """Parse ``v:{adam}:{CC}:{evid}`` callback payloads."""
     raw = str(data or "").strip()
     if not raw.startswith("v:"):
         return None
     parts = raw.split(":")
-    if len(parts) != 4:
+    if len(parts) not in (4, 5):
         return None
-    _, adam, country, evid = parts
+    _, adam, country, evid = parts[:4]
     adam_digits = "".join(ch for ch in adam if ch.isdigit())
     evid_digits = "".join(ch for ch in evid if ch.isdigit())
     cc = store_accounts.normalize_country(country) or ""
     if not adam_digits or not evid_digits or not cc:
         return None
-    return adam_digits, cc, evid_digits
+    platform = _platform_from_callback_code(parts[4] if len(parts) == 5 else "")
+    return adam_digits, cc, evid_digits, platform
 
 
-def parse_version_page_callback(data: str) -> tuple[str, str, int] | None:
+def parse_version_page_callback(data: str) -> tuple[str, str, int, str] | None:
     """Parse ``p:{adam}:{CC}:{page}`` callback payloads."""
     raw = str(data or "").strip()
     if not raw.startswith("p:"):
         return None
     parts = raw.split(":")
-    if len(parts) != 4:
+    if len(parts) not in (4, 5):
         return None
-    _, adam, country, page_s = parts
+    _, adam, country, page_s = parts[:4]
     adam_digits = "".join(ch for ch in adam if ch.isdigit())
     cc = store_accounts.normalize_country(country) or ""
     if not adam_digits or not cc or not str(page_s).isdigit():
         return None
-    return adam_digits, cc, int(page_s)
+    platform = _platform_from_callback_code(parts[4] if len(parts) == 5 else "")
+    return adam_digits, cc, int(page_s), platform
 
 
 def version_picker_keyboard(
@@ -552,6 +579,7 @@ def version_picker_keyboard(
     country: str,
     page: int = 0,
     page_size: int = VERSION_PAGE_SIZE,
+    platform: str = "iphone",
 ) -> dict:
     """Inline keyboard: up to ``page_size`` versions + Next/Prev when needed."""
     clean: list[dict] = []
@@ -585,6 +613,7 @@ def version_picker_keyboard(
                     adam=adam,
                     country=country,
                     version_id=evid,
+                    platform=platform,
                 ),
             }
         ])
@@ -595,7 +624,7 @@ def version_picker_keyboard(
             nav.append({
                 "text": "‹ Prev",
                 "callback_data": version_page_callback_data(
-                    adam=adam, country=country, page=page_n - 1
+                    adam=adam, country=country, page=page_n - 1, platform=platform
                 ),
             })
         nav.append({"text": f"{page_n + 1}/{pages}", "callback_data": "p:noop"})
@@ -603,7 +632,7 @@ def version_picker_keyboard(
             nav.append({
                 "text": "Next ›",
                 "callback_data": version_page_callback_data(
-                    adam=adam, country=country, page=page_n + 1
+                    adam=adam, country=country, page=page_n + 1, platform=platform
                 ),
             })
         rows.append(nav)
@@ -1208,6 +1237,8 @@ class StoreBot:
             if cmd == "/tf":
                 self._start_download(chat, adam, country=extract_country_code(query), source_url=query, platform=platform)
                 return
+            label = "tvOS" if platform == "appletv" else "visionOS"
+            self.emit(Outgoing(chat, f"Listing {label} versions…"))
             self._offer_versions(
                 chat,
                 adam,
@@ -1473,14 +1504,15 @@ class StoreBot:
 
         page_parsed = parse_version_page_callback(data)
         if page_parsed:
-            adam, country, page = page_parsed
+            adam, country, page, platform = page_parsed
+            self._picker_platform[chat] = platform
             self._show_version_page(
                 chat,
                 adam,
                 country=country,
                 page=page,
                 edit_message_id=msg.message_id or None,
-                platform=self._picker_platform.get(chat) or "iphone",
+                platform=platform,
             )
             return
 
@@ -1491,12 +1523,12 @@ class StoreBot:
         if self.book.step(chat) == "busy":
             self.emit(Outgoing(chat, "Still working on the last request."))
             return
-        adam, country, evid = parsed
+        adam, country, evid, platform = parsed
+        self._picker_platform[chat] = platform
         # Picker goes away as soon as a version is chosen.
         if msg.message_id:
             self.emit(Outgoing(chat, delete_message_id=msg.message_id))
         # Resolve human version label from catalog when possible.
-        platform = self._picker_platform.get(chat) or "iphone"
         versions = self._versions_for(adam, country=country, platform=platform)
         if not versions:
             versions = lookup_app_versions(adam, country=country)
@@ -1512,7 +1544,7 @@ class StoreBot:
             version_id=evid,
             version_string=label,
             source_url="",
-            platform=self._picker_platform.get(chat) or "iphone",
+            platform=platform,
         )
 
     def _emit_quota(self, chat: int) -> None:
@@ -1660,6 +1692,7 @@ class StoreBot:
             country=cc,
             page=page,
             page_size=VERSION_PAGE_SIZE,
+            platform=platform,
         )
         if not keyboard.get("inline_keyboard"):
             self._start_download(chat, adam, country=cc, source_url=source_url, platform=platform)
@@ -2533,19 +2566,18 @@ class StoreBot:
                             platform=platform,
                         )
                     except TypeError:
-                        # Older download_fn without version_id kwarg.
-                        try:
-                            self.download_fn(
-                                session,
-                                adam,
-                                dest,
-                                progress,
-                                chat_id=chat,
-                                account_id=acc.account_id,
-                                version_id=evid,
-                            )
-                        except TypeError:
-                            self.download_fn(session, adam, dest, progress)
+                        # Retry with the same version and platform. Dropping the
+                        # platform makes ipatool validate a tvOS package as iPhone.
+                        self.download_fn(
+                            session,
+                            adam,
+                            dest,
+                            progress,
+                            chat_id=chat,
+                            account_id=acc.account_id,
+                            version_id=evid,
+                            platform=platform,
+                        )
                     used = acc
                     self.pool.mark_success(acc.email)
                     self._timeline_step(
