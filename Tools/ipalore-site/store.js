@@ -1247,21 +1247,54 @@
     }
   }
 
+  function requestPageHref(item) {
+    var ids = [item && item.appId, item && item.jobId];
+    for (var i = 0; i < ids.length; i++) {
+      if (ids[i] && appById(ids[i])) return "/app?id=" + encodeURIComponent(ids[i]);
+    }
+    var title = String((item && (item.trackName || item.query)) || "").toLowerCase();
+    var match = title ? apps.filter(function (row) { return String(row.title || "").toLowerCase() === title; })[0] : null;
+    return match ? appHref(match) : "";
+  }
+  function requestStateLabel(item) {
+    var status = String((item && item.status) || "").toLowerCase();
+    if (status === "queued") return "Queued";
+    if (status === "waiting") return "Waiting";
+    if (status === "denied") return "Denied";
+    if (status === "failed" || status === "cancelled") return "Failed";
+    if (status === "completed") return "Ready";
+    return "Requested";
+  }
   function renderRequests() {
     requireAccount(function () {
-      fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (account) {
+      Promise.all([
+        fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }),
+        apps.length ? Promise.resolve({ apps: apps }) : fetch("/api/apps").then(function (res) { return res.json(); })
+      ]).then(function (pair) {
+        var account = pair[0] || {};
+        if (pair[1] && Array.isArray(pair[1].apps)) apps = pair[1].apps;
         var list = account.requests || [];
         var root = $("requestList");
+        if ($("requestsCount")) {
+          $("requestsCount").textContent = list.length + (list.length === 1 ? " request" : " requests");
+        }
         if (root) {
           root.innerHTML = list.map(function (item) {
-            var state = item.status === "queued" ? "Queued" : (item.status || "Requested");
+            var state = requestStateLabel(item);
             var label = item.trackName || item.query || "Request";
-            var body = "<strong>" + esc(label) + "</strong><span>" + esc(state) + " · " + esc(ago(item.at)) + "</span>";
-            if (item.jobId) {
-              return "<a class=\"request-item\" href=\"/app?id=" + encodeURIComponent(item.jobId) + "\">" + body + "</a>";
+            var version = item.versionString ? String(item.versionString) : "";
+            var meta = [version, ago(item.at)].filter(Boolean).join(" · ");
+            var body =
+              "<img data-fallback src=\"" + esc(requestIcon(item)) + "\" alt=\"\">" +
+              "<span><strong>" + esc(label) + "</strong><small>" + esc(meta) + "</small></span>" +
+              "<em class=\"request-state " + esc(String(item.status || "requested").toLowerCase()) + "\">" + esc(state) + "</em>";
+            var href = requestPageHref(item);
+            if (href) {
+              return "<a class=\"request-item\" href=\"" + esc(href) + "\">" + body + "</a>";
             }
             return "<div class=\"request-item\">" + body + "</div>";
           }).join("");
+          bindIconFallback(root);
         }
         if ($("requestsEmpty")) {
           $("requestsEmpty").hidden = list.length > 0;
