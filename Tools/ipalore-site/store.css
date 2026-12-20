@@ -432,6 +432,11 @@ button, input { font: inherit; }
   scroll-snap-align: center;
   background: #1c1c1e;
 }
+.shots-empty {
+  min-height: 280px;
+  align-items: center;
+}
+.shots-empty p { margin: 0; color: var(--muted); font-size: 14px; }
 .dots {
   display: flex;
   justify-content: center;

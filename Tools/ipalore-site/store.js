@@ -405,7 +405,7 @@
   }
 
   function shotMarkup(shots) {
-    if (!shots.length) return "";
+    if (!shots.length) return "<div class=\"shots shots-empty\"><p>No screenshots for this platform.</p></div>";
     return "<div class=\"shots\">" + shots.map(function (url) {
       return "<img alt=\"\" src=\"" + esc(url) + "\">";
     }).join("") + "</div><div class=\"dots\">" + shots.map(function (_, i) {
@@ -599,6 +599,7 @@
         }
         if (!appVersionState.versions.length) {
           if ($("detailVersion")) $("detailVersion").textContent = "—";
+          if ($("detailSize")) $("detailSize").textContent = "—";
           if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">No " + platformName + " versions for this app.</p>";
           return;
         }
