@@ -735,6 +735,9 @@ class TgStoreTests(unittest.TestCase):
                 )
             self.assertTrue(store_accounts.is_apple_lock_error("account has been locked"))
             self.assertFalse(store_accounts.is_apple_lock_error("license missing"))
+            self.assertFalse(store_accounts.is_apple_lock_error(
+                "failed to purchase item with param 'GAME': item is temporarily unavailable"
+            ))
 
     def test_sticky_proxy_assignment_and_redaction(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1070,6 +1073,22 @@ class TgStoreTests(unittest.TestCase):
             hits = delisted.search_delisted("Forward")
         self.assertEqual(hits[0]["trackId"], "6503940939")
         self.assertEqual(hits[0]["bundleId"], "flux.inchmade.app")
+
+    def test_delisted_id_without_a_mirror_card_keeps_the_id(self) -> None:
+        from delvek_boot import delisted
+
+        with mock.patch.object(delisted, "itunes_listed", return_value=False), mock.patch.object(
+            delisted, "agzy_metadata", return_value={}
+        ), mock.patch.object(delisted, "_directory", return_value=[]):
+            meta = delisted.metadata_for_adam("6838265385")
+            explained = delisted.explain_download_error(
+                "6838265385",
+                "failed to purchase item with param 'GAME': item is temporarily unavailable",
+            )
+        self.assertEqual(meta["trackId"], "6838265385")
+        self.assertTrue(meta["delisted"])
+        self.assertIn("no longer on the App Store", explained)
+        self.assertNotIn("GAME", explained)
 
     def test_delisted_bundle_resolves_after_itunes_miss(self) -> None:
         from delvek_boot.tgstore import resolve_store_adam

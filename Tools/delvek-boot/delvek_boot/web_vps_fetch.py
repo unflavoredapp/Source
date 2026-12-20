@@ -140,6 +140,8 @@ def main(argv: list[str]) -> int:
         return 2
     job_id, adam, evid = argv[1].strip(), argv[2].strip(), argv[3].strip()
     platform = argv[4].strip().lower() if len(argv) > 4 else "iphone"
+    if evid.lower() == "latest":
+        evid = ""
     if platform in ("tv", "tvos", "appletvos"):
         platform = "appletv"
     elif platform in ("vision", "xros"):
@@ -150,8 +152,8 @@ def main(argv: list[str]) -> int:
         platform = "watchos"
     elif platform not in ("iphone", "appletv", "visionos", "ipad", "watchos"):
         platform = "iphone"
-    if not job_id or not adam or not evid:
-        print("job, adam id, and version id are required", file=sys.stderr)
+    if not job_id or not adam:
+        print("job and adam id are required", file=sys.stderr)
         return 2
 
     data_root = Path(os.environ.get("STORE_BOT_DIR") or "/var/lib/ipalore-store-bot")

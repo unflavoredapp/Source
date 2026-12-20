@@ -29,7 +29,6 @@ _LOCK_HINTS = (
     "disabled",
     "too many",
     "try again later",
-    "temporarily unavailable",
     "account is not active",
     "has been locked",
     "has been disabled",

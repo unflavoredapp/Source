@@ -1060,7 +1060,7 @@ def _delisted_result(meta: dict) -> dict:
         return {}
     return {
         "trackId": meta.get("trackId"),
-        "trackName": meta.get("trackName") or "",
+        "trackName": meta.get("trackName") or str(meta.get("trackId") or ""),
         "bundleId": meta.get("bundleId") or "",
         "version": meta.get("version") or "",
         "artworkUrl512": meta.get("artworkUrl") or "",
@@ -1080,8 +1080,12 @@ def resolve_request_app(query: str, platform: str = "iphone") -> dict:
         resolved = bool(adam_id)
         if not adam_id:
             raise ValueError("Could not find that TestFlight app.")
+    delisted_hit = False
     if adam_id:
-        result = _itunes_result_by_id(adam_id) or _delisted_result(delisted_apps.metadata_for_adam(adam_id))
+        result = _itunes_result_by_id(adam_id)
+        if not result:
+            result = _delisted_result(delisted_apps.metadata_for_adam(adam_id))
+            delisted_hit = bool(result)
     elif _BUNDLE_RE.match(query.strip()):
         result = _itunes_result(query.strip(), "")
         if not result:
@@ -1120,6 +1124,10 @@ def resolve_request_app(query: str, platform: str = "iphone") -> dict:
         raise ValueError("Paid apps are not supported.")
     track_id = str(result.get("trackId") or adam_id or "").strip()
     versions = _store_versions(track_id, platform)
+    if not versions and delisted_hit and platform == "iphone":
+        # No public history. The Store download can still fetch the current build
+        # when this account already owns the delisted app.
+        versions = [{"versionString": "Latest", "versionId": "latest", "isCurrent": True}]
     if not versions:
         label = _platform_label(platform)
         raise ValueError(f"No {label} version is available for that app.")
@@ -2568,6 +2576,8 @@ def _classify_fail_local(detail: str = "", path: str = "") -> str:
         )
     ):
         return "apple_lock"
+    if "no longer on the app store" in d or "temporarily unavailable" in d:
+        return "unavailable"
     if any(
         x in d
         for x in (

@@ -220,7 +220,41 @@ def metadata_for_adam(adam_id: str, *, country: str = "us") -> dict:
                 "price": None,
                 "delisted": True,
             }
-    return {}
+    adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
+    if not adam:
+        return {}
+    # iTunes no longer lists this id. Keep the id even when mirrors have no card.
+    return {
+        "trackId": adam,
+        "trackName": "",
+        "bundleId": "",
+        "version": "",
+        "artworkUrl": "",
+        "price": 0,
+        "delisted": True,
+    }
+
+
+def explain_download_error(adam_id: str, message: str) -> str:
+    """Replace Apple's purchase refusal with the delisted-app reason."""
+    text = str(message or "").strip()
+    low = text.lower()
+    if not any(
+        hint in low
+        for hint in (
+            "temporarily unavailable",
+            "param 'game'",
+            "license is required",
+            "license not found",
+        )
+    ):
+        return text
+    if itunes_listed(adam_id) is not False:
+        return text
+    return (
+        "This app is no longer on the App Store. "
+        "Apple only provides the download to an account that already acquired it."
+    )
 
 
 def adam_for_bundle(bundle_id: str, *, country: str = "us") -> str:
