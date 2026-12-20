@@ -97,6 +97,8 @@ def _request(
         raise APIError(str(msg or f"HTTP {e.code}"), status=e.code, body=body) from e
     except urllib.error.URLError as e:
         raise APIError(f"network: {e.reason}") from e
+    except TimeoutError as e:
+        raise APIError(f"network: {e}") from e
 
 
 def download_file(url: str, dest: Path, *, timeout: float = 600.0, progress=None) -> Path:

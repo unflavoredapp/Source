@@ -1022,13 +1022,30 @@ class TgStoreTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-        with mock.patch("delvek_boot.tgstore.urllib.request.urlopen", return_value=Resp()), mock.patch(
-            "delvek_boot.api.store_search",
-            return_value={"items": [
+        search = {
+            "results": [
                 {"trackId": 899247664, "trackName": "TestFlight", "bundleId": "com.apple.TestFlight"},
                 {"trackId": 6477489729, "trackName": "Google Gemini", "bundleId": "com.google.gemini"},
-            ]},
-        ):
+            ]
+        }
+
+        class SearchResp:
+            def read(self):
+                return json.dumps(search).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        def fake_open(req, timeout=0):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "itunes.apple.com/search" in url:
+                return SearchResp()
+            return Resp()
+
+        with mock.patch("delvek_boot.tgstore.urllib.request.urlopen", side_effect=fake_open):
             adam = _adam_from_testflight("https://testflight.apple.com/join/T5SHW9VQ")
         self.assertEqual(adam, "6477489729")
 

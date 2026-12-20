@@ -19,6 +19,7 @@ import zipfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -166,16 +167,24 @@ def _beta_name_from_testflight_html(html: str) -> str:
 
 
 def _adam_from_beta_name(name: str) -> str:
-    from . import api
-
     query = " ".join(str(name or "").split())
     if not query:
         return ""
+    # Invite pages never publish the beta app id. Look the beta name up on
+    # iTunes directly so a stalled license-API search cannot hide the match.
+    qs = urllib.parse.urlencode(
+        {"term": query, "country": "us", "entity": "software", "limit": 8}
+    )
     try:
-        data = api.store_search(query, country="us", limit=8)
+        req = urllib.request.Request(
+            f"https://itunes.apple.com/search?{qs}",
+            headers={"User-Agent": "iTunes/12.12.0", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
     except Exception:
         return ""
-    items = data.get("items") if isinstance(data, dict) else None
+    items = data.get("results") if isinstance(data, dict) else None
     if not isinstance(items, list):
         return ""
     want = query.lower()
