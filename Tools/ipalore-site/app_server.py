@@ -482,11 +482,39 @@ def account_snapshot(user: dict) -> dict:
 
 
 FREE_DECRYPTS = 3
+# Same Telegram operator the store bot treats as admin.
+DEFAULT_ADMIN_CHAT_IDS = frozenset({8488643900})
 LICENSE_ENV = Path("/opt/unl-license-api/.env")
 DECRYPT_API = os.environ.get("UNL_API_BASE") or "http://127.0.0.1:3010"
 
 
+def admin_chat_ids() -> set[int]:
+    out = set(DEFAULT_ADMIN_CHAT_IDS)
+    raw = (os.environ.get("STORE_BOT_ADMIN_CHATS") or "").strip()
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.add(int(part))
+        except ValueError:
+            continue
+    return out
+
+
+def is_site_admin(user: dict | None) -> bool:
+    if not isinstance(user, dict):
+        return False
+    try:
+        chat_id = int(user.get("id") or 0)
+    except (TypeError, ValueError):
+        return False
+    return chat_id in admin_chat_ids()
+
+
 def free_decrypts_left(user: dict) -> int:
+    if is_site_admin(user):
+        return FREE_DECRYPTS
     handle = _login_locked()
     try:
         data = _login_load()
@@ -516,10 +544,12 @@ def bot_capacity() -> dict:
 
 def request_status(user: dict) -> dict:
     bot = bot_capacity()
+    admin = is_site_admin(user)
     left = free_decrypts_left(user)
     return {
         "freeDecrypts": FREE_DECRYPTS,
         "freeDecryptsLeft": left,
+        "unlimited": admin,
         "botAvailable": bool(bot.get("available")),
         "botIdle": int(bot.get("idle") or 0),
         "botBusy": int(bot.get("busy") or 0),
@@ -618,6 +648,7 @@ def lookup_request_app(user: dict, query: str) -> tuple:
         },
         "versions": app["versions"],
         "freeDecryptsLeft": free_decrypts_left(user),
+        "unlimited": is_site_admin(user),
         "botAvailable": bool(bot_capacity().get("available")),
     }
 
@@ -691,15 +722,17 @@ def submit_decrypt_request(user: dict, query: str, version_id: str = "") -> tupl
         return 400, {"error": "Paste an App Store URL or app name."}
     if not version_id:
         return 400, {"error": "Choose a version before downloading."}
+    unlimited = is_site_admin(user)
     left = free_decrypts_left(user)
-    if left <= 0:
-        return 403, {"error": "No free decrypts left.", "freeDecryptsLeft": 0}
+    if not unlimited and left <= 0:
+        return 403, {"error": "No free decrypts left.", "freeDecryptsLeft": 0, "unlimited": False}
     bot = bot_capacity()
     if not bot.get("available"):
         return 409, {
             "error": "The bot is not available to queue this request.",
             "botAvailable": False,
             "freeDecryptsLeft": left,
+            "unlimited": unlimited,
         }
     try:
         app = resolve_request_app(query)
@@ -710,19 +743,20 @@ def submit_decrypt_request(user: dict, query: str, version_id: str = "") -> tupl
         app["versionString"] = chosen["versionString"]
         queued = queue_owner_decrypt(app)
     except ValueError as exc:
-        return 400, {"error": str(exc), "freeDecryptsLeft": left, "botAvailable": True}
+        return 400, {"error": str(exc), "freeDecryptsLeft": left, "unlimited": unlimited, "botAvailable": True}
     item = add_decrypt_request(
         user,
         query,
         status="queued",
         job_id=queued["jobId"],
-        consume=True,
+        consume=not unlimited,
         app=app,
     )
     return 200, {
         "ok": True,
         "request": item,
         "freeDecryptsLeft": free_decrypts_left(user),
+        "unlimited": unlimited,
         "botAvailable": True,
     }
 
@@ -742,6 +776,12 @@ def account_job(user: dict, job_id: str) -> tuple:
         return exc.code, {"error": "job_unavailable"}
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
         return 502, {"error": "job_unavailable"}
+    if isinstance(payload, dict):
+        job = payload.get("job") if isinstance(payload.get("job"), dict) else {}
+        ready = str(job.get("status") or "") == "completed" or bool((job.get("meta") or {}).get("artifactReady"))
+        if ready and not payload.get("downloadPath"):
+            payload["downloadPath"] = "/v1/web/decrypt/" + job_id + "/download"
+        payload["appPath"] = "/app?id=" + urllib.parse.quote(job_id)
     return 200, payload
 
 

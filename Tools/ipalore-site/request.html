@@ -6,7 +6,7 @@
   <title>Request Decrypt IPA — ipaLore</title>
   <meta name="theme-color" content="#121212">
   <link rel="icon" href="/ipalore-icon.png" type="image/png">
-  <link rel="stylesheet" href="/store.css?v=10">
+  <link rel="stylesheet" href="/store.css?v=11">
 </head>
 <body data-page="request">
   <header class="top">
@@ -47,7 +47,9 @@
         <label>Save <span class="bar"><i id="barSave"></i></span></label>
       </div>
       <pre class="decrypt-log" id="decryptLog"></pre>
+      <p class="decrypt-ready" id="decryptReady" hidden>Decrypted IPA is ready.</p>
       <a class="download" id="decryptDownload" hidden href="#">Download for free</a>
+      <a class="app-open" id="decryptApp" hidden href="#">Open app page</a>
     </section>
     <section class="rules">
       <h2>Request rules</h2>
@@ -61,6 +63,6 @@
     </section>
   </main>
   <div id="footer"></div>
-  <script src="/store.js?v=11"></script>
+  <script src="/store.js?v=12"></script>
 </body>
 </html>

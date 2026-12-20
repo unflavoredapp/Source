@@ -53,6 +53,22 @@ class WebLoginTest(unittest.TestCase):
         self.assertEqual(snap["library"], ["job_ready1"])
         self.assertTrue(token.startswith("ILIB-"))
         self.assertEqual(app_server.free_decrypts_left(user), 3)
+        self.assertFalse(app_server.is_site_admin(user))
+
+    def test_admin_telegram_account_has_unlimited_decrypts(self) -> None:
+        admin = {"id": 8488643900, "username": "mrzefie", "firstName": "Admin"}
+        self.assertTrue(app_server.is_site_admin(admin))
+        app_server.add_decrypt_request(admin, "Audiomack", consume=True)
+        app_server.add_decrypt_request(admin, "Audiomack", consume=True)
+        app_server.add_decrypt_request(admin, "Audiomack", consume=True)
+        status = app_server.request_status(admin)
+        self.assertTrue(status["unlimited"])
+        guest = {"id": 8, "username": "guest", "firstName": "Guest"}
+        app_server.add_decrypt_request(guest, "YouTube", consume=True)
+        app_server.add_decrypt_request(guest, "YouTube", consume=True)
+        app_server.add_decrypt_request(guest, "YouTube", consume=True)
+        self.assertEqual(app_server.free_decrypts_left(guest), 0)
+        self.assertFalse(app_server.request_status(guest)["unlimited"])
 
 
 if __name__ == "__main__":
