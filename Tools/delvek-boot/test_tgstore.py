@@ -1011,6 +1011,51 @@ class TgStoreTests(unittest.TestCase):
             self.assertEqual(store_accounts.get_lore_link(root, 9), "")
             self.assertTrue(any("Cleared" in (m.text or "") for m in out))
 
+    def test_testflight_invite_skips_the_testflight_app(self) -> None:
+        from delvek_boot.tgstore import _adam_from_testflight
+
+        html = (
+            '<meta property="og:title" content="Join the Google Gemini beta" />'
+            '<a href="https://apps.apple.com/us/app/testflight/id899247664">TestFlight</a>'
+        )
+
+        class Resp:
+            def read(self):
+                return html.encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        search = {
+            "results": [
+                {"trackId": 899247664, "trackName": "TestFlight", "bundleId": "com.apple.TestFlight"},
+                {"trackId": 6477489729, "trackName": "Google Gemini", "bundleId": "com.google.gemini"},
+            ]
+        }
+
+        class SearchResp:
+            def read(self):
+                return json.dumps(search).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        def fake_open(req, timeout=0):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "itunes.apple.com/search" in url:
+                return SearchResp()
+            return Resp()
+
+        with mock.patch("delvek_boot.tgstore.urllib.request.urlopen", side_effect=fake_open):
+            adam = _adam_from_testflight("https://testflight.apple.com/join/T5SHW9VQ")
+        self.assertEqual(adam, "6477489729")
+
     def test_normalize_lore_payload(self) -> None:
         self.assertEqual(
             store_accounts.normalize_lore_payload("IL_AD7B1E_8A"),

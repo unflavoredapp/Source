@@ -19,6 +19,7 @@ import zipfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -149,6 +150,60 @@ def _adam_from_bundle(bundle_id: str) -> str:
     return str(items[0].get("trackId") or "").strip()
 
 
+_TESTFLIGHT_APP_ID = "899247664"
+
+
+def _beta_name_from_testflight_html(html: str) -> str:
+    title = ""
+    meta = re.search(r'property="og:title"\s+content="([^"]+)"', html, re.I)
+    if not meta:
+        meta = re.search(r"<title>([^<]+)</title>", html, re.I)
+    if meta:
+        title = meta.group(1)
+    title = re.sub(r"\s*[-|]\s*TestFlight.*$", "", title, flags=re.I).strip()
+    title = re.sub(r"^Join the\s+", "", title, flags=re.I).strip()
+    title = re.sub(r"\s+beta$", "", title, flags=re.I).strip()
+    return title
+
+
+def _adam_from_beta_name(name: str) -> str:
+    query = " ".join(str(name or "").split())
+    if not query:
+        return ""
+    # Invite pages never publish the beta app id. Look the beta name up on
+    # iTunes directly so a stalled license-API search cannot hide the match.
+    qs = urllib.parse.urlencode(
+        {"term": query, "country": "us", "entity": "software", "limit": 8}
+    )
+    try:
+        req = urllib.request.Request(
+            f"https://itunes.apple.com/search?{qs}",
+            headers={"User-Agent": "iTunes/12.12.0", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:
+        return ""
+    items = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return ""
+    want = query.lower()
+    fallback = ""
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        adam = str(item.get("trackId") or "").strip()
+        title = str(item.get("trackName") or "").strip()
+        bundle = str(item.get("bundleId") or "").strip().lower()
+        if not adam or adam == _TESTFLIGHT_APP_ID or bundle == "com.apple.testflight":
+            continue
+        if title.lower() == want:
+            return adam
+        if not fallback and want in title.lower():
+            fallback = adam
+    return fallback
+
+
 def _adam_from_testflight(url: str) -> str:
     try:
         req = urllib.request.Request(
@@ -159,13 +214,11 @@ def _adam_from_testflight(url: str) -> str:
             html = resp.read().decode("utf-8", errors="replace")
     except Exception:
         return ""
-    match = re.search(r"(?:/id|adamId(?:\"|')?\s*[:=]\s*(?:\"|')?)(\d{5,})", html)
-    if match:
-        return match.group(1)
-    bundle = re.search(r"\b([A-Za-z0-9-]+\.[A-Za-z0-9.-]+\.[A-Za-z0-9.-]+)\b", html)
-    if bundle:
-        return _adam_from_bundle(bundle.group(1))
-    return ""
+    for match in re.finditer(r"(?:/id|adamId(?:\"|')?\s*[:=]\s*(?:\"|')?)(\d{5,})", html):
+        adam = match.group(1)
+        if adam != _TESTFLIGHT_APP_ID:
+            return adam
+    return _adam_from_beta_name(_beta_name_from_testflight_html(html))
 
 
 def split_query_version(text: str) -> tuple[str, str]:
