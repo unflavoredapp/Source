@@ -76,7 +76,7 @@ class TgUserSendTests(unittest.TestCase):
         name = branded_ipa_name(app_name="Star Desk", version="1.6.1", fallback="x.ipa")
         self.assertIn("Star_Desk_v1.6.1-", name)
         tv_name = branded_ipa_name(app_name="YouTube", version="4.54.01", fallback="x.ipa", platform="tvOS")
-        self.assertIn("YouTube_tvOS_v4.54.01-", tv_name)
+        self.assertEqual(tv_name, "YouTube_(tvOS)_4.54.01.ipa")
         self.assertTrue(name.endswith(".ipa"))
         caption = result_card_caption(
             bundle_id="com.stardesk",

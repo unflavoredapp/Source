@@ -261,6 +261,10 @@ def branded_ipa_name(*, app_name: str, version: str, fallback: str, platform: st
     ver = (version or "").strip()
     tag = brand_tag()
     plat = str(platform or "").strip()
+    if plat in ("tvOS", "visionOS"):
+        if ver:
+            return f"{stem}_({plat})_{ver}.ipa"
+        return f"{stem}_({plat}).ipa"
     if plat:
         stem = f"{stem}_{plat}"
     if ver:
