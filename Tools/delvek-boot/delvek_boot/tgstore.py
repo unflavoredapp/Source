@@ -304,6 +304,8 @@ class Outgoing:
     edit_message_id: int | None = None
     edit_caption: bool = False
     sticker: str = ""
+    callback_query_id: str = ""
+    callback_alert: str = ""
 
 
 def brand_tag() -> str:
@@ -1231,7 +1233,10 @@ class StoreBot:
         lang = self._lang_for(chat)
         language = "中文" if lang == "zh" else "English"
         usa = "兼容 USA" if lang == "zh" else "Compatible with USA"
+        brand = (os.environ.get("STORE_BOT_BRAND") or "iFetch_Bot").lstrip("@").replace("_", " ")
         lines = [
+            f"{tg_status.custom_emoji('spark')} {brand}",
+            "",
             f"{tg_status.custom_emoji('language')} {language}",
             "",
         ]
@@ -1255,13 +1260,13 @@ class StoreBot:
             lines.extend([
                 "• 发送 App Store 链接、App ID 或 Bundle ID",
                 "",
-                "这里只解密应用，不会破解。付费应用无法使用。",
+                "这里只解密应用，不会破解；付费应用无法使用。",
             ])
             return "\n".join(lines)
         lines.extend([
             "• Send an App Store link, App ID or Bundle ID, then pick a version",
             "",
-            "This only decrypts apps. It doesn't crack them. Paid apps won't work.",
+            "This only decrypts apps, it doesn't crack them; paid apps won't work.",
         ])
         return "\n".join(lines)
 
@@ -1712,7 +1717,7 @@ class StoreBot:
         if not self._require_channel(chat, who):
             return
         if data == "m:quota":
-            self._emit_quota(chat)
+            self._emit_quota(chat, callback_query_id=msg.callback_query_id)
             return
 
         # Admin: delete pool Apple ID via /accounts or /removeaccount dropdown.
@@ -1800,7 +1805,30 @@ class StoreBot:
             platform=platform,
         )
 
-    def _emit_quota(self, chat: int) -> None:
+    def _quota_popup(self, chat: int) -> str:
+        used, limit, used_bytes, byte_limit, _window = self._quota_usage(chat)
+        lang = self._lang_for(chat)
+        if store_accounts.is_admin_chat(chat) or limit <= 0:
+            left = "unlimited" if lang != "zh" else "不限"
+            if lang == "zh":
+                return f"今日剩余：{left}"
+            return "Remaining today: unlimited."
+        left = max(0, limit - used)
+        if byte_limit > 0 and used_bytes >= byte_limit:
+            left = 0
+        if lang == "zh":
+            return f"今日剩余：{left}/{limit} 个应用。"
+        noun = "app" if left == 1 else "apps"
+        return f"Remaining today: {left}/{limit} {noun}."
+
+    def _emit_quota(self, chat: int, *, callback_query_id: str = "") -> None:
+        if callback_query_id:
+            self.emit(Outgoing(
+                chat,
+                callback_query_id=callback_query_id,
+                callback_alert=self._quota_popup(chat),
+            ))
+            return
         lang = self._lang_for(chat)
         self.emit(Outgoing(chat, self._quota_line(chat, lang=lang), parse_mode="HTML"))
 
