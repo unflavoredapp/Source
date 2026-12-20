@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import os
+import plistlib
+import struct
 import tempfile
 import unittest
+import zipfile
+import zlib
 from pathlib import Path
 
 TMP = tempfile.TemporaryDirectory()
@@ -14,6 +18,15 @@ os.environ["IPALORE_VERSION_SIZES"] = str(TMP_PATH / "version-sizes.json")
 os.environ["IPALORE_VERSION_ICONS"] = str(TMP_PATH / "version-icons")
 
 import app_server  # noqa: E402
+
+
+def _png(size: int) -> bytes:
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    raw = b"\x00" + (b"\x00\x00\x00\xff" * size)
+    ihdr = struct.pack(">IIBBBBB", size, 1, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
 
 
 class VersionDisplayTest(unittest.TestCase):
@@ -30,6 +43,75 @@ class VersionDisplayTest(unittest.TestCase):
         # Not a complete PNG, but a non-CgBI header should be returned unchanged
         # only when the signature matches and no CgBI chunk is present.
         self.assertEqual(app_server.cgbi_png_to_png(b"not-a-png"), b"")
+
+    def test_primary_icon_uses_info_plist_name(self) -> None:
+        archive_path = TMP_PATH / "youtube.ipa"
+        primary = _png(40)
+        alternate = _png(400)
+        plist = plistlib.dumps({
+            "CFBundleIcons": {
+                "CFBundlePrimaryIcon": {
+                    "CFBundleIconFiles": ["logo_youtube_2024_q4_color60x60"],
+                    "CFBundleIconName": "logo_youtube_2024_q4_color",
+                },
+                "CFBundleAlternateIcons": {
+                    "icon1": {"CFBundleIconFiles": ["icon1"]},
+                },
+            }
+        })
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr("Payload/YouTube.app/Info.plist", plist)
+            archive.writestr("Payload/YouTube.app/logo_youtube_2024_q4_color60x60@2x.png", primary)
+            archive.writestr("Payload/YouTube.app/icon1@3x.png", alternate)
+        with zipfile.ZipFile(archive_path) as archive:
+            members = app_server._primary_icon_members(archive)
+        self.assertEqual(members, ["Payload/YouTube.app/logo_youtube_2024_q4_color60x60@2x.png"])
+
+    def test_facebook_production_icon_is_found(self) -> None:
+        archive_path = TMP_PATH / "facebook.ipa"
+        small = _png(20)
+        large = _png(80)
+        plist = plistlib.dumps({
+            "CFBundleIcons": {
+                "CFBundlePrimaryIcon": {
+                    "CFBundleIconFiles": ["Icon-Production60x60"],
+                    "CFBundleIconName": "Icon-Production",
+                }
+            }
+        })
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr("Payload/Facebook.app/Info.plist", plist)
+            archive.writestr("Payload/Facebook.app/Icon-Production60x60@2x.png", small)
+            archive.writestr("Payload/Facebook.app/Icon-Production-Any-1024x1024.png", large)
+            archive.writestr("Payload/Facebook.app/AltAppIconFab@3x.png", _png(200))
+        with zipfile.ZipFile(archive_path) as archive:
+            members = app_server._primary_icon_members(archive)
+        self.assertEqual(members[0], "Payload/Facebook.app/Icon-Production-Any-1024x1024.png")
+        self.assertNotIn("Payload/Facebook.app/AltAppIconFab@3x.png", members)
+
+    def test_version_icon_reads_the_plist_icon(self) -> None:
+        artifacts = TMP_PATH / "artifacts"
+        artifacts.mkdir(exist_ok=True)
+        job = "job_youtubeicon"
+        primary = _png(32)
+        plist = plistlib.dumps({
+            "CFBundleIcons": {
+                "CFBundlePrimaryIcon": {
+                    "CFBundleIconFiles": ["logo_youtube_2024_q4_color60x60"],
+                    "CFBundleIconName": "logo_youtube_2024_q4_color",
+                }
+            }
+        })
+        with zipfile.ZipFile(artifacts / f"{job}.ipa", "w") as archive:
+            archive.writestr("Payload/YouTube.app/Info.plist", plist)
+            archive.writestr("Payload/YouTube.app/logo_youtube_2024_q4_color60x60@2x.png", primary)
+            archive.writestr("Payload/YouTube.app/icon1@3x.png", _png(90))
+        previous = app_server.ARTIFACTS_DIR
+        app_server.ARTIFACTS_DIR = artifacts
+        try:
+            self.assertEqual(app_server.version_icon_png(job), primary)
+        finally:
+            app_server.ARTIFACTS_DIR = previous
 
 
 if __name__ == "__main__":

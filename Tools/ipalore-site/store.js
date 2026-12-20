@@ -49,9 +49,12 @@
       return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch];
     });
   }
-  function iconOf(app) {
+  function storeIconOf(app) {
     var icon = String((app && app.icon) || "");
-    return icon.indexOf("https://") === 0 ? icon : "/ipalore-icon.png";
+    return icon.indexOf("https://") === 0 ? icon : "";
+  }
+  function iconOf(app) {
+    return storeIconOf(app) || "/ipalore-icon.png";
   }
   function safeFile(url) {
     var value = String(url || "");
@@ -154,8 +157,47 @@
 
   function bindIconFallback(root) {
     (root || document).querySelectorAll("img[data-fallback]").forEach(function (img) {
-      img.addEventListener("error", function () { img.src = "/ipalore-icon.png"; });
+      if (img.getAttribute("data-fallback-bound")) return;
+      img.setAttribute("data-fallback-bound", "1");
+      img.addEventListener("error", function () {
+        var store = img.getAttribute("data-store-icon") || "";
+        var current = img.getAttribute("src") || "";
+        if (store && current !== store) {
+          img.src = store;
+          return;
+        }
+        if (current.indexOf("/ipalore-icon.png") === -1) img.src = "/ipalore-icon.png";
+      });
     });
+  }
+  function iconTag(app) {
+    var store = storeIconOf(app);
+    return "<img data-fallback" + (store ? " data-store-icon=\"" + esc(store) + "\"" : "") + " src=\"" + esc(iconOf(app)) + "\" alt=\"\">";
+  }
+  function showDetailIcon(app, row) {
+    var icon = $("detailIcon");
+    if (!icon) return;
+    var store = storeIconOf(app) || iconOf(app);
+    icon.setAttribute("data-store-icon", store);
+    var next = store;
+    if (row && row.icon) {
+      var candidate = String(row.icon);
+      if (candidate.indexOf("https://") === 0 || candidate.indexOf("/api/") === 0) next = candidate;
+    }
+    if ((icon.getAttribute("src") || "") === next) return;
+    icon.setAttribute("data-icon-want", next);
+    if (next.indexOf("/api/") !== 0) {
+      icon.src = next;
+      return;
+    }
+    var probe = new Image();
+    probe.onload = function () {
+      if ($("detailIcon") === icon && icon.getAttribute("data-icon-want") === next) icon.src = next;
+    };
+    probe.onerror = function () {
+      if ($("detailIcon") === icon && icon.getAttribute("data-icon-want") === next && store) icon.src = store;
+    };
+    probe.src = next;
   }
 
   function renderHome() {
@@ -164,7 +206,7 @@
     grid.innerHTML = apps.slice(0, 6).map(function (app) {
       return (
         "<a href=\"" + esc(appHref(app)) + "\">" +
-          "<img data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
+          iconTag(app) +
           "<strong>" + esc(shortName(app.title)) + "</strong>" +
           "<span>" + esc(app.version || "") + "</span>" +
         "</a>"
@@ -205,7 +247,7 @@
         var meta = [app.version, agoShort(app.date)].filter(Boolean).join(" • ");
         return (
           "<a class=\"card\" href=\"" + esc(appHref(app)) + "\">" +
-            "<img data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
+            iconTag(app) +
             "<span><strong>" + esc(app.title || "App") + "</strong><span class=\"meta-line\">" + esc(meta) + "</span></span>" +
           "</a>"
         );
@@ -269,7 +311,7 @@
         "<div class=\"shade\"></div>" +
         "<div class=\"banner-row\">" +
           "<div class=\"who\">" +
-            "<img id=\"detailIcon\" data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
+            "<img id=\"detailIcon\" data-fallback" + (storeIconOf(app) ? " data-store-icon=\"" + esc(storeIconOf(app)) + "\"" : "") + " src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
             "<div><h1>" + esc(app.title || "App") + "</h1><p>" + esc(app.seller || "ipaLore") + "</p></div>" +
           "</div>" +
           "<div class=\"banner-side\">" +
@@ -364,8 +406,7 @@
     if (versionLabel) versionLabel.textContent = row.versionString || "—";
     var app = appVersionState.app || {};
     if ($("detailSize")) $("detailSize").textContent = mb(row.size || app.size || app.storeSize);
-    var icon = $("detailIcon");
-    if (icon) icon.src = (row.icon && (String(row.icon).indexOf("https://") === 0 || String(row.icon).indexOf("/api/") === 0)) ? row.icon : iconOf(app);
+    showDetailIcon(app, row);
     if (row.decrypted && safeFile(row.file)) {
       box.innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(row.file)) + "\">Download for free</a>";
       return;
@@ -1027,7 +1068,7 @@
         var grid = $("libraryGrid");
         if (grid) {
           grid.innerHTML = rows.map(function (app) {
-            return "<a class=\"card\" href=\"" + esc(appHref(app)) + "\"><img data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\"><span><strong>" + esc(app.title || "App") + "</strong><span class=\"meta-line\">" + esc(app.version || "") + "</span></span></a>";
+            return "<a class=\"card\" href=\"" + esc(appHref(app)) + "\">" + iconTag(app) + "<span><strong>" + esc(app.title || "App") + "</strong><span class=\"meta-line\">" + esc(app.version || "") + "</span></span></a>";
           }).join("");
           bindIconFallback(grid);
         }
