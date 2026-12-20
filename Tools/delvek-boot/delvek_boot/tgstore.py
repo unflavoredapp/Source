@@ -1226,9 +1226,8 @@ class StoreBot:
         quota = "我的额度" if lang == "zh" else "My quota"
         language = "Change language"
         rows = [[
-            tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
-        ], [
             tg_status.premium_button(language, emoji="language", callback_data="m:lang"),
+            tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
         ]]
         if not joined:
             invite = channel_invite_url()

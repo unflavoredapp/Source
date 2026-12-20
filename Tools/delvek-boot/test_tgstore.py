@@ -493,6 +493,11 @@ class TgStoreTests(unittest.TestCase):
             ]
             self.assertIn("Change language", labels)
             self.assertIn("My quota", labels)
+            first_row = [
+                btn.get("text")
+                for btn in (keyboard.get("inline_keyboard") or [[]])[0]
+            ]
+            self.assertEqual(first_row, ["Change language", "My quota"])
             self.assertNotIn("Older version", labels)
             self.assertNotIn("中文", labels)
 
