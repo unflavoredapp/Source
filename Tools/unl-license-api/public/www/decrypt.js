@@ -1961,7 +1961,7 @@ body {
                   <span class="mark" aria-hidden="true"></span>
                   <span class="stage-copy">
                     <span class="stage-title">${ipalore ? 'Ready' : 'Verify'}</span>
-                    <span class="stage-sub">${ipalore ? 'Check the IPA and send it back' : 'Cryptid check &amp; upload'}</span>
+                    <span class="stage-sub">${ipalore ? 'Our servers fetch the decrypted IPA' : 'Cryptid check &amp; upload'}</span>
                   </span>
                 </li>
               </ul>
@@ -2102,7 +2102,7 @@ body {
     prepare: 'Downloading package',
     decrypt: 'Decrypting on your phone',
     pack: 'Packaging IPA',
-    verify: 'Sending IPA back'
+    verify: 'Fetching IPA'
   } : {
     prepare: 'Preparing package',
     decrypt: 'Decrypting binary',
@@ -2969,7 +2969,7 @@ body {
       const phaseNow = String(job.phase || '').toLowerCase();
       setStagesNote({ text: isIpalore
         ? (phaseNow === 'pulling' || phaseNow === 'ready_for_pull'
-          ? 'Your phone is sending the decrypted IPA back. Keep ipaLore open.'
+          ? 'Our servers are fetching the decrypted IPA. Keep ipaLore open.'
           : 'Almost there — the phone is finishing the IPA.')
         : 'Almost there — the phone is finishing the IPA upload.' });
     } else if (idx === 1) {
