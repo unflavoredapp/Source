@@ -182,20 +182,55 @@ def web_decrypt_apps() -> list:
     return out
 
 
+def _version_from_name(name: str) -> str:
+    match = re.search(r"(?:^|[_\-vV])(\d+(?:\.\d+)+)", name or "")
+    return match.group(1) if match else ""
+
+
+def _display_title(title: str, name: str) -> str:
+    raw = (title or name or "App").strip()
+    raw = re.sub(r"\.(ipa|tipa)$", "", raw, flags=re.I)
+    raw = re.sub(r"\[(?:ipaLore|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+$", "", raw, flags=re.I).strip(" _-")
+    raw = raw.replace("_", " ").strip()
+    return raw or "App"
+
+
+def _dedupe_key(row: dict) -> str:
+    title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
+    version = str(row.get("version") or _version_from_name(str(row.get("name") or ""))).lower()
+    return f"{title}|{version}"
+
+
 def library_apps() -> list:
     merged = []
     for app in load_apps():
         if not isinstance(app, dict):
             continue
         row = dict(app)
-        row.setdefault("version", "")
+        row.setdefault("source", "telegram")
+        row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
+        row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
         row.setdefault("icon", "")
         row.setdefault("bundleId", "")
-        row.setdefault("source", "telegram")
         merged.append(row)
-    merged.extend(web_decrypt_apps())
+    for row in web_decrypt_apps():
+        row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        merged.append(row)
     merged.sort(key=lambda row: int(row.get("date") or 0), reverse=True)
-    return merged
+    picked = {}
+    order = []
+    for row in merged:
+        key = _dedupe_key(row)
+        current = picked.get(key)
+        if current is None:
+            picked[key] = row
+            order.append(key)
+            continue
+        # Same app and version from the channel and a web decrypt: keep the one with an icon.
+        if not current.get("icon") and row.get("icon"):
+            picked[key] = row
+    return [picked[key] for key in order]
 
 
 def save_apps(apps: list) -> None:

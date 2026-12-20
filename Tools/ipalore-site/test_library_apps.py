@@ -61,6 +61,13 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertEqual(row["source"], "web")
         self.assertGreater(row["date"], 0)
 
+    def test_channel_filename_becomes_a_clean_title(self) -> None:
+        self.assertEqual(
+            app_server._display_title("TestFlight_v3.4.4-[ipaLore]", "TestFlight_v3.4.4-[ipaLore].ipa"),
+            "TestFlight",
+        )
+        self.assertEqual(app_server._version_from_name("TestFlight_v3.4.4-[ipaLore].ipa"), "3.4.4")
+
 
 if __name__ == "__main__":
     unittest.main()

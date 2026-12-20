@@ -55,7 +55,7 @@
       overflow-y: auto;
       overflow-x: hidden;
       -webkit-overflow-scrolling: touch;
-      padding: 22px var(--bar-pad) 28px;
+      padding: 22px var(--bar-pad) 72px;
     }
     .hero {
       max-width: 720px;
@@ -112,7 +112,8 @@
       letter-spacing: 0.16em;
       text-transform: uppercase;
     }
-    .recent, .library { margin: 0 auto 28px; max-width: 980px; }
+    .status, .library, .request { margin-left: auto; margin-right: auto; max-width: 980px; }
+    .library { margin-bottom: 28px; }
     .list { display: grid; gap: 8px; }
     .row, .card {
       display: grid;
@@ -160,11 +161,7 @@
       letter-spacing: 0.12em;
       text-transform: uppercase;
     }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-      gap: 10px;
-    }
+    .grid { display: grid; gap: 8px; }
     .empty, .status {
       color: var(--muted);
       font-size: 0.85rem;
@@ -221,11 +218,6 @@
       </header>
 
       <p class="status" id="status">Loading…</p>
-
-      <section class="recent" id="recentSection" hidden>
-        <h2 class="section-label">Recent updates</h2>
-        <div class="list" id="recent"></div>
-      </section>
 
       <section class="library">
         <h2 class="section-label">Library</h2>
@@ -328,26 +320,16 @@
       function render() {
         var q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
         var list = all.filter(function (app) { return matches(app, q); });
-        var recent = document.getElementById('recent');
         var grid = document.getElementById('grid');
         var empty = document.getElementById('empty');
-        var recentSection = document.getElementById('recentSection');
-        recent.innerHTML = '';
         grid.innerHTML = '';
         document.getElementById('status').textContent = list.length + (list.length === 1 ? ' app' : ' apps');
         if (!list.length) {
-          recentSection.hidden = true;
           empty.hidden = false;
           return;
         }
         empty.hidden = true;
-        if (!q) {
-          recentSection.hidden = false;
-          list.slice(0, 8).forEach(function (app) { recent.appendChild(row(app, 'row')); });
-        } else {
-          recentSection.hidden = true;
-        }
-        list.forEach(function (app) { grid.appendChild(row(app, 'card')); });
+        list.forEach(function (app) { grid.appendChild(row(app, 'row')); });
       }
 
       fetch('/api/apps').then(function (r) { return r.json(); }).then(function (data) {
