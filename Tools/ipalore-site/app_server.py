@@ -674,7 +674,14 @@ def submit_decrypt_request(user: dict, query: str) -> tuple:
         queued = queue_owner_decrypt(app)
     except ValueError as exc:
         return 400, {"error": str(exc), "freeDecryptsLeft": left, "botAvailable": True}
-    item = add_decrypt_request(user, query, status="queued", job_id=queued["jobId"], consume=True)
+    item = add_decrypt_request(
+        user,
+        query,
+        status="queued",
+        job_id=queued["jobId"],
+        consume=True,
+        app=app,
+    )
     return 200, {
         "ok": True,
         "request": item,
@@ -683,16 +690,45 @@ def submit_decrypt_request(user: dict, query: str) -> tuple:
     }
 
 
-def add_decrypt_request(user: dict, query: str, status: str = "requested", job_id: str = "", consume: bool = False) -> dict:
+def account_job(user: dict, job_id: str) -> tuple:
+    job_id = str(job_id or "").strip()
+    if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
+        return 400, {"error": "bad_job"}
+    snap = account_snapshot(user)
+    owned = any(str(item.get("jobId") or "") == job_id for item in snap.get("requests") or [])
+    if not owned:
+        return 404, {"error": "not_found"}
+    try:
+        with urllib.request.urlopen(DECRYPT_API.rstrip("/") + "/v1/web/decrypt/" + job_id, timeout=8) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except urllib.error.HTTPError as exc:
+        return exc.code, {"error": "job_unavailable"}
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return 502, {"error": "job_unavailable"}
+    return 200, payload
+
+
+def add_decrypt_request(
+    user: dict,
+    query: str,
+    status: str = "requested",
+    job_id: str = "",
+    consume: bool = False,
+    app: dict | None = None,
+) -> dict:
     query = str(query or "").strip()
     if not query:
         raise ValueError("query_required")
+    app = app if isinstance(app, dict) else {}
     item = {
         "id": secrets.token_hex(6),
         "query": query[:300],
         "at": int(time.time()),
         "status": status,
         "jobId": job_id,
+        "trackName": str(app.get("trackName") or ""),
+        "artworkUrl": str(app.get("artworkUrl") or ""),
+        "versionString": str(app.get("versionString") or ""),
     }
     handle = _login_locked()
     try:
@@ -1960,6 +1996,13 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self._json(401, {"error": "Please log in first."})
             return self._json(200, request_status(user))
+        if path in ("/api/account/job",):
+            user = current_web_user(self)
+            if not user:
+                return self._json(401, {"error": "Please log in first."})
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            status, payload = account_job(user, qs.get("id", [""])[0])
+            return self._json(status, payload)
         if path in ("/api/telegram/status",):
             return self._json(200, {
                 "bot": bool(BOT_TOKEN),

@@ -487,6 +487,104 @@
     });
   }
 
+  var decryptPoll = 0;
+
+  function setBar(id, pct) {
+    var bar = $(id);
+    if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  }
+
+  function stageBars(job) {
+    var pct = Number((job.meta && job.meta.progressPercent) || 0);
+    var phase = String(job.phase || job.status || "").toLowerCase();
+    if (job.status === "completed") return [100, 100, 100];
+    if (/save|upload|artifact|fetch|pull/.test(phase) || pct >= 70) {
+      return [100, 100, Math.max(8, Math.min(99, pct))];
+    }
+    if (/decrypt|fairplay|extract/.test(phase) || pct >= 35) {
+      return [100, Math.max(8, Math.min(99, pct)), 0];
+    }
+    return [Math.max(8, pct || 8), 0, 0];
+  }
+
+  function showDecryptRun(request) {
+    var run = $("decryptRun");
+    if (!run || !request || !request.jobId) return;
+    run.hidden = false;
+    var icon = $("decryptIcon");
+    if (icon) {
+      icon.src = (request.artworkUrl && String(request.artworkUrl).indexOf("https://") === 0)
+        ? request.artworkUrl
+        : "/ipalore-icon.png";
+    }
+    if ($("decryptName")) {
+      $("decryptName").textContent = [request.trackName || request.query, request.versionString].filter(Boolean).join(" · ");
+    }
+    if ($("decryptBars")) $("decryptBars").hidden = false;
+    if ($("decryptLog")) {
+      $("decryptLog").hidden = false;
+      $("decryptLog").textContent = "Queued";
+    }
+    if ($("decryptDownload")) $("decryptDownload").hidden = true;
+    pollDecryptJob(request.jobId);
+  }
+
+  function pollDecryptJob(jobId) {
+    if (decryptPoll) clearInterval(decryptPoll);
+    function tick() {
+      fetch("/api/account/job?id=" + encodeURIComponent(jobId), { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          var job = data.job || {};
+          var bars = stageBars(job);
+          setBar("barDownload", bars[0]);
+          setBar("barDecrypt", bars[1]);
+          setBar("barSave", bars[2]);
+          var logs = Array.isArray(job.logs) ? job.logs : [];
+          var lines = logs.slice(-14).map(function (row) {
+            return row && row.message ? row.message : "";
+          }).filter(Boolean);
+          if ($("decryptLog") && job.status !== "completed") {
+            $("decryptLog").hidden = false;
+            $("decryptLog").textContent = lines.join("\n") || (job.meta && job.meta.progressMessage) || "Working";
+            $("decryptLog").scrollTop = $("decryptLog").scrollHeight;
+          }
+          if (job.status === "completed") {
+            clearInterval(decryptPoll);
+            decryptPoll = 0;
+            if ($("decryptBars")) $("decryptBars").hidden = true;
+            if ($("decryptLog")) $("decryptLog").hidden = true;
+            var link = $("decryptDownload");
+            if (link && data.downloadPath) {
+              link.hidden = false;
+              link.href = data.downloadPath;
+            }
+            paintRequestStatus();
+          } else if (job.status === "failed" || job.status === "cancelled") {
+            clearInterval(decryptPoll);
+            decryptPoll = 0;
+            if ($("decryptLog")) {
+              $("decryptLog").hidden = false;
+              $("decryptLog").textContent = (lines.join("\n") || job.error || "Decrypt stopped");
+            }
+          }
+        })
+        .catch(function () {});
+    }
+    tick();
+    decryptPoll = setInterval(tick, 1500);
+  }
+
+  function resumeDecryptRun() {
+    refreshLogin().then(function (user) {
+      if (!user) return;
+      fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (account) {
+        var latest = (account.requests || []).filter(function (item) { return item && item.jobId; })[0];
+        if (latest) showDecryptRun(latest);
+      }).catch(function () {});
+    });
+  }
+
   function renderRequest() {
     var form = $("requestForm");
     var error = $("requestError");
@@ -494,6 +592,7 @@
     var preset = params().get("q") || params().get("id");
     if (input && preset) input.value = preset;
     paintRequestStatus();
+    resumeDecryptRun();
     if (!form) return;
     form.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -531,7 +630,7 @@
             paintRequestStatus();
             return;
           }
-          location.href = "/requests";
+          showDecryptRun(result.body.request || {});
         }).catch(function () {
           if (error) {
             error.hidden = false;
