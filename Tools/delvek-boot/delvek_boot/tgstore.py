@@ -247,6 +247,7 @@ class Outgoing:
     reply_markup: dict | None = None
     # Edit an existing status bubble in place (dynamic progress).
     edit_message_id: int | None = None
+    edit_caption: bool = False
 
 
 def brand_tag() -> str:
@@ -373,8 +374,12 @@ def result_card_caption(
     lines: list[str] = []
     if bundle_id:
         lines.append(f"📁 <code>{bundle_id}</code>")
-    if platform:
-        lines.append(f"📺 {platform}")
+    if platform == "tvOS":
+        lines.append("📺 tvOS")
+    elif platform == "visionOS":
+        lines.append("🥽 visionOS")
+    elif platform:
+        lines.append(platform)
     ver_bits = []
     if version:
         ver_bits.append(f"Version: {version}")
@@ -385,7 +390,7 @@ def result_card_caption(
     if store_url:
         lines.append(f'🔗 <a href="{store_url}">App Store Link</a>')
     if elapsed_s is not None:
-        lines.append(f"⏱ {format_duration(elapsed_s)}")
+        lines.append(f"🕐 {format_duration(elapsed_s)}")
     return "\n".join(lines)
 
 
@@ -396,15 +401,12 @@ def open_decrypt_mode() -> bool:
 
 
 def result_card_keyboard(*, store_url: str = "") -> dict:
-    patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip()
-    vip = (os.environ.get("STORE_BOT_VIP_URL") or "").strip()
-    if not open_decrypt_mode():
-        patch = patch or "https://ipalore.com"
-        vip = vip or "https://ipalore.com"
+    patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip() or "https://t.me/iFetch_Bot"
+    vip = (os.environ.get("STORE_BOT_VIP_URL") or "").strip() or "https://ipalore.com/upgrade"
     row: list[dict] = []
-    if patch and patch.lower() not in ("0", "off", "false", "none"):
+    if patch.lower() not in ("0", "off", "false", "none"):
         row.append({"text": "✨ Patch Help", "url": patch})
-    if vip and vip.lower() not in ("0", "off", "false", "none"):
+    if vip.lower() not in ("0", "off", "false", "none"):
         row.append({"text": "⭐ Get VIP", "url": vip})
     if not row:
         return {"inline_keyboard": []}
@@ -2157,6 +2159,23 @@ class StoreBot:
         caption = "\n".join(lines)
         return caption[:1024]
 
+    def _paint_channel_post(self, channel_id, message_id, caption: str, keyboard: dict) -> None:
+        try:
+            chat_id = int(channel_id)
+            mid = int(message_id or 0)
+        except (TypeError, ValueError):
+            return
+        if not chat_id or mid <= 0:
+            return
+        self.emit(Outgoing(
+            chat_id,
+            caption,
+            edit_message_id=mid,
+            edit_caption=True,
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        ))
+
     def _deliver_channel_cache_hit(
         self,
         chat: int,
@@ -2178,13 +2197,18 @@ class StoreBot:
         if adam and not store_url:
             store_url = f"https://apps.apple.com/app/id{adam}"
         elapsed = max(0.0, time.time() - started_at)
+        display_name = str(cached.get("displayName") or "")
+        platform = "tvOS" if "(tvOS)" in display_name else ("visionOS" if "(visionOS)" in display_name else "")
         caption = result_card_caption(
             bundle_id=bundle_id,
             version=version,
             min_os=min_os,
             store_url=store_url,
             elapsed_s=elapsed,
+            platform=platform,
         )
+        keyboard = result_card_keyboard(store_url=store_url)
+        self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), caption, keyboard)
         try:
             channel_cache.bump_hit(adam, version, root=self.data_root)
             self.emit(Outgoing(
@@ -2193,7 +2217,7 @@ class StoreBot:
                 copy_from_chat_id=cached.get("channelId"),
                 copy_message_id=int(cached.get("messageId") or 0),
                 parse_mode="HTML",
-                reply_markup=result_card_keyboard(store_url=store_url),
+                reply_markup=keyboard,
             ))
             cached_size = cached.get("fileSize") or cached.get("sizeBytes")
             try:
@@ -2297,6 +2321,7 @@ class StoreBot:
                 cached = channel_cache.lookup(adam, version, root=self.data_root) if adam and version else None
                 if cached:
                     channel_cache.bump_hit(adam, version, root=self.data_root)
+                    self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), card_caption, keyboard)
                     self.emit(Outgoing(
                         chat,
                         card_caption,
@@ -2312,6 +2337,7 @@ class StoreBot:
                     thumb=icon_path,
                     root=self.data_root,
                 )
+                self._paint_channel_post(channel_id, message_id, card_caption, keyboard)
                 if adam and version:
                     channel_cache.store(
                         adam=adam,
@@ -2352,16 +2378,37 @@ class StoreBot:
             versions=versions,
             platform=platform,
         )
+        card_caption = result_card_caption(
+            bundle_id=bundle_id,
+            version=version,
+            min_os=min_os,
+            store_url=store_url,
+            elapsed_s=elapsed,
+            platform=platform,
+        )
+        keyboard = result_card_keyboard(store_url=store_url)
         if icon_path and icon_path.is_file():
             self.emit(Outgoing(chat, caption, photo=icon_path))
             if too_large:
                 return
-            self.emit(Outgoing(chat, deliver.name if not link else link, document=deliver))
+            self.emit(Outgoing(
+                chat,
+                card_caption,
+                document=deliver,
+                parse_mode="HTML",
+                reply_markup=keyboard,
+            ))
             return
         if too_large:
-            self.emit(Outgoing(chat, caption))
+            self.emit(Outgoing(chat, card_caption, parse_mode="HTML", reply_markup=keyboard))
             return
-        self.emit(Outgoing(chat, caption, document=deliver))
+        self.emit(Outgoing(
+            chat,
+            card_caption,
+            document=deliver,
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        ))
 
     def _download_worker(
         self,
