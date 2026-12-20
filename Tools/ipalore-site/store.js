@@ -210,6 +210,7 @@
   function renderHome() {
     var grid = $("recent");
     if (!grid) return;
+    grid.removeAttribute("aria-busy");
     grid.innerHTML = apps.slice(0, 6).map(function (app) {
       return (
         "<a href=\"" + esc(appHref(app)) + "\">" +
@@ -337,9 +338,7 @@
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
       "</section>" +
       "<div class=\"app-versions\">" +
-        "<div id=\"versionAction\">" +
-          (file ? downloadLink(file, "Download for free") : "") +
-        "</div>" +
+        "<div id=\"versionAction\"><div class=\"download-slot\" aria-hidden=\"true\"></div></div>" +
         "<div class=\"decrypt-run\" id=\"versionRun\" hidden>" +
           "<div class=\"decrypt-bars\" id=\"versionBars\">" +
             "<label>Download <span class=\"bar\"><i id=\"versionBarDownload\"></i></span></label>" +
@@ -349,7 +348,7 @@
           "<pre class=\"decrypt-log\" id=\"versionLog\"></pre>" +
         "</div>" +
       "</div>" +
-      "<div id=\"shotBlock\">" + shotMarkup(shots) + "</div>" +
+      "<div id=\"shotBlock\" data-shots=\"" + esc(shots.join("\n")) + "\">" + shotMarkup(shots) + "</div>" +
       "<div class=\"facts\">" +
         "<div class=\"fact\"><b>REGIONS</b><strong>US</strong><span>App Store</span></div>" +
         "<div class=\"fact\"><b>SIZE</b><strong id=\"detailSize\">" + esc(mb(app.size || app.storeSize)) + "</strong><span>MB</span></div>" +
@@ -447,7 +446,11 @@
         : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
         : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
     );
-    if ($("deviceLine")) $("deviceLine").innerHTML = uiIcon("iphone-switch") + deviceIcons(devices);
+    var deviceHtml = uiIcon("iphone-switch") + deviceIcons(devices);
+    if ($("deviceLine") && $("deviceLine").getAttribute("data-painted") !== deviceHtml) {
+      $("deviceLine").innerHTML = deviceHtml;
+      $("deviceLine").setAttribute("data-painted", deviceHtml);
+    }
     if ($("detailCompat")) {
       var compat = view.compat || (platform === "appletv" ? "tvOS" : platform === "visionos" ? "visionOS" : platform === "ipad" ? "iPadOS" : platform === "watchos" ? "watchOS" : platform === "testflight" ? "TestFlight" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
       var compatIcon = platform === "visionos" ? "vision"
@@ -455,12 +458,22 @@
         : platform === "ipad" ? "ipad-grid"
         : platform === "watchos" ? "watch"
         : "iphone-switch";
-      $("detailCompat").innerHTML = uiIcon(compatIcon) + deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
+      var compatHtml = uiIcon(compatIcon) + deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
+      if ($("detailCompat").getAttribute("data-painted") !== compatHtml) {
+        $("detailCompat").innerHTML = compatHtml;
+        $("detailCompat").setAttribute("data-painted", compatHtml);
+      }
     }
     var shots = Array.isArray(view.screenshots) ? view.screenshots.filter(function (url) {
       return String(url).indexOf("https://") === 0;
     }) : [];
-    if ($("shotBlock") && (presentation || platform !== "iphone")) $("shotBlock").innerHTML = shotMarkup(shots);
+    if ($("shotBlock") && (presentation || platform !== "iphone")) {
+      var shotKey = shots.join("\n");
+      if ($("shotBlock").getAttribute("data-shots") !== shotKey) {
+        $("shotBlock").setAttribute("data-shots", shotKey);
+        $("shotBlock").innerHTML = shotMarkup(shots);
+      }
+    }
   }
 
   function platformLabel(value) {
@@ -627,7 +640,6 @@
     appVersionState.page = 1;
     var platformName = platformLabel(appVersionState.platform) || "iOS";
     paintAppPresentation(app, null);
-    if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">Loading " + platformName + " versions…</p>";
     if ($("versionQuota")) $("versionQuota").textContent = "";
     fetch("/api/app/versions?id=" + encodeURIComponent(app.id || "") + "&platform=" + encodeURIComponent(appVersionState.platform), { credentials: "same-origin" })
       .then(function (res) {
@@ -860,7 +872,10 @@
     fetch("/api/stats").then(function (res) { return res.json(); }).then(function (data) {
       var count = Number(data && data.registered_users);
       if (!isFinite(count) || count < 0) return;
-      slot.innerHTML = "<strong>" + esc(count.toLocaleString("en-US")) + "</strong> registered users";
+      var label = count.toLocaleString("en-US");
+      var strong = slot.querySelector("strong");
+      if (strong) strong.textContent = label;
+      else slot.innerHTML = "<strong>" + esc(label) + "</strong> registered users";
     }).catch(function () {});
   }
 
@@ -950,7 +965,7 @@
       if (!user) {
         link.href = "/login";
         link.setAttribute("aria-label", "Login");
-        link.innerHTML = LOGIN_ICON;
+        if (!link.querySelector("svg")) link.innerHTML = LOGIN_ICON;
         return;
       }
       var tools = document.createElement("div");
