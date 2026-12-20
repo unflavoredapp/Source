@@ -1017,8 +1017,14 @@ class StoreBot:
             self._on_country(msg, text)
             return
         if step == "busy":
-            self.emit(Outgoing(chat, "Still working on the last request."))
-            return
+            cmd_now = text.split(" ", 1)[0].split("@", 1)[0].lower()
+            if cmd_now not in ("/quota", "/myquota", "/start", "/help") and text not in (
+                "I've joined",
+                "My quota",
+                "我的额度",
+            ):
+                self.emit(Outgoing(chat, "Still working on the last request."))
+                return
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@", 1)[0].lower()
         if cmd == "/start":
@@ -2216,7 +2222,11 @@ class StoreBot:
                 detail=source_url or f"adam {adam}",
                 ok=True,
             )
-            versions = self._versions_for(adam, country=country, platform=platform)
+            title = str(card.get("trackName") or adam).strip() or adam
+            status.start(title)
+            versions = []
+            if str(version_id or "").strip() or str(version_string or "").strip() or (platform or "iphone") in ("", "iphone", "ios"):
+                versions = self._versions_for(adam, country=country, platform=platform)
             if not versions and (platform or "iphone") in ("", "iphone", "ios"):
                 versions = card.get("versions") if isinstance(card.get("versions"), list) else []
             if not versions and (platform or "iphone") in ("", "iphone", "ios"):
@@ -2236,8 +2246,6 @@ class StoreBot:
                     version = str(versions[0].get("versionString") or "").strip()
             if version:
                 card["version"] = version
-            title = str(card.get("trackName") or adam).strip() or adam
-            status.start(title)
             self._timeline_step(
                 timeline,
                 "Catalog resolved",

@@ -86,10 +86,11 @@ class TgStoreTests(unittest.TestCase):
         self.assertIn("Download app", sent[0].text or "")
         self.assertIn("•••", sent[0].text or "")
         self.assertNotIn("tg-emoji", sent[0].text or "")
+        self.assertNotIn("✅", sent[0].text or "")
         self.assertEqual(sent[0].parse_mode, "HTML")
         panel.set_step(1, detail="FairPlay…")
         self.assertTrue(any(m.edit_message_id == 42 for m in sent))
-        self.assertIn("✅ Download app", sent[-1].text or "")
+        self.assertIn("☑️ Download app", sent[-1].text or "")
         self.assertIn("<b>Decrypt</b> •••", sent[-1].text or "")
 
     def test_status_panel_ignores_emit_errors(self) -> None:
