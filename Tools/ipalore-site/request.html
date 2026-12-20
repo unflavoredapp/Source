@@ -6,7 +6,7 @@
   <title>Request Decrypt IPA — ipaLore</title>
   <meta name="theme-color" content="#121212">
   <link rel="icon" href="/ipalore-icon.png" type="image/png">
-  <link rel="stylesheet" href="/store.css?v=7">
+  <link rel="stylesheet" href="/store.css?v=9">
 </head>
 <body data-page="request">
   <header class="top">
@@ -24,8 +24,20 @@
       <input id="requestUrl" name="url" type="text" placeholder="Youtube" autocomplete="off" spellcheck="false">
       <p class="hint left request-example">Example: https://apps.apple.com/us/app/youtube/id544007664</p>
       <button class="btn primary request-go" type="submit">Request</button>
+      <p class="request-status" id="requestStatus" hidden></p>
       <p class="request-error" id="requestError" hidden></p>
     </form>
+    <section class="decrypt-run" id="decryptRun" hidden>
+      <img class="decrypt-icon" id="decryptIcon" alt="">
+      <p class="decrypt-name" id="decryptName"></p>
+      <div class="decrypt-bars" id="decryptBars">
+        <label>Download <span class="bar"><i id="barDownload"></i></span></label>
+        <label>Decrypt <span class="bar"><i id="barDecrypt"></i></span></label>
+        <label>Save <span class="bar"><i id="barSave"></i></span></label>
+      </div>
+      <pre class="decrypt-log" id="decryptLog"></pre>
+      <a class="download" id="decryptDownload" hidden href="#">Download for free</a>
+    </section>
     <section class="rules">
       <h2>Request rules</h2>
       <ul>
@@ -38,6 +50,6 @@
     </section>
   </main>
   <div id="footer"></div>
-  <script src="/store.js?v=7"></script>
+  <script src="/store.js?v=10"></script>
 </body>
 </html>

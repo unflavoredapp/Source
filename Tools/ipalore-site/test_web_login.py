@@ -52,6 +52,7 @@ class WebLoginTest(unittest.TestCase):
         self.assertEqual(snap["requests"][0]["query"], "YouTube")
         self.assertEqual(snap["library"], ["job_ready1"])
         self.assertTrue(token.startswith("ILIB-"))
+        self.assertEqual(app_server.free_decrypts_left(user), 3)
 
 
 if __name__ == "__main__":

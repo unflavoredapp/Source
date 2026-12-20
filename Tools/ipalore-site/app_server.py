@@ -424,6 +424,7 @@ def _blank_account(user: dict) -> dict:
         "requests": [],
         "library": [],
         "libraryToken": "",
+        "freeDecryptsUsed": 0,
     }
 
 
@@ -437,6 +438,7 @@ def _account_for(data: dict, user: dict) -> dict:
     row.setdefault("requests", [])
     row.setdefault("library", [])
     row.setdefault("libraryToken", "")
+    row.setdefault("freeDecryptsUsed", 0)
     row.setdefault("loginId", str(user.get("username") or "") or ("tg" + key))
     row["user"] = {
         "id": int(user.get("id") or 0),
@@ -479,15 +481,254 @@ def account_snapshot(user: dict) -> dict:
         handle.close()
 
 
-def add_decrypt_request(user: dict, query: str) -> dict:
+FREE_DECRYPTS = 3
+LICENSE_ENV = Path("/opt/unl-license-api/.env")
+DECRYPT_API = os.environ.get("UNL_API_BASE") or "http://127.0.0.1:3010"
+
+
+def free_decrypts_left(user: dict) -> int:
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        used = int(row.get("freeDecryptsUsed") or 0)
+        _login_save(data)
+        return max(0, FREE_DECRYPTS - used)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def bot_capacity() -> dict:
+    try:
+        with urllib.request.urlopen(DECRYPT_API.rstrip("/") + "/v1/worker/online", timeout=4) as resp:
+            data = json.loads(resp.read().decode() or "{}")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return {"available": False, "armed": 0, "idle": 0, "busy": 0}
+    armed = int(data.get("armed") or 0)
+    return {
+        "available": armed > 0,
+        "armed": armed,
+        "idle": int(data.get("idle") or 0),
+        "busy": int(data.get("busy") or 0),
+    }
+
+
+def request_status(user: dict) -> dict:
+    bot = bot_capacity()
+    left = free_decrypts_left(user)
+    return {
+        "freeDecrypts": FREE_DECRYPTS,
+        "freeDecryptsLeft": left,
+        "botAvailable": bool(bot.get("available")),
+        "botIdle": int(bot.get("idle") or 0),
+        "botBusy": int(bot.get("busy") or 0),
+    }
+
+
+def _owner_worker_code() -> str:
+    direct = str(os.environ.get("UNL_OWNER_WORKER_CODE") or "").strip().upper()
+    if direct:
+        return direct
+    try:
+        for line in LICENSE_ENV.read_text().splitlines():
+            if line.startswith("UNL_OWNER_WORKER_CODE="):
+                return line.split("=", 1)[1].strip().strip('"').upper()
+    except OSError:
+        return ""
+    return ""
+
+
+def _adam_id_from_query(query: str) -> str:
+    match = re.search(r"/id(\d{5,})", query) or re.fullmatch(r"\d{6,}", query.strip())
+    if match:
+        return match.group(1) if match.lastindex else match.group(0)
+    return ""
+
+
+def _query_matches_app(query: str, result: dict) -> bool:
+    words = [word for word in re.findall(r"[a-z0-9]+", query.lower()) if len(word) > 1]
+    if not words:
+        return False
+    blob = " ".join([
+        str(result.get("trackName") or ""),
+        str(result.get("artistName") or ""),
+        str(result.get("bundleId") or ""),
+    ]).lower()
+    return all(word in blob for word in words)
+
+
+def resolve_request_app(query: str) -> dict:
+    adam_id = _adam_id_from_query(query)
+    if adam_id:
+        result = _itunes_result_by_id(adam_id)
+    else:
+        term = query
+        if "apps.apple.com" in query:
+            raise ValueError("Paste an App Store link, app ID, or app name.")
+        result = _itunes_result("", term)
+    if not result:
+        raise ValueError("That app was not found on the App Store.")
+    if not adam_id and not _query_matches_app(query, result):
+        raise ValueError("That app was not found on the App Store.")
+    price = result.get("price")
+    try:
+        paid = float(price) > 0
+    except (TypeError, ValueError):
+        paid = False
+    if paid:
+        raise ValueError("Paid apps are not supported.")
+    track_id = str(result.get("trackId") or adam_id or "").strip()
+    versions = _store_versions(track_id)
+    current = next((row for row in versions if row.get("isCurrent")), versions[0] if versions else None)
+    if not current or not current.get("versionId"):
+        raise ValueError("No App Store version is available for that app.")
+    return {
+        "adamId": track_id,
+        "bundleId": str(result.get("bundleId") or ""),
+        "trackName": str(result.get("trackName") or query),
+        "artworkUrl": str(result.get("artworkUrl512") or result.get("artworkUrl100") or ""),
+        "versionString": str(current.get("versionString") or result.get("version") or ""),
+        "versionId": str(current.get("versionId") or ""),
+    }
+
+
+def _itunes_result_by_id(adam_id: str) -> dict:
+    query = "https://itunes.apple.com/lookup?country=us&id=" + urllib.parse.quote(adam_id)
+    try:
+        with urllib.request.urlopen(query, timeout=6) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return {}
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+        return {}
+    return results[0]
+
+
+def _store_versions(adam_id: str) -> list:
+    url = DECRYPT_API.rstrip("/") + "/v1/store/versions?id=" + urllib.parse.quote(adam_id)
+    try:
+        with urllib.request.urlopen(url, timeout=12) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return []
+    rows = payload.get("versions") if isinstance(payload, dict) else None
+    return rows if isinstance(rows, list) else []
+
+
+def queue_owner_decrypt(app: dict) -> dict:
+    code = _owner_worker_code()
+    if not code:
+        raise ValueError("Decrypt bot is not configured.")
+    body = json.dumps({
+        "code": code,
+        "adamId": app["adamId"],
+        "bundleId": app.get("bundleId") or "",
+        "trackName": app.get("trackName") or "",
+        "artworkUrl": app.get("artworkUrl") or "",
+        "versionString": app.get("versionString") or "",
+        "versionId": app.get("versionId") or "",
+    }).encode()
+    req = urllib.request.Request(
+        DECRYPT_API.rstrip("/") + "/v1/web/decrypt",
+        data=body,
+        headers={"Content-Type": "application/json", "Host": "ipalore.com"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            payload = json.loads(exc.read().decode() or "{}")
+        except Exception:
+            payload = {}
+        message = str(payload.get("message") or payload.get("error") or "Could not queue that decrypt.")
+        raise ValueError(message) from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        raise ValueError("Could not queue that decrypt.") from exc
+    job = payload.get("job") if isinstance(payload.get("job"), dict) else {}
+    job_id = str(job.get("id") or "").strip()
+    if not job_id:
+        raise ValueError("Could not queue that decrypt.")
+    return {"jobId": job_id, "versionString": app.get("versionString") or ""}
+
+
+def submit_decrypt_request(user: dict, query: str) -> tuple:
+    query = str(query or "").strip()
+    if not query:
+        return 400, {"error": "Paste an App Store URL or app name."}
+    left = free_decrypts_left(user)
+    if left <= 0:
+        return 403, {"error": "No free decrypts left.", "freeDecryptsLeft": 0}
+    bot = bot_capacity()
+    if not bot.get("available"):
+        return 409, {
+            "error": "The bot is not available to queue this request.",
+            "botAvailable": False,
+            "freeDecryptsLeft": left,
+        }
+    try:
+        app = resolve_request_app(query)
+        queued = queue_owner_decrypt(app)
+    except ValueError as exc:
+        return 400, {"error": str(exc), "freeDecryptsLeft": left, "botAvailable": True}
+    item = add_decrypt_request(
+        user,
+        query,
+        status="queued",
+        job_id=queued["jobId"],
+        consume=True,
+        app=app,
+    )
+    return 200, {
+        "ok": True,
+        "request": item,
+        "freeDecryptsLeft": free_decrypts_left(user),
+        "botAvailable": True,
+    }
+
+
+def account_job(user: dict, job_id: str) -> tuple:
+    job_id = str(job_id or "").strip()
+    if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
+        return 400, {"error": "bad_job"}
+    snap = account_snapshot(user)
+    owned = any(str(item.get("jobId") or "") == job_id for item in snap.get("requests") or [])
+    if not owned:
+        return 404, {"error": "not_found"}
+    try:
+        with urllib.request.urlopen(DECRYPT_API.rstrip("/") + "/v1/web/decrypt/" + job_id, timeout=8) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except urllib.error.HTTPError as exc:
+        return exc.code, {"error": "job_unavailable"}
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return 502, {"error": "job_unavailable"}
+    return 200, payload
+
+
+def add_decrypt_request(
+    user: dict,
+    query: str,
+    status: str = "requested",
+    job_id: str = "",
+    consume: bool = False,
+    app: dict | None = None,
+) -> dict:
     query = str(query or "").strip()
     if not query:
         raise ValueError("query_required")
+    app = app if isinstance(app, dict) else {}
     item = {
         "id": secrets.token_hex(6),
         "query": query[:300],
         "at": int(time.time()),
-        "status": "requested",
+        "status": status,
+        "jobId": job_id,
+        "trackName": str(app.get("trackName") or ""),
+        "artworkUrl": str(app.get("artworkUrl") or ""),
+        "versionString": str(app.get("versionString") or ""),
     }
     handle = _login_locked()
     try:
@@ -496,6 +737,8 @@ def add_decrypt_request(user: dict, query: str) -> dict:
         requests = list(row.get("requests") or [])
         requests.insert(0, item)
         row["requests"] = requests[:40]
+        if consume:
+            row["freeDecryptsUsed"] = int(row.get("freeDecryptsUsed") or 0) + 1
         _login_save(data)
         return item
     finally:
@@ -1748,6 +1991,18 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self._json(401, {"error": "signed_out"})
             return self._json(200, account_snapshot(user))
+        if path in ("/api/account/request-status",):
+            user = current_web_user(self)
+            if not user:
+                return self._json(401, {"error": "Please log in first."})
+            return self._json(200, request_status(user))
+        if path in ("/api/account/job",):
+            user = current_web_user(self)
+            if not user:
+                return self._json(401, {"error": "Please log in first."})
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            status, payload = account_job(user, qs.get("id", [""])[0])
+            return self._json(status, payload)
         if path in ("/api/telegram/status",):
             return self._json(200, {
                 "bot": bool(BOT_TOKEN),
@@ -1791,8 +2046,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json() or {}
             try:
                 if path == "/api/account/request":
-                    item = add_decrypt_request(user, body.get("query"))
-                    return self._json(200, {"ok": True, "request": item})
+                    status, payload = submit_decrypt_request(user, body.get("query"))
+                    return self._json(status, payload)
                 if path == "/api/account/library":
                     library = set_library_app(user, body.get("id"), body.get("add", True) is not False)
                     return self._json(200, {"ok": True, "library": library})

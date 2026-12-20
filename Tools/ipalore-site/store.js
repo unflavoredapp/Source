@@ -103,7 +103,7 @@
         "</div>" +
         "<div><h4>TRENDING IPAS</h4><ul>" + (trending || "<li>YouTube ipa</li>") + "</ul></div>" +
         "<div><h4>CONNECT</h4><ul>" +
-          "<li><a href=\"/decrypt\">Request decrypt</a></li>" +
+          "<li><a href=\"/request\">Request decrypt</a></li>" +
           "<li><a href=\"https://t.me/iFetch_Bot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul></div>" +
@@ -277,8 +277,8 @@
   function decryptTarget(raw) {
     var value = String(raw || "").trim();
     var idMatch = value.match(/\/id(\d{5,})/i) || value.match(/^(\d{6,})$/);
-    if (idMatch) return "/decrypt?id=" + encodeURIComponent(idMatch[1]);
-    if (/^https:\/\/apps\.apple\.com\//i.test(value)) return "/decrypt?q=" + encodeURIComponent(value);
+    if (idMatch) return "/request?q=" + encodeURIComponent(idMatch[1]);
+    if (/^https:\/\/apps\.apple\.com\//i.test(value)) return "/request?q=" + encodeURIComponent(value);
     return "";
   }
 
@@ -467,12 +467,132 @@
     });
   }
 
+  function paintRequestStatus() {
+    var status = $("requestStatus");
+    if (!status) return;
+    refreshLogin().then(function (user) {
+      if (!user) {
+        status.hidden = true;
+        return;
+      }
+      fetch("/api/account/request-status", { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          var left = Number(data.freeDecryptsLeft || 0);
+          var bot = data.botAvailable ? "Bot available" : "Bot unavailable";
+          status.hidden = false;
+          status.textContent = bot + " · " + left + " free decrypt" + (left === 1 ? "" : "s") + " left";
+        })
+        .catch(function () { status.hidden = true; });
+    });
+  }
+
+  var decryptPoll = 0;
+
+  function setBar(id, pct) {
+    var bar = $(id);
+    if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  }
+
+  function stageBars(job) {
+    var pct = Number((job.meta && job.meta.progressPercent) || 0);
+    var phase = String(job.phase || job.status || "").toLowerCase();
+    if (job.status === "completed") return [100, 100, 100];
+    if (/save|upload|artifact|fetch|pull/.test(phase) || pct >= 70) {
+      return [100, 100, Math.max(8, Math.min(99, pct))];
+    }
+    if (/decrypt|fairplay|extract/.test(phase) || pct >= 35) {
+      return [100, Math.max(8, Math.min(99, pct)), 0];
+    }
+    return [Math.max(8, pct || 8), 0, 0];
+  }
+
+  function showDecryptRun(request) {
+    var run = $("decryptRun");
+    if (!run || !request || !request.jobId) return;
+    run.hidden = false;
+    var icon = $("decryptIcon");
+    if (icon) {
+      icon.src = (request.artworkUrl && String(request.artworkUrl).indexOf("https://") === 0)
+        ? request.artworkUrl
+        : "/ipalore-icon.png";
+    }
+    if ($("decryptName")) {
+      $("decryptName").textContent = [request.trackName || request.query, request.versionString].filter(Boolean).join(" · ");
+    }
+    if ($("decryptBars")) $("decryptBars").hidden = false;
+    if ($("decryptLog")) {
+      $("decryptLog").hidden = false;
+      $("decryptLog").textContent = "Queued";
+    }
+    if ($("decryptDownload")) $("decryptDownload").hidden = true;
+    pollDecryptJob(request.jobId);
+  }
+
+  function pollDecryptJob(jobId) {
+    if (decryptPoll) clearInterval(decryptPoll);
+    function tick() {
+      fetch("/api/account/job?id=" + encodeURIComponent(jobId), { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          var job = data.job || {};
+          var bars = stageBars(job);
+          setBar("barDownload", bars[0]);
+          setBar("barDecrypt", bars[1]);
+          setBar("barSave", bars[2]);
+          var logs = Array.isArray(job.logs) ? job.logs : [];
+          var lines = logs.slice(-14).map(function (row) {
+            return row && row.message ? row.message : "";
+          }).filter(Boolean);
+          if ($("decryptLog") && job.status !== "completed") {
+            $("decryptLog").hidden = false;
+            $("decryptLog").textContent = lines.join("\n") || (job.meta && job.meta.progressMessage) || "Working";
+            $("decryptLog").scrollTop = $("decryptLog").scrollHeight;
+          }
+          if (job.status === "completed") {
+            clearInterval(decryptPoll);
+            decryptPoll = 0;
+            if ($("decryptBars")) $("decryptBars").hidden = true;
+            if ($("decryptLog")) $("decryptLog").hidden = true;
+            var link = $("decryptDownload");
+            if (link && data.downloadPath) {
+              link.hidden = false;
+              link.href = data.downloadPath;
+            }
+            paintRequestStatus();
+          } else if (job.status === "failed" || job.status === "cancelled") {
+            clearInterval(decryptPoll);
+            decryptPoll = 0;
+            if ($("decryptLog")) {
+              $("decryptLog").hidden = false;
+              $("decryptLog").textContent = (lines.join("\n") || job.error || "Decrypt stopped");
+            }
+          }
+        })
+        .catch(function () {});
+    }
+    tick();
+    decryptPoll = setInterval(tick, 1500);
+  }
+
+  function resumeDecryptRun() {
+    refreshLogin().then(function (user) {
+      if (!user) return;
+      fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (account) {
+        var latest = (account.requests || []).filter(function (item) { return item && item.jobId; })[0];
+        if (latest) showDecryptRun(latest);
+      }).catch(function () {});
+    });
+  }
+
   function renderRequest() {
     var form = $("requestForm");
     var error = $("requestError");
     var input = $("requestUrl");
-    var preset = params().get("q");
+    var preset = params().get("q") || params().get("id");
     if (input && preset) input.value = preset;
+    paintRequestStatus();
+    resumeDecryptRun();
     if (!form) return;
     form.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -499,9 +619,18 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ query: query })
         }).then(function (res) {
-          if (res.status === 401) throw new Error("login");
-          if (!res.ok) throw new Error("request");
-          location.href = decryptTarget(query) || ("/decrypt?q=" + encodeURIComponent(query));
+          return res.json().then(function (body) { return { res: res, body: body }; });
+        }).then(function (result) {
+          if (result.res.status === 401) throw new Error("login");
+          if (!result.res.ok) {
+            if (error) {
+              error.hidden = false;
+              error.textContent = (result.body && result.body.error) || "Could not queue that request.";
+            }
+            paintRequestStatus();
+            return;
+          }
+          showDecryptRun(result.body.request || {});
         }).catch(function () {
           if (error) {
             error.hidden = false;
@@ -559,8 +688,8 @@
         var root = $("requestList");
         if (root) {
           root.innerHTML = list.map(function (item) {
-            var href = decryptTarget(item.query) || ("/decrypt?q=" + encodeURIComponent(item.query || ""));
-            return "<a class=\"request-item\" href=\"" + esc(href) + "\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(ago(item.at)) + "</span></a>";
+            var state = item.status === "queued" ? "Queued" : (item.status || "Requested");
+            return "<div class=\"request-item\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(state) + " · " + esc(ago(item.at)) + "</span></div>";
           }).join("");
         }
         if ($("requestsEmpty")) {
