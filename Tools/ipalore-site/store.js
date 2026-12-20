@@ -334,8 +334,9 @@
       return;
     }
     if (quota.unlimited || Number(quota.freeDecryptsLeft || 0) > 0) {
-      var left = quota.unlimited ? "Unlimited decrypts" : (quota.freeDecryptsLeft + " decrypt" + (Number(quota.freeDecryptsLeft) === 1 ? "" : "s") + " left");
-      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">Decrypt</button><p class=\"hint left\">" + esc(left) + "</p>";
+      var left = quota.staff || quota.unlimited ? "Push this version to the phone worker" : (quota.freeDecryptsLeft + " decrypt" + (Number(quota.freeDecryptsLeft) === 1 ? "" : "s") + " left");
+      var label = quota.staff || quota.unlimited ? "Push to phone" : "Decrypt";
+      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + label + "</button><p class=\"hint left\">" + esc(left) + "</p>";
     } else {
       box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">Request</button><p class=\"hint left\">No decrypts left. Staff will approve this request.</p>";
     }
