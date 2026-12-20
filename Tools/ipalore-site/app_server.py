@@ -8,6 +8,7 @@ import hmac
 import ipaddress
 import json
 import os
+import plistlib
 import re
 import secrets
 import socket
@@ -1005,6 +1006,101 @@ def cgbi_png_to_png(data: bytes) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
 
 
+def _main_app_plist_name(names: list[str]) -> str:
+    for name in names:
+        if "__MACOSX" in name:
+            continue
+        parts = name.split("/")
+        if len(parts) == 3 and parts[0] == "Payload" and parts[1].endswith(".app") and parts[2] == "Info.plist":
+            return name
+    return ""
+
+
+def _icon_stems_from_plist(plist: object) -> list[str]:
+    if not isinstance(plist, dict):
+        return []
+    stems: list[str] = []
+
+    def add(value: object) -> None:
+        text = str(value or "").strip()
+        if text.lower().endswith(".png"):
+            text = text[:-4]
+        if text and text not in stems:
+            stems.append(text)
+
+    for key in ("CFBundleIcons", "CFBundleIcons~ipad"):
+        block = plist.get(key)
+        if not isinstance(block, dict):
+            continue
+        primary = block.get("CFBundlePrimaryIcon")
+        if isinstance(primary, dict):
+            for item in primary.get("CFBundleIconFiles") or []:
+                add(item)
+            add(primary.get("CFBundleIconName"))
+        else:
+            add(primary)
+    files = plist.get("CFBundleIconFiles")
+    if isinstance(files, list):
+        for item in files:
+            add(item)
+    add(plist.get("CFBundleIconFile"))
+    return stems
+
+
+def _icon_file_matches(filename: str, stem: str) -> bool:
+    base = str(filename or "").rsplit("/", 1)[-1]
+    stem = str(stem or "").strip()
+    if stem.lower().endswith(".png"):
+        stem = stem[:-4]
+    if not stem or not base.lower().endswith(".png"):
+        return False
+    core = base[:-4]
+    if core == stem:
+        return True
+    if not core.startswith(stem):
+        return False
+    rest = core[len(stem):]
+    if rest[0] in "@~-_":
+        return True
+    return rest[0].isdigit() and not stem[-1].isdigit()
+
+
+def _app_root_pngs(names: list[str], app_prefix: str) -> list[str]:
+    found = []
+    for name in names:
+        if "__MACOSX" in name or not name.startswith(app_prefix):
+            continue
+        rest = name[len(app_prefix):]
+        if "/" in rest or not rest.lower().endswith(".png"):
+            continue
+        found.append(name)
+    return found
+
+
+def _primary_icon_members(archive: zipfile.ZipFile) -> list[str]:
+    names = archive.namelist()
+    plist_name = _main_app_plist_name(names)
+    app_prefix = plist_name[: -len("Info.plist")] if plist_name else ""
+    root_pngs = _app_root_pngs(names, app_prefix) if app_prefix else []
+    stems: list[str] = []
+    if plist_name:
+        try:
+            stems = _icon_stems_from_plist(plistlib.loads(archive.read(plist_name)))
+        except (plistlib.InvalidFileException, OSError, ValueError, KeyError):
+            stems = []
+    matched = [
+        name for name in root_pngs
+        if any(_icon_file_matches(name, stem) for stem in stems)
+    ]
+    if not matched:
+        matched = [
+            name for name in names
+            if "/AppIcon" in name and name.lower().endswith(".png") and "__MACOSX" not in name
+        ]
+    matched.sort(key=lambda name: archive.getinfo(name).file_size, reverse=True)
+    return matched
+
+
 def version_icon_png(job_id: str) -> bytes:
     job_id = str(job_id or "").strip()
     if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
@@ -1016,19 +1112,15 @@ def version_icon_png(job_id: str) -> bytes:
     except OSError:
         pass
     artifact = ARTIFACTS_DIR / f"{job_id}.ipa"
+    png = b""
     try:
         with zipfile.ZipFile(artifact) as archive:
-            names = [
-                name for name in archive.namelist()
-                if "/AppIcon" in name and name.lower().endswith(".png") and "__MACOSX" not in name
-            ]
-            if not names:
-                return b""
-            names.sort(key=lambda name: archive.getinfo(name).file_size, reverse=True)
-            raw = archive.read(names[0])
+            for name in _primary_icon_members(archive):
+                png = cgbi_png_to_png(archive.read(name))
+                if png:
+                    break
     except (OSError, zipfile.BadZipFile, KeyError):
         return b""
-    png = cgbi_png_to_png(raw)
     if not png:
         return b""
     try:
