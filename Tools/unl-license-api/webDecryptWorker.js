@@ -5,7 +5,7 @@
  * Mounted into the ipaLore license API — FairPlay phone worker + web decrypt jobs.
  */
 const deviceActions = require('./deviceActions');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 module.exports = function mountWebDecryptWorker(deps) {
   const {
@@ -769,8 +769,15 @@ module.exports = function mountWebDecryptWorker(deps) {
       .replace(/\.+$/g, '');
     const version = String(meta.versionString || '').replace(/[^\w.\-]+/g, '');
     const tag = String(brandTag || '');
+    const platform = String(meta.platform || '').toLowerCase();
+    const plat = platform === 'appletv' || platform === 'tvos'
+      ? 'tvOS'
+      : (platform === 'visionos' ? 'visionOS' : '');
     if (tag === '[DELvEK.BoT]') {
       return `uN${app}${version}${tag}.ipa`;
+    }
+    if (tag && plat) {
+      return `${app || 'app'}_(${plat})_${version || 'app'}[iFetch_Bot].ipa`;
     }
     if (tag) {
       return `${app || 'app'}${version}[iFetch_Bot].ipa`;
@@ -893,6 +900,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         trackName: meta.trackName || null,
         versionString: meta.versionString || null,
         versionId: meta.versionId || null,
+        platform: meta.platform || null,
         decryptVia: meta.decryptVia || null,
         encryptedIpaUrl: meta.encryptedIpaUrl || null,
         encryptedReady: encryptedReadyFor(job.id) || Boolean(meta.encryptedIpaUrl),
@@ -998,6 +1006,12 @@ module.exports = function mountWebDecryptWorker(deps) {
     const now = new Date().toISOString();
     const trackName = body.trackName != null ? String(body.trackName) : null;
     const versionString = body.versionString != null ? String(body.versionString).trim() : null;
+    const platformRaw = body.platform != null ? String(body.platform).trim().toLowerCase() : '';
+    const platform = (
+      platformRaw === 'appletv' || platformRaw === 'tvos' || platformRaw === 'tv'
+    ) ? 'appletv' : (
+      platformRaw === 'visionos' || platformRaw === 'vision' ? 'visionos' : 'iphone'
+    );
     let versionId = body.versionId != null ? String(body.versionId).trim() : null;
     const decryptViaRaw = body.decryptVia != null
       ? String(body.decryptVia).trim().toLowerCase()
@@ -1054,6 +1068,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         trackName,
         versionString,
         versionId,
+        platform,
         artworkUrl: body.artworkUrl != null ? String(body.artworkUrl) : null,
         encryptedIpaUrl: encryptedIpaUrl || null,
         vpsOwned: vpsOwned || null,
@@ -1287,6 +1302,36 @@ module.exports = function mountWebDecryptWorker(deps) {
     });
   });
 
+  function readStagedIpa(file) {
+    const script = [
+      'import json, plistlib, sys, zipfile',
+      'path = sys.argv[1]',
+      'info = {}',
+      'with zipfile.ZipFile(path) as archive:',
+      '    names = [n for n in archive.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist") and n.count("/") == 2]',
+      '    if names:',
+      '        loaded = plistlib.loads(archive.read(names[0]))',
+      '        info = loaded if isinstance(loaded, dict) else {}',
+      'print(json.dumps({"version": str(info.get("CFBundleShortVersionString") or ""), "platform": str(info.get("DTPlatformName") or "")}))',
+    ].join('\n');
+    const ran = spawnSync('python3', ['-c', script, file], { encoding: 'utf8', timeout: 20000 });
+    if (ran.status !== 0) return null;
+    try {
+      const parsed = JSON.parse(String(ran.stdout || '').trim() || '{}');
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function stagedPlatformMismatch(want, got) {
+    const platform = String(got || '').toLowerCase();
+    if (!platform) return false;
+    if (want === 'appletv') return platform !== 'appletvos';
+    if (want === 'visionos') return platform !== 'xros' && platform !== 'visionos';
+    return platform === 'appletvos' || platform === 'xros' || platform === 'visionos';
+  }
+
   /**
    * VPS/bot stages the encrypted IPA for a queued job (same-host store-bot or HTTP PUT).
    * Auth: job owner license OR admin token.
@@ -1311,7 +1356,8 @@ module.exports = function mountWebDecryptWorker(deps) {
       fail('VPS download needs an App Store id and version');
       return;
     }
-    const child = spawn('python3', [script, job.id, adam, evid], {
+    const platform = String((job.meta && job.meta.platform) || 'iphone').trim() || 'iphone';
+    const child = spawn('python3', [script, job.id, adam, evid, platform], {
       detached: true,
       stdio: 'ignore',
       env: process.env
@@ -1370,6 +1416,20 @@ module.exports = function mountWebDecryptWorker(deps) {
         }
         fs.renameSync(tmp, dest);
         if (!job.meta || typeof job.meta !== 'object') job.meta = {};
+        const staged = readStagedIpa(dest);
+        const wantPlatform = String(job.meta.platform || 'iphone').toLowerCase();
+        if (staged && stagedPlatformMismatch(wantPlatform, staged.platform)) {
+          try { fs.unlinkSync(dest); } catch (_) {}
+          job.status = 'failed';
+          job.phase = 'failed';
+          job.error = `Downloaded a ${staged.platform || 'different'} build, but ${wantPlatform} was requested.`;
+          job.updatedAt = new Date().toISOString();
+          job.history = Array.isArray(job.history) ? job.history : [];
+          job.history.push({ at: job.updatedAt, phase: 'failed', status: 'failed', message: job.error });
+          saveDb(db);
+          return res.status(409).json({ error: 'wrong_platform', message: job.error });
+        }
+        if (staged && staged.version) job.meta.versionString = String(staged.version);
         job.meta.encryptedReady = true;
         job.meta.encryptedBytes = bytes;
         job.meta.vpsOwned = true;

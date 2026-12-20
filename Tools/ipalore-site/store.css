@@ -724,6 +724,19 @@ button, input { font: inherit; }
 .request-page h1, .library-page h1 { margin: 8px 0 16px; font-size: 28px; font-weight: 500; }
 .request-page label, .stack-form label { display: block; margin-bottom: 8px; font-size: 14px; }
 .hint.left { text-align: left; }
+.platform-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.platform-pick button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: #f2f2f7;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.platform-pick button.on { background: #f2f2f7; color: #111; border-color: #f2f2f7; }
+.app-versions .platform-pick { margin: 0 0 12px; }
 .request-go { border-radius: 10px; min-width: 108px; margin-top: 12px; }
 .request-example { margin-bottom: 4px; }
 .request-error { color: #ff5a5a; font-size: 13px; margin: 10px 0 0; }

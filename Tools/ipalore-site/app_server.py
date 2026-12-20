@@ -13,6 +13,7 @@ import re
 import secrets
 import socket
 import struct
+import sys
 import threading
 import time
 import zipfile
@@ -184,6 +185,7 @@ def web_decrypt_apps() -> list:
             "file": f"/v1/web/decrypt/{job_id}/download",
             "icon": _https_icon(meta.get("artworkUrl")),
             "bundleId": str(meta.get("bundleId") or "").strip(),
+            "platform": _download_platform(meta.get("platform")),
             "date": _iso_unix(job.get("updatedAt") or job.get("createdAt")),
             "source": "web",
         })
@@ -771,11 +773,131 @@ def _owner_worker_code() -> str:
     return ""
 
 
+_TESTFLIGHT_RE = re.compile(r"testflight\.apple\.com/join/[A-Za-z0-9]+", re.I)
+_BUNDLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]+\.[A-Za-z0-9][A-Za-z0-9.-]+$")
+_PLATFORM_VERSION_CACHE: dict = {}
+_PLATFORM_VERSION_LOCK = threading.Lock()
+
+
+def _download_platform(value) -> str:
+    raw = str(value or "iphone").strip().lower()
+    if raw in ("appletv", "tv", "tvos", "appletvos"):
+        return "appletv"
+    if raw in ("visionos", "vision", "xros"):
+        return "visionos"
+    return "iphone"
+
+
+def _platform_label(platform: str) -> str:
+    plat = _download_platform(platform)
+    if plat == "appletv":
+        return "tvOS"
+    if plat == "visionos":
+        return "visionOS"
+    return "iOS"
+
+
+def _platform_from_name(name: str) -> str:
+    text = str(name or "")
+    if "(tvOS)" in text or "tvOS" in text:
+        return "appletv"
+    if "(visionOS)" in text or "visionOS" in text:
+        return "visionos"
+    return "iphone"
+
+
 def _adam_id_from_query(query: str) -> str:
     match = re.search(r"/id(\d{5,})", query) or re.fullmatch(r"\d{6,}", query.strip())
     if match:
         return match.group(1) if match.lastindex else match.group(0)
     return ""
+
+
+def _adam_from_testflight(url: str) -> str:
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return ""
+    match = re.search(r"(?:/id|adamId(?:\"|')?\s*[:=]\s*(?:\"|')?)(\d{5,})", html)
+    if match:
+        return match.group(1)
+    bundle = re.search(r"\b([A-Za-z0-9-]+\.[A-Za-z0-9.-]+\.[A-Za-z0-9.-]+)\b", html)
+    if not bundle:
+        return ""
+    result = _itunes_result(bundle.group(1), "")
+    return str(result.get("trackId") or "").strip()
+
+
+def _store_bot_code() -> Path | None:
+    for candidate in (
+        Path(os.environ.get("STORE_BOT_CODE") or ""),
+        Path("/opt/ipalore/store-bot"),
+        Path(__file__).resolve().parent.parent / "delvek-boot",
+    ):
+        if candidate and (candidate / "delvek_boot" / "ipatool_fetch.py").is_file():
+            return candidate
+    return None
+
+
+def _ipatool_versions(adam_id: str, platform: str) -> list:
+    """tvOS and visionOS history comes from ipatool, same as the Telegram bot."""
+    key = (str(adam_id), platform)
+    now = time.time()
+    with _PLATFORM_VERSION_LOCK:
+        cached = _PLATFORM_VERSION_CACHE.get(key)
+        if cached and now - cached[0] < 600:
+            return list(cached[1])
+    code = _store_bot_code()
+    if code is None:
+        return []
+    if str(code) not in sys.path:
+        sys.path.insert(0, str(code))
+    try:
+        from delvek_boot import ipatool_fetch, store_accounts
+    except Exception:
+        return []
+    data_root = Path(os.environ.get("STORE_BOT_DIR") or "/var/lib/ipalore-store-bot")
+    try:
+        accounts = store_accounts.AccountPool(data_root).list_accounts()
+    except Exception:
+        return []
+    ready = [acc for acc in accounts if not getattr(acc, "cooling_down", False)] or list(accounts)
+    rows: list = []
+    for acc in ready:
+        try:
+            ipatool_fetch.purchase_license(
+                adam_id,
+                root=data_root,
+                account_id=acc.account_id,
+                platform=platform,
+            )
+            found = ipatool_fetch.list_versions(
+                adam_id,
+                root=data_root,
+                account_id=acc.account_id,
+                platform=platform,
+            )
+        except Exception:
+            found = []
+        labeled = [
+            row for row in found
+            if isinstance(row, dict)
+            and str(row.get("versionId") or "").strip()
+            and str(row.get("versionString") or "").strip()
+            and str(row.get("versionString") or "").strip() != str(row.get("versionId") or "").strip()
+        ]
+        if labeled:
+            rows = labeled
+            break
+    if rows:
+        with _PLATFORM_VERSION_LOCK:
+            _PLATFORM_VERSION_CACHE[key] = (time.time(), list(rows))
+    return rows
 
 
 def _query_matches_app(query: str, result: dict) -> bool:
@@ -790,18 +912,28 @@ def _query_matches_app(query: str, result: dict) -> bool:
     return all(word in blob for word in words)
 
 
-def resolve_request_app(query: str) -> dict:
+def resolve_request_app(query: str, platform: str = "iphone") -> dict:
+    platform = _download_platform(platform)
     adam_id = _adam_id_from_query(query)
+    resolved = bool(adam_id)
+    if not adam_id and _TESTFLIGHT_RE.search(query):
+        adam_id = _adam_from_testflight(query)
+        resolved = bool(adam_id)
+        if not adam_id:
+            raise ValueError("Could not find that TestFlight app.")
     if adam_id:
         result = _itunes_result_by_id(adam_id)
+    elif _BUNDLE_RE.match(query.strip()):
+        result = _itunes_result(query.strip(), "")
+        resolved = True
     else:
         term = query
-        if "apps.apple.com" in query:
-            raise ValueError("Paste an App Store link, app ID, or app name.")
+        if "apps.apple.com" in query or "testflight.apple.com" in query:
+            raise ValueError("Paste an App Store link, TestFlight link, app ID, Bundle ID, or app name.")
         result = _itunes_result("", term)
     if not result:
         raise ValueError("That app was not found on the App Store.")
-    if not adam_id and not _query_matches_app(query, result):
+    if not resolved and not _query_matches_app(query, result):
         raise ValueError("That app was not found on the App Store.")
     price = result.get("price")
     try:
@@ -811,33 +943,36 @@ def resolve_request_app(query: str) -> dict:
     if paid:
         raise ValueError("Paid apps are not supported.")
     track_id = str(result.get("trackId") or adam_id or "").strip()
-    versions = _store_versions(track_id)
+    versions = _store_versions(track_id, platform)
     if not versions:
-        raise ValueError("No App Store version is available for that app.")
+        label = _platform_label(platform)
+        raise ValueError(f"No {label} version is available for that app.")
     return {
         "adamId": track_id,
         "bundleId": str(result.get("bundleId") or ""),
         "trackName": str(result.get("trackName") or query),
         "artworkUrl": str(result.get("artworkUrl512") or result.get("artworkUrl100") or ""),
+        "platform": platform,
         "versions": [
             {
                 "versionString": str(row.get("versionString") or ""),
                 "versionId": str(row.get("versionId") or ""),
                 "releaseDate": str(row.get("releaseDate") or ""),
-                "isCurrent": bool(row.get("isCurrent")),
+                "isCurrent": bool(row.get("isCurrent")) or index == 0 and platform != "iphone",
             }
-            for row in versions
+            for index, row in enumerate(versions)
             if isinstance(row, dict) and row.get("versionId")
         ],
     }
 
 
-def lookup_request_app(user: dict, query: str) -> tuple:
+def lookup_request_app(user: dict, query: str, platform: str = "iphone") -> tuple:
     query = str(query or "").strip()
+    platform = _download_platform(platform)
     if not query:
         return 400, {"error": "Paste an App Store URL or app name."}
     try:
-        app = resolve_request_app(query)
+        app = resolve_request_app(query, platform)
     except ValueError as exc:
         return 400, {"error": str(exc)}
     return 200, {
@@ -849,6 +984,7 @@ def lookup_request_app(user: dict, query: str) -> tuple:
             "bundleId": app["bundleId"],
         },
         "versions": app["versions"],
+        "platform": app.get("platform") or platform,
         "freeDecryptsLeft": free_decrypts_left(user),
         "unlimited": is_site_staff(user),
         "staff": is_site_staff(user),
@@ -869,7 +1005,10 @@ def _itunes_result_by_id(adam_id: str) -> dict:
     return results[0]
 
 
-def _store_versions(adam_id: str) -> list:
+def _store_versions(adam_id: str, platform: str = "iphone") -> list:
+    platform = _download_platform(platform)
+    if platform != "iphone":
+        return _ipatool_versions(adam_id, platform)
     url = DECRYPT_API.rstrip("/") + "/v1/store/versions?id=" + urllib.parse.quote(adam_id)
     try:
         with urllib.request.urlopen(url, timeout=12) as resp:
@@ -892,6 +1031,7 @@ def queue_owner_decrypt(app: dict) -> dict:
         "artworkUrl": app.get("artworkUrl") or "",
         "versionString": app.get("versionString") or "",
         "versionId": app.get("versionId") or "",
+        "platform": _download_platform(app.get("platform")),
     }).encode()
     req = urllib.request.Request(
         DECRYPT_API.rstrip("/") + "/v1/web/decrypt",
@@ -918,9 +1058,10 @@ def queue_owner_decrypt(app: dict) -> dict:
     return {"jobId": job_id, "versionString": app.get("versionString") or ""}
 
 
-def submit_decrypt_request(user: dict, query: str, version_id: str = "") -> tuple:
+def submit_decrypt_request(user: dict, query: str, version_id: str = "", platform: str = "iphone") -> tuple:
     query = str(query or "").strip()
     version_id = str(version_id or "").strip()
+    platform = _download_platform(platform)
     if not query:
         return 400, {"error": "Paste an App Store URL or app name."}
     if not version_id:
@@ -938,12 +1079,13 @@ def submit_decrypt_request(user: dict, query: str, version_id: str = "") -> tupl
             "unlimited": unlimited,
         }
     try:
-        app = resolve_request_app(query)
+        app = resolve_request_app(query, platform)
         chosen = next((row for row in app["versions"] if row.get("versionId") == version_id), None)
         if not chosen:
             raise ValueError("That version is not available for this app.")
         app["versionId"] = chosen["versionId"]
         app["versionString"] = chosen["versionString"]
+        app["platform"] = platform
         queued = queue_owner_decrypt(app)
     except ValueError as exc:
         return 400, {"error": str(exc), "freeDecryptsLeft": left, "unlimited": unlimited, "botAvailable": True}
@@ -978,7 +1120,7 @@ def _resolve_retry_version(item: dict) -> dict:
     query = str(item.get("adamId") or item.get("query") or item.get("trackName") or "").strip()
     if not query:
         raise ValueError("This request has no app to push.")
-    app = resolve_request_app(query)
+    app = resolve_request_app(query, item.get("platform") or "iphone")
     version_id = str(item.get("versionId") or "").strip()
     version = str(item.get("versionString") or "").strip()
     chosen = None
@@ -993,6 +1135,7 @@ def _resolve_retry_version(item: dict) -> dict:
         raise ValueError("That version is not available for this app.")
     app["versionId"] = chosen["versionId"]
     app["versionString"] = chosen["versionString"]
+    app["platform"] = _download_platform(item.get("platform"))
     return app
 
 
@@ -1027,6 +1170,7 @@ def retry_decrypt_request(user: dict, request_id: str) -> tuple:
                 saved["jobId"] = job_id
                 saved["versionId"] = app.get("versionId") or saved.get("versionId") or ""
                 saved["versionString"] = app.get("versionString") or saved.get("versionString") or ""
+                saved["platform"] = app.get("platform") or saved.get("platform") or "iphone"
                 saved["adamId"] = app.get("adamId") or saved.get("adamId") or ""
                 saved["at"] = int(time.time())
                 break
@@ -1091,7 +1235,8 @@ def _library_row(app_id: str) -> dict:
     return {}
 
 
-def _decrypted_versions(app: dict) -> dict:
+def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
+    platform = _download_platform(platform)
     bundle = str(app.get("bundleId") or "").strip()
     title = _display_title(str(app.get("title") or ""), str(app.get("name") or "")).lower()
     found = {}
@@ -1111,6 +1256,9 @@ def _decrypted_versions(app: dict) -> dict:
             continue
         version = str(row.get("version") or "").strip()
         file_url = str(row.get("file") or "").strip()
+        row_platform = _download_platform(row.get("platform") or _platform_from_name(str(row.get("name") or "")))
+        if row_platform != platform:
+            continue
         if not version or not file_url or version in found:
             continue
         found[version] = {
@@ -1399,13 +1547,14 @@ def _version_sizes(track_id: str) -> dict:
     return sizes
 
 
-def app_versions_payload(app_id: str, user: dict | None) -> tuple:
+def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone") -> tuple:
     app = _library_row(app_id)
     if not app:
         return 404, {"error": "That IPA is not in the library."}
+    platform = _download_platform(platform)
     track_id = str(app.get("trackId") or "").strip()
-    store_versions = _store_versions(track_id) if track_id else []
-    decrypted = _decrypted_versions(app)
+    store_versions = _store_versions(track_id, platform) if track_id else []
+    decrypted = _decrypted_versions(app, platform)
     sizes = _version_sizes(track_id)
     store_icon = str(app.get("icon") or "")
     versions = []
@@ -1417,6 +1566,8 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
         version = str(row.get("versionString") or "").strip()
         if not version_id or not version or version in seen:
             continue
+        if platform != "iphone" and version == version_id:
+            continue
         seen.add(version)
         ready = decrypted.get(version) or {}
         job_id = str(ready.get("jobId") or "")
@@ -1427,7 +1578,7 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
             "versionString": version,
             "versionId": version_id,
             "releaseDate": str(row.get("releaseDate") or ""),
-            "isCurrent": bool(row.get("isCurrent")),
+            "isCurrent": bool(row.get("isCurrent")) or (platform != "iphone" and not versions),
             "decrypted": bool(ready.get("file")),
             "file": str(ready.get("file") or ""),
             "jobId": job_id,
@@ -1454,6 +1605,7 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
         "ok": True,
         "appId": str(app.get("id") or ""),
         "trackId": track_id,
+        "platform": platform,
         "versions": versions,
         "signedIn": signed_in,
         "unlimited": bool(signed_in and is_site_staff(user)),
@@ -1464,33 +1616,41 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
     }
 
 
-def _chosen_store_version(app: dict, version_id: str) -> dict:
+def _chosen_store_version(app: dict, version_id: str, platform: str = "iphone") -> dict:
     track_id = str(app.get("trackId") or "").strip()
     version_id = str(version_id or "").strip()
-    for row in _store_versions(track_id) if track_id else []:
+    platform = _download_platform(platform)
+    for row in _store_versions(track_id, platform) if track_id else []:
         if isinstance(row, dict) and str(row.get("versionId") or "") == version_id:
+            version = str(row.get("versionString") or "")
+            if platform != "iphone" and version == version_id:
+                continue
             return {
                 "adamId": track_id,
                 "bundleId": str(app.get("bundleId") or ""),
                 "trackName": str(app.get("title") or ""),
                 "artworkUrl": str(app.get("icon") or ""),
                 "versionId": version_id,
-                "versionString": str(row.get("versionString") or ""),
+                "versionString": version,
+                "platform": platform,
                 "appId": str(app.get("id") or ""),
             }
     raise ValueError("That version is not available for this app.")
 
 
-def act_on_app_version(user: dict, app_id: str, version_id: str) -> tuple:
+def act_on_app_version(user: dict, app_id: str, version_id: str, platform: str = "iphone") -> tuple:
     app = _library_row(app_id)
     if not app:
         return 404, {"error": "That IPA is not in the library."}
-    chosen = _chosen_store_version(app, version_id)
-    ready = _decrypted_versions(app).get(chosen["versionString"])
+    platform = _download_platform(platform)
+    chosen = _chosen_store_version(app, version_id, platform)
+    ready = _decrypted_versions(app, platform).get(chosen["versionString"])
     if ready and ready.get("file"):
         return 200, {"ok": True, "status": "download", "file": ready["file"], "jobId": ready.get("jobId") or ""}
     for item in _user_app_requests(user, app):
         if str(item.get("versionId") or "") != chosen["versionId"]:
+            continue
+        if _download_platform(item.get("platform")) != platform:
             continue
         if item.get("status") == "waiting":
             return 200, {"ok": True, "status": "waiting", "request": item}
@@ -1539,6 +1699,7 @@ def act_on_app_version(user: dict, app_id: str, version_id: str) -> tuple:
             "artworkUrl": chosen["artworkUrl"],
             "versionId": chosen["versionId"],
             "versionString": chosen["versionString"],
+            "platform": platform,
             "status": "waiting",
             "at": int(time.time()),
             "jobId": "",
@@ -1600,6 +1761,7 @@ def decide_decrypt_approval(request_id: str, approve: bool) -> tuple:
                 "artworkUrl": str(row.get("artworkUrl") or ""),
                 "versionString": str(row.get("versionString") or ""),
                 "versionId": str(row.get("versionId") or ""),
+                "platform": _download_platform(row.get("platform")),
             }
             user_id = int(row.get("userId") or 0)
     finally:
@@ -1628,19 +1790,20 @@ def decide_decrypt_approval(request_id: str, approve: bool) -> tuple:
     return 200, {"ok": True, "status": "queued", "jobId": queued["jobId"]}
 
 
-def admin_version_lookup(query: str) -> tuple:
+def admin_version_lookup(query: str, platform: str = "iphone") -> tuple:
     query = str(query or "").strip()
+    platform = _download_platform(platform)
     if not query:
         return 400, {"error": "Paste an App Store URL or app name."}
     try:
-        app = resolve_request_app(query)
+        app = resolve_request_app(query, platform)
     except ValueError as exc:
         return 400, {"error": str(exc)}
     decrypted = _decrypted_versions({
         "bundleId": app.get("bundleId") or "",
         "title": app.get("trackName") or "",
         "name": app.get("trackName") or "",
-    })
+    }, platform)
     versions = []
     for row in app.get("versions") or []:
         version = str(row.get("versionString") or "")
@@ -1665,8 +1828,9 @@ def admin_version_lookup(query: str) -> tuple:
     }
 
 
-def admin_push_decrypt(query: str, version_id: str) -> tuple:
-    status, payload = admin_version_lookup(query)
+def admin_push_decrypt(query: str, version_id: str, platform: str = "iphone") -> tuple:
+    platform = _download_platform(platform)
+    status, payload = admin_version_lookup(query, platform)
     if status != 200:
         return status, payload
     version_id = str(version_id or "").strip()
@@ -1686,6 +1850,7 @@ def admin_push_decrypt(query: str, version_id: str) -> tuple:
         "artworkUrl": app.get("artworkUrl") or "",
         "versionString": chosen_row.get("versionString") or "",
         "versionId": chosen_row.get("versionId") or "",
+        "platform": platform,
     })
     return 200, {
         "ok": True,
@@ -1718,6 +1883,7 @@ def add_decrypt_request(
         "artworkUrl": str(app.get("artworkUrl") or ""),
         "versionString": str(app.get("versionString") or ""),
         "versionId": str(app.get("versionId") or ""),
+        "platform": _download_platform(app.get("platform")),
         "adamId": str(app.get("adamId") or ""),
         "appId": str(app.get("appId") or ""),
     }
@@ -2984,7 +3150,11 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/app/versions",):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             user = current_web_user(self)
-            status, payload = app_versions_payload(qs.get("id", [""])[0], user or None)
+            status, payload = app_versions_payload(
+                qs.get("id", [""])[0],
+                user or None,
+                qs.get("platform", ["iphone"])[0],
+            )
             return self._json(status, payload)
         if path in ("/api/admin/decrypt-requests",):
             if not admin_authorized(self):
@@ -2998,7 +3168,7 @@ class Handler(BaseHTTPRequestHandler):
             if not admin_authorized(self):
                 return self._json(401, {"error": "unauthorized"})
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            status, payload = admin_version_lookup(qs.get("q", [""])[0])
+            status, payload = admin_version_lookup(qs.get("q", [""])[0], qs.get("platform", ["iphone"])[0])
             return self._json(status, payload)
         if path in ("/api/repo", "/repo"):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -3110,15 +3280,19 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if path == "/api/account/request":
                     if body.get("versionId"):
-                        status, payload = submit_decrypt_request(user, body.get("query"), body.get("versionId"))
+                        status, payload = submit_decrypt_request(
+                            user, body.get("query"), body.get("versionId"), body.get("platform")
+                        )
                     else:
-                        status, payload = lookup_request_app(user, body.get("query"))
+                        status, payload = lookup_request_app(user, body.get("query"), body.get("platform"))
                     return self._json(status, payload)
                 if path == "/api/account/request-retry":
                     status, payload = retry_decrypt_request(user, body.get("id"))
                     return self._json(status, payload)
                 if path == "/api/account/app-version":
-                    status, payload = act_on_app_version(user, body.get("id"), body.get("versionId"))
+                    status, payload = act_on_app_version(
+                        user, body.get("id"), body.get("versionId"), body.get("platform")
+                    )
                     return self._json(status, payload)
                 if path == "/api/account/library":
                     library = set_library_app(user, body.get("id"), body.get("add", True) is not False)
@@ -3153,7 +3327,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"error": "unauthorized"})
             body = self._read_json() or {}
             try:
-                status, payload = admin_push_decrypt(body.get("query"), body.get("versionId"))
+                status, payload = admin_push_decrypt(body.get("query"), body.get("versionId"), body.get("platform"))
             except ValueError as exc:
                 return self._json(400, {"error": str(exc)})
             return self._json(status, payload)

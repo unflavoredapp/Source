@@ -6,7 +6,7 @@
   <title>Request Decrypt IPA — ipaLore</title>
   <meta name="theme-color" content="#121212">
   <link rel="icon" href="/ipalore-icon.png" type="image/png">
-  <link rel="stylesheet" href="/store.css?v=29">
+  <link rel="stylesheet" href="/store.css?v=30">
 </head>
 <body data-page="request">
   <header class="top">
@@ -20,9 +20,15 @@
   <main class="request-page">
     <h1>Request Decrypt IPA</h1>
     <form id="requestForm">
+      <div class="platform-pick" id="platformPick" role="group" aria-label="Platform">
+        <button type="button" data-platform="iphone" class="on">iOS</button>
+        <button type="button" data-platform="appletv">tvOS</button>
+        <button type="button" data-platform="visionos">visionOS</button>
+        <button type="button" data-platform="testflight">TestFlight</button>
+      </div>
       <label for="requestUrl">App Store URL</label>
       <input id="requestUrl" name="url" type="text" placeholder="Youtube" autocomplete="off" spellcheck="false">
-      <p class="hint left request-example">Example: https://apps.apple.com/us/app/youtube/id544007664</p>
+      <p class="hint left request-example" id="requestExample">Example: https://apps.apple.com/us/app/youtube/id544007664</p>
       <button class="btn primary request-go" type="submit">Request</button>
       <p class="request-status" id="requestStatus" hidden></p>
       <p class="request-error" id="requestError" hidden></p>
@@ -63,6 +69,6 @@
     </section>
   </main>
   <div id="footer"></div>
-  <script src="/store.js?v=39"></script>
+  <script src="/store.js?v=40"></script>
 </body>
 </html>
