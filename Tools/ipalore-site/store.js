@@ -410,7 +410,11 @@
   };
 
   function deviceIcon(name) {
-    var image = name === "iPhone" ? "iphone" : (name === "Apple Vision" ? "vision-ok" : "");
+    var image = name === "iPhone" ? "iphone"
+      : name === "iPad" ? "ipad"
+      : name === "Apple TV" ? "appletv"
+      : name === "Apple Vision" ? "vision-ok"
+      : "";
     if (image) {
       return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
     }
@@ -445,7 +449,11 @@
     if ($("deviceLine")) $("deviceLine").innerHTML = uiIcon("iphone-switch") + deviceIcons(devices);
     if ($("detailCompat")) {
       var compat = view.compat || (platform === "appletv" ? "tvOS" : platform === "visionos" ? "visionOS" : platform === "ipad" ? "iPadOS" : platform === "watchos" ? "watchOS" : platform === "testflight" ? "TestFlight" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
-      $("detailCompat").innerHTML = uiIcon(platform === "visionos" ? "vision" : "iphone-switch") + deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
+      var compatIcon = platform === "visionos" ? "vision"
+        : platform === "appletv" ? "tv"
+        : platform === "ipad" ? "ipad-grid"
+        : "iphone-switch";
+      $("detailCompat").innerHTML = uiIcon(compatIcon) + deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
     }
     var shots = Array.isArray(view.screenshots) ? view.screenshots.filter(function (url) {
       return String(url).indexOf("https://") === 0;
@@ -465,7 +473,7 @@
 
   function paintPlatformPick(root, platform, onPick) {
     if (!root) return;
-    var platformIcons = { iphone: "iphone", visionos: "vision", testflight: "open" };
+    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", testflight: "open" };
     root.querySelectorAll("button").forEach(function (button) {
       var key = button.getAttribute("data-platform") || "iphone";
       if (!button.getAttribute("data-icon") && platformIcons[key]) {
