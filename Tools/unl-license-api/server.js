@@ -3865,11 +3865,36 @@ app.get(['/v1/store/search', '/store/search'], async (req, res) => {
 });
 
 const platformVersionCache = new Map();
+const PLATFORM_VERSION_CACHE_MS = 15 * 60 * 1000;
+const PLATFORM_VERSION_CACHE_FILE = path.join(DATA_DIR, 'platform-version-cache.json');
+
+function loadPlatformVersionCache() {
+  if (platformVersionCache.size) return;
+  try {
+    const raw = JSON.parse(fs.readFileSync(PLATFORM_VERSION_CACHE_FILE, 'utf8'));
+    for (const [key, row] of Object.entries(raw || {})) {
+      if (row && Array.isArray(row.versions) && Date.now() - Number(row.at || 0) < PLATFORM_VERSION_CACHE_MS) {
+        platformVersionCache.set(key, { at: Number(row.at), versions: row.versions });
+      }
+    }
+  } catch (_) {}
+}
+
+function savePlatformVersionCache() {
+  const out = {};
+  for (const [key, row] of platformVersionCache.entries()) {
+    if (row && Date.now() - Number(row.at || 0) < PLATFORM_VERSION_CACHE_MS) out[key] = row;
+  }
+  try {
+    fs.writeFileSync(PLATFORM_VERSION_CACHE_FILE, JSON.stringify(out));
+  } catch (_) {}
+}
 
 function platformVersions(adamId, platform) {
+  loadPlatformVersionCache();
   const key = `${adamId}:${platform}`;
   const cached = platformVersionCache.get(key);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.versions;
+  if (cached && Date.now() - cached.at < PLATFORM_VERSION_CACHE_MS) return cached.versions;
   const script = String(process.env.STORE_PLATFORM_VERSIONS || '/opt/ipalore/store-bot/delvek_boot/platform_versions.py');
   const raw = execFileSync('python3', [script, adamId, platform], {
     encoding: 'utf8',
@@ -3878,7 +3903,10 @@ function platformVersions(adamId, platform) {
   });
   const payload = JSON.parse(String(raw || '').trim() || '{}');
   const versions = Array.isArray(payload.versions) ? payload.versions : [];
-  if (versions.length) platformVersionCache.set(key, { at: Date.now(), versions });
+  if (versions.length) {
+    platformVersionCache.set(key, { at: Date.now(), versions });
+    savePlatformVersionCache();
+  }
   return versions;
 }
 

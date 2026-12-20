@@ -871,7 +871,7 @@ def _ipatool_versions(adam_id: str, platform: str) -> list:
     now = time.time()
     with _PLATFORM_VERSION_LOCK:
         cached = _PLATFORM_VERSION_CACHE.get(key)
-        if cached and now - cached[0] < 600:
+        if cached and now - cached[0] < 15 * 60:
             return list(cached[1])
     url = (
         DECRYPT_API.rstrip("/")
@@ -1007,6 +1007,12 @@ def _store_versions(adam_id: str, platform: str = "iphone") -> list:
     platform = _download_platform(platform)
     if platform != "iphone":
         return _ipatool_versions(adam_id, platform)
+    key = (str(adam_id), "iphone")
+    now = time.time()
+    with _PLATFORM_VERSION_LOCK:
+        cached = _PLATFORM_VERSION_CACHE.get(key)
+        if cached and now - cached[0] < 15 * 60:
+            return list(cached[1])
     url = DECRYPT_API.rstrip("/") + "/v1/store/versions?id=" + urllib.parse.quote(adam_id)
     try:
         with urllib.request.urlopen(url, timeout=12) as resp:
@@ -1014,7 +1020,11 @@ def _store_versions(adam_id: str, platform: str = "iphone") -> list:
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
         return []
     rows = payload.get("versions") if isinstance(payload, dict) else None
-    return rows if isinstance(rows, list) else []
+    rows = rows if isinstance(rows, list) else []
+    if rows:
+        with _PLATFORM_VERSION_LOCK:
+            _PLATFORM_VERSION_CACHE[key] = (time.time(), list(rows))
+    return rows
 
 
 def queue_owner_decrypt(app: dict) -> dict:

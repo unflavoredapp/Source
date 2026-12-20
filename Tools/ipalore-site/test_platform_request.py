@@ -115,6 +115,31 @@ class PlatformRequestTest(unittest.TestCase):
         self.assertEqual(flight["devices"][0], "TestFlight")
         self.assertIn("TestFlight", flight["compat"])
 
+    def test_ios_versions_reuse_the_first_hit(self) -> None:
+        app_server._PLATFORM_VERSION_CACHE.clear()
+        calls = {"n": 0}
+
+        class Resp:
+            def read(self):
+                return b'{"versions":[{"versionString":"1.0","versionId":"9"}]}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_open(url, timeout=12):
+            calls["n"] += 1
+            return Resp()
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_open):
+            first = app_server._store_versions("544007664")
+            second = app_server._store_versions("544007664")
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(first, second)
+        self.assertEqual(first[0]["versionString"], "1.0")
+
     def test_tvos_library_versions_ignore_ios_decrypts(self) -> None:
         app = {
             "id": "job_youtube",

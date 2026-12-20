@@ -1014,6 +1014,7 @@ class StoreBot:
         self._lang: dict[int, str] = {}
         self._member_cache: dict[int, tuple[float, bool]] = {}
         self._version_cache: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
+        self._load_version_cache()
 
     def _operator_help_text(self) -> str:
         flow = (
@@ -1590,15 +1591,54 @@ class StoreBot:
             return
         self.emit(Outgoing(chat, f"Used {used}/{limit}. {left} decrypts left."))
 
+    def _version_cache_path(self) -> Path:
+        return self.data_root / "version-cache.json"
+
+    def _load_version_cache(self) -> None:
+        try:
+            raw = json.loads(self._version_cache_path().read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, dict):
+            return
+        now = time.time()
+        for key, row in raw.items():
+            if not isinstance(row, dict):
+                continue
+            parts = str(key).split("|")
+            versions = row.get("versions")
+            try:
+                saved = float(row.get("at") or 0)
+            except (TypeError, ValueError):
+                continue
+            if len(parts) != 3 or not isinstance(versions, list) or now - saved >= 15 * 60:
+                continue
+            self._version_cache[(parts[0], parts[1], parts[2])] = (saved, [item for item in versions if isinstance(item, dict)])
+
+    def _remember_versions(self, cache_key: tuple[str, str, str], rows: list[dict]) -> None:
+        if not rows:
+            return
+        self._version_cache[cache_key] = (time.time(), list(rows))
+        payload = {
+            "|".join(key): {"at": saved, "versions": versions}
+            for key, (saved, versions) in self._version_cache.items()
+            if time.time() - saved < 15 * 60
+        }
+        path = self._version_cache_path()
+        try:
+            path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
     def _versions_for(self, adam: str, *, country: str, platform: str) -> list[dict]:
         plat = platform or "iphone"
         cache_key = (str(adam), str(country or "us").lower(), plat)
         cached = self._version_cache.get(cache_key)
-        if cached and time.time() - cached[0] < 600:
+        if cached and time.time() - cached[0] < 15 * 60:
             return list(cached[1])
         if plat in ("", "iphone", "ios"):
             rows = lookup_app_versions(adam, country=country)
-            self._version_cache[cache_key] = (time.time(), rows)
+            self._remember_versions(cache_key, rows)
             return rows
         accounts = self.pool.list_accounts()
         if not accounts or not ipatool_fetch.available():
@@ -1616,7 +1656,7 @@ class StoreBot:
                 account_id=accounts[0].account_id,
                 platform=plat,
             )
-            self._version_cache[cache_key] = (time.time(), rows)
+            self._remember_versions(cache_key, rows)
             return rows
         except Exception:
             return []
