@@ -13,7 +13,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFileSync, execFile } = require('child_process');
 const storeCatalog = require('./storeCatalog');
 const anisetteProxy = require('./anisetteProxy');
 const storeBagProxy = require('./storeBagProxy');
@@ -3890,24 +3890,45 @@ function savePlatformVersionCache() {
   } catch (_) {}
 }
 
+const platformVersionInflight = new Map();
+
 function platformVersions(adamId, platform) {
   loadPlatformVersionCache();
   const key = `${adamId}:${platform}`;
   const cached = platformVersionCache.get(key);
-  if (cached && Date.now() - cached.at < PLATFORM_VERSION_CACHE_MS) return cached.versions;
-  const script = String(process.env.STORE_PLATFORM_VERSIONS || '/opt/ipalore/store-bot/delvek_boot/platform_versions.py');
-  const raw = execFileSync('python3', [script, adamId, platform], {
-    encoding: 'utf8',
-    timeout: 120000,
-    maxBuffer: 2 * 1024 * 1024
-  });
-  const payload = JSON.parse(String(raw || '').trim() || '{}');
-  const versions = Array.isArray(payload.versions) ? payload.versions : [];
-  if (versions.length) {
-    platformVersionCache.set(key, { at: Date.now(), versions });
-    savePlatformVersionCache();
+  if (cached && Date.now() - cached.at < PLATFORM_VERSION_CACHE_MS) {
+    return Promise.resolve(cached.versions);
   }
-  return versions;
+  const pending = platformVersionInflight.get(key);
+  if (pending) return pending;
+  const script = String(process.env.STORE_PLATFORM_VERSIONS || '/opt/ipalore/store-bot/delvek_boot/platform_versions.py');
+  // execFile keeps a slow visionOS or tvOS lookup from blocking search, health, and iPhone versions.
+  const job = new Promise((resolve, reject) => {
+    execFile('python3', [script, adamId, platform], {
+      encoding: 'utf8',
+      timeout: 120000,
+      maxBuffer: 2 * 1024 * 1024
+    }, (err, stdout) => {
+      platformVersionInflight.delete(key);
+      if (err) {
+        reject(err);
+        return;
+      }
+      try {
+        const payload = JSON.parse(String(stdout || '').trim() || '{}');
+        const versions = Array.isArray(payload.versions) ? payload.versions : [];
+        if (versions.length) {
+          platformVersionCache.set(key, { at: Date.now(), versions });
+          savePlatformVersionCache();
+        }
+        resolve(versions);
+      } catch (parseErr) {
+        reject(parseErr);
+      }
+    });
+  });
+  platformVersionInflight.set(key, job);
+  return job;
 }
 
 app.get(['/v1/store/versions', '/store/versions'], async (req, res) => {
@@ -3927,7 +3948,7 @@ app.get(['/v1/store/versions', '/store/versions'], async (req, res) => {
   try {
     const versions = platform === 'iphone'
       ? await storeCatalog.getAppVersions(id, { country })
-      : platformVersions(storeCatalog.extractAdamID(id) || id, platform);
+      : await platformVersions(storeCatalog.extractAdamID(id) || id, platform);
     res.json({
       ok: true,
       adamId: storeCatalog.extractAdamID(id) || id,

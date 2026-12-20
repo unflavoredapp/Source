@@ -995,7 +995,7 @@ def _ipatool_versions(adam_id: str, platform: str) -> list:
         + urllib.parse.quote(platform)
     )
     try:
-        with urllib.request.urlopen(url, timeout=120) as resp:
+        with urllib.request.urlopen(url, timeout=12) as resp:
             payload = json.loads(resp.read().decode() or "{}")
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
         return []
@@ -1811,6 +1811,8 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
             "size": int(ready.get("size") or sizes.get(version) or 0),
             "icon": ("/api/app/version-icon?job=" + urllib.parse.quote(job_id)) if job_id.startswith("job_") else store_icon,
         })
+    if any(str(row.get("versionId") or "").strip() for row in versions):
+        versions = [row for row in versions if str(row.get("versionId") or "").strip()]
     signed_in = bool(user and user.get("id"))
     return 200, {
         "ok": True,
