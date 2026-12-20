@@ -37,6 +37,10 @@ LICENSE_DB = Path(
         else "/opt/unl-license-api/data/licenses.json"
     )
 )
+ARTIFACTS_DIR = Path(
+    os.environ.get("IPALORE_ARTIFACTS")
+    or str(LICENSE_DB.parent / "artifacts")
+)
 WORKER_ONLINE_S = 45
 LOCK = threading.Lock()
 
@@ -114,6 +118,119 @@ def save_json(path: Path, payload) -> None:
 def load_apps() -> list:
     data = load_json(APPS_FILE, {"apps": []})
     return list(data.get("apps", []))
+
+
+def _iso_unix(value: object) -> int:
+    raw = str(value or "").strip()
+    if not raw:
+        return 0
+    try:
+        return int(datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return 0
+
+
+def _https_icon(value: object) -> str:
+    url = str(value or "").strip()
+    if url.startswith("https://"):
+        return url
+    return ""
+
+
+def web_decrypt_apps() -> list:
+    """Completed website decrypts whose IPA is still on disk."""
+    try:
+        db = json.loads(LICENSE_DB.read_text())
+    except (OSError, json.JSONDecodeError):
+        return []
+    jobs = db.get("jobs") if isinstance(db, dict) else None
+    if not isinstance(jobs, dict):
+        return []
+    out = []
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        if job.get("type") != "decrypt" or job.get("status") != "completed":
+            continue
+        job_id = str(job.get("id") or "").strip()
+        if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
+            continue
+        artifact = ARTIFACTS_DIR / f"{job_id}.ipa"
+        try:
+            size = artifact.stat().st_size
+        except OSError:
+            continue
+        if size < 64:
+            continue
+        meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+        title = str(meta.get("trackName") or meta.get("fileName") or job_id).strip()
+        version = str(meta.get("versionString") or "").strip()
+        file_name = str(meta.get("fileName") or f"{title}.ipa").strip()
+        out.append({
+            "id": job_id,
+            "name": file_name,
+            "title": title,
+            "caption": "",
+            "version": version,
+            "size": size,
+            "file": f"/v1/web/decrypt/{job_id}/download",
+            "icon": _https_icon(meta.get("artworkUrl")),
+            "bundleId": str(meta.get("bundleId") or "").strip(),
+            "date": _iso_unix(job.get("updatedAt") or job.get("createdAt")),
+            "source": "web",
+        })
+    return out
+
+
+def _version_from_name(name: str) -> str:
+    match = re.search(r"(?:^|[_\-vV])(\d+(?:\.\d+)+)", name or "")
+    return match.group(1) if match else ""
+
+
+def _display_title(title: str, name: str) -> str:
+    raw = (title or name or "App").strip()
+    raw = re.sub(r"\.(ipa|tipa)$", "", raw, flags=re.I)
+    raw = re.sub(r"\[(?:ipaLore|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+$", "", raw, flags=re.I).strip(" _-")
+    raw = raw.replace("_", " ").strip()
+    return raw or "App"
+
+
+def _dedupe_key(row: dict) -> str:
+    title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
+    version = str(row.get("version") or _version_from_name(str(row.get("name") or ""))).lower()
+    return f"{title}|{version}"
+
+
+def library_apps() -> list:
+    merged = []
+    for app in load_apps():
+        if not isinstance(app, dict):
+            continue
+        row = dict(app)
+        row.setdefault("source", "telegram")
+        row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
+        row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        row.setdefault("icon", "")
+        row.setdefault("bundleId", "")
+        merged.append(row)
+    for row in web_decrypt_apps():
+        row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        merged.append(row)
+    merged.sort(key=lambda row: int(row.get("date") or 0), reverse=True)
+    picked = {}
+    order = []
+    for row in merged:
+        key = _dedupe_key(row)
+        current = picked.get(key)
+        if current is None:
+            picked[key] = row
+            order.append(key)
+            continue
+        # Same app and version from the channel and a web decrypt: keep the one with an icon.
+        if not current.get("icon") and row.get("icon"):
+            picked[key] = row
+    return [picked[key] for key in order]
 
 
 def save_apps(apps: list) -> None:
@@ -1083,7 +1200,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._record_hit()
         if path in ("/api/apps", "/apps"):
             with LOCK:
-                apps = load_apps()
+                apps = library_apps()
             return self._json(200, {"apps": apps, "count": len(apps)})
         if path in ("/api/repo", "/repo"):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)

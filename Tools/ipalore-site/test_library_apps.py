@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Decrypted library lists completed web decrypts that still have an IPA."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = tempfile.TemporaryDirectory()
+TMP_PATH = Path(TMP.name)
+LICENSES = TMP_PATH / "licenses.json"
+ARTIFACTS = TMP_PATH / "artifacts"
+ARTIFACTS.mkdir()
+(ARTIFACTS / "job_ready1.ipa").write_bytes(b"PK" + b"\0" * 80)
+LICENSES.write_text(json.dumps({
+    "jobs": {
+        "job_ready1": {
+            "id": "job_ready1",
+            "type": "decrypt",
+            "status": "completed",
+            "updatedAt": "2026-12-20T01:24:36Z",
+            "meta": {
+                "trackName": "YouTube",
+                "versionString": "21.50.4",
+                "fileName": "uNYouTube21.50.4.ipa",
+                "artworkUrl": "https://example.com/icon.png",
+                "bundleId": "com.google.ios.youtube",
+            },
+        },
+        "job_failed": {
+            "id": "job_failed",
+            "type": "decrypt",
+            "status": "failed",
+            "meta": {"trackName": "Nope"},
+        },
+        "job_missing": {
+            "id": "job_missing",
+            "type": "decrypt",
+            "status": "completed",
+            "meta": {"trackName": "Missing"},
+        },
+    }
+}))
+
+os.environ["IPALORE_LICENSE_DB"] = str(LICENSES)
+os.environ["IPALORE_ARTIFACTS"] = str(ARTIFACTS)
+
+import app_server  # noqa: E402
+
+
+class LibraryAppsTest(unittest.TestCase):
+    def test_completed_web_decrypt_is_listed(self) -> None:
+        apps = app_server.web_decrypt_apps()
+        self.assertEqual(len(apps), 1)
+        row = apps[0]
+        self.assertEqual(row["title"], "YouTube")
+        self.assertEqual(row["version"], "21.50.4")
+        self.assertEqual(row["file"], "/v1/web/decrypt/job_ready1/download")
+        self.assertEqual(row["source"], "web")
+        self.assertGreater(row["date"], 0)
+
+    def test_channel_filename_becomes_a_clean_title(self) -> None:
+        self.assertEqual(
+            app_server._display_title("TestFlight_v3.4.4-[ipaLore]", "TestFlight_v3.4.4-[ipaLore].ipa"),
+            "TestFlight",
+        )
+        self.assertEqual(app_server._version_from_name("TestFlight_v3.4.4-[ipaLore].ipa"), "3.4.4")
+
+
+if __name__ == "__main__":
+    unittest.main()
