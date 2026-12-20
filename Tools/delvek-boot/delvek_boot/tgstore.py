@@ -416,20 +416,55 @@ def _decrypt_log_path(root: Path, log_id: str) -> Path:
     return Path(root) / "decrypt-logs" / f"{token}.txt"
 
 
-def save_decrypt_log(root: Path, text: str) -> str:
+def fetch_device_decrypt_log(job_id: str) -> str:
+    """Phone FairPlay lines stored on the decrypt job."""
+    job_id = str(job_id or "").strip()
+    if not job_id.startswith("job_"):
+        return ""
+    from . import api
+
+    try:
+        payload = api.get_decrypt_job(job_id)
+    except Exception:
+        return ""
+    job = payload.get("job") if isinstance(payload, dict) else None
+    if not isinstance(job, dict):
+        return ""
+    lines = []
+    for row in job.get("logs") or []:
+        if not isinstance(row, dict):
+            continue
+        message = str(row.get("message") or "").strip()
+        if message:
+            lines.append(message)
+    return "\n".join(lines)
+
+
+def save_decrypt_log(root: Path, text: str, job_id: str = "") -> str:
     log_id = secrets.token_hex(8)
     path = _decrypt_log_path(root, log_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(str(text or "").strip() + "\n", encoding="utf-8")
+    device = fetch_device_decrypt_log(job_id)
+    body = device or str(text or "").strip()
+    header = f"job:{job_id}\n" if str(job_id or "").startswith("job_") else ""
+    path.write_text(header + body + "\n", encoding="utf-8")
     return log_id
 
 
 def load_decrypt_log(root: Path, log_id: str) -> str:
     path = _decrypt_log_path(root, log_id)
     try:
-        return path.read_text(encoding="utf-8").strip()
+        raw = path.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
+    job_id = ""
+    body = raw
+    if raw.startswith("job:"):
+        first, _, rest = raw.partition("\n")
+        job_id = first.split(":", 1)[1].strip()
+        body = rest.strip()
+    fresh = fetch_device_decrypt_log(job_id) if job_id else ""
+    return fresh or body
 
 
 def format_duration(seconds: float) -> str:
@@ -2641,7 +2676,7 @@ class StoreBot:
                         adam=adam,
                         country=country,
                         card=card,
-                        log_id=save_decrypt_log(self.data_root, saved_log()),
+                        log_id=save_decrypt_log(self.data_root, saved_log(), fp_job),
                     )
                     self._timeline_step(timeline, "Delivered", ok=True)
                     status.finish(delete=True)
@@ -2865,7 +2900,7 @@ class StoreBot:
                         adam=adam,
                         country=country,
                         card=card,
-                        log_id=save_decrypt_log(self.data_root, saved_log()),
+                        log_id=save_decrypt_log(self.data_root, saved_log(), fp_job),
                     )
                     self._timeline_step(timeline, "DOWNLOAD OK", ok=True)
                     status.finish(delete=True)

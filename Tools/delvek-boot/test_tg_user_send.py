@@ -119,6 +119,10 @@ class TgUserSendTests(unittest.TestCase):
 
                 log_id = save_decrypt_log(Path(td), "Download app\nDecrypt finished")
                 self.assertEqual(load_decrypt_log(Path(td), log_id), "Download app\nDecrypt finished")
+                with mock.patch("delvek_boot.tgstore.fetch_device_decrypt_log", return_value="FairPlay 365ms\nDecrypt finished"):
+                    device_id = save_decrypt_log(Path(td), "bot progress", "job_abc123")
+                    self.assertIn("FairPlay 365ms", load_decrypt_log(Path(td), device_id))
+                    self.assertNotIn("bot progress", load_decrypt_log(Path(td), device_id))
                 logged = result_card_keyboard(log_id=log_id)
                 self.assertEqual(logged["inline_keyboard"][0][1]["callback_data"], f"log:{log_id}")
 
