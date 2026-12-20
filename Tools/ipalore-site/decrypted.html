@@ -225,11 +225,11 @@
           name.textContent = app.title || app.name || 'App';
           var meta = document.createElement('p');
           meta.className = 'meta';
-          meta.textContent = [
-            app.version ? ('v' + app.version) : '',
-            fmtBytes(app.size),
-            ago(app.date)
-          ].filter(Boolean).join(' · ');
+          var compact = window.matchMedia('(max-width: 640px)').matches;
+          meta.textContent = (compact
+            ? [app.version ? ('v' + app.version) : '', ago(app.date)]
+            : [fmtBytes(app.size), ago(app.date)]
+          ).filter(Boolean).join(' · ');
           var version = document.createElement('span');
           version.className = 'version';
           version.textContent = app.version ? ('v' + app.version) : '';
