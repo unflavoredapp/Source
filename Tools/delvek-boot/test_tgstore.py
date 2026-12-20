@@ -113,13 +113,24 @@ class TgStoreTests(unittest.TestCase):
         self.assertLessEqual(len(data), 64)
         self.assertEqual(
             parse_version_pick_callback(data),
-            ("899247664", "US", "892783415"),
+            ("899247664", "US", "892783415", "iphone"),
+        )
+        tv = version_pick_callback_data(
+            adam="544007664",
+            country="us",
+            version_id="882130306",
+            platform="appletv",
+        )
+        self.assertEqual(tv, "v:544007664:US:882130306:t")
+        self.assertEqual(
+            parse_version_pick_callback(tv),
+            ("544007664", "US", "882130306", "appletv"),
         )
         page = version_page_callback_data(adam="899247664", country="us", page=2)
         self.assertEqual(page, "p:899247664:US:2")
         self.assertEqual(
             parse_version_page_callback(page),
-            ("899247664", "US", 2),
+            ("899247664", "US", 2, "iphone"),
         )
         versions = [
             {"versionString": f"1.{i}", "versionId": str(100 - i)}
@@ -287,6 +298,7 @@ class TgStoreTests(unittest.TestCase):
                 chat_id=None,
                 account_id=None,
                 version_id="",
+                platform="",
             ):
                 self.assertEqual(session.email, "ops@icloud.com")
                 got["adam"] = adam
@@ -619,6 +631,7 @@ class TgStoreTests(unittest.TestCase):
                 chat_id=None,
                 account_id=None,
                 version_id="",
+                platform="",
             ):
                 tried.append(session.email)
                 raise StoreFetchError("This Apple ID has been locked")

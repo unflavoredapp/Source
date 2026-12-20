@@ -403,6 +403,7 @@ class PhoneDecryptTests(unittest.TestCase):
                 chat_id=None,
                 account_id=None,
                 version_id="",
+                platform="",
             ):
                 dest.write_bytes(b"PK\x03\x04" + b"e" * 64)
                 return dest
