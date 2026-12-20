@@ -541,7 +541,6 @@ def main() -> int:
                 try:
                     _json_call(token, "setMyCommands", {"commands": [
                         {"command": "start", "description": "Show how to decrypt an app"},
-                        {"command": "version", "description": "Decrypt an older version"},
                         {"command": "tv", "description": "Decrypt the tvOS build"},
                         {"command": "vision", "description": "Decrypt the visionOS build"},
                         {"command": "ipad", "description": "Decrypt the iPadOS build"},

@@ -460,7 +460,7 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in out
-                if "/version" in (m.text or "") and "/tv" in (m.text or "")
+                if "pick a version" in (m.text or "") and "/tv" in (m.text or "")
             )
             self.assertIn("Bundle ID", welcome)
             self.assertIn("/vision", welcome)
@@ -474,6 +474,8 @@ class TgStoreTests(unittest.TestCase):
             self.assertIn("4 GB", welcome)
             self.assertIn("24 hours", welcome)
             self.assertIn("/tf", welcome)
+            self.assertNotIn("/version", welcome)
+            self.assertNotIn("Older version", welcome)
             self.assertIn("@ipaLore", welcome)
             self.assertNotIn("Open lore", welcome)
             self.assertNotIn("IPA in your pocket", welcome)
@@ -482,7 +484,7 @@ class TgStoreTests(unittest.TestCase):
             keyboard = next(
                 m.reply_markup
                 for m in out
-                if m.reply_markup and "/version" in (m.text or "")
+                if m.reply_markup and "pick a version" in (m.text or "")
             )
             labels = [
                 btn.get("text")
@@ -507,7 +509,7 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in public_out
-                if "/version" in (m.text or "") and "/tv" in (m.text or "")
+                if "pick a version" in (m.text or "") and "/tv" in (m.text or "")
             )
             self.assertIn("@iFetch_Bot", welcome)
             self.assertIn("/tf", welcome)
@@ -524,7 +526,7 @@ class TgStoreTests(unittest.TestCase):
             # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
             self.assertTrue(
-                any("/version" in (m.text or "") and "/tv" in (m.text or "") for m in admin_out)
+                any("pick a version" in (m.text or "") and "/tv" in (m.text or "") for m in admin_out)
             )
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
