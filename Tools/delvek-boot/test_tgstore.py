@@ -811,6 +811,28 @@ class TgStoreTests(unittest.TestCase):
                 self.assertIsNotNone(msg)
                 self.assertIn("proxies", (msg or "").lower())
 
+    def test_start_login_payload_confirms_website_login(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            login_path = root / "web-login.json"
+            login_path.write_text(json.dumps({
+                "pending": {
+                    "ab" * 16: {"status": "pending", "expires": 4_000_000_000},
+                },
+                "sessions": {},
+            }))
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            bot = StoreBot(book, out.append, spawn=False, data_root=root)
+            with mock.patch.dict(os.environ, {"IPALORE_WEB_LOGIN": str(login_path)}):
+                bot.handle(Incoming(77, 1, "/start login_" + ("ab" * 16), username="lorefan", first_name="Lore"))
+            saved = json.loads(login_path.read_text())
+            row = saved["pending"]["ab" * 16]
+            self.assertEqual(row["status"], "confirmed")
+            self.assertEqual(row["user"]["username"], "lorefan")
+            self.assertTrue(any("Signed in to ipaLore" in (m.text or "") for m in out))
+            self.assertFalse(any("loreID" in (m.text or "") for m in out))
+
     def test_link_lore_from_start_payload(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings — ipaLore</title>
+  <meta name="theme-color" content="#121212">
+  <link rel="icon" href="/ipalore-icon.png" type="image/png">
+  <link rel="stylesheet" href="/store.css?v=6">
+</head>
+<body data-page="settings">
+  <header class="top">
+    <form class="find" id="searchForm" role="search">
+      <input id="searchInput" name="q" type="search" placeholder="Find apps..." aria-label="Find apps" autocomplete="off">
+      <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15zm10 2-5.2-5.2"/></svg></button>
+    </form>
+    <a class="login" href="/login">Login</a>
+  </header>
+  <nav class="crumbs"><a href="/" aria-label="Home">⌂</a><span>›</span><span class="here">Settings</span></nav>
+  <main class="library-page">
+    <h1 id="settingsTitle">Settings</h1>
+    <p class="hint left" id="settingsUser"></p>
+    <form id="passwordForm" class="stack-form">
+      <label for="newPassword">Change password</label>
+      <input id="newPassword" type="password" minlength="8" placeholder="At least 8 characters" autocomplete="new-password">
+      <button class="btn primary" type="submit">Save password</button>
+      <p class="hint left" id="passwordStatus"></p>
+    </form>
+  </main>
+  <div id="footer"></div>
+  <script src="/store.js?v=6"></script>
+</body>
+</html>

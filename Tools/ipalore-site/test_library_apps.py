@@ -67,6 +67,34 @@ class LibraryAppsTest(unittest.TestCase):
             "TestFlight",
         )
         self.assertEqual(app_server._version_from_name("TestFlight_v3.4.4-[ipaLore].ipa"), "3.4.4")
+        self.assertEqual(
+            app_server._display_title(
+                "com.apple.TestFlight 4.4.1-decrypted",
+                "com.apple.TestFlight_4.4.1-decrypted.ipa",
+            ),
+            "TestFlight",
+        )
+
+    def test_store_record_keeps_genre_rating_and_screenshots(self) -> None:
+        record = app_server._store_record({
+            "trackId": 544007664,
+            "bundleId": "com.google.ios.youtube",
+            "artistName": "Google",
+            "primaryGenreName": "Photo & Video",
+            "averageUserRating": 4.7,
+            "userRatingCount": 50326146,
+            "minimumOsVersion": "16.0",
+            "fileSizeBytes": "410000000",
+            "artworkUrl512": "https://example.com/icon.png",
+            "trackViewUrl": "https://apps.apple.com/us/app/youtube/id544007664",
+            "screenshotUrls": ["https://example.com/shot.png", "http://example.com/nope.png"],
+        })
+        self.assertEqual(record["genre"], "Photo & Video")
+        self.assertEqual(record["seller"], "Google")
+        self.assertEqual(record["trackId"], 544007664)
+        self.assertEqual(record["ratingCount"], 50326146)
+        self.assertEqual(record["screenshots"], ["https://example.com/shot.png"])
+        self.assertEqual(record["minOs"], "16.0")
 
 
 if __name__ == "__main__":
