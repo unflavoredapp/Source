@@ -504,16 +504,16 @@
     var app = appVersionState.app || {};
     if ($("detailSize")) $("detailSize").textContent = mb(row.size || app.size || app.storeSize);
     showDetailIcon(app, row);
-    if (row.decrypted && safeFile(row.file)) {
-      box.innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(row.file)) + "\">Download for free</a>";
-      return;
-    }
     var quota = appVersionState.quota || {};
     var requests = quota.requests || [];
     var mine = requests.filter(function (item) {
       return String(item.versionId || "") === String(row.versionId || "")
         && downloadPlatform(item.platform) === downloadPlatform(appVersionState.platform);
     })[0];
+    if (mine && mine.ready && safeFile(mine.file)) {
+      box.innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(mine.file)) + "\">Download for free</a>";
+      return;
+    }
     if (mine && mine.status === "waiting") {
       box.innerHTML = "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
       return;
@@ -638,6 +638,10 @@
         if ($("versionAction")) {
           $("versionAction").innerHTML = "<p class=\"request-error\">" + esc((result.body && result.body.error) || "Could not start that version.") + "</p>";
         }
+        return;
+      }
+      if (result.body && result.body.status === "download" && safeFile(result.body.file) && $("versionAction")) {
+        $("versionAction").innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(result.body.file)) + "\">Download for free</a>";
         return;
       }
       loadAppVersions(app);

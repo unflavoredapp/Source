@@ -1239,7 +1239,7 @@ class StoreBot:
 
     def _member_ok(self, chat: int, *, refresh: bool = False, user_id: int = 0) -> bool:
         who = int(user_id or chat)
-        if not join_required() or store_accounts.is_admin_chat(who) or store_accounts.is_admin_chat(chat):
+        if not join_required():
             return True
         now = time.time()
         cached = self._member_cache.get(who)
@@ -2486,8 +2486,8 @@ class StoreBot:
                 timeline=[
                     {
                         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                        "step": "Channel cache",
-                        "detail": "Copied existing IPA",
+                        "step": "Delivered",
+                        "detail": "IPA sent",
                         "ok": True,
                     }
                 ],

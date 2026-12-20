@@ -614,7 +614,7 @@ def account_snapshot(user: dict) -> dict:
             if not isinstance(item, dict):
                 continue
             copy = dict(item)
-            copy["ready"] = _request_ready(copy, jobs)
+            copy["ready"] = bool(copy.get("file")) or _request_ready(copy, jobs)
             copy["jobStatus"] = _request_job_status(copy, jobs)
             copy["canRetry"] = _request_can_retry(copy, jobs)
             requests.append(copy)
@@ -1776,9 +1776,9 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
             "versionId": version_id,
             "releaseDate": str(row.get("releaseDate") or ""),
             "isCurrent": bool(row.get("isCurrent")) or (platform != "iphone" and not versions),
-            "decrypted": bool(ready.get("file")),
-            "file": str(ready.get("file") or ""),
-            "jobId": job_id,
+            "decrypted": False,
+            "file": "",
+            "jobId": "",
             "size": int(ready.get("size") or sizes.get(version) or 0),
             "icon": icon or store_icon,
         })
@@ -1791,9 +1791,9 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
             "versionId": "",
             "releaseDate": "",
             "isCurrent": False,
-            "decrypted": True,
-            "file": ready.get("file") or "",
-            "jobId": job_id,
+            "decrypted": False,
+            "file": "",
+            "jobId": "",
             "size": int(ready.get("size") or sizes.get(version) or 0),
             "icon": ("/api/app/version-icon?job=" + urllib.parse.quote(job_id)) if job_id.startswith("job_") else store_icon,
         })
@@ -1846,13 +1846,19 @@ def act_on_app_version(user: dict, app_id: str, version_id: str, platform: str =
     platform = _download_platform(platform)
     chosen = _chosen_store_version(app, version_id, platform)
     ready = _decrypted_versions(app, platform).get(chosen["versionString"])
-    if ready and ready.get("file"):
-        return 200, {"ok": True, "status": "download", "file": ready["file"], "jobId": ready.get("jobId") or ""}
     for item in _user_app_requests(user, app):
         if str(item.get("versionId") or "") != chosen["versionId"]:
             continue
         if _download_platform(item.get("platform")) != platform:
             continue
+        if item.get("ready") and (item.get("file") or (ready and ready.get("file"))):
+            return 200, {
+                "ok": True,
+                "status": "download",
+                "file": item.get("file") or ready.get("file"),
+                "jobId": item.get("jobId") or "",
+                "request": item,
+            }
         if item.get("status") == "waiting":
             return 200, {"ok": True, "status": "waiting", "request": item}
         if item.get("jobId") and item.get("status") not in ("failed", "cancelled", "denied"):
@@ -1861,9 +1867,30 @@ def act_on_app_version(user: dict, app_id: str, version_id: str, platform: str =
     left = free_decrypts_left(user)
     extra = 0
     try:
-        extra = int(chosen.get("size") or 0)
+        extra = int((ready or {}).get("size") or chosen.get("size") or 0)
     except (TypeError, ValueError):
         extra = 0
+    if ready and ready.get("file") and (unlimited or not decrypt_quota_block(user, extra)):
+        cached = dict(chosen)
+        cached["size"] = extra
+        item = add_decrypt_request(
+            user,
+            chosen["trackName"] or chosen["adamId"],
+            status="completed",
+            job_id=str(ready.get("jobId") or ""),
+            consume=not unlimited,
+            app=cached,
+        )
+        _set_request_file(user, item.get("id") or "", str(ready.get("file") or ""), extra)
+        return 200, {
+            "ok": True,
+            "status": "download",
+            "file": ready["file"],
+            "jobId": ready.get("jobId") or "",
+            "request": item,
+            "unlimited": unlimited,
+            "freeDecryptsLeft": free_decrypts_left(user),
+        }
     if unlimited or not decrypt_quota_block(user, extra):
         bot = bot_capacity()
         if not bot.get("available"):
@@ -1923,6 +1950,28 @@ def list_decrypt_approvals() -> list:
     try:
         data = _approvals_load()
         return [row for row in data["requests"] if row.get("status") == "waiting"]
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _set_request_file(user: dict, request_id: str, file_url: str, size: int = 0) -> None:
+    request_id = str(request_id or "").strip()
+    file_url = str(file_url or "").strip()
+    if not request_id or not file_url:
+        return
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        for item in row.get("requests") or []:
+            if isinstance(item, dict) and str(item.get("id") or "") == request_id:
+                item["file"] = file_url
+                item["status"] = "completed"
+                if size > 0:
+                    item["size"] = int(size)
+                break
+        _login_save(data)
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()

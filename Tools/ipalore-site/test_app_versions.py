@@ -47,10 +47,37 @@ class AppVersionTest(unittest.TestCase):
             status, payload = app_server.app_versions_payload("job_audio", None)
         self.assertEqual(status, 200)
         by_version = {row["versionString"]: row for row in payload["versions"]}
-        self.assertTrue(by_version["8.4.0"]["decrypted"])
-        self.assertEqual(by_version["8.4.0"]["file"], APP["file"])
+        self.assertFalse(by_version["8.4.0"]["decrypted"])
+        self.assertEqual(by_version["8.4.0"]["file"], "")
         self.assertFalse(by_version["8.12.1"]["decrypted"])
         self.assertFalse(payload["signedIn"])
+
+    def test_cached_version_counts_as_a_decrypt(self) -> None:
+        user = {"id": 31, "username": "cached", "firstName": "Cache"}
+        chosen = {
+            "adamId": "921765888",
+            "bundleId": "com.audiomack.iphone",
+            "trackName": "Audiomack",
+            "artworkUrl": "https://example.com/icon.png",
+            "versionId": "old",
+            "versionString": "8.4.0",
+            "appId": "job_audio",
+        }
+        with mock.patch.object(app_server, "_library_row", return_value=APP), mock.patch.object(
+            app_server, "_chosen_store_version", return_value=chosen
+        ), mock.patch.object(
+            app_server,
+            "_decrypted_versions",
+            return_value={"8.4.0": {"jobId": "job_audio", "file": APP["file"], "size": 1200}},
+        ), mock.patch.object(app_server, "_user_app_requests", return_value=[]):
+            status, payload = app_server.act_on_app_version(user, "job_audio", "old")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["status"], "download")
+        self.assertEqual(payload["file"], APP["file"])
+        self.assertEqual(app_server.free_decrypts_left(user), 14)
+        saved = app_server.account_snapshot(user)["requests"][0]
+        self.assertEqual(saved["file"], APP["file"])
+        self.assertTrue(saved["ready"])
 
     def test_user_without_decrypts_waits_for_staff(self) -> None:
         user = {"id": 22, "username": "listener", "firstName": "Lis"}

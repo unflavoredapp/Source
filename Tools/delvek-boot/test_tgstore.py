@@ -884,6 +884,33 @@ class TgStoreTests(unittest.TestCase):
             ))
             self.assertFalse(any("warming up" in (m.text or "").lower() for m in out))
 
+    def test_admin_must_rejoin_channel(self) -> None:
+        admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            bot = StoreBot(book, out.append, spawn=False, data_root=root)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "STORE_BOT_TOKEN": "token",
+                    "STORE_BOT_TG_CHANNEL": "-1001",
+                    "STORE_BOT_JOIN_URL": "https://t.me/+example",
+                },
+                clear=False,
+            ), mock.patch("delvek_boot.tgstore.user_in_channel", return_value=False):
+                bot.handle(Incoming(admin, 1, "/start"))
+                bot.handle(Incoming(admin, 2, "544007664"))
+            welcome = "\n".join(m.text or "" for m in out)
+            self.assertIn("join the channel", welcome.lower())
+            self.assertFalse(any("warming up" in (m.text or "").lower() for m in out))
+            self.assertTrue(any(
+                m.reply_markup
+                and any(btn.get("url") == "https://t.me/+example" for row in m.reply_markup.get("inline_keyboard") or [] for btn in row)
+                for m in out
+            ))
+
     def test_start_login_payload_confirms_website_login(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
