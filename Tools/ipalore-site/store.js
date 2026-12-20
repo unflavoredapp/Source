@@ -1028,14 +1028,39 @@
     });
   }
 
-  var versionState = { query: "", versions: [], page: 1 };
+  var versionState = { query: "", versions: [], selected: "" };
+
+  function requestVersionNote(row) {
+    if (row.decrypted) return "Decrypted";
+    if (row.isCurrent) return "Current";
+    return row.releaseDate ? String(row.releaseDate).slice(0, 10) : "";
+  }
+
+  function selectedRequestVersion() {
+    return versionState.versions.filter(function (row) {
+      return String(row.versionId || row.versionString) === versionState.selected;
+    })[0] || null;
+  }
+
+  function setRequestVersionMenu(open) {
+    var menu = $("requestVersionMenu");
+    var button = $("requestVersionBtn");
+    if (!menu || !button) return;
+    menu.hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      var selected = menu.querySelector(".on");
+      if (selected) selected.scrollIntoView({ block: "nearest" });
+    }
+  }
 
   function showVersionPick(query, data) {
     var pick = $("versionPick");
     if (!pick) return;
     versionState.query = query;
     versionState.versions = Array.isArray(data.versions) ? data.versions : [];
-    versionState.page = 1;
+    var current = versionState.versions.filter(function (row) { return row.isCurrent; })[0] || versionState.versions[0];
+    versionState.selected = current ? String(current.versionId || current.versionString) : "";
     pick.hidden = false;
     if ($("decryptRun")) $("decryptRun").hidden = true;
     var app = data.app || {};
@@ -1049,33 +1074,49 @@
   }
 
   function renderVersionPage() {
-    var list = $("versionList");
-    var pager = $("versionPager");
-    if (!list) return;
-    var size = 20;
-    var pages = Math.max(1, Math.ceil(versionState.versions.length / size));
-    if (versionState.page > pages) versionState.page = pages;
-    var slice = versionState.versions.slice((versionState.page - 1) * size, versionState.page * size);
-    list.innerHTML = slice.map(function (row) {
-      var label = row.versionString || row.versionId;
-      var note = row.isCurrent ? "Current" : (row.releaseDate ? String(row.releaseDate).slice(0, 10) : "");
-      return "<button type=\"button\" data-version=\"" + esc(row.versionId) + "\"><strong>" + esc(label) + "</strong><span>" + esc(note) + "</span></button>";
+    var menu = $("requestVersionMenu");
+    var button = $("requestVersionBtn");
+    var chosen = selectedRequestVersion();
+    if ($("requestVersionCount")) {
+      $("requestVersionCount").textContent = versionState.versions.length ? String(versionState.versions.length) : "";
+    }
+    if ($("requestVersionLabel")) {
+      $("requestVersionLabel").textContent = chosen ? (chosen.versionString || "—") : "—";
+    }
+    if (!menu || !button) return;
+    menu.innerHTML = versionState.versions.map(function (item) {
+      var key = String(item.versionId || item.versionString);
+      var note = requestVersionNote(item);
+      var on = key === versionState.selected ? " on" : "";
+      var label = note ? (item.versionString + " · " + note) : item.versionString;
+      return "<button type=\"button\" role=\"option\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\" aria-selected=\"" + (on ? "true" : "false") + "\"><span>" + esc(label) + "</span></button>";
     }).join("");
-    list.querySelectorAll("button").forEach(function (button) {
-      button.addEventListener("click", function () {
-        queueChosenVersion(button.getAttribute("data-version") || "");
+    menu.querySelectorAll("button").forEach(function (item) {
+      item.addEventListener("click", function () {
+        versionState.selected = item.getAttribute("data-version") || "";
+        renderVersionPage();
+        setRequestVersionMenu(false);
       });
     });
-    if (pager) {
-      pager.hidden = versionState.versions.length <= size;
-      pager.innerHTML =
-        (versionState.page > 1 ? "<button type=\"button\" id=\"versionPrev\">‹</button>" : "") +
-        "<span>Page " + versionState.page + "</span>" +
-        (versionState.page < pages ? "<button type=\"button\" id=\"versionNext\">›</button>" : "");
-      var prev = $("versionPrev");
-      var next = $("versionNext");
-      if (prev) prev.addEventListener("click", function () { versionState.page -= 1; renderVersionPage(); });
-      if (next) next.addEventListener("click", function () { versionState.page += 1; renderVersionPage(); });
+    if (!button.getAttribute("data-bound")) {
+      button.setAttribute("data-bound", "1");
+      button.addEventListener("click", function (event) {
+        event.stopPropagation();
+        setRequestVersionMenu(menu.hidden);
+      });
+      document.addEventListener("click", function (event) {
+        if (!menu.hidden && !menu.contains(event.target) && event.target !== button && !button.contains(event.target)) {
+          setRequestVersionMenu(false);
+        }
+      });
+    }
+    var go = $("requestVersionGo");
+    if (go && !go.getAttribute("data-bound")) {
+      go.setAttribute("data-bound", "1");
+      go.addEventListener("click", function () {
+        var row = selectedRequestVersion();
+        if (row) queueChosenVersion(String(row.versionId || ""));
+      });
     }
   }
 

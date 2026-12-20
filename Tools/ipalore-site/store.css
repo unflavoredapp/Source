@@ -715,36 +715,16 @@ button, input { font: inherit; }
 .version-pick { margin-top: 22px; }
 .version-app { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
 .version-app img { width: 56px; height: 56px; border-radius: 14px; object-fit: cover; background: #1c1c1e; }
-.version-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.version-list button {
-  width: 100%;
+.request-page .version-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border: 0;
-  border-radius: 12px;
-  background: #1c1c1e;
-  color: #f5f5f7;
-  padding: 12px 14px;
-  text-align: left;
-  cursor: pointer;
+  margin: 4px 0 14px;
 }
-.version-list button strong {
-  font-size: 15px;
-  font-weight: 650;
-  min-width: 0;
-}
-.version-list button span {
-  color: #8e8e93;
-  font-size: 13px;
-  flex-shrink: 0;
-}
-.version-list button:active { background: #2c2c2e; }
+.request-page .version-meta small { display: inline; color: var(--muted); font-size: 13px; }
+.request-page .version-select-btn strong { font-size: 16px; font-weight: 500; }
+.request-page .version-menu { left: auto; right: 0; }
 .version-select-wrap {
   position: relative;
   display: inline-flex;
@@ -807,7 +787,7 @@ button, input { font: inherit; }
   transform: rotate(45deg);
   margin-top: -3px;
 }
-.version-meta #versionQuota { display: inline; margin-right: 6px; }
+.version-meta #versionQuota, .version-meta #requestVersionCount { display: inline; margin-right: 6px; }
 .app-versions { margin-top: 8px; padding: 0 var(--pad); }
 .app-versions .download, .app-versions .hint, .app-versions .decrypt-ready { margin-left: 0; margin-right: 0; }
 .app-versions .download { margin-top: 14px; width: 100%; }
