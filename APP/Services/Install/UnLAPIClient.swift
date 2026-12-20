@@ -1576,13 +1576,15 @@ enum UnLAPIClient {
                        let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                        obj["ok"] as? Bool == true {
                         if let onActions,
-                           let arr = obj["actions"],
+                           let arr = obj["actions"] as? [Any],
+                           JSONSerialization.isValidJSONObject(arr),
                            let actionData = try? JSONSerialization.data(withJSONObject: arr),
                            let decoded = try? JSONDecoder().decode([DeviceAction].self, from: actionData),
                            !decoded.isEmpty {
                             await onActions(decoded)
                         } else if let onActions,
-                                  let single = obj["action"],
+                                  let single = obj["action"] as? [String: Any],
+                                  JSONSerialization.isValidJSONObject(single),
                                   let actionData = try? JSONSerialization.data(withJSONObject: single),
                                   let decoded = try? JSONDecoder().decode(DeviceAction.self, from: actionData) {
                             await onActions([decoded])
@@ -1593,7 +1595,8 @@ enum UnLAPIClient {
                         if wake || count > 0 || reason == "device_action" {
                             // Prefer decoding items when present; otherwise just signal a tick.
                             var items: [PendingDecryptJob] = []
-                            if let arr = obj["items"],
+                            if let arr = obj["items"] as? [Any],
+                               JSONSerialization.isValidJSONObject(arr),
                                let itemData = try? JSONSerialization.data(withJSONObject: arr),
                                let decoded = try? JSONDecoder().decode([PendingDecryptJob].self, from: itemData) {
                                 items = decoded
@@ -1671,12 +1674,14 @@ enum UnLAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         AirShareBrand.applyLicenseHeaders(to: &request, code: code)
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+        let offer: [String: Any] = [
             "code": code,
             "libraryPath": libraryPath,
             "fileName": fileName,
-            "fileBytes": fileBytes
-        ])
+            "fileBytes": NSNumber(value: fileBytes)
+        ]
+        guard JSONSerialization.isValidJSONObject(offer) else { return false }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: offer)
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return false }

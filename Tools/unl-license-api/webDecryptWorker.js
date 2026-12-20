@@ -1431,7 +1431,8 @@ module.exports = function mountWebDecryptWorker(deps) {
       jobId: id,
       fileName: job.meta.fileName || null
     });
-    wakePendingJobListeners(job.code, { jobId: id, reason: 'request_pull', action: 'stream' });
+    // `action` on this wake channel is a device-action object. A string crashes the phone.
+    wakePendingJobListeners(job.code, { jobId: id, reason: 'request_pull', pullAction: 'stream' });
     return res.json({
       ok: true,
       action: 'stream',
@@ -3603,7 +3604,7 @@ module.exports = function mountWebDecryptWorker(deps) {
       if (armLegacyLibraryPull(job)) {
         db.jobs[job.id] = job;
         dirty = true;
-        wakePendingJobListeners(job.code, { jobId: job.id, reason: 'request_pull', action: 'stream' });
+        wakePendingJobListeners(job.code, { jobId: job.id, reason: 'request_pull', pullAction: 'stream' });
       }
     }
     if (dirty) saveDb(db);
