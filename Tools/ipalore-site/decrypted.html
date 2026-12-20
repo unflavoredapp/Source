@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ipaLore — Decrypted</title>
+  <meta name="description" content="Search decrypted IPAs from iFetch web decrypt and the ipaLore channel.">
+  <link rel="icon" href="/icon.png?v=ifetch" type="image/png">
+  <link rel="apple-touch-icon" href="/icon.png?v=ifetch">
+  <style>
+    :root {
+      --bg: #000;
+      --muted: #7a7a7a;
+      --fg: #d8d8d8;
+      --line: #39ff8a;
+      --bar-pad: clamp(16px, 4vw, 40px);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: #fff; }
+    body {
+      min-height: 100vh;
+      font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+    .page {
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: clamp(1rem, 4vw, 2.25rem);
+      flex-shrink: 0;
+      padding: 14px var(--bar-pad);
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      font-size: clamp(11px, 2.4vw, 13px);
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+    .topbar a { color: var(--muted); text-decoration: none; }
+    .topbar a:hover { color: #cfcfcf; }
+    .topbar a.active { color: #fff; }
+    .content {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      padding: 22px var(--bar-pad) 28px;
+    }
+    .hero {
+      max-width: 720px;
+      margin: 0 auto 28px;
+      text-align: center;
+    }
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: clamp(1.4rem, 4vw, 2rem);
+      letter-spacing: 0.08em;
+      font-weight: 600;
+    }
+    .hero p {
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1.5;
+    }
+    .find {
+      display: flex;
+      gap: 8px;
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 14px;
+      padding: 8px;
+      background: #101012;
+    }
+    .find input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: #fff;
+      font: inherit;
+      font-size: 0.92rem;
+      padding: 8px 10px;
+      outline: none;
+    }
+    .find a, .request a {
+      color: #04140a;
+      background: var(--line);
+      text-decoration: none;
+      font-weight: 700;
+      border-radius: 10px;
+      padding: 10px 12px;
+      white-space: nowrap;
+      font-size: 0.78rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .section-label {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 0.72rem;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+    .recent, .library { margin: 0 auto 28px; max-width: 980px; }
+    .list { display: grid; gap: 8px; }
+    .row, .card {
+      display: grid;
+      grid-template-columns: 52px minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: center;
+      padding: 10px;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 14px;
+      background: #0c0c0d;
+      color: inherit;
+      text-decoration: none;
+    }
+    .row:hover, .card:hover { border-color: rgba(57, 255, 138, 0.45); }
+    .icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 12px;
+      object-fit: cover;
+      background: #1a1a1c;
+    }
+    .icon.fallback {
+      display: grid;
+      place-items: center;
+      color: var(--line);
+      font-size: 1.1rem;
+      font-weight: 700;
+    }
+    .name {
+      margin: 0;
+      color: #fff;
+      font-size: 0.95rem;
+      line-height: 1.3;
+      word-break: break-word;
+    }
+    .meta {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.72rem;
+      letter-spacing: 0.04em;
+    }
+    .get {
+      color: var(--line);
+      font-size: 0.72rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 10px;
+    }
+    .empty, .status {
+      color: var(--muted);
+      font-size: 0.85rem;
+      line-height: 1.5;
+    }
+    .request {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 16px;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 14px;
+    }
+    .request p { margin: 0 0 12px; color: var(--fg); font-size: 0.85rem; line-height: 1.5; }
+    .bottombar {
+      position: sticky;
+      bottom: 0;
+      z-index: 20;
+      display: flex;
+      justify-content: flex-end;
+      padding: 14px var(--bar-pad) calc(14px + env(safe-area-inset-bottom, 0px));
+      font-size: clamp(12px, 2.6vw, 15px);
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+    .users { margin: 0; color: var(--muted); }
+    .users strong { color: #fff; font-weight: 600; margin-right: 0.4em; }
+    @media (max-width: 640px) {
+      .topbar { gap: 1rem; font-size: 11px; letter-spacing: 0.1em; padding: 12px 18px; flex-wrap: wrap; }
+      .content { padding: 16px 18px 20px; }
+      .row, .card { grid-template-columns: 44px minmax(0, 1fr); }
+      .icon { width: 44px; height: 44px; }
+      .get { display: none; }
+      .find { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <nav class="topbar" aria-label="Primary">
+      <a href="/">Home</a>
+      <a href="/repository">Repository</a>
+      <a href="https://t.me/iFetch_Bot" target="_blank" rel="noopener noreferrer">Telegram bot</a>
+      <a class="active" href="/decrypted">Decrypted</a>
+    </nav>
+
+    <div class="content">
+      <header class="hero">
+        <h1>Decrypted</h1>
+        <p>Search the library by app name, version, or file. If it is not here, decrypt it.</p>
+        <form class="find" id="searchForm" role="search">
+          <input id="searchInput" type="search" placeholder="Name, version, or App Store app" aria-label="Search decrypted apps" autocomplete="off">
+          <a href="/decrypt">Decrypt</a>
+        </form>
+      </header>
+
+      <p class="status" id="status">Loading…</p>
+
+      <section class="recent" id="recentSection" hidden>
+        <h2 class="section-label">Recent updates</h2>
+        <div class="list" id="recent"></div>
+      </section>
+
+      <section class="library">
+        <h2 class="section-label">Library</h2>
+        <div class="grid" id="grid"></div>
+        <p class="empty" id="empty" hidden>No decrypted apps match that search.</p>
+      </section>
+
+      <section class="request">
+        <h2 class="section-label">Request a decrypt</h2>
+        <p>Search the App Store on the decrypt page, pick a version, and the finished IPA is added here.</p>
+        <a href="/decrypt">Open web decrypt</a>
+      </section>
+    </div>
+
+    <footer class="bottombar">
+      <p class="users" id="usersLine"><strong id="users">—</strong>registered users</p>
+    </footer>
+  </div>
+  <script>
+    (function () {
+      var all = [];
+
+      function fmtBytes(n) {
+        if (!n && n !== 0) return '';
+        var u = ['B', 'KB', 'MB', 'GB'];
+        var i = 0;
+        var x = Number(n) || 0;
+        while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; }
+        return (i ? x.toFixed(1) : x) + ' ' + u[i];
+      }
+
+      function fmt(n) { return new Intl.NumberFormat('en-US').format(n); }
+
+      function ago(unix) {
+        var t = Number(unix) || 0;
+        if (!t) return '';
+        var sec = Math.max(0, Math.round(Date.now() / 1000 - t));
+        if (sec < 60) return 'just now';
+        if (sec < 3600) return Math.floor(sec / 60) + ' min ago';
+        if (sec < 86400) return Math.floor(sec / 3600) + ' hr ago';
+        var days = Math.floor(sec / 86400);
+        if (days < 30) return days + (days === 1 ? ' day ago' : ' days ago');
+        var months = Math.floor(days / 30);
+        return months + (months === 1 ? ' month ago' : ' months ago');
+      }
+
+      function safeFile(url) {
+        var value = String(url || '');
+        if (value.indexOf('/files/') === 0 || value.indexOf('/v1/web/decrypt/') === 0) return value;
+        return '';
+      }
+
+      function iconNode(app) {
+        if (app.icon && String(app.icon).indexOf('https://') === 0) {
+          var img = document.createElement('img');
+          img.className = 'icon';
+          img.src = app.icon;
+          img.alt = '';
+          return img;
+        }
+        var mark = document.createElement('div');
+        mark.className = 'icon fallback';
+        mark.textContent = String(app.title || app.name || '?').slice(0, 1).toUpperCase();
+        return mark;
+      }
+
+      function row(app, className) {
+        var href = safeFile(app.file);
+        var el = document.createElement(href ? 'a' : 'div');
+        el.className = className;
+        if (href) {
+          el.href = href;
+          el.setAttribute('download', '');
+        }
+        el.appendChild(iconNode(app));
+        var copy = document.createElement('div');
+        var name = document.createElement('p');
+        name.className = 'name';
+        name.textContent = app.title || app.name || 'App';
+        var meta = document.createElement('p');
+        meta.className = 'meta';
+        meta.textContent = [app.version ? ('v' + app.version) : '', fmtBytes(app.size), ago(app.date)]
+          .filter(Boolean).join(' · ');
+        copy.appendChild(name);
+        copy.appendChild(meta);
+        el.appendChild(copy);
+        var get = document.createElement('span');
+        get.className = 'get';
+        get.textContent = 'Download';
+        el.appendChild(get);
+        return el;
+      }
+
+      function matches(app, q) {
+        if (!q) return true;
+        var blob = [app.title, app.name, app.version, app.bundleId, app.caption].join(' ').toLowerCase();
+        return blob.indexOf(q) >= 0;
+      }
+
+      function render() {
+        var q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+        var list = all.filter(function (app) { return matches(app, q); });
+        var recent = document.getElementById('recent');
+        var grid = document.getElementById('grid');
+        var empty = document.getElementById('empty');
+        var recentSection = document.getElementById('recentSection');
+        recent.innerHTML = '';
+        grid.innerHTML = '';
+        document.getElementById('status').textContent = list.length + (list.length === 1 ? ' app' : ' apps');
+        if (!list.length) {
+          recentSection.hidden = true;
+          empty.hidden = false;
+          return;
+        }
+        empty.hidden = true;
+        if (!q) {
+          recentSection.hidden = false;
+          list.slice(0, 8).forEach(function (app) { recent.appendChild(row(app, 'row')); });
+        } else {
+          recentSection.hidden = true;
+        }
+        list.forEach(function (app) { grid.appendChild(row(app, 'card')); });
+      }
+
+      fetch('/api/apps').then(function (r) { return r.json(); }).then(function (data) {
+        all = data.apps || [];
+        render();
+      }).catch(function () {
+        document.getElementById('status').textContent = 'Unavailable';
+        document.getElementById('empty').hidden = false;
+      });
+      fetch('/api/hit', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
+        document.getElementById('users').textContent = fmt(d.registered_users || 0);
+      }).catch(function () {});
+      document.getElementById('searchInput').addEventListener('input', render);
+      document.getElementById('searchForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        render();
+      });
+    })();
+  </script>
+</body>
+</html>
