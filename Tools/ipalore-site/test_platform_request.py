@@ -2,6 +2,7 @@
 """Website requests can list tvOS, visionOS, and TestFlight apps."""
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -48,6 +49,49 @@ class PlatformRequestTest(unittest.TestCase):
         self.assertEqual(app["platform"], "appletv")
         self.assertEqual(app["versions"][0]["versionString"], "4.54.01")
         self.assertTrue(app["versions"][0]["isCurrent"])
+
+    def test_testflight_invite_ignores_the_testflight_store_id(self) -> None:
+        html = (
+            '<meta property="og:title" content="Join the Google Gemini beta" />'
+            '<a href="https://apps.apple.com/us/app/testflight/id899247664">TestFlight</a>'
+        )
+
+        class Resp:
+            def read(self):
+                return html.encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        search = {
+            "results": [
+                {"trackId": 899247664, "trackName": "TestFlight", "bundleId": "com.apple.TestFlight"},
+                {"trackId": 6477489729, "trackName": "Google Gemini", "bundleId": "com.google.gemini"},
+            ]
+        }
+
+        class SearchResp:
+            def read(self):
+                return json.dumps(search).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        def fake_open(req, timeout=0):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "itunes.apple.com/search" in url:
+                return SearchResp()
+            return Resp()
+
+        with mock.patch.object(app_server.urllib.request, "urlopen", side_effect=fake_open):
+            adam = app_server._adam_from_testflight("https://testflight.apple.com/join/T5SHW9VQ")
+        self.assertEqual(adam, "6477489729")
 
     def test_testflight_link_resolves_before_versions(self) -> None:
         versions = [{"versionString": "21.50.4", "versionId": "1", "isCurrent": True}]

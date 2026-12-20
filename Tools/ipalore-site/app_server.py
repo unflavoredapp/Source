@@ -969,14 +969,45 @@ def _adam_from_testflight(url: str) -> str:
             html = resp.read().decode("utf-8", errors="replace")
     except (urllib.error.URLError, TimeoutError, OSError):
         return ""
-    match = re.search(r"(?:/id|adamId(?:\"|')?\s*[:=]\s*(?:\"|')?)(\d{5,})", html)
-    if match:
-        return match.group(1)
-    bundle = re.search(r"\b([A-Za-z0-9-]+\.[A-Za-z0-9.-]+\.[A-Za-z0-9.-]+)\b", html)
-    if not bundle:
+    for match in re.finditer(r"(?:/id|adamId(?:\"|')?\s*[:=]\s*(?:\"|')?)(\d{5,})", html):
+        adam = match.group(1)
+        if adam != "899247664":
+            return adam
+    title = ""
+    meta = re.search(r'property="og:title"\s+content="([^"]+)"', html, re.I)
+    if not meta:
+        meta = re.search(r"<title>([^<]+)</title>", html, re.I)
+    if meta:
+        title = meta.group(1)
+    title = re.sub(r"\s*[-|]\s*TestFlight.*$", "", title, flags=re.I).strip()
+    title = re.sub(r"^Join the\s+", "", title, flags=re.I).strip()
+    title = re.sub(r"\s+beta$", "", title, flags=re.I).strip()
+    if not title:
         return ""
-    result = _itunes_result(bundle.group(1), "")
-    return str(result.get("trackId") or "").strip()
+    try:
+        query = (
+            "https://itunes.apple.com/search?country=us&entity=software&limit=8&term="
+            + urllib.parse.quote(title)
+        )
+        with urllib.request.urlopen(query, timeout=12) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return ""
+    want = title.lower()
+    fallback = ""
+    for item in payload.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        adam = str(item.get("trackId") or "").strip()
+        name = str(item.get("trackName") or "").strip()
+        bundle = str(item.get("bundleId") or "").strip().lower()
+        if not adam or adam == "899247664" or bundle == "com.apple.testflight":
+            continue
+        if name.lower() == want:
+            return adam
+        if not fallback and want in name.lower():
+            fallback = adam
+    return fallback
 
 
 def _ipatool_versions(adam_id: str, platform: str) -> list:
