@@ -1126,7 +1126,8 @@ class StoreBot:
             + "/unlinklore — clear this chat’s loreID link\n"
             + "/safetylock — Apple ID login rate limits (anti-lock)\n"
             + "/cancel — abort add-account\n"
-            + "/welcomehelp on|off — show operator commands on /start"
+            + "/welcomehelp on|off — show operator commands on /start\n"
+            + "/joingate — show channel membership, or /joingate on|off to preview the join screen"
         )
 
     def _lang_for(self, chat: int) -> str:
@@ -1182,6 +1183,11 @@ class StoreBot:
             f"{tg_status.custom_emoji('language')} {language}",
             "",
         ]
+        if self._join_debug_on(chat):
+            lines.extend([
+                "Join gate debug is on. Send /joingate off when finished.",
+                "",
+            ])
         if not joined:
             lines.extend([
                 "⚠️ 使用前需要先加入频道" if lang == "zh" else "⚠️ You need to join the channel before using",
@@ -1237,8 +1243,68 @@ class StoreBot:
             rows.append(join_row)
         return {"inline_keyboard": rows}
 
+    def _join_debug_path(self) -> Path:
+        return self.data_root / "join-gate-debug.json"
+
+    def _join_debug_ids(self) -> set[int]:
+        try:
+            raw = json.loads(self._join_debug_path().read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return set()
+        ids = raw.get("ids") if isinstance(raw, dict) else raw
+        out: set[int] = set()
+        if isinstance(ids, list):
+            for item in ids:
+                try:
+                    out.add(int(item))
+                except (TypeError, ValueError):
+                    continue
+        return out
+
+    def _join_debug_on(self, chat: int) -> bool:
+        return int(chat) in self._join_debug_ids()
+
+    def _set_join_debug(self, chat: int, on: bool) -> None:
+        ids = self._join_debug_ids()
+        if on:
+            ids.add(int(chat))
+        else:
+            ids.discard(int(chat))
+        path = self._join_debug_path()
+        path.write_text(json.dumps({"ids": sorted(ids)}) + "\n", encoding="utf-8")
+        self._member_cache.pop(int(chat), None)
+
+    def _emit_join_gate(self, chat: int, arg: str) -> None:
+        if not store_accounts.is_admin_chat(chat):
+            self.emit(Outgoing(chat, "Send an App Store link, App ID, or Bundle ID."))
+            return
+        choice = (arg or "").strip().lower()
+        if choice in ("on", "1"):
+            self._set_join_debug(chat, True)
+            self.emit(Outgoing(
+                chat,
+                "Join gate debug is on. The bot will treat you as outside the channel. Send /joingate off to stop.",
+            ))
+            self._emit_welcome(chat, for_start=True)
+            return
+        if choice in ("off", "0"):
+            self._set_join_debug(chat, False)
+            self.emit(Outgoing(chat, "Join gate debug is off."))
+            self._emit_welcome(chat, for_start=True)
+            return
+        inside = user_in_channel(chat) if join_required() else True
+        debug = "on" if self._join_debug_on(chat) else "off"
+        seen = "in the channel" if inside else "not in the channel"
+        self.emit(Outgoing(
+            chat,
+            f"Channel check: {seen}. Join gate debug: {debug}.\n"
+            "Send /joingate on to preview the join screen without leaving the channel.",
+        ))
+
     def _member_ok(self, chat: int, *, refresh: bool = False, user_id: int = 0) -> bool:
         who = int(user_id or chat)
+        if self._join_debug_on(who) or self._join_debug_on(chat):
+            return False
         if not join_required():
             return True
         now = time.time()
@@ -1306,7 +1372,7 @@ class StoreBot:
             return
         if step == "busy":
             cmd_now = text.split(" ", 1)[0].split("@", 1)[0].lower()
-            if cmd_now not in ("/quota", "/myquota", "/start", "/help") and text not in (
+            if cmd_now not in ("/quota", "/myquota", "/start", "/help", "/joingate") and text not in (
                 "I've joined",
                 "My quota",
                 "我的额度",
@@ -1341,6 +1407,9 @@ class StoreBot:
             # Clean welcome by default. Admins can opt into listing operator
             # slash commands on /start via /welcomehelp on (or use /help).
             self._emit_welcome(chat, for_start=True, sticker=True)
+            return
+        if cmd == "/joingate":
+            self._emit_join_gate(chat, arg)
             return
         if text in ("I've joined", "我已加入"):
             if self._member_ok(chat, refresh=True, user_id=who):

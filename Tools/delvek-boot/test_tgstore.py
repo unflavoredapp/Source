@@ -911,6 +911,35 @@ class TgStoreTests(unittest.TestCase):
                 for m in out
             ))
 
+    def test_admin_can_preview_join_gate_without_leaving(self) -> None:
+        admin = next(iter(store_accounts.DEFAULT_ADMIN_CHAT_IDS))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            bot = StoreBot(book, out.append, spawn=False, data_root=root)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "STORE_BOT_TOKEN": "token",
+                    "STORE_BOT_TG_CHANNEL": "-1001",
+                    "STORE_BOT_JOIN_URL": "https://t.me/+example",
+                },
+                clear=False,
+            ), mock.patch("delvek_boot.tgstore.user_in_channel", return_value=True):
+                bot.handle(Incoming(admin, 1, "/joingate on"))
+                bot.handle(Incoming(admin, 2, "544007664"))
+                blocked = "\n".join(m.text or "" for m in out)
+                self.assertIn("join the channel", blocked.lower())
+                self.assertIn("/joingate off", blocked)
+                self.assertFalse(any("warming up" in (m.text or "").lower() for m in out))
+                out.clear()
+                bot.handle(Incoming(admin, 3, "/joingate off"))
+                bot.handle(Incoming(admin, 4, "/joingate"))
+            status = "\n".join(m.text or "" for m in out)
+            self.assertIn("Join gate debug is off.", status)
+            self.assertIn("in the channel", status)
+
     def test_start_login_payload_confirms_website_login(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
