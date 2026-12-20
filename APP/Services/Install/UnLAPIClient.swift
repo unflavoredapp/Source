@@ -1346,6 +1346,9 @@ enum UnLAPIClient {
         var vpsOwned: Bool?
         /// ``appstorectl`` → jailbreak install+export; VPS Library pull (no VPS encrypted IPA).
         var decryptVia: String?
+        var libraryPath: String?
+        var fileName: String?
+        var fileBytes: Int?
     }
 
     struct PendingDecryptJob: Decodable, Identifiable {
@@ -1644,6 +1647,137 @@ enum UnLAPIClient {
             return (obj?["ok"] as? Bool) == true
         } catch {
             return false
+        }
+    }
+
+    struct LibraryPullCommand {
+        let action: String
+        let offset: Int
+        let length: Int
+        let fileBytes: Int
+    }
+
+    /// Offer the decrypted Library IPA. The VPS then asks for byte ranges.
+    static func offerLibraryIPA(
+        id: String,
+        code: String,
+        libraryPath: String,
+        fileName: String,
+        fileBytes: Int64
+    ) async -> Bool {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/jobs/\(id)/library-offer"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "code": code,
+            "libraryPath": libraryPath,
+            "fileName": fileName,
+            "fileBytes": fileBytes
+        ])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return false }
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return (obj?["ok"] as? Bool) == true
+        } catch {
+            return false
+        }
+    }
+
+    static func nextLibraryPull(id: String, code: String) async -> LibraryPullCommand? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/library-pull"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let action = (obj?["action"] as? String) ?? ""
+            return LibraryPullCommand(
+                action: action,
+                offset: (obj?["offset"] as? Int) ?? Int((obj?["offset"] as? Double) ?? 0),
+                length: (obj?["length"] as? Int) ?? Int((obj?["length"] as? Double) ?? 0),
+                fileBytes: (obj?["fileBytes"] as? Int) ?? Int((obj?["fileBytes"] as? Double) ?? 0)
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    static func sendLibraryChunk(
+        id: String,
+        code: String,
+        fileURL: URL,
+        offset: Int,
+        length: Int
+    ) async -> LibraryPullCommand? {
+        guard length > 0, offset >= 0 else { return nil }
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+        } catch {
+            return nil
+        }
+        let data = handle.readData(ofLength: length)
+        guard data.count == length else { return nil }
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/\(id)/library-chunk"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 180
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue(String(offset), forHTTPHeaderField: "X-AS-File-Offset")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (body, response) = try await artifactUploadSession.upload(for: request, from: data)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+            return LibraryPullCommand(
+                action: (obj?["action"] as? String) ?? "",
+                offset: (obj?["offset"] as? Int) ?? 0,
+                length: (obj?["length"] as? Int) ?? 0,
+                fileBytes: (obj?["fileBytes"] as? Int) ?? 0
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    static func fetchLibraryServeJobs(code: String) async -> [PendingDecryptJob]? {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1/jobs/library-serve"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        AirShareBrand.applyLicenseHeaders(to: &request, code: code)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return try JSONDecoder().decode(PendingJobsResponse.self, from: data).items
+        } catch {
+            return nil
         }
     }
 

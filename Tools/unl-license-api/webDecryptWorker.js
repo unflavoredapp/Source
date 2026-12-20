@@ -372,6 +372,12 @@ module.exports = function mountWebDecryptWorker(deps) {
     return path.join(ARTIFACTS_DIR, `${safe}.encrypted.ipa`);
   }
 
+  function libraryPullPathFor(jobId) {
+    return `${artifactPathFor(jobId)}.pull`;
+  }
+
+  const LIBRARY_PULL_CHUNK = 4 * 1024 * 1024;
+
   function encryptedReadyFor(jobId) {
     try {
       const p = encryptedArtifactPathFor(jobId);
@@ -1085,7 +1091,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     const now = new Date().toISOString();
     job.status = 'failed';
     job.phase = 'pull_failed';
-    job.error = 'Phone stopped before sending the decrypted IPA. Open ipaLore and try again.';
+    job.error = 'VPS did not receive the decrypted IPA. Open ipaLore and try again.';
     job.updatedAt = now;
     job.history = Array.isArray(job.history) ? job.history : [];
     job.history.push({
@@ -3470,6 +3476,354 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (done.error) return res.status(done.status || 500).json(done);
     return res.json(done);
   }
+
+  function libraryFileBytes(job) {
+    const meta = (job && job.meta) || {};
+    const bytes = Number(meta.fileBytes || meta.fileSize || 0);
+    return Number.isFinite(bytes) && bytes > 64 ? Math.floor(bytes) : 0;
+  }
+
+  function nextLibraryRange(job) {
+    const fileBytes = libraryFileBytes(job);
+    const offset = Math.max(0, Math.floor(Number((job.meta && job.meta.pullOffset) || 0)));
+    if (!fileBytes || offset >= fileBytes) return null;
+    return {
+      offset,
+      length: Math.min(LIBRARY_PULL_CHUNK, fileBytes - offset),
+      fileBytes
+    };
+  }
+
+  function completeLibraryPull(db, job, id, code, fileName) {
+    const dest = artifactPathFor(id);
+    const partial = libraryPullPathFor(id);
+    const bytes = libraryFileBytes(job);
+    try {
+      if (fs.existsSync(dest)) fs.unlinkSync(dest);
+      fs.renameSync(partial, dest);
+      verifyAssembledArtifact(dest, bytes);
+    } catch (err) {
+      try { fs.unlinkSync(partial); } catch (_) {}
+      try { fs.unlinkSync(dest); } catch (_) {}
+      job.status = 'failed';
+      job.phase = 'pull_failed';
+      job.error = 'VPS pull failed integrity check: ' + String(err && err.message || err);
+      job.updatedAt = new Date().toISOString();
+      job.history = Array.isArray(job.history) ? job.history : [];
+      job.history.push({ at: job.updatedAt, phase: 'pull_failed', status: 'failed', message: job.error });
+      db.jobs[id] = job;
+      saveDb(db);
+      return { error: 'pull_failed', message: job.error, status: 422 };
+    }
+    const verify = hostVerifyIpa(dest);
+    const now = new Date().toISOString();
+    let safeName = String(fileName || (job.meta && job.meta.fileName) || 'app.ipa')
+      .replace(/[^\w.\-\[\]]+/g, '_')
+      .replace(/\.json$/i, '');
+    if (!/\.ipa$/i.test(safeName)) safeName += '.ipa';
+    if (verify.ok === false) {
+      try { fs.unlinkSync(dest); } catch (_) {}
+      job.status = 'failed';
+      job.phase = 'verify_failed';
+      job.error = 'Host verification failed · ' + String(verify.summary || verify.reason || 'verify failed');
+      job.updatedAt = now;
+      job.meta = { ...(job.meta || {}), artifactReady: false, verification: 'failed', verificationSummary: verify.summary || null };
+      job.history = Array.isArray(job.history) ? job.history : [];
+      job.history.push({ at: now, phase: 'verify_failed', status: 'failed', message: job.error });
+      db.jobs[id] = job;
+      saveDb(db);
+      return { error: 'verify_failed', message: job.error, status: 422, job: publicJobView(job) };
+    }
+    const verification = verify.ok === true ? 'clean' : (verify.skipped ? 'skipped' : 'clean');
+    job.status = 'completed';
+    job.phase = 'uploaded';
+    job.error = null;
+    job.updatedAt = now;
+    job.meta = {
+      ...(job.meta || {}),
+      artifactReady: true,
+      fileName: safeName,
+      fileBytes: bytes,
+      pullOffset: bytes,
+      uploadPercent: 100,
+      progressPercent: 100,
+      progressMessage: `IPA ready · ${safeName}`,
+      verification,
+      verificationSummary: verify.summary || null
+    };
+    job.history = Array.isArray(job.history) ? job.history : [];
+    job.history.push({
+      at: now,
+      phase: 'uploaded',
+      status: 'completed',
+      message: `VPS fetched ${safeName} · ${bytes} bytes`,
+      percent: 100
+    });
+    db.jobs[id] = job;
+    appendEvent(db, code, {
+      kind: 'decrypt',
+      message: `Web decrypt fetched · ${safeName} · ${bytes} bytes`,
+      meta: { jobId: id, fileName: safeName, fileBytes: bytes, source: 'web', verification }
+    });
+    saveDb(db);
+    return { ok: true, job: publicJobView(job), downloadPath: `/v1/web/decrypt/${id}/download`, bytes };
+  }
+
+  function armLegacyLibraryPull(job) {
+    if (!job || (job.meta && job.meta.libraryServe)) return false;
+    const phase = String(job.phase || '');
+    if (phase !== 'ready_for_pull' && phase !== 'pulling' && phase !== 'awaiting_vps_pull') return false;
+    if (job.meta && job.meta.artifactReady) return false;
+    if (fs.existsSync(artifactPathFor(job.id))) return false;
+    const last = Date.parse((job.meta && job.meta.lastPullArmAt) || '');
+    if (Number.isFinite(last) && Date.now() - last < 4000) return false;
+    const now = new Date().toISOString();
+    if (!job.meta || typeof job.meta !== 'object') job.meta = {};
+    job.meta.lastPullArmAt = now;
+    job.meta.pullRequestedAt = job.meta.pullRequestedAt || now;
+    job.meta.progressMessage = 'VPS fetching decrypted IPA from the phone';
+    job.phase = 'pulling';
+    job.status = 'running';
+    pullRequested.set(job.id, true);
+    wakePullAwaiters(job.id, {
+      ok: true,
+      action: 'stream',
+      jobId: job.id,
+      fileName: job.meta.fileName || null
+    });
+    return true;
+  }
+
+  function tickLibraryPulls() {
+    const db = loadDb();
+    let dirty = false;
+    for (const job of Object.values(db.jobs || {})) {
+      if (!job || job.type !== 'decrypt' || job.source !== 'web') continue;
+      if (job.status !== 'running') continue;
+      if (armLegacyLibraryPull(job)) {
+        db.jobs[job.id] = job;
+        dirty = true;
+        wakePendingJobListeners(job.code, { jobId: job.id, reason: 'request_pull', action: 'stream' });
+      }
+    }
+    if (dirty) saveDb(db);
+  }
+
+  app.get(['/v1/jobs/library-serve', '/jobs/library-serve'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const db = loadDb();
+    const items = Object.values(db.jobs || {})
+      .filter((job) => job
+        && job.code === code
+        && job.type === 'decrypt'
+        && job.status === 'running'
+        && job.meta
+        && job.meta.libraryServe === true
+        && !job.meta.artifactReady
+        && ['ready_for_pull', 'pulling', 'awaiting_vps_pull'].includes(String(job.phase || '')))
+      .slice(0, 5)
+      .map((job) => ({
+        id: job.id,
+        status: job.status,
+        phase: job.phase,
+        meta: {
+          libraryPath: job.meta.libraryPath || null,
+          fileName: job.meta.fileName || null,
+          fileBytes: libraryFileBytes(job) || null,
+          pullOffset: Number(job.meta.pullOffset || 0)
+        }
+      }));
+    res.json({ ok: true, items });
+  });
+
+  app.post(['/v1/jobs/:id/library-offer', '/jobs/:id/library-offer'], (req, res) => {
+    const code = licenseCodeFrom(req, req.body || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    if (job.meta && job.meta.artifactReady && fs.existsSync(artifactPathFor(id))) {
+      return res.json({ ok: true, action: 'done', job: publicJobView(job) });
+    }
+    const fileBytes = Math.floor(Number((req.body && (req.body.fileBytes || req.body.fileSize)) || 0));
+    const libraryPath = String((req.body && req.body.libraryPath) || '').trim().slice(0, 180);
+    const fileName = String((req.body && req.body.fileName) || (job.meta && job.meta.fileName) || 'app.ipa').slice(0, 180);
+    if (!Number.isFinite(fileBytes) || fileBytes < 64) {
+      return res.status(400).json({ error: 'invalid_size', message: 'fileBytes required' });
+    }
+    if (!libraryPath) {
+      return res.status(400).json({ error: 'missing_library_path', message: 'libraryPath required' });
+    }
+    if (!fs.existsSync(ARTIFACTS_DIR)) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+    const partial = libraryPullPathFor(id);
+    const previous = Number((job.meta && job.meta.fileBytes) || 0);
+    let pullOffset = Number((job.meta && job.meta.pullOffset) || 0);
+    if (previous && previous !== fileBytes) {
+      try { fs.unlinkSync(partial); } catch (_) {}
+      pullOffset = 0;
+    }
+    if (!fs.existsSync(partial)) {
+      fs.writeFileSync(partial, Buffer.alloc(0));
+      pullOffset = 0;
+    }
+    const now = new Date().toISOString();
+    job.status = 'running';
+    job.phase = 'pulling';
+    job.error = null;
+    job.updatedAt = now;
+    job.meta = {
+      ...(job.meta || {}),
+      libraryServe: true,
+      libraryPath,
+      fileName,
+      fileBytes,
+      fileSize: fileBytes,
+      pullOffset,
+      vpsOwned: true,
+      readyForPull: true,
+      progressPercent: 99,
+      uploadPercent: fileBytes ? Math.round((pullOffset / fileBytes) * 100) : 0,
+      progressMessage: `VPS fetching ${fileName}`
+    };
+    job.history = Array.isArray(job.history) ? job.history : [];
+    job.history.push({
+      at: now,
+      phase: 'pulling',
+      status: 'running',
+      message: `VPS fetching ${fileName} from the phone`
+    });
+    db.jobs[id] = job;
+    saveDb(db);
+    const range = nextLibraryRange(job);
+    return res.json({
+      ok: true,
+      action: range ? 'send' : 'done',
+      ...(range || {}),
+      job: publicJobView(job)
+    });
+  });
+
+  app.get(['/v1/jobs/:id/library-pull', '/jobs/:id/library-pull'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    if (job.status === 'failed' || job.status === 'cancelled') {
+      return res.json({ ok: true, action: 'failed', error: job.error || job.status });
+    }
+    if ((job.meta && job.meta.artifactReady) || job.status === 'completed' || fs.existsSync(artifactPathFor(id))) {
+      return res.json({ ok: true, action: 'done' });
+    }
+    if (!job.meta || job.meta.libraryServe !== true) {
+      return res.json({ ok: true, action: 'wait' });
+    }
+    const range = nextLibraryRange(job);
+    if (!range) {
+      const done = completeLibraryPull(db, job, id, code, job.meta.fileName);
+      if (done.error) return res.status(done.status || 500).json(done);
+      return res.json({ ok: true, action: 'done' });
+    }
+    return res.json({ ok: true, action: 'send', ...range });
+  });
+
+  app.put(['/v1/jobs/:id/library-chunk', '/jobs/:id/library-chunk'], (req, res) => {
+    const code = licenseCodeFrom(req, req.query || {});
+    if (!isLicenseCode(code)) {
+      return res.status(400).json({ error: 'invalid_code', message: 'X-AS-Code required' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    if (!job.meta || job.meta.libraryServe !== true) {
+      return res.status(409).json({ error: 'not_offered', message: 'Phone has not offered a Library IPA' });
+    }
+    const fileBytes = libraryFileBytes(job);
+    const offset = Number(req.get('x-as-file-offset'));
+    const length = Number(req.get('content-length') || 0);
+    const expected = nextLibraryRange(job);
+    if (!expected) {
+      const done = completeLibraryPull(db, job, id, code, job.meta.fileName);
+      if (done.error) return res.status(done.status || 500).json(done);
+      return res.json({ ok: true, action: 'done' });
+    }
+    if (!Number.isInteger(offset) || offset !== expected.offset) {
+      return res.status(409).json({ error: 'unexpected_offset', expectedOffset: expected.offset, expectedLength: expected.length });
+    }
+    if (!Number.isFinite(length) || length !== expected.length) {
+      return res.status(400).json({ error: 'unexpected_length', expectedLength: expected.length });
+    }
+    const partial = libraryPullPathFor(id);
+    if (!fs.existsSync(ARTIFACTS_DIR)) fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+    const chunks = [];
+    let received = 0;
+    req.on('data', (chunk) => {
+      received += chunk.length;
+      if (received > expected.length) {
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (received !== expected.length) {
+        return res.status(400).json({ error: 'short_chunk', received, expectedLength: expected.length });
+      }
+      try {
+        const fd = fs.openSync(partial, 'r+');
+        try {
+          fs.writeSync(fd, Buffer.concat(chunks), 0, received, offset);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch (err) {
+        return res.status(500).json({ error: 'write_failed', message: String(err && err.message || err) });
+      }
+      const liveDb = loadDb();
+      const live = liveDb.jobs[id];
+      if (!live) return res.status(404).json({ error: 'job_not_found' });
+      const pullOffset = offset + received;
+      const pct = fileBytes ? Math.round((pullOffset / fileBytes) * 100) : 0;
+      live.updatedAt = new Date().toISOString();
+      live.phase = 'pulling';
+      live.status = 'running';
+      live.meta = {
+        ...(live.meta || {}),
+        pullOffset,
+        uploadPercent: pct,
+        progressPercent: 99,
+        progressMessage: `VPS fetching ${live.meta.fileName || 'IPA'} · ${pct}%`
+      };
+      liveDb.jobs[id] = live;
+      saveDb(liveDb);
+      if (pullOffset >= fileBytes) {
+        const done = completeLibraryPull(liveDb, live, id, code, live.meta.fileName);
+        if (done.error) return res.status(done.status || 500).json(done);
+        return res.json({ ok: true, action: 'done', bytes: done.bytes });
+      }
+      const range = nextLibraryRange(live);
+      return res.json({ ok: true, action: 'send', ...(range || {}) });
+    });
+    req.on('error', () => {
+      if (!res.headersSent) res.status(400).json({ error: 'chunk_aborted' });
+    });
+  });
+
+  const libraryPullTimer = setInterval(tickLibraryPulls, 2000);
+  if (typeof libraryPullTimer.unref === 'function') libraryPullTimer.unref();
 
   return {
     wakeCode,

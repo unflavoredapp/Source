@@ -369,6 +369,10 @@ final class RemoteDecryptWorker: ObservableObject {
         // Re-assert keep-alive each poll so a settings flip / audio interrupt can't drop us.
         armKeepAlive()
         renewArmedBackgroundTask()
+        if let serving = await UnLAPIClient.fetchLibraryServeJobs(code: code), let job = serving.first {
+            await resumeLibraryServe(job: job, code: code)
+            return
+        }
         guard let jobs = await UnLAPIClient.fetchPendingJobs(code: code), !jobs.isEmpty else {
             return
         }
@@ -544,6 +548,38 @@ final class RemoteDecryptWorker: ObservableObject {
         if cancelRequestedJobId == jobId {
             cancelRequestedJobId = nil
         }
+    }
+
+    /// Rejoin a VPS library fetch after the app relaunches. The phone only answers range requests.
+    private func resumeLibraryServe(job: UnLAPIClient.PendingDecryptJob, code: String) async {
+        guard !isBusy else { return }
+        let libraryName = (job.meta?.libraryPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !libraryName.isEmpty else { return }
+        let fileURL = DecryptedFilesView.folderURL.appendingPathComponent(libraryName)
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        isBusy = true
+        activeJobId = job.id
+        armKeepAlive()
+        beginBackgroundTask(named: "web-decrypt-pull-\(job.id)")
+        defer {
+            isBusy = false
+            activeJobId = nil
+            renewArmedBackgroundTask()
+        }
+        let fileBytes = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        let display = job.meta?.fileName ?? libraryName
+        lastStatus = "VPS fetching \(display)…"
+        let ok = await WebDecryptArtifactHandoff.serveLibraryForVPS(
+            jobId: job.id,
+            code: code,
+            fileURL: fileURL,
+            displayFileName: display,
+            fileBytes: fileBytes,
+            onStatus: { message in
+                self.lastStatus = message
+            }
+        )
+        lastStatus = ok ? "VPS fetched \(display)" : "VPS fetch failed"
     }
 
     private func process(job: UnLAPIClient.PendingDecryptJob, code: String) async {

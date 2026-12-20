@@ -133,27 +133,14 @@ enum WebDecryptArtifactHandoff {
                 return false
             }
 
-            await onStatus("VPS grabbing \(request.displayFileName) from Library…")
-            _ = await UnLAPIClient.patchJob(
-                id: request.jobId,
-                phase: "pulling",
-                status: "running",
-                meta: [
-                    "progressMessage": "VPS grabbing \(request.displayFileName) from Library…",
-                    "progressPercent": 99,
-                    "readyForPull": true,
-                    "vpsOwned": true,
-                    "libraryPath": libraryURL.lastPathComponent
-                ]
-            )
-
-            return await serveFolderFile(
+            await onStatus("VPS fetching \(request.displayFileName) from Library…")
+            return await serveLibraryForVPS(
                 jobId: request.jobId,
                 code: request.code,
                 fileURL: libraryURL,
                 displayFileName: request.displayFileName,
-                onStatus: onStatus,
-                retryLabel: "VPS grab"
+                fileBytes: bytes,
+                onStatus: onStatus
             )
         }
 
@@ -176,6 +163,64 @@ enum WebDecryptArtifactHandoff {
             onStatus: onStatus,
             retryLabel: "Upload"
         )
+    }
+
+    /// Phone answers VPS range requests. The VPS writes the IPA and publishes the download.
+    static func serveLibraryForVPS(
+        jobId: String,
+        code: String,
+        fileURL: URL,
+        displayFileName: String,
+        fileBytes: Int64,
+        onStatus: @MainActor (String) -> Void
+    ) async -> Bool {
+        let offered = await UnLAPIClient.offerLibraryIPA(
+            id: jobId,
+            code: code,
+            libraryPath: fileURL.lastPathComponent,
+            fileName: displayFileName,
+            fileBytes: fileBytes
+        )
+        guard offered else {
+            await onStatus("VPS did not accept the Library IPA")
+            return false
+        }
+        let deadline = Date().addingTimeInterval(30 * 60)
+        var misses = 0
+        while Date() < deadline {
+            guard let command = await UnLAPIClient.nextLibraryPull(id: jobId, code: code) else {
+                misses += 1
+                if misses > 8 { return false }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                continue
+            }
+            misses = 0
+            if command.action == "done" { return true }
+            if command.action == "failed" { return false }
+            if command.action != "send" || command.length <= 0 {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                continue
+            }
+            let pct = fileBytes > 0 ? Int((Double(command.offset) / Double(fileBytes)) * 100) : 0
+            await onStatus("VPS fetching \(displayFileName) · \(pct)%")
+            var sent: UnLAPIClient.LibraryPullCommand?
+            for _ in 0..<3 {
+                sent = await UnLAPIClient.sendLibraryChunk(
+                    id: jobId,
+                    code: code,
+                    fileURL: fileURL,
+                    offset: command.offset,
+                    length: command.length
+                )
+                if sent != nil { break }
+                try? await Task.sleep(nanoseconds: 600_000_000)
+            }
+            if sent == nil { return false }
+            if sent?.action == "done" { return true }
+            if sent?.action == "failed" { return false }
+        }
+        await onStatus("VPS fetch timed out")
+        return false
     }
 
     /// Serve bytes from the Library/Decrypted file after the VPS pull gate is armed.
