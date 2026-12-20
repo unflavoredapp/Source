@@ -121,7 +121,7 @@ python3 Tools/delvek-boot/telegram_store_bot.py
 
 **Login safety lock:** `/addaccount` is rate-limited so a burst cannot lock the whole pool again. Defaults: require a proxy pool (`STORE_BOT_REQUIRE_PROXY=1`), min **20m** between logins, max **2/hour** and **4/day**. See `/safetylock`. Override only via env (`STORE_BOT_LOGIN_SAFETY=0`, `STORE_BOT_REQUIRE_PROXY=0`, etc.).
 
-**Open / unrestricted copy:** set `STORE_BOT_OPEN=1` to drop VIP upsell buttons and the “rate 5 decrypts” welcome copy (use with `STORE_BOT_LOGIN_SAFETY=0` + `STORE_BOT_REQUIRE_PROXY=0` on a private VPS if you accept Apple lock risk).
+**Open / unrestricted copy:** set `STORE_BOT_OPEN=1` to drop VIP upsell buttons. Each chat still gets 15 decrypts and 4 GB every 24 hours unless `STORE_BOT_DECRYPT_LIMIT=0`. Admin chats stay uncapped. The bot owner’s Telegram Premium lets the bot send custom emoji, button icons, and a Hot Cherry premium sticker on `/start`.
 
 **Phone worker:** operator `/worker` shows the FairPlay phone for `STORE_BOT_AS_CODE`. Optional `STORE_BOT_JB_AS_CODE` adds a second JB line when you bring a jailbreak worker back. Arm **Website Decrypt Worker** in Delvek; `appstorectl-grab.sh` does not heartbeat.
 

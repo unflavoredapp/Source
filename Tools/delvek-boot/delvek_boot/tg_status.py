@@ -27,8 +27,43 @@ def tg_emoji(emoji_id: str, fallback: str) -> str:
     return f'<tg-emoji emoji-id="{eid}">{alt}</tg-emoji>'
 
 
+# Animated custom emoji from public packs. The bot owner’s Telegram Premium
+# subscription lets @iFetch_Bot send these in private chats.
+_CUSTOM = {
+    "language": ("5447410659077661506", "🌐"),
+    "quota": ("5231200819986047254", "📊"),
+    "iphone": ("5407025283456835913", "📱"),
+    "ipad": ("5431376038628171216", "💻"),
+    "tv": ("5373330964372004748", "📺"),
+    "watch": ("", "⌚"),
+    "vision": ("5424892643760937442", "👁"),
+    "usa": ("5202021044105257611", "🇺🇸"),
+    "folder": ("5433653135799228968", "📁"),
+    "gear": ("5341715473882955310", "⚙️"),
+    "link": ("5271604874419647061", "🔗"),
+    "clock": ("5413704112220949842", "⏰"),
+    "spark": ("5325547803936572038", "✨"),
+    "note": ("5334882760735598374", "📝"),
+    "done": ("5427009714745517609", "✅"),
+    "fail": ("5210952531676504517", "❌"),
+    "wait": ("5451732530048802485", "⏳"),
+    "new": ("5382357040008021292", "🆕"),
+}
+
+
+def custom_emoji(name: str) -> str:
+    eid, alt = _CUSTOM.get(name, ("", "▪️"))
+    env_name = "STORE_BOT_EMOJI_" + name.upper()
+    return tg_emoji(_emoji_id(env_name, eid), alt)
+
+
+def custom_emoji_id(name: str) -> str:
+    eid, _alt = _CUSTOM.get(name, ("", ""))
+    return _emoji_id("STORE_BOT_EMOJI_" + name.upper(), eid)
+
+
 def loading_emoji() -> str:
-    return tg_emoji(_emoji_id("STORE_BOT_EMOJI_LOADING", _DEFAULT_LOADING), "⏳")
+    return tg_emoji(_emoji_id("STORE_BOT_EMOJI_LOADING", _DEFAULT_LOADING), "🔵")
 
 
 def free_emoji() -> str:
@@ -36,7 +71,19 @@ def free_emoji() -> str:
 
 
 def done_emoji() -> str:
-    return tg_emoji(_emoji_id("STORE_BOT_EMOJI_DONE", _DEFAULT_DONE), "✅")
+    return custom_emoji("done")
+
+
+def premium_button(text: str, *, emoji: str = "", style: str = "", **fields: object) -> dict:
+    """Inline button with a Premium custom-emoji icon when an id is known."""
+    button: dict = {"text": text}
+    button.update(fields)
+    eid = custom_emoji_id(emoji) if emoji else ""
+    if eid:
+        button["icon_custom_emoji_id"] = eid
+    if style in ("danger", "success", "primary"):
+        button["style"] = style
+    return button
 
 
 EmitFn = Callable[..., int | None]
@@ -103,14 +150,16 @@ class StatusPanel:
 
     def render(self) -> str:
         title = (self.title or "App").strip()
-        lines = ["🗒 Processing", "", _escape(title), ""]
+        lines = [f"{loading_emoji()} Processing", "", _escape(title), ""]
         for idx, label in enumerate(self.steps):
             if self.failed and idx == self.active:
-                mark = "❌"
+                mark = custom_emoji("fail")
             elif idx < self.active or (not self.failed and self.active >= len(self.steps)):
-                mark = "☑️"
+                mark = custom_emoji("done")
+            elif idx == self.active:
+                mark = loading_emoji()
             else:
-                mark = "○"
+                mark = custom_emoji("wait")
             text = _escape(label)
             if not self.failed and idx == self.active and self.active < len(self.steps):
                 lines.append(f"{mark} <b>{text}</b> •••")

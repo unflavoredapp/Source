@@ -160,6 +160,26 @@ class BotStatsTests(unittest.TestCase):
                 self.assertEqual(used, 1)
                 self.assertEqual(limit, 1)
 
+            bot_stats.record_download(
+                chat_id=1,
+                adam="99",
+                ok=True,
+                detail="App",
+                size_bytes=4 * 1024 * 1024 * 1024,
+                root=root,
+            )
+            with mock.patch.dict(
+                os.environ,
+                {"STORE_BOT_DECRYPT_LIMIT": "15", "STORE_BOT_DECRYPT_BYTES": str(4 * 1024 * 1024 * 1024)},
+                clear=False,
+            ):
+                allowed, used, limit = bot_stats.check_decrypt_limit(1, root=root)
+                self.assertFalse(allowed)
+                self.assertEqual(
+                    bot_stats.decrypt_bytes_for_chat(1, root=root, window_s=24 * 3600),
+                    4 * 1024 * 1024 * 1024,
+                )
+
     def test_suspend_and_restore(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -54,7 +54,7 @@ class AppVersionTest(unittest.TestCase):
 
     def test_user_without_decrypts_waits_for_staff(self) -> None:
         user = {"id": 22, "username": "listener", "firstName": "Lis"}
-        for _ in range(3):
+        for _ in range(15):
             app_server.add_decrypt_request(user, "YouTube", consume=True)
         chosen = {
             "adamId": "921765888",

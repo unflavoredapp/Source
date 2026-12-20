@@ -250,6 +250,7 @@ class Outgoing:
     # Edit an existing status bubble in place (dynamic progress).
     edit_message_id: int | None = None
     edit_caption: bool = False
+    sticker: str = ""
 
 
 def brand_tag() -> str:
@@ -379,19 +380,31 @@ def result_card_caption(
     store_url: str,
     elapsed_s: float | None = None,
     platform: str = "",
+    premium: bool = False,
 ) -> str:
-    """HTML caption matching the FastDecrypt-style IPA card."""
+    """HTML caption matching the FastDecrypt-style IPA card.
+
+    Channel posts stay on unicode marks. Private copies can use custom emoji.
+    """
+    folder = tg_status.custom_emoji("folder") if premium else "📁"
+    gear = tg_status.custom_emoji("gear") if premium else "⚙️"
+    link = tg_status.custom_emoji("link") if premium else "🔗"
+    clock = tg_status.custom_emoji("clock") if premium else "🕐"
     lines: list[str] = []
     if bundle_id:
-        lines.append(f"📁 <code>{bundle_id}</code>")
+        lines.append(f"{folder} <code>{bundle_id}</code>")
     if platform == "tvOS":
-        lines.append("📺 tvOS")
+        mark = tg_status.custom_emoji("tv") if premium else "📺"
+        lines.append(f"{mark} tvOS")
     elif platform == "visionOS":
-        lines.append("🥽 visionOS")
+        mark = tg_status.custom_emoji("vision") if premium else "🥽"
+        lines.append(f"{mark} visionOS")
     elif platform == "iPadOS":
-        lines.append("📱 iPadOS")
+        mark = tg_status.custom_emoji("ipad") if premium else "📱"
+        lines.append(f"{mark} iPadOS")
     elif platform == "watchOS":
-        lines.append("⌚ watchOS")
+        mark = tg_status.custom_emoji("watch") if premium else "⌚"
+        lines.append(f"{mark} watchOS")
     elif platform == "TestFlight":
         lines.append("✈️ TestFlight")
     elif platform:
@@ -402,27 +415,33 @@ def result_card_caption(
     if min_os:
         ver_bits.append(f"{min_os}+")
     if ver_bits:
-        lines.append("⚙️ " + " · ".join(ver_bits))
+        lines.append(f"{gear} " + " · ".join(ver_bits))
     if store_url:
-        lines.append(f'🔗 <a href="{store_url}">App Store Link</a>')
+        lines.append(f'{link} <a href="{store_url}">App Store Link</a>')
     if elapsed_s is not None:
-        lines.append(f"🕐 {format_duration(elapsed_s)}")
+        lines.append(f"{clock} {format_duration(elapsed_s)}")
     return "\n".join(lines)
 
 
 def open_decrypt_mode() -> bool:
-    """When set, skip VIP upsell and treat the bot as unrestricted for users."""
+    """When set, skip VIP upsell. Decrypt quotas still apply."""
     raw = (os.environ.get("STORE_BOT_OPEN") or "").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 
-def result_card_keyboard(*, store_url: str = "", log_id: str = "") -> dict:
+def result_card_keyboard(*, store_url: str = "", log_id: str = "", premium: bool = False) -> dict:
     patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip() or "https://t.me/iFetch_Bot"
     row: list[dict] = []
     if patch.lower() not in ("0", "off", "false", "none"):
-        row.append({"text": "✨ Patch Help", "url": patch})
+        if premium:
+            row.append(tg_status.premium_button("Patch Help", emoji="spark", style="primary", url=patch))
+        else:
+            row.append({"text": "✨ Patch Help", "url": patch})
     token = "".join(ch for ch in str(log_id or "") if ch.isalnum())[:24] or "none"
-    row.append({"text": "📄 Logs", "callback_data": f"log:{token}"})
+    if premium:
+        row.append(tg_status.premium_button("Logs", emoji="note", callback_data=f"log:{token}"))
+    else:
+        row.append({"text": "📄 Logs", "callback_data": f"log:{token}"})
     return {"inline_keyboard": [row]}
 
 
@@ -492,6 +511,19 @@ def format_duration(seconds: float) -> str:
         return f"{minutes}m {secs}s"
     hours, minutes = divmod(minutes, 60)
     return f"{hours}h {minutes}m {secs}s"
+
+
+def _format_quota_bytes(size_bytes: int) -> str:
+    n = max(0, int(size_bytes or 0))
+    if n >= 1024 * 1024 * 1024:
+        gb = n / (1024 * 1024 * 1024)
+        label = f"{gb:.1f}".rstrip("0").rstrip(".")
+        return f"{label} GB"
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.0f} MB"
+    if n >= 1024:
+        return f"{n / 1024:.0f} KB"
+    return f"{n} B"
 
 
 def lookup_app_versions(adam: str, *, country: str = "us", limit: int = 40) -> list[dict]:
@@ -1073,6 +1105,7 @@ class StoreBot:
         self._member_cache: dict[int, tuple[float, bool]] = {}
         self._version_cache: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
         self._load_version_cache()
+        self.welcome_sticker = ""
 
     def _operator_help_text(self) -> str:
         flow = (
@@ -1099,32 +1132,71 @@ class StoreBot:
     def _lang_for(self, chat: int) -> str:
         return self._lang.get(chat) or "en"
 
-    def _quota_line(self, chat: int, *, lang: str) -> str:
-        if store_accounts.is_admin_chat(chat) or open_decrypt_mode():
-            return "解密次数不限。" if lang == "zh" else "Decrypts are open on this bot."
+    def _quota_usage(self, chat: int) -> tuple[int, int, int, int, int]:
         limit, window = bot_stats.decrypt_limit_config()
-        if limit <= 0:
-            return "解密次数不限。" if lang == "zh" else "Decrypts are open on this bot."
+        used = bot_stats.decrypt_count_for_chat(
+            chat, root=self.data_root, window_s=window or None
+        )
+        used_bytes = bot_stats.decrypt_bytes_for_chat(
+            chat, root=self.data_root, window_s=window or None
+        )
+        return used, limit, used_bytes, bot_stats.decrypt_byte_limit(), window
+
+    def _quota_line(self, chat: int, *, lang: str) -> str:
+        used, limit, used_bytes, byte_limit, window = self._quota_usage(chat)
         hours = max(1, int(round(window / 3600))) if window else 24
+        mark = tg_status.custom_emoji("quota")
+        used_label = _format_quota_bytes(used_bytes)
+        byte_label = _format_quota_bytes(byte_limit) if byte_limit else ""
+        admin = store_accounts.is_admin_chat(chat)
         if lang == "zh":
-            return f"每 {hours} 小时可免费解密 {limit} 个应用。"
-        day = "day" if hours == 24 else f"{hours} hours"
-        return f"Decrypt {limit} apps for free every {day}."
+            count = f"已用 {used}/{limit} 次解密" if limit > 0 else f"已解密 {used} 次"
+            size = f"{used_label} / {byte_label}" if byte_limit else used_label
+            extra = "管理员不限额。" if admin else f"每 {hours} 小时重置。"
+            return f"{mark} {count}\n{size} · {extra}"
+        count = f"Used {used}/{limit} decrypts" if limit > 0 else f"Used {used} decrypts"
+        size = f"{used_label} / {byte_label}" if byte_limit else used_label
+        extra = "Admin accounts are not capped." if admin else f"Resets every {hours} hours."
+        return f"{mark} {count}\n{size} · {extra}"
+
+    def _device_lines(self, *, lang: str) -> list[str]:
+        heading = "设备" if lang == "zh" else "Devices"
+        rows = (
+            ("iphone", "iPhone"),
+            ("ipad", "iPad"),
+            ("tv", "Apple TV"),
+            ("watch", "Apple Watch"),
+            ("vision", "Vision Pro"),
+        )
+        lines = [heading]
+        for key, label in rows:
+            lines.append(f"{tg_status.custom_emoji(key)} {label}")
+        return lines
 
     def _public_welcome_text(self, chat: int, *, joined: bool) -> str:
         lang = self._lang_for(chat)
         bot_name = (os.environ.get("STORE_BOT_BRAND") or "iFetch_Bot").lstrip("@")
-        if lang == "zh":
-            lines = [
-                self._quota_line(chat, lang=lang),
-                "",
-            ]
-            if not joined:
-                lines.extend(["⚠️ 使用前需要先加入频道", ""])
+        language = "中文" if lang == "zh" else "English"
+        usa = "兼容 USA" if lang == "zh" else "Compatible with USA"
+        lines = [
+            f"{tg_status.custom_emoji('language')} {language}",
+            "",
+        ]
+        if not joined:
             lines.extend([
-                "📱 iPhone · 📟 iPad · 📺 Apple TV · ⌚ Apple Watch · 🥽 Vision Pro",
-                "🇺🇸",
+                "⚠️ 使用前需要先加入频道" if lang == "zh" else "⚠️ You need to join the channel before using",
                 "",
+            ])
+        lines.extend(self._device_lines(lang=lang))
+        lines.extend([
+            "",
+            f"{tg_status.custom_emoji('usa')} {usa}",
+            "",
+            self._quota_line(chat, lang=lang),
+            "",
+        ])
+        if lang == "zh":
+            lines.extend([
                 "• 最新版：发送 App Store 链接、App ID 或 Bundle ID",
                 "• 旧版本：/version 加上链接和版本号",
                 "• 其他平台：/tv、/vision、/ipad、/watch",
@@ -1134,13 +1206,7 @@ class StoreBot:
                 "这里只解密应用，不会破解。付费应用无法使用。",
             ])
             return "\n".join(lines)
-        lines = [self._quota_line(chat, lang=lang), ""]
-        if not joined:
-            lines.extend(["⚠️ You need to join the channel before using", ""])
         lines.extend([
-            "📱 iPhone · 📟 iPad · 📺 Apple TV · ⌚ Apple Watch · 🥽 Vision Pro",
-            "🇺🇸",
-            "",
             "• Latest: send an App Store link, App ID or Bundle ID, then pick a version",
             "• Older version: /version with the link and version",
             "• Other platforms: /tv, /vision, /ipad, /watch",
@@ -1157,17 +1223,17 @@ class StoreBot:
         quota = "我的额度" if lang == "zh" else "My quota"
         language = "English" if lang == "zh" else "中文"
         rows = [[
-            {"text": "◷ " + older, "callback_data": "m:older"},
-            {"text": "◔ " + quota, "callback_data": "m:quota"},
+            tg_status.premium_button(older, emoji="new", callback_data="m:older"),
+            tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
         ], [
-            {"text": "文A " + language, "callback_data": "m:lang"},
+            tg_status.premium_button(language, emoji="language", callback_data="m:lang"),
         ]]
         if not joined:
             invite = channel_invite_url()
             join_row = []
             if invite:
-                join_row.append({"text": "Join channel", "url": invite})
-            join_row.append({"text": "I've joined", "callback_data": "m:joined"})
+                join_row.append(tg_status.premium_button("Join channel", emoji="spark", style="success", url=invite))
+            join_row.append(tg_status.premium_button("I've joined", emoji="done", callback_data="m:joined"))
             rows.append(join_row)
         return {"inline_keyboard": rows}
 
@@ -1189,7 +1255,7 @@ class StoreBot:
         self._emit_welcome(chat, for_start=True)
         return False
 
-    def _emit_welcome(self, chat: int, *, for_start: bool) -> None:
+    def _emit_welcome(self, chat: int, *, for_start: bool, sticker: bool = False) -> None:
         # /help always lists operator commands for admins.
         # /start only does when /welcomehelp on (default off).
         use_ops = store_accounts.is_admin_chat(chat) and (
@@ -1198,6 +1264,8 @@ class StoreBot:
         if use_ops:
             self.emit(Outgoing(chat, self._operator_help_text()))
             return
+        if sticker and self.welcome_sticker and int(chat) > 0:
+            self.emit(Outgoing(chat, sticker=self.welcome_sticker))
         joined = self._member_ok(chat)
         self.emit(Outgoing(
             chat,
@@ -1272,7 +1340,7 @@ class StoreBot:
                 self._link_lore_from_payload(chat, payload)
             # Clean welcome by default. Admins can opt into listing operator
             # slash commands on /start via /welcomehelp on (or use /help).
-            self._emit_welcome(chat, for_start=True)
+            self._emit_welcome(chat, for_start=True, sticker=True)
             return
         if text in ("I've joined", "我已加入"):
             if self._member_ok(chat, refresh=True, user_id=who):
@@ -1642,18 +1710,7 @@ class StoreBot:
 
     def _emit_quota(self, chat: int) -> None:
         lang = self._lang_for(chat)
-        if store_accounts.is_admin_chat(chat) or open_decrypt_mode():
-            self.emit(Outgoing(chat, self._quota_line(chat, lang=lang)))
-            return
-        allowed, used, limit = bot_stats.check_decrypt_limit(chat, root=self.data_root)
-        if limit <= 0:
-            self.emit(Outgoing(chat, self._quota_line(chat, lang=lang)))
-            return
-        left = max(0, limit - used)
-        if lang == "zh":
-            self.emit(Outgoing(chat, f"已用 {used}/{limit}，还剩 {left} 次。"))
-            return
-        self.emit(Outgoing(chat, f"Used {used}/{limit}. {left} decrypts left."))
+        self.emit(Outgoing(chat, self._quota_line(chat, lang=lang), parse_mode="HTML"))
 
     def _version_cache_path(self) -> Path:
         return self.data_root / "version-cache.json"
@@ -2107,17 +2164,30 @@ class StoreBot:
                 "This chat is suspended from Store downloads. Contact an operator.",
             ))
             return False
-        if store_accounts.is_admin_chat(chat) or open_decrypt_mode():
+        if store_accounts.is_admin_chat(chat):
             return True
         allowed, used, limit = bot_stats.check_decrypt_limit(chat, root=self.data_root)
         if allowed:
             return True
-        window_h = (os.environ.get("STORE_BOT_DECRYPT_WINDOW_H") or "24").strip() or "24"
-        self.emit(Outgoing(
-            chat,
-            f"Decrypt limit reached ({used}/{limit} in {window_h}h). "
-            "Try again later, or ask an operator to raise STORE_BOT_DECRYPT_LIMIT.",
-        ))
+        used_n, limit_n, used_bytes, byte_limit, window = self._quota_usage(chat)
+        hours = max(1, int(round(window / 3600))) if window else 24
+        lang = self._lang_for(chat)
+        if byte_limit > 0 and used_bytes >= byte_limit and (limit_n <= 0 or used_n < limit_n):
+            if lang == "zh":
+                text = (
+                    f"已用 {_format_quota_bytes(used_bytes)} / {_format_quota_bytes(byte_limit)}，"
+                    f"{hours} 小时内不能再解密。"
+                )
+            else:
+                text = (
+                    f"Download limit reached ({_format_quota_bytes(used_bytes)} / "
+                    f"{_format_quota_bytes(byte_limit)} in {hours} hours)."
+                )
+        elif lang == "zh":
+            text = f"解密次数已用完（{used}/{limit}，{hours} 小时内）。请稍后再试。"
+        else:
+            text = f"Decrypt limit reached ({used}/{limit} in {hours} hours). Try again later."
+        self.emit(Outgoing(chat, text))
         return False
 
     def _confirm_site_login(self, msg: Incoming, code: str) -> None:
@@ -2353,15 +2423,29 @@ class StoreBot:
         )
         keyboard = result_card_keyboard(store_url=store_url, log_id=str(cached.get("logId") or ""))
         self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), caption, keyboard)
+        user_caption = result_card_caption(
+            bundle_id=bundle_id,
+            version=version,
+            min_os=min_os,
+            store_url=store_url,
+            elapsed_s=elapsed,
+            platform=platform,
+            premium=True,
+        )
+        user_keyboard = result_card_keyboard(
+            store_url=store_url,
+            log_id=str(cached.get("logId") or ""),
+            premium=True,
+        )
         try:
             channel_cache.bump_hit(adam, version, root=self.data_root)
             self.emit(Outgoing(
                 chat,
-                caption,
+                user_caption,
                 copy_from_chat_id=cached.get("channelId"),
                 copy_message_id=int(cached.get("messageId") or 0),
                 parse_mode="HTML",
-                reply_markup=keyboard,
+                reply_markup=user_keyboard,
             ))
             cached_size = cached.get("fileSize") or cached.get("sizeBytes")
             try:
@@ -2369,6 +2453,15 @@ class StoreBot:
             except (TypeError, ValueError):
                 size_n = None
             job_id = f"cache-{adam}-{version}-{chat}"
+            bot_stats.record_decrypt(
+                chat_id=chat,
+                adam=adam,
+                ok=True,
+                detail=app_name or adam,
+                job_id=job_id,
+                path="cache",
+                root=self.data_root,
+            )
             bot_stats.record_transfer(
                 chat_id=chat,
                 detail=app_name or adam,
@@ -2462,6 +2555,16 @@ class StoreBot:
                 platform=platform,
             )
             keyboard = result_card_keyboard(store_url=store_url, log_id=log_id)
+            user_caption = result_card_caption(
+                bundle_id=bundle_id,
+                version=version,
+                min_os=min_os,
+                store_url=store_url,
+                elapsed_s=elapsed,
+                platform=platform,
+                premium=True,
+            )
+            user_keyboard = result_card_keyboard(store_url=store_url, log_id=log_id, premium=True)
             try:
                 cached = channel_cache.lookup(adam, version, root=self.data_root) if adam and version else None
                 if cached:
@@ -2469,11 +2572,11 @@ class StoreBot:
                     self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), card_caption, keyboard)
                     self.emit(Outgoing(
                         chat,
-                        card_caption,
+                        user_caption,
                         copy_from_chat_id=cached.get("channelId"),
                         copy_message_id=int(cached.get("messageId") or 0),
                         parse_mode="HTML",
-                        reply_markup=keyboard,
+                        reply_markup=user_keyboard,
                     ))
                     return
                 channel_id, message_id = tg_user_send.upload_to_channel(
@@ -2500,11 +2603,11 @@ class StoreBot:
                     )
                 self.emit(Outgoing(
                     chat,
-                    card_caption,
+                    user_caption,
                     copy_from_chat_id=channel_id,
                     copy_message_id=message_id,
                     parse_mode="HTML",
-                    reply_markup=keyboard,
+                    reply_markup=user_keyboard,
                 ))
                 return
             except Exception as e:
@@ -2531,8 +2634,9 @@ class StoreBot:
             store_url=store_url,
             elapsed_s=elapsed,
             platform=platform,
+            premium=True,
         )
-        keyboard = result_card_keyboard(store_url=store_url, log_id=log_id)
+        keyboard = result_card_keyboard(store_url=store_url, log_id=log_id, premium=True)
         if icon_path and icon_path.is_file():
             self.emit(Outgoing(chat, caption, photo=icon_path))
             if too_large:

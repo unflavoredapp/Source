@@ -85,12 +85,12 @@ class TgStoreTests(unittest.TestCase):
         self.assertIn("Processing", sent[0].text or "")
         self.assertIn("Download app", sent[0].text or "")
         self.assertIn("•••", sent[0].text or "")
-        self.assertNotIn("tg-emoji", sent[0].text or "")
-        self.assertNotIn("✅", sent[0].text or "")
+        self.assertIn("tg-emoji", sent[0].text or "")
         self.assertEqual(sent[0].parse_mode, "HTML")
         panel.set_step(1, detail="FairPlay…")
         self.assertTrue(any(m.edit_message_id == 42 for m in sent))
-        self.assertIn("☑️ Download app", sent[-1].text or "")
+        self.assertIn("Download app", sent[-1].text or "")
+        self.assertIn("✅", sent[-1].text or "")
         self.assertIn("<b>Decrypt</b> •••", sent[-1].text or "")
 
     def test_status_panel_ignores_emit_errors(self) -> None:
@@ -467,14 +467,18 @@ class TgStoreTests(unittest.TestCase):
             self.assertIn("/ipad", welcome)
             self.assertIn("/watch", welcome)
             self.assertIn("Apple Watch", welcome)
-            self.assertIn("🇺🇸", welcome)
-            self.assertNotIn("USA", welcome)
+            self.assertIn("Compatible with USA", welcome)
+            self.assertIn("English", welcome.splitlines()[0])
+            self.assertIn("Devices", welcome)
+            self.assertIn("Used 0/15 decrypts", welcome)
+            self.assertIn("4 GB", welcome)
+            self.assertIn("24 hours", welcome)
             self.assertIn("/tf", welcome)
             self.assertIn("@ipaLore", welcome)
             self.assertNotIn("Open lore", welcome)
             self.assertNotIn("IPA in your pocket", welcome)
-            self.assertNotIn("4GB", welcome)
-            self.assertNotIn("tg-emoji", welcome)
+            self.assertNotIn("Decrypts are open", welcome)
+            self.assertIn("tg-emoji", welcome)
 
     def test_start_hides_operator_help_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -493,7 +497,8 @@ class TgStoreTests(unittest.TestCase):
             )
             self.assertIn("@iFetch_Bot", welcome)
             self.assertIn("/tf", welcome)
-            self.assertNotIn("tg-emoji", welcome)
+            self.assertIn("Compatible with USA", welcome)
+            self.assertIn("Used 0/15 decrypts", welcome)
             self.assertTrue(any(m.parse_mode == "HTML" for m in public_out))
             self.assertTrue(any(
                 m.reply_markup and m.reply_markup.get("inline_keyboard")

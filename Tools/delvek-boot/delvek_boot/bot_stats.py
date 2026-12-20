@@ -14,6 +14,8 @@ from typing import Any
 _LOCK = threading.Lock()
 _MAX_EVENTS = 500
 _MAX_DECRYPT_ATS = 200
+_DEFAULT_DECRYPT_LIMIT = 15
+_DEFAULT_DECRYPT_BYTES = 4 * 1024 * 1024 * 1024
 
 
 def _now() -> str:
@@ -436,18 +438,41 @@ def _bump_decrypt_ats(row: dict[str, Any]) -> None:
     row["decryptAts"] = ats[-_MAX_DECRYPT_ATS:]
 
 
+def _bump_decrypt_bytes(row: dict[str, Any], size_bytes: int) -> None:
+    rows = row.get("decryptBytes")
+    if not isinstance(rows, list):
+        rows = []
+    rows.append({"at": _now(), "bytes": int(size_bytes)})
+    row["decryptBytes"] = rows[-_MAX_DECRYPT_ATS:]
+
+
 def decrypt_limit_config() -> tuple[int, int]:
     """Return (max_decrypts, window_seconds). 0 max = disabled."""
-    try:
-        limit = int((os.environ.get("STORE_BOT_DECRYPT_LIMIT") or "0").strip() or "0")
-    except ValueError:
-        limit = 0
+    raw = os.environ.get("STORE_BOT_DECRYPT_LIMIT")
+    if raw is None or not str(raw).strip():
+        limit = _DEFAULT_DECRYPT_LIMIT
+    else:
+        try:
+            limit = int(str(raw).strip())
+        except ValueError:
+            limit = _DEFAULT_DECRYPT_LIMIT
     try:
         hours = float((os.environ.get("STORE_BOT_DECRYPT_WINDOW_H") or "24").strip() or "24")
     except ValueError:
         hours = 24.0
     window = max(0, int(hours * 3600))
     return max(0, limit), window
+
+
+def decrypt_byte_limit() -> int:
+    """Per-chat byte cap inside the decrypt window. 0 disables the byte cap."""
+    raw = os.environ.get("STORE_BOT_DECRYPT_BYTES")
+    if raw is None or not str(raw).strip():
+        return _DEFAULT_DECRYPT_BYTES
+    try:
+        return max(0, int(str(raw).strip()))
+    except ValueError:
+        return _DEFAULT_DECRYPT_BYTES
 
 
 def _parse_iso(stamp: str) -> float | None:
@@ -484,17 +509,47 @@ def decrypt_count_for_chat(
         return n
 
 
+def decrypt_bytes_for_chat(
+    chat_id: int,
+    *,
+    root: Path | None = None,
+    window_s: int | None = None,
+) -> int:
+    """Delivered IPA bytes for a chat inside the window."""
+    with _LOCK:
+        data = _load(root)
+        row = data.get("chats", {}).get(_chat_key(chat_id))
+        if not isinstance(row, dict):
+            return 0
+        rows = row.get("decryptBytes") if isinstance(row.get("decryptBytes"), list) else []
+        cutoff = time.time() - window_s if window_s else 0
+        total = 0
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            ts = _parse_iso(str(item.get("at") or ""))
+            if window_s and (ts is None or ts < cutoff):
+                continue
+            try:
+                total += max(0, int(item.get("bytes") or 0))
+            except (TypeError, ValueError):
+                continue
+        return total
+
+
 def check_decrypt_limit(
     chat_id: int,
     *,
     root: Path | None = None,
 ) -> tuple[bool, int, int]:
-    """(allowed, used, limit). limit 0 → always allowed."""
+    """(allowed, used, limit). limit 0 → count is not capped."""
     limit, window = decrypt_limit_config()
-    if limit <= 0:
-        return True, decrypt_count_for_chat(chat_id, root=root), 0
     used = decrypt_count_for_chat(chat_id, root=root, window_s=window or None)
-    return used < limit, used, limit
+    byte_limit = decrypt_byte_limit()
+    used_bytes = decrypt_bytes_for_chat(chat_id, root=root, window_s=window or None)
+    count_ok = limit <= 0 or used < limit
+    bytes_ok = byte_limit <= 0 or used_bytes < byte_limit
+    return count_ok and bytes_ok, used, limit
 
 
 def record_message(
@@ -626,6 +681,8 @@ def record_download(
                 event["sizeBytes"] = n
                 if size_label:
                     event["size"] = size_label
+                if ok:
+                    _bump_decrypt_bytes(row, n)
         _append_event(data, event)
         _write(data, root)
 

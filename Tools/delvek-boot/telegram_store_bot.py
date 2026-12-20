@@ -126,6 +126,25 @@ def _json_call(token: str, method: str, payload: dict) -> dict:
     return _api(token, method, body=body, content_type="application/json")
 
 
+def _welcome_sticker_id(token: str) -> str:
+    """One Premium sticker from Hot Cherry, unless STORE_BOT_WELCOME_STICKER is set."""
+    override = (os.environ.get("STORE_BOT_WELCOME_STICKER") or "").strip()
+    if override.lower() in ("0", "off", "false", "none"):
+        return ""
+    if override:
+        return override
+    try:
+        data = _json_call(token, "getStickerSet", {"name": "HotCherry"})
+    except (urllib.error.URLError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+        print(f"premium sticker lookup failed: {exc}", flush=True)
+        return ""
+    stickers = ((data.get("result") or {}).get("stickers") or []) if isinstance(data, dict) else []
+    for sticker in stickers:
+        if isinstance(sticker, dict) and sticker.get("premium_animation") and sticker.get("file_id"):
+            return str(sticker["file_id"])
+    return ""
+
+
 def _multipart(fields: dict[str, str], file_field: str, filename: str, data: bytes) -> tuple[bytes, str]:
     boundary = uuid.uuid4().hex
     chunks: list[bytes] = []
@@ -150,12 +169,96 @@ def _multipart(fields: dict[str, str], file_field: str, filename: str, data: byt
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+_TG_EMOJI_RE = re.compile(r'<tg-emoji emoji-id="\d+">(.*?)</tg-emoji>')
+
+
+def _plain_markup(markup: dict | None) -> dict | None:
+    if not isinstance(markup, dict):
+        return markup
+    rows = markup.get("inline_keyboard")
+    if not isinstance(rows, list):
+        return markup
+    plain_rows = []
+    for row in rows:
+        if not isinstance(row, list):
+            continue
+        plain_row = []
+        for button in row:
+            if not isinstance(button, dict):
+                continue
+            clean = {
+                key: value
+                for key, value in button.items()
+                if key not in ("icon_custom_emoji_id", "style")
+            }
+            plain_row.append(clean)
+        plain_rows.append(plain_row)
+    return {"inline_keyboard": plain_rows}
+
+
+def _plain_outgoing(msg: Outgoing) -> Outgoing:
+    text = _TG_EMOJI_RE.sub(r"\1", msg.text or "")
+    return Outgoing(
+        msg.chat_id,
+        text,
+        delete_message_id=msg.delete_message_id,
+        document=msg.document,
+        photo=msg.photo,
+        copy_from_chat_id=msg.copy_from_chat_id,
+        copy_message_id=msg.copy_message_id,
+        parse_mode=msg.parse_mode,
+        reply_markup=_plain_markup(msg.reply_markup),
+        edit_message_id=msg.edit_message_id,
+        edit_caption=msg.edit_caption,
+        sticker=msg.sticker,
+    )
+
+
+def _premium_rejected(err: str) -> bool:
+    low = err.lower()
+    return any(
+        needle in low
+        for needle in (
+            "custom emoji",
+            "can't parse entities",
+            "unsupported",
+            "icon_custom_emoji",
+            "button_type_invalid",
+        )
+    )
+
+
 def emit_telegram(token: str, msg: Outgoing) -> int | None:
     """Send/edit/delete a Telegram message. Returns message_id when available.
 
     Returns ``-1`` when Telegram rejects custom emoji so the caller can retry
     with a unicode fallback.
     """
+    try:
+        return _emit_telegram(token, msg)
+    except RuntimeError as exc:
+        if msg.sticker or not _premium_rejected(str(exc)):
+            raise
+        if "<tg-emoji" not in (msg.text or "") and not _markup_has_premium(msg.reply_markup):
+            raise
+        return _emit_telegram(token, _plain_outgoing(msg))
+
+
+def _markup_has_premium(markup: dict | None) -> bool:
+    if not isinstance(markup, dict):
+        return False
+    for row in markup.get("inline_keyboard") or []:
+        if not isinstance(row, list):
+            continue
+        for button in row:
+            if isinstance(button, dict) and (
+                button.get("icon_custom_emoji_id") or button.get("style")
+            ):
+                return True
+    return False
+
+
+def _emit_telegram(token: str, msg: Outgoing) -> int | None:
     if msg.delete_message_id:
         try:
             _json_call(token, "deleteMessage", {
@@ -164,8 +267,23 @@ def emit_telegram(token: str, msg: Outgoing) -> int | None:
             })
         except (urllib.error.URLError, RuntimeError, TimeoutError):
             pass
-        if not msg.text and msg.document is None and msg.photo is None and not msg.copy_message_id:
+        if (
+            not msg.text
+            and msg.document is None
+            and msg.photo is None
+            and not msg.copy_message_id
+            and not msg.sticker
+        ):
             return None
+    if msg.sticker:
+        data = _json_call(token, "sendSticker", {
+            "chat_id": msg.chat_id,
+            "sticker": msg.sticker,
+        })
+        result = data.get("result") if isinstance(data, dict) else None
+        if isinstance(result, dict) and result.get("message_id"):
+            return int(result["message_id"])
+        return None
     # Premium user uploaded to staging channel → bot copies the document card.
     if msg.copy_from_chat_id is not None and msg.copy_message_id:
         payload: dict = {
@@ -270,8 +388,8 @@ def emit_telegram(token: str, msg: Outgoing) -> int | None:
             err = str(e).lower()
             if "message is not modified" in err:
                 return msg.edit_message_id
-            if "custom emoji" in err or "can't parse entities" in err or "unsupported" in err:
-                return -1
+            if _premium_rejected(err):
+                raise
             if msg.edit_message_id and (
                 "message to edit not found" in err or "message can't be edited" in err
             ):
@@ -371,6 +489,7 @@ def main() -> int:
         public_base=os.environ.get("STORE_BOT_PUBLIC_BASE") or "",
         data_root=root,
     )
+    bot.welcome_sticker = _welcome_sticker_id(token)
     offset = 0
     from delvek_boot import ipadecrypt_fetch  # noqa: WPS433
     from delvek_boot import ipatool_fetch  # noqa: WPS433
