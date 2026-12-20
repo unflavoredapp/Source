@@ -1056,6 +1056,29 @@ class TgStoreTests(unittest.TestCase):
             adam = _adam_from_testflight("https://testflight.apple.com/join/T5SHW9VQ")
         self.assertEqual(adam, "6477489729")
 
+    def test_delisted_name_uses_the_curated_directory(self) -> None:
+        from delvek_boot import delisted
+
+        with mock.patch.object(delisted, "itunes_listed", return_value=False), mock.patch.object(
+            delisted, "agzy_metadata", return_value={
+                "trackId": "6503940939",
+                "trackName": "Forward - 新视界",
+                "bundleId": "flux.inchmade.app",
+                "version": "1.3.18",
+            }
+        ), mock.patch.object(delisted, "agzy_search", return_value=[]):
+            hits = delisted.search_delisted("Forward")
+        self.assertEqual(hits[0]["trackId"], "6503940939")
+        self.assertEqual(hits[0]["bundleId"], "flux.inchmade.app")
+
+    def test_delisted_bundle_resolves_after_itunes_miss(self) -> None:
+        from delvek_boot.tgstore import resolve_store_adam
+
+        with mock.patch("delvek_boot.tgstore._adam_from_bundle", return_value=""), mock.patch(
+            "delvek_boot.delisted.adam_for_bundle", return_value="6503940939"
+        ):
+            self.assertEqual(resolve_store_adam("flux.inchmade.app"), "6503940939")
+
     def test_normalize_lore_payload(self) -> None:
         self.assertEqual(
             store_accounts.normalize_lore_payload("IL_AD7B1E_8A"),

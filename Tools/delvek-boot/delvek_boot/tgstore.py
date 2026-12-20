@@ -133,7 +133,12 @@ def resolve_store_adam(text: str) -> str:
     if tf:
         return _adam_from_testflight(raw)
     if _BUNDLE_RE.match(raw):
-        return _adam_from_bundle(raw)
+        adam = _adam_from_bundle(raw)
+        if adam:
+            return adam
+        from . import delisted
+
+        return delisted.adam_for_bundle(raw)
     return ""
 
 
@@ -145,9 +150,24 @@ def _adam_from_bundle(bundle_id: str) -> str:
     except Exception:
         return ""
     items = data.get("items") if isinstance(data, dict) else None
-    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+    if not isinstance(items, list):
         return ""
-    return str(items[0].get("trackId") or "").strip()
+    want = bundle_id.strip().lower()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("bundleId") or "").strip().lower() == want:
+            return str(item.get("trackId") or "").strip()
+    try:
+        data = api._itunes_store_search(bundle_id, country="us", limit=1)
+    except Exception:
+        return ""
+    items = data.get("items") if isinstance(data, dict) else None
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and str(item.get("bundleId") or "").strip().lower() == want:
+                return str(item.get("trackId") or "").strip()
+    return ""
 
 
 _TESTFLIGHT_APP_ID = "899247664"
@@ -843,11 +863,34 @@ def lookup_app_card(adam: str, country: str) -> dict:
     try:
         data = api.store_search(adam, country=(country or "us").lower(), limit=1)
     except Exception:
-        return {}
+        data = {}
     items = data.get("items") if isinstance(data, dict) else None
-    if not isinstance(items, list) or not items:
-        return {}
-    row = items[0] if isinstance(items[0], dict) else {}
+    want = "".join(ch for ch in str(adam or "") if ch.isdigit())
+    matched = []
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and str(item.get("trackId") or "").strip() == want:
+                matched.append(item)
+    if not matched:
+        from . import delisted
+
+        meta = delisted.metadata_for_adam(adam, country=country)
+        if not meta:
+            return {}
+        versions = lookup_app_versions(adam, country=country)
+        current = str(meta.get("version") or "").strip()
+        if not current and versions:
+            current = str(versions[0].get("versionString") or "").strip()
+        return {
+            "trackName": str(meta.get("trackName") or "").strip(),
+            "bundleId": str(meta.get("bundleId") or "").strip(),
+            "version": current,
+            "minimumOsVersion": "",
+            "trackViewUrl": f"https://apps.apple.com/app/id{adam}",
+            "versions": versions,
+            "artworkUrl": str(meta.get("artworkUrl") or "").strip(),
+        }
+    row = matched[0]
     versions = lookup_app_versions(adam, country=country)
     current = str(row.get("version") or "").strip()
     if not current and versions:
@@ -1691,7 +1734,10 @@ class StoreBot:
                 platform=platform_from_text(text),
             )
             return
-        self.emit(Outgoing(chat, "Send an App Store link, App ID, or Bundle ID."))
+        if text and not text.startswith("/"):
+            if self._offer_delisted(chat, text):
+                return
+        self.emit(Outgoing(chat, "Send an App Store link, App ID, Bundle ID, or delisted app name."))
 
     def handle_callback(self, msg: Incoming) -> None:
         """Handle inline version-picker taps and pagination."""
@@ -1933,6 +1979,27 @@ class StoreBot:
             version_string=label,
             platform=platform,
         )
+
+    def _offer_delisted(self, chat: int, query: str) -> bool:
+        from . import delisted
+
+        matches = delisted.search_delisted(query)
+        if not matches:
+            return False
+        if len(matches) == 1:
+            adam = str(matches[0].get("trackId") or "")
+            if not adam:
+                return False
+            self._offer_versions(chat, adam, country="US", source_url=query, platform="iphone")
+            return True
+        lines = ["Delisted apps:"]
+        for row in matches[:8]:
+            name = str(row.get("trackName") or "App")
+            adam = str(row.get("trackId") or "")
+            lines.append(f"{name} · {adam}")
+        lines.append("Send the App ID to pick one.")
+        self.emit(Outgoing(chat, "\n".join(lines)))
+        return True
 
     def _offer_versions(
         self,
