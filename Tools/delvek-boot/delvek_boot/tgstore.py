@@ -1197,8 +1197,6 @@ class StoreBot:
             "",
             f"{tg_status.custom_emoji('usa')} {usa}",
             "",
-            self._quota_line(chat, lang=lang),
-            "",
         ])
         if lang == "zh":
             lines.extend([
