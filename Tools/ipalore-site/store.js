@@ -235,7 +235,7 @@
         "<div class=\"shade\"></div>" +
         "<div class=\"banner-row\">" +
           "<div class=\"who\">" +
-            "<img data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
+            "<img id=\"detailIcon\" data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
             "<div><h1>" + esc(app.title || "App") + "</h1><p>" + esc(app.seller || "ipaLore") + "</p></div>" +
           "</div>" +
           "<div class=\"score\">" +
@@ -253,7 +253,7 @@
         : "") +
       "<div class=\"facts\">" +
         "<div class=\"fact\"><b>REGIONS</b><strong>US</strong><span>App Store</span></div>" +
-        "<div class=\"fact\"><b>SIZE</b><strong>" + esc(mb(app.size || app.storeSize)) + "</strong><span>MB</span></div>" +
+        "<div class=\"fact\"><b>SIZE</b><strong id=\"detailSize\">" + esc(mb(app.size || app.storeSize)) + "</strong><span>MB</span></div>" +
         "<div class=\"fact\"><b>STORE</b><strong>Apple</strong>" +
           (store ? "<a href=\"" + esc(store) + "\" rel=\"noopener\">Link</a>" : "<span>Link</span>") +
         "</div>" +
@@ -281,7 +281,7 @@
           "<pre class=\"decrypt-log\" id=\"versionLog\"></pre>" +
         "</div>" +
       "</div>" +
-      "<p class=\"library-add\"><button class=\"btn ghost\" id=\"libraryAdd\" type=\"button\">Add to library</button></p>";
+      "<p class=\"library-add\"><button class=\"library-icon\" id=\"libraryAdd\" type=\"button\" aria-label=\"Add to library\" title=\"Add to library\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-3.2L6 20V5a1 1 0 0 1 1-1z\"/></svg></button></p>";
     bindIconFallback(root);
     var banner = root.querySelector(".banner");
     if (banner && wash) banner.style.backgroundImage = "url(\"" + wash.replace(/"/g, "") + "\")";
@@ -313,6 +313,10 @@
     if (!box || !row) return;
     var versionLabel = $("detailVersion");
     if (versionLabel) versionLabel.textContent = row.versionString || "—";
+    var app = appVersionState.app || {};
+    if ($("detailSize")) $("detailSize").textContent = mb(row.size || app.size || app.storeSize);
+    var icon = $("detailIcon");
+    if (icon) icon.src = (row.icon && (String(row.icon).indexOf("https://") === 0 || String(row.icon).indexOf("/api/") === 0)) ? row.icon : iconOf(app);
     if (row.decrypted && safeFile(row.file)) {
       box.innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(row.file)) + "\">Download for free</a>";
       return;
@@ -355,7 +359,7 @@
     list.innerHTML = appVersionState.versions.slice(start, start + size).map(function (row) {
       var key = String(row.versionId || row.versionString);
       var on = key === appVersionState.selected ? " on" : "";
-      return "<button type=\"button\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\"><strong>" + esc(row.versionString) + "</strong><span>" + esc(versionNote(row)) + "</span></button>";
+      return "<button type=\"button\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\"><span class=\"version-copy\"><strong>" + esc(row.versionString) + "</strong><span>" + esc(versionNote(row)) + "</span></span><span class=\"version-check\" aria-hidden=\"true\">✓</span></button>";
     }).join("");
     list.querySelectorAll("button").forEach(function (button) {
       button.addEventListener("click", function () {
@@ -1117,7 +1121,11 @@
                 credentials: "same-origin",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ id: id, add: true })
-              }).then(function () { add.textContent = "Added to library"; });
+              }).then(function () {
+                add.classList.add("on");
+                add.setAttribute("aria-label", "Added to library");
+                add.setAttribute("title", "Added to library");
+              });
             });
           });
         }

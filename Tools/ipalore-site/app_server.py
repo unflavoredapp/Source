@@ -11,8 +11,11 @@ import os
 import re
 import secrets
 import socket
+import struct
 import threading
 import time
+import zipfile
+import zlib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -213,6 +216,8 @@ ICON_CACHE = DATA / "icon-cache.json"
 WEB_LOGIN_FILE = Path(os.environ.get("IPALORE_WEB_LOGIN") or (DATA / "web-login.json"))
 APPROVALS_FILE = Path(os.environ.get("IPALORE_APPROVALS") or (DATA / "decrypt-approvals.json"))
 STAFF_FILE = Path(os.environ.get("IPALORE_STAFF") or (DATA / "staff.json"))
+VERSION_SIZE_CACHE = Path(os.environ.get("IPALORE_VERSION_SIZES") or (DATA / "version-sizes.json"))
+VERSION_ICON_DIR = Path(os.environ.get("IPALORE_VERSION_ICONS") or (DATA / "version-icons"))
 WEB_LOGIN_SECRET = Path(os.environ.get("IPALORE_WEB_LOGIN_SECRET") or (DATA / "web-login-secret"))
 LOGIN_TTL_S = 10 * 60
 SESSION_TTL_S = 30 * 24 * 3600
@@ -899,6 +904,7 @@ def _decrypted_versions(app: dict) -> dict:
         found[version] = {
             "jobId": str(row.get("id") or ""),
             "file": file_url,
+            "size": int(row.get("size") or 0),
         }
     return found
 
@@ -922,6 +928,174 @@ def _user_app_requests(user: dict | None, app: dict) -> list:
     return out
 
 
+def _png_chunks(data: bytes):
+    pos = 8
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        kind = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + length]
+        yield kind, body
+        pos += 12 + length
+        if kind == b"IEND":
+            break
+
+
+def cgbi_png_to_png(data: bytes) -> bytes:
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return b""
+    parts = list(_png_chunks(data))
+    if not any(kind == b"CgBI" for kind, _body in parts):
+        return data
+    ihdr = next((body for kind, body in parts if kind == b"IHDR"), b"")
+    if len(ihdr) < 10:
+        return b""
+    width, height, bit_depth, color_type = struct.unpack(">IIBB", ihdr[:10])
+    if bit_depth != 8 or color_type not in (2, 6) or width <= 0 or height <= 0:
+        return b""
+    try:
+        raw = zlib.decompress(b"".join(body for kind, body in parts if kind == b"IDAT"), -15)
+    except zlib.error:
+        return b""
+    bpp = 4 if color_type == 6 else 3
+    stride = width * bpp
+    if len(raw) < height * (stride + 1):
+        return b""
+    rows = []
+    prev = bytearray(stride)
+    offset = 0
+    for _ in range(height):
+        filt = raw[offset]
+        scan = bytearray(raw[offset + 1:offset + 1 + stride])
+        offset += stride + 1
+        for i in range(stride):
+            left = scan[i - bpp] if i >= bpp else 0
+            up = prev[i]
+            up_left = prev[i - bpp] if i >= bpp else 0
+            if filt == 1:
+                scan[i] = (scan[i] + left) & 255
+            elif filt == 2:
+                scan[i] = (scan[i] + up) & 255
+            elif filt == 3:
+                scan[i] = (scan[i] + ((left + up) // 2)) & 255
+            elif filt == 4:
+                estimate = left + up - up_left
+                pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - up_left)
+                nearest = left if pa <= pb and pa <= pc else (up if pb <= pc else up_left)
+                scan[i] = (scan[i] + nearest) & 255
+            elif filt != 0:
+                return b""
+        if bpp == 4:
+            for i in range(0, stride, 4):
+                blue, green, red, alpha = scan[i:i + 4]
+                if alpha and alpha != 255:
+                    red = min(255, (red * 255) // alpha)
+                    green = min(255, (green * 255) // alpha)
+                    blue = min(255, (blue * 255) // alpha)
+                scan[i:i + 4] = bytes((red, green, blue, alpha))
+        else:
+            for i in range(0, stride, 3):
+                blue, green, red = scan[i:i + 3]
+                scan[i:i + 3] = bytes((red, green, blue))
+        rows.append(b"\x00" + bytes(scan))
+        prev = scan
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
+
+
+def version_icon_png(job_id: str) -> bytes:
+    job_id = str(job_id or "").strip()
+    if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
+        return b""
+    cached = VERSION_ICON_DIR / f"{job_id}.png"
+    try:
+        if cached.is_file() and cached.stat().st_size > 32:
+            return cached.read_bytes()
+    except OSError:
+        pass
+    artifact = ARTIFACTS_DIR / f"{job_id}.ipa"
+    try:
+        with zipfile.ZipFile(artifact) as archive:
+            names = [
+                name for name in archive.namelist()
+                if "/AppIcon" in name and name.lower().endswith(".png") and "__MACOSX" not in name
+            ]
+            if not names:
+                return b""
+            names.sort(key=lambda name: archive.getinfo(name).file_size, reverse=True)
+            raw = archive.read(names[0])
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return b""
+    png = cgbi_png_to_png(raw)
+    if not png:
+        return b""
+    try:
+        VERSION_ICON_DIR.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(png)
+    except OSError:
+        pass
+    return png
+
+
+def _parse_size(value: object) -> int:
+    if isinstance(value, (int, float)):
+        return int(value) if value > 0 else 0
+    text = str(value or "").strip().upper().replace(",", "")
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(B|KB|MB|GB)?", text)
+    if not match:
+        return 0
+    amount = float(match.group(1))
+    unit = match.group(2) or "B"
+    scale = {"B": 1, "KB": 1024, "MB": 1024 * 1024, "GB": 1024 * 1024 * 1024}[unit]
+    return int(amount * scale)
+
+
+def _version_sizes(track_id: str) -> dict:
+    track_id = str(track_id or "").strip()
+    if not track_id:
+        return {}
+    cache = load_json(VERSION_SIZE_CACHE, {})
+    if not isinstance(cache, dict):
+        cache = {}
+    row = cache.get(track_id)
+    now = int(time.time())
+    if isinstance(row, dict) and now - int(row.get("at") or 0) < 6 * 3600 and isinstance(row.get("sizes"), dict):
+        return {str(key): int(value) for key, value in row["sizes"].items() if int(value or 0) > 0}
+    sizes: dict[str, int] = {}
+    urls = [
+        "https://apis.bilin.eu.org/history/" + urllib.parse.quote(track_id),
+        "https://app.agzy.cn/searchVersion?appid=" + urllib.parse.quote(track_id),
+    ]
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "ipaLore/1.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                payload = json.loads(resp.read().decode() or "{}")
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+            continue
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            continue
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            version = str(item.get("bundle_version") or item.get("version") or "").strip()
+            size = _parse_size(item.get("size"))
+            if version and size and version not in sizes:
+                sizes[version] = size
+        if sizes:
+            break
+    if sizes:
+        cache[track_id] = {"at": now, "sizes": sizes}
+        try:
+            save_json(VERSION_SIZE_CACHE, cache)
+        except OSError:
+            pass
+    return sizes
+
+
 def app_versions_payload(app_id: str, user: dict | None) -> tuple:
     app = _library_row(app_id)
     if not app:
@@ -929,6 +1103,8 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
     track_id = str(app.get("trackId") or "").strip()
     store_versions = _store_versions(track_id) if track_id else []
     decrypted = _decrypted_versions(app)
+    sizes = _version_sizes(track_id)
+    store_icon = str(app.get("icon") or "")
     versions = []
     seen = set()
     for row in store_versions:
@@ -940,6 +1116,10 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
             continue
         seen.add(version)
         ready = decrypted.get(version) or {}
+        job_id = str(ready.get("jobId") or "")
+        icon = store_icon if row.get("isCurrent") else ""
+        if job_id.startswith("job_"):
+            icon = "/api/app/version-icon?job=" + urllib.parse.quote(job_id)
         versions.append({
             "versionString": version,
             "versionId": version_id,
@@ -947,11 +1127,14 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
             "isCurrent": bool(row.get("isCurrent")),
             "decrypted": bool(ready.get("file")),
             "file": str(ready.get("file") or ""),
-            "jobId": str(ready.get("jobId") or ""),
+            "jobId": job_id,
+            "size": int(ready.get("size") or sizes.get(version) or 0),
+            "icon": icon or store_icon,
         })
     for version, ready in decrypted.items():
         if version in seen:
             continue
+        job_id = str(ready.get("jobId") or "")
         versions.append({
             "versionString": version,
             "versionId": "",
@@ -959,7 +1142,9 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
             "isCurrent": False,
             "decrypted": True,
             "file": ready.get("file") or "",
-            "jobId": ready.get("jobId") or "",
+            "jobId": job_id,
+            "size": int(ready.get("size") or sizes.get(version) or 0),
+            "icon": ("/api/app/version-icon?job=" + urllib.parse.quote(job_id)) if job_id.startswith("job_") else store_icon,
         })
     signed_in = bool(user and user.get("id"))
     return 200, {
@@ -2464,6 +2649,19 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/apps", "/apps"):
             apps = library_apps()
             return self._json(200, {"apps": apps, "count": len(apps)})
+        if path in ("/api/app/version-icon",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            png = version_icon_png(qs.get("job", [""])[0])
+            if not png:
+                return self._json(404, {"error": "not found"})
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(png)
+            return
         if path in ("/api/app/versions",):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             user = current_web_user(self)
