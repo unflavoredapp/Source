@@ -607,6 +607,11 @@ button, input { font: inherit; }
   cursor: pointer;
 }
 .version-list button span { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.version-list button.on { outline: 2px solid var(--blue); }
+.app-versions { margin-top: 22px; }
+.app-versions h2 { margin: 0 0 8px; font-size: 20px; font-weight: 500; }
+.app-versions .download { margin-top: 14px; }
+button.download { width: 100%; border: 0; cursor: pointer; }
 .decrypt-run { margin-top: 22px; }
 .decrypt-icon { width: 72px; height: 72px; border-radius: 16px; object-fit: cover; background: #1c1c1e; }
 .decrypt-name { margin: 10px 0 12px; font-size: 16px; }
