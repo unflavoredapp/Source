@@ -75,6 +75,8 @@ class TgUserSendTests(unittest.TestCase):
     def test_card_caption_and_name(self) -> None:
         name = branded_ipa_name(app_name="Star Desk", version="1.6.1", fallback="x.ipa")
         self.assertIn("Star_Desk_v1.6.1-", name)
+        tv_name = branded_ipa_name(app_name="YouTube", version="4.54.01", fallback="x.ipa", platform="tvOS")
+        self.assertIn("YouTube_tvOS_v4.54.01-", tv_name)
         self.assertTrue(name.endswith(".ipa"))
         caption = result_card_caption(
             bundle_id="com.stardesk",
@@ -86,6 +88,14 @@ class TgUserSendTests(unittest.TestCase):
         self.assertIn("📁", caption)
         self.assertIn("com.stardesk", caption)
         self.assertIn("Version: 1.6.1 · 15.0+", caption)
+        tv_caption = result_card_caption(
+            bundle_id="com.google.ios.youtube",
+            version="4.54.01",
+            min_os="",
+            store_url="",
+            platform="tvOS",
+        )
+        self.assertIn("tvOS", tv_caption)
         self.assertIn("App Store Link", caption)
         with mock.patch.dict(os.environ, {"STORE_BOT_OPEN": "0"}, clear=False):
             kb = result_card_keyboard()
