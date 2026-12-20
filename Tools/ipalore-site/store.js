@@ -265,10 +265,11 @@
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
       "</div>" +
       "<div class=\"app-versions\">" +
-        "<h2>Versions</h2>" +
-        "<p class=\"hint left\" id=\"versionQuota\">Loading versions…</p>" +
-        "<div class=\"version-list\" id=\"appVersionList\"></div>" +
-        "<div class=\"pager\" id=\"appVersionPager\"></div>" +
+        "<button class=\"version-drop\" id=\"versionDrop\" type=\"button\" aria-expanded=\"false\" aria-controls=\"appVersionList\">" +
+          "<span class=\"version-drop-label\"><strong>Versions</strong><small id=\"versionQuota\">Loading versions…</small></span>" +
+          "<span class=\"version-drop-value\"><span id=\"versionDropNumber\">" + esc(app.version || "—") + "</span><span class=\"version-chevron\" aria-hidden=\"true\"></span></span>" +
+        "</button>" +
+        "<div class=\"version-menu\" id=\"appVersionList\" hidden></div>" +
         "<div id=\"versionAction\">" +
           (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
         "</div>" +
@@ -348,36 +349,44 @@
     if (button) button.addEventListener("click", function () { startAppVersion(row); });
   }
 
+  function setVersionMenu(open) {
+    var list = $("appVersionList");
+    var drop = $("versionDrop");
+    if (!list || !drop) return;
+    list.hidden = !open;
+    drop.setAttribute("aria-expanded", open ? "true" : "false");
+    drop.classList.toggle("open", open);
+    if (open) {
+      var selected = list.querySelector("button.on");
+      if (selected) selected.scrollIntoView({ block: "nearest" });
+    }
+  }
+
   function renderAppVersionPage() {
     var list = $("appVersionList");
-    var pager = $("appVersionPager");
     if (!list) return;
-    var size = 8;
-    var pages = Math.max(1, Math.ceil(appVersionState.versions.length / size));
-    if (appVersionState.page > pages) appVersionState.page = pages;
-    var start = (appVersionState.page - 1) * size;
-    list.innerHTML = appVersionState.versions.slice(start, start + size).map(function (row) {
-      var key = String(row.versionId || row.versionString);
+    var row = selectedVersion();
+    if ($("versionDropNumber")) $("versionDropNumber").textContent = row ? row.versionString : "—";
+    list.innerHTML = appVersionState.versions.map(function (item) {
+      var key = String(item.versionId || item.versionString);
       var on = key === appVersionState.selected ? " on" : "";
-      return "<button type=\"button\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\"><span class=\"version-copy\"><strong>" + esc(row.versionString) + "</strong><span>" + esc(versionNote(row)) + "</span></span><span class=\"version-check\" aria-hidden=\"true\">✓</span></button>";
+      var note = item.decrypted ? "Decrypted" : versionNote(item);
+      return "<button type=\"button\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\"><span class=\"version-copy\"><strong>" + esc(item.versionString) + "</strong><span>" + esc(note) + "</span></span><span class=\"version-check\" aria-hidden=\"true\">✓</span></button>";
     }).join("");
     list.querySelectorAll("button").forEach(function (button) {
       button.addEventListener("click", function () {
         appVersionState.selected = button.getAttribute("data-version") || "";
         renderAppVersionPage();
         paintVersionAction();
+        setVersionMenu(false);
       });
     });
-    if (pager) {
-      pager.hidden = appVersionState.versions.length <= size;
-      pager.innerHTML =
-        (appVersionState.page > 1 ? "<button type=\"button\" id=\"appVersionPrev\">‹</button>" : "") +
-        "<span>Page " + appVersionState.page + " of " + pages + "</span>" +
-        (appVersionState.page < pages ? "<button type=\"button\" id=\"appVersionNext\">›</button>" : "");
-      var prev = $("appVersionPrev");
-      var next = $("appVersionNext");
-      if (prev) prev.addEventListener("click", function () { appVersionState.page -= 1; renderAppVersionPage(); });
-      if (next) next.addEventListener("click", function () { appVersionState.page += 1; renderAppVersionPage(); });
+    var drop = $("versionDrop");
+    if (drop && !drop.getAttribute("data-bound")) {
+      drop.setAttribute("data-bound", "1");
+      drop.addEventListener("click", function () {
+        setVersionMenu(list.hidden);
+      });
     }
     paintVersionAction();
   }
@@ -394,8 +403,6 @@
           || appVersionState.versions.filter(function (row) { return row.decrypted; })[0]
           || appVersionState.versions[0];
         appVersionState.selected = current ? String(current.versionId || current.versionString) : "";
-        var index = appVersionState.versions.indexOf(current);
-        if (index >= 0) appVersionState.page = Math.floor(index / 8) + 1;
         if ($("versionQuota")) {
           $("versionQuota").textContent = appVersionState.versions.length
             ? (appVersionState.versions.length + " versions")
