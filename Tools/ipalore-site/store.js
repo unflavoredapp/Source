@@ -33,6 +33,8 @@
     "Weather": "M7 16a4 4 0 1 1 1-7.8A5 5 0 0 1 18 10a3.5 3.5 0 0 1 0 7H7z",
     "Magazines & Newspapers": "M7 5h11v15H7zM4 7v13h11M10 9h5M10 12h5"
   };
+  var HOME_ICON = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M4 11.5L12 4l8 7.5V20H4zM9.5 20v-6h5v6\"/></svg>";
+  var LOGIN_ICON = "<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/><circle cx=\"12\" cy=\"10\" r=\"3\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" d=\"M6.8 18.2c1.4-2.2 3.1-3.2 5.2-3.2s3.8 1 5.2 3.2\"/></svg>";
   var PAGE_SIZE = 24;
   var apps = [];
 
@@ -183,7 +185,7 @@
     var crumbs = $("crumbs");
     if (crumbs) {
       crumbs.innerHTML =
-        "<a href=\"/\" aria-label=\"Home\">⌂</a><span>›</span>" +
+        "<a href=\"/\" aria-label=\"Home\">" + HOME_ICON + "</a><span>›</span>" +
         "<a href=\"/apps\">Applications</a>" +
         (genre ? "<span>›</span><span class=\"here\">" + esc(genre) + "</span>" : "") +
         (q ? "<span>›</span><span class=\"here\">" + esc(q) + "</span>" : "");
@@ -248,7 +250,7 @@
     var crumbs = $("crumbs");
     if (crumbs) {
       crumbs.innerHTML =
-        "<a href=\"/\" aria-label=\"Home\">⌂</a><span>›</span>" +
+        "<a href=\"/\" aria-label=\"Home\">" + HOME_ICON + "</a><span>›</span>" +
         "<a href=\"/apps\">Applications</a>" +
         (genre ? "<span>›</span><a href=\"/apps?genre=" + encodeURIComponent(genre) + "\">" + esc(genre) + "</a>" : "") +
         "<span>›</span><span class=\"here\">" + esc(app.title || "App") + "</span>";
@@ -594,7 +596,8 @@
       }
       if (!user) {
         link.href = "/login";
-        link.textContent = "Login";
+        link.setAttribute("aria-label", "Login");
+        link.innerHTML = LOGIN_ICON;
         return;
       }
       var button = document.createElement("button");
