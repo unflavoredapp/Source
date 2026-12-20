@@ -63,6 +63,22 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertTrue(app_server._request_ready({"jobId": "job_ready1"}, app_server._decrypt_jobs()))
         self.assertFalse(app_server._request_ready({"jobId": "job_failed"}, app_server._decrypt_jobs()))
         self.assertFalse(app_server._request_ready({"jobId": "job_missing"}, app_server._decrypt_jobs()))
+        jobs = app_server._decrypt_jobs()
+        self.assertFalse(app_server._request_can_retry({
+            "jobId": "job_ready1",
+            "versionId": "1",
+            "query": "YouTube",
+        }, jobs))
+        self.assertTrue(app_server._request_can_retry({
+            "jobId": "job_failed",
+            "versionString": "1.0",
+            "query": "YouTube",
+        }, jobs))
+        self.assertTrue(app_server._request_can_retry({
+            "jobId": "job_gone",
+            "versionId": "9",
+            "adamId": "544007664",
+        }, jobs))
 
     def test_channel_filename_becomes_a_clean_title(self) -> None:
         self.assertEqual(
