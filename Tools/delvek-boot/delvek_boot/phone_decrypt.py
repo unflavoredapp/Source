@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import shutil
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Callable
 
@@ -230,6 +232,25 @@ def _with_api_env(fn: Callable[[], object], *, code: str | None = None) -> objec
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = val
+
+
+def _ipa_version(path: Path | None) -> str:
+    if path is None or not Path(path).is_file():
+        return ""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = [
+                name for name in archive.namelist()
+                if name.startswith("Payload/") and name.endswith(".app/Info.plist") and name.count("/") == 2
+            ]
+            if not names:
+                return ""
+            info = plistlib.loads(archive.read(names[0]))
+    except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError):
+        return ""
+    if not isinstance(info, dict):
+        return ""
+    return str(info.get("CFBundleShortVersionString") or "").strip()
 
 
 def latest_version(adam_id: str, *, code: str | None = None) -> tuple[str, str]:
@@ -595,7 +616,11 @@ def decrypt(
         )
     evid = "".join(ch for ch in str(version_id or "") if ch.isdigit())
     vstr = str(version_string or "").strip()
-    if not evid and not ctl:
+    ipa_version = _ipa_version(encrypted_ipa) if encrypted_ipa is not None else ""
+    if not vstr and ipa_version:
+        # Keep the version inside the IPA. The iPhone catalog version is often different.
+        vstr = ipa_version
+    if not evid and not ctl and not ipa_version:
         evid, latest_label = latest_version(adam, code=license_code)
         if not vstr:
             vstr = latest_label

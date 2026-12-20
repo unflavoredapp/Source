@@ -332,6 +332,16 @@ class TgStoreTests(unittest.TestCase):
                             4,
                             "https://apps.apple.com/us/app/example/id389801252",
                         ))
+                        picks = [m for m in out if m.reply_markup and not m.edit_message_id]
+                        self.assertEqual(len(picks), 1)
+                        self.assertIn("Pick a version", picks[0].text or "")
+                        kb = picks[0].reply_markup["inline_keyboard"]
+                        bot.handle_callback(Incoming(
+                            3,
+                            5,
+                            "",
+                            callback_data=kb[0][0]["callback_data"],
+                        ))
             self.assertEqual(got["adam"], "389801252")
             self.assertEqual(got["version_id"], "10")
             self.assertEqual(got["account_id"], store_accounts.account_slug("ops@icloud.com"))

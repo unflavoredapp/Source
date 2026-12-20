@@ -519,9 +519,10 @@ def download(
     ]
     if evid:
         args.extend(["--external-version-id", evid])
-    plat = str(platform or "").strip().lower()
-    if plat and plat not in ("iphone", "ios"):
-        args.extend(["--platform", plat])
+    plat = str(platform or "iphone").strip().lower() or "iphone"
+    if plat in ("ios",):
+        plat = "iphone"
+    args.extend(["--platform", plat])
     if purchase:
         args.append("--purchase")
     code_rc, blob = _run(
