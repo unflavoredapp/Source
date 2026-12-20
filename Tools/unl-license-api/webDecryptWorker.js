@@ -5,6 +5,7 @@
  * Mounted into the ipaLore license API — FairPlay phone worker + web decrypt jobs.
  */
 const deviceActions = require('./deviceActions');
+const { spawn } = require('child_process');
 
 module.exports = function mountWebDecryptWorker(deps) {
   const {
@@ -1010,7 +1011,10 @@ module.exports = function mountWebDecryptWorker(deps) {
     const vpsOwned = body.vpsOwned === true || body.vpsOwned === '1'
       || body.delivery === 'vps' || Boolean(encryptedIpaUrl)
       || decryptVia === 'appstorectl';
-    const queueLabel = `Queued · ${trackName || adamId}`
+    // Website jobs download on the VPS first, same as the Telegram bot.
+    // The phone must not claim until that encrypted IPA is staged.
+    const webVpsFetch = !vpsOwned && decryptVia !== 'appstorectl';
+    const queueLabel = (webVpsFetch ? `VPS downloading · ${trackName || adamId}` : `Queued · ${trackName || adamId}`)
       + (versionString ? ` · ${versionString}` : '')
       + (versionId && versionId !== 'ctl' ? ` · evid ${versionId}` : '')
       + (decryptVia === 'appstorectl' ? ' · AppStoreCTL' : '')
@@ -1020,8 +1024,8 @@ module.exports = function mountWebDecryptWorker(deps) {
       id,
       code,
       type: 'decrypt',
-      status: 'pending',
-      phase: 'queued',
+      status: webVpsFetch ? 'preparing' : 'pending',
+      phase: webVpsFetch ? 'downloading' : 'queued',
       source: 'web',
       checkpoint: {},
       meta: {
@@ -1034,12 +1038,13 @@ module.exports = function mountWebDecryptWorker(deps) {
         encryptedIpaUrl: encryptedIpaUrl || null,
         vpsOwned: vpsOwned || null,
         decryptVia: decryptVia || null,
-        web: true
+        web: true,
+        webVpsFetch: webVpsFetch || null
       },
       history: [{
         at: now,
-        phase: 'queued',
-        status: 'pending',
+        phase: webVpsFetch ? 'downloading' : 'queued',
+        status: webVpsFetch ? 'preparing' : 'pending',
         message: queueLabel
       }],
       createdAt: now,
@@ -1054,8 +1059,12 @@ module.exports = function mountWebDecryptWorker(deps) {
       meta: { jobId: id, adamId, versionId, source: 'web' }
     });
     saveDb(db);
-    // Nudge any phone SSE wake listeners so claim is near-instant.
-    wakePendingJobListeners(code, { jobId: id, reason: 'queued' });
+    if (webVpsFetch) {
+      startWebVpsFetch(job);
+    } else {
+      // Nudge any phone SSE wake listeners so claim is near-instant.
+      wakePendingJobListeners(code, { jobId: id, reason: 'queued' });
+    }
     res.status(201).json({
       ok: true,
       job: publicJobView(job),
@@ -1232,6 +1241,59 @@ module.exports = function mountWebDecryptWorker(deps) {
    * VPS/bot stages the encrypted IPA for a queued job (same-host store-bot or HTTP PUT).
    * Auth: job owner license OR admin token.
    */
+  function startWebVpsFetch(job) {
+    const script = String(process.env.WEB_VPS_FETCH || '/opt/ipalore/store-bot/delvek_boot/web_vps_fetch.py');
+    const adam = String((job.meta && job.meta.adamId) || '').replace(/\D/g, '');
+    const evid = String((job.meta && job.meta.versionId) || '').trim();
+    const fail = (message) => {
+      const db = loadDb();
+      const row = db.jobs[job.id];
+      if (!row) return;
+      row.status = 'failed';
+      row.phase = 'failed';
+      row.error = message;
+      row.updatedAt = new Date().toISOString();
+      row.history = Array.isArray(row.history) ? row.history : [];
+      row.history.push({ at: row.updatedAt, phase: 'failed', status: 'failed', message });
+      saveDb(db);
+    };
+    if (!adam || !evid) {
+      fail('VPS download needs an App Store id and version');
+      return;
+    }
+    const child = spawn('python3', [script, job.id, adam, evid], {
+      detached: true,
+      stdio: 'ignore',
+      env: process.env
+    });
+    child.on('error', (err) => fail('Could not start VPS download: ' + String(err && err.message || err)));
+    child.unref();
+  }
+
+  app.post(['/v1/jobs/:id/vps-fail', '/jobs/:id/vps-fail'], (req, res) => {
+    if (typeof authAdmin !== 'function' || !authAdmin(req)) {
+      return res.status(401).json({ error: 'unauthorized' });
+    }
+    const id = String(req.params.id || '').trim();
+    const db = loadDb();
+    const job = db.jobs[id];
+    if (!job) return res.status(404).json({ error: 'job_not_found' });
+    const message = String((req.body && (req.body.error || req.body.message)) || 'VPS Store download failed').slice(0, 400);
+    job.status = 'failed';
+    job.phase = 'failed';
+    job.error = message;
+    job.updatedAt = new Date().toISOString();
+    job.history = Array.isArray(job.history) ? job.history : [];
+    job.history.push({
+      at: job.updatedAt,
+      phase: 'failed',
+      status: 'failed',
+      message
+    });
+    saveDb(db);
+    return res.json({ ok: true, job: publicJobView(job) });
+  });
+
   app.put(['/v1/jobs/:id/encrypted', '/jobs/:id/encrypted'], (req, res) => {
     const id = String(req.params.id || '').trim();
     const db = loadDb();
@@ -1262,6 +1324,17 @@ module.exports = function mountWebDecryptWorker(deps) {
         job.meta.encryptedBytes = bytes;
         job.meta.vpsOwned = true;
         job.meta.encryptedPath = `/v1/jobs/${id}/encrypted`;
+        if (job.status === 'preparing') {
+          job.status = 'pending';
+          job.phase = 'queued';
+          job.history = Array.isArray(job.history) ? job.history : [];
+          job.history.push({
+            at: new Date().toISOString(),
+            phase: 'queued',
+            status: 'pending',
+            message: 'VPS staged encrypted IPA · waiting for phone'
+          });
+        }
         job.updatedAt = new Date().toISOString();
         saveDb(db);
         wakePendingJobListeners(job.code, { jobId: id, reason: 'encrypted_staged' });
