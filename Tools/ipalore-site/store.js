@@ -262,7 +262,7 @@
         "<p><small>Version</small><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
         "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
-        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/ipalore-icon.png\" alt=\"\"><strong>ipaLore</strong></span></p>" +
+        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
       "</div>" +
       "<div class=\"app-versions\">" +
         "<h2>Versions</h2>" +
