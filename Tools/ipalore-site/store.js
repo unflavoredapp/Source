@@ -6,8 +6,40 @@
     "Health & Fitness", "News", "Reference", "Catalogs", "Books",
     "Medical", "Developer Tools", "Graphics & Design", "Weather", "Magazines & Newspapers"
   ];
+  var CATEGORY_SYMBOLS = {
+    "Entertainment": "M4 7h16v10H4zM9 17v2h6v-2",
+    "Productivity": "M5 6h14v12H5zM8 10h8M8 14h5",
+    "Business": "M8 8V6h8v2M4 8h16v11H4z",
+    "Music": "M9 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm8-2a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM11 16V6l8-2v10",
+    "Finance": "M4 16l5-5 4 3 7-8M4 19h16",
+    "Education": "M3 10l9-4 9 4-9 4-9-4zm3 3v4c3 2 9 2 12 0v-4",
+    "Photo & Video": "M4 8h4l2-2h4l2 2h4v11H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+    "Social Networking": "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-3 2.5-5 5-5s5 2 5 5M11 19c.4-2.2 2.2-4 5-4s4.6 1.8 5 4",
+    "Lifestyle": "M12 20s-7-4.4-7-9.2C5 8 6.8 6.4 9 6.4c1.3 0 2.4.6 3 1.6.6-1 1.7-1.6 3-1.6 2.2 0 4 1.6 4 4.4C19 15.6 12 20 12 20z",
+    "Utilities": "M14 5l5 5-3 1-2 5-2-2-5 2 1-3-5-5 3-1 2-5 2 2z",
+    "Shopping": "M6 8h12l-1 12H7L6 8zm3 0V7a3 3 0 0 1 6 0v1",
+    "Navigation": "M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+    "Travel": "M3 13l18-7-4 8 2 5-4-2-3 4-1-5-5-1 4-3-7-1z",
+    "Sports": "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0 0c2-3 2-15 0-18m0 18c-2-3-2-15 0-18M4 9h16M4 15h16",
+    "Food & Drink": "M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M16 3c2 2 2 5 0 7v11",
+    "Health & Fitness": "M12 20s-7-4.4-7-9.2C5 8 6.8 6.4 9 6.4c1.3 0 2.4.6 3 1.6.6-1 1.7-1.6 3-1.6 2.2 0 4 1.6 4 4.4C19 15.6 12 20 12 20zM8 12h2l1-2 2 4 1-2h2",
+    "News": "M5 5h11v14H5zM16 8h3v11h-3M8 9h5M8 12h5M8 15h3",
+    "Reference": "M6 4h9a3 3 0 0 1 3 3v13H9a3 3 0 0 0-3 3V4zm0 0v16",
+    "Catalogs": "M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z",
+    "Books": "M5 5h4v14H5zm5 0h4v14h-4zm5 1h4v13h-4z",
+    "Medical": "M12 4v16M4 12h16",
+    "Developer Tools": "M8 8l-4 4 4 4M16 8l4 4-4 4M13 6l-2 12",
+    "Graphics & Design": "M4 17l6-6 3 3 7-8M4 20h16",
+    "Weather": "M7 16a4 4 0 1 1 1-7.8A5 5 0 0 1 18 10a3.5 3.5 0 0 1 0 7H7z",
+    "Magazines & Newspapers": "M6 4h12v16H6zM9 8h6M9 11h6M9 14h4"
+  };
   var PAGE_SIZE = 24;
   var apps = [];
+
+  function categorySymbol(name) {
+    var path = CATEGORY_SYMBOLS[name] || "M5 5h14v14H5z";
+    return "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"" + path + "\"/></svg>";
+  }
 
   function $(id) { return document.getElementById(id); }
   function esc(value) {
@@ -161,7 +193,7 @@
       chips.hidden = !!genre || !!q;
       chips.innerHTML = CATEGORIES.map(function (name) {
         var href = "/apps?genre=" + encodeURIComponent(name);
-        return "<a href=\"" + href + "\">" + esc(name) + "</a>";
+        return "<a href=\"" + href + "\">" + categorySymbol(name) + "<span>" + esc(name) + "</span></a>";
       }).join("");
     }
     var grid = $("grid");
