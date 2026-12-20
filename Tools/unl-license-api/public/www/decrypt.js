@@ -1622,22 +1622,22 @@ function render(opts = {}) {
   const delvekBot = brand === 'delvek';
   const teamBrowse = decryptTeam || delvekBot || ipalore;
   const pageTitle = ipalore
-    ? 'Decrypt · ipaLore'
+    ? 'Web decrypt · iFetch'
     : (delvekBot
       ? 'Decrypt · Delvek.bot'
       : (decryptTeam ? 'Decrypt · Decrypt.team' : 'Decrypt · AirShare.lol'));
   const brandHtml = ipalore
-    ? 'ipa<span>Lore</span>'
+    ? 'i<span>Fetch</span>'
     : (delvekBot
       ? 'DELvEK<span>.bot</span>'
       : (decryptTeam ? 'Decrypt<span>.team</span>' : 'Air<span>Share</span>.lol'));
   const editionLabel = ipalore
-    ? 'ipaLore.com'
+    ? 'iFetch web decrypt'
     : (delvekBot
       ? 'Delvek.bot edition'
       : (decryptTeam ? 'Decrypt.team edition' : 'AirShare edition'));
   const poweredBy = ipalore
-    ? 'Powered by ipaLore.com'
+    ? 'iFetch · ipaLore.com'
     : (delvekBot
       ? 'Powered by Delvek.bot'
       : (decryptTeam ? 'Powered by Decrypt.Team' : 'Powered by AirShare.lol'));
@@ -1657,16 +1657,30 @@ body {
     : '';
   const markHtml = decryptTeam
     ? '<img src="/assets/decrypt-team-logo.png?v=8" width="42" height="42" alt="Decrypt.team" />'
-    : MARK_SVG;
+    : (ipalore
+      ? '<img src="/icon.png?v=ifetch" width="42" height="42" alt="iFetch" />'
+      : MARK_SVG);
   const logBrandHtml = snailBrandHtml({ brand: ipalore ? 'ipalore' : brand });
   const logBrandJson = JSON.stringify(logBrandHtml);
+  const phoneReadyHelp = ipalore
+    ? `<details>
+          <summary>Keep the phone ready</summary>
+          <p>Leave ipaLore open on Wi‑Fi until this page says the IPA is ready. The phone has to stay awake to decrypt and send the file back.</p>
+        </details>`
+    : '';
   const heroHtml = ipalore
     ? `
       <header class="team-hero">
-        <div class="delvek-hero-mark" aria-hidden="true">${MARK_SVG}</div>
-        <h1 class="delvek-hero-title">ipa<span>Lore</span></h1>
-        <p>Search any App Store app — FairPlay decrypt on your phone. No Apple ID on the site.</p>
-      </header>`
+        <img class="ifetch-logo" src="/icon.png?v=ifetch" width="112" height="112" alt="" />
+        <p class="ifetch-kicker">Beta</p>
+        <h1 class="delvek-hero-title">Web <span>decrypt</span></h1>
+        <p>Search an App Store app. Our servers download it, your phone decrypts it, and you save the IPA here.</p>
+      </header>
+      <ol class="how-steps">
+        <li><strong>Download</strong><span>We fetch the package on our servers.</span></li>
+        <li><strong>Decrypt</strong><span>Your phone strips FairPlay.</span></li>
+        <li><strong>Save</strong><span>Download the finished IPA.</span></li>
+      </ol>`
     : (decryptTeam
     ? `
       <header class="team-hero">
@@ -1687,9 +1701,10 @@ body {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>${pageTitle}</title>
-  <meta name="description" content="Search any App Store app, open its detail page, decrypt on your phone, and download the IPA." />
-  <meta name="theme-color" content="${themeColor}" />
+  <meta name="description" content="${ipalore ? 'Search an App Store app, decrypt it with iFetch, and download the IPA.' : 'Search any App Store app, open its detail page, decrypt on your phone, and download the IPA.'}" />
+  <meta name="theme-color" content="${ipalore ? '#000000' : themeColor}" />
   ${decryptTeam ? '<link rel="icon" type="image/png" href="/assets/decrypt-team-favicon.png?v=8" />' : ''}
+  ${ipalore ? '<link rel="icon" type="image/png" href="/icon.png?v=ifetch" />' : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
@@ -1705,11 +1720,91 @@ body {
   text-align: center;
 }
 .delvek-hero-title span { color: #38f259; }
+${ipalore ? `
+:root { --bg: #000; --ink: #f3f3f3; --muted: #8d8d8d; --accent: #39ff8a; --line: rgba(255,255,255,0.1); }
+html, body { background: #000 !important; }
+body {
+  background: #000 !important;
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+}
+.decrypt.ifetch-web .top { background: rgba(0,0,0,0.82); }
+.decrypt.ifetch-web .home-link {
+  position: absolute;
+  left: 16px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.decrypt.ifetch-web .home-link:hover { color: #fff; }
+.decrypt.ifetch-web .top .mark { width: 32px; height: 32px; border-radius: 8px; }
+.decrypt.ifetch-web .team-hero img.ifetch-logo {
+  width: min(112px, 30vw);
+  height: auto;
+  display: block;
+}
+.decrypt.ifetch-web .ifetch-kicker {
+  margin: 0;
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.decrypt.ifetch-web .delvek-hero-title { font-size: clamp(2.2rem, 10vw, 3.2rem); }
+.decrypt.ifetch-web .delvek-hero-title span { color: var(--accent); }
+.decrypt.ifetch-web .how-steps {
+  list-style: none;
+  margin: 4px 0 18px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.decrypt.ifetch-web .how-steps li {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #101012;
+  padding: 12px 10px;
+  text-align: left;
+}
+.decrypt.ifetch-web .how-steps strong {
+  display: block;
+  color: #fff;
+  font-size: 0.82rem;
+  margin-bottom: 4px;
+}
+.decrypt.ifetch-web .how-steps span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+.decrypt.ifetch-web .search-panel .btn { color: #04140a; }
+.decrypt.ifetch-web input:focus {
+  outline: 2px solid rgba(57,255,138,0.45);
+}
+.decrypt.ifetch-web .app:hover {
+  border-color: rgba(57,255,138,0.55);
+  background: rgba(57,255,138,0.08);
+}
+.decrypt.ifetch-web .pill {
+  background: rgba(57,255,138,0.14);
+  color: var(--accent);
+}
+@media (max-width: 640px) {
+  .decrypt.ifetch-web .how-steps { grid-template-columns: 1fr; }
+  .decrypt.ifetch-web .home-link { left: 14px; }
+}
+` : ''}
 </style>
 </head>
 <body>
-  <main class="decrypt${teamBrowse ? ' team-browse' : ''}" id="decryptMain">
+  <main class="decrypt${teamBrowse ? ' team-browse' : ''}${ipalore ? ' ifetch-web' : ''}" id="decryptMain">
     <div class="top">
+      ${ipalore ? '<a class="home-link" href="/">ipaLore</a>' : ''}
       <div class="mark">${markHtml}</div>
       <div class="brand">${brandHtml}</div>
     </div>
@@ -1722,19 +1817,22 @@ body {
           <input id="query" type="search" placeholder="${teamBrowse ? 'Search App Store apps' : 'App name or App Store URL'}" autocomplete="off" />
           <button class="btn" id="searchBtn" type="button">Search</button>
         </div>
-        <p class="hint">${teamBrowse
+        <p class="hint">${ipalore
+    ? 'Tap an app, pick a version, then decrypt. Keep ipaLore open on the phone.'
+    : (teamBrowse
     ? 'Tap an app for versions and decrypt.'
-    : 'Shows matching apps — tap one for the full detail page, versions, and decrypt.'}</p>
+    : 'Shows matching apps — tap one for the full detail page, versions, and decrypt.')}</p>
         <div id="searchErr" class="err" hidden></div>
       </div>
       <div id="apps" class="apps" hidden></div>
       <div class="history-panel" id="historyPanel" hidden>
         <h3>Recent decrypts</h3>
         <ul class="history-list" id="historyList"></ul>
-        <p class="history-empty" id="historyEmpty" hidden>No jobs yet for this phone license.</p>
+        <p class="history-empty" id="historyEmpty" hidden>${ipalore ? 'No decrypts yet.' : 'No jobs yet for this phone license.'}</p>
       </div>
       <div class="help-panel" id="helpPanel">
-        <h3>Help</h3>
+        <h3>${ipalore ? 'If something fails' : 'Help'}</h3>
+        ${phoneReadyHelp}
         <details>
           <summary>FairPlay ticket mismatch</summary>
           <p>Sign into the system App Store with the Apple ID that downloaded the app (App Store → profile → Media &amp; Purchases), complete the side-button confirm if prompted, then decrypt again. Family Sharing and a different storefront are common causes.</p>
@@ -1841,33 +1939,33 @@ body {
                 <li data-stage="prepare">
                   <span class="mark" aria-hidden="true"></span>
                   <span class="stage-copy">
-                    <span class="stage-title">Prepare</span>
-                    <span class="stage-sub">Queue &amp; download package</span>
+                    <span class="stage-title">${ipalore ? 'Download' : 'Prepare'}</span>
+                    <span class="stage-sub">${ipalore ? 'Our servers fetch the package' : 'Queue &amp; download package'}</span>
                   </span>
                 </li>
                 <li data-stage="decrypt">
                   <span class="mark" aria-hidden="true"></span>
                   <span class="stage-copy">
                     <span class="stage-title">Decrypt</span>
-                    <span class="stage-sub">Strip FairPlay on device</span>
+                    <span class="stage-sub">${ipalore ? 'FairPlay decrypt on your phone' : 'Strip FairPlay on device'}</span>
                   </span>
                 </li>
                 <li data-stage="pack">
                   <span class="mark" aria-hidden="true"></span>
                   <span class="stage-copy">
-                    <span class="stage-title">Repackage</span>
-                    <span class="stage-sub">Build decrypted IPA</span>
+                    <span class="stage-title">${ipalore ? 'Package' : 'Repackage'}</span>
+                    <span class="stage-sub">${ipalore ? 'Build the decrypted IPA' : 'Build decrypted IPA'}</span>
                   </span>
                 </li>
                 <li data-stage="verify">
                   <span class="mark" aria-hidden="true"></span>
                   <span class="stage-copy">
-                    <span class="stage-title">Verify</span>
-                    <span class="stage-sub">Cryptid check &amp; upload</span>
+                    <span class="stage-title">${ipalore ? 'Ready' : 'Verify'}</span>
+                    <span class="stage-sub">${ipalore ? 'Check the IPA and send it back' : 'Cryptid check &amp; upload'}</span>
                   </span>
                 </li>
               </ul>
-              <p class="stages-note" id="stagesNote">You can leave this page — packaging finishes on the phone.</p>
+              <p class="stages-note" id="stagesNote">${ipalore ? 'Keep ipaLore open on the phone until the IPA is ready.' : 'You can leave this page — packaging finishes on the phone.'}</p>
             </div>
           </div>
           <div class="upload-meter" id="uploadMeter" hidden>
@@ -1945,6 +2043,7 @@ body {
   const isDecryptTeam = ${decryptTeam ? 'true' : 'false'};
   const isDelvekBot = ${delvekBot ? 'true' : 'false'};
   const isTeamBrowse = ${teamBrowse ? 'true' : 'false'};
+  const isIpalore = ${ipalore ? 'true' : 'false'};
   const POWERED_BY = ${JSON.stringify(poweredBy)};
   const browseView = $('browseView');
   const detailView = $('detailView');
@@ -1999,7 +2098,12 @@ body {
     String(opts.ownerCode || (delvekBot ? 'DB-EGXLBK-00' : (decryptTeam || ipalore ? '' : 'AS-A914F-5A4-51'))).trim().toUpperCase()
   )};
   const STAGE_ORDER = ['prepare', 'decrypt', 'pack', 'verify'];
-  const STAGE_LABELS = {
+  const STAGE_LABELS = isIpalore ? {
+    prepare: 'Downloading package',
+    decrypt: 'Decrypting on your phone',
+    pack: 'Packaging IPA',
+    verify: 'Sending IPA back'
+  } : {
     prepare: 'Preparing package',
     decrypt: 'Decrypting binary',
     pack: 'Repackaging IPA',
@@ -2740,7 +2844,7 @@ body {
     stagesPanel.hidden = true;
     stagesPct.textContent = '~0%';
     stagesFill.style.width = '0%';
-    setStagesNote({ text: 'Phone worker is handling this job.' });
+    setStagesNote({ text: isIpalore ? 'Our servers are starting the download.' : 'Phone worker is handling this job.' });
     setRunCardState('running');
     stagesList.querySelectorAll('li').forEach((li) => {
       li.classList.remove('done', 'active', 'failed');
@@ -2765,12 +2869,12 @@ body {
       if (/decrypt|fairplay|binary|extract|sinf/.test(blob)) return 1;
       return Math.max(0, STAGE_ORDER.indexOf(stagesActive));
     }
-    if (phase === 'verifying' || phase === 'uploaded' || /verif(y|ication)|cryptid check/.test(msg)) return 3;
+    if (phase === 'verifying' || phase === 'uploaded' || phase === 'ready_for_pull' || phase === 'pulling' || /verif(y|ication)|cryptid check|sending|grabbing/.test(msg)) return 3;
     if (phase === 'uploading' || phase === 'pack' || /upload|repack|pack/.test(msg)) return 2;
     // Prefer prepare while still downloading / queued — don't let "binary" in older
     // phase labels keep the checklist on Decrypt during App Store fetch.
     if (
-      status === 'pending' || status === 'claimed'
+      status === 'pending' || status === 'claimed' || status === 'preparing'
       || phase === 'queued' || phase === 'claimed' || phase === 'downloading'
       || /fetch|download|store|queue|claim/.test(msg)
     ) return 0;
@@ -2862,11 +2966,25 @@ body {
         advice: 'All set — tap Download in the dock to save your IPA.'
       });
     } else if (idx >= 2) {
-      setStagesNote({ text: 'Almost there — the phone is finishing the IPA upload.' });
+      const phaseNow = String(job.phase || '').toLowerCase();
+      setStagesNote({ text: isIpalore
+        ? (phaseNow === 'pulling' || phaseNow === 'ready_for_pull'
+          ? 'Your phone is sending the decrypted IPA back. Keep ipaLore open.'
+          : 'Almost there — the phone is finishing the IPA.')
+        : 'Almost there — the phone is finishing the IPA upload.' });
     } else if (idx === 1) {
-      setStagesNote({ text: 'FairPlay decrypt is running on the phone worker.' });
+      setStagesNote({ text: isIpalore
+        ? 'Your phone is decrypting the package. Keep ipaLore open.'
+        : 'FairPlay decrypt is running on the phone worker.' });
     } else {
-      setStagesNote({ text: 'Queued on a phone worker — you can leave this page open.' });
+      const downloading = String(job.status || '') === 'preparing'
+        || String(job.phase || '') === 'downloading'
+        || !(job.meta && job.meta.encryptedReady);
+      setStagesNote({ text: isIpalore
+        ? (downloading
+          ? 'Our servers are downloading the App Store package.'
+          : 'Package is ready. Waiting for your phone to decrypt it.')
+        : 'Queued on a phone worker — you can leave this page open.' });
     }
   }
 
@@ -3326,7 +3444,9 @@ body {
     decryptStartedAt = Date.now();
     didLogTotalTime = false;
     didLogStageDurations = false;
-    updateStages({ status: 'pending', phase: 'queued', meta: { progressPercent: 2 } });
+    updateStages(isIpalore
+      ? { status: 'preparing', phase: 'downloading', meta: { progressPercent: 2 } }
+      : { status: 'pending', phase: 'queued', meta: { progressPercent: 2 } });
     appendLogLines([{
       at: new Date().toISOString(),
       message: 'Queuing decrypt · v' + (versionString || '?') + ' · evid ' + versionId
@@ -3349,7 +3469,7 @@ body {
       appendLogLines((data.job && data.job.logs) || []);
       appendLogLines([{
         at: new Date().toISOString(),
-        message: 'Queued · ' + jobId + ' · v' + (versionString || '?') + ' · evid ' + versionId + ' — waiting for phone to claim'
+        message: 'Queued · ' + jobId + ' · v' + (versionString || '?') + ' · evid ' + versionId + ' — VPS is downloading the package'
       }]);
       updateStages((data && data.job) || { status: 'pending', phase: 'queued', meta: { progressPercent: 4 } });
       startLogStream(jobId);
