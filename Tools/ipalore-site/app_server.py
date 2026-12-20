@@ -1050,7 +1050,23 @@ def _query_matches_app(query: str, result: dict) -> bool:
     return all(word in blob for word in words)
 
 
+def _delisted_result(meta: dict) -> dict:
+    if not meta:
+        return {}
+    return {
+        "trackId": meta.get("trackId"),
+        "trackName": meta.get("trackName") or "",
+        "bundleId": meta.get("bundleId") or "",
+        "version": meta.get("version") or "",
+        "artworkUrl512": meta.get("artworkUrl") or "",
+        "artworkUrl100": meta.get("artworkUrl") or "",
+        "price": 0,
+    }
+
+
 def resolve_request_app(query: str, platform: str = "iphone") -> dict:
+    import delisted_apps
+
     platform = _download_platform(platform)
     adam_id = _adam_id_from_query(query)
     resolved = bool(adam_id)
@@ -1060,15 +1076,32 @@ def resolve_request_app(query: str, platform: str = "iphone") -> dict:
         if not adam_id:
             raise ValueError("Could not find that TestFlight app.")
     if adam_id:
-        result = _itunes_result_by_id(adam_id)
+        result = _itunes_result_by_id(adam_id) or _delisted_result(delisted_apps.metadata_for_adam(adam_id))
     elif _BUNDLE_RE.match(query.strip()):
         result = _itunes_result(query.strip(), "")
+        if not result:
+            adam_id = delisted_apps.adam_for_bundle(query.strip())
+            result = _delisted_result(delisted_apps.metadata_for_adam(adam_id)) if adam_id else {}
         resolved = True
     else:
         term = query
         if "apps.apple.com" in query or "testflight.apple.com" in query:
             raise ValueError("Paste an App Store link, TestFlight link, app ID, Bundle ID, or app name.")
-        result = _itunes_result("", term)
+        delisted_hits = delisted_apps.directory_matches(term)
+        exact = [
+            row for row in delisted_hits
+            if delisted_apps.normalize(str(row.get("name") or "")) == delisted_apps.normalize(term)
+        ]
+        if exact:
+            adam_id = str(exact[0].get("id") or "")
+            result = _delisted_result(delisted_apps.metadata_for_adam(adam_id))
+            resolved = bool(result)
+        else:
+            result = _itunes_result("", term)
+            if not result:
+                hits = delisted_apps.search_delisted(term)
+                result = _delisted_result(hits[0]) if hits else {}
+                resolved = bool(result)
     if not result:
         raise ValueError("That app was not found on the App Store.")
     if not resolved and not _query_matches_app(query, result):

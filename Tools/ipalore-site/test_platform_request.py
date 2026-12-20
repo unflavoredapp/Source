@@ -93,6 +93,23 @@ class PlatformRequestTest(unittest.TestCase):
             adam = app_server._adam_from_testflight("https://testflight.apple.com/join/T5SHW9VQ")
         self.assertEqual(adam, "6477489729")
 
+    def test_delisted_app_id_resolves_without_itunes(self) -> None:
+        versions = [{"versionString": "1.3.18", "versionId": "888154622", "isCurrent": True}]
+        meta = {
+            "trackId": "6503940939",
+            "trackName": "Forward",
+            "bundleId": "flux.inchmade.app",
+            "version": "1.3.18",
+            "artworkUrl": "",
+        }
+        with mock.patch.object(app_server, "_itunes_result_by_id", return_value={}), mock.patch(
+            "delisted_apps.metadata_for_adam", return_value=meta
+        ), mock.patch.object(app_server, "_store_versions", return_value=versions):
+            app = app_server.resolve_request_app("6503940939")
+        self.assertEqual(app["adamId"], "6503940939")
+        self.assertEqual(app["trackName"], "Forward")
+        self.assertEqual(app["bundleId"], "flux.inchmade.app")
+
     def test_testflight_link_resolves_before_versions(self) -> None:
         versions = [{"versionString": "21.50.4", "versionId": "1", "isCurrent": True}]
         with mock.patch.object(app_server, "_adam_from_testflight", return_value="544007664") as resolved, mock.patch.object(
