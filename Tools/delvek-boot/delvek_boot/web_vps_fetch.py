@@ -144,7 +144,11 @@ def main(argv: list[str]) -> int:
         platform = "appletv"
     elif platform in ("vision", "xros"):
         platform = "visionos"
-    elif platform not in ("iphone", "appletv", "visionos"):
+    elif platform in ("ipad", "ipados"):
+        platform = "ipad"
+    elif platform in ("watch", "watchos"):
+        platform = "watchos"
+    elif platform not in ("iphone", "appletv", "visionos", "ipad", "watchos"):
         platform = "iphone"
     if not job_id or not adam or not evid:
         print("job, adam id, and version id are required", file=sys.stderr)

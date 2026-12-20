@@ -424,7 +424,9 @@ def main() -> int:
                         {"command": "version", "description": "Decrypt an older version"},
                         {"command": "tv", "description": "Decrypt the tvOS build"},
                         {"command": "vision", "description": "Decrypt the visionOS build"},
-                        {"command": "tf", "description": "Decrypt from a TestFlight link or id"},
+                        {"command": "ipad", "description": "Decrypt the iPadOS build"},
+                        {"command": "watch", "description": "Decrypt the watchOS build"},
+                        {"command": "tf", "description": "Decrypt a TestFlight beta"},
                         {"command": "quota", "description": "Show remaining decrypts"},
                     ]})
                 except (urllib.error.URLError, RuntimeError, TimeoutError) as e:

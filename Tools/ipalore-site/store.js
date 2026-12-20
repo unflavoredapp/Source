@@ -335,6 +335,8 @@
           "<button type=\"button\" data-platform=\"iphone\" class=\"on\">iOS</button>" +
           "<button type=\"button\" data-platform=\"appletv\">tvOS</button>" +
           "<button type=\"button\" data-platform=\"visionos\">visionOS</button>" +
+          "<button type=\"button\" data-platform=\"ipad\">iPadOS</button>" +
+          "<button type=\"button\" data-platform=\"watchos\">watchOS</button>" +
           "<button type=\"button\" data-platform=\"testflight\">TestFlight</button>" +
         "</div>" +
         "<div id=\"versionAction\">" +
@@ -377,6 +379,8 @@
     var raw = String(value || "iphone").toLowerCase();
     if (raw === "appletv" || raw === "tvos" || raw === "tv") return "appletv";
     if (raw === "visionos" || raw === "vision") return "visionos";
+    if (raw === "ipad" || raw === "ipados") return "ipad";
+    if (raw === "watchos" || raw === "watch") return "watchos";
     return "iphone";
   }
 
@@ -392,7 +396,8 @@
     "iPod": "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zm1 3h6v7H9zm3 10.2a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2z",
     "Apple TV": "M4 6h16v10H4zm5 12h6M12 16v2",
     "Apple Vision": "M3 10c2.2-3 5-4.5 9-4.5S18.8 7 21 10c-1.2 3.2-3.4 5-6 5-1.2 0-2.2-.6-3-1.6C11.2 14.4 10.2 15 9 15c-2.6 0-4.8-1.8-6-5z",
-    "TestFlight": "M4 12l16-7-4 14-4-5-5-2zm8 2l2 5"
+    "TestFlight": "M4 12l16-7-4 14-4-5-5-2zm8 2l2 5",
+    "Apple Watch": "M9 3h6l1 3v12l-1 3H9l-1-3V6zm2 6h2"
   };
 
   function deviceIcon(name) {
@@ -418,13 +423,15 @@
     var platform = uiPlatform(view.platform || appVersionState.platform);
     var devices = Array.isArray(view.devices) && view.devices.length ? view.devices : (
       platform === "appletv" ? ["Apple TV"]
-        : platform === "visionos" ? ["Apple Vision"]
+        :       platform === "visionos" ? ["Apple Vision"]
+        : platform === "ipad" ? ["iPad"]
+        : platform === "watchos" ? ["Apple Watch"]
         : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
         : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
     );
     if ($("deviceLine")) $("deviceLine").innerHTML = deviceIcons(devices);
     if ($("detailCompat")) {
-      var compat = view.compat || (platform === "appletv" ? "tvOS" : platform === "visionos" ? "visionOS" : platform === "testflight" ? "TestFlight" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
+      var compat = view.compat || (platform === "appletv" ? "tvOS" : platform === "visionos" ? "visionOS" : platform === "ipad" ? "iPadOS" : platform === "watchos" ? "watchOS" : platform === "testflight" ? "TestFlight" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
       $("detailCompat").innerHTML = deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
     }
     var shots = Array.isArray(view.screenshots) ? view.screenshots.filter(function (url) {
@@ -437,6 +444,8 @@
     var plat = uiPlatform(value);
     if (plat === "appletv") return "tvOS";
     if (plat === "visionos") return "visionOS";
+    if (plat === "ipad") return "iPadOS";
+    if (plat === "watchos") return "watchOS";
     if (plat === "testflight") return "TestFlight";
     return "";
   }
@@ -1219,6 +1228,14 @@
         if (label) label.textContent = "Vision Pro app";
         if (input) input.placeholder = "Youtube";
         if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+      } else if (requestPlatform === "ipad") {
+        if (label) label.textContent = "iPad app";
+        if (input) input.placeholder = "App Store link or name";
+        if (example) example.textContent = "Example: an iPad App Store link or app name";
+      } else if (requestPlatform === "watchos") {
+        if (label) label.textContent = "Apple Watch app";
+        if (input) input.placeholder = "App Store link or name";
+        if (example) example.textContent = "Example: a Watch App Store link or app name";
       } else {
         if (label) label.textContent = "App Store URL";
         if (input) input.placeholder = "Youtube";

@@ -3916,7 +3916,13 @@ app.get(['/v1/store/versions', '/store/versions'], async (req, res) => {
   const platformRaw = String(req.query.platform || 'iphone').trim().toLowerCase();
   const platform = (platformRaw === 'appletv' || platformRaw === 'tvos' || platformRaw === 'tv')
     ? 'appletv'
-    : ((platformRaw === 'visionos' || platformRaw === 'vision') ? 'visionos' : 'iphone');
+    : (platformRaw === 'visionos' || platformRaw === 'vision')
+      ? 'visionos'
+      : (platformRaw === 'ipad' || platformRaw === 'ipados')
+        ? 'ipad'
+        : (platformRaw === 'watchos' || platformRaw === 'watch')
+          ? 'watchos'
+          : 'iphone';
   if (!id) return res.status(400).json({ error: 'missing_id' });
   try {
     const versions = platform === 'iphone'
