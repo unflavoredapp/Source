@@ -479,6 +479,18 @@ class TgStoreTests(unittest.TestCase):
             self.assertNotIn("IPA in your pocket", welcome)
             self.assertNotIn("Decrypts are open", welcome)
             self.assertIn("tg-emoji", welcome)
+            keyboard = next(
+                m.reply_markup
+                for m in out
+                if m.reply_markup and "/version" in (m.text or "")
+            )
+            labels = [
+                btn.get("text")
+                for row in keyboard.get("inline_keyboard") or []
+                for btn in row
+            ]
+            self.assertIn("Change language", labels)
+            self.assertNotIn("中文", labels)
 
     def test_start_hides_operator_help_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as td:

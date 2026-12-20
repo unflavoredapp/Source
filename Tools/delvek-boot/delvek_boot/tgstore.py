@@ -1227,7 +1227,7 @@ class StoreBot:
         lang = self._lang_for(chat)
         older = "旧版本" if lang == "zh" else "Older version"
         quota = "我的额度" if lang == "zh" else "My quota"
-        language = "English" if lang == "zh" else "中文"
+        language = "Change language"
         rows = [[
             tg_status.premium_button(older, emoji="new", callback_data="m:older"),
             tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
