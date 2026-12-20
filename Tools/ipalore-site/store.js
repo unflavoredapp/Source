@@ -414,6 +414,7 @@
       : name === "iPad" ? "ipad"
       : name === "Apple TV" ? "appletv"
       : name === "Apple Vision" ? "vision-ok"
+      : name === "Apple Watch" ? "watch"
       : "";
     if (image) {
       return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
@@ -452,6 +453,7 @@
       var compatIcon = platform === "visionos" ? "vision"
         : platform === "appletv" ? "tv"
         : platform === "ipad" ? "ipad-grid"
+        : platform === "watchos" ? "watch"
         : "iphone-switch";
       $("detailCompat").innerHTML = uiIcon(compatIcon) + deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
     }
@@ -473,7 +475,7 @@
 
   function paintPlatformPick(root, platform, onPick) {
     if (!root) return;
-    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", testflight: "open" };
+    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", watchos: "watch", testflight: "open" };
     root.querySelectorAll("button").forEach(function (button) {
       var key = button.getAttribute("data-platform") || "iphone";
       if (!button.getAttribute("data-icon") && platformIcons[key]) {
