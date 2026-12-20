@@ -175,6 +175,11 @@ def web_decrypt_apps() -> list:
         version = str(meta.get("versionString") or "").strip()
         file_name = str(meta.get("fileName") or f"{title}.ipa").strip()
         platform = meta.get("platform") or _artifact_platform(artifact, file_name)
+        platform = _library_platform({
+            "platform": platform,
+            "title": title,
+            "name": file_name,
+        })
         out.append({
             "id": job_id,
             "name": file_name,
@@ -1365,6 +1370,7 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
             row = dict(item)
             row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
             row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+            row["platform"] = _library_platform(row)
             rows.append(row)
     rows.extend(web_decrypt_apps())
     for row in rows:
@@ -1375,7 +1381,7 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
             continue
         version = str(row.get("version") or "").strip()
         file_url = str(row.get("file") or "").strip()
-        row_platform = _download_platform(row.get("platform") or _platform_from_name(str(row.get("name") or "")))
+        row_platform = _library_platform(row)
         if row_platform != platform:
             continue
         if not version or not file_url or version in found:
