@@ -1247,6 +1247,15 @@
     }
   }
 
+  function requestPageHref(item) {
+    var ids = [item && item.appId, item && item.jobId];
+    for (var i = 0; i < ids.length; i++) {
+      if (ids[i] && appById(ids[i])) return "/app?id=" + encodeURIComponent(ids[i]);
+    }
+    var title = String((item && (item.trackName || item.query)) || "").toLowerCase();
+    var match = title ? apps.filter(function (row) { return String(row.title || "").toLowerCase() === title; })[0] : null;
+    return match ? appHref(match) : "";
+  }
   function requestStateLabel(item) {
     var status = String((item && item.status) || "").toLowerCase();
     if (status === "queued") return "Queued";
@@ -1279,8 +1288,8 @@
               "<img data-fallback src=\"" + esc(requestIcon(item)) + "\" alt=\"\">" +
               "<span><strong>" + esc(label) + "</strong><small>" + esc(meta) + "</small></span>" +
               "<em class=\"request-state " + esc(String(item.status || "requested").toLowerCase()) + "\">" + esc(state) + "</em>";
-            var href = requestHref(item);
-            if (href && href !== "/requests") {
+            var href = requestPageHref(item);
+            if (href) {
               return "<a class=\"request-item\" href=\"" + esc(href) + "\">" + body + "</a>";
             }
             return "<div class=\"request-item\">" + body + "</div>";
