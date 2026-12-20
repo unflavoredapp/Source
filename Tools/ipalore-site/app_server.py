@@ -191,8 +191,11 @@ def _display_title(title: str, name: str) -> str:
     raw = (title or name or "App").strip()
     raw = re.sub(r"\.(ipa|tipa)$", "", raw, flags=re.I)
     raw = re.sub(r"\[(?:ipaLore|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
-    raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"-decrypted$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+(?:-decrypted)?$", "", raw, flags=re.I).strip(" _-")
     raw = raw.replace("_", " ").strip()
+    if re.fullmatch(r"[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)+", raw):
+        raw = raw.split(".")[-1]
     return raw or "App"
 
 
@@ -200,6 +203,46 @@ def _dedupe_key(row: dict) -> str:
     title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
     version = str(row.get("version") or _version_from_name(str(row.get("name") or ""))).lower()
     return f"{title}|{version}"
+
+
+ICON_CACHE = DATA / "icon-cache.json"
+
+
+def _itunes_icon(bundle_id: str, title: str) -> str:
+    query = ""
+    if bundle_id:
+        query = "https://itunes.apple.com/lookup?bundleId=" + urllib.parse.quote(bundle_id)
+    elif title:
+        query = "https://itunes.apple.com/search?entity=software&limit=1&term=" + urllib.parse.quote(title)
+    if not query:
+        return ""
+    try:
+        with urllib.request.urlopen(query, timeout=6) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return ""
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(results, list) or not results:
+        return ""
+    art = results[0].get("artworkUrl512") or results[0].get("artworkUrl100") or ""
+    return _https_icon(art)
+
+
+def _icon_for(row: dict, cache: dict) -> str:
+    existing = _https_icon(row.get("icon"))
+    if existing:
+        return existing
+    bundle_id = str(row.get("bundleId") or "").strip()
+    title = str(row.get("title") or "").strip()
+    key = bundle_id or title.lower()
+    if not key:
+        return ""
+    cached = cache.get(key)
+    if isinstance(cached, str):
+        return cached
+    icon = _itunes_icon(bundle_id, title)
+    cache[key] = icon
+    return icon
 
 
 def library_apps() -> list:
@@ -230,7 +273,21 @@ def library_apps() -> list:
         # Same app and version from the channel and a web decrypt: keep the one with an icon.
         if not current.get("icon") and row.get("icon"):
             picked[key] = row
-    return [picked[key] for key in order]
+        elif not current.get("bundleId") and row.get("bundleId"):
+            current["bundleId"] = row.get("bundleId")
+    cache = load_json(ICON_CACHE, {})
+    if not isinstance(cache, dict):
+        cache = {}
+    before = json.dumps(cache, sort_keys=True)
+    rows = [picked[key] for key in order]
+    for row in rows:
+        row["icon"] = _icon_for(row, cache)
+    if json.dumps(cache, sort_keys=True) != before:
+        try:
+            save_json(ICON_CACHE, cache)
+        except OSError:
+            pass
+    return rows
 
 
 def save_apps(apps: list) -> None:
