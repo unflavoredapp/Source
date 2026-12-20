@@ -57,6 +57,18 @@ class WebLoginTest(unittest.TestCase):
         self.assertEqual(app_server.free_decrypts_left(user), 3)
         self.assertFalse(app_server.is_site_admin(user))
 
+    def test_profile_photo_picks_the_largest_size(self) -> None:
+        file_id = app_server._largest_profile_photo({
+            "result": {
+                "photos": [[
+                    {"file_id": "small", "width": 160},
+                    {"file_id": "large", "width": 640},
+                ]]
+            }
+        })
+        self.assertEqual(file_id, "large")
+        self.assertEqual(app_server._largest_profile_photo({"result": {"photos": []}}), "")
+
     def test_admin_telegram_account_has_unlimited_decrypts(self) -> None:
         admin = {"id": 8488643900, "username": "mrzefie", "firstName": "Admin"}
         self.assertTrue(app_server.is_site_admin(admin))
