@@ -772,7 +772,13 @@ module.exports = function mountWebDecryptWorker(deps) {
     const platform = String(meta.platform || '').toLowerCase();
     const plat = platform === 'appletv' || platform === 'tvos'
       ? 'tvOS'
-      : (platform === 'visionos' ? 'visionOS' : '');
+      : platform === 'visionos'
+        ? 'visionOS'
+        : platform === 'ipad' || platform === 'ipados'
+          ? 'iPadOS'
+          : platform === 'watchos'
+            ? 'watchOS'
+            : '';
     if (tag === '[DELvEK.BoT]') {
       return `uN${app}${version}${tag}.ipa`;
     }
@@ -1010,7 +1016,11 @@ module.exports = function mountWebDecryptWorker(deps) {
     const platform = (
       platformRaw === 'appletv' || platformRaw === 'tvos' || platformRaw === 'tv'
     ) ? 'appletv' : (
-      platformRaw === 'visionos' || platformRaw === 'vision' ? 'visionos' : 'iphone'
+      platformRaw === 'visionos' || platformRaw === 'vision' ? 'visionos' : (
+        platformRaw === 'ipad' || platformRaw === 'ipados' ? 'ipad' : (
+          platformRaw === 'watchos' || platformRaw === 'watch' ? 'watchos' : 'iphone'
+        )
+      )
     );
     let versionId = body.versionId != null ? String(body.versionId).trim() : null;
     const decryptViaRaw = body.decryptVia != null
@@ -1329,7 +1339,9 @@ module.exports = function mountWebDecryptWorker(deps) {
     if (!platform) return false;
     if (want === 'appletv') return platform !== 'appletvos';
     if (want === 'visionos') return platform !== 'xros' && platform !== 'visionos';
-    return platform === 'appletvos' || platform === 'xros' || platform === 'visionos';
+    if (want === 'watchos') return platform !== 'watchos';
+    if (want === 'ipad') return platform === 'appletvos' || platform === 'xros' || platform === 'visionos' || platform === 'watchos';
+    return platform === 'appletvos' || platform === 'xros' || platform === 'visionos' || platform === 'watchos';
   }
 
   /**

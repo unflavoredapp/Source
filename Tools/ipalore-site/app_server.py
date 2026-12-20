@@ -785,6 +785,10 @@ def _download_platform(value) -> str:
         return "appletv"
     if raw in ("visionos", "vision", "xros"):
         return "visionos"
+    if raw in ("ipad", "ipados"):
+        return "ipad"
+    if raw in ("watchos", "watch"):
+        return "watchos"
     return "iphone"
 
 
@@ -794,6 +798,10 @@ def _platform_label(platform: str) -> str:
         return "tvOS"
     if plat == "visionos":
         return "visionOS"
+    if plat == "ipad":
+        return "iPadOS"
+    if plat == "watchos":
+        return "watchOS"
     return "iOS"
 
 
@@ -825,6 +833,10 @@ def _artifact_platform(path: Path, name: str = "") -> str:
             platform = "appletv"
         elif declared in ("xros", "visionos") or 7 in family:
             platform = "visionos"
+        elif declared == "watchos" or family == [4]:
+            platform = "watchos"
+        elif family == [2]:
+            platform = "ipad"
     _ARTIFACT_PLATFORM_CACHE[key] = platform
     return platform
 
@@ -835,6 +847,10 @@ def _platform_from_name(name: str) -> str:
         return "appletv"
     if "(visionOS)" in text or "visionOS" in text:
         return "visionos"
+    if "(iPadOS)" in text or "iPadOS" in text:
+        return "ipad"
+    if "(watchOS)" in text or "watchOS" in text:
+        return "watchos"
     return "iphone"
 
 
@@ -1005,7 +1021,7 @@ def _itunes_result_by_id(adam_id: str, entity: str = "software") -> dict:
 
 def _store_versions(adam_id: str, platform: str = "iphone") -> list:
     platform = _download_platform(platform)
-    if platform != "iphone":
+    if platform not in ("iphone",):
         return _ipatool_versions(adam_id, platform)
     key = (str(adam_id), "iphone")
     now = time.time()
@@ -1573,6 +1589,8 @@ def _device_families(result: dict) -> list:
             family = "Apple TV"
         elif name.startswith("AppleVision"):
             family = "Apple Vision"
+        elif name.startswith("Watch"):
+            family = "Apple Watch"
         if family and family not in devices:
             devices.append(family)
     return devices
@@ -1599,6 +1617,18 @@ def _platform_presentation(track_id: str, platform: str, testflight: bool = Fals
         devices = ["Apple Vision"]
         min_os = str(result.get("minimumOsVersion") or "").strip() if vision else ""
         compat = f"visionOS {min_os}+" if min_os else "visionOS"
+    elif platform == "ipad":
+        result = _itunes_result_by_id(track_id) if track_id else {}
+        shots = _https_list(result.get("ipadScreenshotUrls"))[:10] or _https_list(result.get("screenshotUrls"))[:10]
+        devices = ["iPad"]
+        min_os = str(result.get("minimumOsVersion") or "").strip()
+        compat = f"iPadOS {min_os}+" if min_os else "iPadOS"
+    elif platform == "watchos":
+        result = _itunes_result_by_id(track_id) if track_id else {}
+        shots = []
+        devices = ["Apple Watch"]
+        min_os = str(result.get("minimumOsVersion") or "").strip()
+        compat = f"watchOS {min_os}+" if min_os else "watchOS"
     else:
         result = _itunes_result_by_id(track_id) if track_id else {}
         shots = (_https_list(result.get("screenshotUrls")) + _https_list(result.get("ipadScreenshotUrls")))[:10]

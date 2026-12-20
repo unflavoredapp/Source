@@ -38,8 +38,12 @@ def main(argv: list[str]) -> int:
         platform = "appletv"
     elif platform in ("vision", "xros"):
         platform = "visionos"
-    if not adam or platform not in ("appletv", "visionos"):
-        print(json.dumps({"ok": False, "error": "platform versions need an app id and tvOS or visionOS"}))
+    if platform in ("ipad", "ipados"):
+        platform = "ipad"
+    elif platform in ("watch", "watchos"):
+        platform = "watchos"
+    if not adam or platform not in ("appletv", "visionos", "ipad", "watchos"):
+        print(json.dumps({"ok": False, "error": "platform versions need an app id and tvOS, visionOS, iPadOS, or watchOS"}))
         return 2
     data_root = Path(os.environ.get("STORE_BOT_DIR") or "/var/lib/ipalore-store-bot")
     accounts = store_accounts.AccountPool(data_root).list_accounts()

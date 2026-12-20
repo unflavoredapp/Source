@@ -87,6 +87,7 @@ def channel_invite_url() -> str:
     override = (os.environ.get("STORE_BOT_JOIN_URL") or "").strip()
     if override:
         return override
+    return "https://t.me/+e3BiOpG8QEw5MTEx"
     channel = join_channel_id()
     if not channel:
         return ""
@@ -263,7 +264,7 @@ def branded_ipa_name(*, app_name: str, version: str, fallback: str, platform: st
     ver = (version or "").strip()
     tag = brand_tag()
     plat = str(platform or "").strip()
-    if plat in ("tvOS", "visionOS"):
+    if plat in ("tvOS", "visionOS", "iPadOS", "watchOS", "TestFlight"):
         if ver:
             return f"{stem}_({plat})_{ver}.ipa"
         return f"{stem}_({plat}).ipa"
@@ -281,6 +282,10 @@ def platform_from_text(text: str) -> str:
         return "appletv"
     if raw.startswith("vision ") or raw.startswith("/vision ") or "platform=vision" in raw:
         return "visionos"
+    if raw.startswith("ipad ") or raw.startswith("/ipad ") or "platform=ipad" in raw:
+        return "ipad"
+    if raw.startswith("watch ") or raw.startswith("/watch ") or "platform=watch" in raw:
+        return "watchos"
     return "iphone"
 
 
@@ -359,6 +364,10 @@ def ipa_platform_label(path: Path) -> str:
         return "tvOS"
     if platform in ("xros", "visionos") or 7 in family:
         return "visionOS"
+    if platform in ("watchos",) or family == [4]:
+        return "watchOS"
+    if family == [2]:
+        return "iPadOS"
     return ""
 
 
@@ -379,6 +388,12 @@ def result_card_caption(
         lines.append("📺 tvOS")
     elif platform == "visionOS":
         lines.append("🥽 visionOS")
+    elif platform == "iPadOS":
+        lines.append("📱 iPadOS")
+    elif platform == "watchOS":
+        lines.append("⌚ watchOS")
+    elif platform == "TestFlight":
+        lines.append("✈️ TestFlight")
     elif platform:
         lines.append(platform)
     ver_bits = []
@@ -550,6 +565,10 @@ def _platform_callback_code(platform: str) -> str:
         return "t"
     if plat == "visionos":
         return "x"
+    if plat == "ipad":
+        return "d"
+    if plat == "watchos":
+        return "w"
     return ""
 
 
@@ -558,6 +577,10 @@ def _platform_from_callback_code(code: str) -> str:
         return "appletv"
     if code == "x":
         return "visionos"
+    if code == "d":
+        return "ipad"
+    if code == "w":
+        return "watchos"
     return "iphone"
 
 
@@ -1099,9 +1122,12 @@ class StoreBot:
             if not joined:
                 lines.extend(["⚠️ 使用前需要先加入频道", ""])
             lines.extend([
+                "📱 iPhone · 📟 iPad · 📺 Apple TV · ⌚ Apple Watch · 🥽 Vision Pro",
+                "🇺🇸",
+                "",
                 "• 最新版：发送 App Store 链接、App ID 或 Bundle ID",
                 "• 旧版本：/version 加上链接和版本号",
-                "• 其他平台：/tv、/vision 获取 tvOS 或 visionOS 版本",
+                "• 其他平台：/tv、/vision、/ipad、/watch",
                 f"• 任意聊天：输入 @{bot_name} 和链接",
                 "• TestFlight：/tf 加上 App ID、Bundle ID 或链接",
                 "",
@@ -1112,9 +1138,12 @@ class StoreBot:
         if not joined:
             lines.extend(["⚠️ You need to join the channel before using", ""])
         lines.extend([
+            "📱 iPhone · 📟 iPad · 📺 Apple TV · ⌚ Apple Watch · 🥽 Vision Pro",
+            "🇺🇸",
+            "",
             "• Latest: send an App Store link, App ID or Bundle ID, then pick a version",
             "• Older version: /version with the link and version",
-            "• Other platforms: /tv, /vision for the tvOS or visionOS build",
+            "• Other platforms: /tv, /vision, /ipad, /watch",
             f"• Any chat: type @{bot_name} and the link",
             "• TestFlight: /tf &lt;App ID|Bundle ID|link&gt; to download",
             "",
@@ -1282,8 +1311,8 @@ class StoreBot:
                 return
             self._start_named_version(chat, query, version, platform="iphone")
             return
-        if cmd in ("/tv", "/vision", "/tf"):
-            platform = {"/tv": "appletv", "/vision": "visionos", "/tf": "iphone"}[cmd]
+        if cmd in ("/tv", "/vision", "/ipad", "/watch", "/tf"):
+            platform = {"/tv": "appletv", "/vision": "visionos", "/ipad": "ipad", "/watch": "watchos", "/tf": "iphone"}[cmd]
             query, version = split_query_version(arg)
             if not query:
                 self.emit(Outgoing(chat, f"Usage: {cmd} <App Store link, App ID, Bundle ID, or TestFlight link>"))
@@ -1298,7 +1327,7 @@ class StoreBot:
             if cmd == "/tf":
                 self._start_download(chat, adam, country=extract_country_code(query), source_url=query, platform=platform)
                 return
-            label = "tvOS" if platform == "appletv" else "visionOS"
+            label = {"appletv": "tvOS", "visionos": "visionOS", "ipad": "iPadOS", "watchos": "watchOS"}.get(platform, "iOS")
             self.emit(Outgoing(chat, f"Listing {label} versions…"))
             self._offer_versions(
                 chat,
@@ -2844,14 +2873,14 @@ class StoreBot:
                 version = ipa_version
                 card["version"] = ipa_version
             got_platform = ipa_platform_label(dest)
-            want_platform = {"appletv": "tvOS", "visionos": "visionOS"}.get(platform or "iphone", "")
+            want_platform = {"appletv": "tvOS", "visionos": "visionOS", "ipad": "iPadOS", "watchos": "watchOS"}.get(platform or "iphone", "")
             if want_platform and got_platform and got_platform != want_platform:
                 raise StoreFetchError(
                     f"Downloaded a {got_platform} build, but {want_platform} was requested."
                 )
-            if not want_platform and got_platform in ("tvOS", "visionOS"):
+            if not want_platform and got_platform in ("tvOS", "visionOS", "watchOS"):
                 raise StoreFetchError(
-                    f"Downloaded a {got_platform} build. Send /tv or /vision for that platform."
+                    f"Downloaded a {got_platform} build. Send /tv, /vision, or /watch for that platform."
                 )
 
             # Prefer: VPS IPA → phone FairPlay → VPS fetch/upload to Telegram.
