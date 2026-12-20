@@ -259,7 +259,7 @@
         "</div>" +
       "</div>" +
       "<div class=\"meta\">" +
-        "<p class=\"version-meta\"><small>Version</small><span class=\"version-select-wrap\"><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><select id=\"versionSelect\" aria-label=\"Choose a version\"></select><span class=\"version-chevron\" aria-hidden=\"true\"></span></span><small id=\"versionQuota\">Loading versions…</small></p>" +
+        "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Version</small><span class=\"version-select-wrap\"><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><select id=\"versionSelect\" aria-label=\"Choose a version\"></select><span class=\"version-chevron\" aria-hidden=\"true\"></span></span></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
         "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
@@ -369,21 +369,25 @@
     fetch("/api/app/versions?id=" + encodeURIComponent(app.id || ""), { credentials: "same-origin" })
       .then(function (res) { return res.json(); })
       .then(function (data) {
-        appVersionState.versions = Array.isArray(data.versions) ? data.versions : [];
+        var seen = {};
+        appVersionState.versions = (Array.isArray(data.versions) ? data.versions : []).filter(function (row) {
+          var key = String((row && row.versionString) || "");
+          if (!key || seen[key]) return false;
+          seen[key] = true;
+          return true;
+        });
         appVersionState.quota = data;
         var current = appVersionState.versions.filter(function (row) { return row.versionString === app.version; })[0]
           || appVersionState.versions.filter(function (row) { return row.decrypted; })[0]
           || appVersionState.versions[0];
         appVersionState.selected = current ? String(current.versionId || current.versionString) : "";
         if ($("versionQuota")) {
-          $("versionQuota").textContent = appVersionState.versions.length
-            ? (appVersionState.versions.length + " versions")
-            : "No versions found.";
+          $("versionQuota").textContent = appVersionState.versions.length ? String(appVersionState.versions.length) : "";
         }
         renderAppVersionPage();
       })
       .catch(function () {
-        if ($("versionQuota")) $("versionQuota").textContent = "Versions are unavailable.";
+        if ($("versionQuota")) $("versionQuota").textContent = "";
       });
   }
 

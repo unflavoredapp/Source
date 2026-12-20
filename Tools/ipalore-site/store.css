@@ -628,7 +628,7 @@ button, input { font: inherit; }
   transform: rotate(45deg);
   margin-top: -3px;
 }
-.version-meta small + small, .version-meta #versionQuota { display: block; margin-top: 2px; }
+.version-meta #versionQuota { display: inline; margin-right: 6px; }
 .app-versions { margin-top: 8px; padding: 0 var(--pad); }
 .app-versions .download, .app-versions .hint, .app-versions .decrypt-ready { margin-left: 0; margin-right: 0; }
 .app-versions .download { margin-top: 14px; width: 100%; }
