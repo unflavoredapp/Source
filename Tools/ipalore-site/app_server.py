@@ -212,6 +212,7 @@ def _dedupe_key(row: dict) -> str:
 ICON_CACHE = DATA / "icon-cache.json"
 WEB_LOGIN_FILE = Path(os.environ.get("IPALORE_WEB_LOGIN") or (DATA / "web-login.json"))
 APPROVALS_FILE = Path(os.environ.get("IPALORE_APPROVALS") or (DATA / "decrypt-approvals.json"))
+STAFF_FILE = Path(os.environ.get("IPALORE_STAFF") or (DATA / "staff.json"))
 WEB_LOGIN_SECRET = Path(os.environ.get("IPALORE_WEB_LOGIN_SECRET") or (DATA / "web-login-secret"))
 LOGIN_TTL_S = 10 * 60
 SESSION_TTL_S = 30 * 24 * 3600
@@ -513,8 +514,62 @@ def is_site_admin(user: dict | None) -> bool:
     return chat_id in admin_chat_ids()
 
 
-def free_decrypts_left(user: dict) -> int:
+def staff_chat_ids() -> set[int]:
+    data = load_json(STAFF_FILE, {})
+    rows = data.get("ids") if isinstance(data, dict) else []
+    out: set[int] = set()
+    if isinstance(rows, list):
+        for item in rows:
+            try:
+                out.add(int(item))
+            except (TypeError, ValueError):
+                continue
+    raw = (os.environ.get("STORE_BOT_STAFF_CHATS") or "").strip()
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.add(int(part))
+        except ValueError:
+            continue
+    return out
+
+
+def is_site_staff(user: dict | None) -> bool:
     if is_site_admin(user):
+        return True
+    if not isinstance(user, dict):
+        return False
+    try:
+        chat_id = int(user.get("id") or 0)
+    except (TypeError, ValueError):
+        return False
+    return chat_id in staff_chat_ids()
+
+
+def list_staff() -> list[int]:
+    return sorted(staff_chat_ids())
+
+
+def save_staff(ids: list) -> list[int]:
+    clean = []
+    seen = set()
+    for item in ids:
+        try:
+            chat_id = int(item)
+        except (TypeError, ValueError):
+            continue
+        if chat_id <= 0 or chat_id in seen or chat_id in admin_chat_ids():
+            continue
+        seen.add(chat_id)
+        clean.append(chat_id)
+    save_json(STAFF_FILE, {"ids": clean})
+    return list_staff()
+
+
+def free_decrypts_left(user: dict) -> int:
+    if is_site_staff(user):
         return FREE_DECRYPTS
     handle = _login_locked()
     try:
@@ -545,12 +600,14 @@ def bot_capacity() -> dict:
 
 def request_status(user: dict) -> dict:
     bot = bot_capacity()
-    admin = is_site_admin(user)
+    admin = is_site_staff(user)
     left = free_decrypts_left(user)
     return {
         "freeDecrypts": FREE_DECRYPTS,
         "freeDecryptsLeft": left,
         "unlimited": admin,
+        "staff": admin,
+        "founder": is_site_admin(user),
         "botAvailable": bool(bot.get("available")),
         "botIdle": int(bot.get("idle") or 0),
         "botBusy": int(bot.get("busy") or 0),
@@ -649,7 +706,8 @@ def lookup_request_app(user: dict, query: str) -> tuple:
         },
         "versions": app["versions"],
         "freeDecryptsLeft": free_decrypts_left(user),
-        "unlimited": is_site_admin(user),
+        "unlimited": is_site_staff(user),
+        "staff": is_site_staff(user),
         "botAvailable": bool(bot_capacity().get("available")),
     }
 
@@ -723,7 +781,7 @@ def submit_decrypt_request(user: dict, query: str, version_id: str = "") -> tupl
         return 400, {"error": "Paste an App Store URL or app name."}
     if not version_id:
         return 400, {"error": "Choose a version before downloading."}
-    unlimited = is_site_admin(user)
+    unlimited = is_site_staff(user)
     left = free_decrypts_left(user)
     if not unlimited and left <= 0:
         return 403, {"error": "No free decrypts left.", "freeDecryptsLeft": 0, "unlimited": False}
@@ -910,7 +968,9 @@ def app_versions_payload(app_id: str, user: dict | None) -> tuple:
         "trackId": track_id,
         "versions": versions,
         "signedIn": signed_in,
-        "unlimited": bool(signed_in and is_site_admin(user)),
+        "unlimited": bool(signed_in and is_site_staff(user)),
+        "staff": bool(signed_in and is_site_staff(user)),
+        "founder": bool(signed_in and is_site_admin(user)),
         "freeDecryptsLeft": free_decrypts_left(user) if signed_in else 0,
         "requests": _user_app_requests(user if signed_in else None, app),
     }
@@ -948,7 +1008,7 @@ def act_on_app_version(user: dict, app_id: str, version_id: str) -> tuple:
             return 200, {"ok": True, "status": "waiting", "request": item}
         if item.get("jobId") and item.get("status") not in ("failed", "cancelled", "denied"):
             return 200, {"ok": True, "status": "queued", "jobId": item.get("jobId"), "request": item}
-    unlimited = is_site_admin(user)
+    unlimited = is_site_staff(user)
     left = free_decrypts_left(user)
     if unlimited or left > 0:
         bot = bot_capacity()
@@ -1078,6 +1138,74 @@ def decide_decrypt_approval(request_id: str, approve: bool) -> tuple:
         handle.close()
     _set_user_request_status(user_id, request_id, "queued", queued["jobId"])
     return 200, {"ok": True, "status": "queued", "jobId": queued["jobId"]}
+
+
+def admin_version_lookup(query: str) -> tuple:
+    query = str(query or "").strip()
+    if not query:
+        return 400, {"error": "Paste an App Store URL or app name."}
+    try:
+        app = resolve_request_app(query)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+    decrypted = _decrypted_versions({
+        "bundleId": app.get("bundleId") or "",
+        "title": app.get("trackName") or "",
+        "name": app.get("trackName") or "",
+    })
+    versions = []
+    for row in app.get("versions") or []:
+        version = str(row.get("versionString") or "")
+        ready = decrypted.get(version) or {}
+        versions.append({
+            "versionString": version,
+            "versionId": str(row.get("versionId") or ""),
+            "releaseDate": str(row.get("releaseDate") or ""),
+            "isCurrent": bool(row.get("isCurrent")),
+            "decrypted": bool(ready.get("file")),
+            "file": str(ready.get("file") or ""),
+        })
+    return 200, {
+        "ok": True,
+        "app": {
+            "adamId": app["adamId"],
+            "trackName": app["trackName"],
+            "artworkUrl": app["artworkUrl"],
+            "bundleId": app["bundleId"],
+        },
+        "versions": versions,
+    }
+
+
+def admin_push_decrypt(query: str, version_id: str) -> tuple:
+    status, payload = admin_version_lookup(query)
+    if status != 200:
+        return status, payload
+    version_id = str(version_id or "").strip()
+    chosen_row = next((row for row in payload["versions"] if row.get("versionId") == version_id), None)
+    if not chosen_row:
+        return 400, {"error": "Choose a version before pushing it to the phone."}
+    if chosen_row.get("decrypted") and chosen_row.get("file"):
+        return 200, {"ok": True, "status": "download", "file": chosen_row["file"], "versionString": chosen_row["versionString"]}
+    bot = bot_capacity()
+    if not bot.get("available"):
+        return 409, {"error": "The phone worker is not available.", "botAvailable": False}
+    app = payload["app"]
+    queued = queue_owner_decrypt({
+        "adamId": app["adamId"],
+        "bundleId": app.get("bundleId") or "",
+        "trackName": app.get("trackName") or "",
+        "artworkUrl": app.get("artworkUrl") or "",
+        "versionString": chosen_row.get("versionString") or "",
+        "versionId": chosen_row.get("versionId") or "",
+    })
+    return 200, {
+        "ok": True,
+        "status": "queued",
+        "jobId": queued["jobId"],
+        "versionString": chosen_row.get("versionString") or "",
+        "trackName": app.get("trackName") or "",
+    }
 
 
 def add_decrypt_request(
@@ -2345,6 +2473,16 @@ class Handler(BaseHTTPRequestHandler):
             if not admin_authorized(self):
                 return self._json(401, {"error": "unauthorized"})
             return self._json(200, {"requests": list_decrypt_approvals()})
+        if path in ("/api/admin/staff",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            return self._json(200, {"founder": sorted(admin_chat_ids()), "staff": list_staff()})
+        if path in ("/api/admin/app-versions",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            status, payload = admin_version_lookup(qs.get("q", [""])[0])
+            return self._json(status, payload)
         if path in ("/api/repo", "/repo"):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
@@ -2466,6 +2604,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "Choose approve or deny."})
             status, payload = decide_decrypt_approval(body.get("id"), action == "approve")
             return self._json(status, payload)
+        if path in ("/api/admin/push-decrypt",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            body = self._read_json() or {}
+            try:
+                status, payload = admin_push_decrypt(body.get("query"), body.get("versionId"))
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            return self._json(status, payload)
+        if path in ("/api/admin/staff",):
+            if not admin_authorized(self):
+                return self._json(401, {"error": "unauthorized"})
+            body = self._read_json() or {}
+            action = str(body.get("action") or "").strip()
+            try:
+                chat_id = int(body.get("id") or 0)
+            except (TypeError, ValueError):
+                chat_id = 0
+            if chat_id <= 0 or action not in ("add", "remove"):
+                return self._json(400, {"error": "Enter a Telegram ID."})
+            current = set(staff_chat_ids())
+            if action == "add":
+                current.add(chat_id)
+            else:
+                current.discard(chat_id)
+            return self._json(200, {"ok": True, "staff": save_staff(sorted(current)), "founder": sorted(admin_chat_ids())})
         if path in ("/api/admin/repo/catalog",):
             if not admin_authorized(self):
                 return self._json(401, {"error": "unauthorized"})

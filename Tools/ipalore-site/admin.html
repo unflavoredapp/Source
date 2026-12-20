@@ -386,6 +386,27 @@
         <div class="grid" id="metrics"></div>
 
         <div class="card">
+          <div class="section-title">Push to phone</div>
+          <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Choose an app and version. This calls the phone worker.</p>
+          <form id="pushForm" style="display:flex;gap:8px;flex-wrap:wrap">
+            <input id="pushQuery" type="text" placeholder="App name or App Store link" style="flex:1;min-width:180px" />
+            <button type="submit">Find versions</button>
+          </form>
+          <p class="err" id="pushNote"></p>
+          <div id="pushVersions" style="max-height:320px;overflow:auto"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Staff</div>
+          <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Staff Telegram IDs can push any app version from the app page. The founder account is always included.</p>
+          <div id="staffList"></div>
+          <form id="staffForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <input id="staffId" type="text" inputmode="numeric" placeholder="Telegram ID" style="flex:1;min-width:140px" />
+            <button type="submit">Add staff</button>
+          </form>
+        </div>
+
+        <div class="card">
           <div class="section-title">Decrypt requests</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Users with no decrypts left wait here for approval.</p>
           <div id="decryptRequests"><p class="muted">No requests waiting.</p></div>
@@ -975,6 +996,60 @@
       showView("profile");
     }
 
+    async function renderStaff() {
+      const root = document.getElementById("staffList");
+      if (!root) return;
+      const data = await api("/api/admin/staff");
+      const founder = Array.isArray(data.founder) ? data.founder : [];
+      const staff = Array.isArray(data.staff) ? data.staff : [];
+      const rows = founder.map((id) => ({ id, founder: true })).concat(staff.filter((id) => !founder.includes(id)).map((id) => ({ id, founder: false })));
+      root.innerHTML = rows.map((row) => {
+        const action = row.founder ? "<span class=\"muted\">Founder</span>" : "<button class=\"ghost\" type=\"button\" data-staff-remove=\"" + esc(row.id) + "\">Remove</button>";
+        return "<div class=\"user\" style=\"margin-top:8px\"><div><strong>" + esc(row.id) + "</strong></div>" + action + "</div>";
+      }).join("") || "<p class=\"muted\">No staff yet.</p>";
+      root.querySelectorAll("[data-staff-remove]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          await api("/api/admin/staff", { method: "POST", body: JSON.stringify({ id: button.getAttribute("data-staff-remove"), action: "remove" }) });
+          await renderStaff();
+        });
+      });
+    }
+
+    function renderPushVersions(data) {
+      const root = document.getElementById("pushVersions");
+      const note = document.getElementById("pushNote");
+      const versions = Array.isArray(data.versions) ? data.versions : [];
+      const app = data.app || {};
+      if (!versions.length) {
+        root.innerHTML = "";
+        note.textContent = "No versions found.";
+        return;
+      }
+      note.textContent = (app.trackName || "App") + " · " + versions.length + " versions";
+      root.innerHTML = versions.map((row) => {
+        const state = row.decrypted ? "Decrypted" : (row.isCurrent ? "Current version" : "Not decrypted");
+        const action = row.decrypted ? "Ready" : "Push to phone";
+        return "<div class=\"user\" style=\"margin-top:8px\"><div><strong>" + esc(row.versionString || row.versionId) + "</strong><div class=\"muted\">" + esc(state) + "</div></div><button type=\"button\" data-push-version=\"" + esc(row.versionId) + "\"" + (row.decrypted ? " disabled" : "") + ">" + action + "</button></div>";
+      }).join("");
+      root.querySelectorAll("[data-push-version]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const query = document.getElementById("pushQuery").value;
+          note.textContent = "Calling the phone worker…";
+          try {
+            const out = await api("/api/admin/push-decrypt", {
+              method: "POST",
+              body: JSON.stringify({ query, versionId: button.getAttribute("data-push-version") }),
+            });
+            note.textContent = out.status === "download"
+              ? ((out.versionString || "That version") + " is already decrypted.")
+              : ("Phone worker queued " + (out.trackName || "app") + " " + (out.versionString || ""));
+          } catch (err) {
+            note.textContent = err.message || String(err);
+          }
+        });
+      });
+    }
+
     async function renderDecryptRequests() {
       const root = document.getElementById("decryptRequests");
       if (!root) return;
@@ -986,7 +1061,7 @@
       }
       root.innerHTML = rows.map((row) => {
         const who = row.username ? ("@" + row.username) : ("user " + row.userId);
-        return "<div class=\"user\" style=\"margin-top:8px\"><div><strong>" + esc(row.trackName || "App") + " · " + esc(row.versionString || "") + "</strong><div class=\"muted\">" + esc(who) + "</div></div><div style=\"display:flex;gap:8px\"><button type=\"button\" data-approve=\"" + esc(row.id) + "\">Approve</button><button class=\"ghost\" type=\"button\" data-deny=\"" + esc(row.id) + "\">Deny</button></div></div>";
+        return "<div class=\"user\" style=\"margin-top:8px\"><div><strong>" + esc(row.trackName || "App") + " · " + esc(row.versionString || "") + "</strong><div class=\"muted\">" + esc(who) + "</div></div><div style=\"display:flex;gap:8px\"><button type=\"button\" data-approve=\"" + esc(row.id) + "\">Push to phone</button><button class=\"ghost\" type=\"button\" data-deny=\"" + esc(row.id) + "\">Deny</button></div></div>";
       }).join("");
       root.querySelectorAll("[data-approve]").forEach((button) => {
         button.addEventListener("click", async () => {
@@ -1008,6 +1083,7 @@
         cache = await api("/api/admin/bot");
         if (renderHomeView || view === "home") renderHome(cache);
         await renderDecryptRequests();
+        await renderStaff();
         if (view === "profile" && profile && profile.chat) {
           await openProfile(profile.chat.chatId);
         }
@@ -1021,6 +1097,31 @@
         dashErr.textContent = err.message || String(err);
       }
     }
+
+    document.getElementById("pushForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const note = document.getElementById("pushNote");
+      note.textContent = "";
+      try {
+        const query = document.getElementById("pushQuery").value;
+        const data = await api("/api/admin/app-versions?q=" + encodeURIComponent(query));
+        renderPushVersions(data);
+      } catch (err) {
+        document.getElementById("pushVersions").innerHTML = "";
+        note.textContent = err.message || String(err);
+      }
+    });
+    document.getElementById("staffForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const input = document.getElementById("staffId");
+      try {
+        await api("/api/admin/staff", { method: "POST", body: JSON.stringify({ id: input.value, action: "add" }) });
+        input.value = "";
+        await renderStaff();
+      } catch (err) {
+        dashErr.textContent = err.message || String(err);
+      }
+    });
 
     document.getElementById("loginForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();

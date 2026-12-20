@@ -13,6 +13,8 @@ os.environ["IPALORE_WEB_LOGIN"] = str(TMP_PATH / "web-login.json")
 os.environ["IPALORE_WEB_LOGIN_SECRET"] = str(TMP_PATH / "web-login-secret")
 os.environ["IPALORE_LICENSE_DB"] = str(TMP_PATH / "licenses.json")
 os.environ["IPALORE_ARTIFACTS"] = str(TMP_PATH / "artifacts")
+os.environ["IPALORE_STAFF"] = str(TMP_PATH / "staff.json")
+os.environ["IPALORE_APPROVALS"] = str(TMP_PATH / "decrypt-approvals.json")
 
 import app_server  # noqa: E402
 
@@ -69,6 +71,11 @@ class WebLoginTest(unittest.TestCase):
         app_server.add_decrypt_request(guest, "YouTube", consume=True)
         self.assertEqual(app_server.free_decrypts_left(guest), 0)
         self.assertFalse(app_server.request_status(guest)["unlimited"])
+        app_server.save_staff([55])
+        staff = {"id": 55, "username": "helper", "firstName": "Help"}
+        self.assertTrue(app_server.is_site_staff(staff))
+        self.assertFalse(app_server.is_site_admin(staff))
+        self.assertTrue(app_server.request_status(staff)["unlimited"])
 
 
 if __name__ == "__main__":
