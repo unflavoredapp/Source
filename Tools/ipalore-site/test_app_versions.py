@@ -52,6 +52,21 @@ class AppVersionTest(unittest.TestCase):
         self.assertFalse(by_version["8.12.1"]["decrypted"])
         self.assertFalse(payload["signedIn"])
 
+    def test_versions_drop_builds_without_a_store_id(self) -> None:
+        versions = [
+            {"versionString": "8.12.1", "versionId": "new", "releaseDate": "2026-11-23", "isCurrent": True},
+        ]
+        with mock.patch.object(app_server, "_library_row", return_value=APP), mock.patch.object(
+            app_server, "_store_versions", return_value=versions
+        ), mock.patch.object(
+            app_server,
+            "_decrypted_versions",
+            return_value={"4.54.01": {"jobId": "job_old", "file": APP["file"]}},
+        ):
+            status, payload = app_server.app_versions_payload("job_audio", None)
+        self.assertEqual(status, 200)
+        self.assertEqual([row["versionString"] for row in payload["versions"]], ["8.12.1"])
+
     def test_cached_version_counts_as_a_decrypt(self) -> None:
         user = {"id": 31, "username": "cached", "firstName": "Cache"}
         chosen = {

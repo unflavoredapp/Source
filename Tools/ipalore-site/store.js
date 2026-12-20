@@ -49,6 +49,12 @@
       return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch];
     });
   }
+  function uiIcon(name) {
+    return "<img class=\"ui-icon\" src=\"/icons/" + esc(name) + ".png?v=1\" alt=\"\" aria-hidden=\"true\">";
+  }
+  function downloadLink(href, label) {
+    return "<a class=\"download\" href=\"" + esc(href) + "\">" + uiIcon("download") + "<span>" + esc(label) + "</span></a>";
+  }
   function storeIconOf(app) {
     var icon = String((app && app.icon) || "");
     return icon.indexOf("https://") === 0 ? icon : "";
@@ -332,7 +338,7 @@
       "</section>" +
       "<div class=\"app-versions\">" +
         "<div id=\"versionAction\">" +
-          (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
+          (file ? downloadLink(file, "Download for free") : "") +
         "</div>" +
         "<div class=\"decrypt-run\" id=\"versionRun\" hidden>" +
           "<div class=\"decrypt-bars\" id=\"versionBars\">" +
@@ -348,11 +354,11 @@
         "<div class=\"fact\"><b>REGIONS</b><strong>US</strong><span>App Store</span></div>" +
         "<div class=\"fact\"><b>SIZE</b><strong id=\"detailSize\">" + esc(mb(app.size || app.storeSize)) + "</strong><span>MB</span></div>" +
         "<div class=\"fact\"><b>STORE</b><strong>Apple</strong>" +
-          (store ? "<a href=\"" + esc(store) + "\" rel=\"noopener\">Link</a>" : "<span>Link</span>") +
+          (store ? "<a class=\"fact-link\" href=\"" + esc(store) + "\" rel=\"noopener\">" + uiIcon("open") + "<span>Link</span></a>" : "<span>Link</span>") +
         "</div>" +
       "</div>" +
       "<div class=\"meta\">" +
-        "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\"><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
+        "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\">" + uiIcon("list") + "<strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
         "<p><small>Compatibility</small><strong id=\"detailCompat\">" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
@@ -404,6 +410,15 @@
   };
 
   function deviceIcon(name) {
+    var image = name === "iPhone" ? "iphone"
+      : name === "iPad" ? "ipad"
+      : name === "Apple TV" ? "appletv"
+      : name === "Apple Vision" ? "vision-ok"
+      : name === "Apple Watch" ? "watch"
+      : "";
+    if (image) {
+      return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
+    }
     var path = DEVICE_ICONS[name] || DEVICE_ICONS.iPhone;
     return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"" + path + "\"/></svg></span>";
   }
@@ -432,10 +447,15 @@
         : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
         : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
     );
-    if ($("deviceLine")) $("deviceLine").innerHTML = deviceIcons(devices);
+    if ($("deviceLine")) $("deviceLine").innerHTML = uiIcon("iphone-switch") + deviceIcons(devices);
     if ($("detailCompat")) {
       var compat = view.compat || (platform === "appletv" ? "tvOS" : platform === "visionos" ? "visionOS" : platform === "ipad" ? "iPadOS" : platform === "watchos" ? "watchOS" : platform === "testflight" ? "TestFlight" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
-      $("detailCompat").innerHTML = deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
+      var compatIcon = platform === "visionos" ? "vision"
+        : platform === "appletv" ? "tv"
+        : platform === "ipad" ? "ipad-grid"
+        : platform === "watchos" ? "watch"
+        : "iphone-switch";
+      $("detailCompat").innerHTML = uiIcon(compatIcon) + deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
     }
     var shots = Array.isArray(view.screenshots) ? view.screenshots.filter(function (url) {
       return String(url).indexOf("https://") === 0;
@@ -455,8 +475,14 @@
 
   function paintPlatformPick(root, platform, onPick) {
     if (!root) return;
+    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", watchos: "watch", testflight: "open" };
     root.querySelectorAll("button").forEach(function (button) {
-      var on = button.getAttribute("data-platform") === platform;
+      var key = button.getAttribute("data-platform") || "iphone";
+      if (!button.getAttribute("data-icon") && platformIcons[key]) {
+        button.setAttribute("data-icon", "1");
+        button.insertAdjacentHTML("afterbegin", uiIcon(platformIcons[key]));
+      }
+      var on = key === platform;
       button.classList.toggle("on", on);
       if (!button.getAttribute("data-bound")) {
         button.setAttribute("data-bound", "1");
@@ -486,10 +512,27 @@
     if (!menu || !button) return;
     menu.hidden = !open;
     button.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) {
-      var selected = menu.querySelector(".on");
-      if (selected) selected.scrollIntoView({ block: "nearest" });
+    if (open) menu.scrollTop = 0;
+  }
+
+  function paintPageIcons(page) {
+    var marks = {
+      requests: ["bell", "My Requests"],
+      library: ["library", "My Library"],
+      upgrade: ["sparkle", "Upgrade account"],
+      password: ["pen", ""],
+      settings: ["flash-off", ""],
+      redeem: ["download", ""]
+    };
+    var mark = marks[page];
+    if (mark) {
+      var heading = document.querySelector("h1");
+      if (heading && !heading.querySelector(".ui-icon")) heading.insertAdjacentHTML("afterbegin", uiIcon(mark[0]));
+      var construction = document.querySelector(".construction-icon");
+      if (construction) construction.innerHTML = uiIcon(mark[0]);
     }
+    var request = $("requestBtn");
+    if (request && !request.querySelector(".ui-icon")) request.insertAdjacentHTML("afterbegin", uiIcon("transfer"));
   }
 
   function selectedVersion() {
@@ -514,7 +557,11 @@
         && downloadPlatform(item.platform) === downloadPlatform(appVersionState.platform);
     })[0];
     if (mine && mine.ready && safeFile(mine.file)) {
-      box.innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(mine.file)) + "\">Download for free</a>";
+      box.innerHTML = downloadLink(safeFile(mine.file), "Download for free");
+      return;
+    }
+    if (!row.versionId && safeFile(app.file) && String(row.versionString || "") === String(app.version || "")) {
+      box.innerHTML = downloadLink(safeFile(app.file), "Download for free");
       return;
     }
     if (mine && mine.status === "waiting") {
@@ -527,15 +574,15 @@
       return;
     }
     if (!quota.signedIn) {
-      box.innerHTML = "<a class=\"download\" href=\"/login\">Log in to decrypt</a>";
+      box.innerHTML = "<a class=\"download\" href=\"/login\">" + uiIcon("transfer") + "<span>Log in to decrypt</span></a>";
       return;
     }
     if (quota.unlimited || (Number(quota.freeDecryptsLeft || 0) > 0 && Number(quota.freeBytesLeft || 1) > 0)) {
       var left = quota.staff || quota.unlimited ? "Push this version to the phone worker" : quotaHint(quota);
       var label = quota.staff || quota.unlimited ? "Push to phone" : "Decrypt";
-      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + label + "</button><p class=\"hint left\">" + esc(left) + "</p>";
+      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + uiIcon(quota.staff || quota.unlimited ? "transfer" : "sparkle") + "<span>" + label + "</span></button><p class=\"hint left\">" + esc(left) + "</p>";
     } else {
-      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">Request</button><p class=\"hint left\">" + esc(quotaHint(quota) || "No decrypts left.") + " Staff will approve this request.</p>";
+      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + uiIcon("bell") + "<span>Request</span></button><p class=\"hint left\">" + esc(quotaHint(quota) || "No decrypts left.") + " Staff will approve this request.</p>";
     }
     var button = $("versionDecrypt");
     if (button) button.addEventListener("click", function () { startAppVersion(row); });
@@ -598,8 +645,9 @@
         });
         appVersionState.quota = data;
         paintAppPresentation(app, data.presentation || null);
-        var current = appVersionState.versions.filter(function (row) { return row.versionString === app.version; })[0]
-          || appVersionState.versions.filter(function (row) { return row.decrypted; })[0]
+        var current = appVersionState.versions.filter(function (row) { return row.isCurrent && row.versionId; })[0]
+          || appVersionState.versions.filter(function (row) { return row.versionId; })[0]
+          || appVersionState.versions.filter(function (row) { return row.versionString === app.version; })[0]
           || appVersionState.versions[0];
         appVersionState.selected = current ? String(current.versionId || current.versionString) : "";
         if ($("versionQuota")) {
@@ -640,7 +688,7 @@
         return;
       }
       if (result.body && result.body.status === "download" && safeFile(result.body.file) && $("versionAction")) {
-        $("versionAction").innerHTML = "<a class=\"download\" href=\"" + esc(safeFile(result.body.file)) + "\">Download for free</a>";
+        $("versionAction").innerHTML = downloadLink(safeFile(result.body.file), "Download for free");
         return;
       }
       loadAppVersions(app);
@@ -822,13 +870,13 @@
     menu.id = "accountMenu";
     menu.className = "menu";
     menu.innerHTML =
-      "<a href=\"/requests\">My requests</a>" +
-      "<a href=\"/password\">Change password</a>" +
-      "<a href=\"/settings\">Settings</a>" +
-      "<a href=\"/library\">My Library</a>" +
-      "<a href=\"/upgrade\">Upgrade</a>" +
-      "<a href=\"/redeem\">Redeem</a>" +
-      "<button class=\"logout\" type=\"button\" id=\"menuLogout\">Logout</button>";
+      "<a href=\"/requests\">" + uiIcon("bell") + "<span>My requests</span></a>" +
+      "<a href=\"/password\">" + uiIcon("pen") + "<span>Change password</span></a>" +
+      "<a href=\"/settings\">" + uiIcon("flash-off") + "<span>Settings</span></a>" +
+      "<a href=\"/library\">" + uiIcon("library") + "<span>My Library</span></a>" +
+      "<a href=\"/upgrade\">" + uiIcon("sparkle") + "<span>Upgrade</span></a>" +
+      "<a href=\"/redeem\">" + uiIcon("download") + "<span>Redeem</span></a>" +
+      "<button class=\"logout\" type=\"button\" id=\"menuLogout\">" + uiIcon("warning") + "<span>Logout</span></button>";
     document.body.appendChild(menu);
     var logout = document.getElementById("menuLogout");
     if (logout) {
@@ -910,7 +958,7 @@
       var appsButton = document.createElement("button");
       appsButton.type = "button";
       appsButton.className = "apps-btn";
-      appsButton.innerHTML = "<span class=\"account-mark\" aria-hidden=\"true\"></span>";
+      appsButton.innerHTML = uiIcon("list");
       appsButton.setAttribute("aria-label", "Library, decrypts, and requests");
       appsButton.setAttribute("aria-haspopup", "true");
       appsButton.addEventListener("click", function (event) {
@@ -1644,6 +1692,7 @@
       });
     }
     document.addEventListener("click", closeMenu);
+    paintPageIcons(page);
     paintRegisteredUsers();
     if (page === "request") renderRequest();
     if (page === "library") renderLibrary();

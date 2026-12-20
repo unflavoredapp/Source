@@ -486,10 +486,44 @@ button, input { font: inherit; }
   margin-top: 4px;
 }
 .by img { width: 22px; height: 22px; border-radius: 6px; }
+.ui-icon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.download .ui-icon, .btn .ui-icon, .fact-link .ui-icon { width: 20px; height: 20px; }
+.fact a.fact-link, .fact-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.device-icon .ui-icon { width: 18px; height: 18px; }
+.device-line .ui-icon, #detailCompat > .ui-icon { width: 18px; height: 18px; }
+.platform-pick button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.platform-pick button .ui-icon { width: 16px; height: 16px; }
+.platform-pick button.on .ui-icon { filter: brightness(0); }
+h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px; }
+.construction-icon .ui-icon { width: 36px; height: 36px; }
+.request-error::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  vertical-align: -3px;
+  background: url("/icons/warning.png?v=1") center / contain no-repeat;
+}
 .download {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   margin: 8px var(--pad) 0;
   height: 48px;
   border-radius: 12px;
@@ -674,7 +708,9 @@ button, input { font: inherit; }
   box-shadow: 0 8px 24px rgba(0,0,0,.35);
 }
 .menu a, .menu button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   text-align: left;
   background: transparent;
@@ -685,6 +721,7 @@ button, input { font: inherit; }
   font-size: 14px;
   cursor: pointer;
 }
+.menu .ui-icon { width: 16px; height: 16px; }
 .menu .logout { color: #ff6b6b; }
 .apps-menu {
   position: fixed;
@@ -748,6 +785,9 @@ button, input { font: inherit; }
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .platform-pick button.on { background: #f2f2f7; color: #111; border-color: #f2f2f7; }
 .app-versions .platform-pick { margin: 0 0 12px; }
@@ -780,6 +820,9 @@ button, input { font: inherit; }
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.version-select-btn .ui-icon { width: 16px; height: 16px; }
+.version-select-btn {
   border: 0;
   background: transparent;
   color: inherit;
