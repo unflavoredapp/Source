@@ -462,7 +462,8 @@ class TgStoreTests(unittest.TestCase):
                 for m in out
                 if "Compatible with USA" in (m.text or "") and "Devices" in (m.text or "")
             )
-            self.assertNotIn("Bundle ID", welcome)
+            self.assertIn("Bundle ID", welcome)
+            self.assertIn("Send an App Store link", welcome)
             self.assertNotIn("/vision", welcome)
             self.assertNotIn("/ipad", welcome)
             self.assertNotIn("/watch", welcome)
@@ -500,7 +501,7 @@ class TgStoreTests(unittest.TestCase):
                 ["Change language", "My quota"],
             )
             self.assertNotIn("Latest:", welcome)
-            self.assertNotIn("•", welcome)
+            self.assertIn("• Send an App Store link", welcome)
             self.assertNotIn("Older version", labels)
             self.assertNotIn("中文", labels)
 
