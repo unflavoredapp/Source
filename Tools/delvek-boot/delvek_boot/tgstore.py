@@ -36,6 +36,143 @@ DownloadFn = Callable[..., Path]
 EmitFn = Callable[["Outgoing"], int | None]
 
 _LOGIN_CODE_RE = re.compile(r"^[a-f0-9]{32}$")
+_BUNDLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]+\.[A-Za-z0-9][A-Za-z0-9.-]+$")
+_TESTFLIGHT_RE = re.compile(r"testflight\.apple\.com/join/([A-Za-z0-9]+)", re.I)
+_VERSION_TOKEN_RE = re.compile(r"^\d+(?:\.\d+){0,4}[A-Za-z0-9._-]*$")
+_PLATFORM_LABEL = {
+    "iphone": "iOS",
+    "appletv": "tvOS",
+    "visionos": "visionOS",
+}
+
+
+def join_channel_id() -> str:
+    return (
+        os.environ.get("STORE_BOT_JOIN_CHANNEL")
+        or os.environ.get("STORE_BOT_TG_CHANNEL")
+        or ""
+    ).strip()
+
+
+def join_required() -> bool:
+    flag = (os.environ.get("STORE_BOT_JOIN_REQUIRED") or "").strip().lower()
+    if flag in ("0", "false", "no", "off"):
+        return False
+    return bool(join_channel_id() and (os.environ.get("STORE_BOT_TOKEN") or "").strip())
+
+
+def _telegram_bot_call(method: str, payload: dict) -> dict:
+    token = (os.environ.get("STORE_BOT_TOKEN") or "").strip()
+    if not token:
+        raise RuntimeError("STORE_BOT_TOKEN is not set")
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/{method}",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(data, dict) or not data.get("ok"):
+        raise RuntimeError(f"telegram {method} failed")
+    return data
+
+
+def channel_invite_url() -> str:
+    override = (os.environ.get("STORE_BOT_JOIN_URL") or "").strip()
+    if override:
+        return override
+    channel = join_channel_id()
+    if not channel:
+        return ""
+    try:
+        data = _telegram_bot_call("getChat", {"chat_id": channel})
+    except Exception:
+        return ""
+    result = data.get("result") if isinstance(data.get("result"), dict) else {}
+    username = str(result.get("username") or "").strip()
+    if username:
+        return f"https://t.me/{username}"
+    return str(result.get("invite_link") or "").strip()
+
+
+def user_in_channel(user_id: int) -> bool:
+    channel = join_channel_id()
+    if not channel:
+        return True
+    try:
+        data = _telegram_bot_call(
+            "getChatMember",
+            {"chat_id": channel, "user_id": int(user_id)},
+        )
+    except Exception:
+        return False
+    result = data.get("result") if isinstance(data.get("result"), dict) else {}
+    status = str(result.get("status") or "")
+    if status in ("creator", "administrator", "member"):
+        return True
+    return status == "restricted" and bool(result.get("is_member"))
+
+
+def resolve_store_adam(text: str) -> str:
+    """App Store id from a URL, bare id, bundle id, or TestFlight invite page."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    adam = extract_adam_id(raw) or ""
+    if adam:
+        return adam
+    tf = _TESTFLIGHT_RE.search(raw)
+    if tf:
+        return _adam_from_testflight(raw)
+    if _BUNDLE_RE.match(raw):
+        return _adam_from_bundle(raw)
+    return ""
+
+
+def _adam_from_bundle(bundle_id: str) -> str:
+    from . import api
+
+    try:
+        data = api.store_search(bundle_id, country="us", limit=1)
+    except Exception:
+        return ""
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+        return ""
+    return str(items[0].get("trackId") or "").strip()
+
+
+def _adam_from_testflight(url: str) -> str:
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+    except Exception:
+        return ""
+    match = re.search(r"(?:/id|adamId(?:\"|')?\s*[:=]\s*(?:\"|')?)(\d{5,})", html)
+    if match:
+        return match.group(1)
+    bundle = re.search(r"\b([A-Za-z0-9-]+\.[A-Za-z0-9.-]+\.[A-Za-z0-9.-]+)\b", html)
+    if bundle:
+        return _adam_from_bundle(bundle.group(1))
+    return ""
+
+
+def split_query_version(text: str) -> tuple[str, str]:
+    raw = str(text or "").strip()
+    if not raw:
+        return "", ""
+    head, _, tail = raw.rpartition(" ")
+    if head and _VERSION_TOKEN_RE.match(tail) and not tail.isdigit():
+        return head.strip(), tail.strip()
+    if head and re.fullmatch(r"\d+(?:\.\d+)+", tail or ""):
+        return head.strip(), tail.strip()
+    return raw, ""
 
 
 def confirm_site_login(code: str, user: dict) -> bool:
@@ -667,6 +804,7 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
         chat_id: int | None = None,
         account_id: str | None = None,
         version_id: str = "",
+        platform: str = "",
     ) -> Path:
         evid = str(version_id or "").strip()
         gate = download_gate()
@@ -682,6 +820,7 @@ def make_store_backend(data_root: Path) -> tuple[LoginFn, DownloadFn]:
                     account_id=account_id,
                     progress=progress,
                     external_version_id=evid,
+                    platform=platform,
                 )
             return download_ipa(session, adam_id, evid, dest, progress=progress)
         finally:
@@ -719,6 +858,9 @@ class StoreBot:
         self.spawn = spawn
         self.pool = store_accounts.AccountPool(self.data_root)
         store_accounts.migrate_legacy_chat_sessions(self.data_root)
+        self._picker_platform: dict[int, str] = {}
+        self._lang: dict[int, str] = {}
+        self._member_cache: dict[int, tuple[float, bool]] = {}
 
     def _operator_help_text(self) -> str:
         flow = (
@@ -742,23 +884,91 @@ class StoreBot:
             + "/welcomehelp on|off — show operator commands on /start"
         )
 
-    def _public_welcome_text(self) -> str:
-        # Unicode flags render as animated stickers on Telegram iOS/Android.
-        lines = [
-            "Drop an <code>apps.apple.com</code> link",
-            "① choose the build",
-            "② phone unlocks FairPlay",
-            "③ we hand you the file",
-            "",
-        ]
-        if not open_decrypt_mode():
-            lines.append("Guest lore · up to 4GB · 5 decrypts")
-            lines.append("")
+    def _lang_for(self, chat: int) -> str:
+        return self._lang.get(chat) or "en"
+
+    def _quota_line(self, chat: int, *, lang: str) -> str:
+        if store_accounts.is_admin_chat(chat) or open_decrypt_mode():
+            return "解密次数不限。" if lang == "zh" else "Decrypts are open on this bot."
+        limit, window = bot_stats.decrypt_limit_config()
+        if limit <= 0:
+            return "解密次数不限。" if lang == "zh" else "Decrypts are open on this bot."
+        hours = max(1, int(round(window / 3600))) if window else 24
+        if lang == "zh":
+            return f"每 {hours} 小时可免费解密 {limit} 个应用。"
+        day = "day" if hours == 24 else f"{hours} hours"
+        return f"Decrypt {limit} apps for free every {day}."
+
+    def _public_welcome_text(self, chat: int, *, joined: bool) -> str:
+        lang = self._lang_for(chat)
+        bot_name = (os.environ.get("STORE_BOT_BRAND") or "iFetch_Bot").lstrip("@")
+        if lang == "zh":
+            lines = [
+                self._quota_line(chat, lang=lang),
+                "",
+            ]
+            if not joined:
+                lines.extend(["⚠️ 使用前需要先加入频道", ""])
+            lines.extend([
+                "• 最新版：发送 App Store 链接、App ID 或 Bundle ID",
+                "• 旧版本：/version 加上链接和版本号",
+                "• 其他平台：/tv、/vision 获取 tvOS 或 visionOS 版本",
+                f"• 任意聊天：输入 @{bot_name} 和链接",
+                "• TestFlight：/tf 加上 App ID、Bundle ID 或链接",
+                "",
+                "这里只解密应用，不会破解。付费应用无法使用。",
+            ])
+            return "\n".join(lines)
+        lines = [self._quota_line(chat, lang=lang), ""]
+        if not joined:
+            lines.extend(["⚠️ You need to join the channel before using", ""])
         lines.extend([
-            "Storefronts",
-            "🇬🇧🇦🇺🇨🇳🇹🇼🇺🇸🇮🇹🇹🇷🇯🇵🇨🇦🇵🇹🇫🇷🇰🇼",
+            "• Latest: send an App Store link, App ID or Bundle ID",
+            "• Older version: /version with the link and version",
+            "• Other platforms: /tv, /vision for the tvOS or visionOS build",
+            f"• Any chat: type @{bot_name} and the link",
+            "• TestFlight: /tf &lt;App ID|Bundle ID|link&gt; to download",
+            "",
+            "This only decrypts apps. It doesn't crack them. Paid apps won't work.",
         ])
         return "\n".join(lines)
+
+    def _welcome_keyboard(self, chat: int, *, joined: bool) -> dict:
+        lang = self._lang_for(chat)
+        older = "旧版本" if lang == "zh" else "Older version"
+        quota = "我的额度" if lang == "zh" else "My quota"
+        language = "English" if lang == "zh" else "中文"
+        rows = [[
+            {"text": "◷ " + older, "callback_data": "m:older"},
+            {"text": "◔ " + quota, "callback_data": "m:quota"},
+        ], [
+            {"text": "文A " + language, "callback_data": "m:lang"},
+        ]]
+        if not joined:
+            invite = channel_invite_url()
+            join_row = []
+            if invite:
+                join_row.append({"text": "Join channel", "url": invite})
+            join_row.append({"text": "I've joined", "callback_data": "m:joined"})
+            rows.append(join_row)
+        return {"inline_keyboard": rows}
+
+    def _member_ok(self, chat: int, *, refresh: bool = False) -> bool:
+        if not join_required() or store_accounts.is_admin_chat(chat):
+            return True
+        now = time.time()
+        cached = self._member_cache.get(chat)
+        if not refresh and cached and now - cached[0] < 45:
+            return cached[1]
+        ok = user_in_channel(chat)
+        self._member_cache[chat] = (now, ok)
+        return ok
+
+    def _require_channel(self, chat: int) -> bool:
+        if self._member_ok(chat):
+            return True
+        self._emit_welcome(chat, for_start=True)
+        return False
 
     def _emit_welcome(self, chat: int, *, for_start: bool) -> None:
         # /help always lists operator commands for admins.
@@ -769,7 +979,13 @@ class StoreBot:
         if use_ops:
             self.emit(Outgoing(chat, self._operator_help_text()))
             return
-        self.emit(Outgoing(chat, self._public_welcome_text(), parse_mode="HTML"))
+        joined = self._member_ok(chat)
+        self.emit(Outgoing(
+            chat,
+            self._public_welcome_text(chat, joined=joined),
+            parse_mode="HTML",
+            reply_markup=self._welcome_keyboard(chat, joined=joined),
+        ))
 
     def handle(self, msg: Incoming) -> None:
         text = (msg.text or "").strip()
@@ -809,8 +1025,16 @@ class StoreBot:
             # Deep-link from ipaLore Settings: t.me/iFetch_Bot?start=IL_XXXXXX_XX
             # Website Login: t.me/iFetch_Bot?start=login_<code>
             payload = arg.strip()
+            if not self._member_ok(chat):
+                self._emit_welcome(chat, for_start=True)
+                if payload.startswith("login_"):
+                    self.emit(Outgoing(chat, "Join the channel, tap I've joined, then open the login link again."))
+                return
             if payload.startswith("login_"):
                 self._confirm_site_login(msg, payload[6:])
+                return
+            if payload.startswith("app_") and payload[4:].isdigit():
+                self._offer_versions(chat, payload[4:], country="US", source_url=payload)
                 return
             if payload:
                 self._link_lore_from_payload(chat, payload)
@@ -818,8 +1042,65 @@ class StoreBot:
             # slash commands on /start via /welcomehelp on (or use /help).
             self._emit_welcome(chat, for_start=True)
             return
+        if text in ("I've joined", "我已加入"):
+            if self._member_ok(chat, refresh=True):
+                self.emit(Outgoing(chat, "You're in. Send an App Store link, App ID, or Bundle ID."))
+                self._emit_welcome(chat, for_start=True)
+            else:
+                self.emit(Outgoing(chat, "I still don't see you in the channel. Join, then tap I've joined."))
+                self._emit_welcome(chat, for_start=True)
+            return
+        if not self._require_channel(chat):
+            return
+        if text in ("Older version", "旧版本"):
+            self.book.set_step(chat, "version")
+            self.emit(Outgoing(chat, "Send the App Store link and the version. Example: /version 544007664 21.50.4"))
+            return
+        if text in ("My quota", "我的额度"):
+            self._emit_quota(chat)
+            return
+        if self.book.step(chat) == "version" and not cmd.startswith("/"):
+            self.book.set_step(chat, "")
+            query, version = split_query_version(text)
+            self._start_named_version(chat, query, version, platform="iphone")
+            return
         if cmd == "/help":
             self._emit_welcome(chat, for_start=False)
+            return
+        if cmd in ("/quota", "/myquota"):
+            self._emit_quota(chat)
+            return
+        if cmd == "/version":
+            query, version = split_query_version(arg)
+            if not query or not version:
+                self.book.set_step(chat, "version")
+                self.emit(Outgoing(chat, "Usage: /version <App Store link, App ID, or Bundle ID> <version>"))
+                return
+            self._start_named_version(chat, query, version, platform="iphone")
+            return
+        if cmd in ("/tv", "/vision", "/tf"):
+            platform = {"/tv": "appletv", "/vision": "visionos", "/tf": "iphone"}[cmd]
+            query, version = split_query_version(arg)
+            if not query:
+                self.emit(Outgoing(chat, f"Usage: {cmd} <App Store link, App ID, Bundle ID, or TestFlight link>"))
+                return
+            adam = resolve_store_adam(query)
+            if not adam:
+                self.emit(Outgoing(chat, "Could not find that app. Send an App Store link, App ID, Bundle ID, or TestFlight link."))
+                return
+            if version:
+                self._start_named_version(chat, adam, version, platform=platform)
+                return
+            if cmd == "/tf":
+                self._start_download(chat, adam, country=extract_country_code(query), source_url=query, platform=platform)
+                return
+            self._offer_versions(
+                chat,
+                adam,
+                country=extract_country_code(query),
+                source_url=query,
+                platform=platform,
+            )
             return
         if cmd in ("/linklore", "/link", "/lore"):
             payload = arg.strip()
@@ -990,18 +1271,43 @@ class StoreBot:
                 "Per-chat sessions are unused. Use /removeaccount to drop a pool Apple ID.",
             ))
             return
-        adam = extract_adam_id(text)
-        if adam and (text.isdigit() or "apple.com" in text.lower()):
+        adam = resolve_store_adam(text)
+        if adam and (
+            text.isdigit()
+            or "apple.com" in text.lower()
+            or "testflight.apple.com" in text.lower()
+            or _BUNDLE_RE.match(text)
+        ):
             country = extract_country_code(text)
             self._offer_versions(chat, adam, country=country, source_url=text)
             return
-        self.emit(Outgoing(chat, "Send an App Store URL (no login needed)."))
+        self.emit(Outgoing(chat, "Send an App Store link, App ID, or Bundle ID."))
 
     def handle_callback(self, msg: Incoming) -> None:
         """Handle inline version-picker taps and pagination."""
         chat = msg.chat_id
         data = str(msg.callback_data or "").strip()
         if data == "p:noop":
+            return
+        if data == "m:joined":
+            if self._member_ok(chat, refresh=True):
+                self.emit(Outgoing(chat, "You're in. Send an App Store link, App ID, or Bundle ID."))
+                self._emit_welcome(chat, for_start=True)
+            else:
+                self.emit(Outgoing(chat, "I still don't see you in the channel. Join, then tap I've joined."))
+            return
+        if data == "m:lang":
+            self._lang[chat] = "en" if self._lang_for(chat) == "zh" else "zh"
+            self._emit_welcome(chat, for_start=True)
+            return
+        if not self._require_channel(chat):
+            return
+        if data == "m:older":
+            self.book.set_step(chat, "version")
+            self.emit(Outgoing(chat, "Send the App Store link and the version. Example: /version 544007664 21.50.4"))
+            return
+        if data == "m:quota":
+            self._emit_quota(chat)
             return
 
         # Admin: delete pool Apple ID via /accounts or /removeaccount dropdown.
@@ -1053,6 +1359,7 @@ class StoreBot:
                 country=country,
                 page=page,
                 edit_message_id=msg.message_id or None,
+                platform=self._picker_platform.get(chat) or "iphone",
             )
             return
 
@@ -1068,7 +1375,10 @@ class StoreBot:
         if msg.message_id:
             self.emit(Outgoing(chat, delete_message_id=msg.message_id))
         # Resolve human version label from catalog when possible.
-        versions = lookup_app_versions(adam, country=country)
+        platform = self._picker_platform.get(chat) or "iphone"
+        versions = self._versions_for(adam, country=country, platform=platform)
+        if not versions:
+            versions = lookup_app_versions(adam, country=country)
         label = ""
         for row in versions:
             if str(row.get("versionId") or "") == evid:
@@ -1081,6 +1391,77 @@ class StoreBot:
             version_id=evid,
             version_string=label,
             source_url="",
+            platform=self._picker_platform.get(chat) or "iphone",
+        )
+
+    def _emit_quota(self, chat: int) -> None:
+        lang = self._lang_for(chat)
+        if store_accounts.is_admin_chat(chat) or open_decrypt_mode():
+            self.emit(Outgoing(chat, self._quota_line(chat, lang=lang)))
+            return
+        allowed, used, limit = bot_stats.check_decrypt_limit(chat, root=self.data_root)
+        if limit <= 0:
+            self.emit(Outgoing(chat, self._quota_line(chat, lang=lang)))
+            return
+        left = max(0, limit - used)
+        if lang == "zh":
+            self.emit(Outgoing(chat, f"已用 {used}/{limit}，还剩 {left} 次。"))
+            return
+        self.emit(Outgoing(chat, f"Used {used}/{limit}. {left} decrypts left."))
+
+    def _versions_for(self, adam: str, *, country: str, platform: str) -> list[dict]:
+        plat = platform or "iphone"
+        if plat in ("", "iphone", "ios"):
+            return lookup_app_versions(adam, country=country)
+        accounts = self.pool.list_accounts()
+        if not accounts or not ipatool_fetch.available():
+            return []
+        try:
+            ipatool_fetch.purchase_license(
+                adam,
+                root=self.data_root,
+                account_id=accounts[0].account_id,
+                platform=plat,
+            )
+            return ipatool_fetch.list_versions(
+                adam,
+                root=self.data_root,
+                account_id=accounts[0].account_id,
+                platform=plat,
+            )
+        except Exception:
+            return []
+
+    def _start_named_version(self, chat: int, query: str, version: str, *, platform: str) -> None:
+        adam = resolve_store_adam(query)
+        if not adam:
+            self.emit(Outgoing(chat, "Could not find that app. Send an App Store link, App ID, or Bundle ID."))
+            return
+        if not version:
+            self.emit(Outgoing(chat, "Send the version too. Example: /version 544007664 21.50.4"))
+            return
+        country = extract_country_code(query) or "US"
+        versions = self._versions_for(adam, country=country, platform=platform)
+        evid = ""
+        label = version
+        want = version.lstrip("vV")
+        for row in versions:
+            shown = str(row.get("versionString") or "").strip()
+            if shown.lstrip("vV") == want or str(row.get("versionId") or "") == version:
+                evid = str(row.get("versionId") or "").strip()
+                label = shown or version
+                break
+        if versions and not evid:
+            self.emit(Outgoing(chat, f"Version {version} was not found for that app."))
+            return
+        self._start_download(
+            chat,
+            adam,
+            country=country,
+            source_url=query,
+            version_id=evid,
+            version_string=label,
+            platform=platform,
         )
 
     def _offer_versions(
@@ -1090,6 +1471,7 @@ class StoreBot:
         *,
         country: str | None = None,
         source_url: str = "",
+        platform: str = "iphone",
     ) -> None:
         candidates = self.pool.pick_for_country(country)
         # AppStoreCTL uses the device App Store account — no VPS pool required.
@@ -1099,7 +1481,15 @@ class StoreBot:
         cc = store_accounts.normalize_country(country) or (
             candidates[0].country if candidates else "US"
         )
-        self._show_version_page(chat, adam, country=cc, page=0, source_url=source_url)
+        self._picker_platform[chat] = platform or "iphone"
+        self._show_version_page(
+            chat,
+            adam,
+            country=cc,
+            page=0,
+            source_url=source_url,
+            platform=platform or "iphone",
+        )
 
     def _show_version_page(
         self,
@@ -1110,18 +1500,25 @@ class StoreBot:
         page: int = 0,
         edit_message_id: int | None = None,
         source_url: str = "",
+        platform: str = "iphone",
     ) -> None:
         cc = store_accounts.normalize_country(country) or "US"
+        platform = platform or self._picker_platform.get(chat) or "iphone"
         card = lookup_app_card(adam, cc)
-        versions = card.get("versions") if isinstance(card.get("versions"), list) else []
-        if not versions:
+        versions = self._versions_for(adam, country=cc, platform=platform)
+        if not versions and (platform or "iphone") in ("", "iphone", "ios"):
+            versions = card.get("versions") if isinstance(card.get("versions"), list) else []
+        if not versions and (platform or "iphone") in ("", "iphone", "ios"):
             versions = lookup_app_versions(adam, country=cc)
         if not versions:
             # No history — fall through to latest download.
             if not edit_message_id:
-                self._start_download(chat, adam, country=cc, source_url=source_url)
+                self._start_download(chat, adam, country=cc, source_url=source_url, platform=platform)
             return
         title = str(card.get("trackName") or adam).strip() or adam
+        label = _PLATFORM_LABEL.get(platform or "iphone")
+        if label and platform not in ("", "iphone"):
+            title = f"{title} · {label}"
         caption = version_picker_caption(
             title=title,
             versions=versions,
@@ -1136,7 +1533,7 @@ class StoreBot:
             page_size=VERSION_PAGE_SIZE,
         )
         if not keyboard.get("inline_keyboard"):
-            self._start_download(chat, adam, country=cc, source_url=source_url)
+            self._start_download(chat, adam, country=cc, source_url=source_url, platform=platform)
             return
         self.emit(Outgoing(
             chat,
@@ -1505,6 +1902,7 @@ class StoreBot:
         source_url: str = "",
         version_id: str = "",
         version_string: str = "",
+        platform: str = "iphone",
     ) -> None:
         if not self._check_decrypt_quota(chat):
             return
@@ -1527,6 +1925,7 @@ class StoreBot:
                 source_url=source_url,
                 version_id=evid,
                 version_string=vstr,
+                platform=platform or "iphone",
             )
         )
 
@@ -1799,6 +2198,7 @@ class StoreBot:
         source_url: str = "",
         version_id: str = "",
         version_string: str = "",
+        platform: str = "iphone",
     ) -> None:
         stamp = int(time.time())
         started_at = time.time()
@@ -1820,8 +2220,10 @@ class StoreBot:
                 detail=source_url or f"adam {adam}",
                 ok=True,
             )
-            versions = card.get("versions") if isinstance(card.get("versions"), list) else []
-            if not versions:
+            versions = self._versions_for(adam, country=country, platform=platform)
+            if not versions and (platform or "iphone") in ("", "iphone", "ios"):
+                versions = card.get("versions") if isinstance(card.get("versions"), list) else []
+            if not versions and (platform or "iphone") in ("", "iphone", "ios"):
                 versions = lookup_app_versions(adam, country=country)
                 if versions:
                     card["versions"] = versions
@@ -1859,6 +2261,7 @@ class StoreBot:
             # Channel host cache: same adam+version → copy existing channel IPA.
             if (
                 version
+                and (platform or "iphone") in ("", "iphone", "ios")
                 and tg_user_send.available(self.data_root)
                 and self._deliver_channel_cache_hit(
                     chat,
@@ -1995,6 +2398,7 @@ class StoreBot:
                             chat_id=chat,
                             account_id=acc.account_id,
                             version_id=evid,
+                            platform=platform,
                         )
                     except TypeError:
                         # Older download_fn without version_id kwarg.
@@ -2006,6 +2410,7 @@ class StoreBot:
                                 progress,
                                 chat_id=chat,
                                 account_id=acc.account_id,
+                                version_id=evid,
                             )
                         except TypeError:
                             self.download_fn(session, adam, dest, progress)

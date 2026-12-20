@@ -402,13 +402,28 @@ def main() -> int:
                     f"store bot @{result.get('username') or '?'} id={result.get('id')}",
                     flush=True,
                 )
+                try:
+                    _json_call(token, "setMyCommands", {"commands": [
+                        {"command": "start", "description": "Show how to decrypt an app"},
+                        {"command": "version", "description": "Decrypt an older version"},
+                        {"command": "tv", "description": "Decrypt the tvOS build"},
+                        {"command": "vision", "description": "Decrypt the visionOS build"},
+                        {"command": "tf", "description": "Decrypt from a TestFlight link or id"},
+                        {"command": "quota", "description": "Show remaining decrypts"},
+                    ]})
+                except (urllib.error.URLError, RuntimeError, TimeoutError) as e:
+                    print(f"setMyCommands: {e}", flush=True)
                 break
         except (urllib.error.URLError, RuntimeError, TimeoutError, TypeError, ValueError) as e:
             print(f"telegram getMe ({attempt}/5): {e}", flush=True)
             time.sleep(min(8, attempt * 1.5))
     while True:
         try:
-            data = _json_call(token, "getUpdates", {"timeout": 50, "offset": offset})
+            data = _json_call(token, "getUpdates", {
+                "timeout": 50,
+                "offset": offset,
+                "allowed_updates": ["message", "edited_message", "callback_query", "channel_post", "edited_channel_post", "inline_query"],
+            })
             bot_stats.mark_poll(root)
             if not identity_ready:
                 try:
@@ -438,6 +453,45 @@ def main() -> int:
                     _ingest_channel_ipa(token, channel_post, root)
                 except Exception as e:
                     print(f"channel ingest: {e}", flush=True)
+                continue
+            inline = update.get("inline_query")
+            if isinstance(inline, dict):
+                query = str(inline.get("query") or "").strip()
+                inline_id = str(inline.get("id") or "")
+                results = []
+                if query:
+                    from delvek_boot.tgstore import resolve_store_adam
+                    adam = ""
+                    try:
+                        adam = resolve_store_adam(query)
+                    except Exception:
+                        adam = ""
+                    if adam:
+                        results.append({
+                            "type": "article",
+                            "id": adam,
+                            "title": "Decrypt this app",
+                            "description": query[:120],
+                            "input_message_content": {
+                                "message_text": f"Open @iFetch_Bot and send this to decrypt:\n{query}"
+                            },
+                            "reply_markup": {
+                                "inline_keyboard": [[{
+                                    "text": "Open bot",
+                                    "url": f"https://t.me/iFetch_Bot?start=app_{adam}",
+                                }]]
+                            },
+                        })
+                if inline_id:
+                    try:
+                        _json_call(token, "answerInlineQuery", {
+                            "inline_query_id": inline_id,
+                            "results": results,
+                            "cache_time": 5,
+                            "is_personal": True,
+                        })
+                    except (urllib.error.URLError, RuntimeError, TimeoutError) as e:
+                        print(f"inline query: {e}", flush=True)
                 continue
             callback = update.get("callback_query")
             if isinstance(callback, dict):
