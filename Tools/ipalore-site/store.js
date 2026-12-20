@@ -363,7 +363,7 @@
       "<div class=\"meta\">" +
         "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\"><strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
-        "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
+        "<p><small>Compatibility</small><strong id=\"detailCompat\">" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
       "</div>" +
 ""
@@ -520,6 +520,16 @@
       loadAppVersions(app);
     });
     var platformName = platformLabel(appVersionState.platform) || "iOS";
+    if ($("deviceLine")) {
+      $("deviceLine").textContent = appVersionState.platform === "appletv"
+        ? "Apple TV"
+        : (appVersionState.platform === "visionos" ? "Apple Vision" : ((Array.isArray(app.devices) && app.devices.length) ? app.devices.join(" · ") : "iPhone · iPad"));
+    }
+    if ($("detailCompat")) {
+      $("detailCompat").textContent = appVersionState.platform === "appletv"
+        ? "tvOS"
+        : (appVersionState.platform === "visionos" ? "visionOS" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
+    }
     if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">Loading " + platformName + " versions…</p>";
     if ($("versionQuota")) $("versionQuota").textContent = "";
     fetch("/api/app/versions?id=" + encodeURIComponent(app.id || "") + "&platform=" + encodeURIComponent(appVersionState.platform), { credentials: "same-origin" })
