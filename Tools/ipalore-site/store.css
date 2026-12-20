@@ -591,6 +591,7 @@ button, input { font: inherit; }
 .request-go { border-radius: 10px; min-width: 108px; margin-top: 12px; }
 .request-example { margin-bottom: 4px; }
 .request-error { color: #ff5a5a; font-size: 13px; margin: 10px 0 0; }
+.request-status { color: #d1d1d6; font-size: 13px; margin: 10px 0 0; }
 .rules { margin-top: 28px; }
 .rules h2 { font-size: 16px; font-weight: 500; }
 .rules li { color: #d1d1d6; font-size: 13px; line-height: 1.45; margin: 0 0 8px; }

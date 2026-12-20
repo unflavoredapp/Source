@@ -467,12 +467,33 @@
     });
   }
 
+  function paintRequestStatus() {
+    var status = $("requestStatus");
+    if (!status) return;
+    refreshLogin().then(function (user) {
+      if (!user) {
+        status.hidden = true;
+        return;
+      }
+      fetch("/api/account/request-status", { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          var left = Number(data.freeDecryptsLeft || 0);
+          var bot = data.botAvailable ? "Bot available" : "Bot unavailable";
+          status.hidden = false;
+          status.textContent = bot + " · " + left + " free decrypt" + (left === 1 ? "" : "s") + " left";
+        })
+        .catch(function () { status.hidden = true; });
+    });
+  }
+
   function renderRequest() {
     var form = $("requestForm");
     var error = $("requestError");
     var input = $("requestUrl");
     var preset = params().get("q") || params().get("id");
     if (input && preset) input.value = preset;
+    paintRequestStatus();
     if (!form) return;
     form.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -499,8 +520,17 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ query: query })
         }).then(function (res) {
-          if (res.status === 401) throw new Error("login");
-          if (!res.ok) throw new Error("request");
+          return res.json().then(function (body) { return { res: res, body: body }; });
+        }).then(function (result) {
+          if (result.res.status === 401) throw new Error("login");
+          if (!result.res.ok) {
+            if (error) {
+              error.hidden = false;
+              error.textContent = (result.body && result.body.error) || "Could not queue that request.";
+            }
+            paintRequestStatus();
+            return;
+          }
           location.href = "/requests";
         }).catch(function () {
           if (error) {
@@ -559,7 +589,8 @@
         var root = $("requestList");
         if (root) {
           root.innerHTML = list.map(function (item) {
-            return "<div class=\"request-item\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(ago(item.at)) + "</span></div>";
+            var state = item.status === "queued" ? "Queued" : (item.status || "Requested");
+            return "<div class=\"request-item\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(state) + " · " + esc(ago(item.at)) + "</span></div>";
           }).join("");
         }
         if ($("requestsEmpty")) {

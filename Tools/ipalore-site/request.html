@@ -6,7 +6,7 @@
   <title>Request Decrypt IPA — ipaLore</title>
   <meta name="theme-color" content="#121212">
   <link rel="icon" href="/ipalore-icon.png" type="image/png">
-  <link rel="stylesheet" href="/store.css?v=7">
+  <link rel="stylesheet" href="/store.css?v=8">
 </head>
 <body data-page="request">
   <header class="top">
@@ -24,6 +24,7 @@
       <input id="requestUrl" name="url" type="text" placeholder="Youtube" autocomplete="off" spellcheck="false">
       <p class="hint left request-example">Example: https://apps.apple.com/us/app/youtube/id544007664</p>
       <button class="btn primary request-go" type="submit">Request</button>
+      <p class="request-status" id="requestStatus" hidden></p>
       <p class="request-error" id="requestError" hidden></p>
     </form>
     <section class="rules">
@@ -38,6 +39,6 @@
     </section>
   </main>
   <div id="footer"></div>
-  <script src="/store.js?v=8"></script>
+  <script src="/store.js?v=9"></script>
 </body>
 </html>
