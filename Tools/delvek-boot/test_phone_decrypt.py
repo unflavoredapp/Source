@@ -466,6 +466,16 @@ class PhoneDecryptTests(unittest.TestCase):
                                     1,
                                     "https://apps.apple.com/us/app/example/id389801252",
                                 ))
+                                picks = [m for m in out if m.reply_markup]
+                                self.assertEqual(len(picks), 1)
+                                bot.handle_callback(Incoming(
+                                    9,
+                                    2,
+                                    "",
+                                    callback_data=picks[0].reply_markup["inline_keyboard"][0][0][
+                                        "callback_data"
+                                    ],
+                                ))
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(str(docs[0].document).endswith(".decrypted.ipa"))
@@ -564,6 +574,16 @@ class PhoneDecryptTests(unittest.TestCase):
                                     9,
                                     1,
                                     "https://apps.apple.com/us/app/example/id389801252",
+                                ))
+                                picks = [m for m in out if m.reply_markup]
+                                self.assertEqual(len(picks), 1)
+                                bot.handle_callback(Incoming(
+                                    9,
+                                    2,
+                                    "",
+                                    callback_data=picks[0].reply_markup["inline_keyboard"][0][0][
+                                        "callback_data"
+                                    ],
                                 ))
             self.assertEqual(len(calls), 1)
             docs = [m for m in out if m.document]

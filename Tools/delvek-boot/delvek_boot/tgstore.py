@@ -955,7 +955,7 @@ class StoreBot:
         if not joined:
             lines.extend(["⚠️ You need to join the channel before using", ""])
         lines.extend([
-            "• Latest: send an App Store link, App ID or Bundle ID",
+            "• Latest: send an App Store link, App ID or Bundle ID, then pick a version",
             "• Older version: /version with the link and version",
             "• Other platforms: /tv, /vision for the tvOS or visionOS build",
             f"• Any chat: type @{bot_name} and the link",
@@ -1072,7 +1072,7 @@ class StoreBot:
                 self._confirm_site_login(msg, payload[6:])
                 return
             if payload.startswith("app_") and payload[4:].isdigit():
-                self._start_download(chat, payload[4:], country="US", source_url=payload)
+                self._offer_versions(chat, payload[4:], country="US", source_url=payload)
                 return
             if payload:
                 self._link_lore_from_payload(chat, payload)
@@ -1132,7 +1132,7 @@ class StoreBot:
             if cmd == "/tf":
                 self._start_download(chat, adam, country=extract_country_code(query), source_url=query, platform=platform)
                 return
-            self._start_download(
+            self._offer_versions(
                 chat,
                 adam,
                 country=extract_country_code(query),
@@ -1317,7 +1317,7 @@ class StoreBot:
             or _BUNDLE_RE.match(text)
         ):
             country = extract_country_code(text)
-            self._start_download(chat, adam, country=country, source_url=text)
+            self._offer_versions(chat, adam, country=country, source_url=text)
             return
         self.emit(Outgoing(chat, "Send an App Store link, App ID, or Bundle ID."))
 
@@ -2265,9 +2265,7 @@ class StoreBot:
             )
             title = str(card.get("trackName") or adam).strip() or adam
             status.start(title)
-            versions = []
-            if str(version_id or "").strip() or str(version_string or "").strip() or (platform or "iphone") in ("", "iphone", "ios"):
-                versions = self._versions_for(adam, country=country, platform=platform)
+            versions = self._versions_for(adam, country=country, platform=platform)
             if not versions and (platform or "iphone") in ("", "iphone", "ios"):
                 versions = card.get("versions") if isinstance(card.get("versions"), list) else []
             if not versions and (platform or "iphone") in ("", "iphone", "ios"):
@@ -2529,6 +2527,14 @@ class StoreBot:
                     continue
             if used is None:
                 raise last_error or StoreFetchError("no storefront Apple ID could download")
+            ipa_version = phone_decrypt._ipa_version(dest)
+            if ipa_version and version and ipa_version != version:
+                raise StoreFetchError(
+                    f"Downloaded {ipa_version} but requested {version}."
+                )
+            if ipa_version and not version:
+                version = ipa_version
+                card["version"] = ipa_version
 
             # Prefer: VPS IPA → phone FairPlay → VPS fetch/upload to Telegram.
             if mode != "off" and mode in ("phone", "auto") and phone_decrypt.available(phone_code):
