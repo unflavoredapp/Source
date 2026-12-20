@@ -298,7 +298,7 @@
         (genre ? "<span>›</span><a href=\"/apps?genre=" + encodeURIComponent(genre) + "\">" + esc(genre) + "</a>" : "") +
         "<span>›</span><span class=\"here\">" + esc(app.title || "App") + "</span>";
     }
-    var startPlatform = downloadPlatform(app.platform);
+    var startPlatform = appPlatform(app);
     appVersionState.platform = startPlatform;
     var shots = startPlatform === "iphone" && Array.isArray(app.screenshots) ? app.screenshots.filter(function (url) {
       return String(url).indexOf("https://") === 0;
@@ -331,14 +331,6 @@
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
       "</section>" +
       "<div class=\"app-versions\">" +
-        "<div class=\"platform-pick\" id=\"appPlatformPick\" role=\"group\" aria-label=\"Platform\">" +
-          "<button type=\"button\" data-platform=\"iphone\" class=\"on\">iOS</button>" +
-          "<button type=\"button\" data-platform=\"appletv\">tvOS</button>" +
-          "<button type=\"button\" data-platform=\"visionos\">visionOS</button>" +
-          "<button type=\"button\" data-platform=\"ipad\">iPadOS</button>" +
-          "<button type=\"button\" data-platform=\"watchos\">watchOS</button>" +
-          "<button type=\"button\" data-platform=\"testflight\">TestFlight</button>" +
-        "</div>" +
         "<div id=\"versionAction\">" +
           (file ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>" : "") +
         "</div>" +
@@ -374,6 +366,17 @@
   }
 
   var appVersionState = { app: null, versions: [], page: 1, selected: "", quota: null, poll: 0, platform: "iphone" };
+
+  function appPlatform(app) {
+    var plat = uiPlatform(app && app.platform);
+    if (plat !== "iphone") return plat;
+    var text = String((app && app.title) || "") + " " + String((app && app.name) || "");
+    if (/visionOS/i.test(text)) return "visionos";
+    if (/tvOS/i.test(text)) return "appletv";
+    if (/iPadOS/i.test(text)) return "ipad";
+    if (/watchOS/i.test(text)) return "watchos";
+    return "iphone";
+  }
 
   function downloadPlatform(value) {
     var raw = String(value || "iphone").toLowerCase();
@@ -575,10 +578,6 @@
   function loadAppVersions(app) {
     appVersionState.app = app;
     appVersionState.page = 1;
-    paintPlatformPick($("appPlatformPick"), appVersionState.platform, function (platform) {
-      appVersionState.platform = uiPlatform(platform);
-      loadAppVersions(app);
-    });
     var platformName = platformLabel(appVersionState.platform) || "iOS";
     paintAppPresentation(app, null);
     if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"hint left\">Loading " + platformName + " versions…</p>";

@@ -175,6 +175,11 @@ def web_decrypt_apps() -> list:
         version = str(meta.get("versionString") or "").strip()
         file_name = str(meta.get("fileName") or f"{title}.ipa").strip()
         platform = meta.get("platform") or _artifact_platform(artifact, file_name)
+        platform = _library_platform({
+            "platform": platform,
+            "title": title,
+            "name": file_name,
+        })
         out.append({
             "id": job_id,
             "name": file_name,
@@ -185,6 +190,7 @@ def web_decrypt_apps() -> list:
             "file": f"/v1/web/decrypt/{job_id}/download",
             "icon": _https_icon(meta.get("artworkUrl")),
             "bundleId": str(meta.get("bundleId") or "").strip(),
+            "trackId": int(str(meta.get("adamId") or "0") or 0) if str(meta.get("adamId") or "").isdigit() else 0,
             "platform": _download_platform(platform),
             "date": _iso_unix(job.get("updatedAt") or job.get("createdAt")),
             "source": "web",
@@ -926,6 +932,13 @@ def _artifact_platform(path: Path, name: str = "") -> str:
     return platform
 
 
+def _library_platform(row: dict) -> str:
+    stored = _download_platform(row.get("platform") or "")
+    if stored != "iphone":
+        return stored
+    return _platform_from_name(f"{row.get('title') or ''} {row.get('name') or ''}")
+
+
 def _platform_from_name(name: str) -> str:
     text = str(name or "")
     if "(tvOS)" in text or "tvOS" in text:
@@ -1357,6 +1370,7 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
             row = dict(item)
             row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
             row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+            row["platform"] = _library_platform(row)
             rows.append(row)
     rows.extend(web_decrypt_apps())
     for row in rows:
@@ -1367,7 +1381,7 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
             continue
         version = str(row.get("version") or "").strip()
         file_url = str(row.get("file") or "").strip()
-        row_platform = _download_platform(row.get("platform") or _platform_from_name(str(row.get("name") or "")))
+        row_platform = _library_platform(row)
         if row_platform != platform:
             continue
         if not version or not file_url or version in found:
@@ -2340,13 +2354,18 @@ def _store_record(result: dict) -> dict:
 def _store_for(row: dict, cache: dict) -> dict:
     bundle_id = str(row.get("bundleId") or "").strip()
     title = str(row.get("title") or "").strip()
-    key = bundle_id or title.lower()
+    track_id = str(row.get("trackId") or "").strip()
+    key = track_id or bundle_id or title.lower()
     if not key:
         return {}
     cached = cache.get(key)
     if isinstance(cached, dict) and (cached.get("trackId") or cached.get("genre") or cached.get("seller")) and "releaseNotes" in cached:
-        return cached
-    record = _store_record(_itunes_result(bundle_id, title))
+        if not track_id or str(cached.get("trackId") or "") == track_id:
+            return cached
+    if track_id.isdigit():
+        record = _store_record(_itunes_result_by_id(track_id))
+    else:
+        record = _store_record(_itunes_result(bundle_id, title))
     if not record and isinstance(cached, str) and cached:
         record = {"icon": cached}
     if record:
@@ -2385,11 +2404,13 @@ def library_apps() -> list:
         row.setdefault("source", "telegram")
         row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
         row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        row["platform"] = _library_platform(row)
         row.setdefault("icon", "")
         row.setdefault("bundleId", "")
         merged.append(row)
     for row in web_decrypt_apps():
         row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        row["platform"] = _library_platform(row)
         merged.append(row)
     merged.sort(key=lambda row: int(row.get("date") or 0), reverse=True)
     picked = {}
