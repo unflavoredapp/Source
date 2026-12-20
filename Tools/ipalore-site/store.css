@@ -71,8 +71,38 @@ button, input { font: inherit; }
 }
 .home-login {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   padding: 18px 20px 0;
+}
+.home-users {
+  margin: 0;
+  color: #d1d1d6;
+  font-size: 13px;
+  line-height: 1.2;
+}
+.home-users strong {
+  color: #fff;
+  font-weight: 650;
+}
+.account-tools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.apps-btn {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: #2c2c2e;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
 }
 .hero {
   display: flex;
@@ -575,7 +605,7 @@ button, input { font: inherit; }
 .upgrade-notes { color: #d1d1d6; font-size: 13px; padding-left: 18px; }
 .upgrade-notes li { margin: 0 0 6px; }
 .account-btn {
-  margin-left: auto;
+  margin-left: 0;
   border: 0;
   background: transparent;
   color: #fff;
@@ -583,6 +613,7 @@ button, input { font: inherit; }
   align-items: center;
   gap: 6px;
   cursor: pointer;
+  padding: 0;
 }
 .avatar {
   width: 28px;
@@ -619,6 +650,54 @@ button, input { font: inherit; }
   cursor: pointer;
 }
 .menu .logout { color: #ff6b6b; }
+.apps-menu {
+  position: fixed;
+  right: 12px;
+  top: 56px;
+  width: min(280px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 80px));
+  overflow: auto;
+  background: #1c1c1e;
+  border-radius: 12px;
+  padding: 8px 0 6px;
+  z-index: 31;
+  box-shadow: 0 8px 24px rgba(0,0,0,.35);
+}
+.apps-menu h3 {
+  margin: 8px 14px 4px;
+  color: #8e8e93;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.apps-menu a, .apps-menu p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 14px;
+  color: #f2f2f7;
+  text-decoration: none;
+  font-size: 14px;
+}
+.apps-menu img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: #111;
+  flex: none;
+}
+.apps-menu span { min-width: 0; }
+.apps-menu strong, .apps-menu small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.apps-menu small { margin-top: 2px; color: #8e8e93; font-size: 11px; }
+.apps-menu .apps-empty { color: #8e8e93; font-size: 13px; }
 .request-page, .library-page { padding: 8px var(--pad) 12px; }
 .request-page h1, .library-page h1 { margin: 8px 0 16px; font-size: 28px; font-weight: 500; }
 .request-page label, .stack-form label { display: block; margin-bottom: 8px; font-size: 14px; }
