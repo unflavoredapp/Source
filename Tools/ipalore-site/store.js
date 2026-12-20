@@ -1,0 +1,687 @@
+(function () {
+  var CATEGORIES = [
+    "Entertainment", "Productivity", "Business", "Music", "Finance",
+    "Education", "Photo & Video", "Social Networking", "Lifestyle", "Utilities",
+    "Shopping", "Navigation", "Travel", "Sports", "Food & Drink",
+    "Health & Fitness", "News", "Reference", "Catalogs", "Books",
+    "Medical", "Developer Tools", "Graphics & Design", "Weather", "Magazines & Newspapers"
+  ];
+  var PAGE_SIZE = 24;
+  var apps = [];
+
+  function $(id) { return document.getElementById(id); }
+  function esc(value) {
+    return String(value || "").replace(/[&<>"']/g, function (ch) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch];
+    });
+  }
+  function iconOf(app) {
+    var icon = String((app && app.icon) || "");
+    return icon.indexOf("https://") === 0 ? icon : "/ipalore-icon.png";
+  }
+  function safeFile(url) {
+    var value = String(url || "");
+    if (value.indexOf("/files/") === 0 || value.indexOf("/v1/web/decrypt/") === 0) return value;
+    return "";
+  }
+  function appHref(app) {
+    return "/app?id=" + encodeURIComponent(app.id || "");
+  }
+  function ago(unix) {
+    var t = Number(unix) || 0;
+    if (!t) return "";
+    var sec = Math.max(0, Math.round(Date.now() / 1000 - t));
+    if (sec < 60) return "just now";
+    if (sec < 3600) {
+      var mins = Math.floor(sec / 60);
+      return mins + (mins === 1 ? " minute ago" : " minutes ago");
+    }
+    if (sec < 86400) {
+      var hours = Math.floor(sec / 3600);
+      return hours + (hours === 1 ? " hour ago" : " hours ago");
+    }
+    var days = Math.floor(sec / 86400);
+    return days + (days === 1 ? " day ago" : " days ago");
+  }
+  function agoShort(unix) {
+    var t = Number(unix) || 0;
+    if (!t) return "";
+    var sec = Math.max(0, Math.round(Date.now() / 1000 - t));
+    if (sec < 60) return "just now";
+    if (sec < 3600) return Math.floor(sec / 60) + " min ago";
+    if (sec < 86400) return Math.floor(sec / 3600) + " hr ago";
+    var days = Math.floor(sec / 86400);
+    return days + (days === 1 ? " day ago" : " days ago");
+  }
+  function shortName(title) {
+    var name = String(title || "App");
+    return name.length > 14 ? name.slice(0, 13) + "…" : name;
+  }
+  function mb(size) {
+    var n = Number(size) || 0;
+    if (!n) return "—";
+    return String(Math.max(1, Math.round(n / (1024 * 1024))));
+  }
+  function stars(rating) {
+    var n = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
+    return "★★★★★".slice(0, n) + "☆☆☆☆☆".slice(0, 5 - n);
+  }
+  function ratings(count) {
+    var n = Number(count) || 0;
+    if (!n) return "";
+    return n.toLocaleString("en-US") + " ratings";
+  }
+  function params() { return new URLSearchParams(location.search); }
+  function genreKey(value) {
+    return String(value || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim();
+  }
+  function matchesQuery(app, q) {
+    if (!q) return true;
+    var blob = [app.title, app.name, app.version, app.bundleId, app.seller, app.genre, app.trackId].join(" ").toLowerCase();
+    return blob.indexOf(q) >= 0;
+  }
+  function filtered() {
+    var q = (params().get("q") || "").trim().toLowerCase();
+    var genre = params().get("genre") || "";
+    var want = genreKey(genre);
+    return apps.filter(function (app) {
+      if (want && genreKey(app.genre) !== want) return false;
+      return matchesQuery(app, q);
+    });
+  }
+
+  function footerHtml(list) {
+    var trending = (list || apps).slice(0, 4).map(function (app) {
+      return "<li><a href=\"" + esc(appHref(app)) + "\">" + esc(app.title || "App") + " ipa</a></li>";
+    }).join("");
+    return (
+      "<footer class=\"foot\">" +
+        "<div class=\"brand\">" +
+          "<img src=\"/ipalore-icon.png\" alt=\"\">" +
+          "<h3>ipaLore</h3>" +
+          "<p>Decrypted IPAs from the web and the iFetch channel.</p>" +
+        "</div>" +
+        "<div><h4>TRENDING IPAS</h4><ul>" + (trending || "<li>YouTube ipa</li>") + "</ul></div>" +
+        "<div><h4>CONNECT</h4><ul>" +
+          "<li><a href=\"/decrypt\">Request decrypt</a></li>" +
+          "<li><a href=\"https://t.me/iFetch_Bot\" rel=\"noopener\">Telegram bot</a></li>" +
+          "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
+        "</ul></div>" +
+        "<p class=\"copy\">© " + new Date().getFullYear() + " ipaLore. All rights reserved.</p>" +
+      "</footer>"
+    );
+  }
+
+  function paintFooter(list) {
+    var slot = $("footer");
+    if (slot) slot.outerHTML = footerHtml(list);
+    if (signedInUser) paintLoginLinks(signedInUser);
+  }
+
+  function bindIconFallback(root) {
+    (root || document).querySelectorAll("img[data-fallback]").forEach(function (img) {
+      img.addEventListener("error", function () { img.src = "/ipalore-icon.png"; });
+    });
+  }
+
+  function renderHome() {
+    var grid = $("recent");
+    if (!grid) return;
+    grid.innerHTML = apps.slice(0, 6).map(function (app) {
+      return (
+        "<a href=\"" + esc(appHref(app)) + "\">" +
+          "<img data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
+          "<strong>" + esc(shortName(app.title)) + "</strong>" +
+          "<span>" + esc(app.version || "") + "</span>" +
+        "</a>"
+      );
+    }).join("");
+    bindIconFallback(grid);
+    paintFooter(apps);
+  }
+
+  function renderApps() {
+    var list = filtered();
+    var page = Math.max(1, parseInt(params().get("page") || "1", 10) || 1);
+    var pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    if (page > pages) page = pages;
+    var slice = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    var genre = params().get("genre") || "";
+    var q = params().get("q") || "";
+    var crumbs = $("crumbs");
+    if (crumbs) {
+      crumbs.innerHTML =
+        "<a href=\"/\" aria-label=\"Home\">⌂</a><span>›</span>" +
+        "<a href=\"/apps\">Applications</a>" +
+        (genre ? "<span>›</span><span class=\"here\">" + esc(genre) + "</span>" : "") +
+        (q ? "<span>›</span><span class=\"here\">" + esc(q) + "</span>" : "");
+    }
+    var chips = $("chips");
+    if (chips) {
+      chips.hidden = !!genre || !!q;
+      chips.innerHTML = CATEGORIES.map(function (name) {
+        var href = "/apps?genre=" + encodeURIComponent(name);
+        return "<a href=\"" + href + "\">" + esc(name) + "</a>";
+      }).join("");
+    }
+    var grid = $("grid");
+    var empty = $("empty");
+    if (grid) {
+      grid.innerHTML = slice.map(function (app) {
+        var meta = [app.version, agoShort(app.date)].filter(Boolean).join(" • ");
+        return (
+          "<a class=\"card\" href=\"" + esc(appHref(app)) + "\">" +
+            "<img data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
+            "<span><strong>" + esc(app.title || "App") + "</strong><span class=\"meta-line\">" + esc(meta) + "</span></span>" +
+          "</a>"
+        );
+      }).join("");
+      bindIconFallback(grid);
+    }
+    if (empty) empty.hidden = slice.length > 0;
+    var pager = $("pager");
+    if (pager) {
+      var next = page < pages
+        ? "<a href=\"" + pageHref(page + 1) + "\" aria-label=\"Next page\">›</a>"
+        : "";
+      var prev = page > 1
+        ? "<a href=\"" + pageHref(page - 1) + "\" aria-label=\"Previous page\">‹</a>"
+        : "";
+      pager.innerHTML = prev + "<span>Page " + page + "</span>" + next;
+      pager.hidden = list.length === 0;
+    }
+    paintFooter(list.length ? list : apps);
+  }
+
+  function pageHref(page) {
+    var next = params();
+    if (page <= 1) next.delete("page");
+    else next.set("page", String(page));
+    var query = next.toString();
+    return "/apps" + (query ? "?" + query : "");
+  }
+
+  function renderApp() {
+    var id = params().get("id") || "";
+    var app = apps.filter(function (row) { return String(row.id) === id; })[0];
+    var root = $("detail");
+    if (!root) return;
+    if (!app) {
+      root.innerHTML = "<p class=\"empty\">That IPA is not in the library.</p>";
+      paintFooter(apps);
+      return;
+    }
+    document.title = (app.title || "App") + " — ipaLore";
+    var genre = app.genre || "";
+    var crumbs = $("crumbs");
+    if (crumbs) {
+      crumbs.innerHTML =
+        "<a href=\"/\" aria-label=\"Home\">⌂</a><span>›</span>" +
+        "<a href=\"/apps\">Applications</a>" +
+        (genre ? "<span>›</span><a href=\"/apps?genre=" + encodeURIComponent(genre) + "\">" + esc(genre) + "</a>" : "") +
+        "<span>›</span><span class=\"here\">" + esc(app.title || "App") + "</span>";
+    }
+    var shots = Array.isArray(app.screenshots) ? app.screenshots.filter(function (url) {
+      return String(url).indexOf("https://") === 0;
+    }) : [];
+    var wash = shots[0] || iconOf(app);
+    var file = safeFile(app.file);
+    var store = String(app.storeUrl || "");
+    if (store.indexOf("https://") !== 0) store = "";
+    var compat = app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS";
+    root.innerHTML =
+      "<section class=\"banner\">" +
+        "<img class=\"wash\" alt=\"\" src=\"" + esc(wash) + "\">" +
+        "<div class=\"shade\"></div>" +
+        "<div class=\"banner-row\">" +
+          "<div class=\"who\">" +
+            "<img data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
+            "<div><h1>" + esc(app.title || "App") + "</h1><p>" + esc(app.seller || "ipaLore") + "</p></div>" +
+          "</div>" +
+          "<div class=\"score\">" +
+            "<div class=\"stars\" aria-label=\"" + esc(String(app.rating || "")) + " stars\">" + stars(app.rating) + "</div>" +
+            "<small>" + esc(ratings(app.ratingCount)) + "</small>" +
+          "</div>" +
+        "</div>" +
+      "</section>" +
+      (shots.length
+        ? "<div class=\"shots\">" + shots.map(function (url) {
+            return "<img alt=\"\" src=\"" + esc(url) + "\">";
+          }).join("") + "</div><div class=\"dots\">" + shots.map(function (_, i) {
+            return "<i" + (i === 0 ? " class=\"on\"" : "") + "></i>";
+          }).join("") + "</div>"
+        : "") +
+      "<div class=\"facts\">" +
+        "<div class=\"fact\"><b>REGIONS</b><strong>US</strong><span>App Store</span></div>" +
+        "<div class=\"fact\"><b>SIZE</b><strong>" + esc(mb(app.size || app.storeSize)) + "</strong><span>MB</span></div>" +
+        "<div class=\"fact\"><b>STORE</b><strong>Apple</strong>" +
+          (store ? "<a href=\"" + esc(store) + "\" rel=\"noopener\">Link</a>" : "<span>Link</span>") +
+        "</div>" +
+      "</div>" +
+      "<div class=\"meta\">" +
+        "<p><small>Version</small><strong>" + esc(app.version || "—") + "</strong></p>" +
+        "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
+        "<p><small>Compatibility</small><strong>" + esc(compat) + "</strong></p>" +
+        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/ipalore-icon.png\" alt=\"\"><strong>ipaLore</strong></span></p>" +
+      "</div>" +
+      (file
+        ? "<a class=\"download\" href=\"" + esc(file) + "\">Download for free</a>"
+        : "<p class=\"empty\">Download is unavailable.</p>") +
+      "<p class=\"library-add\"><button class=\"btn ghost\" id=\"libraryAdd\" type=\"button\">Add to library</button></p>";
+    bindIconFallback(root);
+    var banner = root.querySelector(".banner");
+    if (banner && wash) banner.style.backgroundImage = "url(\"" + wash.replace(/"/g, "") + "\")";
+    paintFooter(apps);
+  }
+
+  function decryptTarget(raw) {
+    var value = String(raw || "").trim();
+    var idMatch = value.match(/\/id(\d{5,})/i) || value.match(/^(\d{6,})$/);
+    if (idMatch) return "/decrypt?id=" + encodeURIComponent(idMatch[1]);
+    if (/^https:\/\/apps\.apple\.com\//i.test(value)) return "/decrypt?q=" + encodeURIComponent(value);
+    return "";
+  }
+
+  function bindSearch(form, input, mode) {
+    if (!form || !input) return;
+    var initial = params().get("q");
+    if (initial && mode === "apps") input.value = initial;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var q = (input.value || "").trim();
+      if (!q) {
+        location.href = mode === "home" ? "/apps" : "/apps";
+        return;
+      }
+      var decrypt = decryptTarget(q);
+      if (decrypt && mode === "home") {
+        location.href = decrypt;
+        return;
+      }
+      location.href = "/apps?q=" + encodeURIComponent(q);
+    });
+  }
+
+  function loginLabel(user) {
+    if (!user) return "Login";
+    if (user.username) return "@" + user.username;
+    return user.firstName || "Account";
+  }
+
+  function initials(user) {
+    var source = String((user && (user.firstName || user.username)) || "U").replace(/[^A-Za-z0-9]/g, "");
+    return (source.slice(0, 2) || "U").toUpperCase();
+  }
+
+  function closeMenu() {
+    var menu = document.getElementById("accountMenu");
+    if (menu) menu.remove();
+  }
+
+  function openMenu() {
+    closeMenu();
+    var menu = document.createElement("div");
+    menu.id = "accountMenu";
+    menu.className = "menu";
+    menu.innerHTML =
+      "<a href=\"/requests\">My requests</a>" +
+      "<a href=\"/password\">Change password</a>" +
+      "<a href=\"/settings\">Settings</a>" +
+      "<a href=\"/library\">My Library</a>" +
+      "<a href=\"/upgrade\">Upgrade</a>" +
+      "<a href=\"/redeem\">Redeem</a>" +
+      "<button class=\"logout\" type=\"button\" id=\"menuLogout\">Logout</button>";
+    document.body.appendChild(menu);
+    var logout = document.getElementById("menuLogout");
+    if (logout) {
+      logout.addEventListener("click", function () {
+        fetch("/api/login/logout", { method: "POST", credentials: "same-origin" })
+          .then(function () { location.href = "/"; });
+      });
+    }
+  }
+
+  var signedInUser = null;
+
+  function paintLoginLinks(user) {
+    signedInUser = user || null;
+    document.querySelectorAll("a.login").forEach(function (link) {
+      if (link.closest(".foot")) {
+        link.href = user ? "/settings" : "/login";
+        link.textContent = user ? "Account" : "Login";
+        return;
+      }
+      if (!user) {
+        link.href = "/login";
+        link.textContent = "Login";
+        return;
+      }
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "account-btn";
+      button.innerHTML = "<span class=\"account-mark\" aria-hidden=\"true\"></span><span class=\"avatar\">" + esc(initials(user)) + "</span>";
+      button.setAttribute("aria-label", "Account");
+      button.addEventListener("click", function (event) {
+        event.stopPropagation();
+        if (document.getElementById("accountMenu")) closeMenu();
+        else openMenu();
+      });
+      link.replaceWith(button);
+    });
+  }
+
+  function refreshLogin() {
+    return fetch("/api/login/me", { credentials: "same-origin" }).then(function (res) {
+      return res.json();
+    }).then(function (data) {
+      var user = data && data.user ? data.user : null;
+      paintLoginLinks(user);
+      return user;
+    }).catch(function () { return null; });
+  }
+
+  function renderLogin() {
+    var title = $("loginTitle");
+    var hint = $("loginHint");
+    var go = $("loginGo");
+    var out = $("loginOut");
+    var status = $("loginStatus");
+    var form = $("passwordLogin");
+    refreshLogin().then(function (user) {
+      if (user) {
+        if (title) title.textContent = loginLabel(user);
+        if (hint) hint.textContent = "Signed in with Telegram.";
+        if (go) go.hidden = true;
+        if (form) form.hidden = true;
+        if (out) out.hidden = false;
+        return;
+      }
+      fetch("/api/login/start", { method: "POST", credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          if (go && data.url) go.href = data.url;
+          if (status) status.textContent = "Waiting for @iFetch_Bot…";
+          var code = data.code;
+          var tries = 0;
+          var timer = setInterval(function () {
+            tries += 1;
+            if (tries > 200) {
+              clearInterval(timer);
+              if (status) status.textContent = "Login expired. Reload to try again.";
+              return;
+            }
+            fetch("/api/login/status?code=" + encodeURIComponent(code), { credentials: "same-origin" })
+              .then(function (res) { return res.json().then(function (body) { return { res: res, body: body }; }); })
+              .then(function (result) {
+                if (result.body && result.body.status === "ok") {
+                  clearInterval(timer);
+                  location.reload();
+                } else if (result.res.status === 404) {
+                  clearInterval(timer);
+                  if (status) status.textContent = "Login expired. Reload to try again.";
+                }
+              })
+              .catch(function () {});
+          }, 1500);
+        })
+        .catch(function () {
+          if (status) status.textContent = "Could not start Telegram login.";
+        });
+    });
+    if (out) {
+      out.addEventListener("click", function () {
+        fetch("/api/login/logout", { method: "POST", credentials: "same-origin" })
+          .then(function () { location.reload(); });
+      });
+    }
+    if (form) {
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        fetch("/api/login/password", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            loginId: ($("loginId") || {}).value || "",
+            password: ($("loginPassword") || {}).value || ""
+          })
+        }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+          .then(function (result) {
+            if (result.ok) location.href = "/";
+            else if (status) status.textContent = "Wrong login ID or password.";
+          })
+          .catch(function () {
+            if (status) status.textContent = "Could not sign in.";
+          });
+      });
+    }
+  }
+
+  function requireAccount(next) {
+    refreshLogin().then(function (user) {
+      if (!user) {
+        location.href = "/login";
+        return;
+      }
+      next(user);
+    });
+  }
+
+  function renderRequest() {
+    var form = $("requestForm");
+    var error = $("requestError");
+    var input = $("requestUrl");
+    var preset = params().get("q");
+    if (input && preset) input.value = preset;
+    if (!form) return;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var query = ((input && input.value) || "").trim();
+      if (error) error.hidden = true;
+      refreshLogin().then(function (user) {
+        if (!user) {
+          if (error) {
+            error.hidden = false;
+            error.textContent = "You are not authorized to perform this action. Please log in first.";
+          }
+          return;
+        }
+        if (!query) {
+          if (error) {
+            error.hidden = false;
+            error.textContent = "Paste an App Store URL or app name.";
+          }
+          return;
+        }
+        fetch("/api/account/request", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: query })
+        }).then(function (res) {
+          if (res.status === 401) throw new Error("login");
+          if (!res.ok) throw new Error("request");
+          location.href = decryptTarget(query) || ("/decrypt?q=" + encodeURIComponent(query));
+        }).catch(function () {
+          if (error) {
+            error.hidden = false;
+            error.textContent = "Could not save that request.";
+          }
+        });
+      });
+    });
+  }
+
+  function renderLibrary() {
+    requireAccount(function () {
+      Promise.all([
+        fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }),
+        fetch("/api/apps").then(function (res) { return res.json(); })
+      ]).then(function (pair) {
+        var account = pair[0] || {};
+        apps = (pair[1] && pair[1].apps) || [];
+        var ids = account.library || [];
+        var rows = ids.map(function (id) {
+          return apps.filter(function (app) { return String(app.id) === String(id); })[0];
+        }).filter(Boolean);
+        var count = $("libraryCount");
+        if (count) count.textContent = "Apps in library: " + rows.length + " apps";
+        var grid = $("libraryGrid");
+        if (grid) {
+          grid.innerHTML = rows.map(function (app) {
+            return "<a class=\"card\" href=\"" + esc(appHref(app)) + "\"><img data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\"><span><strong>" + esc(app.title || "App") + "</strong><span class=\"meta-line\">" + esc(app.version || "") + "</span></span></a>";
+          }).join("");
+          bindIconFallback(grid);
+        }
+        var empty = $("libraryEmpty");
+        if (empty) empty.hidden = rows.length > 0;
+        var tokenValue = $("tokenValue");
+        if (tokenValue && account.libraryToken) tokenValue.textContent = account.libraryToken;
+        paintFooter(apps);
+      });
+    });
+    var tokenBtn = $("tokenBtn");
+    if (tokenBtn) {
+      tokenBtn.addEventListener("click", function () {
+        fetch("/api/account/token", { method: "POST", credentials: "same-origin" })
+          .then(function (res) { return res.json(); })
+          .then(function (data) {
+            if ($("tokenValue")) $("tokenValue").textContent = data.token || "";
+          });
+      });
+    }
+  }
+
+  function renderRequests() {
+    requireAccount(function () {
+      fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (account) {
+        var list = account.requests || [];
+        var root = $("requestList");
+        if (root) {
+          root.innerHTML = list.map(function (item) {
+            var href = decryptTarget(item.query) || ("/decrypt?q=" + encodeURIComponent(item.query || ""));
+            return "<a class=\"request-item\" href=\"" + esc(href) + "\"><strong>" + esc(item.query || "Request") + "</strong><span>" + esc(ago(item.at)) + "</span></a>";
+          }).join("");
+        }
+        if ($("requestsEmpty")) {
+          $("requestsEmpty").hidden = list.length > 0;
+          $("requestsEmpty").textContent = "No requests found.";
+        }
+        paintFooter(apps);
+      });
+    });
+  }
+
+  function renderSettings(user) {
+    if ($("settingsUser")) $("settingsUser").textContent = loginLabel(user);
+    var form = $("passwordForm");
+    if (!form) return;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      fetch("/api/account/password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: ($("newPassword") || {}).value || "" })
+      }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (result) {
+          if ($("passwordStatus")) {
+            $("passwordStatus").textContent = result.ok
+              ? "Password saved. You can sign in with your Telegram username."
+              : "Use at least 8 characters.";
+          }
+        });
+    });
+  }
+
+  function renderRedeem() {
+    var form = $("redeemForm");
+    if (!form) return;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      fetch("/v1/grants/redeem", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: ($("loreCode") || {}).value || "",
+          token: ($("grantToken") || {}).value || ""
+        })
+      }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (result) {
+          if ($("redeemStatus")) {
+            $("redeemStatus").textContent = result.ok ? "Grant redeemed." : ((result.body && result.body.error) || "Redeem failed.");
+          }
+        })
+        .catch(function () {
+          if ($("redeemStatus")) $("redeemStatus").textContent = "Redeem failed.";
+        });
+    });
+  }
+
+  function boot() {
+    var page = document.body.getAttribute("data-page");
+    refreshLogin();
+    if (page === "login") {
+      renderLogin();
+      return;
+    }
+    bindSearch($("searchForm"), $("searchInput"), page);
+    var request = $("requestBtn");
+    if (request) {
+      request.addEventListener("click", function (event) {
+        var q = (($("searchInput") || {}).value || "").trim();
+        if (!q) return;
+        event.preventDefault();
+        location.href = "/request?q=" + encodeURIComponent(q);
+      });
+    }
+    document.addEventListener("click", closeMenu);
+    if (page === "request") renderRequest();
+    if (page === "library") renderLibrary();
+    if (page === "requests") renderRequests();
+    if (page === "settings" || page === "password" || page === "redeem") requireAccount(function () {});
+    if (page === "upgrade") requireAccount(function () {
+      var pay = $("payBtn");
+      if (!pay) return;
+      pay.addEventListener("click", function () {
+        var status = $("payStatus");
+        if (!status) return;
+        status.hidden = false;
+        status.textContent = "Crypto payment is not connected yet.";
+      });
+    });
+    fetch("/api/apps").then(function (res) { return res.json(); }).then(function (data) {
+      apps = Array.isArray(data.apps) ? data.apps : [];
+      if (page === "home") renderHome();
+      else if (page === "apps") renderApps();
+      else if (page === "app") {
+        renderApp();
+        var add = $("libraryAdd");
+        if (add) {
+          add.addEventListener("click", function () {
+            var id = params().get("id") || "";
+            refreshLogin().then(function (user) {
+              if (!user) {
+                location.href = "/login";
+                return;
+              }
+              fetch("/api/account/library", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: id, add: true })
+              }).then(function () { add.textContent = "Added to library"; });
+            });
+          });
+        }
+      }
+      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem") paintFooter(apps);
+    }).catch(function () {
+      var empty = $("empty") || $("recent");
+      if (empty) empty.textContent = "Library unavailable.";
+    });
+    fetch("/api/hit", { method: "POST" }).catch(function () {});
+  }
+
+  boot();
+})();

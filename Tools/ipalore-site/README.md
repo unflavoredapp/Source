@@ -18,10 +18,12 @@ Static pages for `ipalore.com` and the local `app_server.py` (hit counter, repo 
 - Repo catalog loads a public https `repo.json` and lists apps. The fetch allows public addresses only
 - Optional abuse gate on the bot: `STORE_BOT_DECRYPT_LIMIT` + `STORE_BOT_DECRYPT_WINDOW_H` (default 24h)
 
+Public pages: `/` search and recent updates, `/apps` category browse, `/app?id=` detail with download, `/request` decrypt requests, `/library` personal library, and `/login`. `/api/apps` includes App Store genre, seller, rating, and screenshots. `/login` signs in with @iFetch_Bot: the site issues a one-time `start=login_` link, the bot confirms the Telegram account, and the page stores the session. After that, Settings can save a password for the same account. Requesting a decrypt requires that session.
+
 ```bash
 # on VPS
 cp Tools/ipalore-site/app_server.py /opt/ipalore/app_server.py
-cp Tools/ipalore-site/admin.html /var/www/ipalore/admin.html
+cp Tools/ipalore-site/admin.html Tools/ipalore-site/index.html Tools/ipalore-site/apps.html Tools/ipalore-site/app.html Tools/ipalore-site/decrypted.html Tools/ipalore-site/store.css Tools/ipalore-site/store.js /var/www/ipalore/
 systemctl restart ipalore-stats   # or whatever unit runs app_server.py
 # Redeploy store-bot (delvek_boot) so new event emitters + rate limit take effect.
 ```

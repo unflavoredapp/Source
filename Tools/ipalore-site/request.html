@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Request Decrypt IPA — ipaLore</title>
+  <meta name="theme-color" content="#121212">
+  <link rel="icon" href="/ipalore-icon.png" type="image/png">
+  <link rel="stylesheet" href="/store.css?v=7">
+</head>
+<body data-page="request">
+  <header class="top">
+    <form class="find" id="searchForm" role="search">
+      <input id="searchInput" name="q" type="search" placeholder="Find apps..." aria-label="Find apps" autocomplete="off">
+      <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15zm10 2-5.2-5.2"/></svg></button>
+    </form>
+    <a class="login" href="/login">Login</a>
+  </header>
+  <nav class="crumbs"><a href="/" aria-label="Home">⌂</a><span>›</span><span class="here">Request</span></nav>
+  <main class="request-page">
+    <h1>Request Decrypt IPA</h1>
+    <form id="requestForm">
+      <label for="requestUrl">App Store URL</label>
+      <input id="requestUrl" name="url" type="text" placeholder="Youtube" autocomplete="off" spellcheck="false">
+      <p class="hint left request-example">Example: https://apps.apple.com/us/app/youtube/id544007664</p>
+      <button class="btn primary request-go" type="submit">Request</button>
+      <p class="request-error" id="requestError" hidden></p>
+    </form>
+    <section class="rules">
+      <h2>Request rules</h2>
+      <ul>
+        <li>Find the app on the site before you request a decrypt.</li>
+        <li>I’ll never decrypt the same version twice, and a duplicate request gets no alert.</li>
+        <li>Check that the app is available, then paste the App Store link.</li>
+        <li>Paid apps are not supported. Just paste the link from apps.apple.com.</li>
+        <li>Use <a href="https://t.me/iFetch_Bot" rel="noopener">@iFetch_Bot</a> for decrypted updates.</li>
+      </ul>
+    </section>
+  </main>
+  <div id="footer"></div>
+  <script src="/store.js?v=7"></script>
+</body>
+</html>

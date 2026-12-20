@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Website login is confirmed by the Telegram bot."""
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = tempfile.TemporaryDirectory()
+TMP_PATH = Path(TMP.name)
+os.environ["IPALORE_WEB_LOGIN"] = str(TMP_PATH / "web-login.json")
+os.environ["IPALORE_WEB_LOGIN_SECRET"] = str(TMP_PATH / "web-login-secret")
+os.environ["IPALORE_LICENSE_DB"] = str(TMP_PATH / "licenses.json")
+os.environ["IPALORE_ARTIFACTS"] = str(TMP_PATH / "artifacts")
+
+import app_server  # noqa: E402
+
+
+class WebLoginTest(unittest.TestCase):
+    def test_bot_confirm_creates_a_session(self) -> None:
+        started = app_server.start_web_login()
+        code = started["code"]
+        self.assertTrue(started["url"].startswith("https://t.me/iFetch_Bot?start=login_"))
+        status, payload, cookie = app_server.poll_web_login(code)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["status"], "pending")
+        self.assertIsNone(cookie)
+        self.assertTrue(app_server.confirm_web_login(code, {
+            "id": 42,
+            "username": "lorefan",
+            "first_name": "Lore",
+        }))
+        status, payload, cookie = app_server.poll_web_login(code)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["user"]["username"], "lorefan")
+        self.assertIn("ipalore_session=", cookie or "")
+        status, payload, _cookie = app_server.poll_web_login(code)
+        self.assertEqual(status, 404)
+
+    def test_password_and_library_follow_the_telegram_account(self) -> None:
+        user = {"id": 7, "username": "lorefan", "firstName": "Lore"}
+        app_server.set_account_password(user, "long-enough")
+        status, payload, cookie = app_server.login_with_password("lorefan", "long-enough")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["user"]["username"], "lorefan")
+        self.assertIn("ipalore_session=", cookie or "")
+        app_server.add_decrypt_request(user, "YouTube")
+        app_server.set_library_app(user, "job_ready1", True)
+        token = app_server.issue_library_token(user)
+        snap = app_server.account_snapshot(user)
+        self.assertEqual(snap["requests"][0]["query"], "YouTube")
+        self.assertEqual(snap["library"], ["job_ready1"])
+        self.assertTrue(token.startswith("ILIB-"))
+
+
+if __name__ == "__main__":
+    unittest.main()

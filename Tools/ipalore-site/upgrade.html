@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Upgrade — ipaLore</title>
+  <meta name="theme-color" content="#121212">
+  <link rel="icon" href="/ipalore-icon.png" type="image/png">
+  <link rel="stylesheet" href="/store.css?v=7">
+</head>
+<body data-page="upgrade">
+  <header class="top">
+    <form class="find" id="searchForm" role="search">
+      <input id="searchInput" name="q" type="search" placeholder="Find apps..." aria-label="Find apps" autocomplete="off">
+      <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15zm10 2-5.2-5.2"/></svg></button>
+    </form>
+    <a class="login" href="/login">Login</a>
+  </header>
+  <nav class="crumbs"><a href="/" aria-label="Home">⌂</a><span>›</span><span class="here">Upgrade</span></nav>
+  <main class="account-page upgrade-page">
+    <h1>Upgrade account</h1>
+    <p class="account-empty">Upgrade your account to get access more features.</p>
+    <section class="plan">
+      <h2>Starter Pack</h2>
+      <p class="price"><strong>$2.99</strong> <span>per month</span></p>
+      <ul>
+        <li>Keep server alive</li>
+        <li>No limit on decrypt requests</li>
+        <li>Unlimited library access</li>
+        <li>Ads-free</li>
+        <li>And more...</li>
+      </ul>
+      <button class="pay" id="payBtn" type="button">Pay with Crypto</button>
+      <p class="pay-note">One-time payment for 30 days. BTC, ETH, BNB, USDT, USDC.</p>
+      <p class="pay-status" id="payStatus" hidden></p>
+    </section>
+    <ul class="upgrade-notes">
+      <li>After you upgrade, you will be charged immediately.</li>
+      <li>After you upgrade, you will be charged every month.</li>
+      <li>You can cancel your subscription anytime.</li>
+    </ul>
+  </main>
+  <div id="footer"></div>
+  <script src="/store.js?v=7"></script>
+</body>
+</html>

@@ -2,10 +2,14 @@
 """ipaLore API: hit counter + Telegram channel IPA ingest + apps listing."""
 from __future__ import annotations
 
+import fcntl
+import hashlib
+import hmac
 import ipaddress
 import json
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -206,43 +210,495 @@ def _dedupe_key(row: dict) -> str:
 
 
 ICON_CACHE = DATA / "icon-cache.json"
+WEB_LOGIN_FILE = Path(os.environ.get("IPALORE_WEB_LOGIN") or (DATA / "web-login.json"))
+WEB_LOGIN_SECRET = Path(os.environ.get("IPALORE_WEB_LOGIN_SECRET") or (DATA / "web-login-secret"))
+LOGIN_TTL_S = 10 * 60
+SESSION_TTL_S = 30 * 24 * 3600
+LOGIN_CODE_RE = re.compile(r"^[a-f0-9]{32}$")
+BOT_USERNAME = (os.environ.get("IPALORE_TELEGRAM_BOT") or "iFetch_Bot").lstrip("@")
 
 
-def _itunes_icon(bundle_id: str, title: str) -> str:
+def _login_secret() -> bytes:
+    try:
+        if WEB_LOGIN_SECRET.exists():
+            raw = WEB_LOGIN_SECRET.read_text().strip()
+            if raw:
+                return raw.encode()
+        secret = secrets.token_hex(32)
+        WEB_LOGIN_SECRET.parent.mkdir(parents=True, exist_ok=True)
+        WEB_LOGIN_SECRET.write_text(secret)
+        try:
+            os.chmod(WEB_LOGIN_SECRET, 0o600)
+        except OSError:
+            pass
+        return secret.encode()
+    except OSError:
+        return b"ipalore-web-login"
+
+
+def _login_load() -> dict:
+    data = load_json(WEB_LOGIN_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("pending", {})
+    data.setdefault("sessions", {})
+    return data
+
+
+def _login_save(data: dict) -> None:
+    WEB_LOGIN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    save_json(WEB_LOGIN_FILE, data)
+
+
+def _login_locked():
+    WEB_LOGIN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = WEB_LOGIN_FILE.with_suffix(".lock")
+    handle = open(lock_path, "a+")
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    return handle
+
+
+def _prune_logins(data: dict, now: int) -> None:
+    pending = data.get("pending") if isinstance(data.get("pending"), dict) else {}
+    sessions = data.get("sessions") if isinstance(data.get("sessions"), dict) else {}
+    data["pending"] = {
+        code: row for code, row in pending.items()
+        if isinstance(row, dict) and int(row.get("expires") or 0) > now
+    }
+    data["sessions"] = {
+        sid: row for sid, row in sessions.items()
+        if isinstance(row, dict) and int(row.get("expires") or 0) > now
+    }
+
+
+def start_web_login() -> dict:
+    now = int(time.time())
+    code = secrets.token_hex(16)
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        _prune_logins(data, now)
+        data["pending"][code] = {"created": now, "expires": now + LOGIN_TTL_S, "status": "pending"}
+        _login_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+    return {
+        "code": code,
+        "bot": BOT_USERNAME,
+        "url": f"https://t.me/{BOT_USERNAME}?start=login_{code}",
+        "expires": now + LOGIN_TTL_S,
+    }
+
+
+def confirm_web_login(code: str, user: dict) -> bool:
+    code = str(code or "").strip().lower()
+    if not LOGIN_CODE_RE.fullmatch(code):
+        return False
+    now = int(time.time())
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        _prune_logins(data, now)
+        row = data["pending"].get(code)
+        if not isinstance(row, dict) or row.get("status") not in ("pending", "confirmed"):
+            return False
+        row["status"] = "confirmed"
+        row["user"] = {
+            "id": int(user.get("id") or 0),
+            "username": str(user.get("username") or ""),
+            "firstName": str(user.get("firstName") or user.get("first_name") or ""),
+        }
+        row["confirmedAt"] = now
+        data["pending"][code] = row
+        _login_save(data)
+        return True
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _sign_session(session_id: str) -> str:
+    return hmac.new(_login_secret(), session_id.encode(), hashlib.sha256).hexdigest()
+
+
+def _session_cookie(session_id: str) -> str:
+    token = f"{session_id}.{_sign_session(session_id)}"
+    return (
+        f"ipalore_session={token}; Path=/; Max-Age={SESSION_TTL_S}; "
+        "HttpOnly; Secure; SameSite=Lax"
+    )
+
+
+def _clear_session_cookie() -> str:
+    return "ipalore_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+
+
+def _cookie_session_id(handler: BaseHTTPRequestHandler) -> str:
+    raw = handler.headers.get("Cookie") or ""
+    for part in raw.split(";"):
+        name, _, value = part.strip().partition("=")
+        if name != "ipalore_session" or "." not in value:
+            continue
+        session_id, _, sig = value.partition(".")
+        if session_id and hmac.compare_digest(sig, _sign_session(session_id)):
+            return session_id
+    return ""
+
+
+def poll_web_login(code: str) -> tuple:
+    code = str(code or "").strip().lower()
+    if not LOGIN_CODE_RE.fullmatch(code):
+        return 400, {"error": "bad_code"}, None
+    now = int(time.time())
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        _prune_logins(data, now)
+        row = data["pending"].get(code)
+        if not isinstance(row, dict):
+            _login_save(data)
+            return 404, {"error": "expired"}, None
+        if row.get("status") != "confirmed":
+            _login_save(data)
+            return 200, {"status": "pending"}, None
+        user = row.get("user") if isinstance(row.get("user"), dict) else {}
+        session_id = secrets.token_hex(16)
+        data["sessions"][session_id] = {"user": user, "expires": now + SESSION_TTL_S}
+        data["pending"].pop(code, None)
+        _login_save(data)
+        return 200, {"status": "ok", "user": user}, _session_cookie(session_id)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def current_web_user(handler: BaseHTTPRequestHandler) -> dict:
+    session_id = _cookie_session_id(handler)
+    if not session_id:
+        return {}
+    now = int(time.time())
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        _prune_logins(data, now)
+        row = data["sessions"].get(session_id)
+        _login_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+    if not isinstance(row, dict):
+        return {}
+    user = row.get("user")
+    return user if isinstance(user, dict) else {}
+
+
+def logout_web_user(handler: BaseHTTPRequestHandler) -> None:
+    session_id = _cookie_session_id(handler)
+    if not session_id:
+        return
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        data.get("sessions", {}).pop(session_id, None)
+        _login_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _account_key(user: dict) -> str:
+    return str(int(user.get("id") or 0))
+
+
+def _blank_account(user: dict) -> dict:
+    username = str(user.get("username") or "").strip()
+    return {
+        "user": {
+            "id": int(user.get("id") or 0),
+            "username": username,
+            "firstName": str(user.get("firstName") or ""),
+        },
+        "loginId": username or ("tg" + _account_key(user)),
+        "password": "",
+        "requests": [],
+        "library": [],
+        "libraryToken": "",
+    }
+
+
+def _account_for(data: dict, user: dict) -> dict:
+    accounts = data.setdefault("accounts", {})
+    key = _account_key(user)
+    row = accounts.get(key)
+    if not isinstance(row, dict):
+        row = _blank_account(user)
+        accounts[key] = row
+    row.setdefault("requests", [])
+    row.setdefault("library", [])
+    row.setdefault("libraryToken", "")
+    row.setdefault("loginId", str(user.get("username") or "") or ("tg" + key))
+    row["user"] = {
+        "id": int(user.get("id") or 0),
+        "username": str(user.get("username") or ""),
+        "firstName": str(user.get("firstName") or ""),
+    }
+    return row
+
+
+def _hash_password(password: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(8)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 120000).hex()
+    return salt + "$" + digest
+
+
+def _password_ok(stored: str, password: str) -> bool:
+    if not stored or "$" not in stored or not password:
+        return False
+    salt, _, digest = stored.partition("$")
+    check = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 120000).hex()
+    return hmac.compare_digest(digest, check)
+
+
+def account_snapshot(user: dict) -> dict:
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        _login_save(data)
+        return {
+            "user": row["user"],
+            "loginId": row.get("loginId") or "",
+            "hasPassword": bool(row.get("password")),
+            "requests": list(row.get("requests") or [])[:40],
+            "library": list(row.get("library") or []),
+            "libraryToken": row.get("libraryToken") or "",
+        }
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def add_decrypt_request(user: dict, query: str) -> dict:
+    query = str(query or "").strip()
+    if not query:
+        raise ValueError("query_required")
+    item = {
+        "id": secrets.token_hex(6),
+        "query": query[:300],
+        "at": int(time.time()),
+        "status": "requested",
+    }
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        requests = list(row.get("requests") or [])
+        requests.insert(0, item)
+        row["requests"] = requests[:40]
+        _login_save(data)
+        return item
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def set_library_app(user: dict, app_id: str, add: bool) -> list:
+    app_id = str(app_id or "").strip()
+    if not app_id:
+        raise ValueError("app_required")
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        library = [item for item in (row.get("library") or []) if item != app_id]
+        if add:
+            library.insert(0, app_id)
+        row["library"] = library[:50]
+        _login_save(data)
+        return list(row["library"])
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def issue_library_token(user: dict) -> str:
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        if not row.get("libraryToken"):
+            row["libraryToken"] = "ILIB-" + secrets.token_hex(8).upper()
+        _login_save(data)
+        return str(row["libraryToken"])
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def set_account_password(user: dict, password: str) -> None:
+    password = str(password or "")
+    if len(password) < 8:
+        raise ValueError("password_short")
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        row = _account_for(data, user)
+        row["password"] = _hash_password(password)
+        _login_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def login_with_password(login_id: str, password: str) -> tuple:
+    login_id = str(login_id or "").strip().lstrip("@")
+    password = str(password or "")
+    if not login_id or not password:
+        return 400, {"error": "login_required"}, None
+    now = int(time.time())
+    handle = _login_locked()
+    try:
+        data = _login_load()
+        _prune_logins(data, now)
+        match = None
+        for row in (data.get("accounts") or {}).values():
+            if not isinstance(row, dict):
+                continue
+            names = {
+                str(row.get("loginId") or "").lower(),
+                str((row.get("user") or {}).get("username") or "").lower(),
+            }
+            if login_id.lower() in names and _password_ok(str(row.get("password") or ""), password):
+                match = row
+                break
+        if not match:
+            return 401, {"error": "unauthorized"}, None
+        user = match.get("user") if isinstance(match.get("user"), dict) else {}
+        session_id = secrets.token_hex(16)
+        data.setdefault("sessions", {})[session_id] = {"user": user, "expires": now + SESSION_TTL_S}
+        _login_save(data)
+        return 200, {"status": "ok", "user": user}, _session_cookie(session_id)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _itunes_result(bundle_id: str, title: str) -> dict:
     query = ""
     if bundle_id:
-        query = "https://itunes.apple.com/lookup?bundleId=" + urllib.parse.quote(bundle_id)
+        query = (
+            "https://itunes.apple.com/lookup?country=us&bundleId="
+            + urllib.parse.quote(bundle_id)
+        )
     elif title:
-        query = "https://itunes.apple.com/search?entity=software&limit=1&term=" + urllib.parse.quote(title)
+        query = (
+            "https://itunes.apple.com/search?country=us&entity=software&limit=1&term="
+            + urllib.parse.quote(title)
+        )
     if not query:
-        return ""
+        return {}
     try:
         with urllib.request.urlopen(query, timeout=6) as resp:
             payload = json.loads(resp.read().decode() or "{}")
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
-        return ""
+        return {}
     results = payload.get("results") if isinstance(payload, dict) else None
-    if not isinstance(results, list) or not results:
-        return ""
-    art = results[0].get("artworkUrl512") or results[0].get("artworkUrl100") or ""
-    return _https_icon(art)
+    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+        return {}
+    return results[0]
 
 
-def _icon_for(row: dict, cache: dict) -> str:
-    existing = _https_icon(row.get("icon"))
-    if existing:
-        return existing
+def _https_list(values: object) -> list:
+    out = []
+    if not isinstance(values, list):
+        return out
+    for item in values:
+        url = _https_icon(item)
+        if url and url not in out:
+            out.append(url)
+    return out
+
+
+def _store_record(result: dict) -> dict:
+    if not isinstance(result, dict) or not result:
+        return {}
+    genres = result.get("genres") if isinstance(result.get("genres"), list) else []
+    genre = str(result.get("primaryGenreName") or (genres[0] if genres else "") or "").strip()
+    track_id = result.get("trackId")
+    try:
+        track_id = int(track_id)
+    except (TypeError, ValueError):
+        track_id = 0
+    rating = result.get("averageUserRating")
+    try:
+        rating = round(float(rating), 2) if rating is not None else None
+    except (TypeError, ValueError):
+        rating = None
+    rating_count = result.get("userRatingCount")
+    try:
+        rating_count = int(rating_count) if rating_count is not None else 0
+    except (TypeError, ValueError):
+        rating_count = 0
+    store_size = result.get("fileSizeBytes")
+    try:
+        store_size = int(store_size) if store_size not in (None, "") else 0
+    except (TypeError, ValueError):
+        store_size = 0
+    store_url = str(result.get("trackViewUrl") or "").strip()
+    if not store_url.startswith("https://"):
+        store_url = ""
+    screenshots = _https_list(result.get("screenshotUrls")) + _https_list(result.get("ipadScreenshotUrls"))
+    return {
+        "icon": _https_icon(result.get("artworkUrl512") or result.get("artworkUrl100") or ""),
+        "bundleId": str(result.get("bundleId") or "").strip(),
+        "trackId": track_id,
+        "seller": str(result.get("artistName") or result.get("sellerName") or "").strip(),
+        "genre": genre,
+        "rating": rating,
+        "ratingCount": rating_count,
+        "screenshots": screenshots[:10],
+        "minOs": str(result.get("minimumOsVersion") or "").strip(),
+        "storeUrl": store_url,
+        "storeSize": store_size,
+    }
+
+
+def _store_for(row: dict, cache: dict) -> dict:
     bundle_id = str(row.get("bundleId") or "").strip()
     title = str(row.get("title") or "").strip()
     key = bundle_id or title.lower()
     if not key:
-        return ""
+        return {}
     cached = cache.get(key)
-    if isinstance(cached, str):
+    if isinstance(cached, dict) and (cached.get("trackId") or cached.get("genre") or cached.get("seller")):
         return cached
-    icon = _itunes_icon(bundle_id, title)
-    cache[key] = icon
-    return icon
+    record = _store_record(_itunes_result(bundle_id, title))
+    if not record and isinstance(cached, str) and cached:
+        record = {"icon": cached}
+    if record:
+        cache[key] = record
+        alias = str(record.get("bundleId") or "").strip()
+        if alias and alias != key:
+            cache[alias] = record
+    return record
+
+
+def _apply_store(row: dict, cache: dict) -> None:
+    store = _store_for(row, cache)
+    if not row.get("icon"):
+        row["icon"] = _https_icon(store.get("icon"))
+    if not row.get("bundleId") and store.get("bundleId"):
+        row["bundleId"] = store.get("bundleId")
+    row["seller"] = str(store.get("seller") or row.get("seller") or "")
+    row["genre"] = str(store.get("genre") or row.get("genre") or "")
+    row["trackId"] = int(store.get("trackId") or row.get("trackId") or 0)
+    row["rating"] = store.get("rating")
+    row["ratingCount"] = int(store.get("ratingCount") or 0)
+    row["screenshots"] = list(store.get("screenshots") or [])
+    row["minOs"] = str(store.get("minOs") or "")
+    row["storeUrl"] = str(store.get("storeUrl") or "")
+    row["storeSize"] = int(store.get("storeSize") or 0)
 
 
 def library_apps() -> list:
@@ -281,7 +737,9 @@ def library_apps() -> list:
     before = json.dumps(cache, sort_keys=True)
     rows = [picked[key] for key in order]
     for row in rows:
-        row["icon"] = _icon_for(row, cache)
+        _apply_store(row, cache)
+        if not row.get("icon"):
+            row["icon"] = ""
     if json.dumps(cache, sort_keys=True) != before:
         try:
             save_json(ICON_CACHE, cache)
@@ -1212,12 +1670,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Cache-Control", "no-store")
 
-    def _json(self, code: int, payload: dict) -> None:
+    def _json(self, code: int, payload: dict, cookie: str | None = None) -> None:
         body = json.dumps(payload).encode()
         self.send_response(code)
         self._cors()
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
 
@@ -1256,8 +1716,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/hit", "/hit"):
             return self._record_hit()
         if path in ("/api/apps", "/apps"):
-            with LOCK:
-                apps = library_apps()
+            apps = library_apps()
             return self._json(200, {"apps": apps, "count": len(apps)})
         if path in ("/api/repo", "/repo"):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -1277,6 +1736,18 @@ class Handler(BaseHTTPRequestHandler):
                         pass
                 return self._json(502, {"error": str(exc)})
             return self._json(200, data)
+        if path in ("/api/login/status",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            status, payload, cookie = poll_web_login(qs.get("code", [""])[0])
+            return self._json(status, payload, cookie)
+        if path in ("/api/login/me",):
+            user = current_web_user(self)
+            return self._json(200, {"user": user or None})
+        if path in ("/api/account",):
+            user = current_web_user(self)
+            if not user:
+                return self._json(401, {"error": "signed_out"})
+            return self._json(200, account_snapshot(user))
         if path in ("/api/telegram/status",):
             return self._json(200, {
                 "bot": bool(BOT_TOKEN),
@@ -1304,6 +1775,35 @@ class Handler(BaseHTTPRequestHandler):
             return self._record_hit()
         if path in ("/api/telegram/webhook", "/telegram/webhook"):
             return self._telegram_webhook()
+        if path in ("/api/login/start",):
+            return self._json(200, start_web_login())
+        if path in ("/api/login/logout",):
+            logout_web_user(self)
+            return self._json(200, {"ok": True}, _clear_session_cookie())
+        if path in ("/api/login/password",):
+            body = self._read_json() or {}
+            status, payload, cookie = login_with_password(body.get("loginId"), body.get("password"))
+            return self._json(status, payload, cookie)
+        if path.startswith("/api/account/"):
+            user = current_web_user(self)
+            if not user:
+                return self._json(401, {"error": "Please log in first."})
+            body = self._read_json() or {}
+            try:
+                if path == "/api/account/request":
+                    item = add_decrypt_request(user, body.get("query"))
+                    return self._json(200, {"ok": True, "request": item})
+                if path == "/api/account/library":
+                    library = set_library_app(user, body.get("id"), body.get("add", True) is not False)
+                    return self._json(200, {"ok": True, "library": library})
+                if path == "/api/account/token":
+                    return self._json(200, {"token": issue_library_token(user)})
+                if path == "/api/account/password":
+                    set_account_password(user, body.get("password"))
+                    return self._json(200, {"ok": True})
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            return self._json(404, {"error": "not found"})
         if path in ("/api/admin/login",):
             return self._admin_login()
         if path in ("/api/admin/phone-action",):

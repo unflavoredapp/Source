@@ -7,9 +7,11 @@ storefront. Per-chat /login is not required.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import queue
+import re
 import threading
 import time
 import urllib.error
@@ -32,6 +34,50 @@ from .storefetch import StoreFetchError, StoreSession, download_ipa, login as st
 LoginFn = Callable[..., StoreSession]
 DownloadFn = Callable[..., Path]
 EmitFn = Callable[["Outgoing"], int | None]
+
+_LOGIN_CODE_RE = re.compile(r"^[a-f0-9]{32}$")
+
+
+def confirm_site_login(code: str, user: dict) -> bool:
+    """Mark a website login code confirmed after the user opens the bot."""
+    code = str(code or "").strip().lower()
+    if not _LOGIN_CODE_RE.fullmatch(code):
+        return False
+    path = Path(os.environ.get("IPALORE_WEB_LOGIN") or "/var/www/ipalore/data/web-login.json")
+    now = int(time.time())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = path.with_suffix(".lock")
+        with open(lock_path, "a+") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                data = json.loads(path.read_text()) if path.exists() else {}
+            except (OSError, json.JSONDecodeError):
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            pending = data.get("pending") if isinstance(data.get("pending"), dict) else {}
+            row = pending.get(code)
+            if not isinstance(row, dict) or int(row.get("expires") or 0) <= now:
+                return False
+            if row.get("status") not in ("pending", "confirmed"):
+                return False
+            row["status"] = "confirmed"
+            row["user"] = {
+                "id": int(user.get("id") or 0),
+                "username": str(user.get("username") or ""),
+                "firstName": str(user.get("firstName") or user.get("first_name") or ""),
+            }
+            row["confirmedAt"] = now
+            pending[code] = row
+            data["pending"] = pending
+            data.setdefault("sessions", {})
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=2))
+            tmp.replace(path)
+            return True
+    except OSError:
+        return False
 
 
 @dataclass
@@ -761,7 +807,11 @@ class StoreBot:
         cmd = cmd.split("@", 1)[0].lower()
         if cmd == "/start":
             # Deep-link from ipaLore Settings: t.me/iFetch_Bot?start=IL_XXXXXX_XX
+            # Website Login: t.me/iFetch_Bot?start=login_<code>
             payload = arg.strip()
+            if payload.startswith("login_"):
+                self._confirm_site_login(msg, payload[6:])
+                return
             if payload:
                 self._link_lore_from_payload(chat, payload)
             # Clean welcome by default. Admins can opt into listing operator
@@ -1378,6 +1428,24 @@ class StoreBot:
             "Try again later, or ask an operator to raise STORE_BOT_DECRYPT_LIMIT.",
         ))
         return False
+
+    def _confirm_site_login(self, msg: Incoming, code: str) -> None:
+        ok = confirm_site_login(code, {
+            "id": msg.chat_id,
+            "username": msg.username,
+            "first_name": msg.first_name,
+        })
+        if ok:
+            who = ("@" + msg.username) if msg.username else (msg.first_name or "there")
+            self.emit(Outgoing(
+                msg.chat_id,
+                f"Signed in to ipaLore as {who}.\nReturn to the website — this page will finish login.",
+            ))
+            return
+        self.emit(Outgoing(
+            msg.chat_id,
+            "That login link expired. Open Login on ipalore.com and try again.",
+        ))
 
     def _link_lore_from_payload(self, chat: int, payload: str) -> None:
         try:
