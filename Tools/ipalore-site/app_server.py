@@ -548,17 +548,51 @@ def _password_ok(stored: str, password: str) -> bool:
     return hmac.compare_digest(digest, check)
 
 
+def _decrypt_jobs() -> dict:
+    try:
+        db = json.loads(LICENSE_DB.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    jobs = db.get("jobs") if isinstance(db, dict) else None
+    return jobs if isinstance(jobs, dict) else {}
+
+
+def _request_ready(item: dict, jobs: dict) -> bool:
+    job_id = str(item.get("jobId") or "")
+    if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
+        return False
+    job = jobs.get(job_id)
+    if not isinstance(job, dict):
+        return False
+    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+    ready = str(job.get("status") or "") == "completed" or bool(meta.get("artifactReady"))
+    if not ready:
+        return False
+    try:
+        return (ARTIFACTS_DIR / f"{job_id}.ipa").stat().st_size >= 64
+    except OSError:
+        return False
+
+
 def account_snapshot(user: dict) -> dict:
     handle = _login_locked()
     try:
         data = _login_load()
         row = _account_for(data, user)
         _login_save(data)
+        jobs = _decrypt_jobs()
+        requests = []
+        for item in list(row.get("requests") or [])[:40]:
+            if not isinstance(item, dict):
+                continue
+            copy = dict(item)
+            copy["ready"] = _request_ready(copy, jobs)
+            requests.append(copy)
         return {
             "user": row["user"],
             "loginId": row.get("loginId") or "",
             "hasPassword": bool(row.get("password")),
-            "requests": list(row.get("requests") or [])[:40],
+            "requests": requests,
             "library": list(row.get("library") or []),
             "libraryToken": row.get("libraryToken") or "",
         }
