@@ -1122,6 +1122,9 @@ class StoreBot:
             if not joined:
                 lines.extend(["⚠️ 使用前需要先加入频道", ""])
             lines.extend([
+                "📱 iPhone · 📟 iPad · 📺 Apple TV · ⌚ Apple Watch · 🥽 Vision Pro",
+                "🇺🇸",
+                "",
                 "• 最新版：发送 App Store 链接、App ID 或 Bundle ID",
                 "• 旧版本：/version 加上链接和版本号",
                 "• 其他平台：/tv、/vision、/ipad、/watch",
@@ -1135,6 +1138,9 @@ class StoreBot:
         if not joined:
             lines.extend(["⚠️ You need to join the channel before using", ""])
         lines.extend([
+            "📱 iPhone · 📟 iPad · 📺 Apple TV · ⌚ Apple Watch · 🥽 Vision Pro",
+            "🇺🇸",
+            "",
             "• Latest: send an App Store link, App ID or Bundle ID, then pick a version",
             "• Older version: /version with the link and version",
             "• Other platforms: /tv, /vision, /ipad, /watch",
