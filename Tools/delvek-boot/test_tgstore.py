@@ -460,9 +460,9 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in out
-                if "pick a version" in (m.text or "") and "Compatible with USA" in (m.text or "")
+                if "Compatible with USA" in (m.text or "") and "Devices" in (m.text or "")
             )
-            self.assertIn("Bundle ID", welcome)
+            self.assertNotIn("Bundle ID", welcome)
             self.assertNotIn("/vision", welcome)
             self.assertNotIn("/ipad", welcome)
             self.assertNotIn("/watch", welcome)
@@ -486,7 +486,7 @@ class TgStoreTests(unittest.TestCase):
             keyboard = next(
                 m.reply_markup
                 for m in out
-                if m.reply_markup and "pick a version" in (m.text or "")
+                if m.reply_markup and "Compatible with USA" in (m.text or "")
             )
             labels = [
                 btn.get("text")
@@ -495,6 +495,12 @@ class TgStoreTests(unittest.TestCase):
             ]
             self.assertIn("Change language", labels)
             self.assertIn("My quota", labels)
+            self.assertEqual(
+                [btn.get("text") for btn in (keyboard.get("inline_keyboard") or [[]])[0]],
+                ["Change language", "My quota"],
+            )
+            self.assertNotIn("Latest:", welcome)
+            self.assertNotIn("•", welcome)
             self.assertNotIn("Older version", labels)
             self.assertNotIn("中文", labels)
 
@@ -511,7 +517,7 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in public_out
-                if "pick a version" in (m.text or "") and "Compatible with USA" in (m.text or "")
+                if "Compatible with USA" in (m.text or "") and "Devices" in (m.text or "")
             )
             self.assertNotIn("@iFetch_Bot", welcome)
             self.assertNotIn("/tf", welcome)
@@ -528,7 +534,7 @@ class TgStoreTests(unittest.TestCase):
             # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
             self.assertTrue(
-                any("pick a version" in (m.text or "") and "Compatible with USA" in (m.text or "") for m in admin_out)
+                any("Compatible with USA" in (m.text or "") and "Devices" in (m.text or "") for m in admin_out)
             )
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)

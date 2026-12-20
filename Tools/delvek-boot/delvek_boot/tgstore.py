@@ -1201,17 +1201,9 @@ class StoreBot:
             "",
         ])
         if lang == "zh":
-            lines.extend([
-                "• 最新版：发送 App Store 链接、App ID 或 Bundle ID",
-                "",
-                "这里只解密应用，不会破解。付费应用无法使用。",
-            ])
+            lines.append("这里只解密应用，不会破解。付费应用无法使用。")
             return "\n".join(lines)
-        lines.extend([
-            "• Latest: send an App Store link, App ID or Bundle ID, then pick a version",
-            "",
-            "This only decrypts apps. It doesn't crack them. Paid apps won't work.",
-        ])
+        lines.append("This only decrypts apps. It doesn't crack them. Paid apps won't work.")
         return "\n".join(lines)
 
     def _welcome_keyboard(self, chat: int, *, joined: bool) -> dict:
@@ -1219,9 +1211,8 @@ class StoreBot:
         quota = "我的额度" if lang == "zh" else "My quota"
         language = "Change language"
         rows = [[
-            tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
-        ], [
             tg_status.premium_button(language, emoji="language", callback_data="m:lang"),
+            tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
         ]]
         if not joined:
             invite = channel_invite_url()
