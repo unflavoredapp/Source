@@ -460,12 +460,12 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in out
-                if "pick a version" in (m.text or "") and "/tv" in (m.text or "")
+                if "pick a version" in (m.text or "") and "Compatible with USA" in (m.text or "")
             )
             self.assertIn("Bundle ID", welcome)
-            self.assertIn("/vision", welcome)
-            self.assertIn("/ipad", welcome)
-            self.assertIn("/watch", welcome)
+            self.assertNotIn("/vision", welcome)
+            self.assertNotIn("/ipad", welcome)
+            self.assertNotIn("/watch", welcome)
             self.assertIn("Apple Watch", welcome)
             self.assertIn("Compatible with USA", welcome)
             self.assertIn("English", welcome.splitlines()[0])
@@ -473,10 +473,12 @@ class TgStoreTests(unittest.TestCase):
             self.assertIn("Used 0/15 decrypts", welcome)
             self.assertIn("4 GB", welcome)
             self.assertIn("24 hours", welcome)
-            self.assertIn("/tf", welcome)
+            self.assertNotIn("/tf", welcome)
             self.assertNotIn("/version", welcome)
             self.assertNotIn("Older version", welcome)
-            self.assertIn("@ipaLore", welcome)
+            self.assertNotIn("Other platforms", welcome)
+            self.assertNotIn("Any chat", welcome)
+            self.assertNotIn("@ipaLore", welcome)
             self.assertNotIn("Open lore", welcome)
             self.assertNotIn("IPA in your pocket", welcome)
             self.assertNotIn("Decrypts are open", welcome)
@@ -509,10 +511,10 @@ class TgStoreTests(unittest.TestCase):
             welcome = next(
                 m.text or ""
                 for m in public_out
-                if "pick a version" in (m.text or "") and "/tv" in (m.text or "")
+                if "pick a version" in (m.text or "") and "Compatible with USA" in (m.text or "")
             )
-            self.assertIn("@iFetch_Bot", welcome)
-            self.assertIn("/tf", welcome)
+            self.assertNotIn("@iFetch_Bot", welcome)
+            self.assertNotIn("/tf", welcome)
             self.assertIn("Compatible with USA", welcome)
             self.assertIn("Used 0/15 decrypts", welcome)
             self.assertTrue(any(m.parse_mode == "HTML" for m in public_out))
@@ -526,7 +528,7 @@ class TgStoreTests(unittest.TestCase):
             # Default: admin welcome is the same public onboarding.
             self.assertFalse(any("/addaccount" in (m.text or "") for m in admin_out))
             self.assertTrue(
-                any("pick a version" in (m.text or "") and "/tv" in (m.text or "") for m in admin_out)
+                any("pick a version" in (m.text or "") and "Compatible with USA" in (m.text or "") for m in admin_out)
             )
             help_out: list[Outgoing] = []
             help_bot = StoreBot(book, help_out.append, spawn=False, data_root=root)
