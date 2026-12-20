@@ -1201,9 +1201,17 @@ class StoreBot:
             "",
         ])
         if lang == "zh":
-            lines.append("这里只解密应用，不会破解。付费应用无法使用。")
+            lines.extend([
+                "• 发送 App Store 链接、App ID 或 Bundle ID",
+                "",
+                "这里只解密应用，不会破解。付费应用无法使用。",
+            ])
             return "\n".join(lines)
-        lines.append("This only decrypts apps. It doesn't crack them. Paid apps won't work.")
+        lines.extend([
+            "• Send an App Store link, App ID or Bundle ID, then pick a version",
+            "",
+            "This only decrypts apps. It doesn't crack them. Paid apps won't work.",
+        ])
         return "\n".join(lines)
 
     def _welcome_keyboard(self, chat: int, *, joined: bool) -> dict:
