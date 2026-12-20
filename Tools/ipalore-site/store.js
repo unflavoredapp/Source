@@ -1374,15 +1374,18 @@
             } else if (item.canRetry) {
               action = "<button class=\"request-action\" type=\"button\" data-retry=\"" + esc(item.id || "") + "\">Push again</button>";
             }
-            var body =
+            var href = requestPageHref(item);
+            var open = href
+              ? "<a class=\"request-open\" href=\"" + esc(href) + "\">"
+              : "<span class=\"request-open\">";
+            var close = href ? "</a>" : "</span>";
+            return "<div class=\"request-item\">" +
+              open +
               "<img data-fallback src=\"" + esc(requestIcon(item)) + "\" alt=\"\">" +
               "<span><strong>" + esc(label) + "</strong><small>" + esc(meta) + "</small></span>" +
-              "<span class=\"request-side\"><em class=\"request-state " + esc(requestStateClass(item)) + "\">" + esc(state) + "</em>" + action + "</span>";
-            var href = requestPageHref(item);
-            if (href) {
-              return "<a class=\"request-item\" href=\"" + esc(href) + "\">" + body + "</a>";
-            }
-            return "<div class=\"request-item\">" + body + "</div>";
+              close +
+              "<span class=\"request-side\"><em class=\"request-state " + esc(requestStateClass(item)) + "\">" + esc(state) + "</em>" + action + "</span>" +
+              "</div>";
           }).join("");
           bindIconFallback(root);
           root.querySelectorAll("[data-retry]").forEach(function (button) {
