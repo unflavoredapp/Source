@@ -474,7 +474,7 @@
     if (mine && mine.status === "waiting") return "Waiting for approval";
     if (mine && mine.jobId && mine.status !== "denied" && mine.status !== "failed" && mine.status !== "cancelled") return "Decrypting";
     if (row.isCurrent) return "Current version";
-    return row.releaseDate ? String(row.releaseDate).slice(0, 10) : "Not decrypted";
+    return row.releaseDate ? String(row.releaseDate).slice(0, 10) : "";
   }
 
   function setVersionMenu(open) {
@@ -544,10 +544,10 @@
     if (!menu || !button) return;
     menu.innerHTML = appVersionState.versions.map(function (item) {
       var key = String(item.versionId || item.versionString);
-      var note = item.decrypted ? "Decrypted" : versionNote(item);
+      var note = versionNote(item);
       var on = key === appVersionState.selected ? " on" : "";
       var amber = note === "Decrypting" ? "<i class=\"status-amber\" aria-hidden=\"true\"></i>" : "";
-      return "<button type=\"button\" role=\"option\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\" aria-selected=\"" + (on ? "true" : "false") + "\">" + amber + "<span>" + esc(item.versionString + " · " + note) + "</span></button>";
+      return "<button type=\"button\" role=\"option\" class=\"" + on.trim() + "\" data-version=\"" + esc(key) + "\" aria-selected=\"" + (on ? "true" : "false") + "\">" + amber + "<span>" + esc(note ? item.versionString + " · " + note : item.versionString) + "</span></button>";
     }).join("");
     menu.querySelectorAll("button").forEach(function (item) {
       item.addEventListener("click", function () {
@@ -1255,7 +1255,6 @@
   }
 
   function requestVersionNote(row) {
-    if (row.decrypted) return "Decrypted";
     if (row.isCurrent) return "Current";
     return row.releaseDate ? String(row.releaseDate).slice(0, 10) : "";
   }
