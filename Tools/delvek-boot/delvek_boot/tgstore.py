@@ -1034,7 +1034,7 @@ class StoreBot:
                 self._confirm_site_login(msg, payload[6:])
                 return
             if payload.startswith("app_") and payload[4:].isdigit():
-                self._offer_versions(chat, payload[4:], country="US", source_url=payload)
+                self._start_download(chat, payload[4:], country="US", source_url=payload)
                 return
             if payload:
                 self._link_lore_from_payload(chat, payload)
@@ -1094,7 +1094,7 @@ class StoreBot:
             if cmd == "/tf":
                 self._start_download(chat, adam, country=extract_country_code(query), source_url=query, platform=platform)
                 return
-            self._offer_versions(
+            self._start_download(
                 chat,
                 adam,
                 country=extract_country_code(query),
@@ -1279,7 +1279,7 @@ class StoreBot:
             or _BUNDLE_RE.match(text)
         ):
             country = extract_country_code(text)
-            self._offer_versions(chat, adam, country=country, source_url=text)
+            self._start_download(chat, adam, country=country, source_url=text)
             return
         self.emit(Outgoing(chat, "Send an App Store link, App ID, or Bundle ID."))
 
@@ -2207,11 +2207,7 @@ class StoreBot:
         card = lookup_app_card(adam, country)
         phone_code = self._phone_code_for(chat)
         phone_path = self._wants_phone_decrypt(chat)
-        steps = (
-            ["Download", "Phone decrypt", "Deliver"]
-            if phone_path
-            else ["Download", "Deliver"]
-        )
+        steps = ["Download app", "Decrypt", "Upload"]
         status = tg_status.StatusPanel(chat, self.emit, steps=steps)
         try:
             self._timeline_step(
@@ -2241,8 +2237,6 @@ class StoreBot:
             if version:
                 card["version"] = version
             title = str(card.get("trackName") or adam).strip() or adam
-            if version:
-                title = f"{title} · v{version}"
             status.start(title)
             self._timeline_step(
                 timeline,
@@ -2319,7 +2313,7 @@ class StoreBot:
                         duration_s=max(0.0, time.time() - started_at),
                         root=self.data_root,
                     )
-                    status.set_step(2 if phone_path else 1, detail="Uploading…")
+                    status.set_step(2, detail="Uploading…")
                     self._deliver(
                         chat,
                         deliver,
@@ -2603,8 +2597,9 @@ class StoreBot:
                     status.set_detail("Phone decrypt unavailable — encrypted IPA…")
 
             deliver = dest
-            deliver_step = 1 if not phone_path else 2
+            deliver_step = 2
             deliver_path = "encrypted"
+            status.set_step(1, detail="Decrypt…")
             try:
                 if ipadecrypt_fetch.should_decrypt(self.data_root, dsid=used.dsid):
                     decrypted = self.out_dir / f"{adam}-{chat}-{stamp}.decrypted.ipa"

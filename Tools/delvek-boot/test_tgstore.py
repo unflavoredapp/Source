@@ -79,13 +79,18 @@ class TgStoreTests(unittest.TestCase):
                 return msg.edit_message_id
             return 42
 
-        panel = tg_status.StatusPanel(1, emit, title="Demo · v1.0")
+        panel = tg_status.StatusPanel(1, emit, title="Demo")
         panel.start()
         self.assertEqual(len(sent), 1)
-        self.assertIn("tg-emoji", sent[0].text or "")
+        self.assertIn("Processing", sent[0].text or "")
+        self.assertIn("Download app", sent[0].text or "")
+        self.assertIn("•••", sent[0].text or "")
+        self.assertNotIn("tg-emoji", sent[0].text or "")
         self.assertEqual(sent[0].parse_mode, "HTML")
         panel.set_step(1, detail="FairPlay…")
         self.assertTrue(any(m.edit_message_id == 42 for m in sent))
+        self.assertIn("✅ Download app", sent[-1].text or "")
+        self.assertIn("<b>Decrypt</b> •••", sent[-1].text or "")
 
     def test_status_panel_ignores_emit_errors(self) -> None:
         def boom(_msg: Outgoing) -> int | None:
@@ -326,22 +331,8 @@ class TgStoreTests(unittest.TestCase):
                             4,
                             "https://apps.apple.com/us/app/example/id389801252",
                         ))
-                        picks = [m for m in out if m.reply_markup and not m.edit_message_id]
-                        self.assertEqual(len(picks), 1)
-                        self.assertIn("Pick a version", picks[0].text or "")
-                        kb = picks[0].reply_markup["inline_keyboard"]
-                        self.assertEqual(kb[0][0]["text"], "v1.0 ★")
-                        self.assertEqual(kb[1][0]["callback_data"], "v:389801252:US:9")
-                        # Older version tap — picker message is deleted.
-                        bot.handle_callback(Incoming(
-                            3,
-                            5,
-                            "",
-                            callback_data=kb[1][0]["callback_data"],
-                        ))
-            self.assertTrue(any(m.delete_message_id == 5 for m in out))
             self.assertEqual(got["adam"], "389801252")
-            self.assertEqual(got["version_id"], "9")
+            self.assertEqual(got["version_id"], "10")
             self.assertEqual(got["account_id"], store_accounts.account_slug("ops@icloud.com"))
             status = [m for m in out if m.parse_mode == "HTML" and "Download" in (m.text or "")]
             self.assertTrue(status)
@@ -350,7 +341,7 @@ class TgStoreTests(unittest.TestCase):
             self.assertEqual(len(photos), 1)
             caption = photos[0].text or ""
             self.assertIn("Example App", caption)
-            self.assertIn("• v0.9 ★", caption)
+            self.assertIn("• v1.0 ★", caption)
             docs = [m for m in out if m.document]
             self.assertEqual(len(docs), 1)
             self.assertTrue(docs[0].document.is_file())
@@ -393,11 +384,12 @@ class TgStoreTests(unittest.TestCase):
                         data_root=root,
                         out_dir=root / "out",
                     )
-                    bot.handle(Incoming(
+                    bot._show_version_page(
                         3,
-                        1,
-                        "https://apps.apple.com/us/app/example/id389801252",
-                    ))
+                        "389801252",
+                        country="US",
+                        page=0,
+                    )
                     first = [m for m in out if m.reply_markup][0]
                     kb = first.reply_markup["inline_keyboard"]
                     self.assertEqual(len(kb), 7)  # 6 + nav
