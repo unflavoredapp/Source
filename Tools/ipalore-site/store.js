@@ -238,13 +238,17 @@
             "<img id=\"detailIcon\" data-fallback src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
             "<div><h1>" + esc(app.title || "App") + "</h1><p>" + esc(app.seller || "ipaLore") + "</p></div>" +
           "</div>" +
-          "<button class=\"library-icon\" id=\"libraryAdd\" type=\"button\" aria-label=\"Favorite\" title=\"Favorite\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M12 20s-7-4.4-7-9.2C5 8 6.8 6.4 9 6.4c1.3 0 2.4.6 3 1.6.6-1 1.7-1.6 3-1.6 2.2 0 4 1.6 4 4.4C19 15.6 12 20 12 20z\"/></svg></button>" +
-          "<div class=\"score\">" +
-            "<div class=\"stars\" aria-label=\"" + esc(String(app.rating || "")) + " stars\">" + stars(app.rating) + "</div>" +
-            "<small>" + esc(ratings(app.ratingCount)) + "</small>" +
+          "<div class=\"banner-side\">" +
+            "<div class=\"banner-side-row\">" +
+              "<button class=\"library-icon\" id=\"libraryAdd\" type=\"button\" aria-label=\"Favorite\" title=\"Favorite\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M12 20s-7-4.4-7-9.2C5 8 6.8 6.4 9 6.4c1.3 0 2.4.6 3 1.6.6-1 1.7-1.6 3-1.6 2.2 0 4 1.6 4 4.4C19 15.6 12 20 12 20z\"/></svg></button>" +
+              "<div class=\"score\">" +
+                "<div class=\"stars\" aria-label=\"" + esc(String(app.rating || "")) + " stars\">" + stars(app.rating) + "</div>" +
+                "<small>" + esc(ratings(app.ratingCount)) + "</small>" +
+              "</div>" +
+            "</div>" +
+            "<p class=\"device-line\" id=\"deviceLine\">" + esc((Array.isArray(app.devices) && app.devices.length) ? app.devices.join(" · ") : "iPhone · iPad") + "</p>" +
           "</div>" +
         "</div>" +
-        "<p class=\"device-line\" id=\"deviceLine\">" + esc((Array.isArray(app.devices) && app.devices.length) ? app.devices.join(" · ") : "iPhone · iPad") + "</p>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
       "</section>" +
       "<div class=\"app-versions\">" +
