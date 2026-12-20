@@ -926,6 +926,13 @@ def _artifact_platform(path: Path, name: str = "") -> str:
     return platform
 
 
+def _library_platform(row: dict) -> str:
+    stored = _download_platform(row.get("platform") or "")
+    if stored != "iphone":
+        return stored
+    return _platform_from_name(f"{row.get('title') or ''} {row.get('name') or ''}")
+
+
 def _platform_from_name(name: str) -> str:
     text = str(name or "")
     if "(tvOS)" in text or "tvOS" in text:
@@ -2385,11 +2392,13 @@ def library_apps() -> list:
         row.setdefault("source", "telegram")
         row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
         row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        row["platform"] = _library_platform(row)
         row.setdefault("icon", "")
         row.setdefault("bundleId", "")
         merged.append(row)
     for row in web_decrypt_apps():
         row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        row["platform"] = _library_platform(row)
         merged.append(row)
     merged.sort(key=lambda row: int(row.get("date") or 0), reverse=True)
     picked = {}
