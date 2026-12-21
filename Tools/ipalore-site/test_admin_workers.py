@@ -145,6 +145,23 @@ LICENSES.write_text(json.dumps({
             "phase": "done",
             "createdAt": STALE,
         },
+        "job_old_web": {
+            "id": "job_old_web",
+            "code": "IL-ABC123-XY",
+            "type": "decrypt",
+            "source": "web",
+            "status": "completed",
+            "phase": "uploaded",
+            "createdAt": STALE,
+            "updatedAt": STALE,
+            "meta": {
+                "web": True,
+                "trackName": "Old Notes",
+                "versionString": "1.0",
+                "platform": "iphone",
+                "adamId": "123",
+            },
+        },
     },
 }))
 
@@ -167,6 +184,11 @@ class AdminWorkerTests(unittest.TestCase):
         downloaded = next(row for row in web if row["kind"] == "web_decrypt_download")
         self.assertEqual(downloaded["username"], "mira")
         self.assertEqual(downloaded["ip"], "198.51.100.4")
+        history = payload["webDecrypts"]
+        old = next(row for row in history if row["jobId"] == "job_old_web" and row["kind"] == "job")
+        self.assertEqual(old["trackName"], "Old Notes")
+        self.assertEqual(old["status"], "completed")
+        self.assertTrue(any(row["kind"] == "downloaded" for row in history))
 
     def test_home_payload_shows_phone_check_in(self):
         payload = app_server.bot_stats_payload()

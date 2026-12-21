@@ -386,6 +386,20 @@
         <div class="grid" id="metrics"></div>
 
         <div class="card">
+          <div class="section-title">Web decrypts</div>
+          <p class="muted" id="webDecryptSummary" style="margin:4px 0 8px;font-size:0.82rem">Every website decrypt, including earlier jobs. This list refreshes with the page.</p>
+          <input class="search" id="webDecryptSearch" placeholder="Search app, version, user, IP, or job" />
+          <div class="filters" id="webDecryptFilters">
+            <button type="button" data-web-filter="all" class="on">All</button>
+            <button type="button" data-web-filter="running">Running</button>
+            <button type="button" data-web-filter="completed">Completed</button>
+            <button type="button" data-web-filter="failed">Failed</button>
+            <button type="button" data-web-filter="downloaded">Downloads</button>
+          </div>
+          <div id="webDecrypts"></div>
+        </div>
+
+        <div class="card">
           <div class="section-title">Push to phone</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Choose an app and version. This calls the phone worker.</p>
           <form id="pushForm" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -501,6 +515,7 @@
     let view = "home";
     let phoneFilter = "all";
     let logFilter = "all";
+    let webFilter = "all";
     let repoCatalog = null;
     let refreshTimer = null;
     let phoneActionNote = { code: "", text: "", ok: true };
@@ -778,6 +793,66 @@
       }).join("");
     }
 
+    function webWho(row) {
+      if (row.username) return "@" + row.username;
+      if (row.userId) return "user " + row.userId;
+      if (row.ip) return row.ip;
+      return "Unknown requester";
+    }
+
+    function matchesWebFilter(row) {
+      const status = String(row.status || "");
+      if (webFilter === "running") return !["completed", "failed", "cancelled", "downloaded"].includes(status);
+      if (webFilter === "completed") return status === "completed";
+      if (webFilter === "failed") return status === "failed" || status === "cancelled" || status === "rejected";
+      if (webFilter === "downloaded") return row.kind === "downloaded" || status === "downloaded";
+      return true;
+    }
+
+    function renderWebDecrypts(rows) {
+      const query = (document.getElementById("webDecryptSearch").value || "").trim().toLowerCase();
+      document.querySelectorAll("#webDecryptFilters [data-web-filter]").forEach((btn) => {
+        btn.classList.toggle("on", btn.getAttribute("data-web-filter") === webFilter);
+      });
+      const shown = rows.filter((row) => {
+        if (!matchesWebFilter(row)) return false;
+        if (!query) return true;
+        const hay = [row.trackName, row.versionString, row.username, row.userId, row.ip, row.jobId, row.status, row.adamId]
+          .map((x) => String(x || "").toLowerCase()).join(" ");
+        return hay.includes(query);
+      });
+      const jobs = rows.filter((row) => row.kind === "job");
+      const summary = document.getElementById("webDecryptSummary");
+      if (summary) {
+        summary.textContent = jobs.length
+          ? `${jobs.length} decrypt jobs · ${shown.length} shown · refreshes with this page`
+          : "No website decrypt jobs stored yet.";
+      }
+      document.getElementById("webDecrypts").innerHTML = shown.length
+        ? shown.map((row) => {
+            const failed = ["failed", "cancelled", "rejected"].includes(String(row.status || ""));
+            const title = [row.trackName || "App", row.versionString].filter(Boolean).join(" · ");
+            const chips = [];
+            if (row.platform) chips.push(`<span class="chip">${esc(row.platform)}</span>`);
+            if (row.ip) chips.push(`<span class="chip">${esc(row.ip)}</span>`);
+            if (row.jobId) chips.push(`<span class="chip job">${esc(row.jobId)}</span>`);
+            if (row.adamId) chips.push(`<span class="chip">id ${esc(row.adamId)}</span>`);
+            if (row.source) chips.push(`<span class="chip">${esc(row.source)}</span>`);
+            if (row.error) chips.push(`<span class="chip fail">${esc(row.error)}</span>`);
+            const label = row.kind === "downloaded" ? "DOWNLOAD" : (row.kind === "rejected" ? "REJECTED" : String(row.status || "job").toUpperCase());
+            return `<div class="log">
+              <div class="head">
+                <span class="kind ${failed ? "fail" : ""}">${esc(label)}</span>
+                <span class="when" title="${esc(row.at || "")}">${esc(formatWhen(row.at))}</span>
+              </div>
+              <div class="who">${esc(webWho(row))}</div>
+              <div class="body">${esc(title)}</div>
+              ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
+            </div>`;
+          }).join("")
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No web decrypts match this filter.</p>`;
+    }
+
     function renderHome(data) {
       const bot = data.bot || {};
       const totals = data.totals || {};
@@ -835,6 +910,7 @@
       document.getElementById("metrics").innerHTML = metrics.map(([k, v]) => `
         <div class="metric"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>
       `).join("");
+      renderWebDecrypts(data.webDecrypts || []);
 
       document.getElementById("failBreakdown").innerHTML = renderBars(
         analytics.failReasons || [],
@@ -1161,6 +1237,15 @@
       if (!btn) return;
       phoneFilter = btn.getAttribute("data-phone-filter") || "all";
       if (cache) renderHome(cache);
+    });
+    document.getElementById("webDecryptFilters").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-web-filter]");
+      if (!btn) return;
+      webFilter = btn.getAttribute("data-web-filter") || "all";
+      if (cache) renderWebDecrypts(cache.webDecrypts || []);
+    });
+    document.getElementById("webDecryptSearch").addEventListener("input", () => {
+      if (cache) renderWebDecrypts(cache.webDecrypts || []);
     });
     document.getElementById("logFilters").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-log-filter]");
