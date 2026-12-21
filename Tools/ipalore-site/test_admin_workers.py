@@ -236,6 +236,30 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(again["requests"], 2)
         self.assertEqual(again["downloads"], 1)
 
+    def test_human_visitors_ignore_bots_and_api_polls(self):
+        log_path = TMP_PATH / "human-access.log"
+        log_path.write_text(
+            '203.0.113.10 - - [21/Dec/2026:09:12:16 +0000] "GET /app?id=job_1 HTTP/1.1" 200 12 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"\n'
+            '203.0.113.10 - - [21/Dec/2026:09:12:18 +0000] "GET /apps HTTP/1.1" 200 12 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"\n'
+            '66.249.66.34 - - [21/Dec/2026:09:12:19 +0000] "GET / HTTP/1.1" 200 12 "-" "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"\n'
+            '104.230.219.254 - - [21/Dec/2026:09:12:20 +0000] "GET /v1/jobs/pending HTTP/1.1" 304 0 "-" "ipaLore/3.8.9 CFNetwork/3896.100.1.2.1 Darwin/27.0.0"\n'
+        )
+        visitor_path = TMP_PATH / "human-visitors.json"
+        previous_log = app_server.ACCESS_LOG
+        previous_file = app_server.HUMAN_VISITOR_FILE
+        app_server.ACCESS_LOG = log_path
+        app_server.HUMAN_VISITOR_FILE = visitor_path
+        try:
+            first = app_server.human_visitor_stats()
+            second = app_server.human_visitor_stats()
+        finally:
+            app_server.ACCESS_LOG = previous_log
+            app_server.HUMAN_VISITOR_FILE = previous_file
+        self.assertEqual(first["visitors"], 1)
+        self.assertEqual(first["pageViews"], 2)
+        self.assertEqual(second["visitors"], 1)
+        self.assertEqual(second["pageViews"], 2)
+
     def test_website_hit_log_reads_recent_requests(self):
         log_path = TMP_PATH / "access.log"
         log_path.write_text(
