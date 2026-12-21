@@ -138,22 +138,29 @@ class LibraryAppsTest(unittest.TestCase):
                 },
             }
         }))
+        # Channel ingest often stores only a caption filename — no store ids yet.
         channel = [{
             "id": "channel_1",
-            "title": "Nanny Network Child Care Jobs",
-            "name": "Nanny_Network_1.0.15.ipa",
-            "version": "1.0.15",
-            "bundleId": "com.nanny-network.ios",
-            "trackId": 6780954353,
+            "title": "Nanny_Network_Child_Care_Jobs_v1.0.15-[iFetch_Bot]",
+            "name": "Nanny_Network_Child_Care_Jobs_v1.0.15-[iFetch_Bot].ipa",
             "date": 200,
             "file": "/files/channel.ipa",
             "icon": "",
             "size": 100,
         }]
+
+        def fake_apply(row, cache):
+            title = str(row.get("title") or "").lower()
+            if "nanny" in title or str(row.get("adamId") or row.get("trackId") or "") == "6780954353":
+                row["bundleId"] = "com.nanny-network.ios"
+                row["trackId"] = 6780954353
+                if not row.get("icon"):
+                    row["icon"] = "https://example.com/icon.png"
+
         original_load = app_server.load_apps
         original_apply = app_server._apply_store
         app_server.load_apps = lambda: channel
-        app_server._apply_store = lambda row, cache: None
+        app_server._apply_store = fake_apply
         try:
             rows = app_server.library_apps()
         finally:

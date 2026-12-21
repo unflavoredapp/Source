@@ -77,6 +77,10 @@ def publish_file(
     mime: str = "",
     date: int | None = None,
     site_root: Path | None = None,
+    title: str = "",
+    version: str = "",
+    bundle_id: str = "",
+    track_id: str | int = "",
 ) -> Path | None:
     """Put a local IPA on the website and refresh its library row."""
     root = site_root or ingest_root()
@@ -94,10 +98,11 @@ def publish_file(
             shutil.copy2(source, tmp)
         tmp.replace(dest)
     caption = str(caption or "").strip()
+    track = "".join(ch for ch in str(track_id or "") if ch.isdigit())
     entry = {
         "id": app_id,
         "name": file_name,
-        "title": (caption.split("\n")[0][:120] if caption else Path(file_name).stem),
+        "title": (str(title or "").strip() or (caption.split("\n")[0][:120] if caption else Path(file_name).stem)),
         "caption": caption,
         "size": dest.stat().st_size,
         "file": f"/files/{dest.name}",
@@ -107,6 +112,12 @@ def publish_file(
         "date": int(date or time.time()),
         "source": "telegram",
     }
+    if version:
+        entry["version"] = str(version).strip()
+    if bundle_id:
+        entry["bundleId"] = str(bundle_id).strip()
+    if track:
+        entry["trackId"] = int(track)
     with _LOCK:
         apps = [row for row in _load_apps(root) if row.get("id") != app_id]
         apps.insert(0, entry)

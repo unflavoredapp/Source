@@ -247,6 +247,10 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
             file_name=display,
             source=artifact,
             caption=caption,
+            title=app_name,
+            version=version,
+            bundle_id=bundle_id,
+            track_id=adam,
         )
     except Exception as exc:  # noqa: BLE001 — channel upload already succeeded
         print(f"website publish failed for {job_id}: {exc}", flush=True)

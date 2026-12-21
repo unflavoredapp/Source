@@ -2837,6 +2837,16 @@ def library_apps() -> list:
         row["platform"] = _library_platform(row)
         merged.append(row)
     merged.sort(key=lambda row: int(row.get("date") or 0), reverse=True)
+    cache = load_json(ICON_CACHE, {})
+    if not isinstance(cache, dict):
+        cache = {}
+    before = json.dumps(cache, sort_keys=True)
+    # Fill App Store ids before dedupe. Channel posts often only have a caption
+    # title, so collapsing on title alone misses the matching web decrypt row.
+    for row in merged:
+        _apply_store(row, cache)
+        if not row.get("icon"):
+            row["icon"] = ""
     picked = {}
     order = []
     for row in merged:
@@ -2856,21 +2866,12 @@ def library_apps() -> list:
             current["trackId"] = row.get("trackId")
         if not current.get("file") and row.get("file"):
             current["file"] = row.get("file")
-    cache = load_json(ICON_CACHE, {})
-    if not isinstance(cache, dict):
-        cache = {}
-    before = json.dumps(cache, sort_keys=True)
-    rows = [picked[key] for key in order]
-    for row in rows:
-        _apply_store(row, cache)
-        if not row.get("icon"):
-            row["icon"] = ""
     if json.dumps(cache, sort_keys=True) != before:
         try:
             save_json(ICON_CACHE, cache)
         except OSError:
             pass
-    return rows
+    return [picked[key] for key in order]
 
 
 def save_apps(apps: list) -> None:
