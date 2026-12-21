@@ -416,69 +416,9 @@ def _emit_telegram(token: str, msg: Outgoing) -> int | None:
 
 def _ingest_channel_ipa(token: str, post: dict, root: Path) -> None:
     """Save channel IPA documents into STORE_BOT_INGEST_DIR for the website."""
-    ingest_root = Path(
-        os.environ.get("STORE_BOT_INGEST_DIR")
-        or os.environ.get("IPALORE_INGEST_DIR")
-        or ""
-    )
-    if not str(ingest_root):
-        return
-    doc = post.get("document")
-    if not isinstance(doc, dict):
-        return
-    file_name = str(doc.get("file_name") or "file")
-    lower = file_name.lower()
-    mime = str(doc.get("mime_type") or "").lower()
-    if not (
-        lower.endswith((".ipa", ".tipa"))
-        or "ipa" in mime
-        or lower.endswith(".zip")
-    ):
-        return
-    file_id = doc.get("file_id")
-    if not file_id:
-        return
-    chat = post.get("chat") if isinstance(post.get("chat"), dict) else {}
-    chat_id = str(chat.get("id") or "")
-    msg_id = post.get("message_id")
-    app_id = f"{chat_id}_{msg_id}"
-    files_dir = ingest_root / "files"
-    data_dir = ingest_root / "data"
-    files_dir.mkdir(parents=True, exist_ok=True)
-    data_dir.mkdir(parents=True, exist_ok=True)
-    safe = "".join(ch if ch.isalnum() or ch in "._- ()+" else "_" for ch in file_name)[:180] or "file.ipa"
-    dest_name = f"{app_id}_{safe}"
-    dest = files_dir / dest_name
-    meta = _json_call(token, "getFile", {"file_id": file_id})
-    file_path = (meta.get("result") or {}).get("file_path")
-    if not file_path:
-        raise RuntimeError(f"getFile missing path: {meta}")
-    url = f"https://api.telegram.org/file/bot{token}/{file_path}"
-    with urllib.request.urlopen(url, timeout=300) as resp:
-        payload = resp.read()
-    dest.write_bytes(payload)
-    caption = str(post.get("caption") or post.get("text") or "").strip()
-    apps_path = data_dir / "apps.json"
-    try:
-        blob = json.loads(apps_path.read_text()) if apps_path.exists() else {"apps": []}
-    except Exception:
-        blob = {"apps": []}
-    apps = [a for a in (blob.get("apps") or []) if isinstance(a, dict) and a.get("id") != app_id]
-    apps.insert(0, {
-        "id": app_id,
-        "name": file_name,
-        "title": (caption.split("\n")[0][:120] if caption else Path(file_name).stem),
-        "caption": caption,
-        "size": len(payload),
-        "file": f"/files/{dest_name}",
-        "mime": mime,
-        "chat_id": chat_id,
-        "message_id": msg_id,
-        "date": int(post.get("date") or time.time()),
-        "source": "telegram",
-    })
-    apps_path.write_text(json.dumps({"apps": apps, "updated_at": int(time.time())}, indent=2))
-    print(f"ingested channel IPA {file_name} → {dest}", flush=True)
+    from delvek_boot.channel_site import enqueue_channel_post
+
+    enqueue_channel_post(token, post, root)
 
 
 def main() -> int:
@@ -520,6 +460,11 @@ def main() -> int:
         f"{tg_user_send.max_attach_bytes(root) // (1024 * 1024)})",
         flush=True,
     )
+    from delvek_boot import channel_site  # noqa: WPS433
+    from delvek_boot import web_channel_upload  # noqa: WPS433
+
+    channel_site.start_background(bot_root=root)
+    web_channel_upload.start_background(root=root, token=token)
     try:
         recovered = phone_decrypt.recover_ready_pulls(
             progress=lambda msg: print(msg, flush=True)

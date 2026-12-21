@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Channel IPAs should be published to the website library, including updates."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from delvek_boot import channel_site
+
+
+class ChannelSiteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.site = Path(self.tmp.name)
+        self.source = self.site / "YouTube.ipa"
+        self.source.write_bytes(b"PK" + b"\1" * 40)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_publish_adds_channel_file_to_website(self) -> None:
+        dest = channel_site.publish_file(
+            chat_id="-1001",
+            message_id=56,
+            file_name="YouTube_v21.50.4-[iFetch_Bot].ipa",
+            source=self.source,
+            caption="YouTube",
+            date=100,
+            site_root=self.site,
+        )
+        self.assertIsNotNone(dest)
+        self.assertTrue(dest.is_file())
+        apps = json.loads((self.site / "data" / "apps.json").read_text())["apps"]
+        self.assertEqual(apps[0]["id"], "-1001_56")
+        self.assertEqual(apps[0]["name"], "YouTube_v21.50.4-[iFetch_Bot].ipa")
+        self.assertEqual(apps[0]["source"], "telegram")
+
+    def test_edited_channel_post_updates_caption_without_new_row(self) -> None:
+        channel_site.publish_file(
+            chat_id="-1001",
+            message_id=56,
+            file_name="YouTube.ipa",
+            source=self.source,
+            caption="old",
+            site_root=self.site,
+        )
+        channel_site.publish_file(
+            chat_id="-1001",
+            message_id=56,
+            file_name="YouTube.ipa",
+            source=self.source,
+            caption="YouTube updated",
+            site_root=self.site,
+        )
+        apps = json.loads((self.site / "data" / "apps.json").read_text())["apps"]
+        self.assertEqual(len(apps), 1)
+        self.assertEqual(apps[0]["caption"], "YouTube updated")
+        self.assertEqual(apps[0]["title"], "YouTube updated")
+
+
+if __name__ == "__main__":
+    unittest.main()
