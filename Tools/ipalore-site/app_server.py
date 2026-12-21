@@ -3212,6 +3212,93 @@ def web_decrypt_log_events() -> list[dict]:
     return events
 
 
+def web_decrypt_history() -> list[dict]:
+    """Every stored web decrypt job, plus later download and reject rows."""
+    raw, error = _read_license_db()
+    if raw is None or error:
+        return []
+    jobs = raw.get("jobs") if isinstance(raw.get("jobs"), dict) else {}
+    events = raw.get("events") if isinstance(raw.get("events"), dict) else {}
+    ip_by_job: dict[str, str] = {}
+    for rows in events.values():
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+            job_id = str(meta.get("jobId") or "")
+            ip = str(row.get("ip") or "").strip()
+            if job_id and ip and job_id not in ip_by_job:
+                ip_by_job[job_id] = ip
+    logs = raw.get("webDecryptLogs") if isinstance(raw.get("webDecryptLogs"), list) else []
+    who_by_job: dict[str, dict] = {}
+    for row in logs:
+        if not isinstance(row, dict):
+            continue
+        job_id = str(row.get("jobId") or "")
+        if job_id and job_id not in who_by_job and (row.get("username") or row.get("ip") or row.get("userId")):
+            who_by_job[job_id] = row
+    out = []
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+        if str(job.get("source") or "") != "web" and not meta.get("web"):
+            continue
+        job_id = str(job.get("id") or "")
+        requester = meta.get("requester") if isinstance(meta.get("requester"), dict) else {}
+        logged = who_by_job.get(job_id) or {}
+        username = str(requester.get("username") or logged.get("username") or "")
+        user_id = str(requester.get("userId") or logged.get("userId") or "")
+        ip = str(requester.get("ip") or logged.get("ip") or ip_by_job.get(job_id) or "")
+        status = str(job.get("status") or "")
+        out.append({
+            "at": str(job.get("createdAt") or job.get("updatedAt") or ""),
+            "updatedAt": str(job.get("updatedAt") or ""),
+            "kind": "job",
+            "jobId": job_id,
+            "status": status,
+            "phase": str(job.get("phase") or ""),
+            "trackName": str(meta.get("trackName") or ""),
+            "versionString": str(meta.get("versionString") or ""),
+            "platform": str(meta.get("platform") or ""),
+            "adamId": str(meta.get("adamId") or ""),
+            "username": username,
+            "userId": user_id,
+            "ip": ip,
+            "userAgent": str(requester.get("userAgent") or logged.get("userAgent") or ""),
+            "error": str(job.get("error") or ""),
+            "source": str(requester.get("source") or logged.get("source") or ""),
+        })
+    for row in logs:
+        if not isinstance(row, dict):
+            continue
+        action = str(row.get("action") or "")
+        if action not in ("downloaded", "rejected"):
+            continue
+        out.append({
+            "at": str(row.get("at") or ""),
+            "updatedAt": str(row.get("at") or ""),
+            "kind": action,
+            "jobId": str(row.get("jobId") or ""),
+            "status": "failed" if action == "rejected" else "downloaded",
+            "phase": action,
+            "trackName": str(row.get("trackName") or ""),
+            "versionString": str(row.get("versionString") or ""),
+            "platform": "",
+            "adamId": str(row.get("adamId") or ""),
+            "username": str(row.get("username") or ""),
+            "userId": str(row.get("userId") or ""),
+            "ip": str(row.get("ip") or ""),
+            "userAgent": str(row.get("userAgent") or ""),
+            "error": str(row.get("reason") or ""),
+            "source": str(row.get("source") or ""),
+        })
+    out.sort(key=lambda row: str(row.get("at") or ""), reverse=True)
+    return out
+
+
 def load_license_workers(now: float | None = None) -> tuple[dict[str, dict], str]:
     """Read phone worker check-ins and open decrypt jobs. Read-only."""
     stamp = time.time() if now is None else now
@@ -3553,6 +3640,7 @@ def bot_stats_payload() -> dict:
         },
         "chats": chats,
         "events": events_sorted,
+        "webDecrypts": web_decrypt_history(),
         "analytics": build_analytics(events),
         "workers": checked_in,
         "workerSummary": phone,
