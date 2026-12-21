@@ -3308,12 +3308,16 @@ def account_job_owners() -> dict[str, dict]:
     return owners
 
 
-def _hit_kind(path_only: str) -> str:
+def _hit_kind(path_only: str, method: str = "GET") -> str:
     if path_only.startswith("/v1/jobs") or path_only in ("/v1/worker/heartbeat", "/v1/actions"):
         return "worker"
+    # Status polls of an existing job are not a new decrypt request.
+    if path_only == "/v1/web/decrypt" and method.upper() == "POST":
+        return "decrypt"
+    if path_only.startswith("/v1/web/decrypt/") and path_only.endswith("/download"):
+        return "decrypt"
     if (
-        path_only.startswith("/v1/web/decrypt")
-        or path_only.startswith("/api/guest")
+        path_only.startswith("/api/guest")
         or path_only in (
             "/api/account/app-version",
             "/api/account/request",
@@ -3356,7 +3360,7 @@ def website_hit_log(limit: int = 400) -> dict:
             "method": method,
             "path": path_only,
             "status": int(status),
-            "kind": _hit_kind(path_only),
+            "kind": _hit_kind(path_only, method),
         })
     rows.reverse()
     owners = account_job_owners()
