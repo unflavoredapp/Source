@@ -191,6 +191,28 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(old["username"], "")
         self.assertTrue(any(row["kind"] == "downloaded" for row in history))
 
+    def test_older_web_decrypt_queue_events_appear_in_logs(self):
+        raw = json.loads(LICENSES.read_text())
+        raw["events"] = {
+            "IL-ABC123-XY": [{
+                "at": "2026-12-21T02:26:23Z",
+                "kind": "decrypt",
+                "message": "Web decrypt queued · KARE Heroes · 2.9.0",
+                "ip": "71.191.163.207",
+                "meta": {"jobId": "job_kare", "source": "web"},
+            }]
+        }
+        LICENSES.write_text(json.dumps(raw))
+        try:
+            payload = app_server.bot_stats_payload()
+        finally:
+            raw.pop("events", None)
+            LICENSES.write_text(json.dumps(raw))
+        queued = [row for row in payload["events"] if row.get("jobId") == "job_kare"]
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(queued[0]["ip"], "71.191.163.207")
+        self.assertIn("KARE Heroes", queued[0]["text"])
+
     def test_website_hit_log_reads_recent_requests(self):
         log_path = TMP_PATH / "access.log"
         log_path.write_text(
