@@ -1068,6 +1068,9 @@
                 if (result.body && result.body.status === "ok") {
                   clearInterval(timer);
                   location.reload();
+                } else if (result.body && result.body.status === "need_channel") {
+                  if (status) status.textContent = "Join the channel, then return here. Login finishes after the bot sees you in the channel.";
+                  if (go && result.body.joinUrl) go.href = result.body.joinUrl;
                 } else if (result.res.status === 404) {
                   clearInterval(timer);
                   if (status) status.textContent = "Login expired. Reload to try again.";
@@ -1100,6 +1103,7 @@
         }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
           .then(function (result) {
             if (result.ok) location.href = "/";
+            else if (result.body && result.body.joinUrl && status) status.textContent = result.body.error || "Join the channel before signing in.";
             else if (status) status.textContent = "Wrong login ID or password.";
           })
           .catch(function () {

@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TMP = tempfile.TemporaryDirectory()
 TMP_PATH = Path(TMP.name)
@@ -33,6 +34,13 @@ class WebLoginTest(unittest.TestCase):
             "username": "lorefan",
             "first_name": "Lore",
         }))
+        app_server.BOT_TOKEN = "token"
+        app_server._MEMBER_CACHE.clear()
+        with mock.patch.object(app_server, "user_in_site_channel", return_value=False):
+            status, payload, cookie = app_server.poll_web_login(code)
+        self.assertEqual(payload["status"], "need_channel")
+        self.assertIsNone(cookie)
+        app_server.BOT_TOKEN = ""
         status, payload, cookie = app_server.poll_web_login(code)
         self.assertEqual(status, 200)
         self.assertEqual(payload["user"]["username"], "lorefan")
