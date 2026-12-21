@@ -3257,8 +3257,6 @@ def _hit_kind(path_only: str) -> str:
         path_only.startswith("/v1/web/decrypt")
         or path_only.startswith("/api/guest")
         or path_only in (
-            "/api/app/versions",
-            "/api/app/version-icon",
             "/api/account/app-version",
             "/api/account/request",
             "/api/account/request-retry",

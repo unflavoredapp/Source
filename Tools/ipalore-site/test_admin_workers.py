@@ -209,6 +209,7 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(rows[0]["kind"], "worker")
         self.assertEqual(rows[1]["path"], "/api/apps")
         self.assertEqual(rows[1]["kind"], "api")
+        self.assertEqual(app_server._hit_kind("/api/app/versions"), "api")
         self.assertEqual(rows[2]["ip"], "203.0.113.10")
         self.assertEqual(rows[2]["kind"], "page")
         self.assertNotIn("code=", rows[0]["path"])

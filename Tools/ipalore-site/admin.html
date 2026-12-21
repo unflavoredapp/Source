@@ -811,8 +811,7 @@
     function webWho(row) {
       if (row.username) return "@" + row.username;
       if (row.userId) return "user " + row.userId;
-      if (row.ip) return row.ip;
-      return "Unknown requester";
+      return "No Telegram account stored";
     }
 
     function matchesWebFilter(row) {
