@@ -882,16 +882,16 @@
     var slot = $("registeredUsers");
     if (!slot) return;
     fetch("/api/stats").then(function (res) { return res.json(); }).then(function (data) {
-      var count = Number(data && (data.visitors != null ? data.visitors : data.registered_users));
-      if (!isFinite(count) || count < 0) return;
-      var label = count.toLocaleString("en-US");
-      var strong = slot.querySelector("strong");
-      if (strong) strong.textContent = label;
-      else slot.innerHTML = "<strong>" + esc(label) + "</strong> members";
-      if (strong && strong.parentNode) {
-        var tail = strong.nextSibling;
-        if (tail && tail.nodeType === 3) tail.textContent = " members";
-      }
+      var members = Number(data && (data.members != null ? data.members : (data.visitors != null ? data.visitors : data.registered_users)));
+      var visits = Number(data && (data.visits != null ? data.visits : data.pageViews));
+      var decrypts = Number(data && data.decrypts);
+      if (!isFinite(members) || members < 0) members = 0;
+      if (!isFinite(visits) || visits < 0) visits = 0;
+      if (!isFinite(decrypts) || decrypts < 0) decrypts = 0;
+      slot.innerHTML =
+        "<strong>" + esc(members.toLocaleString("en-US")) + "</strong> members · " +
+        "<strong>" + esc(visits.toLocaleString("en-US")) + "</strong> visits · " +
+        "<strong>" + esc(decrypts.toLocaleString("en-US")) + "</strong> decrypts";
     }).catch(function () {});
   }
 

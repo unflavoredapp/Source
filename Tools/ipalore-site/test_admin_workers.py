@@ -236,6 +236,30 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(again["requests"], 2)
         self.assertEqual(again["downloads"], 1)
 
+    def test_decrypt_totals_sum_web_and_telegram(self):
+        licenses = TMP_PATH / "decrypt-totals-licenses.json"
+        licenses.write_text(json.dumps({
+            "jobs": {
+                "job_a": {"id": "job_a", "type": "decrypt", "status": "completed"},
+                "job_b": {"id": "job_b", "type": "decrypt", "status": "failed"},
+                "job_other": {"id": "job_other", "type": "sign", "status": "completed"},
+            }
+        }))
+        bot = TMP_PATH / "decrypt-totals-bot.json"
+        bot.write_text(json.dumps({"totals": {"decrypts": 5}}))
+        previous_db = app_server.LICENSE_DB
+        previous_bot = app_server.STORE_BOT_STATS
+        app_server.LICENSE_DB = licenses
+        app_server.STORE_BOT_STATS = bot
+        try:
+            totals = app_server.decrypt_totals()
+        finally:
+            app_server.LICENSE_DB = previous_db
+            app_server.STORE_BOT_STATS = previous_bot
+        self.assertEqual(totals["web"], 2)
+        self.assertEqual(totals["telegram"], 5)
+        self.assertEqual(totals["total"], 7)
+
     def test_human_visitors_ignore_bots_and_api_polls(self):
         log_path = TMP_PATH / "human-access.log"
         log_path.write_text(
