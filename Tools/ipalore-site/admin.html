@@ -824,24 +824,25 @@
       return true;
     }
 
-    function renderWebsiteHits(rows) {
+    function renderWebsiteHits(payload) {
+      const data = payload && !Array.isArray(payload) ? payload : { recent: payload || [], pages: [], totals: {} };
+      const rows = hitFilter === "page" ? (data.pages || []) : (data.recent || []);
+      const totals = data.totals || {};
       const query = (document.getElementById("websiteHitSearch").value || "").trim().toLowerCase();
       document.querySelectorAll("#websiteHitFilters [data-hit-filter]").forEach((btn) => {
         btn.classList.toggle("on", btn.getAttribute("data-hit-filter") === hitFilter);
       });
       const shown = rows.filter((row) => {
-        if (hitFilter !== "all" && row.kind !== hitFilter) return false;
+        if (hitFilter !== "all" && hitFilter !== "page" && row.kind !== hitFilter) return false;
         if (!query) return true;
         const hay = [row.ip, row.path, row.method, row.status, row.kind].map((x) => String(x || "").toLowerCase()).join(" ");
         return hay.includes(query);
       });
       const summary = document.getElementById("websiteHitSummary");
       if (summary) {
-        const ips = new Set(rows.map((row) => row.ip).filter(Boolean));
-        const pages = rows.filter((row) => row.kind === "page").length;
-        const worker = rows.filter((row) => row.kind === "worker").length;
-        summary.textContent = rows.length
-          ? `${rows.length} recent requests · ${ips.size} addresses · ${pages} pages · ${worker} phone worker · ${shown.length} shown`
+        const top = (totals.top || []).slice(0, 3).map((row) => `${row.ip} (${row.count})`).join(" · ");
+        summary.textContent = totals.requests
+          ? `${totals.requests} requests since ${totals.since || "the current log"} · ${totals.addresses || 0} addresses · ${totals.pages || 0} pages · ${totals.worker || 0} phone worker${top ? " · top " + top : ""}`
           : "No website requests logged yet.";
       }
       document.getElementById("websiteHits").innerHTML = shown.length
@@ -961,7 +962,7 @@
         <div class="metric"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>
       `).join("");
       renderWebDecrypts(data.webDecrypts || []);
-      renderWebsiteHits(data.websiteHits || []);
+      renderWebsiteHits(data.websiteHits || {});
 
       document.getElementById("failBreakdown").innerHTML = renderBars(
         analytics.failReasons || [],
@@ -1293,10 +1294,10 @@
       const btn = ev.target.closest("[data-hit-filter]");
       if (!btn) return;
       hitFilter = btn.getAttribute("data-hit-filter") || "all";
-      if (cache) renderWebsiteHits(cache.websiteHits || []);
+      if (cache) renderWebsiteHits(cache.websiteHits || {});
     });
     document.getElementById("websiteHitSearch").addEventListener("input", () => {
-      if (cache) renderWebsiteHits(cache.websiteHits || []);
+      if (cache) renderWebsiteHits(cache.websiteHits || {});
     });
     document.getElementById("webDecryptFilters").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-web-filter]");

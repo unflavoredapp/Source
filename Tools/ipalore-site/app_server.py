@@ -3218,18 +3218,37 @@ _ACCESS_RE = re.compile(
 )
 
 
-def website_hit_log(limit: int = 250) -> list[dict]:
-    """Recent nginx requests, newest first. Query strings are omitted."""
+def _hit_kind(path_only: str) -> str:
+    if path_only.startswith("/v1/jobs") or path_only in ("/v1/worker/heartbeat", "/v1/actions"):
+        return "worker"
+    if (
+        path_only.startswith("/v1/web/decrypt")
+        or path_only.startswith("/api/guest")
+        or path_only in ("/api/app/versions", "/api/app/version-icon")
+    ):
+        return "decrypt"
+    if path_only.startswith("/api/") or path_only.startswith("/v1/"):
+        return "api"
+    return "page"
+
+
+def website_hit_log(limit: int = 400) -> dict:
+    """Recent nginx requests, newest first. Query strings are omitted.
+
+    Phone polling fills the newest requests, so page hits are also kept
+    from a longer slice of the access log.
+    """
+    empty = {"recent": [], "pages": [], "totals": {}}
     if not ACCESS_LOG.is_file():
-        return []
+        return empty
     try:
         with ACCESS_LOG.open("rb") as handle:
             handle.seek(0, 2)
             size = handle.tell()
-            handle.seek(max(0, size - 512_000))
+            handle.seek(max(0, size - 2_000_000))
             chunk = handle.read().decode("utf-8", "replace")
     except OSError:
-        return []
+        return empty
     rows = []
     for line in chunk.splitlines():
         match = _ACCESS_RE.match(line)
@@ -3237,24 +3256,36 @@ def website_hit_log(limit: int = 250) -> list[dict]:
             continue
         ip, when, method, path, status = match.groups()
         path_only = path.split("?", 1)[0]
-        if path_only.startswith("/v1/jobs") or path_only in ("/v1/worker/heartbeat", "/v1/actions"):
-            kind = "worker"
-        elif path_only.startswith("/v1/web/decrypt") or path_only.startswith("/api/guest") or path_only.startswith("/api/app"):
-            kind = "decrypt"
-        elif path_only.startswith("/api/") or path_only.startswith("/v1/"):
-            kind = "api"
-        else:
-            kind = "page"
         rows.append({
             "at": when,
             "ip": ip,
             "method": method,
             "path": path_only,
             "status": int(status),
-            "kind": kind,
+            "kind": _hit_kind(path_only),
         })
     rows.reverse()
-    return rows[:limit]
+    ip_counts: dict[str, int] = {}
+    kind_counts: dict[str, int] = {}
+    for row in rows:
+        ip_counts[row["ip"]] = ip_counts.get(row["ip"], 0) + 1
+        kind_counts[row["kind"]] = kind_counts.get(row["kind"], 0) + 1
+    top_ips = sorted(ip_counts.items(), key=lambda item: item[1], reverse=True)[:8]
+    pages = [row for row in rows if row["kind"] == "page"][:200]
+    return {
+        "recent": rows[:limit],
+        "pages": pages,
+        "totals": {
+            "since": rows[-1]["at"] if rows else "",
+            "requests": len(rows),
+            "addresses": len(ip_counts),
+            "pages": kind_counts.get("page", 0),
+            "worker": kind_counts.get("worker", 0),
+            "decrypt": kind_counts.get("decrypt", 0),
+            "api": kind_counts.get("api", 0),
+            "top": [{"ip": ip, "count": count} for ip, count in top_ips],
+        },
+    }
 
 
 def web_decrypt_history() -> list[dict]:
