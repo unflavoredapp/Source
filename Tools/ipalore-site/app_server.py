@@ -151,14 +151,47 @@ def _https_icon(value: object) -> str:
     return ""
 
 
-def _job_track_name(job_id: str) -> str:
+def _download_job_id(path: str) -> str:
+    match = re.fullmatch(r"/v1/web/decrypt/(job_[A-Za-z0-9]+)/download", str(path or "").strip())
+    return match.group(1) if match else ""
+
+
+def _web_jobs_index() -> dict[str, dict]:
     raw, error = _read_license_db()
     if raw is None or error:
-        return ""
+        return {}
     jobs = raw.get("jobs") if isinstance(raw.get("jobs"), dict) else {}
-    job = jobs.get(job_id) if isinstance(jobs.get(job_id), dict) else {}
-    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
-    return str(meta.get("trackName") or "").strip()
+    out: dict[str, dict] = {}
+    for job_id, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+        key = str(job.get("id") or job_id or "").strip()
+        if not re.fullmatch(r"job_[A-Za-z0-9]+", key):
+            continue
+        out[key] = {
+            "jobId": key,
+            "trackName": str(meta.get("trackName") or "").strip(),
+            "versionString": str(meta.get("versionString") or "").strip(),
+            "bundleId": str(meta.get("bundleId") or "").strip(),
+            "adamId": str(meta.get("adamId") or "").strip(),
+            "platform": str(meta.get("platform") or "").strip(),
+            "status": str(job.get("status") or "").strip(),
+        }
+    return out
+
+
+def _web_job_meta(job_id: str, index: dict[str, dict] | None = None) -> dict:
+    key = str(job_id or "").strip()
+    if not key:
+        return {}
+    table = index if isinstance(index, dict) else _web_jobs_index()
+    row = table.get(key)
+    return dict(row) if isinstance(row, dict) else {}
+
+
+def _job_track_name(job_id: str) -> str:
+    return str((_web_job_meta(job_id) or {}).get("trackName") or "").strip()
 
 
 def web_decrypt_apps() -> list:
@@ -3380,7 +3413,7 @@ def _hit_kind(path_only: str, method: str = "GET") -> str:
     if path_only == "/v1/web/decrypt" and method.upper() == "POST":
         return "decrypt"
     if path_only.startswith("/v1/web/decrypt/") and path_only.endswith("/download"):
-        return "decrypt"
+        return "download"
     if (
         path_only.startswith("/api/guest")
         or path_only in (
@@ -3489,8 +3522,85 @@ def _profile_touch(profile: dict, at: str) -> None:
         profile["lastSeen"] = at
 
 
+def _empty_ip_profile(ip: str) -> dict:
+    return {
+        "ip": ip,
+        "requests": 0,
+        "pages": 0,
+        "downloads": 0,
+        "decrypts": 0,
+        "accounts": [],
+        "apps": [],
+        "downloaded": [],
+        "recent": [],
+    }
+
+
+def _profile_remember_download(profile: dict, *, job_id: str, at: str, meta: dict | None = None) -> None:
+    info = dict(meta or {})
+    if not info.get("trackName") and job_id:
+        info.update(_web_job_meta(job_id))
+    downloaded = profile.get("downloaded") if isinstance(profile.get("downloaded"), list) else []
+    entry = {
+        "jobId": job_id,
+        "trackName": str(info.get("trackName") or ""),
+        "versionString": str(info.get("versionString") or ""),
+        "bundleId": str(info.get("bundleId") or ""),
+        "adamId": str(info.get("adamId") or ""),
+        "platform": str(info.get("platform") or ""),
+        "status": "downloaded",
+        "at": at,
+    }
+    # Keep each download hit, but collapse exact duplicates from log re-reads.
+    signature = f"{entry['jobId']}|{entry['at']}"
+    if not any(f"{row.get('jobId')}|{row.get('at')}" == signature for row in downloaded if isinstance(row, dict)):
+        downloaded.insert(0, entry)
+    profile["downloaded"] = downloaded[:80]
+
+
+def _enrich_profile_hits(profile: dict, jobs: dict[str, dict]) -> None:
+    recent = profile.get("recent") if isinstance(profile.get("recent"), list) else []
+    for hit in recent:
+        if not isinstance(hit, dict):
+            continue
+        path = str(hit.get("path") or "")
+        job_id = str(hit.get("jobId") or "") or _download_job_id(path)
+        if not job_id:
+            continue
+        info = _web_job_meta(job_id, jobs)
+        if not info:
+            continue
+        hit["jobId"] = job_id
+        if path.endswith("/download"):
+            hit["kind"] = "download"
+        for key in ("trackName", "versionString", "bundleId", "adamId", "platform"):
+            if not hit.get(key) and info.get(key):
+                hit[key] = info[key]
+        if hit.get("kind") == "download":
+            _profile_remember_download(
+                profile,
+                job_id=job_id,
+                at=str(hit.get("at") or ""),
+                meta=info,
+            )
+    downloaded = profile.get("downloaded") if isinstance(profile.get("downloaded"), list) else []
+    for row in downloaded:
+        if not isinstance(row, dict):
+            continue
+        job_id = str(row.get("jobId") or "")
+        info = _web_job_meta(job_id, jobs)
+        if not info:
+            continue
+        for key in ("trackName", "versionString", "bundleId", "adamId", "platform"):
+            if not row.get(key) and info.get(key):
+                row[key] = info[key]
+    profile["downloaded"] = downloaded[:80]
+    profile["downloads"] = max(int(profile.get("downloads") or 0), len(downloaded))
+
+
 def ip_profiles() -> list[dict]:
     """Keep one profile per address, updated from new access-log lines and decrypt jobs."""
+    jobs_index = _web_jobs_index()
     with LOCK:
         stored = load_json(IP_PROFILES_FILE, {})
         if not isinstance(stored, dict):
@@ -3516,61 +3626,71 @@ def ip_profiles() -> list[dict]:
                 ip, when, method, path, status = match.groups()
                 path_only = path.split("?", 1)[0]
                 at = _nginx_iso(when)
-                profile = profiles.get(ip) if isinstance(profiles.get(ip), dict) else {
-                    "ip": ip,
-                    "requests": 0,
-                    "pages": 0,
-                    "downloads": 0,
-                    "decrypts": 0,
-                    "accounts": [],
-                    "apps": [],
-                    "recent": [],
-                }
+                profile = profiles.get(ip) if isinstance(profiles.get(ip), dict) else _empty_ip_profile(ip)
                 profile["requests"] = int(profile.get("requests") or 0) + 1
                 kind = _hit_kind(path_only, method)
                 if kind == "page":
                     profile["pages"] = int(profile.get("pages") or 0) + 1
-                if path_only.endswith("/download") and path_only.startswith("/v1/web/decrypt/"):
+                job_id = _download_job_id(path_only)
+                app = _web_job_meta(job_id, jobs_index) if job_id else {}
+                if kind == "download" or job_id:
                     profile["downloads"] = int(profile.get("downloads") or 0) + 1
+                    _profile_remember_download(profile, job_id=job_id, at=at, meta=app)
                 _profile_touch(profile, at)
                 recent = profile.get("recent") if isinstance(profile.get("recent"), list) else []
-                recent.insert(0, {
+                hit = {
                     "at": at,
                     "method": method,
                     "path": path_only,
                     "status": int(status),
                     "kind": kind,
-                })
+                }
+                if job_id:
+                    hit["jobId"] = job_id
+                    hit["trackName"] = str(app.get("trackName") or "")
+                    hit["versionString"] = str(app.get("versionString") or "")
+                    hit["bundleId"] = str(app.get("bundleId") or "")
+                    hit["adamId"] = str(app.get("adamId") or "")
+                    hit["platform"] = str(app.get("platform") or "")
+                recent.insert(0, hit)
                 profile["recent"] = recent[:40]
                 profiles[ip] = profile
         for row in web_decrypt_history():
-            if row.get("kind") != "job":
-                continue
             ip = str(row.get("ip") or "").strip()
             if not ip:
                 continue
-            profile = profiles.get(ip) if isinstance(profiles.get(ip), dict) else {
-                "ip": ip,
-                "requests": 0,
-                "pages": 0,
-                "downloads": 0,
-                "decrypts": 0,
-                "accounts": [],
-                "apps": [],
-                "recent": [],
-            }
-            apps = profile.get("apps") if isinstance(profile.get("apps"), list) else []
+            profile = profiles.get(ip) if isinstance(profiles.get(ip), dict) else _empty_ip_profile(ip)
             job_id = str(row.get("jobId") or "")
-            if job_id and not any(str(app.get("jobId") or "") == job_id for app in apps if isinstance(app, dict)):
-                apps.insert(0, {
-                    "jobId": job_id,
-                    "trackName": str(row.get("trackName") or ""),
-                    "versionString": str(row.get("versionString") or ""),
-                    "status": str(row.get("status") or ""),
-                    "at": str(row.get("at") or ""),
-                })
-            profile["apps"] = apps[:80]
-            profile["decrypts"] = len(profile["apps"])
+            kind = str(row.get("kind") or "")
+            if kind == "job":
+                apps = profile.get("apps") if isinstance(profile.get("apps"), list) else []
+                if job_id and not any(str(app.get("jobId") or "") == job_id for app in apps if isinstance(app, dict)):
+                    apps.insert(0, {
+                        "jobId": job_id,
+                        "trackName": str(row.get("trackName") or ""),
+                        "versionString": str(row.get("versionString") or ""),
+                        "bundleId": str(row.get("bundleId") or ""),
+                        "adamId": str(row.get("adamId") or ""),
+                        "platform": str(row.get("platform") or ""),
+                        "status": str(row.get("status") or ""),
+                        "at": str(row.get("at") or ""),
+                    })
+                profile["apps"] = apps[:80]
+                profile["decrypts"] = len(profile["apps"])
+            elif kind == "downloaded":
+                _profile_remember_download(
+                    profile,
+                    job_id=job_id,
+                    at=str(row.get("at") or ""),
+                    meta={
+                        "trackName": row.get("trackName") or "",
+                        "versionString": row.get("versionString") or "",
+                        "bundleId": row.get("bundleId") or "",
+                        "adamId": row.get("adamId") or "",
+                        "platform": row.get("platform") or "",
+                    },
+                )
+                profile["downloads"] = max(int(profile.get("downloads") or 0), len(profile.get("downloaded") or []))
             account = str(row.get("username") or "")
             accounts = profile.get("accounts") if isinstance(profile.get("accounts"), list) else []
             if account and account not in accounts:
@@ -3578,6 +3698,9 @@ def ip_profiles() -> list[dict]:
             profile["accounts"] = accounts
             _profile_touch(profile, str(row.get("at") or ""))
             profiles[ip] = profile
+        for profile in profiles.values():
+            if isinstance(profile, dict):
+                _enrich_profile_hits(profile, jobs_index)
         try:
             IP_PROFILES_FILE.parent.mkdir(parents=True, exist_ok=True)
             save_json(IP_PROFILES_FILE, {"accessOffset": offset, "profiles": profiles})
@@ -3743,23 +3866,34 @@ def web_decrypt_history() -> list[dict]:
             "error": str(job.get("error") or ""),
             "source": str(requester.get("source") or logged.get("source") or ""),
         })
+    job_meta = {}
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        key = str(job.get("id") or "").strip()
+        meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+        if key:
+            job_meta[key] = meta
     for row in logs:
         if not isinstance(row, dict):
             continue
         action = str(row.get("action") or "")
         if action not in ("downloaded", "rejected"):
             continue
+        job_id = str(row.get("jobId") or "")
+        meta = job_meta.get(job_id) if isinstance(job_meta.get(job_id), dict) else {}
         out.append({
             "at": str(row.get("at") or ""),
             "updatedAt": str(row.get("at") or ""),
             "kind": action,
-            "jobId": str(row.get("jobId") or ""),
+            "jobId": job_id,
             "status": "failed" if action == "rejected" else "downloaded",
             "phase": action,
-            "trackName": str(row.get("trackName") or ""),
-            "versionString": str(row.get("versionString") or ""),
-            "platform": "",
-            "adamId": str(row.get("adamId") or ""),
+            "trackName": str(row.get("trackName") or meta.get("trackName") or ""),
+            "versionString": str(row.get("versionString") or meta.get("versionString") or ""),
+            "platform": str(meta.get("platform") or ""),
+            "bundleId": str(meta.get("bundleId") or ""),
+            "adamId": str(row.get("adamId") or meta.get("adamId") or ""),
             "username": str(row.get("username") or ""),
             "userId": str(row.get("userId") or ""),
             "ip": str(row.get("ip") or ""),
