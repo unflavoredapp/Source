@@ -520,6 +520,9 @@ def main() -> int:
         f"{tg_user_send.max_attach_bytes(root) // (1024 * 1024)})",
         flush=True,
     )
+    from delvek_boot import web_channel_upload  # noqa: WPS433
+
+    web_channel_upload.start_background(root=root, token=token)
     try:
         recovered = phone_decrypt.recover_ready_pulls(
             progress=lambda msg: print(msg, flush=True)
