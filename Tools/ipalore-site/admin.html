@@ -400,6 +400,20 @@
         </div>
 
         <div class="card">
+          <div class="section-title">Website hits</div>
+          <p class="muted" id="websiteHitSummary" style="margin:4px 0 8px;font-size:0.82rem">Recent requests to the website. This list refreshes with the page.</p>
+          <input class="search" id="websiteHitSearch" placeholder="Search IP, path, or status" />
+          <div class="filters" id="websiteHitFilters">
+            <button type="button" data-hit-filter="all" class="on">All</button>
+            <button type="button" data-hit-filter="page">Pages</button>
+            <button type="button" data-hit-filter="decrypt">Decrypt</button>
+            <button type="button" data-hit-filter="api">API</button>
+            <button type="button" data-hit-filter="worker">Phone worker</button>
+          </div>
+          <div id="websiteHits"></div>
+        </div>
+
+        <div class="card">
           <div class="section-title">Push to phone</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Choose an app and version. This calls the phone worker.</p>
           <form id="pushForm" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -516,6 +530,7 @@
     let phoneFilter = "all";
     let logFilter = "all";
     let webFilter = "all";
+    let hitFilter = "all";
     let repoCatalog = null;
     let refreshTimer = null;
     let phoneActionNote = { code: "", text: "", ok: true };
@@ -796,8 +811,7 @@
     function webWho(row) {
       if (row.username) return "@" + row.username;
       if (row.userId) return "user " + row.userId;
-      if (row.ip) return row.ip;
-      return "Unknown requester";
+      return "No Telegram account stored";
     }
 
     function matchesWebFilter(row) {
@@ -807,6 +821,46 @@
       if (webFilter === "failed") return status === "failed" || status === "cancelled" || status === "rejected";
       if (webFilter === "downloaded") return row.kind === "downloaded" || status === "downloaded";
       return true;
+    }
+
+    function renderWebsiteHits(payload) {
+      const data = payload && !Array.isArray(payload) ? payload : { recent: payload || [], pages: [], totals: {} };
+      const rows = hitFilter === "page"
+        ? (data.pages || [])
+        : (hitFilter === "decrypt" ? (data.decrypts || []) : (data.recent || []));
+      const totals = data.totals || {};
+      const query = (document.getElementById("websiteHitSearch").value || "").trim().toLowerCase();
+      document.querySelectorAll("#websiteHitFilters [data-hit-filter]").forEach((btn) => {
+        btn.classList.toggle("on", btn.getAttribute("data-hit-filter") === hitFilter);
+      });
+      const shown = rows.filter((row) => {
+        if (hitFilter !== "all" && hitFilter !== "page" && row.kind !== hitFilter) return false;
+        if (!query) return true;
+        const hay = [row.ip, row.path, row.method, row.status, row.kind, row.username, row.userId, row.app, row.jobId]
+          .map((x) => String(x || "").toLowerCase()).join(" ");
+        return hay.includes(query);
+      });
+      const summary = document.getElementById("websiteHitSummary");
+      if (summary) {
+        const top = (totals.top || []).slice(0, 3).map((row) => `${row.ip} (${row.count})`).join(" · ");
+        summary.textContent = totals.requests
+          ? `${totals.requests} requests since ${totals.since || "the current log"} · ${totals.addresses || 0} addresses · ${totals.pages || 0} pages · ${totals.worker || 0} phone worker${top ? " · top " + top : ""}`
+          : "No website requests logged yet.";
+      }
+      document.getElementById("websiteHits").innerHTML = shown.length
+        ? shown.map((row) => {
+            const failed = Number(row.status) >= 400;
+            return `<div class="log">
+              <div class="head">
+                <span class="kind ${failed ? "fail" : ""}">${esc(row.method || "")} ${esc(row.status || "")}</span>
+                <span class="when">${esc(row.at || "")}</span>
+              </div>
+              <div class="who">${esc(row.username ? "@" + row.username : (row.userId ? "user " + row.userId : (row.kind === "decrypt" ? "No Telegram account stored" : (row.ip || "Unknown address"))))}</div>
+              <div class="body">${esc([row.app, row.path].filter(Boolean).join(" · "))}</div>
+              ${row.kind === "decrypt" && row.ip ? `<div class="muted" style="font-size:0.78rem">${esc(row.ip)}</div>` : ""}
+            </div>`;
+          }).join("")
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No website hits match this filter.</p>`;
     }
 
     function renderWebDecrypts(rows) {
@@ -911,6 +965,7 @@
         <div class="metric"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>
       `).join("");
       renderWebDecrypts(data.webDecrypts || []);
+      renderWebsiteHits(data.websiteHits || {});
 
       document.getElementById("failBreakdown").innerHTML = renderBars(
         analytics.failReasons || [],
@@ -1237,6 +1292,15 @@
       if (!btn) return;
       phoneFilter = btn.getAttribute("data-phone-filter") || "all";
       if (cache) renderHome(cache);
+    });
+    document.getElementById("websiteHitFilters").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-hit-filter]");
+      if (!btn) return;
+      hitFilter = btn.getAttribute("data-hit-filter") || "all";
+      if (cache) renderWebsiteHits(cache.websiteHits || {});
+    });
+    document.getElementById("websiteHitSearch").addEventListener("input", () => {
+      if (cache) renderWebsiteHits(cache.websiteHits || {});
     });
     document.getElementById("webDecryptFilters").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-web-filter]");

@@ -3212,6 +3212,138 @@ def web_decrypt_log_events() -> list[dict]:
     return events
 
 
+ACCESS_LOG = Path(os.environ.get("IPALORE_ACCESS_LOG") or "/var/log/nginx/access.log")
+_ACCESS_RE = re.compile(
+    r'^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) ([^"]*?) HTTP/[^"]*" (\d+)'
+)
+
+
+_JOB_IN_PATH = re.compile(r"(job_[A-Za-z0-9_]+)")
+
+
+def account_job_owners() -> dict[str, dict]:
+    """Telegram account that requested each web decrypt job, from saved logins."""
+    data = load_json(WEB_LOGIN_FILE, {})
+    accounts = data.get("accounts") if isinstance(data, dict) else {}
+    owners: dict[str, dict] = {}
+    if not isinstance(accounts, dict):
+        return owners
+    for row in accounts.values():
+        if not isinstance(row, dict):
+            continue
+        user = row.get("user") if isinstance(row.get("user"), dict) else {}
+        username = str(user.get("username") or row.get("loginId") or "").strip()
+        user_id = str(user.get("id") or "").strip()
+        if not username and not user_id:
+            continue
+        owner = {"username": username, "userId": user_id}
+        for item in row.get("requests") or []:
+            if not isinstance(item, dict):
+                continue
+            job_id = str(item.get("jobId") or "").strip()
+            if job_id:
+                owners[job_id] = owner
+        for job_id in row.get("library") or []:
+            job_id = str(job_id or "").strip()
+            if job_id and job_id not in owners:
+                owners[job_id] = owner
+    return owners
+
+
+def _hit_kind(path_only: str) -> str:
+    if path_only.startswith("/v1/jobs") or path_only in ("/v1/worker/heartbeat", "/v1/actions"):
+        return "worker"
+    if (
+        path_only.startswith("/v1/web/decrypt")
+        or path_only.startswith("/api/guest")
+        or path_only in (
+            "/api/account/app-version",
+            "/api/account/request",
+            "/api/account/request-retry",
+        )
+    ):
+        return "decrypt"
+    if path_only.startswith("/api/") or path_only.startswith("/v1/"):
+        return "api"
+    return "page"
+
+
+def website_hit_log(limit: int = 400) -> dict:
+    """Recent nginx requests, newest first. Query strings are omitted.
+
+    Phone polling fills the newest requests, so page hits are also kept
+    from a longer slice of the access log.
+    """
+    empty = {"recent": [], "pages": [], "decrypts": [], "totals": {}}
+    if not ACCESS_LOG.is_file():
+        return empty
+    try:
+        with ACCESS_LOG.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 2_000_000))
+            chunk = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return empty
+    rows = []
+    for line in chunk.splitlines():
+        match = _ACCESS_RE.match(line)
+        if not match:
+            continue
+        ip, when, method, path, status = match.groups()
+        path_only = path.split("?", 1)[0]
+        rows.append({
+            "at": when,
+            "ip": ip,
+            "method": method,
+            "path": path_only,
+            "status": int(status),
+            "kind": _hit_kind(path_only),
+        })
+    rows.reverse()
+    owners = account_job_owners()
+    jobs = {}
+    raw, error = _read_license_db()
+    if raw is not None and not error and isinstance(raw.get("jobs"), dict):
+        jobs = raw["jobs"]
+    for row in rows:
+        match = _JOB_IN_PATH.search(row["path"])
+        if not match:
+            continue
+        job_id = match.group(1)
+        owner = owners.get(job_id) or {}
+        job = jobs.get(job_id) if isinstance(jobs.get(job_id), dict) else {}
+        meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+        requester = meta.get("requester") if isinstance(meta.get("requester"), dict) else {}
+        row["jobId"] = job_id
+        row["username"] = str(requester.get("username") or owner.get("username") or "")
+        row["userId"] = str(requester.get("userId") or owner.get("userId") or "")
+        row["app"] = str(meta.get("trackName") or "")
+    ip_counts: dict[str, int] = {}
+    kind_counts: dict[str, int] = {}
+    for row in rows:
+        ip_counts[row["ip"]] = ip_counts.get(row["ip"], 0) + 1
+        kind_counts[row["kind"]] = kind_counts.get(row["kind"], 0) + 1
+    top_ips = sorted(ip_counts.items(), key=lambda item: item[1], reverse=True)[:8]
+    pages = [row for row in rows if row["kind"] == "page"][:200]
+    decrypts = [row for row in rows if row["kind"] == "decrypt"][:200]
+    return {
+        "recent": rows[:limit],
+        "pages": pages,
+        "decrypts": decrypts,
+        "totals": {
+            "since": rows[-1]["at"] if rows else "",
+            "requests": len(rows),
+            "addresses": len(ip_counts),
+            "pages": kind_counts.get("page", 0),
+            "worker": kind_counts.get("worker", 0),
+            "decrypt": kind_counts.get("decrypt", 0),
+            "api": kind_counts.get("api", 0),
+            "top": [{"ip": ip, "count": count} for ip, count in top_ips],
+        },
+    }
+
+
 def web_decrypt_history() -> list[dict]:
     """Every stored web decrypt job, plus later download and reject rows."""
     raw, error = _read_license_db()
@@ -3232,6 +3364,7 @@ def web_decrypt_history() -> list[dict]:
             if job_id and ip and job_id not in ip_by_job:
                 ip_by_job[job_id] = ip
     logs = raw.get("webDecryptLogs") if isinstance(raw.get("webDecryptLogs"), list) else []
+    owners = account_job_owners()
     who_by_job: dict[str, dict] = {}
     for row in logs:
         if not isinstance(row, dict):
@@ -3249,8 +3382,9 @@ def web_decrypt_history() -> list[dict]:
         job_id = str(job.get("id") or "")
         requester = meta.get("requester") if isinstance(meta.get("requester"), dict) else {}
         logged = who_by_job.get(job_id) or {}
-        username = str(requester.get("username") or logged.get("username") or "")
-        user_id = str(requester.get("userId") or logged.get("userId") or "")
+        owner = owners.get(job_id) or {}
+        username = str(requester.get("username") or logged.get("username") or owner.get("username") or "")
+        user_id = str(requester.get("userId") or logged.get("userId") or owner.get("userId") or "")
         ip = str(requester.get("ip") or logged.get("ip") or ip_by_job.get(job_id) or "")
         status = str(job.get("status") or "")
         out.append({
@@ -3641,6 +3775,7 @@ def bot_stats_payload() -> dict:
         "chats": chats,
         "events": events_sorted,
         "webDecrypts": web_decrypt_history(),
+        "websiteHits": website_hit_log(),
         "analytics": build_analytics(events),
         "workers": checked_in,
         "workerSummary": phone,
