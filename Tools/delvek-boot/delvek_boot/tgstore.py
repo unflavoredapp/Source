@@ -2790,6 +2790,18 @@ class StoreBot:
                     thumb=icon_path,
                     root=self.data_root,
                 )
+                try:
+                    from .channel_site import publish_file
+
+                    publish_file(
+                        chat_id=str(channel_id),
+                        message_id=int(message_id),
+                        file_name=display,
+                        source=deliver,
+                        caption=card_caption,
+                    )
+                except Exception as exc:  # noqa: BLE001 — the channel upload already succeeded
+                    print(f"website publish failed: {exc}", flush=True)
                 self._paint_channel_post(channel_id, message_id, card_caption, keyboard)
                 if adam and version:
                     channel_cache.store(

@@ -208,6 +208,18 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
         root=root,
     )
     try:
+        from .channel_site import publish_file
+
+        publish_file(
+            chat_id=str(channel_id),
+            message_id=int(message_id),
+            file_name=display,
+            source=artifact,
+            caption=caption,
+        )
+    except Exception as exc:  # noqa: BLE001 — channel upload already succeeded
+        print(f"website publish failed for {job_id}: {exc}", flush=True)
+    try:
         _paint(token, channel_id, int(message_id), caption, keyboard)
     except Exception as exc:  # noqa: BLE001 — the file is already in the channel
         print(f"web channel caption failed for {job_id}: {exc}", flush=True)
