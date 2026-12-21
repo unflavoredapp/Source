@@ -188,6 +188,7 @@ class AdminWorkerTests(unittest.TestCase):
         old = next(row for row in history if row["jobId"] == "job_old_web" and row["kind"] == "job")
         self.assertEqual(old["trackName"], "Old Notes")
         self.assertEqual(old["status"], "completed")
+        self.assertEqual(old["username"], "")
         self.assertTrue(any(row["kind"] == "downloaded" for row in history))
 
     def test_website_hit_log_reads_recent_requests(self):
@@ -213,6 +214,38 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertNotIn("code=", rows[0]["path"])
         self.assertEqual(payload["pages"][0]["path"], "/app")
         self.assertEqual(payload["totals"]["addresses"], 3)
+
+    def test_decrypt_hits_show_telegram_account(self):
+        login_path = TMP_PATH / "web-login.json"
+        login_path.write_text(json.dumps({
+            "accounts": {
+                "77": {
+                    "loginId": "mira",
+                    "user": {"id": 77, "username": "mira"},
+                    "requests": [{"jobId": "job_old_web", "title": "Old Notes"}],
+                    "library": [],
+                }
+            }
+        }))
+        log_path = TMP_PATH / "decrypt-access.log"
+        log_path.write_text(
+            '203.0.113.44 - - [21/Dec/2026:09:20:00 +0000] "GET /v1/web/decrypt/job_old_web/download HTTP/1.1" 200 12 "-" "Mozilla"\n'
+        )
+        previous_login = app_server.WEB_LOGIN_FILE
+        previous_log = app_server.ACCESS_LOG
+        app_server.WEB_LOGIN_FILE = login_path
+        app_server.ACCESS_LOG = log_path
+        try:
+            history = app_server.web_decrypt_history()
+            hits = app_server.website_hit_log()
+        finally:
+            app_server.WEB_LOGIN_FILE = previous_login
+            app_server.ACCESS_LOG = previous_log
+        old = next(row for row in history if row["jobId"] == "job_old_web" and row["kind"] == "job")
+        self.assertEqual(old["username"], "mira")
+        self.assertEqual(old["userId"], "77")
+        self.assertEqual(hits["decrypts"][0]["username"], "mira")
+        self.assertEqual(hits["decrypts"][0]["path"], "/v1/web/decrypt/job_old_web/download")
 
     def test_home_payload_shows_phone_check_in(self):
         payload = app_server.bot_stats_payload()

@@ -826,7 +826,9 @@
 
     function renderWebsiteHits(payload) {
       const data = payload && !Array.isArray(payload) ? payload : { recent: payload || [], pages: [], totals: {} };
-      const rows = hitFilter === "page" ? (data.pages || []) : (data.recent || []);
+      const rows = hitFilter === "page"
+        ? (data.pages || [])
+        : (hitFilter === "decrypt" ? (data.decrypts || []) : (data.recent || []));
       const totals = data.totals || {};
       const query = (document.getElementById("websiteHitSearch").value || "").trim().toLowerCase();
       document.querySelectorAll("#websiteHitFilters [data-hit-filter]").forEach((btn) => {
@@ -835,7 +837,8 @@
       const shown = rows.filter((row) => {
         if (hitFilter !== "all" && hitFilter !== "page" && row.kind !== hitFilter) return false;
         if (!query) return true;
-        const hay = [row.ip, row.path, row.method, row.status, row.kind].map((x) => String(x || "").toLowerCase()).join(" ");
+        const hay = [row.ip, row.path, row.method, row.status, row.kind, row.username, row.userId, row.app, row.jobId]
+          .map((x) => String(x || "").toLowerCase()).join(" ");
         return hay.includes(query);
       });
       const summary = document.getElementById("websiteHitSummary");
@@ -853,8 +856,9 @@
                 <span class="kind ${failed ? "fail" : ""}">${esc(row.method || "")} ${esc(row.status || "")}</span>
                 <span class="when">${esc(row.at || "")}</span>
               </div>
-              <div class="who">${esc(row.ip || "Unknown address")}</div>
-              <div class="body">${esc(row.path || "")}</div>
+              <div class="who">${esc(row.username ? "@" + row.username : (row.userId ? "user " + row.userId : (row.kind === "decrypt" ? "No Telegram account stored" : (row.ip || "Unknown address"))))}</div>
+              <div class="body">${esc([row.app, row.path].filter(Boolean).join(" · "))}</div>
+              ${row.kind === "decrypt" && row.ip ? `<div class="muted" style="font-size:0.78rem">${esc(row.ip)}</div>` : ""}
             </div>`;
           }).join("")
         : `<p class="muted" style="margin:0;font-size:0.85rem">No website hits match this filter.</p>`;
