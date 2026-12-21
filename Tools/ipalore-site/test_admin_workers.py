@@ -53,6 +53,34 @@ STATS.write_text(json.dumps({
     ],
 }))
 LICENSES.write_text(json.dumps({
+    "webDecryptLogs": [
+        {
+            "at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "action": "queued",
+            "jobId": "job_web",
+            "adamId": "544007664",
+            "trackName": "YouTube",
+            "versionString": "19.1",
+            "ip": "203.0.113.9",
+            "userAgent": "Mozilla/5.0",
+            "userId": "77",
+            "username": "mira",
+            "source": "website",
+        },
+        {
+            "at": STALE,
+            "action": "downloaded",
+            "jobId": "job_web",
+            "adamId": "544007664",
+            "trackName": "YouTube",
+            "versionString": "19.1",
+            "ip": "198.51.100.4",
+            "userAgent": "Safari",
+            "userId": "77",
+            "username": "mira",
+            "source": "direct",
+        },
+    ],
     "installs": {
         "IL-ABC123-XY": {
             "code": "IL-ABC123-XY",
@@ -127,6 +155,19 @@ import app_server  # noqa: E402
 
 
 class AdminWorkerTests(unittest.TestCase):
+    def test_home_payload_includes_web_decrypt_logs(self):
+        payload = app_server.bot_stats_payload()
+        web = [row for row in payload["events"] if str(row.get("kind") or "").startswith("web_decrypt")]
+        self.assertEqual(len(web), 2)
+        queued = next(row for row in web if row["kind"] == "web_decrypt")
+        self.assertEqual(queued["username"], "mira")
+        self.assertEqual(queued["ip"], "203.0.113.9")
+        self.assertEqual(queued["jobId"], "job_web")
+        self.assertIn("YouTube", queued["text"])
+        downloaded = next(row for row in web if row["kind"] == "web_decrypt_download")
+        self.assertEqual(downloaded["username"], "mira")
+        self.assertEqual(downloaded["ip"], "198.51.100.4")
+
     def test_home_payload_shows_phone_check_in(self):
         payload = app_server.bot_stats_payload()
         self.assertEqual(payload["workersError"], "")

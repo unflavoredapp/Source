@@ -468,6 +468,7 @@
             <button type="button" data-log-filter="all" class="on">All</button>
             <button type="button" data-log-filter="download">Downloads</button>
             <button type="button" data-log-filter="decrypt">Decrypts</button>
+            <button type="button" data-log-filter="web">Web decrypt</button>
             <button type="button" data-log-filter="fail">Failures</button>
             <button type="button" data-log-filter="proxy">Proxy retries</button>
             <button type="button" data-log-filter="phone">Phone</button>
@@ -555,6 +556,9 @@
       if (k === "download_fail") return { label: "DOWNLOAD FAIL", cls: "fail" };
       if (k === "decrypt_ok") return { label: "DECRYPT OK", cls: "" };
       if (k === "decrypt_fail") return { label: "DECRYPT FAIL", cls: "fail" };
+      if (k === "web_decrypt") return { label: "WEB DECRYPT", cls: "" };
+      if (k === "web_decrypt_download") return { label: "WEB DOWNLOAD", cls: "" };
+      if (k === "web_decrypt_fail") return { label: "WEB DECRYPT FAIL", cls: "fail" };
       if (k === "proxy_retry") return { label: "PROXY RETRY", cls: "url" };
       if (k === "transferred") return { label: "TRANSFERRED", cls: "cmd" };
       if (k === "user_suspend") return { label: "SUSPEND", cls: "fail" };
@@ -634,7 +638,8 @@
       if (logFilter === "all") return true;
       if (logFilter === "download") return kind.startsWith("download_");
       if (logFilter === "decrypt") return kind.startsWith("decrypt_");
-      if (logFilter === "fail") return kind.endsWith("_fail") || kind === "download_fail" || kind === "decrypt_fail";
+      if (logFilter === "web") return kind.startsWith("web_decrypt");
+      if (logFilter === "fail") return kind.endsWith("_fail") || kind === "download_fail" || kind === "decrypt_fail" || kind === "web_decrypt_fail";
       if (logFilter === "proxy") return kind === "proxy_retry";
       if (logFilter === "phone") return !!(e && e.loreCode);
       return true;
@@ -690,7 +695,7 @@
     function renderLog(e) {
       const meta = kindMeta(e.kind);
       const whoBase = e.username ? "@" + e.username
-        : (e.chatId != null ? "chat " + e.chatId : "—");
+        : (e.chatId != null && e.chatId !== "" ? "chat " + e.chatId : (e.ip || "—"));
       const decryptN = e.decrypts != null ? Number(e.decrypts) : null;
       const who = decryptN != null && !Number.isNaN(decryptN)
         ? `${esc(whoBase)}<span class="decrypts">${esc(decryptN)} decrypts</span>`
@@ -709,6 +714,8 @@
       chips.push(...workerChips(e.worker));
       if (e.adam) chips.push(`<span class="chip">id ${esc(e.adam)}</span>`);
       if (e.jobId) chips.push(`<span class="chip job">${esc(e.jobId)}</span>`);
+      if (e.ip) chips.push(`<span class="chip">${esc(e.ip)}</span>`);
+      if (e.userAgent) chips.push(`<span class="chip" title="${esc(e.userAgent)}">${esc(String(e.userAgent).slice(0, 42))}</span>`);
       if (e.sha256) chips.push(`<span class="chip" title="${esc(e.sha256)}">sha ${esc(String(e.sha256).slice(0, 12))}…</span>`);
       if (e.failReason) chips.push(`<span class="chip fail">${esc(e.failReason)}</span>`);
       if (kind === "proxy_retry") chips.push(`<span class="chip warn">retry</span>`);

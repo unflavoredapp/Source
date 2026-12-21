@@ -21,6 +21,7 @@ import zlib
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextvars import ContextVar
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -649,6 +650,7 @@ FREE_DECRYPT_WINDOW_S = 24 * 3600
 DEFAULT_ADMIN_CHAT_IDS = frozenset({8488643900})
 LICENSE_ENV = Path("/opt/unl-license-api/.env")
 DECRYPT_API = os.environ.get("UNL_API_BASE") or "http://127.0.0.1:3010"
+_DECRYPT_REQUESTER: ContextVar[dict | None] = ContextVar("decrypt_requester", default=None)
 
 
 def admin_chat_ids() -> set[int]:
@@ -1218,6 +1220,33 @@ def _store_versions(adam_id: str, platform: str = "iphone") -> list:
     return rows
 
 
+def set_decrypt_requester(handler: BaseHTTPRequestHandler, user: dict | None = None, *, username: str = "") -> None:
+    user = user or {}
+    _DECRYPT_REQUESTER.set({
+        "ip": handler._client_ip(),
+        "userAgent": str(handler.headers.get("User-Agent") or "")[:240],
+        "userId": str(user.get("id") or ""),
+        "username": str(username or user.get("username") or ""),
+    })
+
+
+def _decrypt_request_headers() -> dict:
+    headers = {"Content-Type": "application/json", "Host": "ipalore.com", "User-Agent": "ipaLore/1.0"}
+    row = _DECRYPT_REQUESTER.get() or {}
+    if row.get("ip"):
+        headers["X-Forwarded-For"] = str(row["ip"])
+    if row.get("userAgent"):
+        headers["User-Agent"] = str(row["userAgent"])
+    if row.get("userId"):
+        headers["X-Ipalore-User-Id"] = str(row["userId"])
+    if row.get("username"):
+        headers["X-Ipalore-Username"] = str(row["username"])
+    token = license_admin_token()
+    if token:
+        headers["X-Ipalore-Internal"] = token
+    return headers
+
+
 def queue_owner_decrypt(app: dict) -> dict:
     code = _owner_worker_code()
     if not code:
@@ -1235,7 +1264,7 @@ def queue_owner_decrypt(app: dict) -> dict:
     req = urllib.request.Request(
         DECRYPT_API.rstrip("/") + "/v1/web/decrypt",
         data=body,
-        headers={"Content-Type": "application/json", "Host": "ipalore.com"},
+        headers=_decrypt_request_headers(),
         method="POST",
     )
     try:
@@ -2118,6 +2147,10 @@ def decide_decrypt_approval(request_id: str, approve: bool) -> tuple:
     if not approve:
         _set_user_request_status(user_id, request_id, "denied")
         return 200, {"ok": True, "status": "denied"}
+    current = dict(_DECRYPT_REQUESTER.get() or {})
+    current["userId"] = str(user_id or "")
+    current["username"] = str(row.get("username") or current.get("username") or "")
+    _DECRYPT_REQUESTER.set(current)
     bot = bot_capacity()
     if not bot.get("available"):
         return 409, {"error": "The bot is not available to queue this request."}
@@ -2852,6 +2885,48 @@ def _read_license_db() -> tuple[dict | None, str]:
     return raw, ""
 
 
+def web_decrypt_log_events() -> list[dict]:
+    raw, error = _read_license_db()
+    if raw is None or error:
+        return []
+    rows = raw.get("webDecryptLogs") if isinstance(raw.get("webDecryptLogs"), list) else []
+    events = []
+    for row in rows[:200]:
+        if not isinstance(row, dict):
+            continue
+        action = str(row.get("action") or "queued")
+        if action == "downloaded":
+            kind = "web_decrypt_download"
+            label = "WEB DOWNLOAD"
+        elif action == "rejected":
+            kind = "web_decrypt_fail"
+            label = "WEB DECRYPT FAIL"
+        else:
+            kind = "web_decrypt"
+            label = "WEB DECRYPT"
+        title = str(row.get("trackName") or row.get("adamId") or "App")
+        version = str(row.get("versionString") or "")
+        text = label + " · " + title + ((" · " + version) if version else "")
+        if row.get("reason"):
+            text += " · " + str(row.get("reason"))
+        chat_id = row.get("userId")
+        events.append({
+            "at": row.get("at") or "",
+            "kind": kind,
+            "username": str(row.get("username") or ""),
+            "chatId": int(chat_id) if str(chat_id or "").isdigit() else chat_id,
+            "title": title,
+            "text": text,
+            "version": version,
+            "jobId": str(row.get("jobId") or ""),
+            "adam": str(row.get("adamId") or ""),
+            "ip": str(row.get("ip") or ""),
+            "userAgent": str(row.get("userAgent") or ""),
+            "pathLabel": str(row.get("source") or ""),
+        })
+    return events
+
+
 def load_license_workers(now: float | None = None) -> tuple[dict[str, dict], str]:
     """Read phone worker check-ins and open decrypt jobs. Read-only."""
     stamp = time.time() if now is None else now
@@ -3162,8 +3237,10 @@ def bot_stats_payload() -> dict:
         row["workers"] = workers_for_codes(codes, workers_by_code)
         chats.append(row)
     chats.sort(key=lambda c: str(c.get("lastSeenAt") or ""), reverse=True)
-    # Newest first for the log feed.
-    events_sorted = attach_event_workers(list(reversed(events[-200:])), workers_by_code)
+    # Newest first for the log feed. Web decrypt rows come from the license store.
+    combined = list(events[-200:]) + web_decrypt_log_events()
+    combined.sort(key=lambda row: str(row.get("at") or ""), reverse=True)
+    events_sorted = attach_event_workers(combined[:200], workers_by_code)
     checked_in = sorted(
         [row for row in workers_by_code.values() if row.get("lastBeatAt") or row.get("jobs")],
         key=lambda row: str(row.get("lastBeatAt") or ""),
@@ -3644,6 +3721,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if path == "/api/account/request":
                     if body.get("versionId"):
+                        set_decrypt_requester(self, user)
                         status, payload = submit_decrypt_request(
                             user, body.get("query"), body.get("versionId"), body.get("platform")
                         )
@@ -3651,9 +3729,11 @@ class Handler(BaseHTTPRequestHandler):
                         status, payload = lookup_request_app(user, body.get("query"), body.get("platform"))
                     return self._json(status, payload)
                 if path == "/api/account/request-retry":
+                    set_decrypt_requester(self, user)
                     status, payload = retry_decrypt_request(user, body.get("id"))
                     return self._json(status, payload)
                 if path == "/api/account/app-version":
+                    set_decrypt_requester(self, user)
                     status, payload = act_on_app_version(
                         user, body.get("id"), body.get("versionId"), body.get("platform")
                     )
@@ -3684,6 +3764,7 @@ class Handler(BaseHTTPRequestHandler):
             action = str(body.get("action") or "").strip()
             if action not in ("approve", "deny"):
                 return self._json(400, {"error": "Choose approve or deny."})
+            set_decrypt_requester(self, username="admin")
             status, payload = decide_decrypt_approval(body.get("id"), action == "approve")
             return self._json(status, payload)
         if path in ("/api/admin/push-decrypt",):
@@ -3691,6 +3772,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"error": "unauthorized"})
             body = self._read_json() or {}
             try:
+                set_decrypt_requester(self, username="admin")
                 status, payload = admin_push_decrypt(body.get("query"), body.get("versionId"), body.get("platform"))
             except ValueError as exc:
                 return self._json(400, {"error": str(exc)})

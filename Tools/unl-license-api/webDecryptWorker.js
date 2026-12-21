@@ -34,6 +34,52 @@ module.exports = function mountWebDecryptWorker(deps) {
     upsertInstall,
   } = deps;
 
+  function isLoopbackRequest(req) {
+    const remote = String((req.socket && req.socket.remoteAddress) || '');
+    return remote === '127.0.0.1' || remote === '::1' || remote.endsWith('127.0.0.1');
+  }
+
+  function trustedWebsiteRequest(req) {
+    const expected = String(process.env.UNL_ADMIN_TOKEN || process.env.IPALORE_INTERNAL_TOKEN || '').trim();
+    const got = String(req.get('x-ipalore-internal') || '').trim();
+    return Boolean(expected) && got === expected && isLoopbackRequest(req);
+  }
+
+  function webDecryptActor(req) {
+    const trusted = trustedWebsiteRequest(req);
+    const forwarded = String(req.get('x-forwarded-for') || '').split(',')[0].trim();
+    const ip = isLoopbackRequest(req) && forwarded ? forwarded : (
+      (req.socket && req.socket.remoteAddress) || clientIP(req)
+    );
+    return {
+      ip: ip || null,
+      userAgent: String(req.get('user-agent') || '').slice(0, 240) || null,
+      userId: trusted ? String(req.get('x-ipalore-user-id') || '').trim().slice(0, 32) : '',
+      username: trusted ? String(req.get('x-ipalore-username') || '').trim().slice(0, 64) : '',
+      source: trusted ? 'website' : 'direct'
+    };
+  }
+
+  function recordWebDecryptLog(db, req, entry) {
+    const actor = webDecryptActor(req);
+    const list = Array.isArray(db.webDecryptLogs) ? db.webDecryptLogs : [];
+    list.unshift({
+      at: new Date().toISOString(),
+      action: entry.action || 'queued',
+      jobId: entry.jobId || '',
+      adamId: entry.adamId || '',
+      trackName: entry.trackName || '',
+      versionString: entry.versionString || '',
+      reason: entry.reason || '',
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      userId: actor.userId,
+      username: actor.username,
+      source: actor.source
+    });
+    db.webDecryptLogs = list.slice(0, 400);
+  }
+
   const pendingJobWakeListeners = new Map();
   /** jobId → Set of long-poll response objects waiting for VPS to request a pull. */
   const pullAwaiters = new Map();
@@ -975,6 +1021,9 @@ module.exports = function mountWebDecryptWorker(deps) {
     // May be reassigned when routing to an armed online worker.
     let code = normalizeCode(body.code || body.license || '');
     if (!isLicenseCode(code)) {
+      const rejected = loadDb();
+      recordWebDecryptLog(rejected, req, { action: 'rejected', reason: 'invalid_code', adamId: String(body.adamId || body.id || '') });
+      saveDb(rejected);
       return res.status(400).json({
         error: 'invalid_code',
         message: copy.needCode
@@ -983,6 +1032,9 @@ module.exports = function mountWebDecryptWorker(deps) {
     const adamId = storeCatalog.extractAdamID(body.adamId || body.id || body.url || '')
       || String(body.adamId || body.id || '').trim();
     if (!adamId) {
+      const rejected = loadDb();
+      recordWebDecryptLog(rejected, req, { action: 'rejected', reason: 'missing_adam_id' });
+      saveDb(rejected);
       return res.status(400).json({ error: 'missing_adam_id', message: 'Pick an App Store app first' });
     }
     const db = loadDb();
@@ -1096,12 +1148,27 @@ module.exports = function mountWebDecryptWorker(deps) {
       updatedAt: now
     };
     db.jobs[id] = job;
+    const actor = webDecryptActor(req);
+    job.meta.requester = {
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      userId: actor.userId || null,
+      username: actor.username || null,
+      source: actor.source
+    };
+    recordWebDecryptLog(db, req, {
+      action: 'queued',
+      jobId: id,
+      adamId: String(adamId),
+      trackName: trackName || '',
+      versionString: versionString || ''
+    });
     appendEvent(db, code, {
       kind: 'decrypt',
       message: `Web decrypt queued · ${trackName || adamId}${versionString ? ` · ${versionString}` : ''}`,
-      ip: clientIP(req),
+      ip: actor.ip,
       deviceModel: (db.installs[code] && db.installs[code].deviceModel) || null,
-      meta: { jobId: id, adamId, versionId, source: 'web' }
+      meta: { jobId: id, adamId, versionId, source: 'web', username: actor.username || null, userId: actor.userId || null }
     });
     saveDb(db);
     if (webVpsFetch) {
@@ -1265,6 +1332,25 @@ module.exports = function mountWebDecryptWorker(deps) {
     }
     const file = artifactPathFor(id);
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'artifact_missing' });
+    const meta = job.meta || {};
+    recordWebDecryptLog(db, req, {
+      action: 'downloaded',
+      jobId: id,
+      adamId: meta.adamId || '',
+      trackName: meta.trackName || '',
+      versionString: meta.versionString || ''
+    });
+    if (!meta.requester || !meta.requester.username) {
+      const queued = (db.webDecryptLogs || []).find((row) => row && row.jobId === id && row.action === 'queued' && row.username);
+      if (queued && db.webDecryptLogs[0]) {
+        db.webDecryptLogs[0].username = queued.username;
+        db.webDecryptLogs[0].userId = queued.userId || '';
+      }
+    } else if (db.webDecryptLogs[0]) {
+      db.webDecryptLogs[0].username = meta.requester.username || '';
+      db.webDecryptLogs[0].userId = meta.requester.userId || '';
+    }
+    saveDb(db);
     const name = artifactDownloadName(job, downloadBrandTagForReq(req));
     // Avoid res.download() mime guessing — iOS Safari appends .json when it sees
     // application/json (e.g. JSON error bodies behind <a download="….ipa">).

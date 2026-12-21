@@ -8,7 +8,8 @@ Static pages for `ipalore.com` and the local `app_server.py` (hit counter, repo 
 - Reads `@iFetch_Bot` activity from `/var/lib/ipalore-store-bot/xip/stats.json`
 - Reads phone worker check-ins from `/opt/unl-license-api/data/licenses.json` (override with `IPALORE_LICENSE_DB` or `UNL_DATA_DIR`). The stats process needs read access to that file.
 - Auth: `ADMIN_PASSWORD` / `ADMIN_TOKEN` in `/opt/ipalore/secrets/admin.env`
-- Event kinds: `DOWNLOAD OK/FAIL`, `DECRYPT OK/FAIL`, `PROXY RETRY`, `TRANSFERRED`, `STORE URL`, `COMMAND`
+- Event kinds: `DOWNLOAD OK/FAIL`, `DECRYPT OK/FAIL`, `WEB DECRYPT`, `WEB DOWNLOAD`, `WEB DECRYPT FAIL`, `PROXY RETRY`, `TRANSFERRED`, `STORE URL`, `COMMAND`
+- Web decrypt logs show the signed-in Telegram user when the website queued the job, plus the visitor IP and browser. A download keeps the user who queued that job and records the IP that fetched the IPA. Direct hits on `/v1/web/decrypt` are logged as direct, with IP only.
 - Each log row shows `@user · N decrypts` and, when the event has a lore code, the phone’s online/armed/busy/link/app state/battery/disk
 - User list and profile show the same phone check-in for associated license codes
 - Home also lists every phone that has checked in, with online/armed/busy counts, seconds since the last beat, device model, iOS version, and open decrypt jobs
