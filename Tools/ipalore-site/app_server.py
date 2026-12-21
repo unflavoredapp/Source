@@ -233,9 +233,21 @@ def _display_title(title: str, name: str) -> str:
 
 
 def _dedupe_key(row: dict) -> str:
+    """One library listing per App Store / bundle identity.
+
+    Title+version alone lets channel posts and web decrypts of the same IPA
+    show twice when captions differ. Downloads of that IPA stay unrestricted;
+    this only collapses public library / recent / trending rows.
+    """
+    track = str(row.get("trackId") or row.get("adamId") or "").strip()
+    if track.isdigit() and int(track) > 0:
+        return f"id:{track}"
+    bundle = str(row.get("bundleId") or "").strip().lower()
+    if bundle:
+        return f"bundle:{bundle}"
     title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
     version = str(row.get("version") or _version_from_name(str(row.get("name") or ""))).lower()
-    return f"{title}|{version}"
+    return f"title:{title}|{version}"
 
 
 ICON_CACHE = DATA / "icon-cache.json"
@@ -2834,11 +2846,16 @@ def library_apps() -> list:
             picked[key] = row
             order.append(key)
             continue
-        # Same app and version from the channel and a web decrypt: keep the one with an icon.
+        # Same bundle from the channel and a web decrypt: keep the richer row.
         if not current.get("icon") and row.get("icon"):
             picked[key] = row
-        elif not current.get("bundleId") and row.get("bundleId"):
+            current = picked[key]
+        if not current.get("bundleId") and row.get("bundleId"):
             current["bundleId"] = row.get("bundleId")
+        if not current.get("trackId") and row.get("trackId"):
+            current["trackId"] = row.get("trackId")
+        if not current.get("file") and row.get("file"):
+            current["file"] = row.get("file")
     cache = load_json(ICON_CACHE, {})
     if not isinstance(cache, dict):
         cache = {}
