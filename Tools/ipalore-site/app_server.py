@@ -1152,7 +1152,7 @@ def resolve_request_app(query: str, platform: str = "iphone") -> dict:
     }
 
 
-def lookup_request_app(user: dict, query: str, platform: str = "iphone") -> tuple:
+def lookup_request_app(user: dict | None, query: str, platform: str = "iphone") -> tuple:
     query = str(query or "").strip()
     platform = _download_platform(platform)
     if not query:
@@ -1171,9 +1171,10 @@ def lookup_request_app(user: dict, query: str, platform: str = "iphone") -> tupl
         },
         "versions": app["versions"],
         "platform": app.get("platform") or platform,
-        "freeDecryptsLeft": free_decrypts_left(user),
-        "unlimited": is_site_staff(user),
-        "staff": is_site_staff(user),
+        "freeDecryptsLeft": free_decrypts_left(user) if user and user.get("id") else 0,
+        "unlimited": bool(user and user.get("id") and is_site_staff(user)),
+        "staff": bool(user and user.get("id") and is_site_staff(user)),
+        "guest": not bool(user and user.get("id")),
         "botAvailable": bool(bot_capacity().get("available")),
     }
 
@@ -1498,6 +1499,227 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
             "size": int(row.get("size") or 0),
         }
     return found
+
+
+GUEST_REQUEST_LIMIT = 6
+GUEST_REQUEST_WINDOW_S = 24 * 3600
+
+
+def _guest_cookie_header(guest_id: str, handler: BaseHTTPRequestHandler) -> str:
+    host = str(handler.headers.get("Host") or "").split(":")[0].lower()
+    secure = "" if host in ("127.0.0.1", "localhost") else " Secure;"
+    return f"ipalore_guest={guest_id}; Path=/; Max-Age=31536000; HttpOnly;{secure} SameSite=Lax"
+
+
+def guest_id_from(handler: BaseHTTPRequestHandler) -> tuple[str, str | None]:
+    raw = handler.headers.get("Cookie") or ""
+    for part in raw.split(";"):
+        name, _, value = part.strip().partition("=")
+        if name == "ipalore_guest" and re.fullmatch(r"[a-f0-9]{32}", value or ""):
+            return value, None
+    guest_id = secrets.token_hex(16)
+    return guest_id, _guest_cookie_header(guest_id, handler)
+
+
+def _guest_rows(guest_id: str) -> list[dict]:
+    guest_id = str(guest_id or "").strip()
+    if not guest_id:
+        return []
+    handle = _approval_locked()
+    try:
+        data = _approvals_load()
+        return [row for row in data["requests"] if str(row.get("guestId") or "") == guest_id]
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _guest_request_view(row: dict) -> dict:
+    job_id = str(row.get("jobId") or "")
+    file_url = ""
+    status = str(row.get("status") or "")
+    if job_id.startswith("job_"):
+        file_url = "/v1/web/decrypt/" + job_id + "/download"
+    ready = False
+    if status == "approved" and job_id:
+        try:
+            with urllib.request.urlopen(DECRYPT_API.rstrip("/") + "/v1/web/decrypt/" + job_id, timeout=6) as resp:
+                payload = json.loads(resp.read().decode() or "{}")
+            job = payload.get("job") if isinstance(payload.get("job"), dict) else {}
+            ready = str(job.get("status") or "") == "completed" or bool((job.get("meta") or {}).get("artifactReady"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, urllib.error.HTTPError):
+            ready = False
+    return {
+        "id": str(row.get("id") or ""),
+        "versionId": str(row.get("versionId") or ""),
+        "versionString": str(row.get("versionString") or ""),
+        "platform": str(row.get("platform") or "iphone"),
+        "status": "completed" if ready else ("queued" if status == "approved" else status),
+        "jobId": job_id,
+        "ready": ready,
+        "file": file_url if ready else "",
+        "trackName": str(row.get("trackName") or ""),
+        "adamId": str(row.get("adamId") or ""),
+        "appId": str(row.get("appId") or ""),
+    }
+
+
+def _guest_app_requests(guest_id: str, app: dict) -> list:
+    adam = str(app.get("trackId") or "")
+    app_id = str(app.get("id") or "")
+    title = str(app.get("title") or "").lower()
+    out = []
+    for row in _guest_rows(guest_id):
+        if app_id and str(row.get("appId") or "") == app_id:
+            out.append(_guest_request_view(row))
+        elif adam and str(row.get("adamId") or "") == adam:
+            out.append(_guest_request_view(row))
+        elif title and str(row.get("trackName") or "").lower() == title:
+            out.append(_guest_request_view(row))
+    return out
+
+
+def guest_request_version(
+    guest_id: str,
+    ip: str,
+    *,
+    app_id: str = "",
+    query: str = "",
+    version_id: str = "",
+    platform: str = "iphone",
+) -> tuple:
+    platform = _download_platform(platform)
+    version_id = str(version_id or "").strip()
+    if not version_id:
+        return 400, {"error": "Choose a version before requesting it."}
+    try:
+        if app_id:
+            app = _library_row(app_id)
+            if not app:
+                return 404, {"error": "That IPA is not in the library."}
+            chosen = _chosen_store_version(app, version_id, platform)
+            library = app
+        else:
+            resolved = resolve_request_app(query, platform)
+            chosen_row = next((row for row in resolved["versions"] if str(row.get("versionId") or "") == version_id), None)
+            if not chosen_row:
+                raise ValueError("That version is not available for this app.")
+            chosen = {
+                "adamId": resolved["adamId"],
+                "bundleId": resolved.get("bundleId") or "",
+                "trackName": resolved.get("trackName") or "",
+                "artworkUrl": resolved.get("artworkUrl") or "",
+                "versionId": chosen_row["versionId"],
+                "versionString": chosen_row["versionString"],
+                "platform": platform,
+                "appId": "",
+            }
+            library = {
+                "bundleId": chosen["bundleId"],
+                "title": chosen["trackName"],
+                "name": chosen["trackName"],
+                "trackId": chosen["adamId"],
+            }
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+    ready = _decrypted_versions(library, platform).get(chosen["versionString"]) or {}
+    if ready.get("file"):
+        return 200, {
+            "ok": True,
+            "status": "download",
+            "file": ready["file"],
+            "jobId": ready.get("jobId") or "",
+            "versionString": chosen["versionString"],
+        }
+    for row in _guest_rows(guest_id):
+        if str(row.get("versionId") or "") != chosen["versionId"]:
+            continue
+        if _download_platform(row.get("platform")) != platform:
+            continue
+        if str(row.get("status") or "") in ("denied", "cancelled", "failed"):
+            continue
+        view = _guest_request_view(row)
+        return 200, {"ok": True, "status": view["status"], "request": view, "file": view.get("file") or ""}
+    now = int(time.time())
+    recent = 0
+    handle = _approval_locked()
+    try:
+        data = _approvals_load()
+        for row in data["requests"]:
+            if str(row.get("ip") or "") != str(ip or ""):
+                continue
+            if not row.get("guestId"):
+                continue
+            try:
+                at = int(row.get("at") or 0)
+            except (TypeError, ValueError):
+                continue
+            if at >= now - GUEST_REQUEST_WINDOW_S:
+                recent += 1
+        if recent >= GUEST_REQUEST_LIMIT:
+            return 429, {"error": "Guest request limit reached. Try again tomorrow or log in."}
+        request_id = "guest_" + secrets.token_hex(6)
+        data["requests"].insert(0, {
+            "id": request_id,
+            "userId": 0,
+            "guestId": guest_id,
+            "username": "",
+            "ip": str(ip or ""),
+            "appId": chosen.get("appId") or "",
+            "adamId": chosen["adamId"],
+            "bundleId": chosen["bundleId"],
+            "trackName": chosen["trackName"],
+            "artworkUrl": chosen["artworkUrl"],
+            "versionId": chosen["versionId"],
+            "versionString": chosen["versionString"],
+            "platform": platform,
+            "status": "waiting",
+            "at": now,
+            "jobId": "",
+        })
+        data["requests"] = data["requests"][:200]
+        _approvals_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+    return 200, {
+        "ok": True,
+        "status": "waiting",
+        "request": {
+            "id": request_id,
+            "versionId": chosen["versionId"],
+            "versionString": chosen["versionString"],
+            "platform": platform,
+            "status": "waiting",
+        },
+    }
+
+
+def guest_job(guest_id: str, job_id: str) -> tuple:
+    job_id = str(job_id or "").strip()
+    if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
+        return 400, {"error": "bad_job"}
+    owned = any(str(row.get("jobId") or "") == job_id for row in _guest_rows(guest_id))
+    if not owned:
+        return 404, {"error": "not_found"}
+    return _job_payload(job_id)
+
+
+def _job_payload(job_id: str) -> tuple:
+    try:
+        with urllib.request.urlopen(DECRYPT_API.rstrip("/") + "/v1/web/decrypt/" + job_id, timeout=8) as resp:
+            payload = json.loads(resp.read().decode() or "{}")
+    except urllib.error.HTTPError as exc:
+        return exc.code, {"error": "job_unavailable"}
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return 502, {"error": "job_unavailable"}
+    if isinstance(payload, dict):
+        job = payload.get("job") if isinstance(payload.get("job"), dict) else {}
+        ready = str(job.get("status") or "") == "completed" or bool((job.get("meta") or {}).get("artifactReady"))
+        if ready and not payload.get("downloadPath"):
+            payload["downloadPath"] = "/v1/web/decrypt/" + job_id + "/download"
+        payload["appPath"] = "/app?id=" + urllib.parse.quote(job_id)
+    return 200, payload
 
 
 def _user_app_requests(user: dict | None, app: dict) -> list:
@@ -1862,7 +2084,7 @@ def _platform_presentation(track_id: str, platform: str, testflight: bool = Fals
     return view
 
 
-def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone") -> tuple:
+def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone", guest_id: str = "") -> tuple:
     app = _library_row(app_id)
     if not app:
         return 404, {"error": "That IPA is not in the library."}
@@ -1896,9 +2118,9 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
             "versionId": version_id,
             "releaseDate": str(row.get("releaseDate") or ""),
             "isCurrent": bool(row.get("isCurrent")) or (platform != "iphone" and not versions),
-            "decrypted": False,
-            "file": "",
-            "jobId": "",
+            "decrypted": bool(ready.get("file")),
+            "file": str(ready.get("file") or ""),
+            "jobId": job_id if ready.get("file") else "",
             "size": int(ready.get("size") or sizes.get(version) or 0),
             "icon": icon or store_icon,
         })
@@ -1911,9 +2133,9 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
             "versionId": "",
             "releaseDate": "",
             "isCurrent": False,
-            "decrypted": False,
-            "file": "",
-            "jobId": "",
+            "decrypted": bool(ready.get("file")),
+            "file": str(ready.get("file") or ""),
+            "jobId": job_id if ready.get("file") else "",
             "size": int(ready.get("size") or sizes.get(version) or 0),
             "icon": ("/api/app/version-icon?job=" + urllib.parse.quote(job_id)) if job_id.startswith("job_") else store_icon,
         })
@@ -1935,7 +2157,7 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
         "freeBytesLeft": free_bytes_left(user) if signed_in else 0,
         "freeBytes": FREE_DECRYPT_BYTES,
         "windowHours": 24,
-        "requests": _user_app_requests(user if signed_in else None, app),
+        "requests": _user_app_requests(user, app) if signed_in else _guest_app_requests(guest_id, app),
     }
 
 
@@ -2145,7 +2367,8 @@ def decide_decrypt_approval(request_id: str, approve: bool) -> tuple:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
     if not approve:
-        _set_user_request_status(user_id, request_id, "denied")
+        if user_id > 0:
+            _set_user_request_status(user_id, request_id, "denied")
         return 200, {"ok": True, "status": "denied"}
     current = dict(_DECRYPT_REQUESTER.get() or {})
     current["userId"] = str(user_id or "")
@@ -2167,7 +2390,8 @@ def decide_decrypt_approval(request_id: str, approve: bool) -> tuple:
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
-    _set_user_request_status(user_id, request_id, "queued", queued["jobId"])
+    if user_id > 0:
+        _set_user_request_status(user_id, request_id, "queued", queued["jobId"])
     return 200, {"ok": True, "status": "queued", "jobId": queued["jobId"]}
 
 
@@ -3588,15 +3812,24 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/app/versions",):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             user = current_web_user(self)
+            guest_id, guest_cookie = ("", None)
+            if not user:
+                guest_id, guest_cookie = guest_id_from(self)
             try:
                 status, payload = app_versions_payload(
                     qs.get("id", [""])[0],
                     user or None,
                     qs.get("platform", ["iphone"])[0],
+                    guest_id,
                 )
             except Exception:
                 return self._json(502, {"error": "Could not list versions for that platform."})
-            return self._json(status, payload)
+            return self._json(status, payload, guest_cookie)
+        if path in ("/api/guest/job",):
+            guest_id, guest_cookie = guest_id_from(self)
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            status, payload = guest_job(guest_id, qs.get("id", [""])[0])
+            return self._json(status, payload, guest_cookie)
         if path in ("/api/admin/decrypt-requests",):
             if not admin_authorized(self):
                 return self._json(401, {"error": "unauthorized"})
@@ -3713,6 +3946,21 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json() or {}
             status, payload, cookie = login_with_password(body.get("loginId"), body.get("password"))
             return self._json(status, payload, cookie)
+        if path in ("/api/guest/app-version", "/api/guest/request"):
+            guest_id, guest_cookie = guest_id_from(self)
+            body = self._read_json() or {}
+            if path == "/api/guest/request" and not body.get("versionId"):
+                status, payload = lookup_request_app(None, body.get("query"), body.get("platform"))
+                return self._json(status, payload, guest_cookie)
+            status, payload = guest_request_version(
+                guest_id,
+                self._client_ip(),
+                app_id=str(body.get("id") or ""),
+                query=str(body.get("query") or ""),
+                version_id=str(body.get("versionId") or ""),
+                platform=str(body.get("platform") or "iphone"),
+            )
+            return self._json(status, payload, guest_cookie)
         if path.startswith("/api/account/"):
             user = current_web_user(self)
             if not user:

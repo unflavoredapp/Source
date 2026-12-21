@@ -19,7 +19,7 @@ Static pages for `ipalore.com` and the local `app_server.py` (hit counter, repo 
 - Repo catalog loads a public https `repo.json` and lists apps. The fetch allows public addresses only
 - Each signed-in user gets 15 decrypts and 4 GB every 24 hours. Staff stay unlimited. The bot uses the same limits (`STORE_BOT_DECRYPT_LIMIT`, `STORE_BOT_DECRYPT_BYTES`, `STORE_BOT_DECRYPT_WINDOW_H`).
 
-Public pages: `/` search and recent updates, `/apps` category browse, `/app?id=` detail with download, `/request` decrypt requests, `/library` personal library, and `/login`. `/api/apps` includes App Store genre, seller, rating, and screenshots. `/login` signs in with @iFetch_Bot: the site issues a one-time `start=login_` link, the bot confirms the Telegram account, and the page stores the session. After that, Settings can save a password for the same account. Requesting a decrypt requires that session.
+Public pages: `/` search and recent updates, `/apps` category browse, `/app?id=` detail with download, `/request` decrypt requests, `/library` personal library, and `/login`. `/api/apps` includes App Store genre, seller, rating, and screenshots. `/login` signs in with @iFetch_Bot: the site issues a one-time `start=login_` link, the bot confirms the Telegram account, and the page stores the session. After that, Settings can save a password for the same account. A guest can download a version that is already decrypted. If that version is not decrypted, the guest can request it, and staff approve the request from the admin console. Signed-in decrypts still use the account quota.
 
 ```bash
 # on VPS

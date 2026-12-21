@@ -573,6 +573,10 @@
       box.innerHTML = downloadLink(safeFile(mine.file), "Download for free");
       return;
     }
+    if (safeFile(row.file)) {
+      box.innerHTML = downloadLink(safeFile(row.file), "Download for free");
+      return;
+    }
     if (!row.versionId && safeFile(app.file) && String(row.versionString || "") === String(app.version || "")) {
       box.innerHTML = downloadLink(safeFile(app.file), "Download for free");
       return;
@@ -587,7 +591,9 @@
       return;
     }
     if (!quota.signedIn) {
-      box.innerHTML = "<a class=\"download\" href=\"/login\">" + uiIcon("transfer") + "<span>Log in to decrypt</span></a>";
+      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + uiIcon("bell") + "<span>Request</span></button><p class=\"hint left\">This version is not decrypted yet. Staff will approve the request.</p>";
+      var guestButton = $("versionDecrypt");
+      if (guestButton) guestButton.addEventListener("click", function () { startAppVersion(row); });
       return;
     }
     if (quota.unlimited || (Number(quota.freeDecryptsLeft || 0) > 0 && Number(quota.freeBytesLeft || 1) > 0)) {
@@ -685,7 +691,8 @@
     var app = appVersionState.app || {};
     var button = $("versionDecrypt");
     if (button) button.disabled = true;
-    fetch("/api/account/app-version", {
+    var signedIn = !!(appVersionState.quota && appVersionState.quota.signedIn);
+    fetch(signedIn ? "/api/account/app-version" : "/api/guest/app-version", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -703,6 +710,10 @@
         $("versionAction").innerHTML = downloadLink(safeFile(result.body.file), "Download for free");
         return;
       }
+      if (!signedIn && result.body && result.body.status === "waiting" && $("versionAction")) {
+        $("versionAction").innerHTML = "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
+        return;
+      }
       loadAppVersions(app);
     }).catch(function () {
       if ($("versionAction")) $("versionAction").innerHTML = "<p class=\"request-error\">Could not start that version.</p>";
@@ -714,7 +725,8 @@
     var run = $("versionRun");
     if (run) run.hidden = false;
     function tick() {
-      fetch("/api/account/job?id=" + encodeURIComponent(jobId), { credentials: "same-origin" })
+      var jobPath = (appVersionState.quota && appVersionState.quota.signedIn) ? "/api/account/job?id=" : "/api/guest/job?id=";
+      fetch(jobPath + encodeURIComponent(jobId), { credentials: "same-origin" })
         .then(function (res) { return res.json(); })
         .then(function (data) {
           var job = data.job || {};
@@ -1409,7 +1421,7 @@
   function queueChosenVersion(versionId) {
     var error = $("requestError");
     if (!versionId) return;
-    fetch("/api/account/request", {
+    fetch(signedInUser ? "/api/account/request" : "/api/guest/request", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -1423,6 +1435,32 @@
           error.textContent = (result.body && result.body.error) || "Could not queue that version.";
         }
         paintRequestStatus();
+        return;
+      }
+      if (!signedInUser && result.body && result.body.status === "download" && safeFile(result.body.file)) {
+        if ($("versionPick")) $("versionPick").hidden = true;
+        if (error) error.hidden = true;
+        if ($("decryptRun")) $("decryptRun").hidden = false;
+        if ($("decryptBars")) $("decryptBars").hidden = true;
+        if ($("decryptLog")) $("decryptLog").hidden = true;
+        if ($("decryptIcon") && $("versionIcon") && $("versionIcon").src) $("decryptIcon").src = $("versionIcon").src;
+        if ($("decryptName")) $("decryptName").textContent = ($("versionName") && $("versionName").textContent) || "";
+        var ready = $("decryptReady");
+        var download = $("decryptDownload");
+        if (ready) ready.hidden = false;
+        if (download) {
+          download.hidden = false;
+          download.href = safeFile(result.body.file);
+        }
+        return;
+      }
+      if (!signedInUser && result.body && result.body.status === "waiting") {
+        if ($("versionPick")) $("versionPick").hidden = true;
+        var status = $("requestStatus");
+        if (status) {
+          status.hidden = false;
+          status.textContent = "Waiting for admin staff to approve.";
+        }
         return;
       }
       if ($("versionPick")) $("versionPick").hidden = true;
@@ -1452,13 +1490,6 @@
       var query = ((input && input.value) || "").trim();
       if (error) error.hidden = true;
       refreshLogin().then(function (user) {
-        if (!user) {
-          if (error) {
-            error.hidden = false;
-            error.textContent = "You are not authorized to perform this action. Please log in first.";
-          }
-          return;
-        }
         if (!query) {
           if (error) {
             error.hidden = false;
@@ -1466,7 +1497,7 @@
           }
           return;
         }
-        fetch("/api/account/request", {
+        fetch(user ? "/api/account/request" : "/api/guest/request", {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
@@ -1474,7 +1505,6 @@
         }).then(function (res) {
           return res.json().then(function (body) { return { res: res, body: body }; });
         }).then(function (result) {
-          if (result.res.status === 401) throw new Error("login");
           if (!result.res.ok) {
             if (error) {
               error.hidden = false;
