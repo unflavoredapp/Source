@@ -3406,6 +3406,123 @@ def website_hit_log(limit: int = 400) -> dict:
     }
 
 
+IP_PROFILES_FILE = Path(os.environ.get("IPALORE_IP_PROFILES") or (DATA / "ip-profiles.json"))
+
+
+def _nginx_iso(when: str) -> str:
+    try:
+        parsed = datetime.strptime(when, "%d/%b/%Y:%H:%M:%S %z")
+    except ValueError:
+        return when
+    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _profile_touch(profile: dict, at: str) -> None:
+    if not profile.get("firstSeen") or at < str(profile.get("firstSeen")):
+        profile["firstSeen"] = at
+    if not profile.get("lastSeen") or at > str(profile.get("lastSeen")):
+        profile["lastSeen"] = at
+
+
+def ip_profiles() -> list[dict]:
+    """Keep one profile per address, updated from new access-log lines and decrypt jobs."""
+    with LOCK:
+        stored = load_json(IP_PROFILES_FILE, {})
+        if not isinstance(stored, dict):
+            stored = {}
+        profiles = stored.get("profiles") if isinstance(stored.get("profiles"), dict) else {}
+        offset = int(stored.get("accessOffset") or 0)
+        if ACCESS_LOG.is_file():
+            size = ACCESS_LOG.stat().st_size
+            if size < offset:
+                offset = 0
+            with ACCESS_LOG.open("rb") as handle:
+                handle.seek(offset)
+                chunk = handle.read().decode("utf-8", "replace")
+                offset = handle.tell()
+            lines = chunk.splitlines()
+            if chunk and not chunk.endswith("\n"):
+                offset -= len(lines[-1].encode("utf-8", "replace"))
+                lines = lines[:-1]
+            for line in lines:
+                match = _ACCESS_RE.match(line)
+                if not match:
+                    continue
+                ip, when, method, path, status = match.groups()
+                path_only = path.split("?", 1)[0]
+                at = _nginx_iso(when)
+                profile = profiles.get(ip) if isinstance(profiles.get(ip), dict) else {
+                    "ip": ip,
+                    "requests": 0,
+                    "pages": 0,
+                    "downloads": 0,
+                    "decrypts": 0,
+                    "accounts": [],
+                    "apps": [],
+                    "recent": [],
+                }
+                profile["requests"] = int(profile.get("requests") or 0) + 1
+                kind = _hit_kind(path_only, method)
+                if kind == "page":
+                    profile["pages"] = int(profile.get("pages") or 0) + 1
+                if path_only.endswith("/download") and path_only.startswith("/v1/web/decrypt/"):
+                    profile["downloads"] = int(profile.get("downloads") or 0) + 1
+                _profile_touch(profile, at)
+                recent = profile.get("recent") if isinstance(profile.get("recent"), list) else []
+                recent.insert(0, {
+                    "at": at,
+                    "method": method,
+                    "path": path_only,
+                    "status": int(status),
+                    "kind": kind,
+                })
+                profile["recent"] = recent[:40]
+                profiles[ip] = profile
+        for row in web_decrypt_history():
+            if row.get("kind") != "job":
+                continue
+            ip = str(row.get("ip") or "").strip()
+            if not ip:
+                continue
+            profile = profiles.get(ip) if isinstance(profiles.get(ip), dict) else {
+                "ip": ip,
+                "requests": 0,
+                "pages": 0,
+                "downloads": 0,
+                "decrypts": 0,
+                "accounts": [],
+                "apps": [],
+                "recent": [],
+            }
+            apps = profile.get("apps") if isinstance(profile.get("apps"), list) else []
+            job_id = str(row.get("jobId") or "")
+            if job_id and not any(str(app.get("jobId") or "") == job_id for app in apps if isinstance(app, dict)):
+                apps.insert(0, {
+                    "jobId": job_id,
+                    "trackName": str(row.get("trackName") or ""),
+                    "versionString": str(row.get("versionString") or ""),
+                    "status": str(row.get("status") or ""),
+                    "at": str(row.get("at") or ""),
+                })
+            profile["apps"] = apps[:80]
+            profile["decrypts"] = len(profile["apps"])
+            account = str(row.get("username") or "")
+            accounts = profile.get("accounts") if isinstance(profile.get("accounts"), list) else []
+            if account and account not in accounts:
+                accounts.append(account)
+            profile["accounts"] = accounts
+            _profile_touch(profile, str(row.get("at") or ""))
+            profiles[ip] = profile
+        try:
+            IP_PROFILES_FILE.parent.mkdir(parents=True, exist_ok=True)
+            save_json(IP_PROFILES_FILE, {"accessOffset": offset, "profiles": profiles})
+        except OSError:
+            pass
+    rows = [row for row in profiles.values() if isinstance(row, dict)]
+    rows.sort(key=lambda row: str(row.get("lastSeen") or ""), reverse=True)
+    return rows
+
+
 def web_decrypt_history() -> list[dict]:
     """Every stored web decrypt job, plus later download and reject rows."""
     raw, error = _read_license_db()
@@ -3839,6 +3956,7 @@ def bot_stats_payload() -> dict:
         "events": events_sorted,
         "webDecrypts": web_decrypt_history(),
         "websiteHits": website_hit_log(),
+        "ipProfiles": ip_profiles(),
         "analytics": build_analytics(events),
         "workers": checked_in,
         "workerSummary": phone,

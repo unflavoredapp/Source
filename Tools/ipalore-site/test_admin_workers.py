@@ -213,6 +213,29 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(queued[0]["ip"], "71.191.163.207")
         self.assertIn("KARE Heroes", queued[0]["text"])
 
+    def test_ip_profile_counts_new_requests_once(self):
+        log_path = TMP_PATH / "profile-access.log"
+        log_path.write_text(
+            '172.59.25.173 - - [21/Dec/2026:09:00:25 +0000] "POST /v1/web/decrypt HTTP/1.1" 201 12 "-" "Mozilla/5.0"\n'
+            '172.59.25.173 - - [21/Dec/2026:09:00:30 +0000] "GET /v1/web/decrypt/job_cc55a68298df595d/download HTTP/1.1" 200 12 "-" "Mozilla/5.0"\n'
+        )
+        profile_path = TMP_PATH / "ip-profiles.json"
+        previous_log = app_server.ACCESS_LOG
+        previous_profiles = app_server.IP_PROFILES_FILE
+        app_server.ACCESS_LOG = log_path
+        app_server.IP_PROFILES_FILE = profile_path
+        try:
+            first = app_server.ip_profiles()
+            second = app_server.ip_profiles()
+        finally:
+            app_server.ACCESS_LOG = previous_log
+            app_server.IP_PROFILES_FILE = previous_profiles
+        row = next(item for item in first if item["ip"] == "172.59.25.173")
+        again = next(item for item in second if item["ip"] == "172.59.25.173")
+        self.assertEqual(row["requests"], 2)
+        self.assertEqual(again["requests"], 2)
+        self.assertEqual(again["downloads"], 1)
+
     def test_website_hit_log_reads_recent_requests(self):
         log_path = TMP_PATH / "access.log"
         log_path.write_text(
