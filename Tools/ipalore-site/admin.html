@@ -430,6 +430,7 @@
         <button type="button" data-nav="requests">Requests</button>
         <button type="button" data-nav="phones">Phones</button>
         <button type="button" data-nav="users">Users</button>
+        <button type="button" data-nav="ips">IP profiles</button>
         <button type="button" data-nav="logs">Logs</button>
         <button type="button" data-nav="analytics">Analytics</button>
         <button type="button" data-nav="staff">Staff</button>
@@ -574,6 +575,20 @@
         </div>
         </section>
 
+        <section class="admin-pane" data-section="ips">
+        <h1>IP profiles</h1>
+        <p class="sub">One profile per address, built from website requests and decrypt jobs.</p>
+        <div class="card">
+          <div class="section-title">IP profiles</div>
+          <input class="search" id="ipSearch" placeholder="Search IP, app, or Telegram account" />
+          <div class="filters" id="ipFilters">
+            <button type="button" data-ip-filter="decrypt" class="on">Decrypt</button>
+            <button type="button" data-ip-filter="all">All addresses</button>
+          </div>
+          <div id="ipProfiles"></div>
+        </div>
+        </section>
+
         <section class="admin-pane" data-section="users">
         <h1>Users</h1>
         <p class="sub">Telegram users who have used the bot.</p>
@@ -632,7 +647,8 @@
     let webFilter = "all";
     let hitFilter = "all";
     let section = "overview";
-    const SECTIONS = ["overview", "decrypts", "hits", "requests", "phones", "users", "logs", "analytics", "staff", "catalog"];
+    let ipProfile = "";
+    const SECTIONS = ["overview", "decrypts", "hits", "requests", "phones", "users", "ips", "logs", "analytics", "staff", "catalog"];
     let repoCatalog = null;
     let refreshTimer = null;
     let phoneActionNote = { code: "", text: "", ok: true };
@@ -970,7 +986,7 @@
                 <span class="kind ${failed ? "fail" : ""}">${esc(row.method || "")} ${esc(row.status || "")}</span>
                 <span class="when">${esc(row.at || "")}</span>
               </div>
-              <div class="who">${esc(row.username ? "@" + row.username : (row.userId ? "user " + row.userId : (row.ip || "Unknown address")))}</div>
+              <div class="who">${row.ip ? `<button type="button" class="ghost" data-ip="${esc(row.ip)}">${esc(row.username ? "@" + row.username + " · " + row.ip : row.ip)}</button>` : esc(row.username ? "@" + row.username : "Unknown address")}</div>
               <div class="body">${esc([row.app, row.path].filter(Boolean).join(" · "))}</div>
               ${row.kind === "decrypt" && !row.username && !row.userId ? `<div class="muted" style="font-size:0.78rem">No Telegram account stored</div>` : ""}
             </div>`;
@@ -1014,12 +1030,60 @@
                 <span class="kind ${failed ? "fail" : ""}">${esc(label)}</span>
                 <span class="when" title="${esc(row.at || "")}">${esc(formatWhen(row.at))}</span>
               </div>
-              <div class="who">${esc(webWho(row))}</div>
+              <div class="who">${row.ip ? `<button type="button" class="ghost" data-ip="${esc(row.ip)}">${esc(webWho(row))}</button>` : esc(webWho(row))}</div>
               <div class="body">${esc(title)}</div>
               ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
             </div>`;
           }).join("")
         : `<p class="muted" style="margin:0;font-size:0.85rem">No web decrypts match this filter.</p>`;
+    }
+
+    let ipFilter = "decrypt";
+
+    function renderIpProfiles(rows) {
+      const query = (document.getElementById("ipSearch").value || "").trim().toLowerCase();
+      document.querySelectorAll("#ipFilters [data-ip-filter]").forEach((btn) => {
+        btn.classList.toggle("on", btn.getAttribute("data-ip-filter") === ipFilter);
+      });
+      const shown = rows.filter((row) => {
+        if (ipFilter === "decrypt" && !(Number(row.decrypts) || Number(row.downloads))) return false;
+        if (!query) return true;
+        const apps = (row.apps || []).map((app) => [app.trackName, app.versionString, app.jobId].join(" ")).join(" ");
+        return [row.ip, ...(row.accounts || []), apps].join(" ").toLowerCase().includes(query);
+      });
+      document.getElementById("ipProfiles").innerHTML = shown.length
+        ? shown.map((row) => {
+            const accounts = (row.accounts || []).map((name) => "@" + name).join(" ");
+            return `<div class="user" data-ip="${esc(row.ip)}">
+              <div class="name"><span class="mono">${esc(row.ip)}</span><span class="count">${esc(row.decrypts || 0)} decrypts</span></div>
+              <div class="meta">${esc(row.requests || 0)} requests · ${esc(row.downloads || 0)} downloads · ${esc(row.pages || 0)} pages${accounts ? " · " + esc(accounts) : ""}</div>
+              <div class="last">Last seen ${esc(row.lastSeen || "")}</div>
+            </div>`;
+          }).join("")
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No IP profiles match this filter.</p>`;
+    }
+
+    function openIpProfile(ip) {
+      const row = ((cache && cache.ipProfiles) || []).find((item) => item.ip === ip);
+      if (!row) return;
+      ipProfile = ip;
+      const apps = (row.apps || []).map((app) => `<li><strong>${esc(app.trackName || "App")}</strong> ${esc(app.versionString || "")}<div class="muted">${esc(app.status || "")} · ${esc(app.jobId || "")} · ${esc(app.at || "")}</div></li>`).join("");
+      const recent = (row.recent || []).slice(0, 20).map((hit) => `<li><span class="mono">${esc(hit.method || "")} ${esc(hit.status || "")}</span> ${esc(hit.path || "")}<div class="muted">${esc(hit.at || "")}</div></li>`).join("");
+      document.getElementById("profileCard").innerHTML = `
+        <div class="profile-head">
+          <div>
+            <h2 class="mono">${esc(row.ip)}</h2>
+            <div class="muted">${esc((row.accounts || []).map((name) => "@" + name).join(" ") || "No Telegram account stored")}</div>
+          </div>
+        </div>
+        <div class="label-row"><span>First seen</span><span>${esc(row.firstSeen || "")}</span></div>
+        <div class="label-row"><span>Last seen</span><span>${esc(row.lastSeen || "")}</span></div>
+        <div class="label-row"><span>Requests</span><span>${esc(row.requests || 0)}</span></div>
+        <div class="label-row"><span>Decrypts</span><span>${esc(row.decrypts || 0)}</span></div>
+        <div class="label-row"><span>Downloads</span><span>${esc(row.downloads || 0)}</span></div>
+        <div class="history-block"><h3>Decrypts</h3>${apps ? `<ul>${apps}</ul>` : `<p class="muted">No decrypt jobs stored for this address.</p>`}</div>
+        <div class="history-block"><h3>Recent requests</h3>${recent ? `<ul>${recent}</ul>` : `<p class="muted">No recent requests stored.</p>`}</div>`;
+      showView("profile");
     }
 
     function renderHome(data) {
@@ -1081,6 +1145,7 @@
       `).join("");
       renderWebDecrypts(data.webDecrypts || []);
       renderWebsiteHits(data.websiteHits || {});
+      renderIpProfiles(data.ipProfiles || []);
 
       document.getElementById("failBreakdown").innerHTML = renderBars(
         analytics.failReasons || [],
@@ -1478,7 +1543,8 @@
     }
     backBtn.addEventListener("click", () => {
       showView("home");
-      showSection("users");
+      showSection(ipProfile ? "ips" : "users");
+      ipProfile = "";
       if (cache) renderHome(cache);
     });
     document.getElementById("adminNav").addEventListener("click", (ev) => {
@@ -1489,6 +1555,20 @@
     });
     document.getElementById("userSearch").addEventListener("input", () => {
       if (cache) renderHome(cache);
+    });
+    document.getElementById("ipSearch").addEventListener("input", () => {
+      if (cache) renderIpProfiles(cache.ipProfiles || []);
+    });
+    document.getElementById("ipFilters").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-ip-filter]");
+      if (!btn) return;
+      ipFilter = btn.getAttribute("data-ip-filter") || "decrypt";
+      if (cache) renderIpProfiles(cache.ipProfiles || []);
+    });
+    document.getElementById("dashView").addEventListener("click", (ev) => {
+      const ipEl = ev.target.closest("[data-ip]");
+      if (!ipEl) return;
+      openIpProfile(ipEl.getAttribute("data-ip") || "");
     });
     function formatBytes(n) {
       const v = Number(n) || 0;
