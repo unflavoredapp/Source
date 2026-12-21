@@ -3551,11 +3551,28 @@ def _profile_remember_download(profile: dict, *, job_id: str, at: str, meta: dic
         "status": "downloaded",
         "at": at,
     }
-    # Keep each download hit, but collapse exact duplicates from log re-reads.
-    signature = f"{entry['jobId']}|{entry['at']}"
-    if not any(f"{row.get('jobId')}|{row.get('at')}" == signature for row in downloaded if isinstance(row, dict)):
-        downloaded.insert(0, entry)
-    profile["downloaded"] = downloaded[:80]
+    # One row per job: keep the newest download of that IPA.
+    kept = []
+    for row in downloaded:
+        if not isinstance(row, dict):
+            continue
+        if job_id and str(row.get("jobId") or "") == job_id:
+            older = str(row.get("at") or "")
+            if older and (not at or older > at):
+                entry = dict(row)
+                for key, value in (
+                    ("trackName", info.get("trackName")),
+                    ("versionString", info.get("versionString")),
+                    ("bundleId", info.get("bundleId")),
+                    ("adamId", info.get("adamId")),
+                    ("platform", info.get("platform")),
+                ):
+                    if value and not entry.get(key):
+                        entry[key] = value
+            continue
+        kept.append(row)
+    kept.insert(0, entry)
+    profile["downloaded"] = kept[:80]
 
 
 def _enrich_profile_hits(profile: dict, jobs: dict[str, dict]) -> None:
