@@ -343,8 +343,52 @@
     .err { color: var(--danger); font-size: 0.85rem; margin: 8px 0 0; min-height: 1.2em; }
     .section-title { margin: 0 0 4px; font-size: 1rem; font-weight: 750; }
     .hidden { display: none !important; }
+    .wrap.console { width: min(1120px, calc(100% - 28px)); }
+    .shell {
+      display: grid;
+      grid-template-columns: 196px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .side {
+      position: sticky;
+      top: 16px;
+      display: grid;
+      gap: 4px;
+      padding: 8px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+    }
+    .side button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      text-align: left;
+      border-radius: 12px;
+      padding: 10px 12px;
+      font: 650 0.86rem/1.2 var(--sans);
+      cursor: pointer;
+    }
+    .side button:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+    .side button.on {
+      color: var(--accent);
+      background: rgba(52,199,89,0.1);
+    }
+    .admin-pane { display: none; }
+    .admin-pane.on { display: block; }
+    @media (max-width: 800px) {
+      .shell { grid-template-columns: 1fr; }
+      .side {
+        position: static;
+        display: flex;
+        overflow-x: auto;
+        gap: 6px;
+      }
+      .side button { flex: 0 0 auto; white-space: nowrap; }
+    }
     @media (max-width: 520px) {
-      .wrap { width: min(100%, calc(100% - 20px)); padding-top: 16px; }
+      .wrap, .wrap.console { width: min(100%, calc(100% - 20px)); padding-top: 16px; }
     }
   </style>
 </head>
@@ -378,13 +422,32 @@
 
       <p class="err" id="actionNote"></p>
 
+      <div class="shell">
+      <nav class="side" id="adminNav" aria-label="Admin sections">
+        <button type="button" data-nav="overview" class="on">Overview</button>
+        <button type="button" data-nav="decrypts">Web decrypts</button>
+        <button type="button" data-nav="hits">Website hits</button>
+        <button type="button" data-nav="requests">Requests</button>
+        <button type="button" data-nav="phones">Phones</button>
+        <button type="button" data-nav="users">Users</button>
+        <button type="button" data-nav="logs">Logs</button>
+        <button type="button" data-nav="analytics">Analytics</button>
+        <button type="button" data-nav="staff">Staff</button>
+        <button type="button" data-nav="catalog">Catalog</button>
+      </nav>
+      <div>
       <div id="homePane">
+        <section class="admin-pane on" data-section="overview">
         <h1>Telegram store bot</h1>
         <p class="sub">Live activity, users, and ops history for @iFetch_Bot.</p>
 
         <div class="card" id="botCard"></div>
         <div class="grid" id="metrics"></div>
+        </section>
 
+        <section class="admin-pane" data-section="decrypts">
+        <h1>Web decrypts</h1>
+        <p class="sub">Website decrypt jobs and who requested them.</p>
         <div class="card">
           <div class="section-title">Web decrypts</div>
           <p class="muted" id="webDecryptSummary" style="margin:4px 0 8px;font-size:0.82rem">Every website decrypt, including earlier jobs. This list refreshes with the page.</p>
@@ -398,7 +461,11 @@
           </div>
           <div id="webDecrypts"></div>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="hits">
+        <h1>Website hits</h1>
+        <p class="sub">Recent requests, including the Telegram account on a decrypt URL when one was stored.</p>
         <div class="card">
           <div class="section-title">Website hits</div>
           <p class="muted" id="websiteHitSummary" style="margin:4px 0 8px;font-size:0.82rem">Recent requests to the website. This list refreshes with the page.</p>
@@ -412,7 +479,11 @@
           </div>
           <div id="websiteHits"></div>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="phones">
+        <h1>Phones</h1>
+        <p class="sub">Phone workers and decrypts pushed to the armed phone.</p>
         <div class="card">
           <div class="section-title">Push to phone</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Choose an app and version. This calls the phone worker.</p>
@@ -423,7 +494,11 @@
           <p class="muted" id="pushNote" style="margin:8px 0 0;font-size:0.82rem"></p>
           <div id="pushVersions" style="max-height:320px;overflow:auto"></div>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="staff">
+        <h1>Staff</h1>
+        <p class="sub">Telegram accounts that can push any app version.</p>
         <div class="card">
           <div class="section-title">Staff</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Staff Telegram IDs can push any app version from the app page. The founder account is always included.</p>
@@ -433,13 +508,19 @@
             <button type="submit">Add staff</button>
           </form>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="requests">
+        <h1>Requests</h1>
+        <p class="sub">Decrypt requests waiting for approval.</p>
         <div class="card">
           <div class="section-title">Decrypt requests</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Users with no decrypts left wait here for approval.</p>
           <div id="decryptRequests"><p class="muted">No requests waiting.</p></div>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="phones">
         <div class="card">
           <div class="section-title">Phone workers</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Linked phone check-ins. Online means a heartbeat in the last 45 seconds. This page refreshes every 15 seconds.</p>
@@ -452,7 +533,11 @@
           </div>
           <div id="workers"></div>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="analytics">
+        <h1>Analytics</h1>
+        <p class="sub">Failures, storefronts, and daily downloads.</p>
         <div class="card">
           <div class="section-title">Failure breakdown</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Why downloads failed</p>
@@ -470,7 +555,11 @@
           <p class="muted" style="margin:4px 0 0;font-size:0.82rem">Downloads · last 14 days</p>
           <div class="chart" id="dailyChart"></div>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="catalog">
+        <h1>Catalog</h1>
+        <p class="sub">Read a repo catalog without changing it.</p>
         <div class="card">
           <div class="section-title">Repo catalog</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Load a repo.json and list its apps. This reads the catalog only.</p>
@@ -483,13 +572,21 @@
           <input class="search hidden" id="repoSearch" placeholder="Filter apps" />
           <div id="repoApps"></div>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="users">
+        <h1>Users</h1>
+        <p class="sub">Telegram users who have used the bot.</p>
         <div class="card">
           <div class="section-title">Users</div>
           <input class="search" id="userSearch" placeholder="Search username / chat id / license code" />
           <div id="users"></div>
         </div>
+        </section>
 
+        <section class="admin-pane" data-section="logs">
+        <h1>Logs</h1>
+        <p class="sub">Bot downloads, decrypts, and failures.</p>
         <div class="card">
           <div class="section-title">Logs</div>
           <div class="filters" id="logFilters">
@@ -503,10 +600,13 @@
           </div>
           <div id="logs"></div>
         </div>
+        </section>
       </div>
 
       <div id="profilePane" class="hidden">
         <div class="card" id="profileCard"></div>
+      </div>
+      </div>
       </div>
 
       <p class="err" id="dashErr"></p>
@@ -531,6 +631,8 @@
     let logFilter = "all";
     let webFilter = "all";
     let hitFilter = "all";
+    let section = "overview";
+    const SECTIONS = ["overview", "decrypts", "hits", "requests", "phones", "users", "logs", "analytics", "staff", "catalog"];
     let repoCatalog = null;
     let refreshTimer = null;
     let phoneActionNote = { code: "", text: "", ok: true };
@@ -543,12 +645,24 @@
     function showDash(on) {
       loginView.classList.toggle("hidden", on);
       dashView.classList.toggle("hidden", !on);
+      document.querySelector(".wrap").classList.toggle("console", on);
+    }
+    function showSection(name) {
+      section = SECTIONS.includes(name) ? name : "overview";
+      document.querySelectorAll("#adminNav [data-nav]").forEach((btn) => {
+        btn.classList.toggle("on", btn.getAttribute("data-nav") === section);
+      });
+      document.querySelectorAll("[data-section]").forEach((pane) => {
+        pane.classList.toggle("on", pane.getAttribute("data-section") === section);
+      });
+      if (location.hash !== "#" + section) history.replaceState(null, "", "#" + section);
     }
     function showView(name) {
       view = name;
       homePane.classList.toggle("hidden", name !== "home");
       profilePane.classList.toggle("hidden", name !== "profile");
       backBtn.classList.toggle("hidden", name !== "profile");
+      document.getElementById("adminNav").classList.toggle("hidden", name === "profile");
     }
 
     async function api(path, opts = {}) {
@@ -1273,6 +1387,7 @@
         setToken(out.token);
         showDash(true);
         showView("home");
+        showSection(location.hash.replace("#", "") || "overview");
         startRefresh();
         await reload();
       } catch (err) {
@@ -1362,7 +1477,14 @@
     }
     backBtn.addEventListener("click", () => {
       showView("home");
+      showSection("users");
       if (cache) renderHome(cache);
+    });
+    document.getElementById("adminNav").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-nav]");
+      if (!btn) return;
+      showView("home");
+      showSection(btn.getAttribute("data-nav") || "overview");
     });
     document.getElementById("userSearch").addEventListener("input", () => {
       if (cache) renderHome(cache);
@@ -1442,6 +1564,7 @@
     if (token()) {
       showDash(true);
       showView("home");
+      showSection(location.hash.replace("#", "") || "overview");
       startRefresh();
       reload();
     }
