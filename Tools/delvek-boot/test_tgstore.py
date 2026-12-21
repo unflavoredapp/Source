@@ -988,7 +988,9 @@ class TgStoreTests(unittest.TestCase):
             book = SessionBook(root / "sessions")
             out: list[Outgoing] = []
             bot = StoreBot(book, out.append, spawn=False, data_root=root)
-            with mock.patch.dict(os.environ, {"IPALORE_WEB_LOGIN": str(login_path)}):
+            with mock.patch.dict(os.environ, {"IPALORE_WEB_LOGIN": str(login_path)}), mock.patch(
+                "delvek_boot.tgstore.user_in_channel", return_value=True
+            ):
                 bot.handle(Incoming(77, 1, "/start login_" + ("ab" * 16), username="lorefan", first_name="Lore"))
             saved = json.loads(login_path.read_text())
             row = saved["pending"]["ab" * 16]
@@ -996,6 +998,22 @@ class TgStoreTests(unittest.TestCase):
             self.assertEqual(row["user"]["username"], "lorefan")
             self.assertTrue(any("Signed in to ipaLore" in (m.text or "") for m in out))
             self.assertFalse(any("loreID" in (m.text or "") for m in out))
+            out.clear()
+            login_path.write_text(json.dumps({
+                "pending": {
+                    "cd" * 16: {"status": "pending", "expires": 4_000_000_000},
+                },
+                "sessions": {},
+            }))
+            with mock.patch.dict(os.environ, {
+                "IPALORE_WEB_LOGIN": str(login_path),
+                "STORE_BOT_TOKEN": "token",
+                "STORE_BOT_TG_CHANNEL": "-1001",
+            }), mock.patch("delvek_boot.tgstore.user_in_channel", return_value=False):
+                bot.handle(Incoming(77, 2, "/start login_" + ("cd" * 16), username="lorefan", first_name="Lore"))
+            saved = json.loads(login_path.read_text())
+            self.assertEqual(saved["pending"]["cd" * 16]["status"], "pending")
+            self.assertTrue(any("login link again" in (m.text or "").lower() for m in out))
 
     def test_link_lore_from_start_payload(self) -> None:
         with tempfile.TemporaryDirectory() as td:

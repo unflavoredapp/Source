@@ -371,6 +371,51 @@ def _cookie_session_id(handler: BaseHTTPRequestHandler) -> str:
     return ""
 
 
+_MEMBER_CACHE: dict[int, tuple[float, bool]] = {}
+SITE_JOIN_URL = (os.environ.get("STORE_BOT_JOIN_URL") or "https://t.me/+e3BiOpG8QEw5MTEx").strip()
+
+
+def site_join_channel() -> str:
+    return (
+        str(CHANNEL_ID or "").strip()
+        or (os.environ.get("STORE_BOT_JOIN_CHANNEL") or "").strip()
+        or (os.environ.get("STORE_BOT_TG_CHANNEL") or "").strip()
+        or "-1004317220426"
+    )
+
+
+def user_in_site_channel(user_id: int) -> bool:
+    """Website access requires the Telegram account to be in the channel."""
+    try:
+        user_id = int(user_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if user_id <= 0:
+        return False
+    if not BOT_TOKEN:
+        return True
+    now = time.time()
+    cached = _MEMBER_CACHE.get(user_id)
+    if cached and now - cached[0] < 45:
+        return cached[1]
+    ok = False
+    try:
+        payload = tg_api(
+            "getChatMember",
+            {"chat_id": site_join_channel(), "user_id": user_id},
+            timeout=8,
+        )
+        result = payload.get("result") if isinstance(payload, dict) else {}
+        status = str((result or {}).get("status") or "")
+        ok = status in ("creator", "administrator", "member") or (
+            status == "restricted" and bool((result or {}).get("is_member"))
+        )
+    except Exception:
+        ok = False
+    _MEMBER_CACHE[user_id] = (now, ok)
+    return ok
+
+
 def poll_web_login(code: str) -> tuple:
     code = str(code or "").strip().lower()
     if not LOGIN_CODE_RE.fullmatch(code):
@@ -388,6 +433,13 @@ def poll_web_login(code: str) -> tuple:
             _login_save(data)
             return 200, {"status": "pending"}, None
         user = row.get("user") if isinstance(row.get("user"), dict) else {}
+        if not user_in_site_channel(int(user.get("id") or 0)):
+            _login_save(data)
+            return 200, {
+                "status": "need_channel",
+                "joinUrl": SITE_JOIN_URL,
+                "error": "Join the channel, then return here.",
+            }, None
         session_id = secrets.token_hex(16)
         data["sessions"][session_id] = {"user": user, "expires": now + SESSION_TTL_S}
         data["pending"].pop(code, None)
@@ -490,7 +542,11 @@ def current_web_user(handler: BaseHTTPRequestHandler) -> dict:
     if not isinstance(row, dict):
         return {}
     user = row.get("user")
-    return user if isinstance(user, dict) else {}
+    if not isinstance(user, dict):
+        return {}
+    if not user_in_site_channel(int(user.get("id") or 0)):
+        return {}
+    return user
 
 
 def logout_web_user(handler: BaseHTTPRequestHandler) -> None:
@@ -2584,6 +2640,11 @@ def login_with_password(login_id: str, password: str) -> tuple:
         if not match:
             return 401, {"error": "unauthorized"}, None
         user = match.get("user") if isinstance(match.get("user"), dict) else {}
+        if not user_in_site_channel(int(user.get("id") or 0)):
+            return 403, {
+                "error": "Join the channel before signing in.",
+                "joinUrl": SITE_JOIN_URL,
+            }, None
         session_id = secrets.token_hex(16)
         data.setdefault("sessions", {})[session_id] = {"user": user, "expires": now + SESSION_TTL_S}
         _login_save(data)

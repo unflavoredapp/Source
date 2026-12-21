@@ -55,7 +55,7 @@ def join_channel_id() -> str:
     return (
         os.environ.get("STORE_BOT_JOIN_CHANNEL")
         or os.environ.get("STORE_BOT_TG_CHANNEL")
-        or ""
+        or "-1004317220426"
     ).strip()
 
 
@@ -2389,6 +2389,13 @@ class StoreBot:
         return False
 
     def _confirm_site_login(self, msg: Incoming, code: str) -> None:
+        if not self._member_ok(msg.chat_id, refresh=True, user_id=msg.user_id or msg.chat_id):
+            self._emit_welcome(msg.chat_id, for_start=True)
+            self.emit(Outgoing(
+                msg.chat_id,
+                "Join the channel, tap I've joined, then open the login link again.",
+            ))
+            return
         ok = confirm_site_login(code, {
             "id": msg.chat_id,
             "username": msg.username,
