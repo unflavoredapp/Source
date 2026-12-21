@@ -47,8 +47,8 @@ class AppVersionTest(unittest.TestCase):
             status, payload = app_server.app_versions_payload("job_audio", None)
         self.assertEqual(status, 200)
         by_version = {row["versionString"]: row for row in payload["versions"]}
-        self.assertFalse(by_version["8.4.0"]["decrypted"])
-        self.assertEqual(by_version["8.4.0"]["file"], "")
+        self.assertTrue(by_version["8.4.0"]["decrypted"])
+        self.assertEqual(by_version["8.4.0"]["file"], APP["file"])
         self.assertFalse(by_version["8.12.1"]["decrypted"])
         self.assertFalse(payload["signedIn"])
 

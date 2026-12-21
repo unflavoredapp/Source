@@ -1060,7 +1060,7 @@
         return;
       }
       root.innerHTML = rows.map((row) => {
-        const who = row.username ? ("@" + row.username) : ("user " + row.userId);
+        const who = row.guestId ? ("Guest" + (row.ip ? " · " + row.ip : "")) : (row.username ? ("@" + row.username) : ("user " + row.userId));
         return "<div class=\"user\" style=\"margin-top:8px\"><div><strong>" + esc(row.trackName || "App") + " · " + esc(row.versionString || "") + "</strong><div class=\"muted\">" + esc(who) + "</div></div><div style=\"display:flex;gap:8px\"><button type=\"button\" data-approve=\"" + esc(row.id) + "\">Push to phone</button><button class=\"ghost\" type=\"button\" data-deny=\"" + esc(row.id) + "\">Deny</button></div></div>";
       }).join("");
       root.querySelectorAll("[data-approve]").forEach((button) => {
