@@ -38,6 +38,25 @@ class ChannelSiteTests(unittest.TestCase):
         self.assertEqual(apps[0]["name"], "YouTube_v21.50.4-[iFetch_Bot].ipa")
         self.assertEqual(apps[0]["source"], "telegram")
 
+    def test_publish_stores_bundle_and_track_identity(self) -> None:
+        channel_site.publish_file(
+            chat_id="-1001",
+            message_id=77,
+            file_name="Nanny.ipa",
+            source=self.source,
+            caption="bundle caption",
+            title="Nanny Network: Child Care Jobs",
+            version="1.0.15",
+            bundle_id="com.nanny-network.ios",
+            track_id="6780954353",
+            site_root=self.site,
+        )
+        apps = json.loads((self.site / "data" / "apps.json").read_text())["apps"]
+        self.assertEqual(apps[0]["title"], "Nanny Network: Child Care Jobs")
+        self.assertEqual(apps[0]["version"], "1.0.15")
+        self.assertEqual(apps[0]["bundleId"], "com.nanny-network.ios")
+        self.assertEqual(apps[0]["trackId"], 6780954353)
+
     def test_edited_channel_post_updates_caption_without_new_row(self) -> None:
         channel_site.publish_file(
             chat_id="-1001",

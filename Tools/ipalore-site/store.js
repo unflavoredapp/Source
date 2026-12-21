@@ -887,10 +887,10 @@
       var label = count.toLocaleString("en-US");
       var strong = slot.querySelector("strong");
       if (strong) strong.textContent = label;
-      else slot.innerHTML = "<strong>" + esc(label) + "</strong> visitors";
+      else slot.innerHTML = "<strong>" + esc(label) + "</strong> members";
       if (strong && strong.parentNode) {
         var tail = strong.nextSibling;
-        if (tail && tail.nodeType === 3) tail.textContent = " visitors";
+        if (tail && tail.nodeType === 3) tail.textContent = " members";
       }
     }).catch(function () {});
   }

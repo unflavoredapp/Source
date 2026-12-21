@@ -100,6 +100,124 @@ class LibraryAppsTest(unittest.TestCase):
             "TestFlight",
         )
 
+    def test_library_bridges_title_only_channel_to_store_id(self) -> None:
+        original_licenses = LICENSES.read_text()
+        LICENSES.write_text(json.dumps({
+            "jobs": {
+                "job_ready1": {
+                    "id": "job_ready1",
+                    "type": "decrypt",
+                    "status": "completed",
+                    "updatedAt": "2026-12-20T01:24:36Z",
+                    "meta": {
+                        "trackName": "LocalDevVPN",
+                        "versionString": "1.3.0",
+                        "fileName": "LocalDevVPN.ipa",
+                        "artworkUrl": "https://example.com/vpn.png",
+                        "adamId": "6755608044",
+                    },
+                },
+            }
+        }))
+        channel = [{
+            "id": "channel_vpn",
+            "title": "LocalDevVPN",
+            "name": "LocalDevVPN_v1.3.0-[iFetch_Bot].ipa",
+            "version": "1.3.0",
+            "date": 300,
+            "file": "/files/channel-vpn.ipa",
+            "icon": "",
+            "size": 100,
+        }]
+        original_load = app_server.load_apps
+        original_apply = app_server._apply_store
+        app_server.load_apps = lambda: channel
+        app_server._apply_store = lambda row, cache: None
+        try:
+            rows = app_server.library_apps()
+        finally:
+            app_server.load_apps = original_load
+            app_server._apply_store = original_apply
+            LICENSES.write_text(original_licenses)
+        matching = [row for row in rows if "localdevvpn" in str(row.get("title") or "").lower()]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(int(matching[0].get("trackId") or 0), 6755608044)
+
+    def test_dedupe_key_prefers_store_and_bundle_identity(self) -> None:
+        self.assertEqual(
+            app_server._dedupe_key({"trackId": 6780954353, "bundleId": "com.nanny-network.ios", "title": "A"}),
+            "id:6780954353",
+        )
+        self.assertEqual(
+            app_server._dedupe_key({"adamId": "6781202026", "title": "tipme: Collect Tips", "version": "1.0.68"}),
+            "id:6781202026",
+        )
+        self.assertEqual(
+            app_server._dedupe_key({"bundleId": "com.tipme-app", "title": "tipme Collect Tips", "version": "1.0.68"}),
+            "bundle:com.tipme-app",
+        )
+        self.assertEqual(
+            app_server._dedupe_key({"title": "Solo App", "name": "Solo_1.2.3.ipa", "version": "1.2.3"}),
+            "title:solo app|1.2.3",
+        )
+
+    def test_library_collapses_channel_and_web_same_bundle(self) -> None:
+        original_licenses = LICENSES.read_text()
+        LICENSES.write_text(json.dumps({
+            "jobs": {
+                "job_ready1": {
+                    "id": "job_ready1",
+                    "type": "decrypt",
+                    "status": "completed",
+                    "updatedAt": "2026-12-20T01:24:36Z",
+                    "meta": {
+                        "trackName": "Nanny Network: Child Care Jobs",
+                        "versionString": "1.0.15",
+                        "fileName": "Nanny.ipa",
+                        "artworkUrl": "https://example.com/icon.png",
+                        "bundleId": "com.nanny-network.ios",
+                        "adamId": "6780954353",
+                    },
+                },
+            }
+        }))
+        # Channel ingest often stores only a caption filename — no store ids yet.
+        channel = [{
+            "id": "channel_1",
+            "title": "Nanny_Network_Child_Care_Jobs_v1.0.15-[iFetch_Bot]",
+            "name": "Nanny_Network_Child_Care_Jobs_v1.0.15-[iFetch_Bot].ipa",
+            "date": 200,
+            "file": "/files/channel.ipa",
+            "icon": "",
+            "size": 100,
+        }]
+
+        def fake_apply(row, cache):
+            title = str(row.get("title") or "").lower()
+            if "nanny" in title or str(row.get("adamId") or row.get("trackId") or "") == "6780954353":
+                row["bundleId"] = "com.nanny-network.ios"
+                row["trackId"] = 6780954353
+                if not row.get("icon"):
+                    row["icon"] = "https://example.com/icon.png"
+
+        original_load = app_server.load_apps
+        original_apply = app_server._apply_store
+        app_server.load_apps = lambda: channel
+        app_server._apply_store = fake_apply
+        try:
+            rows = app_server.library_apps()
+        finally:
+            app_server.load_apps = original_load
+            app_server._apply_store = original_apply
+            LICENSES.write_text(original_licenses)
+        matching = [
+            row for row in rows
+            if str(row.get("bundleId") or "") == "com.nanny-network.ios"
+            or int(row.get("trackId") or 0) == 6780954353
+        ]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(int(matching[0].get("trackId") or 0), 6780954353)
+
     def test_store_record_keeps_genre_rating_and_screenshots(self) -> None:
         record = app_server._store_record({
             "trackId": 544007664,

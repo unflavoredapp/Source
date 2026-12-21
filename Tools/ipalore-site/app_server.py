@@ -232,10 +232,42 @@ def _display_title(title: str, name: str) -> str:
     return raw or "App"
 
 
-def _dedupe_key(row: dict) -> str:
+def _title_version_key(row: dict) -> str:
     title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
     version = str(row.get("version") or _version_from_name(str(row.get("name") or ""))).lower()
+    if not title:
+        return ""
     return f"{title}|{version}"
+
+
+def _dedupe_key(row: dict) -> str:
+    """One library listing per App Store / bundle identity.
+
+    Title+version alone lets channel posts and web decrypts of the same IPA
+    show twice when captions differ. Downloads of that IPA stay unrestricted;
+    this only collapses public library / recent / trending rows.
+    """
+    track = str(row.get("trackId") or row.get("adamId") or "").strip()
+    if track.isdigit() and int(track) > 0:
+        return f"id:{track}"
+    bundle = str(row.get("bundleId") or "").strip().lower()
+    if bundle:
+        return f"bundle:{bundle}"
+    tv = _title_version_key(row)
+    return f"title:{tv}" if tv else "title:app|"
+
+
+def _dedupe_aliases(row: dict) -> list[str]:
+    """Identity keys that should collapse to one library row."""
+    keys = []
+    primary = _dedupe_key(row)
+    keys.append(primary)
+    tv = _title_version_key(row)
+    if tv:
+        title_key = f"title:{tv}"
+        if title_key not in keys:
+            keys.append(title_key)
+    return keys
 
 
 ICON_CACHE = DATA / "icon-cache.json"
@@ -2825,35 +2857,68 @@ def library_apps() -> list:
         row["platform"] = _library_platform(row)
         merged.append(row)
     merged.sort(key=lambda row: int(row.get("date") or 0), reverse=True)
-    picked = {}
-    order = []
-    for row in merged:
-        key = _dedupe_key(row)
-        current = picked.get(key)
-        if current is None:
-            picked[key] = row
-            order.append(key)
-            continue
-        # Same app and version from the channel and a web decrypt: keep the one with an icon.
-        if not current.get("icon") and row.get("icon"):
-            picked[key] = row
-        elif not current.get("bundleId") and row.get("bundleId"):
-            current["bundleId"] = row.get("bundleId")
     cache = load_json(ICON_CACHE, {})
     if not isinstance(cache, dict):
         cache = {}
     before = json.dumps(cache, sort_keys=True)
-    rows = [picked[key] for key in order]
-    for row in rows:
+    # Fill App Store ids before dedupe. Channel posts often only have a caption
+    # title, so collapsing on title alone misses the matching web decrypt row.
+    for row in merged:
         _apply_store(row, cache)
         if not row.get("icon"):
             row["icon"] = ""
+    picked = {}
+    order = []
+    alias = {}
+
+    def _canon(key: str) -> str:
+        seen = set()
+        while key in alias and key not in seen:
+            seen.add(key)
+            key = alias[key]
+        return key
+
+    for row in merged:
+        keys = _dedupe_aliases(row)
+        primary = keys[0]
+        existing = None
+        for key in keys:
+            candidate = _canon(key)
+            if candidate in picked:
+                existing = candidate
+                break
+        if existing is None:
+            picked[primary] = row
+            order.append(primary)
+            for key in keys:
+                alias[key] = primary
+            continue
+        current = picked[existing]
+        # Same app from the channel and a web decrypt: keep the richer row.
+        if not current.get("icon") and row.get("icon"):
+            picked[existing] = row
+            current = picked[existing]
+        if not current.get("bundleId") and row.get("bundleId"):
+            current["bundleId"] = row.get("bundleId")
+        if not (current.get("trackId") or current.get("adamId")) and (row.get("trackId") or row.get("adamId")):
+            current["trackId"] = row.get("trackId") or row.get("adamId")
+        if not current.get("file") and row.get("file"):
+            current["file"] = row.get("file")
+        target = existing
+        if primary.startswith(("id:", "bundle:")) and existing.startswith("title:"):
+            picked[primary] = current
+            del picked[existing]
+            order[order.index(existing)] = primary
+            alias[existing] = primary
+            target = primary
+        for key in keys:
+            alias[key] = target
     if json.dumps(cache, sort_keys=True) != before:
         try:
             save_json(ICON_CACHE, cache)
         except OSError:
             pass
-    return rows
+    return [picked[key] for key in order]
 
 
 def save_apps(apps: list) -> None:

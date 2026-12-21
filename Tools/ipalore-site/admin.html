@@ -975,7 +975,7 @@
       if (summary) {
         const top = (totals.top || []).slice(0, 3).map((row) => `${row.ip} (${row.count})`).join(" · ");
         summary.textContent = totals.requests
-          ? `${(cache && cache.humanVisitors && cache.humanVisitors.visitors) || 0} visitors · ${(cache && cache.humanVisitors && cache.humanVisitors.pageViews) || 0} page views · ${totals.requests} requests since ${totals.since || "the current log"} · ${totals.worker || 0} phone worker`
+          ? `${(cache && cache.humanVisitors && cache.humanVisitors.visitors) || 0} members · ${(cache && cache.humanVisitors && cache.humanVisitors.pageViews) || 0} page views · ${totals.requests} requests since ${totals.since || "the current log"} · ${totals.worker || 0} phone worker`
           : "No website requests logged yet.";
       }
       document.getElementById("websiteHits").innerHTML = shown.length
@@ -1118,8 +1118,8 @@
         ["Proxy retries", totals.proxyRetries || 0],
         ["Suspended", totals.suspended || 0],
         ["Phones online", totals.phoneWorkersOnline || 0],
-        ["Visitors", (data.humanVisitors || {}).visitors || 0],
-        ["Visitors today", (data.humanVisitors || {}).visitorsToday || 0],
+        ["Members", (data.humanVisitors || {}).visitors || 0],
+        ["Members today", (data.humanVisitors || {}).visitorsToday || 0],
         ["Page views", (data.humanVisitors || {}).pageViews || 0],
       ];
 
