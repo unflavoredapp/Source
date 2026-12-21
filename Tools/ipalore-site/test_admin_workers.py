@@ -190,6 +190,24 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(old["status"], "completed")
         self.assertTrue(any(row["kind"] == "downloaded" for row in history))
 
+    def test_website_hit_log_reads_recent_requests(self):
+        log_path = TMP_PATH / "access.log"
+        log_path.write_text(
+            '203.0.113.10 - - [21/Dec/2026:09:12:16 +0000] "GET /app?id=job_1 HTTP/1.1" 200 12 "-" "Mozilla"\n'
+            '104.230.219.254 - - [21/Dec/2026:09:12:16 +0000] "GET /v1/jobs/pending?code=IL-TEST HTTP/1.1" 304 0 "-" "worker"\n'
+        )
+        previous = app_server.ACCESS_LOG
+        app_server.ACCESS_LOG = log_path
+        try:
+            rows = app_server.website_hit_log()
+        finally:
+            app_server.ACCESS_LOG = previous
+        self.assertEqual(rows[0]["path"], "/v1/jobs/pending")
+        self.assertEqual(rows[0]["kind"], "worker")
+        self.assertEqual(rows[1]["ip"], "203.0.113.10")
+        self.assertEqual(rows[1]["kind"], "page")
+        self.assertNotIn("code=", rows[0]["path"])
+
     def test_home_payload_shows_phone_check_in(self):
         payload = app_server.bot_stats_payload()
         self.assertEqual(payload["workersError"], "")

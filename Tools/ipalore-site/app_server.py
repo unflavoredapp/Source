@@ -3212,6 +3212,51 @@ def web_decrypt_log_events() -> list[dict]:
     return events
 
 
+ACCESS_LOG = Path(os.environ.get("IPALORE_ACCESS_LOG") or "/var/log/nginx/access.log")
+_ACCESS_RE = re.compile(
+    r'^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) ([^"]*?) HTTP/[^"]*" (\d+)'
+)
+
+
+def website_hit_log(limit: int = 250) -> list[dict]:
+    """Recent nginx requests, newest first. Query strings are omitted."""
+    if not ACCESS_LOG.is_file():
+        return []
+    try:
+        with ACCESS_LOG.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 512_000))
+            chunk = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    rows = []
+    for line in chunk.splitlines():
+        match = _ACCESS_RE.match(line)
+        if not match:
+            continue
+        ip, when, method, path, status = match.groups()
+        path_only = path.split("?", 1)[0]
+        if path_only.startswith("/v1/jobs") or path_only in ("/v1/worker/heartbeat", "/v1/actions"):
+            kind = "worker"
+        elif path_only.startswith("/v1/web/decrypt") or path_only.startswith("/api/guest") or path_only.startswith("/api/app"):
+            kind = "decrypt"
+        elif path_only.startswith("/api/") or path_only.startswith("/v1/"):
+            kind = "api"
+        else:
+            kind = "page"
+        rows.append({
+            "at": when,
+            "ip": ip,
+            "method": method,
+            "path": path_only,
+            "status": int(status),
+            "kind": kind,
+        })
+    rows.reverse()
+    return rows[:limit]
+
+
 def web_decrypt_history() -> list[dict]:
     """Every stored web decrypt job, plus later download and reject rows."""
     raw, error = _read_license_db()
@@ -3641,6 +3686,7 @@ def bot_stats_payload() -> dict:
         "chats": chats,
         "events": events_sorted,
         "webDecrypts": web_decrypt_history(),
+        "websiteHits": website_hit_log(),
         "analytics": build_analytics(events),
         "workers": checked_in,
         "workerSummary": phone,

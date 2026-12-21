@@ -400,6 +400,20 @@
         </div>
 
         <div class="card">
+          <div class="section-title">Website hits</div>
+          <p class="muted" id="websiteHitSummary" style="margin:4px 0 8px;font-size:0.82rem">Recent requests to the website. This list refreshes with the page.</p>
+          <input class="search" id="websiteHitSearch" placeholder="Search IP, path, or status" />
+          <div class="filters" id="websiteHitFilters">
+            <button type="button" data-hit-filter="all" class="on">All</button>
+            <button type="button" data-hit-filter="page">Pages</button>
+            <button type="button" data-hit-filter="decrypt">Decrypt</button>
+            <button type="button" data-hit-filter="api">API</button>
+            <button type="button" data-hit-filter="worker">Phone worker</button>
+          </div>
+          <div id="websiteHits"></div>
+        </div>
+
+        <div class="card">
           <div class="section-title">Push to phone</div>
           <p class="muted" style="margin:4px 0 8px;font-size:0.82rem">Choose an app and version. This calls the phone worker.</p>
           <form id="pushForm" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -516,6 +530,7 @@
     let phoneFilter = "all";
     let logFilter = "all";
     let webFilter = "all";
+    let hitFilter = "all";
     let repoCatalog = null;
     let refreshTimer = null;
     let phoneActionNote = { code: "", text: "", ok: true };
@@ -809,6 +824,41 @@
       return true;
     }
 
+    function renderWebsiteHits(rows) {
+      const query = (document.getElementById("websiteHitSearch").value || "").trim().toLowerCase();
+      document.querySelectorAll("#websiteHitFilters [data-hit-filter]").forEach((btn) => {
+        btn.classList.toggle("on", btn.getAttribute("data-hit-filter") === hitFilter);
+      });
+      const shown = rows.filter((row) => {
+        if (hitFilter !== "all" && row.kind !== hitFilter) return false;
+        if (!query) return true;
+        const hay = [row.ip, row.path, row.method, row.status, row.kind].map((x) => String(x || "").toLowerCase()).join(" ");
+        return hay.includes(query);
+      });
+      const summary = document.getElementById("websiteHitSummary");
+      if (summary) {
+        const ips = new Set(rows.map((row) => row.ip).filter(Boolean));
+        const pages = rows.filter((row) => row.kind === "page").length;
+        const worker = rows.filter((row) => row.kind === "worker").length;
+        summary.textContent = rows.length
+          ? `${rows.length} recent requests · ${ips.size} addresses · ${pages} pages · ${worker} phone worker · ${shown.length} shown`
+          : "No website requests logged yet.";
+      }
+      document.getElementById("websiteHits").innerHTML = shown.length
+        ? shown.map((row) => {
+            const failed = Number(row.status) >= 400;
+            return `<div class="log">
+              <div class="head">
+                <span class="kind ${failed ? "fail" : ""}">${esc(row.method || "")} ${esc(row.status || "")}</span>
+                <span class="when">${esc(row.at || "")}</span>
+              </div>
+              <div class="who">${esc(row.ip || "Unknown address")}</div>
+              <div class="body">${esc(row.path || "")}</div>
+            </div>`;
+          }).join("")
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No website hits match this filter.</p>`;
+    }
+
     function renderWebDecrypts(rows) {
       const query = (document.getElementById("webDecryptSearch").value || "").trim().toLowerCase();
       document.querySelectorAll("#webDecryptFilters [data-web-filter]").forEach((btn) => {
@@ -911,6 +961,7 @@
         <div class="metric"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>
       `).join("");
       renderWebDecrypts(data.webDecrypts || []);
+      renderWebsiteHits(data.websiteHits || []);
 
       document.getElementById("failBreakdown").innerHTML = renderBars(
         analytics.failReasons || [],
@@ -1237,6 +1288,15 @@
       if (!btn) return;
       phoneFilter = btn.getAttribute("data-phone-filter") || "all";
       if (cache) renderHome(cache);
+    });
+    document.getElementById("websiteHitFilters").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-hit-filter]");
+      if (!btn) return;
+      hitFilter = btn.getAttribute("data-hit-filter") || "all";
+      if (cache) renderWebsiteHits(cache.websiteHits || []);
+    });
+    document.getElementById("websiteHitSearch").addEventListener("input", () => {
+      if (cache) renderWebsiteHits(cache.websiteHits || []);
     });
     document.getElementById("webDecryptFilters").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-web-filter]");
