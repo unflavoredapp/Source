@@ -80,11 +80,11 @@ button, input { font: inherit; }
   margin: 0;
   color: #d1d1d6;
   font-size: 13px;
-  line-height: 1.35;
-  max-width: calc(100% - 48px);
+  line-height: 1.2;
 }
 .home-users strong {
-  display: inline;
+  display: inline-block;
+  min-width: 1.6em;
   color: #fff;
   font-weight: 650;
 }

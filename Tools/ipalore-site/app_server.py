@@ -3681,34 +3681,6 @@ def human_visitor_stats() -> dict:
     }
 
 
-def decrypt_totals() -> dict:
-    """Public counts: website decrypt jobs + Telegram bot decrypts."""
-    web = 0
-    raw, _error = _read_license_db()
-    if isinstance(raw, dict):
-        jobs = raw.get("jobs") if isinstance(raw.get("jobs"), dict) else {}
-        for job in jobs.values():
-            if isinstance(job, dict) and job.get("type") == "decrypt":
-                web += 1
-    telegram = 0
-    bot = load_json(STORE_BOT_STATS, {})
-    if isinstance(bot, dict):
-        totals = bot.get("totals") if isinstance(bot.get("totals"), dict) else {}
-        telegram = int(totals.get("decrypts") or 0)
-        if telegram <= 0:
-            events = bot.get("events") if isinstance(bot.get("events"), list) else []
-            telegram = sum(
-                1
-                for row in events
-                if isinstance(row, dict) and str(row.get("kind") or "") == "decrypt_ok"
-            )
-    return {
-        "web": web,
-        "telegram": telegram,
-        "total": web + telegram,
-    }
-
-
 def web_decrypt_history() -> list[dict]:
     """Every stored web decrypt job, plus later download and reject rows."""
     raw, error = _read_license_db()
@@ -4440,19 +4412,13 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 stats = load_json(STATS_FILE, {"hits": 0, "visitors": []})
             human = human_visitor_stats()
-            decrypts = decrypt_totals()
             return self._json(200, {
                 "hits": int(stats.get("hits", 0)),
                 "registered_users": human["visitors"],
                 "visitors": human["visitors"],
-                "members": human["visitors"],
-                "visits": human["pageViews"],
                 "pageViews": human["pageViews"],
                 "visitorsToday": human["visitorsToday"],
                 "pageViewsToday": human["pageViewsToday"],
-                "decrypts": decrypts["total"],
-                "webDecrypts": decrypts["web"],
-                "telegramDecrypts": decrypts["telegram"],
             })
         if path in ("/api/hit", "/hit"):
             return self._record_hit()
