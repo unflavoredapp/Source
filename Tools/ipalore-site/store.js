@@ -882,12 +882,16 @@
     var slot = $("registeredUsers");
     if (!slot) return;
     fetch("/api/stats").then(function (res) { return res.json(); }).then(function (data) {
-      var count = Number(data && data.registered_users);
+      var count = Number(data && (data.visitors != null ? data.visitors : data.registered_users));
       if (!isFinite(count) || count < 0) return;
       var label = count.toLocaleString("en-US");
       var strong = slot.querySelector("strong");
       if (strong) strong.textContent = label;
-      else slot.innerHTML = "<strong>" + esc(label) + "</strong> registered users";
+      else slot.innerHTML = "<strong>" + esc(label) + "</strong> visitors";
+      if (strong && strong.parentNode) {
+        var tail = strong.nextSibling;
+        if (tail && tail.nodeType === 3) tail.textContent = " visitors";
+      }
     }).catch(function () {});
   }
 

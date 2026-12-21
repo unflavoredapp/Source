@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -3523,6 +3523,99 @@ def ip_profiles() -> list[dict]:
     return rows
 
 
+HUMAN_VISITOR_FILE = Path(os.environ.get("IPALORE_HUMAN_VISITORS") or (DATA / "human-visitors.json"))
+_PAGE_PATHS = {
+    "/", "/app", "/apps", "/login", "/request", "/library", "/requests",
+    "/settings", "/password", "/upgrade", "/redeem", "/decrypted", "/admin",
+}
+_BOT_UA = re.compile(
+    r"bot|crawl|spider|slurp|curl|wget|python|go-http|scrapy|facebookexternalhit|preview|monitor|httpclient|java/",
+    re.I,
+)
+_ACCESS_UA_RE = re.compile(
+    r'^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) ([^"]*?) HTTP/[^"]*" (\d+) \S+ "[^"]*" "([^"]*)"'
+)
+
+
+def _is_site_page(path_only: str) -> bool:
+    return path_only in _PAGE_PATHS or path_only.endswith(".html")
+
+
+def _is_human_browser(user_agent: str) -> bool:
+    ua = str(user_agent or "")
+    return "Mozilla/" in ua and not _BOT_UA.search(ua)
+
+
+def human_visitor_stats() -> dict:
+    """Unique browser visitors who loaded a site page. Bots and API polling are excluded."""
+    with LOCK:
+        stored = load_json(HUMAN_VISITOR_FILE, {})
+        if not isinstance(stored, dict):
+            stored = {}
+        visitors = stored.get("visitors") if isinstance(stored.get("visitors"), dict) else {}
+        offset = int(stored.get("accessOffset") or 0)
+        page_views = int(stored.get("pageViews") or 0)
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today_ids = set(stored.get("todayIds") or []) if stored.get("today") == today else set()
+        page_views_today = int(stored.get("pageViewsToday") or 0) if stored.get("today") == today else 0
+        if ACCESS_LOG.is_file():
+            size = ACCESS_LOG.stat().st_size
+            if size < offset:
+                offset = 0
+                visitors = {}
+                page_views = 0
+                today_ids = set()
+                page_views_today = 0
+            with ACCESS_LOG.open("rb") as handle:
+                handle.seek(offset)
+                chunk = handle.read().decode("utf-8", "replace")
+                offset = handle.tell()
+            lines = chunk.splitlines()
+            if chunk and not chunk.endswith("\n"):
+                offset -= len(lines[-1].encode("utf-8", "replace"))
+                lines = lines[:-1]
+            for line in lines:
+                match = _ACCESS_UA_RE.match(line)
+                if not match:
+                    continue
+                ip, when, method, path, status, user_agent = match.groups()
+                path_only = path.split("?", 1)[0]
+                if method != "GET" or not _is_site_page(path_only) or not _is_human_browser(user_agent):
+                    continue
+                if int(status) >= 400:
+                    continue
+                at = _nginx_iso(when)
+                row = visitors.get(ip) if isinstance(visitors.get(ip), dict) else {"firstSeen": at, "views": 0}
+                row["views"] = int(row.get("views") or 0) + 1
+                row["lastSeen"] = at
+                if not row.get("firstSeen") or at < str(row.get("firstSeen")):
+                    row["firstSeen"] = at
+                visitors[ip] = row
+                page_views += 1
+                if at.startswith(today):
+                    today_ids.add(ip)
+                    page_views_today += 1
+        payload = {
+            "accessOffset": offset,
+            "visitors": visitors,
+            "pageViews": page_views,
+            "today": today,
+            "todayIds": sorted(today_ids),
+            "pageViewsToday": page_views_today,
+        }
+        try:
+            HUMAN_VISITOR_FILE.parent.mkdir(parents=True, exist_ok=True)
+            save_json(HUMAN_VISITOR_FILE, payload)
+        except OSError:
+            pass
+    return {
+        "visitors": len(visitors),
+        "pageViews": page_views,
+        "visitorsToday": len(today_ids),
+        "pageViewsToday": page_views_today,
+    }
+
+
 def web_decrypt_history() -> list[dict]:
     """Every stored web decrypt job, plus later download and reject rows."""
     raw, error = _read_license_db()
@@ -3957,6 +4050,7 @@ def bot_stats_payload() -> dict:
         "webDecrypts": web_decrypt_history(),
         "websiteHits": website_hit_log(),
         "ipProfiles": ip_profiles(),
+        "humanVisitors": human_visitor_stats(),
         "analytics": build_analytics(events),
         "workers": checked_in,
         "workerSummary": phone,
@@ -4252,9 +4346,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/stats", "/stats"):
             with LOCK:
                 stats = load_json(STATS_FILE, {"hits": 0, "visitors": []})
+            human = human_visitor_stats()
             return self._json(200, {
                 "hits": int(stats.get("hits", 0)),
-                "registered_users": len(stats.get("visitors", [])),
+                "registered_users": human["visitors"],
+                "visitors": human["visitors"],
+                "pageViews": human["pageViews"],
+                "visitorsToday": human["visitorsToday"],
+                "pageViewsToday": human["pageViewsToday"],
             })
         if path in ("/api/hit", "/hit"):
             return self._record_hit()
