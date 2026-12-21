@@ -151,6 +151,16 @@ def _https_icon(value: object) -> str:
     return ""
 
 
+def _job_track_name(job_id: str) -> str:
+    raw, error = _read_license_db()
+    if raw is None or error:
+        return ""
+    jobs = raw.get("jobs") if isinstance(raw.get("jobs"), dict) else {}
+    job = jobs.get(job_id) if isinstance(jobs.get(job_id), dict) else {}
+    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+    return str(meta.get("trackName") or "").strip()
+
+
 def web_decrypt_apps() -> list:
     """Completed website decrypts whose IPA is still on disk."""
     try:
@@ -2801,6 +2811,11 @@ def library_apps() -> list:
         row.setdefault("source", "telegram")
         row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
         row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        job_match = re.fullmatch(r"job[_ ]([A-Za-z0-9]+)", str(row.get("title") or "").strip())
+        if job_match:
+            named = _job_track_name("job_" + job_match.group(1))
+            if named:
+                row["title"] = named
         row["platform"] = _library_platform(row)
         row.setdefault("icon", "")
         row.setdefault("bundleId", "")
@@ -3170,10 +3185,49 @@ def _read_license_db() -> tuple[dict | None, str]:
     return raw, ""
 
 
-def web_decrypt_log_events() -> list[dict]:
+def web_decrypt_queue_events() -> list[dict]:
+    """Earlier website decrypt requests, including ones stored before request logs."""
     raw, error = _read_license_db()
     if raw is None or error:
         return []
+    events = raw.get("events") if isinstance(raw.get("events"), dict) else {}
+    owners = account_job_owners()
+    out = []
+    seen = set()
+    for rows in events.values():
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            message = str(row.get("message") or "")
+            if not message.startswith("Web decrypt queued"):
+                continue
+            meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+            job_id = str(meta.get("jobId") or "")
+            if not job_id or job_id in seen:
+                continue
+            seen.add(job_id)
+            owner = owners.get(job_id) or {}
+            title = message.split("·", 1)[-1].strip() if "·" in message else message
+            out.append({
+                "at": row.get("at") or "",
+                "kind": "web_decrypt",
+                "username": str(owner.get("username") or ""),
+                "chatId": owner.get("userId") or "",
+                "title": title,
+                "text": "WEB DECRYPT · " + title,
+                "jobId": job_id,
+                "ip": str(row.get("ip") or ""),
+                "userAgent": "",
+            })
+    return out
+
+
+def web_decrypt_log_events() -> list[dict]:
+    raw, error = _read_license_db()
+    if raw is None or error:
+        return web_decrypt_queue_events()
     rows = raw.get("webDecryptLogs") if isinstance(raw.get("webDecryptLogs"), list) else []
     events = []
     for row in rows[:200]:
@@ -3209,6 +3263,10 @@ def web_decrypt_log_events() -> list[dict]:
             "userAgent": str(row.get("userAgent") or ""),
             "pathLabel": str(row.get("source") or ""),
         })
+    logged_jobs = {str(row.get("jobId") or "") for row in events}
+    for row in web_decrypt_queue_events():
+        if row.get("jobId") not in logged_jobs:
+            events.append(row)
     return events
 
 
@@ -3361,7 +3419,8 @@ def web_decrypt_history() -> list[dict]:
             meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
             job_id = str(meta.get("jobId") or "")
             ip = str(row.get("ip") or "").strip()
-            if job_id and ip and job_id not in ip_by_job:
+            queued = "queued" in str(row.get("message") or "").lower()
+            if job_id and ip and (queued or job_id not in ip_by_job):
                 ip_by_job[job_id] = ip
     logs = raw.get("webDecryptLogs") if isinstance(raw.get("webDecryptLogs"), list) else []
     owners = account_job_owners()

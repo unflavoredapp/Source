@@ -85,6 +85,9 @@ class WebChannelUploadTests(unittest.TestCase):
         self.assertIsNotNone(cached)
         self.assertEqual(cached["messageId"], 91)
         self.assertIn("YouTube", upload.call_args.kwargs["display_name"])
+        log_path = self.root / "decrypt-logs" / "jobwebchannel1.txt"
+        self.assertTrue(log_path.is_file())
+        self.assertIn("YouTube", log_path.read_text())
 
 
 if __name__ == "__main__":

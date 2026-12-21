@@ -13,7 +13,14 @@ from pathlib import Path
 
 from . import channel_cache
 from . import tg_user_send
-from .tgstore import branded_ipa_name, ipa_platform_label, result_card_caption, result_card_keyboard
+from .tgstore import (
+    branded_ipa_name,
+    fetch_app_icon,
+    ipa_platform_label,
+    lookup_app_card,
+    result_card_caption,
+    result_card_keyboard,
+)
 
 _LOCK = threading.Lock()
 _STARTED = False
@@ -123,20 +130,43 @@ def pending_web_jobs(license_db: Path | None = None, artifacts: Path | None = No
     return rows
 
 
-def _download_icon(url: str, dest: Path) -> Path | None:
-    url = str(url or "").strip()
-    if not url.startswith("https://"):
-        return None
-    try:
-        with urllib.request.urlopen(url, timeout=20) as resp:
-            data = resp.read()
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return None
-    if len(data) < 32:
-        return None
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
-    return dest
+def log_token(job_id: str) -> str:
+    return "".join(ch for ch in str(job_id or "") if ch.isalnum())[:24]
+
+
+def save_web_decrypt_log(root: Path, job: dict) -> str:
+    """Save the job history under the same token the channel Logs button uses."""
+    job_id = str(job.get("id") or "")
+    token = log_token(job_id)
+    if not token:
+        return ""
+    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+    requester = meta.get("requester") if isinstance(meta.get("requester"), dict) else {}
+    lines = [
+        f"job:{job_id}",
+        f"app:{meta.get('trackName') or ''}",
+        f"version:{meta.get('versionString') or ''}",
+        f"requester:{requester.get('username') or requester.get('userId') or 'no Telegram account stored'}",
+        f"ip:{requester.get('ip') or ''}",
+    ]
+    for row in job.get("history") or []:
+        if isinstance(row, dict) and row.get("message"):
+            lines.append(str(row.get("message")))
+    path = Path(root) / "decrypt-logs" / f"{token}.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    return token
+
+
+def _artwork_url(meta: dict) -> str:
+    url = str(meta.get("artworkUrl") or "").strip()
+    if url.startswith("http"):
+        return url
+    adam = "".join(ch for ch in str(meta.get("adamId") or "") if ch.isdigit())
+    if not adam:
+        return ""
+    card = lookup_app_card(adam, "us")
+    return str(card.get("artworkUrl") or "").strip()
 
 
 def _paint(token: str, channel_id, message_id: int, caption: str, keyboard: dict) -> None:
@@ -199,8 +229,9 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
         elapsed_s=_elapsed_s(job),
         platform=platform,
     )
-    keyboard = result_card_keyboard(store_url=store_url, log_id=job_id)
-    icon = _download_icon(str(meta.get("artworkUrl") or ""), Path(root) / "out" / "icons" / f"{adam or job_id}.jpg")
+    log_id = save_web_decrypt_log(root, job)
+    keyboard = result_card_keyboard(store_url=store_url, log_id=log_id or job_id)
+    icon = fetch_app_icon(_artwork_url(meta), Path(root) / "out" / "icons" / f"{adam or job_id}.jpg")
     channel_id, message_id = tg_user_send.upload_to_channel(
         artifact,
         display_name=display,
@@ -234,7 +265,7 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
             track_name=app_name,
             bundle_id=bundle_id,
             store_url=store_url,
-            log_id=job_id,
+            log_id=log_id or job_id,
             root=root,
         )
     return {"status": "uploaded", "channelId": channel_id, "messageId": int(message_id)}
