@@ -260,6 +260,8 @@ def pump_once(*, root: Path, token: str = "") -> dict | None:
                 f"web channel {result.get('status')} {job_id} message {result.get('messageId')}",
                 flush=True,
             )
+            if result.get("status") == "cached":
+                continue
             return done[job_id]
     return None
 
