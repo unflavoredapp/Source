@@ -1076,7 +1076,9 @@ class TgStoreTests(unittest.TestCase):
 
         with mock.patch("delvek_boot.tgstore.urllib.request.urlopen", side_effect=fake_open):
             adam = _adam_from_testflight("https://testflight.apple.com/join/T5SHW9VQ")
+            prefixed = _adam_from_testflight("tv https://testflight.apple.com/join/T5SHW9VQ")
         self.assertEqual(adam, "6477489729")
+        self.assertEqual(prefixed, "6477489729")
 
     def test_delisted_name_uses_the_curated_directory(self) -> None:
         from delvek_boot import delisted

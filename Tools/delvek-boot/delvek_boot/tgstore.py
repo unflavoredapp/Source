@@ -42,7 +42,7 @@ EmitFn = Callable[["Outgoing"], int | None]
 
 _LOGIN_CODE_RE = re.compile(r"^[a-f0-9]{32}$")
 _BUNDLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]+\.[A-Za-z0-9][A-Za-z0-9.-]+$")
-_TESTFLIGHT_RE = re.compile(r"testflight\.apple\.com/join/([A-Za-z0-9]+)", re.I)
+_TESTFLIGHT_RE = re.compile(r"(?:https?://)?testflight\.apple\.com/join/[A-Za-z0-9]+", re.I)
 _VERSION_TOKEN_RE = re.compile(r"^\d+(?:\.\d+){0,4}[A-Za-z0-9._-]*$")
 _PLATFORM_LABEL = {
     "iphone": "iOS",
@@ -131,7 +131,7 @@ def resolve_store_adam(text: str) -> str:
         return adam
     tf = _TESTFLIGHT_RE.search(raw)
     if tf:
-        return _adam_from_testflight(raw)
+        return _adam_from_testflight(tf.group(0))
     if _BUNDLE_RE.match(raw):
         adam = _adam_from_bundle(raw)
         if adam:
@@ -225,6 +225,12 @@ def _adam_from_beta_name(name: str) -> str:
 
 
 def _adam_from_testflight(url: str) -> str:
+    match = _TESTFLIGHT_RE.search(str(url or ""))
+    if not match:
+        return ""
+    url = match.group(0)
+    if not url.lower().startswith("http"):
+        url = "https://" + url
     try:
         req = urllib.request.Request(
             url,
@@ -1536,17 +1542,18 @@ class StoreBot:
             if not query:
                 self.emit(Outgoing(chat, f"Usage: {cmd} <App Store link, App ID, Bundle ID, or TestFlight link>"))
                 return
+            tf_platform = platform
+            if cmd == "/tf" and re.search(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", query, re.I):
+                tf_platform = "appletv"
+                query = re.sub(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", " ", query, flags=re.I).strip()
             adam = resolve_store_adam(query)
             if not adam:
                 self.emit(Outgoing(chat, "Could not find that app. Send an App Store link, App ID, Bundle ID, or TestFlight link."))
                 return
             if version:
-                self._start_named_version(chat, adam, version, platform=platform)
+                self._start_named_version(chat, adam, version, platform=tf_platform if cmd == "/tf" else platform)
                 return
             if cmd == "/tf":
-                tf_platform = "appletv" if re.search(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", query, re.I) else platform
-                query = re.sub(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", " ", query, flags=re.I).strip()
-                adam = resolve_store_adam(query) or adam
                 if tf_platform == "appletv":
                     self.emit(Outgoing(chat, "Listing tvOS versions…"))
                     self._offer_versions(

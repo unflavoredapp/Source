@@ -1019,7 +1019,7 @@ def _owner_worker_code() -> str:
     return ""
 
 
-_TESTFLIGHT_RE = re.compile(r"testflight\.apple\.com/join/[A-Za-z0-9]+", re.I)
+_TESTFLIGHT_RE = re.compile(r"(?:https?://)?testflight\.apple\.com/join/[A-Za-z0-9]+", re.I)
 _BUNDLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]+\.[A-Za-z0-9][A-Za-z0-9.-]+$")
 _PLATFORM_VERSION_CACHE: dict = {}
 _PLATFORM_VERSION_LOCK = threading.Lock()
@@ -1120,6 +1120,12 @@ def _adam_id_from_query(query: str) -> str:
 
 
 def _adam_from_testflight(url: str) -> str:
+    match = _TESTFLIGHT_RE.search(str(url or ""))
+    if not match:
+        return ""
+    url = match.group(0)
+    if not url.lower().startswith("http"):
+        url = "https://" + url
     try:
         req = urllib.request.Request(
             url,
@@ -1230,8 +1236,9 @@ def resolve_request_app(query: str, platform: str = "iphone") -> dict:
     platform = _download_platform(platform)
     adam_id = _adam_id_from_query(query)
     resolved = bool(adam_id)
-    if not adam_id and _TESTFLIGHT_RE.search(query):
-        adam_id = _adam_from_testflight(query)
+    tf_match = _TESTFLIGHT_RE.search(query)
+    if not adam_id and tf_match:
+        adam_id = _adam_from_testflight(tf_match.group(0))
         resolved = bool(adam_id)
         if not adam_id:
             raise ValueError("Could not find that TestFlight app.")
