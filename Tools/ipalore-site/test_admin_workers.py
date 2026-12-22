@@ -236,6 +236,53 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(again["requests"], 2)
         self.assertEqual(again["downloads"], 1)
 
+    def test_ip_profile_download_shows_app_name(self):
+        licenses = TMP_PATH / "profile-download-licenses.json"
+        licenses.write_text(json.dumps({
+            "jobs": {
+                "job_71c81bdb20745c9d": {
+                    "id": "job_71c81bdb20745c9d",
+                    "type": "decrypt",
+                    "status": "completed",
+                    "source": "web",
+                    "meta": {
+                        "trackName": "ShuttrGo",
+                        "versionString": "1.2.0",
+                        "bundleId": "com.psupro.shuttrgo",
+                        "adamId": "6838882341",
+                        "platform": "iphone",
+                        "web": True,
+                    },
+                }
+            },
+            "webDecryptLogs": [],
+            "events": {},
+        }))
+        log_path = TMP_PATH / "profile-download-access.log"
+        log_path.write_text(
+            '97.208.209.208 - - [21/Dec/2026:14:38:49 +0000] "GET /v1/web/decrypt/job_71c81bdb20745c9d/download HTTP/1.1" 206 12 "-" "Mozilla/5.0"\n'
+        )
+        profile_path = TMP_PATH / "profile-download-ips.json"
+        previous_log = app_server.ACCESS_LOG
+        previous_profiles = app_server.IP_PROFILES_FILE
+        previous_db = app_server.LICENSE_DB
+        app_server.ACCESS_LOG = log_path
+        app_server.IP_PROFILES_FILE = profile_path
+        app_server.LICENSE_DB = licenses
+        try:
+            rows = app_server.ip_profiles()
+        finally:
+            app_server.ACCESS_LOG = previous_log
+            app_server.IP_PROFILES_FILE = previous_profiles
+            app_server.LICENSE_DB = previous_db
+        row = next(item for item in rows if item["ip"] == "97.208.209.208")
+        self.assertEqual(row["downloads"], 1)
+        self.assertEqual(row["downloaded"][0]["trackName"], "ShuttrGo")
+        self.assertEqual(row["downloaded"][0]["versionString"], "1.2.0")
+        self.assertEqual(row["recent"][0]["kind"], "download")
+        self.assertEqual(row["recent"][0]["trackName"], "ShuttrGo")
+        self.assertEqual(row["recent"][0]["adamId"], "6838882341")
+
     def test_human_visitors_ignore_bots_and_api_polls(self):
         log_path = TMP_PATH / "human-access.log"
         log_path.write_text(

@@ -1040,6 +1040,48 @@
 
     let ipFilter = "decrypt";
 
+    function ipAppLabel(app) {
+      return [app && app.trackName, app && app.versionString].filter(Boolean).join(" · ") || "";
+    }
+
+    function ipAppMeta(app) {
+      const bits = [];
+      if (app && app.platform) bits.push(esc(app.platform));
+      if (app && app.adamId) bits.push(`id ${esc(app.adamId)}`);
+      if (app && app.bundleId) bits.push(esc(app.bundleId));
+      if (app && app.jobId) bits.push(`<span class="mono">${esc(app.jobId)}</span>`);
+      if (app && app.status) bits.push(esc(app.status));
+      if (app && app.at) bits.push(esc(app.at));
+      return bits.join(" · ");
+    }
+
+    function renderIpAppRow(app, badge) {
+      const title = ipAppLabel(app) || (app && app.jobId) || "App";
+      return `<li>
+        <div><span class="chip">${esc(badge)}</span> <strong>${esc(title)}</strong></div>
+        <div class="muted">${ipAppMeta(app)}</div>
+      </li>`;
+    }
+
+    function renderIpHitRow(hit) {
+      const download = hit.kind === "download" || String(hit.path || "").includes("/download");
+      const decrypt = hit.kind === "decrypt";
+      const title = ipAppLabel(hit);
+      if (download || decrypt) {
+        const badge = download ? "DOWNLOAD" : "DECRYPT";
+        const fallback = download ? "IPA download" : "Decrypt request";
+        return `<li>
+          <div><span class="chip">${badge}</span> <strong>${esc(title || fallback)}</strong></div>
+          <div class="muted">${esc(hit.method || "")} ${esc(hit.status || "")} · ${ipAppMeta(hit)}</div>
+          ${title ? "" : `<div class="mono muted">${esc(hit.path || "")}</div>`}
+        </li>`;
+      }
+      return `<li>
+        <div><span class="mono">${esc(hit.method || "")} ${esc(hit.status || "")}</span> ${esc(hit.path || "")}</div>
+        <div class="muted">${esc(hit.kind || "request")} · ${esc(hit.at || "")}</div>
+      </li>`;
+    }
+
     function renderIpProfiles(rows) {
       const query = (document.getElementById("ipSearch").value || "").trim().toLowerCase();
       document.querySelectorAll("#ipFilters [data-ip-filter]").forEach((btn) => {
@@ -1048,15 +1090,20 @@
       const shown = rows.filter((row) => {
         if (ipFilter === "decrypt" && !(Number(row.decrypts) || Number(row.downloads))) return false;
         if (!query) return true;
-        const apps = (row.apps || []).map((app) => [app.trackName, app.versionString, app.jobId].join(" ")).join(" ");
+        const apps = [...(row.apps || []), ...(row.downloaded || [])]
+          .map((app) => [app.trackName, app.versionString, app.bundleId, app.adamId, app.jobId].join(" "))
+          .join(" ");
         return [row.ip, ...(row.accounts || []), apps].join(" ").toLowerCase().includes(query);
       });
       document.getElementById("ipProfiles").innerHTML = shown.length
         ? shown.map((row) => {
             const accounts = (row.accounts || []).map((name) => "@" + name).join(" ");
+            const latest = (row.downloaded || [])[0] || (row.apps || [])[0] || null;
+            const latestLabel = ipAppLabel(latest);
             return `<div class="user" data-ip="${esc(row.ip)}">
               <div class="name"><span class="mono">${esc(row.ip)}</span><span class="count">${esc(row.decrypts || 0)} decrypts</span></div>
               <div class="meta">${esc(row.requests || 0)} requests · ${esc(row.downloads || 0)} downloads · ${esc(row.pages || 0)} pages${accounts ? " · " + esc(accounts) : ""}</div>
+              ${latestLabel ? `<div class="meta">Last app ${esc(latestLabel)}</div>` : ""}
               <div class="last">Last seen ${esc(row.lastSeen || "")}</div>
             </div>`;
           }).join("")
@@ -1067,8 +1114,10 @@
       const row = ((cache && cache.ipProfiles) || []).find((item) => item.ip === ip);
       if (!row) return;
       ipProfile = ip;
-      const apps = (row.apps || []).map((app) => `<li><strong>${esc(app.trackName || "App")}</strong> ${esc(app.versionString || "")}<div class="muted">${esc(app.status || "")} · ${esc(app.jobId || "")} · ${esc(app.at || "")}</div></li>`).join("");
-      const recent = (row.recent || []).slice(0, 20).map((hit) => `<li><span class="mono">${esc(hit.method || "")} ${esc(hit.status || "")}</span> ${esc(hit.path || "")}<div class="muted">${esc(hit.at || "")}</div></li>`).join("");
+      const apps = (row.apps || []).map((app) => renderIpAppRow(app, String(app.status || "DECRYPT").toUpperCase())).join("");
+      const downloaded = (row.downloaded || []).map((app) => renderIpAppRow(app, "DOWNLOAD")).join("");
+      const recent = (row.recent || []).slice(0, 30).map((hit) => renderIpHitRow(hit)).join("");
+      const latest = (row.downloaded || [])[0] || (row.apps || [])[0] || null;
       document.getElementById("profileCard").innerHTML = `
         <div class="profile-head">
           <div>
@@ -1079,8 +1128,11 @@
         <div class="label-row"><span>First seen</span><span>${esc(row.firstSeen || "")}</span></div>
         <div class="label-row"><span>Last seen</span><span>${esc(row.lastSeen || "")}</span></div>
         <div class="label-row"><span>Requests</span><span>${esc(row.requests || 0)}</span></div>
+        <div class="label-row"><span>Pages</span><span>${esc(row.pages || 0)}</span></div>
         <div class="label-row"><span>Decrypts</span><span>${esc(row.decrypts || 0)}</span></div>
         <div class="label-row"><span>Downloads</span><span>${esc(row.downloads || 0)}</span></div>
+        ${latest ? `<div class="label-row"><span>Last app</span><span>${esc(ipAppLabel(latest) || latest.jobId || "—")}</span></div>` : ""}
+        <div class="history-block"><h3>Downloads</h3>${downloaded ? `<ul>${downloaded}</ul>` : `<p class="muted">No IPA downloads stored for this address.</p>`}</div>
         <div class="history-block"><h3>Decrypts</h3>${apps ? `<ul>${apps}</ul>` : `<p class="muted">No decrypt jobs stored for this address.</p>`}</div>
         <div class="history-block"><h3>Recent requests</h3>${recent ? `<ul>${recent}</ul>` : `<p class="muted">No recent requests stored.</p>`}</div>`;
       showView("profile");
