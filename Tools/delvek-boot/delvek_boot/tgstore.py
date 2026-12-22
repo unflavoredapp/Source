@@ -2540,7 +2540,6 @@ class StoreBot:
             self.emit(Outgoing(chat, "The decrypt phone is offline. TestFlight betas download on that phone."))
             return
         self.book.set_step(chat, "busy")
-        self.emit(Outgoing(chat, "Downloading the TestFlight build…"))
         self._run(lambda: self._testflight_worker(chat, invite, platform=platform, phone_code=phone_code))
 
     def _testflight_worker(self, chat: int, invite: str, *, platform: str, phone_code: str) -> None:
@@ -2556,11 +2555,26 @@ class StoreBot:
         except Exception:
             pass
         dest = self.out_dir / f"tf-{chat}-{int(started_at)}.ipa"
+        status = tg_status.StatusPanel(chat, self.emit, steps=["Download app", "Decrypt", "Upload"])
+        status.start(name)
+        log_lines: list[str] = []
+
+        def progress(line: str) -> None:
+            text = str(line or "").strip()
+            if text:
+                log_lines.append(text)
+            step, detail = tg_status.map_progress_to_step(line)
+            if step is not None:
+                status.set_step(step, detail=detail)
+            elif detail:
+                status.set_detail(detail)
+
         try:
+            decrypt_meta: dict = {}
             deliver = phone_decrypt.decrypt(
                 "",
                 dest,
-                progress=lambda line: self.emit(Outgoing(chat, line)),
+                progress=progress,
                 track_name=name,
                 version_id="testflight",
                 version_string="TestFlight beta",
@@ -2568,7 +2582,10 @@ class StoreBot:
                 testflight_invite=invite if invite.lower().startswith("http") else "https://" + invite,
                 platform=platform,
                 code=phone_code or None,
+                meta_out=decrypt_meta,
             )
+            fp_job = str(decrypt_meta.get("jobId") or "")
+            status.set_step(2, detail="Uploading…")
             self._deliver(
                 chat,
                 deliver,
@@ -2576,9 +2593,11 @@ class StoreBot:
                 adam="",
                 country="US",
                 card={"trackName": name, "bundleId": "", "platform": platform},
+                log_id=save_decrypt_log(self.data_root, "\n".join(log_lines), fp_job),
             )
+            status.finish(delete=True)
         except Exception as exc:
-            self.emit(Outgoing(chat, f"TestFlight decrypt failed: {exc}"))
+            status.fail(f"TestFlight decrypt failed: {exc}")
         finally:
             self.book.set_step(chat, "")
 

@@ -19,7 +19,7 @@ if str(_HERE) not in sys.path:
 from delvek_boot import store_accounts  # noqa: E402
 from delvek_boot.api import extract_country_code  # noqa: E402
 from delvek_boot.storefetch import StoreFetchError, StoreSession  # noqa: E402
-from delvek_boot import tg_status  # noqa: E402
+from delvek_boot import phone_decrypt, tg_status  # noqa: E402
 from delvek_boot.tgstore import (  # noqa: E402
     Incoming,
     Outgoing,
@@ -1130,6 +1130,62 @@ class TgStoreTests(unittest.TestCase):
             "DB-EGXLBK-00",
         )
         self.assertEqual(store_accounts.normalize_lore_payload("nope"), "")
+
+
+    def test_testflight_progress_edits_one_status_message(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            book = SessionBook(root / "sessions")
+            out: list[Outgoing] = []
+            next_id = {"n": 40}
+
+            def emit(msg: Outgoing) -> int | None:
+                out.append(msg)
+                if msg.delete_message_id:
+                    return msg.delete_message_id
+                if msg.edit_message_id:
+                    return msg.edit_message_id
+                next_id["n"] += 1
+                return next_id["n"]
+
+            def decrypt(_adam, dest, progress=None, meta_out=None, **_kwargs):
+                if progress:
+                    progress("Queuing TestFlight beta · evid testflight…")
+                    progress("Job job_tf — waiting for phone TestFlight download…")
+                    progress("VPS grab retry: request-pull failed: HTTP 403 {\"error\":\"forbidden\"}")
+                    progress("VPS grabbing decrypted IPA from phone Library…")
+                    progress("VPS has decrypted IPA → tf.ipa (45 MB)")
+                Path(dest).parent.mkdir(parents=True, exist_ok=True)
+                Path(dest).write_bytes(b"PK\x03\x04" + b"d" * 120)
+                if isinstance(meta_out, dict):
+                    meta_out["jobId"] = "job_tf"
+                return Path(dest)
+
+            with mock.patch.dict(os.environ, {"STORE_BOT_AS_CODE": "DB-TEST01-00", "STORE_BOT_OPEN": "1"}, clear=False):
+                with mock.patch.object(phone_decrypt, "available", return_value=True):
+                    with mock.patch.object(phone_decrypt, "decrypt", side_effect=decrypt):
+                        with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
+                            bot = StoreBot(
+                                book,
+                                emit,
+                                spawn=False,
+                                data_root=root,
+                                out_dir=root / "out",
+                            )
+                            bot.handle(Incoming(9, 1, "/tf tv https://testflight.apple.com/join/abcd1234"))
+            texts = [m.text or "" for m in out]
+            self.assertFalse(any("VPS grab retry" in text for text in texts))
+            self.assertFalse(any(text.startswith("Job job_") for text in texts))
+            self.assertFalse(any("Downloading the TestFlight build" in text for text in texts))
+            self.assertTrue(any(m.edit_message_id for m in out))
+            self.assertTrue(any(m.document for m in out))
+
+    def test_map_progress_hides_vps_grab_retry(self) -> None:
+        self.assertEqual(tg_status.map_progress_to_step("VPS grab retry: request-pull failed"), (None, ""))
+        self.assertEqual(
+            tg_status.map_progress_to_step("VPS grabbing decrypted IPA from phone Library…")[0],
+            1,
+        )
 
 
 if __name__ == "__main__":

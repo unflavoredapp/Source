@@ -254,6 +254,8 @@ def map_progress_to_step(line: str) -> tuple[int | None, str]:
         return 0, raw
     if "queuing" in low or "staged encrypted" in low or "waiting for phone" in low:
         return 1, ""
+    if "testflight" in low or "joining" in low:
+        return 1, ""
     if "has decrypted ipa" in low or "artifact" in low:
         return 2, ""
     if "channel" in low and ("upload" in low or "cached" in low):
