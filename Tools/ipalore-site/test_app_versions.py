@@ -67,6 +67,23 @@ class AppVersionTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual([row["versionString"] for row in payload["versions"]], ["8.12.1"])
 
+    def test_versions_keep_a_decrypted_testflight_beta(self) -> None:
+        versions = [
+            {"versionString": "2026.12.21", "versionId": "897500267", "releaseDate": "", "isCurrent": True},
+        ]
+        with mock.patch.object(app_server, "_library_row", return_value=APP), mock.patch.object(
+            app_server, "_store_versions", return_value=versions
+        ), mock.patch.object(
+            app_server,
+            "_decrypted_versions",
+            return_value={"TestFlight beta": {"jobId": "job_tf", "file": "/v1/web/decrypt/job_tf/download"}},
+        ):
+            status, payload = app_server.app_versions_payload("job_audio", None, platform="appletv")
+        self.assertEqual(status, 200)
+        by_version = {row["versionString"]: row for row in payload["versions"]}
+        self.assertTrue(by_version["TestFlight beta"]["decrypted"])
+        self.assertEqual(by_version["TestFlight beta"]["file"], "/v1/web/decrypt/job_tf/download")
+
     def test_cached_version_counts_as_a_decrypt(self) -> None:
         user = {"id": 31, "username": "cached", "firstName": "Cache"}
         chosen = {

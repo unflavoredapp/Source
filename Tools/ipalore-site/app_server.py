@@ -1054,6 +1054,28 @@ def _platform_label(platform: str) -> str:
 _ARTIFACT_PLATFORM_CACHE: dict = {}
 
 
+def _bundle_from_library_ipa(row: dict) -> str:
+    """Read the bundle id from a library IPA when the listing never stored one."""
+    raw = str(row.get("file") or "").strip()
+    if not raw.startswith("/files/"):
+        return ""
+    path = ROOT / raw.lstrip("/")
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = [
+                name for name in archive.namelist()
+                if name.startswith("Payload/") and name.endswith(".app/Info.plist") and name.count("/") == 2
+            ]
+            if not names:
+                return ""
+            info = plistlib.loads(archive.read(names[0]))
+    except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError):
+        return ""
+    if not isinstance(info, dict):
+        return ""
+    return str(info.get("CFBundleIdentifier") or "").strip()
+
+
 def _artifact_platform(path: Path, name: str = "") -> str:
     named = _platform_from_name(name)
     if named != "iphone":
@@ -2353,7 +2375,11 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
             "icon": ("/api/app/version-icon?job=" + urllib.parse.quote(job_id)) if job_id.startswith("job_") else store_icon,
         })
     if any(str(row.get("versionId") or "").strip() for row in versions):
-        versions = [row for row in versions if str(row.get("versionId") or "").strip()]
+        versions = [
+            row for row in versions
+            if str(row.get("versionId") or "").strip()
+            or (row.get("decrypted") and str(row.get("versionString") or "") == "TestFlight beta")
+        ]
     signed_in = bool(user and user.get("id"))
     return 200, {
         "ok": True,
@@ -2816,6 +2842,18 @@ def login_with_password(login_id: str, password: str) -> tuple:
         handle.close()
 
 
+def _is_apple_testflight_store(result: dict) -> bool:
+    track = str((result or {}).get("trackId") or "").strip()
+    bundle = str((result or {}).get("bundleId") or "").strip().lower()
+    return track == "899247664" or bundle == "com.apple.testflight"
+
+
+def _row_is_apple_testflight(row: dict) -> bool:
+    bundle = str((row or {}).get("bundleId") or "").strip().lower()
+    title = str((row or {}).get("title") or "").strip().lower()
+    return bundle == "com.apple.testflight" or title == "testflight"
+
+
 def _itunes_result(bundle_id: str, title: str) -> dict:
     query = ""
     if bundle_id:
@@ -2825,7 +2863,7 @@ def _itunes_result(bundle_id: str, title: str) -> dict:
         )
     elif title:
         query = (
-            "https://itunes.apple.com/search?country=us&entity=software&limit=1&term="
+            "https://itunes.apple.com/search?country=us&entity=software&limit=8&term="
             + urllib.parse.quote(title)
         )
     if not query:
@@ -2836,9 +2874,17 @@ def _itunes_result(bundle_id: str, title: str) -> dict:
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
         return {}
     results = payload.get("results") if isinstance(payload, dict) else None
-    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+    if not isinstance(results, list) or not results:
         return {}
-    return results[0]
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        if _is_apple_testflight_store(item) and "testflight" not in title.lower().split(" beta")[0]:
+            # A beta title contains TestFlight, and the first hit is often Apple's TestFlight app.
+            if title.strip().lower() != "testflight":
+                continue
+        return item
+    return {}
 
 
 def _https_list(values: object) -> list:
@@ -2919,12 +2965,17 @@ def _store_for(row: dict, cache: dict) -> dict:
         return {}
     cached = cache.get(key)
     if isinstance(cached, dict) and (cached.get("trackId") or cached.get("genre") or cached.get("seller")) and "releaseNotes" in cached:
-        if not track_id or str(cached.get("trackId") or "") == track_id:
+        cached_is_testflight = _is_apple_testflight_store(cached)
+        if cached_is_testflight and not _row_is_apple_testflight(row):
+            cached = None
+        elif not track_id or str(cached.get("trackId") or "") == track_id:
             return cached
-    if track_id.isdigit():
+    if track_id.isdigit() and not (track_id == "899247664" and not _row_is_apple_testflight(row)):
         record = _store_record(_itunes_result_by_id(track_id))
     else:
         record = _store_record(_itunes_result(bundle_id, title))
+    if record and _is_apple_testflight_store(record) and not _row_is_apple_testflight(row):
+        record = {}
     if not record and isinstance(cached, str) and cached:
         record = {"icon": cached}
     if record:
@@ -2962,7 +3013,15 @@ def library_apps() -> list:
         row = dict(app)
         row.setdefault("source", "telegram")
         row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
+        if not row["version"] and re.search(r"testflight", f"{row.get('title') or ''} {row.get('name') or ''}", re.I):
+            row["version"] = "TestFlight beta"
         row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+        if not str(row.get("bundleId") or "").strip() or str(row.get("bundleId") or "").strip().lower() == "com.apple.testflight":
+            bundle = _bundle_from_library_ipa(row)
+            if bundle:
+                row["bundleId"] = bundle
+                if bundle.lower() != "com.apple.testflight" and str(row.get("trackId") or "") == "899247664":
+                    row["trackId"] = 0
         job_match = re.fullmatch(r"job[_ ]([A-Za-z0-9]+)", str(row.get("title") or "").strip())
         if job_match:
             named = _job_track_name("job_" + job_match.group(1))
