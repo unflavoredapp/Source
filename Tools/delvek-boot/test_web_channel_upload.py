@@ -89,6 +89,43 @@ class WebChannelUploadTests(unittest.TestCase):
         self.assertTrue(log_path.is_file())
         self.assertIn("YouTube", log_path.read_text())
 
+    def test_overlapping_uploads_post_once(self) -> None:
+        import threading
+
+        job = json.loads(self.db.read_text())["jobs"][self.job_id]
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def slow_upload(*_args, **_kwargs):
+            calls.append(1)
+            started.set()
+            release.wait(2)
+            return (-1004317220426, 91)
+
+        results = []
+
+        def run() -> None:
+            results.append(web_channel_upload.upload_one(job, root=self.root, token="1:token"))
+
+        with mock.patch.object(web_channel_upload, "_artifacts_dir", return_value=self.artifacts), mock.patch.object(
+            web_channel_upload.tg_user_send, "available", return_value=True
+        ), mock.patch.object(
+            web_channel_upload.tg_user_send, "max_attach_bytes", return_value=10_000_000
+        ), mock.patch.object(
+            web_channel_upload.tg_user_send, "upload_to_channel", side_effect=slow_upload
+        ), mock.patch.object(web_channel_upload, "_paint"):
+            first = threading.Thread(target=run)
+            second = threading.Thread(target=run)
+            first.start()
+            self.assertTrue(started.wait(2))
+            second.start()
+            release.set()
+            first.join(3)
+            second.join(3)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sorted(row["status"] for row in results), ["cached", "uploaded"])
+
 
 if __name__ == "__main__":
     unittest.main()

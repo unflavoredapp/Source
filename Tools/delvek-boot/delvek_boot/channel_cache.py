@@ -11,6 +11,18 @@ from typing import Any
 
 
 _LOCK = threading.Lock()
+_UPLOAD_LOCKS: dict[str, threading.Lock] = {}
+
+
+def upload_lock(adam: str, version: str) -> threading.Lock:
+    """Serialize channel posts for one app version across bot and website uploads."""
+    key = cache_key(adam, version) or "unknown"
+    with _LOCK:
+        lock = _UPLOAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _UPLOAD_LOCKS[key] = lock
+        return lock
 
 
 def _now() -> str:
