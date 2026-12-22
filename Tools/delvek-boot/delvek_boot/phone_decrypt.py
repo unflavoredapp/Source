@@ -726,8 +726,8 @@ def decrypt(
         return local
 
     if status != "completed" and not _artifact_ready(job):
-        phase = str(job.get("phase") or job.get("error") or status or "unknown")
-        raise StoreFetchError(f"on-device decrypt {status}: {phase}")
+        detail = str(job.get("error") or job.get("phase") or status or "unknown")
+        raise StoreFetchError(f"on-device decrypt {status}: {detail}")
 
     if progress:
         progress("VPS fetching decrypted IPA…" if vps_owned else "Downloading decrypted IPA…")

@@ -741,6 +741,7 @@ final class RemoteDecryptWorker: ObservableObject {
                         userInfo: [NSLocalizedDescriptionKey: "TestFlight job is missing the invite link"]
                     )
                 }
+                enqueueProgress(jobId: jobId, message: "Opening TestFlight session…", percent: 6)
                 enqueueProgress(jobId: jobId, message: "Joining TestFlight invite…", percent: 8)
                 let beta = try await TestFlightDownloadManager.shared.downloadInvite(
                     code: String(code),
