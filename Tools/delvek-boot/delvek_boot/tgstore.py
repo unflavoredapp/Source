@@ -514,7 +514,8 @@ def result_card_caption(
     if ver_bits:
         lines.append(f"{gear} " + " · ".join(ver_bits))
     if store_url:
-        lines.append(f'{link} <a href="{store_url}">App Store Link</a>')
+        label = "TestFlight Link" if "testflight.apple.com/join/" in store_url.lower() else "App Store Link"
+        lines.append(f'{link} <a href="{store_url}">{label}</a>')
     if elapsed_s is not None:
         lines.append(f"{clock} {format_duration(elapsed_s)}")
     return "\n".join(lines)
@@ -2706,6 +2707,7 @@ class StoreBot:
                 card["platform"] = platform
                 if not str(card.get("trackName") or "").strip():
                     card["trackName"] = name
+            card["testflightInvite"] = invite_url
             self._deliver(
                 chat,
                 deliver,
@@ -2987,8 +2989,9 @@ class StoreBot:
         bundle_id = str(info.get("bundleId") or "").strip()
         platform = ipa_platform_label(deliver)
         min_os = str(info.get("minimumOsVersion") or "").strip()
-        store_url = str(info.get("trackViewUrl") or "").strip()
-        if adam and not store_url:
+        invite_url = str(info.get("testflightInvite") or "").strip()
+        store_url = invite_url or str(info.get("trackViewUrl") or "").strip()
+        if adam and not store_url and not invite_url:
             store_url = f"https://apps.apple.com/app/id{adam}"
         versions = info.get("versions") if isinstance(info.get("versions"), list) else []
         if adam and not versions:
