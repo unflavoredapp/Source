@@ -143,22 +143,75 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertEqual(len(matching), 1)
         self.assertEqual(int(matching[0].get("trackId") or 0), 6755608044)
 
+    def test_library_keeps_ios_and_tvos_separate(self) -> None:
+        original_licenses = LICENSES.read_text()
+        LICENSES.write_text(json.dumps({"jobs": {}}))
+        channel = [
+            {
+                "id": "ios_yt",
+                "title": "YouTube",
+                "name": "YouTube_v21.50.4-[iFetch_Bot].ipa",
+                "version": "21.50.4",
+                "bundleId": "com.google.ios.youtube",
+                "trackId": 544007664,
+                "date": 200,
+                "file": "/files/yt-ios.ipa",
+                "icon": "https://example.com/yt.png",
+                "size": 100,
+            },
+            {
+                "id": "tv_yt",
+                "title": "YouTube",
+                "name": "YouTube_(tvOS)_4.51.08.ipa",
+                "version": "4.51.08",
+                "bundleId": "com.google.ios.youtube",
+                "trackId": 544007664,
+                "date": 190,
+                "file": "/files/yt-tv.ipa",
+                "icon": "https://example.com/yt.png",
+                "size": 100,
+            },
+        ]
+        original_load = app_server.load_apps
+        original_apply = app_server._apply_store
+        app_server.load_apps = lambda: channel
+        app_server._apply_store = lambda row, cache: None
+        try:
+            rows = app_server.library_apps()
+        finally:
+            app_server.load_apps = original_load
+            app_server._apply_store = original_apply
+            LICENSES.write_text(original_licenses)
+        youtube = [row for row in rows if str(row.get("trackId") or "") == "544007664" or "youtube" in str(row.get("title") or "").lower()]
+        platforms = sorted(str(row.get("platform") or "") for row in youtube)
+        self.assertEqual(len(youtube), 2)
+        self.assertEqual(platforms, ["appletv", "iphone"])
+
     def test_dedupe_key_prefers_store_and_bundle_identity(self) -> None:
         self.assertEqual(
             app_server._dedupe_key({"trackId": 6780954353, "bundleId": "com.nanny-network.ios", "title": "A"}),
-            "id:6780954353",
+            "id:6780954353|iphone",
         )
         self.assertEqual(
             app_server._dedupe_key({"adamId": "6781202026", "title": "tipme: Collect Tips", "version": "1.0.68"}),
-            "id:6781202026",
+            "id:6781202026|iphone",
         )
         self.assertEqual(
             app_server._dedupe_key({"bundleId": "com.tipme-app", "title": "tipme Collect Tips", "version": "1.0.68"}),
-            "bundle:com.tipme-app",
+            "bundle:com.tipme-app|iphone",
         )
         self.assertEqual(
             app_server._dedupe_key({"title": "Solo App", "name": "Solo_1.2.3.ipa", "version": "1.2.3"}),
-            "title:solo app|1.2.3",
+            "title:solo app|1.2.3|iphone",
+        )
+        self.assertEqual(
+            app_server._dedupe_key({
+                "trackId": 544007664,
+                "title": "YouTube",
+                "name": "YouTube_(tvOS)_4.51.08.ipa",
+                "platform": "appletv",
+            }),
+            "id:544007664|appletv",
         )
 
     def test_library_collapses_channel_and_web_same_bundle(self) -> None:

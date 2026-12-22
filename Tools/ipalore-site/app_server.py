@@ -265,29 +265,46 @@ def _display_title(title: str, name: str) -> str:
     return raw or "App"
 
 
+def _row_platform(row: dict) -> str:
+    raw = str(row.get("platform") or "").strip().lower()
+    if raw in ("testflight", "tf"):
+        return "testflight"
+    if raw in ("appletv", "tv", "tvos", "appletvos"):
+        return "appletv"
+    if raw in ("visionos", "vision", "xros"):
+        return "visionos"
+    if raw in ("ipad", "ipados"):
+        return "ipad"
+    if raw in ("watchos", "watch"):
+        return "watchos"
+    return _library_platform(row)
+
+
 def _title_version_key(row: dict) -> str:
     title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
     version = str(row.get("version") or _version_from_name(str(row.get("name") or ""))).lower()
     if not title:
         return ""
-    return f"{title}|{version}"
+    return f"{title}|{version}|{_row_platform(row)}"
 
 
 def _dedupe_key(row: dict) -> str:
-    """One library listing per App Store / bundle identity.
+    """One library listing per App Store / bundle identity and platform.
 
     Title+version alone lets channel posts and web decrypts of the same IPA
-    show twice when captions differ. Downloads of that IPA stay unrestricted;
-    this only collapses public library / recent / trending rows.
+    show twice when captions differ. iOS and tvOS copies stay separate.
+    Downloads of that IPA stay unrestricted; this only collapses public
+    library / recent / trending rows.
     """
+    plat = _row_platform(row)
     track = str(row.get("trackId") or row.get("adamId") or "").strip()
     if track.isdigit() and int(track) > 0:
-        return f"id:{track}"
+        return f"id:{track}|{plat}"
     bundle = str(row.get("bundleId") or "").strip().lower()
     if bundle:
-        return f"bundle:{bundle}"
+        return f"bundle:{bundle}|{plat}"
     tv = _title_version_key(row)
-    return f"title:{tv}" if tv else "title:app|"
+    return f"title:{tv}" if tv else f"title:app|{plat}"
 
 
 def _dedupe_aliases(row: dict) -> list[str]:
@@ -1071,6 +1088,9 @@ def _artifact_platform(path: Path, name: str = "") -> str:
 
 
 def _library_platform(row: dict) -> str:
+    raw = str(row.get("platform") or "").strip().lower()
+    if raw in ("testflight", "tf"):
+        return "testflight"
     stored = _download_platform(row.get("platform") or "")
     if stored != "iphone":
         return stored
@@ -1087,6 +1107,8 @@ def _platform_from_name(name: str) -> str:
         return "ipad"
     if "(watchOS)" in text or "watchOS" in text:
         return "watchos"
+    if re.search(r"testflight", text, re.I):
+        return "testflight"
     return "iphone"
 
 
@@ -2898,6 +2920,7 @@ def library_apps() -> list:
     # title, so collapsing on title alone misses the matching web decrypt row.
     for row in merged:
         _apply_store(row, cache)
+        row["platform"] = _library_platform(row)
         if not row.get("icon"):
             row["icon"] = ""
     picked = {}
