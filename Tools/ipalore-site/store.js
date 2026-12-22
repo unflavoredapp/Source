@@ -1370,44 +1370,44 @@
     paintPlatformPick($("platformPick"), requestPlatform, function (platform) {
       requestPlatform = platform || "iphone";
       paintRequestPlatform();
-      var input = $("requestUrl");
-      var example = $("requestExample");
-      var label = document.querySelector("label[for='requestUrl']");
-      var tfOs = $("testflightOs");
-      if (tfOs) tfOs.hidden = requestPlatform !== "testflight";
-      if (tfOs) {
-        tfOs.querySelectorAll("button").forEach(function (button) {
-          button.classList.toggle("on", (button.getAttribute("data-tf-os") || "iphone") === testflightOs);
-        });
-      }
-      if (requestPlatform === "testflight") {
-        if (label) label.textContent = testflightOs === "appletv" ? "TestFlight tvOS link" : "TestFlight link";
-        if (input) input.placeholder = "https://testflight.apple.com/join/…";
-        if (example) example.textContent = testflightOs === "appletv"
-          ? "Example: a TestFlight invite for an Apple TV beta"
-          : "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID";
-      } else if (requestPlatform === "appletv") {
-        if (label) label.textContent = "Apple TV app";
-        if (input) input.placeholder = "Youtube";
-        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
-      } else if (requestPlatform === "visionos") {
-        if (label) label.textContent = "Vision Pro app";
-        if (input) input.placeholder = "Youtube";
-        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
-      } else if (requestPlatform === "ipad") {
-        if (label) label.textContent = "iPad app";
-        if (input) input.placeholder = "App Store link or name";
-        if (example) example.textContent = "Example: an iPad App Store link or app name";
-      } else if (requestPlatform === "watchos") {
-        if (label) label.textContent = "Apple Watch app";
-        if (input) input.placeholder = "App Store link or name";
-        if (example) example.textContent = "Example: a Watch App Store link or app name";
-      } else {
-        if (label) label.textContent = "App Store URL";
-        if (input) input.placeholder = "Youtube";
-        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
-      }
     });
+    var input = $("requestUrl");
+    var example = $("requestExample");
+    var label = document.querySelector("label[for='requestUrl']");
+    var tfOs = $("testflightOs");
+    if (tfOs) tfOs.hidden = requestPlatform !== "testflight";
+    if (tfOs) {
+      tfOs.querySelectorAll("button").forEach(function (button) {
+        button.classList.toggle("on", (button.getAttribute("data-tf-os") || "iphone") === testflightOs);
+      });
+    }
+    if (requestPlatform === "testflight") {
+      if (label) label.textContent = testflightOs === "appletv" ? "TestFlight tvOS link" : "TestFlight link";
+      if (input) input.placeholder = "https://testflight.apple.com/join/…";
+      if (example) example.textContent = testflightOs === "appletv"
+        ? "Example: a TestFlight invite for an Apple TV beta"
+        : "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID";
+    } else if (requestPlatform === "appletv") {
+      if (label) label.textContent = "Apple TV app";
+      if (input) input.placeholder = "Youtube";
+      if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+    } else if (requestPlatform === "visionos") {
+      if (label) label.textContent = "Vision Pro app";
+      if (input) input.placeholder = "Youtube";
+      if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+    } else if (requestPlatform === "ipad") {
+      if (label) label.textContent = "iPad app";
+      if (input) input.placeholder = "App Store link or name";
+      if (example) example.textContent = "Example: an iPad App Store link or app name";
+    } else if (requestPlatform === "watchos") {
+      if (label) label.textContent = "Apple Watch app";
+      if (input) input.placeholder = "App Store link or name";
+      if (example) example.textContent = "Example: a Watch App Store link or app name";
+    } else {
+      if (label) label.textContent = "App Store URL";
+      if (input) input.placeholder = "Youtube";
+      if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+    }
   }
 
   function requestVersionNote(row) {
