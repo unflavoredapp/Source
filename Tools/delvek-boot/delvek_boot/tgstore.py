@@ -571,6 +571,7 @@ _LOG_DIAG = re.compile(r"^(?:📈|🐢|📄|🧬|🧾|📱)\s")
 def redact_decrypt_log(text: str) -> str:
     """Drop job ids, device ids, container paths, and the old diagnostics footer."""
     out = []
+    seen = set()
     for raw in str(text or "").splitlines():
         line = raw.strip()
         if not line or line.startswith("job:") or line == "— diagnostics —" or _LOG_DIAG.match(line):
@@ -578,6 +579,10 @@ def redact_decrypt_log(text: str) -> str:
         line = _LOG_JOB.sub("[job]", line)
         line = _LOG_DEVICE.sub("[device]", line)
         line = _LOG_CONTAINER.sub("[container]", line)
+        if line.startswith(("⏱ ", "📊 ", "📦 ", "📐 ")) and line in seen:
+            continue
+        if line.startswith(("⏱ ", "📊 ", "📦 ", "📐 ")):
+            seen.add(line)
         out.append(line)
     return "\n".join(out)
 

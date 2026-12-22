@@ -135,6 +135,11 @@ class TgUserSendTests(unittest.TestCase):
                 self.assertNotIn("iPhone14,5", cleaned)
                 self.assertNotIn("diagnostics", cleaned)
                 self.assertIn("Decrypt finished", cleaned)
+                repeated = redact_decrypt_log(
+                    "⏱ FairPlay 8.1s · Total 17.8s\n📊 42 decrypted\n⏱ FairPlay 8.1s · Total 17.8s\n📊 42 decrypted"
+                )
+                self.assertEqual(repeated.count("FairPlay 8.1s"), 1)
+                self.assertEqual(repeated.count("42 decrypted"), 1)
                 with mock.patch("delvek_boot.tgstore.fetch_device_decrypt_log", return_value="FairPlay 365ms\nDecrypt finished"):
                     device_id = save_decrypt_log(Path(td), "bot progress", "job_abc123")
                     self.assertIn("FairPlay 365ms", load_decrypt_log(Path(td), device_id))

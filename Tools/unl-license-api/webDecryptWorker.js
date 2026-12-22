@@ -889,6 +889,7 @@ module.exports = function mountWebDecryptWorker(deps) {
 
   function publicJobLogs(job) {
     const history = Array.isArray(job && job.history) ? job.history : [];
+    const seenSummary = new Set();
     return history.slice(-300).map((row) => {
       const at = row && row.at ? String(row.at) : null;
       const phase = row && row.phase != null ? String(row.phase) : null;
@@ -901,6 +902,10 @@ module.exports = function mountWebDecryptWorker(deps) {
       }
       if (message) message = redactDecryptLogLine(message);
       if (!message) return null;
+      if (/^(?:⏱ |📊 |📦 |📐 )/.test(message)) {
+        if (seenSummary.has(message)) return null;
+        seenSummary.add(message);
+      }
       const percent = row && row.percent != null && Number.isFinite(Number(row.percent))
         ? Number(row.percent)
         : null;
