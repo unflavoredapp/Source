@@ -67,6 +67,26 @@ def _save_state(root: Path, data: dict) -> None:
     tmp.replace(path)
 
 
+def _ipa_bundle(artifact: Path) -> str:
+    try:
+        import plistlib
+        import zipfile
+
+        with zipfile.ZipFile(artifact) as archive:
+            names = [
+                name for name in archive.namelist()
+                if name.startswith("Payload/") and name.endswith(".app/Info.plist") and name.count("/") == 2
+            ]
+            if not names:
+                return ""
+            info = plistlib.loads(archive.read(names[0]))
+    except Exception:
+        return ""
+    if not isinstance(info, dict):
+        return ""
+    return str(info.get("CFBundleIdentifier") or "").strip()
+
+
 def _platform_label(meta: dict, artifact: Path) -> str:
     labeled = ipa_platform_label(artifact)
     if labeled:
@@ -196,8 +216,12 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
     job_id = str(job.get("id") or "")
     artifact = _artifacts_dir() / f"{job_id}.ipa"
     size = artifact.stat().st_size
-    adam = "".join(ch for ch in str(meta.get("adamId") or "") if ch.isdigit())
+    adam = str(meta.get("adamId") or "").strip()
+    if not adam.lower().startswith("tf-"):
+        adam = "".join(ch for ch in adam if ch.isdigit())
     version = str(meta.get("versionString") or "").strip()
+    if not version and str(meta.get("decryptVia") or "").strip().lower() == "testflight":
+        version = "TestFlight beta"
     lock = channel_cache.upload_lock(adam, version) if adam and version else None
     if lock:
         lock.acquire()
@@ -221,7 +245,7 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
             fallback=str(meta.get("fileName") or artifact.name),
             platform=platform,
         )
-        bundle_id = str(meta.get("bundleId") or "").strip()
+        bundle_id = str(meta.get("bundleId") or "").strip() or _ipa_bundle(artifact)
         store_url = str(meta.get("storeUrl") or "").strip()
         if adam and not store_url:
             store_url = f"https://apps.apple.com/app/id{adam}"

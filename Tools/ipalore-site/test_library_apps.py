@@ -164,6 +164,23 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertNotIn("2026.11.01", found)
         self.assertEqual(found["2026.12.14"]["file"], "/files/coreview-mislabeled.ipa")
 
+    def test_channel_upload_without_a_beta_name_still_lists_the_testflight_job(self) -> None:
+        info = {"bundleId": "com.zerodivide.iris", "version": "1.0.0", "platform": "iphone"}
+        with mock.patch.object(app_server, "_library_ipa_info", return_value=info), mock.patch.object(
+            app_server, "_testflight_job_matches", return_value=True
+        ):
+            row = app_server._prepare_library_row({
+                "title": "Iris_for_YouTube-[iFetch_Bot]",
+                "name": "Iris_for_YouTube-[iFetch_Bot].ipa",
+                "size": 165992421,
+                "file": "/files/iris.ipa",
+            })
+        self.assertEqual(row["bundleId"], "com.zerodivide.iris")
+        self.assertEqual(row["version"], "TestFlight beta")
+        self.assertEqual(row["platform"], "iphone")
+        self.assertTrue(row["testflight"])
+        self.assertEqual(app_server._library_platform(row), "iphone")
+
     def test_title_search_skips_apple_testflight_for_a_beta(self) -> None:
         payload = {
             "results": [

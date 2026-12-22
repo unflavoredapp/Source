@@ -370,7 +370,13 @@ def platform_from_text(text: str) -> str:
         or "platform=appletv" in raw
     ):
         return "appletv"
-    if raw.startswith("vision ") or raw.startswith("/vision ") or "platform=vision" in raw:
+    if (
+        raw.startswith("vision ")
+        or raw.startswith("/vision ")
+        or raw.startswith("/tf vision")
+        or raw.startswith("tf vision")
+        or "platform=vision" in raw
+    ):
         return "visionos"
     if raw.startswith("ipad ") or raw.startswith("/ipad ") or "platform=ipad" in raw:
         return "ipad"
@@ -439,6 +445,23 @@ def ipa_cryptid(path: Path) -> int | None:
             return struct.unpack_from("<I", data, offset + 16)[0]
         offset += cmdsize
     return 0
+
+
+def _ipa_bundle_id(path: Path) -> str:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = [
+                name for name in archive.namelist()
+                if name.startswith("Payload/") and name.endswith(".app/Info.plist") and name.count("/") == 2
+            ]
+            if not names:
+                return ""
+            info = plistlib.loads(archive.read(names[0]))
+    except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError):
+        return ""
+    if not isinstance(info, dict):
+        return ""
+    return str(info.get("CFBundleIdentifier") or "").strip()
 
 
 def ipa_platform_label(path: Path) -> str:
@@ -1695,6 +1718,9 @@ class StoreBot:
             if cmd == "/tf" and re.search(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", query, re.I):
                 tf_platform = "appletv"
                 query = re.sub(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", " ", query, flags=re.I).strip()
+            elif cmd == "/tf" and re.search(r"(?:^|\s)(?:vision|visionos)(?:\s|$)", query, re.I):
+                tf_platform = "visionos"
+                query = re.sub(r"(?:^|\s)(?:vision|visionos)(?:\s|$)", " ", query, flags=re.I).strip()
             invite = _TESTFLIGHT_RE.search(query)
             if cmd == "/tf" or invite:
                 if not invite:
@@ -1703,7 +1729,7 @@ class StoreBot:
                 self._start_testflight(
                     chat,
                     invite.group(0),
-                    platform=tf_platform if cmd == "/tf" else "iphone",
+                    platform=tf_platform,
                 )
                 return
             adam = resolve_store_adam(query)
@@ -2708,6 +2734,9 @@ class StoreBot:
                 if not str(card.get("trackName") or "").strip():
                     card["trackName"] = name
             card["testflightInvite"] = invite_url
+            card["version"] = "TestFlight beta"
+            if not str(card.get("bundleId") or "").strip():
+                card["bundleId"] = _ipa_bundle_id(deliver)
             self._deliver(
                 chat,
                 deliver,
@@ -3071,6 +3100,10 @@ class StoreBot:
                             file_name=display,
                             source=deliver,
                             caption=card_caption,
+                            title=app_name,
+                            version=version,
+                            bundle_id=bundle_id,
+                            track_id=adam if str(adam).isdigit() else "",
                         )
                     except Exception as exc:  # noqa: BLE001 — the channel upload already succeeded
                         print(f"website publish failed: {exc}", flush=True)

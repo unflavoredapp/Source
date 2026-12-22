@@ -681,7 +681,10 @@ public enum TFAPI {
         var chosen = ""
         for platform in platforms {
             let name = (platform["name"] as? String)?.lowercased() ?? ""
-            let matched = (name == target) || (target == "ios" && name.contains("ios"))
+            let matched = (name == target)
+                || (target == "ios" && name.contains("ios"))
+                || ((target == "visionos" || target == "vision") && (name == "xros" || name.contains("vision")))
+                || ((target == "appletv" || target == "tvos") && name.contains("tv"))
             guard matched else { continue }
             guard let build = platform["build"] as? [String: Any] else { continue }
             if let expired = build["expired"] as? Bool, expired { continue }
