@@ -354,7 +354,14 @@ def branded_ipa_name(*, app_name: str, version: str, fallback: str, platform: st
 def platform_from_text(text: str) -> str:
     """tvOS or visionOS when the link or inline query asks for that build."""
     raw = str(text or "").strip().lower()
-    if raw.startswith("tv ") or raw.startswith("/tv ") or "platform=tv" in raw or "platform=appletv" in raw:
+    if (
+        raw.startswith("tv ")
+        or raw.startswith("/tv ")
+        or raw.startswith("/tf tv")
+        or raw.startswith("tf tv")
+        or "platform=tv" in raw
+        or "platform=appletv" in raw
+    ):
         return "appletv"
     if raw.startswith("vision ") or raw.startswith("/vision ") or "platform=vision" in raw:
         return "visionos"
@@ -1537,7 +1544,20 @@ class StoreBot:
                 self._start_named_version(chat, adam, version, platform=platform)
                 return
             if cmd == "/tf":
-                self._start_download(chat, adam, country=extract_country_code(query), source_url=query, platform=platform)
+                tf_platform = "appletv" if re.search(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", query, re.I) else platform
+                query = re.sub(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", " ", query, flags=re.I).strip()
+                adam = resolve_store_adam(query) or adam
+                if tf_platform == "appletv":
+                    self.emit(Outgoing(chat, "Listing tvOS versions…"))
+                    self._offer_versions(
+                        chat,
+                        adam,
+                        country=extract_country_code(query),
+                        source_url=query,
+                        platform="appletv",
+                    )
+                    return
+                self._start_download(chat, adam, country=extract_country_code(query), source_url=query, platform=tf_platform)
                 return
             label = {"appletv": "tvOS", "visionos": "visionOS", "ipad": "iPadOS", "watchos": "watchOS"}.get(platform, "iOS")
             self.emit(Outgoing(chat, f"Listing {label} versions…"))

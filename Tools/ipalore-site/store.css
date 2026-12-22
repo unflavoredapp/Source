@@ -300,9 +300,30 @@ button, input { font: inherit; }
 .crumbs a[aria-label="Home"] svg { width: 20px; height: 20px; }
 .crumbs .here { color: #d1d1d6; }
 
+.os-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px var(--pad) 2px;
+}
+.os-pick a {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 7px 12px;
+  text-decoration: none;
+  color: #f2f2f7;
+  font-size: 13px;
+  background: #161618;
+}
+.os-pick a.on {
+  background: #f2f2f7;
+  color: #111;
+  border-color: #f2f2f7;
+}
+
 .chips {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   padding: 10px var(--pad) 6px;
 }
@@ -1046,7 +1067,8 @@ button.download { width: 100%; border: 0; cursor: pointer; }
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 1080px; margin: 0 auto; }
   .chips, .recent-grid, .facts, .meta, .shots { max-width: 1080px; margin-left: auto; margin-right: auto; }
   .recent-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); max-width: 760px; }
-  .chips { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .chips { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .os-pick { max-width: 1080px; margin-left: auto; margin-right: auto; }
   .shots img { height: 340px; }
   .shots-skel { min-height: 362px; }
   .home .hero { padding-top: 48px; }

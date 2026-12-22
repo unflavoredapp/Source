@@ -1,12 +1,28 @@
 (function () {
-  var CATEGORIES = [
-    "Entertainment", "Productivity", "Business", "Music", "Finance",
-    "Education", "Photo & Video", "Social Networking", "Lifestyle", "Utilities",
-    "Shopping", "Navigation", "Travel", "Sports", "Food & Drink",
-    "Health & Fitness", "News", "Reference", "Catalogs", "Books",
-    "Medical", "Developer Tools", "Graphics & Design", "Weather", "Magazines & Newspapers"
+  var GENRE_GROUPS = [
+    { name: "Work", genres: ["Business", "Productivity", "Finance"] },
+    { name: "Tools", genres: ["Developer Tools", "Utilities", "Reference", "Weather"] },
+    { name: "Media", genres: ["Music", "Photo & Video", "Entertainment", "News", "Magazines & Newspapers", "Books", "Book"] },
+    { name: "Social", genres: ["Social Networking"] },
+    { name: "Life", genres: ["Lifestyle", "Sports", "Health & Fitness", "Travel", "Food & Drink", "Shopping", "Medical", "Education"] },
+    { name: "Games", genres: ["Games"] }
+  ];
+  var OS_OPTIONS = [
+    { id: "iphone", label: "iOS" },
+    { id: "appletv", label: "tvOS" },
+    { id: "visionos", label: "visionOS" },
+    { id: "ipad", label: "iPadOS" },
+    { id: "watchos", label: "watchOS" },
+    { id: "testflight", label: "TestFlight" }
   ];
   var CATEGORY_SYMBOLS = {
+    "Work": "M9 7V5h6v2M4 7h16v12H4zm0 5h16",
+    "Tools": "M14.5 6.5a3.5 3.5 0 0 0-4.7 4.2L4 16.5 7.5 20l5.8-5.8a3.5 3.5 0 0 0 4.2-4.7l-2.2 2.2-1.8-1.8z",
+    "Media": "M4 8h4l2-2h4l2 2h4v11H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+    "Social": "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-3 2.5-5 5-5s5 2 5 5M11 19c.4-2.2 2.2-4 5-4s4.6 1.8 5 4",
+    "Life": "M12 20s-7-4.4-7-9.2C5 8 6.8 6.4 9 6.4c1.3 0 2.4.6 3 1.6.6-1 1.7-1.6 3-1.6 2.2 0 4 1.6 4 4.4C19 15.6 12 20 12 20z",
+    "Games": "M6 10h4M8 8v4M15 11h.01M17 13h.01M7 7h10a4 4 0 0 1 4 4v2a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-2a4 4 0 0 1 4-4z",
+    "Other": "M5 5h14v14H5z",
     "Entertainment": "M4 7h16v10H4zM9 17v2h6v-2",
     "Productivity": "M5 6h14v12H5zM8 10h8M8 14h5",
     "Business": "M9 7V5h6v2M4 7h16v12H4zm0 5h16",
@@ -119,17 +135,45 @@
   function genreKey(value) {
     return String(value || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim();
   }
+  function genreGroup(genre) {
+    var key = genreKey(genre);
+    if (!key) return "Other";
+    for (var i = 0; i < GENRE_GROUPS.length; i++) {
+      var group = GENRE_GROUPS[i];
+      for (var j = 0; j < group.genres.length; j++) {
+        if (genreKey(group.genres[j]) === key) return group.name;
+      }
+    }
+    if (GENRE_GROUPS.some(function (group) { return genreKey(group.name) === key; })) return genre;
+    return "Other";
+  }
+  function appsQuery(next) {
+    next = next || {};
+    var query = [];
+    var os = Object.prototype.hasOwnProperty.call(next, "os") ? next.os : (params().get("os") || "");
+    var genre = Object.prototype.hasOwnProperty.call(next, "genre") ? next.genre : (params().get("genre") || "");
+    var q = Object.prototype.hasOwnProperty.call(next, "q") ? next.q : (params().get("q") || "");
+    var page = next.page;
+    if (os) query.push("os=" + encodeURIComponent(os));
+    if (genre) query.push("genre=" + encodeURIComponent(genre));
+    if (q) query.push("q=" + encodeURIComponent(q));
+    if (page && page > 1) query.push("page=" + encodeURIComponent(page));
+    return "/apps" + (query.length ? "?" + query.join("&") : "");
+  }
   function matchesQuery(app, q) {
     if (!q) return true;
-    var blob = [app.title, app.name, app.version, app.bundleId, app.seller, app.genre, app.trackId].join(" ").toLowerCase();
+    var blob = [app.title, app.name, app.version, app.bundleId, app.seller, app.genre, app.trackId, platformLabel(appPlatform(app)) || "iOS"].join(" ").toLowerCase();
     return blob.indexOf(q) >= 0;
   }
   function filtered() {
     var q = (params().get("q") || "").trim().toLowerCase();
     var genre = params().get("genre") || "";
     var want = genreKey(genre);
+    var os = uiPlatform(params().get("os") || "");
+    var wantOs = params().get("os") ? os : "";
     return apps.filter(function (app) {
-      if (want && genreKey(app.genre) !== want) return false;
+      if (wantOs && appPlatform(app) !== wantOs) return false;
+      if (want && genreKey(genreGroup(app.genre)) !== want && genreKey(app.genre) !== want) return false;
       return matchesQuery(app, q);
     });
   }
@@ -232,27 +276,49 @@
     var slice = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
     var genre = params().get("genre") || "";
     var q = params().get("q") || "";
+    var os = params().get("os") || "";
+    var osLabel = os ? (platformLabel(os) || "iOS") : "";
     var crumbs = $("crumbs");
     if (crumbs) {
       crumbs.innerHTML =
         "<a href=\"/\" aria-label=\"Home\">" + HOME_ICON + "</a><span>›</span>" +
         "<a href=\"/apps\">Applications</a>" +
+        (osLabel ? "<span>›</span>" + (genre || q ? "<a href=\"" + esc(appsQuery({ os: os, genre: "", q: "", page: 1 })) + "\">" + esc(osLabel) + "</a>" : "<span class=\"here\">" + esc(osLabel) + "</span>") : "") +
         (genre ? "<span>›</span><span class=\"here\">" + esc(genre) + "</span>" : "") +
         (q ? "<span>›</span><span class=\"here\">" + esc(q) + "</span>" : "");
+    }
+    var osPick = $("osPick");
+    if (osPick) {
+      var present = {};
+      apps.forEach(function (app) { present[appPlatform(app)] = true; });
+      var osLinks = [{ id: "", label: "All" }].concat(OS_OPTIONS.filter(function (opt) { return present[opt.id]; }));
+      osPick.hidden = osLinks.length <= 2 && !os;
+      osPick.innerHTML = osLinks.map(function (opt) {
+        var href = appsQuery({ os: opt.id, genre: genre, q: q, page: 1 });
+        var on = (opt.id || "") === os ? " class=\"on\"" : "";
+        return "<a href=\"" + esc(href) + "\"" + on + ">" + esc(opt.label) + "</a>";
+      }).join("");
     }
     var chips = $("chips");
     if (chips) {
       chips.hidden = !!genre || !!q;
-      chips.innerHTML = CATEGORIES.map(function (name) {
-        var href = "/apps?genre=" + encodeURIComponent(name);
-        return "<a href=\"" + href + "\">" + categorySymbol(name) + "<span>" + esc(name) + "</span></a>";
+      var pool = apps.filter(function (app) { return !os || appPlatform(app) === uiPlatform(os); });
+      var groups = {};
+      pool.forEach(function (app) {
+        var name = genreGroup(app.genre);
+        groups[name] = (groups[name] || 0) + 1;
+      });
+      var names = GENRE_GROUPS.map(function (group) { return group.name; }).concat(["Other"]);
+      chips.innerHTML = names.filter(function (name) { return groups[name]; }).map(function (name) {
+        var href = appsQuery({ os: os, genre: name, q: "", page: 1 });
+        return "<a href=\"" + esc(href) + "\">" + categorySymbol(name) + "<span>" + esc(name) + "</span></a>";
       }).join("");
     }
     var grid = $("grid");
     var empty = $("empty");
     if (grid) {
       grid.innerHTML = slice.map(function (app) {
-        var meta = [app.version, agoShort(app.date)].filter(Boolean).join(" • ");
+        var meta = [app.version, platformLabel(appPlatform(app)) || "iOS", agoShort(app.date)].filter(Boolean).join(" • ");
         return (
           "<a class=\"card\" href=\"" + esc(appHref(app)) + "\">" +
             iconTag(app) +
@@ -278,11 +344,7 @@
   }
 
   function pageHref(page) {
-    var next = params();
-    if (page <= 1) next.delete("page");
-    else next.set("page", String(page));
-    var query = next.toString();
-    return "/apps" + (query ? "?" + query : "");
+    return appsQuery({ page: page });
   }
 
   function renderApp() {
@@ -302,7 +364,7 @@
       crumbs.innerHTML =
         "<a href=\"/\" aria-label=\"Home\">" + HOME_ICON + "</a><span>›</span>" +
         "<a href=\"/apps\">Applications</a>" +
-        (genre ? "<span>›</span><a href=\"/apps?genre=" + encodeURIComponent(genre) + "\">" + esc(genre) + "</a>" : "") +
+        (genre ? "<span>›</span><a href=\"" + esc(appsQuery({ genre: genreGroup(genre), os: "", q: "", page: 1 })) + "\">" + esc(genreGroup(genre)) + "</a>" : "") +
         "<span>›</span><span class=\"here\">" + esc(app.title || "App") + "</span>";
     }
     var startPlatform = appPlatform(app);
@@ -483,6 +545,7 @@
     if (plat === "ipad") return "iPadOS";
     if (plat === "watchos") return "watchOS";
     if (plat === "testflight") return "TestFlight";
+    if (plat === "iphone") return "iOS";
     return "";
   }
 
@@ -1296,44 +1359,55 @@
 
   var versionState = { query: "", versions: [], selected: "", platform: "iphone" };
   var requestPlatform = "iphone";
+  var testflightOs = "iphone";
 
   function requestPlatformValue() {
-    return requestPlatform === "testflight" ? "iphone" : downloadPlatform(requestPlatform);
+    if (requestPlatform === "testflight") return downloadPlatform(testflightOs);
+    return downloadPlatform(requestPlatform);
   }
 
   function paintRequestPlatform() {
     paintPlatformPick($("platformPick"), requestPlatform, function (platform) {
       requestPlatform = platform || "iphone";
       paintRequestPlatform();
-      var input = $("requestUrl");
-      var example = $("requestExample");
-      var label = document.querySelector("label[for='requestUrl']");
-      if (requestPlatform === "testflight") {
-        if (label) label.textContent = "TestFlight link";
-        if (input) input.placeholder = "https://testflight.apple.com/join/…";
-        if (example) example.textContent = "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID";
-      } else if (requestPlatform === "appletv") {
-        if (label) label.textContent = "Apple TV app";
-        if (input) input.placeholder = "Youtube";
-        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
-      } else if (requestPlatform === "visionos") {
-        if (label) label.textContent = "Vision Pro app";
-        if (input) input.placeholder = "Youtube";
-        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
-      } else if (requestPlatform === "ipad") {
-        if (label) label.textContent = "iPad app";
-        if (input) input.placeholder = "App Store link or name";
-        if (example) example.textContent = "Example: an iPad App Store link or app name";
-      } else if (requestPlatform === "watchos") {
-        if (label) label.textContent = "Apple Watch app";
-        if (input) input.placeholder = "App Store link or name";
-        if (example) example.textContent = "Example: a Watch App Store link or app name";
-      } else {
-        if (label) label.textContent = "App Store URL";
-        if (input) input.placeholder = "Youtube";
-        if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
-      }
     });
+    var input = $("requestUrl");
+    var example = $("requestExample");
+    var label = document.querySelector("label[for='requestUrl']");
+    var tfOs = $("testflightOs");
+    if (tfOs) tfOs.hidden = requestPlatform !== "testflight";
+    if (tfOs) {
+      tfOs.querySelectorAll("button").forEach(function (button) {
+        button.classList.toggle("on", (button.getAttribute("data-tf-os") || "iphone") === testflightOs);
+      });
+    }
+    if (requestPlatform === "testflight") {
+      if (label) label.textContent = testflightOs === "appletv" ? "TestFlight tvOS link" : "TestFlight link";
+      if (input) input.placeholder = "https://testflight.apple.com/join/…";
+      if (example) example.textContent = testflightOs === "appletv"
+        ? "Example: a TestFlight invite for an Apple TV beta"
+        : "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID";
+    } else if (requestPlatform === "appletv") {
+      if (label) label.textContent = "Apple TV app";
+      if (input) input.placeholder = "Youtube";
+      if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+    } else if (requestPlatform === "visionos") {
+      if (label) label.textContent = "Vision Pro app";
+      if (input) input.placeholder = "Youtube";
+      if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+    } else if (requestPlatform === "ipad") {
+      if (label) label.textContent = "iPad app";
+      if (input) input.placeholder = "App Store link or name";
+      if (example) example.textContent = "Example: an iPad App Store link or app name";
+    } else if (requestPlatform === "watchos") {
+      if (label) label.textContent = "Apple Watch app";
+      if (input) input.placeholder = "App Store link or name";
+      if (example) example.textContent = "Example: a Watch App Store link or app name";
+    } else {
+      if (label) label.textContent = "App Store URL";
+      if (input) input.placeholder = "Youtube";
+      if (example) example.textContent = "Example: https://apps.apple.com/us/app/youtube/id544007664";
+    }
   }
 
   function requestVersionNote(row) {
@@ -1492,6 +1566,16 @@
     if (input && preset) input.value = preset;
     paintRequestStatus();
     paintRequestPlatform();
+    var tfOs = $("testflightOs");
+    if (tfOs && !tfOs.getAttribute("data-bound")) {
+      tfOs.setAttribute("data-bound", "1");
+      tfOs.querySelectorAll("button").forEach(function (button) {
+        button.addEventListener("click", function () {
+          testflightOs = button.getAttribute("data-tf-os") || "iphone";
+          paintRequestPlatform();
+        });
+      });
+    }
     if (!form) return;
     form.addEventListener("submit", function (event) {
       event.preventDefault();

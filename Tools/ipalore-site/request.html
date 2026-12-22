@@ -6,7 +6,7 @@
   <title>Request Decrypt IPA — ipaLore</title>
   <meta name="theme-color" content="#121212">
   <link rel="icon" href="/ipalore-icon.png" type="image/png">
-  <link rel="stylesheet" href="/store.css?v=35">
+  <link rel="stylesheet" href="/store.css?v=37">
 </head>
 <body data-page="request">
   <header class="top">
@@ -27,6 +27,10 @@
         <button type="button" data-platform="ipad" data-icon="1"><img class="ui-icon" src="/icons/ipad.png?v=1" alt="" aria-hidden="true">iPadOS</button>
         <button type="button" data-platform="watchos" data-icon="1"><img class="ui-icon" src="/icons/watch.png?v=1" alt="" aria-hidden="true">watchOS</button>
         <button type="button" data-platform="testflight" data-icon="1"><img class="ui-icon" src="/icons/open.png?v=1" alt="" aria-hidden="true">TestFlight</button>
+      </div>
+      <div class="platform-pick" id="testflightOs" role="group" aria-label="TestFlight platform" hidden>
+        <button type="button" data-tf-os="iphone" class="on">iOS</button>
+        <button type="button" data-tf-os="appletv">tvOS</button>
       </div>
       <label for="requestUrl">App Store URL</label>
       <input id="requestUrl" name="url" type="text" placeholder="Youtube" autocomplete="off" spellcheck="false">
@@ -65,12 +69,13 @@
         <li>Find the app on the site before you request a decrypt.</li>
         <li>I’ll never decrypt the same version twice, and a duplicate request gets no alert.</li>
         <li>Choose iOS, tvOS, visionOS, or TestFlight, then paste the link.</li>
+        <li>TestFlight tvOS betas use TestFlight, then tvOS, or pick tvOS and paste the invite.</li>
         <li>Paid apps are not supported. TestFlight links, App IDs, and Bundle IDs also work.</li>
         <li>Use <a href="https://t.me/iFetch_Bot" rel="noopener">@iFetch_Bot</a> for decrypted updates.</li>
       </ul>
     </section>
   </main>
   <div id="footer"></div>
-  <script src="/store.js?v=57"></script>
+  <script src="/store.js?v=61"></script>
 </body>
 </html>
