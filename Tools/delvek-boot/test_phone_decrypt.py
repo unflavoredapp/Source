@@ -189,6 +189,66 @@ class PhoneDecryptTests(unittest.TestCase):
             joined = " ".join(progress).lower()
             self.assertIn("appstorectl", joined)
 
+    def test_decrypt_testflight_queues_invite_without_encrypted_ipa(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            artifacts = root / "artifacts"
+            artifacts.mkdir()
+            dest = root / "out.ipa"
+            queued: dict = {}
+
+            def fake_web_decrypt(**kwargs):
+                queued.update(kwargs)
+                self.assertEqual(kwargs.get("decrypt_via"), "testflight")
+                self.assertEqual(kwargs.get("version_id"), "testflight")
+                self.assertEqual(kwargs.get("platform"), "appletv")
+                self.assertIn("testflight.apple.com/join/abcd1234", kwargs.get("testflight_invite") or "")
+                self.assertTrue(kwargs.get("vps_owned"))
+                return {"job": {"id": "job_tf"}}
+
+            state = {"n": 0}
+
+            def fake_get(job_id):
+                state["n"] += 1
+                if state["n"] == 1:
+                    return {
+                        "job": {
+                            "id": job_id,
+                            "status": "running",
+                            "phase": "ready_for_pull",
+                            "meta": {"readyForPull": True, "decryptVia": "testflight"},
+                        }
+                    }
+                (artifacts / f"{job_id}.ipa").write_bytes(b"PK\x03\x04" + b"d" * 120)
+                return {"job": {"id": job_id, "status": "completed", "phase": "uploaded"}}
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "STORE_BOT_AS_CODE": "DB-TEST01-00",
+                    "STORE_BOT_DECRYPT_API": "https://delvek.bot",
+                    "STORE_BOT_ARTIFACTS_DIR": str(artifacts),
+                },
+                clear=False,
+            ):
+                with mock.patch("delvek_boot.api.web_decrypt", side_effect=fake_web_decrypt):
+                    with mock.patch("delvek_boot.api.get_decrypt_job", side_effect=fake_get):
+                        with mock.patch.object(
+                            phone_decrypt, "request_pull", return_value={"ok": True}
+                        ):
+                            got = phone_decrypt.decrypt(
+                                "",
+                                dest,
+                                track_name="Beta",
+                                version_id="testflight",
+                                version_string="TestFlight beta",
+                                decrypt_via="testflight",
+                                testflight_invite="https://testflight.apple.com/join/abcd1234",
+                                platform="appletv",
+                            )
+            self.assertEqual(got, dest)
+            self.assertTrue(dest.is_file())
+
     def test_format_worker_status_two_lines(self) -> None:
         def fake_status(code=None):
             code = (code or "").upper()

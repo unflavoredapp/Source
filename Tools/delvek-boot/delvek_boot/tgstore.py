@@ -1546,25 +1546,20 @@ class StoreBot:
             if cmd == "/tf" and re.search(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", query, re.I):
                 tf_platform = "appletv"
                 query = re.sub(r"(?:^|\s)(?:tv|tvos|appletv)(?:\s|$)", " ", query, flags=re.I).strip()
+            invite = _TESTFLIGHT_RE.search(query)
+            if cmd == "/tf" or invite:
+                if not invite:
+                    self.emit(Outgoing(chat, "Send a TestFlight invite link."))
+                    return
+                self._start_testflight(
+                    chat,
+                    invite.group(0),
+                    platform=tf_platform if cmd == "/tf" else "iphone",
+                )
+                return
             adam = resolve_store_adam(query)
             if not adam:
                 self.emit(Outgoing(chat, "Could not find that app. Send an App Store link, App ID, Bundle ID, or TestFlight link."))
-                return
-            if version:
-                self._start_named_version(chat, adam, version, platform=tf_platform if cmd == "/tf" else platform)
-                return
-            if cmd == "/tf":
-                if tf_platform == "appletv":
-                    self.emit(Outgoing(chat, "Listing tvOS versions…"))
-                    self._offer_versions(
-                        chat,
-                        adam,
-                        country=extract_country_code(query),
-                        source_url=query,
-                        platform="appletv",
-                    )
-                    return
-                self._start_download(chat, adam, country=extract_country_code(query), source_url=query, platform=tf_platform)
                 return
             label = {"appletv": "tvOS", "visionos": "visionOS", "ipad": "iPadOS", "watchos": "watchOS"}.get(platform, "iOS")
             self.emit(Outgoing(chat, f"Listing {label} versions…"))
@@ -1745,11 +1740,14 @@ class StoreBot:
                 "Per-chat sessions are unused. Use /removeaccount to drop a pool Apple ID.",
             ))
             return
+        invite = _TESTFLIGHT_RE.search(text)
+        if invite:
+            self._start_testflight(chat, invite.group(0), platform=platform_from_text(text))
+            return
         adam = resolve_store_adam(text)
         if adam and (
             text.isdigit()
             or "apple.com" in text.lower()
-            or "testflight.apple.com" in text.lower()
             or _BUNDLE_RE.match(text)
         ):
             country = extract_country_code(text)
@@ -2488,6 +2486,57 @@ class StoreBot:
             f"No ready Apple ID for storefront {cc} "
             "(others may be cooling down). Add one with /addaccount or wait."
         )
+
+    def _start_testflight(self, chat: int, invite: str, *, platform: str = "iphone") -> None:
+        """Join the invite on the phone and decrypt that TestFlight build."""
+        if not self._check_decrypt_quota(chat):
+            return
+        phone_code = self._phone_code_for(chat)
+        if not phone_decrypt.available(phone_code):
+            self.emit(Outgoing(chat, "The decrypt phone is offline. TestFlight betas download on that phone."))
+            return
+        self.book.set_step(chat, "busy")
+        self.emit(Outgoing(chat, "Downloading the TestFlight build…"))
+        self._run(lambda: self._testflight_worker(chat, invite, platform=platform, phone_code=phone_code))
+
+    def _testflight_worker(self, chat: int, invite: str, *, platform: str, phone_code: str) -> None:
+        started_at = time.time()
+        name = "TestFlight beta"
+        try:
+            req = urllib.request.Request(
+                invite if invite.lower().startswith("http") else "https://" + invite,
+                headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                name = _beta_name_from_testflight_html(resp.read().decode("utf-8", errors="replace")) or name
+        except Exception:
+            pass
+        dest = self.out_dir / f"tf-{chat}-{int(started_at)}.ipa"
+        try:
+            deliver = phone_decrypt.decrypt(
+                "",
+                dest,
+                progress=lambda line: self.emit(Outgoing(chat, line)),
+                track_name=name,
+                version_id="testflight",
+                version_string="TestFlight beta",
+                decrypt_via="testflight",
+                testflight_invite=invite if invite.lower().startswith("http") else "https://" + invite,
+                platform=platform,
+                code=phone_code or None,
+            )
+            self._deliver(
+                chat,
+                deliver,
+                started_at=started_at,
+                adam="",
+                country="US",
+                card={"trackName": name, "bundleId": "", "platform": platform},
+            )
+        except Exception as exc:
+            self.emit(Outgoing(chat, f"TestFlight decrypt failed: {exc}"))
+        finally:
+            self.book.set_step(chat, "")
 
     def _start_download(
         self,

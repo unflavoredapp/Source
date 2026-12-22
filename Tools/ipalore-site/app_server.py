@@ -1234,14 +1234,46 @@ def resolve_request_app(query: str, platform: str = "iphone") -> dict:
     import delisted_apps
 
     platform = _download_platform(platform)
+    tf_match = _TESTFLIGHT_RE.search(query)
+    if tf_match:
+        invite = tf_match.group(0)
+        if not invite.lower().startswith("http"):
+            invite = "https://" + invite
+        name = "TestFlight beta"
+        try:
+            req = urllib.request.Request(invite, headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+            title = ""
+            meta = re.search(r'property="og:title"\s+content="([^"]+)"', html, re.I)
+            if not meta:
+                meta = re.search(r"<title>([^<]+)</title>", html, re.I)
+            if meta:
+                title = meta.group(1)
+            title = re.sub(r"\s*[-|]\s*TestFlight.*$", "", title, flags=re.I).strip()
+            title = re.sub(r"^Join the\s+", "", title, flags=re.I).strip()
+            title = re.sub(r"\s+beta$", "", title, flags=re.I).strip()
+            if title:
+                name = title
+        except (urllib.error.URLError, TimeoutError, OSError):
+            pass
+        code = re.search(r"join/([A-Za-z0-9]+)", invite, re.I)
+        return {
+            "adamId": code.group(1) if code else "testflight",
+            "bundleId": "",
+            "trackName": name,
+            "artworkUrl": "",
+            "platform": platform,
+            "testflightInvite": invite,
+            "versions": [{
+                "versionString": "TestFlight beta",
+                "versionId": "testflight",
+                "releaseDate": "",
+                "isCurrent": True,
+            }],
+        }
     adam_id = _adam_id_from_query(query)
     resolved = bool(adam_id)
-    tf_match = _TESTFLIGHT_RE.search(query)
-    if not adam_id and tf_match:
-        adam_id = _adam_from_testflight(tf_match.group(0))
-        resolved = bool(adam_id)
-        if not adam_id:
-            raise ValueError("Could not find that TestFlight app.")
     delisted_hit = False
     if adam_id:
         result = _itunes_result_by_id(adam_id)
@@ -1427,6 +1459,8 @@ def queue_owner_decrypt(app: dict) -> dict:
         "versionString": app.get("versionString") or "",
         "versionId": app.get("versionId") or "",
         "platform": _download_platform(app.get("platform")),
+        "decryptVia": "testflight" if app.get("testflightInvite") else None,
+        "testflightInvite": app.get("testflightInvite") or "",
     }).encode()
     req = urllib.request.Request(
         DECRYPT_API.rstrip("/") + "/v1/web/decrypt",
@@ -1483,6 +1517,8 @@ def submit_decrypt_request(user: dict, query: str, version_id: str = "", platfor
         app["versionId"] = chosen["versionId"]
         app["versionString"] = chosen["versionString"]
         app["platform"] = platform
+        if app.get("testflightInvite"):
+            app["versionId"] = "testflight"
         queued = queue_owner_decrypt(app)
     except ValueError as exc:
         return 400, {"error": str(exc), "freeDecryptsLeft": left, "unlimited": unlimited, "botAvailable": True}
@@ -1514,7 +1550,14 @@ def _owned_request(user: dict, request_id: str) -> dict:
 
 
 def _resolve_retry_version(item: dict) -> dict:
-    query = str(item.get("adamId") or item.get("query") or item.get("trackName") or "").strip()
+    invite = str(item.get("testflightInvite") or "").strip()
+    stored_query = str(item.get("query") or "").strip()
+    if invite:
+        query = invite
+    elif _TESTFLIGHT_RE.search(stored_query):
+        query = stored_query
+    else:
+        query = str(item.get("adamId") or stored_query or item.get("trackName") or "").strip()
     if not query:
         raise ValueError("This request has no app to push.")
     app = resolve_request_app(query, item.get("platform") or "iphone")
@@ -1781,6 +1824,7 @@ def guest_request_version(
                 "versionString": chosen_row["versionString"],
                 "platform": platform,
                 "appId": "",
+                "testflightInvite": resolved.get("testflightInvite") or "",
             }
             library = {
                 "bundleId": chosen["bundleId"],
@@ -1790,7 +1834,7 @@ def guest_request_version(
             }
     except ValueError as exc:
         return 400, {"error": str(exc)}
-    ready = _decrypted_versions(library, platform).get(chosen["versionString"]) or {}
+    ready = {} if chosen.get("testflightInvite") else (_decrypted_versions(library, platform).get(chosen["versionString"]) or {})
     if ready.get("file"):
         return 200, {
             "ok": True,
@@ -1841,6 +1885,7 @@ def guest_request_version(
             "versionId": chosen["versionId"],
             "versionString": chosen["versionString"],
             "platform": platform,
+            "testflightInvite": chosen.get("testflightInvite") or "",
             "status": "waiting",
             "at": now,
             "jobId": "",
@@ -2445,6 +2490,7 @@ def act_on_app_version(user: dict, app_id: str, version_id: str, platform: str =
             "versionId": chosen["versionId"],
             "versionString": chosen["versionString"],
             "platform": platform,
+            "testflightInvite": str(chosen.get("testflightInvite") or ""),
             "status": "waiting",
             "at": int(time.time()),
             "jobId": "",
@@ -2529,6 +2575,7 @@ def decide_decrypt_approval(request_id: str, approve: bool) -> tuple:
                 "versionString": str(row.get("versionString") or ""),
                 "versionId": str(row.get("versionId") or ""),
                 "platform": _download_platform(row.get("platform")),
+                "testflightInvite": str(row.get("testflightInvite") or ""),
             }
             user_id = int(row.get("userId") or 0)
     finally:
@@ -2596,6 +2643,7 @@ def admin_version_lookup(query: str, platform: str = "iphone") -> tuple:
             "trackName": app["trackName"],
             "artworkUrl": app["artworkUrl"],
             "bundleId": app["bundleId"],
+            "testflightInvite": app.get("testflightInvite") or "",
         },
         "versions": versions,
     }
@@ -2624,6 +2672,7 @@ def admin_push_decrypt(query: str, version_id: str, platform: str = "iphone") ->
         "versionString": chosen_row.get("versionString") or "",
         "versionId": chosen_row.get("versionId") or "",
         "platform": platform,
+        "testflightInvite": app.get("testflightInvite") or "",
     })
     return 200, {
         "ok": True,
@@ -2659,6 +2708,7 @@ def add_decrypt_request(
         "platform": _download_platform(app.get("platform")),
         "adamId": str(app.get("adamId") or ""),
         "appId": str(app.get("appId") or ""),
+        "testflightInvite": str(app.get("testflightInvite") or ""),
         "size": int(app.get("size") or 0),
     }
     handle = _login_locked()

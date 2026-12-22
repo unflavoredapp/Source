@@ -1337,6 +1337,7 @@ enum UnLAPIClient {
         var trackName: String?
         var versionString: String?
         var versionId: String?
+        var platform: String?
         var artworkUrl: String?
         /// Absolute URL for a VPS-hosted encrypted IPA (phone decrypt-only).
         var encryptedIpaUrl: String?
@@ -1346,6 +1347,7 @@ enum UnLAPIClient {
         var vpsOwned: Bool?
         /// ``appstorectl`` → jailbreak install+export; VPS Library pull (no VPS encrypted IPA).
         var decryptVia: String?
+        var testflightInvite: String?
         var libraryPath: String?
         var fileName: String?
         var fileBytes: Int?

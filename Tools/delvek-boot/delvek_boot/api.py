@@ -509,6 +509,8 @@ def web_decrypt(
     encrypted_ipa_url: str | None = None,
     vps_owned: bool = False,
     decrypt_via: str | None = None,
+    testflight_invite: str | None = None,
+    platform: str | None = None,
 ) -> dict[str, Any]:
     code = (as_code or config.get_as_code() or "").strip()
     if not code:
@@ -526,10 +528,16 @@ def web_decrypt(
     }
     if via:
         body["decryptVia"] = via
+    invite = (testflight_invite or "").strip()
+    if invite:
+        body["testflightInvite"] = invite
+    plat = (platform or "").strip().lower()
+    if plat:
+        body["platform"] = plat
     if encrypted_ipa_url:
         body["encryptedIpaUrl"] = encrypted_ipa_url
-    # AppStoreCTL + FairPlay phone paths both deliver via VPS Library pull.
-    if vps_owned or encrypted_ipa_url or via in ("appstorectl", "ctl", "jb"):
+    # AppStoreCTL, TestFlight, and FairPlay phone paths deliver via VPS Library pull.
+    if vps_owned or encrypted_ipa_url or via in ("appstorectl", "ctl", "jb", "testflight", "tf"):
         body["vpsOwned"] = True
         body["delivery"] = "vps"
     data = json.dumps(body).encode("utf-8")

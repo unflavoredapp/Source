@@ -128,37 +128,66 @@ class PlatformRequestTest(unittest.TestCase):
         self.assertEqual(app["versions"][0]["versionId"], "latest")
 
     def test_testflight_link_resolves_before_versions(self) -> None:
-        versions = [{"versionString": "21.50.4", "versionId": "1", "isCurrent": True}]
-        with mock.patch.object(app_server, "_adam_from_testflight", return_value="544007664") as resolved, mock.patch.object(
-            app_server, "_itunes_result_by_id", return_value=YOUTUBE
-        ), mock.patch.object(app_server, "_store_versions", return_value=versions):
-            app = app_server.resolve_request_app("https://testflight.apple.com/join/abcd1234", "testflight")
-        resolved.assert_called_once()
-        self.assertEqual(app["adamId"], "544007664")
+        html = '<meta property="og:title" content="Join the Aeyo beta" />'
+
+        class Resp:
+            def read(self):
+                return html.encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(app_server.urllib.request, "urlopen", return_value=Resp()), mock.patch.object(
+            app_server, "_store_versions"
+        ) as listed:
+            app = app_server.resolve_request_app("https://testflight.apple.com/join/abcd1234", "iphone")
+        listed.assert_not_called()
+        self.assertEqual(app["trackName"], "Aeyo")
+        self.assertEqual(app["testflightInvite"], "https://testflight.apple.com/join/abcd1234")
+        self.assertEqual(app["versions"][0]["versionId"], "testflight")
         self.assertEqual(app["platform"], "iphone")
 
     def test_testflight_tvos_uses_appletv_versions(self) -> None:
-        tv_versions = [{"versionString": "4.51.08", "versionId": "882130306"}]
-        with mock.patch.object(app_server, "_adam_from_testflight", return_value="544007664"), mock.patch.object(
-            app_server, "_itunes_result_by_id", return_value=YOUTUBE
-        ), mock.patch.object(app_server, "_store_versions", return_value=tv_versions) as listed:
+        html = '<meta property="og:title" content="Join the CoreView for IP Cameras beta" />'
+
+        class Resp:
+            def read(self):
+                return html.encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(app_server.urllib.request, "urlopen", return_value=Resp()), mock.patch.object(
+            app_server, "_store_versions"
+        ) as listed:
             app = app_server.resolve_request_app("https://testflight.apple.com/join/abcd1234", "appletv")
-        listed.assert_called_once_with("544007664", "appletv")
+        listed.assert_not_called()
         self.assertEqual(app["platform"], "appletv")
-        self.assertEqual(app["versions"][0]["versionString"], "4.51.08")
+        self.assertEqual(app["versions"][0]["versionString"], "TestFlight beta")
 
     def test_testflight_falls_back_to_tvos_when_ios_history_is_empty(self) -> None:
-        def versions(_adam, platform="iphone"):
-            if platform == "appletv":
-                return [{"versionString": "1.2.0", "versionId": "9001"}]
-            return []
+        html = '<title>Join the TV Beta beta - TestFlight</title>'
 
-        with mock.patch.object(app_server, "_adam_from_testflight", return_value="123456789"), mock.patch.object(
-            app_server, "_itunes_result_by_id", return_value={"trackId": 123456789, "trackName": "TV Beta", "bundleId": "com.example.tv", "price": 0}
-        ), mock.patch.object(app_server, "_store_versions", side_effect=versions):
-            app = app_server.resolve_request_app("https://testflight.apple.com/join/tvbeta", "testflight")
-        self.assertEqual(app["platform"], "appletv")
-        self.assertEqual(app["versions"][0]["versionId"], "9001")
+        class Resp:
+            def read(self):
+                return html.encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(app_server.urllib.request, "urlopen", return_value=Resp()):
+            app = app_server.resolve_request_app("https://testflight.apple.com/join/tvbeta", "appletv")
+        self.assertEqual(app["trackName"], "TV Beta")
+        self.assertIn("tvbeta", app["testflightInvite"])
 
     def test_queue_sends_platform(self) -> None:
         captured = {}
@@ -188,6 +217,38 @@ class PlatformRequestTest(unittest.TestCase):
             })
         self.assertEqual(queued["jobId"], "job_tv")
         self.assertIn(b'"platform": "appletv"', captured["body"])
+
+    def test_queue_sends_testflight_invite(self) -> None:
+        captured = {}
+
+        class Resp:
+            def read(self):
+                return b'{"job":{"id":"job_tf"}}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_open(req, timeout=20):
+            captured["body"] = req.data
+            return Resp()
+
+        with mock.patch.object(app_server, "_owner_worker_code", return_value="OWNER"), mock.patch(
+            "urllib.request.urlopen", side_effect=fake_open
+        ):
+            queued = app_server.queue_owner_decrypt({
+                "adamId": "abcd1234",
+                "versionId": "testflight",
+                "versionString": "TestFlight beta",
+                "platform": "appletv",
+                "testflightInvite": "https://testflight.apple.com/join/abcd1234",
+            })
+        self.assertEqual(queued["jobId"], "job_tf")
+        self.assertIn(b'"decryptVia": "testflight"', captured["body"])
+        self.assertIn(b"testflight.apple.com/join/abcd1234", captured["body"])
+        self.assertNotIn(b'"decryptVia": null', captured["body"])
 
     def test_tvos_presentation_uses_apple_tv_screenshots(self) -> None:
         def fake_lookup(adam_id, entity="software"):

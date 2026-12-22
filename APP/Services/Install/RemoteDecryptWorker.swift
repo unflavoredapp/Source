@@ -663,9 +663,10 @@ final class RemoteDecryptWorker: ObservableObject {
             || decryptVia == "ctl"
             || decryptVia == "jb"
             || decryptVia == "jailbreak"
+        let wantsTestFlight = decryptVia == "testflight" || decryptVia == "tf"
         // CTL may omit evid (sentinel "ctl"); FairPlay / Store paths still require it.
         let versionId = versionIdRaw
-        if !wantsAppStoreCtl {
+        if !wantsAppStoreCtl && !wantsTestFlight {
             guard let versionId, !versionId.isEmpty, versionId != "ctl" else {
                 _ = await UnLAPIClient.patchJob(
                     id: jobId,
@@ -686,26 +687,32 @@ final class RemoteDecryptWorker: ObservableObject {
             if !label.isEmpty { return " \(label)" }
             return wantsAppStoreCtl ? " · AppStoreCTL" : ""
         }()
-        let vpsEncryptedURL = Self.resolveEncryptedIPAURL(job: job, jobId: jobId)
-        let vpsOwned = (job.meta?.vpsOwned == true) || (vpsEncryptedURL != nil) || wantsAppStoreCtl
+        // TestFlight jobs are vpsOwned for the Library pull, but the phone downloads the beta itself.
+        let vpsEncryptedURL = wantsTestFlight ? nil : Self.resolveEncryptedIPAURL(job: job, jobId: jobId)
+        let vpsOwned = (job.meta?.vpsOwned == true) || (vpsEncryptedURL != nil) || wantsAppStoreCtl || wantsTestFlight
         lastStatus = wantsAppStoreCtl
             ? "AppStoreCTL \(title)\(versionNote)…"
-            : (vpsOwned
-                ? "Decrypting VPS IPA \(title)\(versionNote)…"
-                : "Decrypting \(title)\(versionNote)…")
+            : (wantsTestFlight
+                ? "TestFlight \(title)\(versionNote)…"
+                : (vpsOwned
+                    ? "Decrypting VPS IPA \(title)\(versionNote)…"
+                    : "Decrypting \(title)\(versionNote)…"))
         notifyBackground(title: "Website decrypt", body: "\(title)\(versionNote)", kind: .claim)
         var startMeta: [String: Any] = [
             "progressMessage": wantsAppStoreCtl
                 ? "AppStoreCTL install + export\(versionNote)…"
-                : (vpsOwned
-                    ? "Fetching encrypted IPA from VPS\(versionNote)…"
-                    : "Fetching\(versionNote)…"),
+                : (wantsTestFlight
+                    ? "Joining TestFlight invite\(versionNote)…"
+                    : (vpsOwned
+                        ? "Fetching encrypted IPA from VPS\(versionNote)…"
+                        : "Fetching\(versionNote)…")),
             "progressPercent": 0
         ]
         if let versionId, !versionId.isEmpty { startMeta["versionId"] = versionId }
         if let versionLabel, !versionLabel.isEmpty { startMeta["versionString"] = versionLabel }
         if vpsOwned { startMeta["vpsOwned"] = true }
         if wantsAppStoreCtl { startMeta["decryptVia"] = "appstorectl" }
+        if wantsTestFlight { startMeta["decryptVia"] = "testflight" }
         _ = await UnLAPIClient.patchJob(
             id: jobId,
             phase: "downloading",
@@ -716,7 +723,47 @@ final class RemoteDecryptWorker: ObservableObject {
         do {
             let output: URL
             var timings = DecryptStageTimings()
-            if wantsAppStoreCtl {
+            if wantsTestFlight {
+                let invite = (job.meta?.testflightInvite ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let joinRange = invite.range(of: "join/", options: .caseInsensitive) else {
+                    throw NSError(
+                        domain: "RemoteDecryptWorker",
+                        code: 3,
+                        userInfo: [NSLocalizedDescriptionKey: "TestFlight job is missing the invite link"]
+                    )
+                }
+                let code = invite[joinRange.upperBound...]
+                    .prefix(while: { $0.isLetter || $0.isNumber })
+                guard !code.isEmpty else {
+                    throw NSError(
+                        domain: "RemoteDecryptWorker",
+                        code: 3,
+                        userInfo: [NSLocalizedDescriptionKey: "TestFlight job is missing the invite link"]
+                    )
+                }
+                enqueueProgress(jobId: jobId, message: "Joining TestFlight invite…", percent: 8)
+                let beta = try await TestFlightDownloadManager.shared.downloadInvite(
+                    code: String(code),
+                    platform: (job.meta?.platform ?? "iphone")
+                )
+                enqueueProgress(jobId: jobId, message: "Decrypting TestFlight build…", percent: 45)
+                output = try await StoreFetchDecryptJobs.decrypt(
+                    ipaURL: beta,
+                    expectedVersion: nil,
+                    allowReuseCompleted: false,
+                    onProgress: { message, percent in
+                        let pct = max(0, min(percent ?? 0, 100))
+                        self.enqueueProgress(jobId: jobId, message: message, percent: 45 + Int(Double(pct) * 0.5))
+                    },
+                    onLog: { lines in
+                        let trimmed = lines
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                        guard !trimmed.isEmpty else { return }
+                        self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
+                    }
+                )
+            } else if wantsAppStoreCtl {
                 // Jailbreak: device App Store account installs + exports; VPS pulls Library IPA.
                 // Avoids VPS pool Apple ID login (lock risk) for free apps.
                 guard !bundle.isEmpty else {

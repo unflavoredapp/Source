@@ -752,6 +752,60 @@ final class TestFlightDownloadManager: ObservableObject {
         saveStoredSession()
     }
 
+    /// Join a public invite and download the latest beta for `platform` (`iphone` or `appletv`).
+    func downloadInvite(code: String, platform: String) async throws -> URL {
+        for _ in 0..<80 {
+            if tfSession != nil, imported { break }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        guard tfSession != nil, imported else {
+            throw TFError.noAccount
+        }
+        let joined = try await joinPublicInvite(code: code)
+        let appID = (joined.appID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundle = (joined.bundleID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var app = apps.first(where: {
+            (!appID.isEmpty && $0.appID == appID) || (!bundle.isEmpty && $0.bundle == bundle)
+        }) ?? apps.first(where: { $0.name == (joined.appName ?? "") })
+        if app == nil, !appID.isEmpty {
+            await refreshCatalog()
+            app = apps.first(where: {
+                $0.appID == appID || (!bundle.isEmpty && $0.bundle == bundle)
+            })
+        }
+        if app == nil, !appID.isEmpty {
+            app = TestFlightApp(
+                bundle: bundle,
+                name: (joined.appName ?? "").isEmpty ? "TestFlight beta" : (joined.appName ?? "TestFlight beta"),
+                appID: appID
+            )
+        }
+        guard let app else {
+            throw TFError.malformed("TestFlight invite joined, but the beta is not in the catalog yet")
+        }
+        if !apps.contains(where: { $0.id == app.id }) {
+            apps.append(app)
+        }
+        await loadBuilds(for: app)
+        let wantTV = platform == "appletv" || platform == "tvos"
+        let match = builds.first(where: { build in
+            guard !build.isExpired else { return false }
+            let isTV = build.platform.lowercased().contains("tv")
+            return wantTV ? isTV : !isTV
+        })
+        guard let match else {
+            let label = wantTV ? "tvOS" : "iOS"
+            throw TFError.malformed(buildError ?? "No \(label) TestFlight build is available for that invite")
+        }
+        error = nil
+        lastOutput = nil
+        await download(app: app, buildID: match.id, versionLabel: match.shortVersion)
+        if let output = lastOutput, FileManager.default.fileExists(atPath: output.path) {
+            return output
+        }
+        throw TFError.malformed(error ?? "TestFlight download did not produce an IPA")
+    }
+
     func startDownloadFromUI(app: TestFlightApp, buildID: String? = nil) {
         SoundEffects.play(.press)
         let version = buildID.flatMap { id in builds.first(where: { $0.id == id })?.versionSummary } ?? app.version
