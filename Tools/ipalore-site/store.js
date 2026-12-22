@@ -352,6 +352,31 @@
     var app = apps.filter(function (row) { return String(row.id) === id; })[0];
     var root = $("detail");
     if (!root) return;
+    if (!app && id && renderApp.lookup !== id) {
+      renderApp.lookup = id;
+      fetch("/api/app/versions?id=" + encodeURIComponent(id) + "&platform=iphone", { credentials: "same-origin" })
+        .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (result) {
+          renderApp.lookup = "";
+          var canonicalId = result.ok && result.body ? String(result.body.appId || "") : "";
+          var canonical = canonicalId ? apps.filter(function (row) { return String(row.id) === canonicalId; })[0] : null;
+          if (!canonical || String(canonical.id) === id) {
+            root.innerHTML = "<p class=\"empty\">That IPA is not in the library.</p>";
+            paintFooter(apps);
+            return;
+          }
+          var next = new URL(location.href);
+          next.searchParams.set("id", canonical.id);
+          history.replaceState(null, "", next.pathname + next.search);
+          renderApp();
+        })
+        .catch(function () {
+          renderApp.lookup = "";
+          root.innerHTML = "<p class=\"empty\">That IPA is not in the library.</p>";
+          paintFooter(apps);
+        });
+      return;
+    }
     if (!app) {
       root.innerHTML = "<p class=\"empty\">That IPA is not in the library.</p>";
       paintFooter(apps);

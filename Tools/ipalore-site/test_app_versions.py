@@ -83,6 +83,7 @@ class AppVersionTest(unittest.TestCase):
         by_version = {row["versionString"]: row for row in payload["versions"]}
         self.assertTrue(by_version["TestFlight beta"]["decrypted"])
         self.assertEqual(by_version["TestFlight beta"]["file"], "/v1/web/decrypt/job_tf/download")
+        self.assertEqual(by_version["TestFlight beta"]["versionId"], "testflight")
 
     def test_cached_version_counts_as_a_decrypt(self) -> None:
         user = {"id": 31, "username": "cached", "firstName": "Cache"}

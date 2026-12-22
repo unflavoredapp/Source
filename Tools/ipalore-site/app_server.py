@@ -259,6 +259,9 @@ def _display_title(title: str, name: str) -> str:
     raw = re.sub(r"^uN(?=[A-Za-z])", "", raw)
     raw = re.sub(r"-decrypted$", "", raw, flags=re.I).strip(" _-")
     raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+(?:-decrypted)?$", "", raw, flags=re.I).strip(" _-")
+    beta = re.sub(r"[\s_\-]+testflight(?:[\s_\-]+beta)?$", "", raw, flags=re.I).strip(" _-")
+    if beta:
+        raw = beta
     raw = raw.replace("_", " ").strip()
     if re.fullmatch(r"[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)+", raw):
         raw = raw.split(".")[-1]
@@ -1052,28 +1055,104 @@ def _platform_label(platform: str) -> str:
 
 
 _ARTIFACT_PLATFORM_CACHE: dict = {}
+_LIBRARY_IPA_CACHE: dict = {}
 
 
-def _bundle_from_library_ipa(row: dict) -> str:
-    """Read the bundle id from a library IPA when the listing never stored one."""
+def _library_ipa_path(row: dict) -> Path | None:
     raw = str(row.get("file") or "").strip()
-    if not raw.startswith("/files/"):
-        return ""
-    path = ROOT / raw.lstrip("/")
+    if raw.startswith("/files/"):
+        return ROOT / raw.lstrip("/")
+    job_id = _download_job_id(raw)
+    if job_id:
+        return ARTIFACTS_DIR / f"{job_id}.ipa"
+    return None
+
+
+def _platform_from_ipa_info(info: dict) -> str:
+    declared = str(info.get("DTPlatformName") or "").strip().lower()
+    family = info.get("UIDeviceFamily") if isinstance(info.get("UIDeviceFamily"), list) else []
+    if declared == "appletvos" or family == [3]:
+        return "appletv"
+    if declared in ("xros", "visionos") or 7 in family:
+        return "visionos"
+    if declared == "watchos" or family == [4]:
+        return "watchos"
+    if family == [2]:
+        return "ipad"
+    return "iphone"
+
+
+def _library_ipa_info(row: dict) -> dict:
+    """Bundle, version, and platform from a stored IPA."""
+    path = _library_ipa_path(row)
+    if path is None:
+        return {}
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    cached = _LIBRARY_IPA_CACHE.get(key)
+    if isinstance(cached, dict):
+        return cached
+    info: dict = {}
     try:
         with zipfile.ZipFile(path) as archive:
             names = [
                 name for name in archive.namelist()
                 if name.startswith("Payload/") and name.endswith(".app/Info.plist") and name.count("/") == 2
             ]
-            if not names:
-                return ""
-            info = plistlib.loads(archive.read(names[0]))
-    except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError):
-        return ""
-    if not isinstance(info, dict):
-        return ""
-    return str(info.get("CFBundleIdentifier") or "").strip()
+            plist = plistlib.loads(archive.read(names[0])) if names else {}
+    except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError, IndexError):
+        plist = {}
+    if isinstance(plist, dict) and plist:
+        info = {
+            "bundleId": str(plist.get("CFBundleIdentifier") or "").strip(),
+            "version": str(plist.get("CFBundleShortVersionString") or "").strip(),
+            "platform": _platform_from_ipa_info(plist),
+        }
+    _LIBRARY_IPA_CACHE[key] = info
+    return info
+
+
+def _bundle_from_library_ipa(row: dict) -> str:
+    """Read the bundle id from a library IPA when the listing never stored one."""
+    return str(_library_ipa_info(row).get("bundleId") or "")
+
+
+def _row_names_testflight_beta(row: dict) -> bool:
+    text = f"{row.get('title') or ''} {row.get('name') or ''} {row.get('version') or ''}"
+    if not re.search(r"testflight", text, re.I):
+        return False
+    bundle = str(row.get("bundleId") or "").strip().lower()
+    title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
+    return bundle != "com.apple.testflight" and title != "testflight"
+
+
+def _prepare_library_row(row: dict) -> dict:
+    """Fill identity from the IPA and keep a TestFlight beta off the store version name."""
+    info = _library_ipa_info(row)
+    bundle = str(row.get("bundleId") or "").strip()
+    ipa_bundle = str(info.get("bundleId") or "").strip()
+    if ipa_bundle and (not bundle or bundle.lower() == "com.apple.testflight"):
+        row["bundleId"] = ipa_bundle
+        if ipa_bundle.lower() != "com.apple.testflight" and str(row.get("trackId") or "") == "899247664":
+            row["trackId"] = 0
+    named = str(row.get("version") or "").strip() or _version_from_name(str(row.get("name") or ""))
+    ipa_version = str(info.get("version") or "").strip()
+    if _row_names_testflight_beta(row):
+        row["version"] = "TestFlight beta"
+    elif ipa_version and named and ipa_version != named:
+        row["version"] = ipa_version
+    else:
+        row["version"] = named
+    row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
+    if info.get("platform") and _library_platform(row) == "iphone":
+        row["platform"] = info.get("platform")
+    row["platform"] = _library_platform(row)
+    row.setdefault("icon", "")
+    row.setdefault("bundleId", "")
+    return row
 
 
 def _artifact_platform(path: Path, name: str = "") -> str:
@@ -1690,12 +1769,42 @@ def _approvals_save(data: dict) -> None:
     save_json(APPROVALS_FILE, data)
 
 
+def _raw_library_row(app_id: str) -> dict:
+    app_id = str(app_id or "").strip()
+    for item in load_apps():
+        if isinstance(item, dict) and str(item.get("id") or "") == app_id:
+            return dict(item)
+    for item in web_decrypt_apps():
+        if str(item.get("id") or "") == app_id:
+            return dict(item)
+    return {}
+
+
 def _library_row(app_id: str) -> dict:
     app_id = str(app_id or "").strip()
-    for row in library_apps():
+    if not app_id:
+        return {}
+    rows = library_apps()
+    for row in rows:
         if str(row.get("id") or "") == app_id:
             return row
-    return {}
+    raw = _raw_library_row(app_id)
+    if not raw:
+        return {}
+    prepared = _prepare_library_row(raw)
+    bundle = str(prepared.get("bundleId") or "").strip().lower()
+    platform = _library_platform(prepared)
+    track = str(prepared.get("trackId") or prepared.get("adamId") or "").strip()
+    for row in rows:
+        if _library_platform(row) != platform:
+            continue
+        row_bundle = str(row.get("bundleId") or "").strip().lower()
+        row_track = str(row.get("trackId") or row.get("adamId") or "").strip()
+        if bundle and row_bundle == bundle:
+            return row
+        if track.isdigit() and int(track) > 0 and row_track == track:
+            return row
+    return prepared
 
 
 def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
@@ -1706,12 +1815,9 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
     rows = []
     for item in load_apps():
         if isinstance(item, dict):
-            row = dict(item)
-            row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
-            row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
-            row["platform"] = _library_platform(row)
-            rows.append(row)
-    rows.extend(web_decrypt_apps())
+            rows.append(_prepare_library_row(dict(item)))
+    for item in web_decrypt_apps():
+        rows.append(_prepare_library_row(dict(item)))
     for row in rows:
         row_bundle = str(row.get("bundleId") or "").strip()
         row_title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
@@ -2365,7 +2471,7 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
         job_id = str(ready.get("jobId") or "")
         versions.append({
             "versionString": version,
-            "versionId": "",
+            "versionId": "testflight" if version == "TestFlight beta" else "",
             "releaseDate": "",
             "isCurrent": False,
             "decrypted": bool(ready.get("file")),
@@ -2879,12 +2985,33 @@ def _itunes_result(bundle_id: str, title: str) -> dict:
     for item in results:
         if not isinstance(item, dict):
             continue
-        if _is_apple_testflight_store(item) and "testflight" not in title.lower().split(" beta")[0]:
+        if _is_apple_testflight_store(item):
             # A beta title contains TestFlight, and the first hit is often Apple's TestFlight app.
-            if title.strip().lower() != "testflight":
+            want = title.strip().lower()
+            if want not in ("testflight", "testflight beta") and not want.startswith("testflight "):
                 continue
+        if title and not bundle_id and not _title_search_matches(title, item):
+            continue
         return item
     return {}
+
+
+def _title_search_matches(title: str, result: dict) -> bool:
+    skip = {
+        "for", "the", "and", "app", "ios", "tvos", "ipados", "watchos", "visionos",
+        "testflight", "beta", "apple",
+    }
+    words = [
+        word for word in re.findall(r"[a-z0-9]+", title.lower())
+        if len(word) > 2 and word not in skip
+    ]
+    if not words:
+        return True
+    blob = " ".join([
+        str(result.get("trackName") or ""),
+        str(result.get("bundleId") or ""),
+    ]).lower()
+    return words[0] in blob
 
 
 def _https_list(values: object) -> list:
@@ -3010,31 +3137,16 @@ def library_apps() -> list:
     for app in load_apps():
         if not isinstance(app, dict):
             continue
-        row = dict(app)
+        row = _prepare_library_row(dict(app))
         row.setdefault("source", "telegram")
-        row["version"] = str(row.get("version") or _version_from_name(str(row.get("name") or "")))
-        if not row["version"] and re.search(r"testflight", f"{row.get('title') or ''} {row.get('name') or ''}", re.I):
-            row["version"] = "TestFlight beta"
-        row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
-        if not str(row.get("bundleId") or "").strip() or str(row.get("bundleId") or "").strip().lower() == "com.apple.testflight":
-            bundle = _bundle_from_library_ipa(row)
-            if bundle:
-                row["bundleId"] = bundle
-                if bundle.lower() != "com.apple.testflight" and str(row.get("trackId") or "") == "899247664":
-                    row["trackId"] = 0
         job_match = re.fullmatch(r"job[_ ]([A-Za-z0-9]+)", str(row.get("title") or "").strip())
         if job_match:
             named = _job_track_name("job_" + job_match.group(1))
             if named:
                 row["title"] = named
-        row["platform"] = _library_platform(row)
-        row.setdefault("icon", "")
-        row.setdefault("bundleId", "")
         merged.append(row)
     for row in web_decrypt_apps():
-        row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
-        row["platform"] = _library_platform(row)
-        merged.append(row)
+        merged.append(_prepare_library_row(dict(row)))
     merged.sort(key=lambda row: int(row.get("date") or 0), reverse=True)
     cache = load_json(ICON_CACHE, {})
     if not isinstance(cache, dict):
