@@ -1179,6 +1179,33 @@ class TgStoreTests(unittest.TestCase):
             self.assertFalse(any("Downloading the TestFlight build" in text for text in texts))
             self.assertTrue(any(m.edit_message_id for m in out))
             self.assertTrue(any(m.document for m in out))
+            logs = [
+                button.get("callback_data")
+                for msg in out
+                if isinstance(msg.reply_markup, dict)
+                for row in msg.reply_markup.get("inline_keyboard") or []
+                for button in row
+                if str(button.get("callback_data") or "").startswith("log:")
+            ]
+            self.assertTrue(logs)
+            self.assertFalse(any(token == "log:none" for token in logs))
+
+    def test_ipa_icon_reads_app_icon(self) -> None:
+        import zipfile
+        from delvek_boot.tgstore import ipa_icon_file
+
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + b"\x00" * 80
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ipa = root / "app.ipa"
+            with zipfile.ZipFile(ipa, "w") as archive:
+                archive.writestr("Payload/Demo.app/AppIcon60x60@2x.png", png)
+            got = ipa_icon_file(ipa, root / "icon.png")
+            self.assertIsNotNone(got)
+            self.assertTrue(got.is_file())
 
     def test_map_progress_hides_vps_grab_retry(self) -> None:
         self.assertEqual(tg_status.map_progress_to_step("VPS grab retry: request-pull failed"), (None, ""))

@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -966,6 +967,109 @@ def lookup_app_card(adam: str, country: str) -> dict:
             or ""
         ).strip(),
     }
+
+
+def _png_chunks(data: bytes):
+    pos = 8
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        kind = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + length]
+        yield kind, body
+        pos += 12 + length
+        if kind == b"IEND":
+            break
+
+
+def cgbi_png_to_png(data: bytes) -> bytes:
+    """Turn an iOS CgBI icon into a normal PNG Telegram can show."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return b""
+    parts = list(_png_chunks(data))
+    if not any(kind == b"CgBI" for kind, _body in parts):
+        return data
+    ihdr = next((body for kind, body in parts if kind == b"IHDR"), b"")
+    if len(ihdr) < 10:
+        return b""
+    width, height, bit_depth, color_type = struct.unpack(">IIBB", ihdr[:10])
+    if bit_depth != 8 or color_type not in (2, 6) or width <= 0 or height <= 0:
+        return b""
+    try:
+        raw = zlib.decompress(b"".join(body for kind, body in parts if kind == b"IDAT"), -15)
+    except zlib.error:
+        return b""
+    bpp = 4 if color_type == 6 else 3
+    stride = width * bpp
+    if len(raw) < height * (stride + 1):
+        return b""
+    rows = []
+    prev = bytearray(stride)
+    offset = 0
+    for _ in range(height):
+        filt = raw[offset]
+        scan = bytearray(raw[offset + 1:offset + 1 + stride])
+        offset += stride + 1
+        for i in range(stride):
+            left = scan[i - bpp] if i >= bpp else 0
+            up = prev[i]
+            up_left = prev[i - bpp] if i >= bpp else 0
+            if filt == 1:
+                scan[i] = (scan[i] + left) & 255
+            elif filt == 2:
+                scan[i] = (scan[i] + up) & 255
+            elif filt == 3:
+                scan[i] = (scan[i] + ((left + up) // 2)) & 255
+            elif filt == 4:
+                estimate = left + up - up_left
+                pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - up_left)
+                nearest = left if pa <= pb and pa <= pc else (up if pb <= pc else up_left)
+                scan[i] = (scan[i] + nearest) & 255
+            elif filt != 0:
+                return b""
+        if bpp == 4:
+            for i in range(0, stride, 4):
+                blue, green, red, alpha = scan[i:i + 4]
+                if alpha and alpha != 255:
+                    red = min(255, (red * 255) // alpha)
+                    green = min(255, (green * 255) // alpha)
+                    blue = min(255, (blue * 255) // alpha)
+                scan[i:i + 4] = bytes((red, green, blue, alpha))
+        else:
+            for i in range(0, stride, 3):
+                blue, green, red = scan[i:i + 3]
+                scan[i:i + 3] = bytes((red, green, blue))
+        rows.append(b"\x00" + bytes(scan))
+        prev = scan
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
+
+
+def ipa_icon_file(ipa: Path, dest: Path) -> Path | None:
+    """Write the app icon from an IPA when the App Store card has no artwork."""
+    try:
+        with zipfile.ZipFile(ipa) as archive:
+            names = [
+                name for name in archive.namelist()
+                if name.startswith("Payload/")
+                and name.count("/") == 2
+                and name.lower().endswith(".png")
+                and "appicon" in name.rsplit("/", 1)[-1].lower()
+                and "__MACOSX" not in name
+            ]
+            if not names:
+                return None
+            names.sort(key=lambda name: archive.getinfo(name).file_size, reverse=True)
+            png = cgbi_png_to_png(archive.read(names[0]))
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return None
+    if len(png) < 64:
+        return None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(png)
+    return dest
 
 
 def fetch_app_icon(url: str, dest: Path) -> Path | None:
@@ -2545,15 +2649,24 @@ class StoreBot:
     def _testflight_worker(self, chat: int, invite: str, *, platform: str, phone_code: str) -> None:
         started_at = time.time()
         name = "TestFlight beta"
+        adam = ""
+        invite_url = invite if invite.lower().startswith("http") else "https://" + invite
         try:
             req = urllib.request.Request(
-                invite if invite.lower().startswith("http") else "https://" + invite,
+                invite_url,
                 headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
             )
             with urllib.request.urlopen(req, timeout=20) as resp:
-                name = _beta_name_from_testflight_html(resp.read().decode("utf-8", errors="replace")) or name
+                html = resp.read().decode("utf-8", errors="replace")
+            name = _beta_name_from_testflight_html(html) or name
+            for match in re.finditer(r"(?:/id|adamId(?:\"|')?\s*[:=]\s*(?:\"|')?)(\d{5,})", html):
+                if match.group(1) != _TESTFLIGHT_APP_ID:
+                    adam = match.group(1)
+                    break
+            if not adam:
+                adam = _adam_from_beta_name(name)
         except Exception:
-            pass
+            adam = _adam_from_testflight(invite_url)
         dest = self.out_dir / f"tf-{chat}-{int(started_at)}.ipa"
         status = tg_status.StatusPanel(chat, self.emit, steps=["Download app", "Decrypt", "Upload"])
         status.start(name)
@@ -2586,13 +2699,20 @@ class StoreBot:
             )
             fp_job = str(decrypt_meta.get("jobId") or "")
             status.set_step(2, detail="Uploading…")
+            card = lookup_app_card(adam, "US") if adam else {}
+            if not card:
+                card = {"trackName": name, "bundleId": "", "platform": platform}
+            else:
+                card["platform"] = platform
+                if not str(card.get("trackName") or "").strip():
+                    card["trackName"] = name
             self._deliver(
                 chat,
                 deliver,
                 started_at=started_at,
-                adam="",
+                adam=adam,
                 country="US",
-                card={"trackName": name, "bundleId": "", "platform": platform},
+                card=card,
                 log_id=save_decrypt_log(self.data_root, "\n".join(log_lines), fp_job),
             )
             status.finish(delete=True)
@@ -2873,13 +2993,19 @@ class StoreBot:
         versions = info.get("versions") if isinstance(info.get("versions"), list) else []
         if adam and not versions:
             versions = lookup_app_versions(adam, country=country)
+        if not str(log_id or "").strip():
+            log_id = save_decrypt_log(self.data_root, f"{app_name or deliver.name}\nDecrypt finished")
         icon_path: Path | None = None
         art = str(info.get("artworkUrl") or "").strip()
-        if art and adam:
+        icon_key = adam or bundle_id or deliver.stem
+        icon_key = "".join(ch for ch in icon_key if ch.isalnum() or ch in "-_.") or "app"
+        if art:
             icon_path = fetch_app_icon(
                 art,
-                self.out_dir / "icons" / f"{adam}.jpg",
+                self.out_dir / "icons" / f"{icon_key}.jpg",
             )
+        if icon_path is None or not icon_path.is_file():
+            icon_path = ipa_icon_file(deliver, self.out_dir / "icons" / f"{icon_key}.png")
 
         # Preferred: Premium account uploads to staging channel → bot copies card.
         # Same adam+version is reused from channel storage (no re-upload).
