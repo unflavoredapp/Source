@@ -1283,6 +1283,12 @@ def resolve_request_app(query: str, platform: str = "iphone") -> dict:
         # No public history. The Store download can still fetch the current build
         # when this account already owns the delisted app.
         versions = [{"versionString": "Latest", "versionId": "latest", "isCurrent": True}]
+    # TestFlight invites for Apple TV betas have no iOS history.
+    if not versions and platform == "iphone" and _TESTFLIGHT_RE.search(query):
+        tv_versions = _store_versions(track_id, "appletv")
+        if tv_versions:
+            platform = "appletv"
+            versions = tv_versions
     if not versions:
         label = _platform_label(platform)
         raise ValueError(f"No {label} version is available for that app.")
@@ -1463,6 +1469,7 @@ def submit_decrypt_request(user: dict, query: str, version_id: str = "", platfor
         }
     try:
         app = resolve_request_app(query, platform)
+        platform = str(app.get("platform") or platform)
         chosen = next((row for row in app["versions"] if row.get("versionId") == version_id), None)
         if not chosen:
             raise ValueError("That version is not available for this app.")
@@ -1754,6 +1761,7 @@ def guest_request_version(
             library = app
         else:
             resolved = resolve_request_app(query, platform)
+            platform = str(resolved.get("platform") or platform)
             chosen_row = next((row for row in resolved["versions"] if str(row.get("versionId") or "") == version_id), None)
             if not chosen_row:
                 raise ValueError("That version is not available for this app.")

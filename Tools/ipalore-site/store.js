@@ -147,20 +147,12 @@
     if (GENRE_GROUPS.some(function (group) { return genreKey(group.name) === key; })) return genre;
     return "Other";
   }
-  function platformLabel(app) {
-    var plat = appPlatform(app);
-    if (plat === "appletv") return "tvOS";
-    if (plat === "visionos") return "visionOS";
-    if (plat === "ipad") return "iPadOS";
-    if (plat === "watchos") return "watchOS";
-    if (plat === "testflight") return "TestFlight";
-    return "iOS";
-  }
   function appsQuery(next) {
+    next = next || {};
     var query = [];
-    var os = next.os || params().get("os") || "";
-    var genre = next.genre != null ? next.genre : (params().get("genre") || "");
-    var q = next.q != null ? next.q : (params().get("q") || "");
+    var os = Object.prototype.hasOwnProperty.call(next, "os") ? next.os : (params().get("os") || "");
+    var genre = Object.prototype.hasOwnProperty.call(next, "genre") ? next.genre : (params().get("genre") || "");
+    var q = Object.prototype.hasOwnProperty.call(next, "q") ? next.q : (params().get("q") || "");
     var page = next.page;
     if (os) query.push("os=" + encodeURIComponent(os));
     if (genre) query.push("genre=" + encodeURIComponent(genre));
@@ -170,7 +162,7 @@
   }
   function matchesQuery(app, q) {
     if (!q) return true;
-    var blob = [app.title, app.name, app.version, app.bundleId, app.seller, app.genre, app.trackId, platformLabel(app)].join(" ").toLowerCase();
+    var blob = [app.title, app.name, app.version, app.bundleId, app.seller, app.genre, app.trackId, platformLabel(appPlatform(app)) || "iOS"].join(" ").toLowerCase();
     return blob.indexOf(q) >= 0;
   }
   function filtered() {
@@ -285,7 +277,7 @@
     var genre = params().get("genre") || "";
     var q = params().get("q") || "";
     var os = params().get("os") || "";
-    var osLabel = os ? platformLabel({ platform: os, title: "" }) : "";
+    var osLabel = os ? (platformLabel(os) || "iOS") : "";
     var crumbs = $("crumbs");
     if (crumbs) {
       crumbs.innerHTML =
@@ -326,7 +318,7 @@
     var empty = $("empty");
     if (grid) {
       grid.innerHTML = slice.map(function (app) {
-        var meta = [app.version, platformLabel(app), agoShort(app.date)].filter(Boolean).join(" • ");
+        var meta = [app.version, platformLabel(appPlatform(app)) || "iOS", agoShort(app.date)].filter(Boolean).join(" • ");
         return (
           "<a class=\"card\" href=\"" + esc(appHref(app)) + "\">" +
             iconTag(app) +
@@ -553,6 +545,7 @@
     if (plat === "ipad") return "iPadOS";
     if (plat === "watchos") return "watchOS";
     if (plat === "testflight") return "TestFlight";
+    if (plat === "iphone") return "iOS";
     return "";
   }
 
@@ -1366,9 +1359,11 @@
 
   var versionState = { query: "", versions: [], selected: "", platform: "iphone" };
   var requestPlatform = "iphone";
+  var testflightOs = "iphone";
 
   function requestPlatformValue() {
-    return requestPlatform === "testflight" ? "iphone" : downloadPlatform(requestPlatform);
+    if (requestPlatform === "testflight") return downloadPlatform(testflightOs);
+    return downloadPlatform(requestPlatform);
   }
 
   function paintRequestPlatform() {
@@ -1378,10 +1373,19 @@
       var input = $("requestUrl");
       var example = $("requestExample");
       var label = document.querySelector("label[for='requestUrl']");
+      var tfOs = $("testflightOs");
+      if (tfOs) tfOs.hidden = requestPlatform !== "testflight";
+      if (tfOs) {
+        tfOs.querySelectorAll("button").forEach(function (button) {
+          button.classList.toggle("on", (button.getAttribute("data-tf-os") || "iphone") === testflightOs);
+        });
+      }
       if (requestPlatform === "testflight") {
-        if (label) label.textContent = "TestFlight link";
+        if (label) label.textContent = testflightOs === "appletv" ? "TestFlight tvOS link" : "TestFlight link";
         if (input) input.placeholder = "https://testflight.apple.com/join/…";
-        if (example) example.textContent = "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID";
+        if (example) example.textContent = testflightOs === "appletv"
+          ? "Example: a TestFlight invite for an Apple TV beta"
+          : "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID";
       } else if (requestPlatform === "appletv") {
         if (label) label.textContent = "Apple TV app";
         if (input) input.placeholder = "Youtube";
@@ -1562,6 +1566,16 @@
     if (input && preset) input.value = preset;
     paintRequestStatus();
     paintRequestPlatform();
+    var tfOs = $("testflightOs");
+    if (tfOs && !tfOs.getAttribute("data-bound")) {
+      tfOs.setAttribute("data-bound", "1");
+      tfOs.querySelectorAll("button").forEach(function (button) {
+        button.addEventListener("click", function () {
+          testflightOs = button.getAttribute("data-tf-os") || "iphone";
+          paintRequestPlatform();
+        });
+      });
+    }
     if (!form) return;
     form.addEventListener("submit", function (event) {
       event.preventDefault();

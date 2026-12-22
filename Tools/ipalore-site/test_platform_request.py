@@ -137,6 +137,29 @@ class PlatformRequestTest(unittest.TestCase):
         self.assertEqual(app["adamId"], "544007664")
         self.assertEqual(app["platform"], "iphone")
 
+    def test_testflight_tvos_uses_appletv_versions(self) -> None:
+        tv_versions = [{"versionString": "4.51.08", "versionId": "882130306"}]
+        with mock.patch.object(app_server, "_adam_from_testflight", return_value="544007664"), mock.patch.object(
+            app_server, "_itunes_result_by_id", return_value=YOUTUBE
+        ), mock.patch.object(app_server, "_store_versions", return_value=tv_versions) as listed:
+            app = app_server.resolve_request_app("https://testflight.apple.com/join/abcd1234", "appletv")
+        listed.assert_called_once_with("544007664", "appletv")
+        self.assertEqual(app["platform"], "appletv")
+        self.assertEqual(app["versions"][0]["versionString"], "4.51.08")
+
+    def test_testflight_falls_back_to_tvos_when_ios_history_is_empty(self) -> None:
+        def versions(_adam, platform="iphone"):
+            if platform == "appletv":
+                return [{"versionString": "1.2.0", "versionId": "9001"}]
+            return []
+
+        with mock.patch.object(app_server, "_adam_from_testflight", return_value="123456789"), mock.patch.object(
+            app_server, "_itunes_result_by_id", return_value={"trackId": 123456789, "trackName": "TV Beta", "bundleId": "com.example.tv", "price": 0}
+        ), mock.patch.object(app_server, "_store_versions", side_effect=versions):
+            app = app_server.resolve_request_app("https://testflight.apple.com/join/tvbeta", "testflight")
+        self.assertEqual(app["platform"], "appletv")
+        self.assertEqual(app["versions"][0]["versionId"], "9001")
+
     def test_queue_sends_platform(self) -> None:
         captured = {}
 
