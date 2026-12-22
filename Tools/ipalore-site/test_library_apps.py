@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TMP = tempfile.TemporaryDirectory()
 TMP_PATH = Path(TMP.name)
@@ -99,6 +100,91 @@ class LibraryAppsTest(unittest.TestCase):
             ),
             "TestFlight",
         )
+        self.assertEqual(
+            app_server._display_title(
+                "CoreView_for_IP_Cameras_(tvOS)_TestFlight beta",
+                "CoreView_for_IP_Cameras_(tvOS)_TestFlight beta.ipa",
+            ),
+            "CoreView for IP Cameras (tvOS)",
+        )
+
+    def test_testflight_beta_row_uses_the_ipa_bundle(self) -> None:
+        info = {"bundleId": "com.acgao.CoreView", "version": "2026.12.14", "platform": "appletv"}
+        with mock.patch.object(app_server, "_library_ipa_info", return_value=info):
+            row = app_server._prepare_library_row({
+                "title": "CoreView_for_IP_Cameras_(tvOS)_TestFlight beta",
+                "name": "CoreView_for_IP_Cameras_(tvOS)_TestFlight beta.ipa",
+                "bundleId": "com.apple.TestFlight",
+                "trackId": 899247664,
+                "file": "/files/coreview-beta.ipa",
+            })
+        self.assertEqual(row["bundleId"], "com.acgao.CoreView")
+        self.assertEqual(row["version"], "TestFlight beta")
+        self.assertEqual(row["title"], "CoreView for IP Cameras (tvOS)")
+        self.assertEqual(int(row.get("trackId") or 0), 0)
+        self.assertEqual(row["platform"], "appletv")
+
+    def test_filename_version_yields_to_the_ipa_version(self) -> None:
+        info = {"bundleId": "com.acgao.CoreView", "version": "2026.12.14", "platform": "appletv"}
+        with mock.patch.object(app_server, "_library_ipa_info", return_value=info):
+            row = app_server._prepare_library_row({
+                "title": "CoreView_for_IP_Cameras_(tvOS)_2026.11.01",
+                "name": "CoreView_for_IP_Cameras_(tvOS)_2026.11.01.ipa",
+                "file": "/files/coreview-mislabeled.ipa",
+            })
+        self.assertEqual(row["version"], "2026.12.14")
+        self.assertEqual(row["title"], "CoreView for IP Cameras (tvOS)")
+
+    def test_decrypted_versions_attach_a_testflight_beta(self) -> None:
+        channel = [{
+            "id": "-100_118",
+            "title": "CoreView_for_IP_Cameras_(tvOS)_TestFlight beta",
+            "name": "CoreView_for_IP_Cameras_(tvOS)_TestFlight beta.ipa",
+            "file": "/files/coreview-beta.ipa",
+            "size": 48026840,
+        }, {
+            "id": "-100_119",
+            "title": "CoreView_for_IP_Cameras_(tvOS)_2026.11.01",
+            "name": "CoreView_for_IP_Cameras_(tvOS)_2026.11.01.ipa",
+            "file": "/files/coreview-mislabeled.ipa",
+            "size": 48026837,
+        }]
+        info = {"bundleId": "com.acgao.CoreView", "version": "2026.12.14", "platform": "appletv"}
+        app = {
+            "title": "CoreView for IP Cameras (tvOS)",
+            "name": "CoreView for IP Cameras (tvOS)",
+            "bundleId": "com.acgao.CoreView",
+            "platform": "appletv",
+        }
+        with mock.patch.object(app_server, "load_apps", return_value=channel), mock.patch.object(
+            app_server, "web_decrypt_apps", return_value=[]
+        ), mock.patch.object(app_server, "_library_ipa_info", return_value=info):
+            found = app_server._decrypted_versions(app, "appletv")
+        self.assertEqual(found["TestFlight beta"]["file"], "/files/coreview-beta.ipa")
+        self.assertNotIn("2026.11.01", found)
+        self.assertEqual(found["2026.12.14"]["file"], "/files/coreview-mislabeled.ipa")
+
+    def test_title_search_skips_apple_testflight_for_a_beta(self) -> None:
+        payload = {
+            "results": [
+                {"trackId": 899247664, "trackName": "TestFlight", "bundleId": "com.apple.TestFlight"},
+                {"trackId": 6767356494, "trackName": "CoreView for IP Cameras", "bundleId": "com.acgao.CoreView"},
+            ]
+        }
+
+        class Resp:
+            def read(self):
+                return json.dumps(payload).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with mock.patch.object(app_server.urllib.request, "urlopen", return_value=Resp()):
+            hit = app_server._itunes_result("", "CoreView for IP Cameras (tvOS) TestFlight beta")
+        self.assertEqual(hit.get("bundleId"), "com.acgao.CoreView")
 
     def test_library_bridges_title_only_channel_to_store_id(self) -> None:
         original_licenses = LICENSES.read_text()
