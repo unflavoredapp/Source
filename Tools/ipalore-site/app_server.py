@@ -1120,42 +1120,51 @@ def _bundle_from_library_ipa(row: dict) -> str:
     return str(_library_ipa_info(row).get("bundleId") or "")
 
 
+_TESTFLIGHT_JOB_CACHE: dict = {"at": 0.0, "rows": []}
+
+
+def _testflight_jobs() -> list:
+    now = time.time()
+    if now - float(_TESTFLIGHT_JOB_CACHE.get("at") or 0) < 30:
+        return list(_TESTFLIGHT_JOB_CACHE.get("rows") or [])
+    rows = []
+    try:
+        db = json.loads(LICENSE_DB.read_text())
+    except (OSError, json.JSONDecodeError):
+        db = {}
+    jobs = db.get("jobs") if isinstance(db, dict) else None
+    if isinstance(jobs, dict):
+        for job in jobs.values():
+            if not isinstance(job, dict) or job.get("status") != "completed":
+                continue
+            meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+            if str(meta.get("decryptVia") or "").strip().lower() != "testflight":
+                continue
+            job_id = str(job.get("id") or "").strip()
+            bundle = str(meta.get("bundleId") or "").strip().lower()
+            if not bundle and job_id:
+                bundle = str(_library_ipa_info({"file": f"/v1/web/decrypt/{job_id}/download"}).get("bundleId") or "").strip().lower()
+            try:
+                size = int(meta.get("fileSize") or meta.get("fileBytes") or 0)
+            except (TypeError, ValueError):
+                size = 0
+            if size <= 0 and job_id:
+                try:
+                    size = (ARTIFACTS_DIR / f"{job_id}.ipa").stat().st_size
+                except OSError:
+                    size = 0
+            if bundle and size > 0:
+                rows.append((bundle, size))
+    _TESTFLIGHT_JOB_CACHE["at"] = now
+    _TESTFLIGHT_JOB_CACHE["rows"] = rows
+    return list(rows)
+
+
 def _testflight_job_matches(bundle: str, size: int) -> bool:
     bundle = str(bundle or "").strip().lower()
     if not bundle or size <= 0:
         return False
-    try:
-        db = json.loads(LICENSE_DB.read_text())
-    except (OSError, json.JSONDecodeError):
-        return False
-    jobs = db.get("jobs") if isinstance(db, dict) else None
-    if not isinstance(jobs, dict):
-        return False
-    for job in jobs.values():
-        if not isinstance(job, dict) or job.get("status") != "completed":
-            continue
-        meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
-        if str(meta.get("decryptVia") or "").strip().lower() != "testflight":
-            continue
-        job_bundle = str(meta.get("bundleId") or "").strip().lower()
-        job_id = str(job.get("id") or "").strip()
-        if not job_bundle:
-            artifact = ARTIFACTS_DIR / f"{job_id}.ipa"
-            job_bundle = str(_library_ipa_info({"file": f"/v1/web/decrypt/{job_id}/download"}).get("bundleId") or "").strip().lower()
-            if not artifact.is_file():
-                continue
-        try:
-            job_size = int(meta.get("fileSize") or meta.get("fileBytes") or 0)
-        except (TypeError, ValueError):
-            job_size = 0
-        if job_size <= 0 and job_id:
-            try:
-                job_size = (ARTIFACTS_DIR / f"{job_id}.ipa").stat().st_size
-            except OSError:
-                job_size = 0
-        if job_bundle == bundle and job_size == size:
-            return True
-    return False
+    return (bundle, size) in set(_testflight_jobs())
 
 
 def _row_names_testflight_beta(row: dict) -> bool:
