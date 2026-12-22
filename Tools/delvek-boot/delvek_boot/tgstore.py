@@ -2798,53 +2798,60 @@ class StoreBot:
             )
             user_keyboard = result_card_keyboard(store_url=store_url, log_id=log_id, premium=True)
             try:
-                cached = channel_cache.lookup(adam, version, root=self.data_root) if adam and version else None
-                if cached:
-                    channel_cache.bump_hit(adam, version, root=self.data_root)
-                    self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), card_caption, keyboard)
-                    self.emit(Outgoing(
-                        chat,
-                        user_caption,
-                        copy_from_chat_id=cached.get("channelId"),
-                        copy_message_id=int(cached.get("messageId") or 0),
-                        parse_mode="HTML",
-                        reply_markup=user_keyboard,
-                    ))
-                    return
-                channel_id, message_id = tg_user_send.upload_to_channel(
-                    deliver,
-                    display_name=display,
-                    thumb=icon_path,
-                    root=self.data_root,
-                )
+                upload_guard = channel_cache.upload_lock(adam, version) if adam and version else None
+                if upload_guard:
+                    upload_guard.acquire()
                 try:
-                    from .channel_site import publish_file
-
-                    publish_file(
-                        chat_id=str(channel_id),
-                        message_id=int(message_id),
-                        file_name=display,
-                        source=deliver,
-                        caption=card_caption,
-                    )
-                except Exception as exc:  # noqa: BLE001 — the channel upload already succeeded
-                    print(f"website publish failed: {exc}", flush=True)
-                self._paint_channel_post(channel_id, message_id, card_caption, keyboard)
-                if adam and version:
-                    channel_cache.store(
-                        adam=adam,
-                        version=version,
-                        channel_id=channel_id,
-                        message_id=message_id,
+                    cached = channel_cache.lookup(adam, version, root=self.data_root) if adam and version else None
+                    if cached:
+                        channel_cache.bump_hit(adam, version, root=self.data_root)
+                        self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), card_caption, keyboard)
+                        self.emit(Outgoing(
+                            chat,
+                            user_caption,
+                            copy_from_chat_id=cached.get("channelId"),
+                            copy_message_id=int(cached.get("messageId") or 0),
+                            parse_mode="HTML",
+                            reply_markup=user_keyboard,
+                        ))
+                        return
+                    channel_id, message_id = tg_user_send.upload_to_channel(
+                        deliver,
                         display_name=display,
-                        file_size=size,
-                        track_name=app_name,
-                        bundle_id=bundle_id,
-                        min_os=min_os,
-                        store_url=store_url,
-                        log_id=log_id,
+                        thumb=icon_path,
                         root=self.data_root,
                     )
+                    try:
+                        from .channel_site import publish_file
+
+                        publish_file(
+                            chat_id=str(channel_id),
+                            message_id=int(message_id),
+                            file_name=display,
+                            source=deliver,
+                            caption=card_caption,
+                        )
+                    except Exception as exc:  # noqa: BLE001 — the channel upload already succeeded
+                        print(f"website publish failed: {exc}", flush=True)
+                    self._paint_channel_post(channel_id, message_id, card_caption, keyboard)
+                    if adam and version:
+                        channel_cache.store(
+                            adam=adam,
+                            version=version,
+                            channel_id=channel_id,
+                            message_id=message_id,
+                            display_name=display,
+                            file_size=size,
+                            track_name=app_name,
+                            bundle_id=bundle_id,
+                            min_os=min_os,
+                            store_url=store_url,
+                            log_id=log_id,
+                            root=self.data_root,
+                        )
+                finally:
+                    if upload_guard:
+                        upload_guard.release()
                 self.emit(Outgoing(
                     chat,
                     user_caption,

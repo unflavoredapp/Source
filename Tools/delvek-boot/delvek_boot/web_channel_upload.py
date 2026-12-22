@@ -198,81 +198,88 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
     size = artifact.stat().st_size
     adam = "".join(ch for ch in str(meta.get("adamId") or "") if ch.isdigit())
     version = str(meta.get("versionString") or "").strip()
-    cached = channel_cache.lookup(adam, version, root=root) if adam and version else None
-    if cached:
-        return {
-            "status": "cached",
-            "channelId": cached.get("channelId"),
-            "messageId": cached.get("messageId"),
-        }
-    if not tg_user_send.available(root):
-        raise RuntimeError("Telegram channel upload is not configured")
-    if size > tg_user_send.max_attach_bytes(root):
-        return {"status": "too_large", "bytes": size}
-    app_name = str(meta.get("trackName") or "").strip()
-    platform = _platform_label(meta, artifact)
-    display = branded_ipa_name(
-        app_name=app_name,
-        version=version,
-        fallback=str(meta.get("fileName") or artifact.name),
-        platform=platform,
-    )
-    bundle_id = str(meta.get("bundleId") or "").strip()
-    store_url = str(meta.get("storeUrl") or "").strip()
-    if adam and not store_url:
-        store_url = f"https://apps.apple.com/app/id{adam}"
-    caption = result_card_caption(
-        bundle_id=bundle_id,
-        version=version,
-        min_os=str(meta.get("minimumOsVersion") or meta.get("minOs") or "").strip(),
-        store_url=store_url,
-        elapsed_s=_elapsed_s(job),
-        platform=platform,
-    )
-    log_id = save_web_decrypt_log(root, job)
-    keyboard = result_card_keyboard(store_url=store_url, log_id=log_id or job_id)
-    icon = fetch_app_icon(_artwork_url(meta), Path(root) / "out" / "icons" / f"{adam or job_id}.jpg")
-    channel_id, message_id = tg_user_send.upload_to_channel(
-        artifact,
-        display_name=display,
-        thumb=icon,
-        root=root,
-    )
+    lock = channel_cache.upload_lock(adam, version) if adam and version else None
+    if lock:
+        lock.acquire()
     try:
-        from .channel_site import publish_file
-
-        publish_file(
-            chat_id=str(channel_id),
-            message_id=int(message_id),
-            file_name=display,
-            source=artifact,
-            caption=caption,
-            title=app_name,
+        cached = channel_cache.lookup(adam, version, root=root) if adam and version else None
+        if cached:
+            return {
+                "status": "cached",
+                "channelId": cached.get("channelId"),
+                "messageId": cached.get("messageId"),
+            }
+        if not tg_user_send.available(root):
+            raise RuntimeError("Telegram channel upload is not configured")
+        if size > tg_user_send.max_attach_bytes(root):
+            return {"status": "too_large", "bytes": size}
+        app_name = str(meta.get("trackName") or "").strip()
+        platform = _platform_label(meta, artifact)
+        display = branded_ipa_name(
+            app_name=app_name,
             version=version,
-            bundle_id=bundle_id,
-            track_id=adam,
+            fallback=str(meta.get("fileName") or artifact.name),
+            platform=platform,
         )
-    except Exception as exc:  # noqa: BLE001 — channel upload already succeeded
-        print(f"website publish failed for {job_id}: {exc}", flush=True)
-    try:
-        _paint(token, channel_id, int(message_id), caption, keyboard)
-    except Exception as exc:  # noqa: BLE001 — the file is already in the channel
-        print(f"web channel caption failed for {job_id}: {exc}", flush=True)
-    if adam and version:
-        channel_cache.store(
-            adam=adam,
-            version=version,
-            channel_id=channel_id,
-            message_id=int(message_id),
-            display_name=display,
-            file_size=size,
-            track_name=app_name,
+        bundle_id = str(meta.get("bundleId") or "").strip()
+        store_url = str(meta.get("storeUrl") or "").strip()
+        if adam and not store_url:
+            store_url = f"https://apps.apple.com/app/id{adam}"
+        caption = result_card_caption(
             bundle_id=bundle_id,
+            version=version,
+            min_os=str(meta.get("minimumOsVersion") or meta.get("minOs") or "").strip(),
             store_url=store_url,
-            log_id=log_id or job_id,
+            elapsed_s=_elapsed_s(job),
+            platform=platform,
+        )
+        log_id = save_web_decrypt_log(root, job)
+        keyboard = result_card_keyboard(store_url=store_url, log_id=log_id or job_id)
+        icon = fetch_app_icon(_artwork_url(meta), Path(root) / "out" / "icons" / f"{adam or job_id}.jpg")
+        channel_id, message_id = tg_user_send.upload_to_channel(
+            artifact,
+            display_name=display,
+            thumb=icon,
             root=root,
         )
-    return {"status": "uploaded", "channelId": channel_id, "messageId": int(message_id)}
+        try:
+            from .channel_site import publish_file
+
+            publish_file(
+                chat_id=str(channel_id),
+                message_id=int(message_id),
+                file_name=display,
+                source=artifact,
+                caption=caption,
+                title=app_name,
+                version=version,
+                bundle_id=bundle_id,
+                track_id=adam,
+            )
+        except Exception as exc:  # noqa: BLE001 — channel upload already succeeded
+            print(f"website publish failed for {job_id}: {exc}", flush=True)
+        try:
+            _paint(token, channel_id, int(message_id), caption, keyboard)
+        except Exception as exc:  # noqa: BLE001 — the file is already in the channel
+            print(f"web channel caption failed for {job_id}: {exc}", flush=True)
+        if adam and version:
+            channel_cache.store(
+                adam=adam,
+                version=version,
+                channel_id=channel_id,
+                message_id=int(message_id),
+                display_name=display,
+                file_size=size,
+                track_name=app_name,
+                bundle_id=bundle_id,
+                store_url=store_url,
+                log_id=log_id or job_id,
+                root=root,
+            )
+        return {"status": "uploaded", "channelId": channel_id, "messageId": int(message_id)}
+    finally:
+        if lock:
+            lock.release()
 
 
 def pump_once(*, root: Path, token: str = "") -> dict | None:
