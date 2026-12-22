@@ -41,7 +41,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         terminalCommand = nil
         outputURL = nil
         log.reset(title: "APPSTORECTL")
-        log.append("▸ INSTALL  \(bundleID)")
+        log.append("INSTALL  \(bundleID)")
         if let adamID, adamID > 0 {
             log.append("adamId  \(adamID)")
         }
@@ -82,7 +82,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
             } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
                 // Spawn EPERM / missing CLI — hand-roll FairPlay on a Store CDN IPA.
                 self.terminalCommand = ctl.terminalCommand
-                self.log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
+                self.log.append("FAIL  \(ctl.localizedDescription)", level: .failure)
                 self.log.append(
                     "note   AppStoreCTL unavailable from this host — falling back to Store CDN + FairPlay",
                     level: .warning
@@ -108,7 +108,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         guard outcome == .running else { return }
         outcome = .cancelled
         message = "Cancelled"
-        log.append("▸ CANCEL", level: .warning)
+        log.append("CANCEL", level: .warning)
         log.finish()
     }
 
@@ -123,7 +123,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
             target = bundleID
         }
 
-        log.append("▸ CDN", level: .info)
+        log.append("CDN", level: .info)
         let app = try await StoreFetchDecryptJobs.resolveApp(target, deviceFamily: .phone)
         log.append(
             "cdn    resolved \(app.trackName) (\(app.bundleId))",
@@ -142,7 +142,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         )
         log.append("cdn    \(ipa.lastPathComponent)", level: .info)
 
-        log.append("▸ FAIRPLAY  \(bundleID)", level: .info)
+        log.append("FAIRPLAY  \(bundleID)", level: .info)
         log.append("note   Prefer AppStoreCTL bypassed — hand-rolled FairPlay after CTL spawn EPERM", level: .info)
         message = nil
 
@@ -172,7 +172,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         outputURL = url
         outcome = .completed
         message = url.lastPathComponent
-        log.append("▸ DONE  \(url.lastPathComponent)", level: .success)
+        log.append("DONE  \(url.lastPathComponent)", level: .success)
         // Drop the App Store install so a signed IPA can land on the Home Screen.
         await PostDecryptStoreCleanup.removeStoreApp(
             bundleID: bundleID,
@@ -205,7 +205,7 @@ final class AppStoreCtlSession: ObservableObject, Identifiable {
         if let ctl = error as? AppStoreCtlError {
             terminalCommand = ctl.terminalCommand ?? terminalCommand
         }
-        log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
+        log.append("FAIL  \(error.localizedDescription)", level: .failure)
         log.finish()
         ActivityLogStore.shared.decryptFinished(
             name: title,

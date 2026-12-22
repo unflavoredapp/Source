@@ -499,7 +499,7 @@ final class AppStoreCtl: ObservableObject {
         spawnFailCommand: String? = nil,
         onLine: @escaping @Sendable (String) -> Void
     ) throws {
-        onLine("▸ PREFLIGHT")
+        onLine("PREFLIGHT")
         let env = jailbreakProcessEnvironment()
 
         // Dopamine 3.x / iOS 26: checkin + trust-cache the CLI (and its shell) before smoke.

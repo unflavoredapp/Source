@@ -131,7 +131,7 @@ final class DecryptLog: ObservableObject, @unchecked Sendable {
             switch event {
             case .phase(let value):
                 self.phase = value
-                self.appendOnMain("▸ \(value)", level: .phase)
+                self.appendOnMain(value, level: .phase)
             case .line(let text, let level):
                 self.appendOnMain(text, level: level)
             case .entry(_, let status, let size):

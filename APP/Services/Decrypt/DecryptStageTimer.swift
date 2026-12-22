@@ -43,12 +43,12 @@ struct DecryptStageTimings: Sendable {
             + (buckets.seconds(for: "Pack") ?? 0)
     }
 
-    /// `⏱ Store 45.2s · FairPlay 8.1s · Verify 0.4s · Pack 2.1s · Upload 60.3s · Total 116.1s`
+    /// `Store 45.2s · FairPlay 8.1s · Verify 0.4s · Pack 2.1s · Upload 60.3s · Total 116.1s`
     var summaryLine: String {
         let buckets = pipelineBuckets
         guard !buckets.stages.isEmpty else { return "" }
         let parts = buckets.stages.map { "\($0.label) \(Self.format($0.seconds))" }
-        return "⏱ " + (parts + ["Total \(Self.format(buckets.total))"]).joined(separator: " · ")
+        return (parts + ["Total \(Self.format(buckets.total))"]).joined(separator: " · ")
     }
 
     /// Same denominator for every share % — bucket wall times / `pipelineBuckets.total`.
@@ -88,11 +88,11 @@ struct DecryptStageTimings: Sendable {
             parts = buckets.stages.map { "\($0.label) \(Self.percent($0.seconds, of: totalSecs))" }
         }
         guard !parts.isEmpty else { return "" }
-        return "📐 " + parts.joined(separator: " · ") + " · \(denomLabel)"
+        return parts.joined(separator: " · ") + " · \(denomLabel)"
     }
 
     /// Compact performance block: user-facing summary first, then diagnostics.
-    /// Does not replace `summaryLine` or per-stage `⏱` detail.
+    /// Does not replace `summaryLine` or per-stage timing detail.
     func performanceLines(_ snap: DecryptPerfSnapshot) -> [String] {
         var lines: [String] = []
 
@@ -105,11 +105,11 @@ struct DecryptStageTimings: Sendable {
         let binaryPart = snap.binaries == 1
             ? "1 binary"
             : "\(max(0, snap.binaries)) binaries"
-        lines.append("📊 \(counts) · \(binaryPart)")
+        lines.append("\(counts) · \(binaryPart)")
 
         if snap.sourceBytes > 0 || snap.outputBytes > 0 {
             lines.append(
-                "📦 \(Self.formatBytes(snap.sourceBytes)) → \(Self.formatBytes(snap.outputBytes))"
+                "\(Self.formatBytes(snap.sourceBytes)) -> \(Self.formatBytes(snap.outputBytes))"
             )
         }
 
@@ -121,7 +121,7 @@ struct DecryptStageTimings: Sendable {
         return lines
     }
 
-    /// Back-compat single-line helper (first 📊 line only).
+    /// Back-compat single-line helper (first count line only).
     func performanceSummary(bytes: Int64, binaries: Int, decrypted: Int) -> String {
         performanceLines(
             DecryptPerfSnapshot(bytes: bytes, binaries: binaries, decrypted: decrypted)

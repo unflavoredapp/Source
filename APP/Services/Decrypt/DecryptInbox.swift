@@ -717,7 +717,7 @@ final class DecryptInboxStore: ObservableObject {
     /// Install + export via appstorectl for inbox jobs when Prefer AppStoreCTL is on.
     private func runViaAppStoreCtl(_ job: DecryptJob, token: DecryptCancelToken) {
         job.log.reset(title: "APPSTORECTL")
-        job.log.append("▸ INSTALL  \(job.metadata.bundleIdentifier)")
+        job.log.append("INSTALL  \(job.metadata.bundleIdentifier)")
         DecryptActivityManager.shared.update(
             key: IslandTaskKey.decrypt(job.id),
             step: "AppStoreCTL"
@@ -749,7 +749,7 @@ final class DecryptInboxStore: ObservableObject {
                 guard !token.isCancelled else {
                     job.state = .cancelled
                     job.message = "dc_err_cancelled".localized
-                    job.log.append("▸ CANCEL", level: .warning)
+                    job.log.append("CANCEL", level: .warning)
                     job.log.finish()
                     DecryptCoordinator.shared.finish(requestID: job.id)
                     endBackgroundAssertion()
@@ -766,7 +766,7 @@ final class DecryptInboxStore: ObservableObject {
                 job.outputSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
                 job.state = .completed
                 job.message = url.lastPathComponent
-                job.log.append("▸ DONE  \(url.lastPathComponent)", level: .success)
+                job.log.append("DONE  \(url.lastPathComponent)", level: .success)
                 await PostDecryptStoreCleanup.removeStoreApp(
                     bundleID: job.metadata.bundleIdentifier,
                     displayName: job.displayName,
@@ -799,7 +799,7 @@ final class DecryptInboxStore: ObservableObject {
                 SoundEffects.play(.success)
             } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
                 // CTL spawn EPERM / missing deps — FairPlay mremap on the inbox IPA.
-                job.log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
+                job.log.append("FAIL  \(ctl.localizedDescription)", level: .failure)
                 job.log.append("note   falling back to FairPlay on inbox IPA", level: .warning)
                 DecryptActivityManager.shared.update(
                     key: IslandTaskKey.decrypt(job.id),
@@ -810,7 +810,7 @@ final class DecryptInboxStore: ObservableObject {
             } catch {
                 job.state = .failed
                 job.message = error.localizedDescription
-                job.log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
+                job.log.append("FAIL  \(error.localizedDescription)", level: .failure)
                 job.log.finish()
                 DecryptCoordinator.shared.finish(requestID: job.id)
                 endBackgroundAssertion()

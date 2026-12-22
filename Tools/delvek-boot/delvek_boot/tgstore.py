@@ -566,6 +566,12 @@ _LOG_JOB = re.compile(r"job_[A-Za-z0-9]+")
 _LOG_DEVICE = re.compile(r"\b(?:IL|DB|AS|UNL)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b", re.I)
 _LOG_CONTAINER = re.compile(r"(?:/private)?/var/mobile/Containers/\S+|/var/containers/Bundle/Application/\S+", re.I)
 _LOG_DIAG = re.compile(r"^(?:📈|🐢|📄|🧬|🧾|📱)\s")
+_LOG_SYMBOLS = re.compile(r"[\U0001F300-\U0001FAFF\u2300-\u23FF\u2600-\u27BF\uFE0F▸]+")
+_LOG_SUMMARY = re.compile(
+    r"(?: · Total )|(?:^\d+ decrypted\b)|(?: of (?:decrypt|job) total\b)|"
+    r"(?:^(?:Store|Extract|SINF|FairPlay|Verify|Pack|Upload|VPS pull) \d)|"
+    r"(?:^\S+ (?:MB|KB|GB) (?:->|→) )"
+)
 
 
 def redact_decrypt_log(text: str) -> str:
@@ -579,9 +585,14 @@ def redact_decrypt_log(text: str) -> str:
         line = _LOG_JOB.sub("[job]", line)
         line = _LOG_DEVICE.sub("[device]", line)
         line = _LOG_CONTAINER.sub("[container]", line)
-        if line.startswith(("⏱ ", "📊 ", "📦 ", "📐 ")) and line in seen:
+        line = _LOG_SYMBOLS.sub("", line)
+        line = line.replace("→", "->")
+        line = re.sub(r"\s+", " ", line).strip()
+        if not line:
             continue
-        if line.startswith(("⏱ ", "📊 ", "📦 ", "📐 ")):
+        if _LOG_SUMMARY.search(line) and line in seen:
+            continue
+        if _LOG_SUMMARY.search(line):
             seen.add(line)
         out.append(line)
     return "\n".join(out)
