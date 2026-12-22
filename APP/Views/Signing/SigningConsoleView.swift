@@ -432,12 +432,12 @@ struct SigningConsoleView: SwiftUI.View {
 
     private func logSymbol(for level: DecryptLogLevel) -> String {
         switch level {
-        case .phase: return "▸"
-        case .info: return "·"
-        case .detail: return "·"
-        case .success: return "✓"
+        case .phase: return ">"
+        case .info: return "-"
+        case .detail: return "-"
+        case .success: return "+"
         case .warning: return "!"
-        case .failure: return "✕"
+        case .failure: return "x"
         }
     }
 

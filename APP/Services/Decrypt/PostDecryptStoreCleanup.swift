@@ -19,7 +19,7 @@ enum PostDecryptStoreCleanup {
         let bid = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !bid.isEmpty else { return }
         guard bid != Bundle.main.bundleIdentifier else {
-            log?.append("▸ REMOVE SKIP  refusing to uninstall AirShare", level: .warning)
+            log?.append("REMOVE SKIP  refusing to uninstall AirShare", level: .warning)
             return
         }
 
@@ -27,10 +27,10 @@ enum PostDecryptStoreCleanup {
             return
         }
 
-        log?.append("▸ REMOVE STORE  \(bid)", level: .phase)
+        log?.append("REMOVE STORE  \(bid)", level: .phase)
 
         if uninstallViaLaunchServices(bid) {
-            log?.append("▸ REMOVED  \(bid) (LaunchServices)", level: .success)
+            log?.append("REMOVED  \(bid) (LaunchServices)", level: .success)
             recordActivity(name: displayName, bundleID: bid, via: via, method: "LaunchServices", success: true)
             NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
             return
@@ -39,12 +39,12 @@ enum PostDecryptStoreCleanup {
         do {
             let manager = DeviceInstallationManager.shared
             try await manager.uninstall(bundleIdentifier: bid, mode: manager.mode)
-            log?.append("▸ REMOVED  \(bid) (device)", level: .success)
+            log?.append("REMOVED  \(bid) (device)", level: .success)
             recordActivity(name: displayName, bundleID: bid, via: via, method: "device", success: true)
             NotificationCenter.default.post(name: NSNotification.Name("DecryptedFilesChanged"), object: nil)
         } catch {
             let detail = error.localizedDescription
-            log?.append("▸ REMOVE SKIP  \(detail)", level: .warning)
+            log?.append("REMOVE SKIP  \(detail)", level: .warning)
             recordActivity(
                 name: displayName,
                 bundleID: bid,

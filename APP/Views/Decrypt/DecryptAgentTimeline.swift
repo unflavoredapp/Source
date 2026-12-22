@@ -255,17 +255,20 @@ nonisolated enum DecryptAgentStepParser {
             guard !text.isEmpty else { continue }
             let time = line.time
 
-            // Phase markers: "▸ EXTRACT" / "▸ EXTRACT …" or bare phase names
+            // Phase markers: "EXTRACT", "INSTALL …", or older "▸ EXTRACT" lines
             let phaseToken: String? = {
-                if text.hasPrefix("▸") {
-                    let rest = text.dropFirst().trimmingCharacters(in: .whitespaces)
-                    let token = rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? rest
-                    return token.uppercased()
+                let source = text.hasPrefix("▸")
+                    ? String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
+                    : text
+                let token = source.split(whereSeparator: { $0.isWhitespace }).first.map(String.init)?.uppercased() ?? ""
+                let bare = ["INIT", "EXTRACT", "SINF", "DECRYPT", "VERIFY", "PACK", "DONE"]
+                if bare.contains(source.uppercased()) { return source.uppercased() }
+                if source.uppercased() == "MAC UNWRAP" { return "MAC UNWRAP" }
+                let marked = ["INSTALL", "PREFLIGHT", "CDN", "FAIRPLAY", "FAIL", "FAILED", "ERROR", "ABORT", "CANCEL", "DONE", "REMOVE", "REMOVED"]
+                if marked.contains(token), source.uppercased() == token || source.uppercased().hasPrefix(token + " ") {
+                    return token
                 }
-                let upper = text.uppercased()
-                if ["INIT", "EXTRACT", "SINF", "DECRYPT", "VERIFY", "PACK", "DONE"].contains(upper) {
-                    return upper
-                }
+                if text.hasPrefix("▸"), !token.isEmpty { return token }
                 return nil
             }()
 
@@ -292,9 +295,9 @@ nonisolated enum DecryptAgentStepParser {
                         out[last].kind = .done
                     }
                 case "FAIL", "FAILED", "ERROR", "ABORT":
-                    // "▸ FAIL  <message>" — surface the message as an error, not a green "Fail" step.
+                    // "FAIL  <message>" — surface the message as an error, not a green "Fail" step.
                     let rest = text.hasPrefix("▸")
-                        ? text.dropFirst().trimmingCharacters(in: .whitespaces)
+                        ? String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
                         : text
                     let parts = rest.split(whereSeparator: { $0.isWhitespace })
                     let message = parts.dropFirst().joined(separator: " ")

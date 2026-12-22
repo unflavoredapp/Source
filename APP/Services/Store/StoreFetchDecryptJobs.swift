@@ -465,7 +465,7 @@ enum StoreFetchDecryptJobs {
         )
         let storeSecs = Date().timeIntervalSince(storeStarted)
         timings.append("Store", storeSecs)
-        await onLog?(["⏱ Store \(DecryptStageTimings.format(storeSecs))"])
+        await onLog?(["Store \(DecryptStageTimings.format(storeSecs))"])
         if deviceFamily == .mac || package.pathExtension.lowercased() == "pkg" {
             // Mac packages are unwrapped during download — nothing more to decrypt.
             await onProgress("Mac package unwrapped", 98)
@@ -493,7 +493,7 @@ enum StoreFetchDecryptJobs {
         let decryptVersion = packageVersion.isEmpty ? label : packageVersion
         await onProgress("Downloaded \(decryptVersion) — starting decrypt", 70)
 
-        // Capture FairPlay stage lines (⏱ FairPlay / Verify / Pack) while decrypt runs.
+        // Capture FairPlay stage lines (FairPlay / Verify / Pack) while decrypt runs.
         var fairplayStages: [(String, TimeInterval)] = []
         let output = try await decrypt(
             ipaURL: package,
@@ -518,10 +518,13 @@ enum StoreFetchDecryptJobs {
         return FetchDecryptResult(url: output, timings: timings)
     }
 
-    /// Parses `⏱ FairPlay 8.1s` / `⏱ Verify 400ms` emitted by FairPlayDecryptor.
+    /// Parses `FairPlay 8.1s` / `Verify 400ms`, including older lines prefixed with a clock.
     private static func parseTimingLine(_ line: String) -> (String, TimeInterval)? {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("⏱") || trimmed.lowercased().hasPrefix("timing:") else { return nil }
+        let plain = trimmed.hasPrefix("⏱")
+            || trimmed.lowercased().hasPrefix("timing:")
+            || ["Store", "Extract", "SINF", "FairPlay", "Verify", "Pack", "Upload"].contains(where: { trimmed.hasPrefix($0 + " ") })
+        guard plain else { return nil }
         let body = trimmed
             .replacingOccurrences(of: "⏱", with: "")
             .replacingOccurrences(of: "timing:", with: "", options: .caseInsensitive)

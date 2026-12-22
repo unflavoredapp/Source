@@ -875,8 +875,34 @@ module.exports = function mountWebDecryptWorker(deps) {
     return out;
   }
 
+  function isDecryptSummaryLine(message) {
+    const text = String(message || '');
+    return / · Total /.test(text)
+      || /^\d+ decrypted\b/.test(text)
+      || / of (?:decrypt|job) total\b/.test(text)
+      || /^(?:Store|Extract|SINF|FairPlay|Verify|Pack|Upload|VPS pull) \d/.test(text)
+      || /^\S+ (?:MB|KB|GB) (?:->|→) /.test(text);
+  }
+
+  function redactDecryptLogLine(message) {
+    let text = String(message || '');
+    if (!text) return '';
+    if (text === '— diagnostics —') return '';
+    if (/^(?:📈|🐢|📄|🧬|🧾|📱)\s/.test(text)) return '';
+    text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2300}-\u{23FF}\u{2600}-\u{27BF}\u{FE0F}▸]/gu, '');
+    text = text.replace(/→/g, '->');
+    text = text.replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    text = text.replace(/job_[A-Za-z0-9]+/g, '[job]');
+    text = text.replace(/\b(?:IL|DB|AS|UNL)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b/gi, '[device]');
+    text = text.replace(/(?:\/private)?\/var\/mobile\/Containers\/\S+/g, '[container]');
+    text = text.replace(/\/var\/containers\/Bundle\/Application\/\S+/gi, '[container]');
+    return text;
+  }
+
   function publicJobLogs(job) {
     const history = Array.isArray(job && job.history) ? job.history : [];
+    const seenSummary = new Set();
     return history.slice(-300).map((row) => {
       const at = row && row.at ? String(row.at) : null;
       const phase = row && row.phase != null ? String(row.phase) : null;
@@ -887,6 +913,12 @@ module.exports = function mountWebDecryptWorker(deps) {
       if (job && job.source === 'web' && message) {
         message = rewriteBrandedIpaText(message, job);
       }
+      if (message) message = redactDecryptLogLine(message);
+      if (!message) return null;
+      if (isDecryptSummaryLine(message)) {
+        if (seenSummary.has(message)) return null;
+        seenSummary.add(message);
+      }
       const percent = row && row.percent != null && Number.isFinite(Number(row.percent))
         ? Number(row.percent)
         : null;
@@ -894,7 +926,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         ? Number(row.uploadPercent)
         : null;
       return { at, phase, status, message, percent, uploadPercent };
-    });
+    }).filter(Boolean);
   }
 
   function appendHistoryMessages(job, now, messages, opts = {}) {

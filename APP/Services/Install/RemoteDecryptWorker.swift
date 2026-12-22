@@ -932,7 +932,7 @@ final class RemoteDecryptWorker: ObservableObject {
             let summary = timings.summaryLine
             let share = timings.shareLine
             enqueueLogs(jobId: jobId, lines: [
-                "⏱ \(vpsOwned ? "VPS pull" : "Upload") \(DecryptStageTimings.format(uploadSecs))",
+                "\(vpsOwned ? "VPS pull" : "Upload") \(DecryptStageTimings.format(uploadSecs))",
                 summary,
                 share
             ].filter { !$0.isEmpty })

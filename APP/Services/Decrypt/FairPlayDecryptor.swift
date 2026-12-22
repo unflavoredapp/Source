@@ -96,9 +96,9 @@ enum FairPlayDecryptor {
         var encryptedRemaining: Int? = nil
         /// Kernel remapped + pages changed, but entropy/landmark verdict said no.
         var heuristicRejected: Int = 0
-        /// Compact performance block lines (`📊` / `📦` / `📐` / …).
+        /// Compact performance block lines.
         var performanceLines: [String] = []
-        /// First `📊` line (back-compat for callers that expect a single string).
+        /// First performance line (back-compat for callers that expect a single string).
         var performanceSummary: String? { performanceLines.first }
         /// Total Mach-O binaries inventoried (encrypted + plain).
         var binaryCount: Int = 0
@@ -187,8 +187,7 @@ enum FairPlayDecryptor {
 
         emit(.phase("EXTRACT"))
         stageClock.enter("Extract")
-        emit(.line("root    \(groupRoot.path)", .info))
-        emit(.line("source  \(ipaURL.lastPathComponent)  \(formatBytes(sourceSize))", .info))
+        emit(.line("source  encrypted IPA  \(formatBytes(sourceSize))", .info))
         if IPAUnpack.looksLikeMacPackage(ipaURL) {
             emit(.line("note: filename looks Mac-related — if unwrap is needed, use Mac StoreAgent path", .warning))
         }
@@ -364,7 +363,7 @@ enum FairPlayDecryptor {
             let detail = Self.humanReason(for: raw)
             emit(.line("main binary rejected by FairPlay", .failure))
             if !raw.isEmpty { emit(.line("  \(raw)", .failure)) }
-            if !detail.isEmpty { emit(.line("  → \(detail)", .warning)) }
+            if !detail.isEmpty { emit(.line("  \(detail)", .warning)) }
             if box.heuristicRejected > 0 {
                 emit(.line(
                     "\(box.heuristicRejected) slice(s) remapped by the kernel but failed the plaintext verdict — not a ticket mismatch",
@@ -464,7 +463,7 @@ enum FairPlayDecryptor {
 
         let timings = stageClock.finish()
         emit(.phase("DONE"))
-        // Compact perf block — keeps the ⏱ stage detail below unchanged.
+        // Compact perf block, then the per-stage timing lines.
         let perfLines = Self.emitPerformanceBlock(
             emit: emit,
             timings: timings,
@@ -490,7 +489,7 @@ enum FairPlayDecryptor {
         )
         // One-liners for parsers / web meta (Store + Upload added by the orchestrator).
         for stage in timings.stages {
-            emit(.line("⏱ \(stage.label) \(DecryptStageTimings.format(stage.seconds))", .detail))
+            emit(.line("\(stage.label) \(DecryptStageTimings.format(stage.seconds))", .detail))
         }
 
         return Outcome(
@@ -510,7 +509,7 @@ enum FairPlayDecryptor {
         )
     }
 
-    /// Emits `⏱` summary + rich compact lines; returns the non-⏱ perf lines for Outcome.
+    /// Emits the timing summary and compact lines; returns the perf lines for Outcome.
     private static func emitPerformanceBlock(
         emit: @Sendable (DecryptEvent) -> Void,
         timings: DecryptStageTimings,

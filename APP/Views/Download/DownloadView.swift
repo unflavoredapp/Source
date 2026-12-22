@@ -2376,7 +2376,7 @@ struct DownloadCardView: SwiftUI.View {
         decryptMessage = nil
         decryptLog.reset(title: "APPSTORECTL")
         decryptTerminalCommand = nil
-        decryptLog.append("▸ INSTALL  \(bundleID)")
+        decryptLog.append("INSTALL  \(bundleID)")
         if request.identifier > 0 {
             decryptLog.append("adamId  \(request.identifier)")
         }
@@ -2432,7 +2432,7 @@ struct DownloadCardView: SwiftUI.View {
                 if token.isCancelled {
                     decryptOutcome = .cancelled
                     decryptMessage = "dc_err_cancelled".localized
-                    log.append("▸ CANCEL", level: .warning)
+                    log.append("CANCEL", level: .warning)
                     log.finish()
                     isDecrypting = false
                     SoundEffects.play(.fall)
@@ -2441,7 +2441,7 @@ struct DownloadCardView: SwiftUI.View {
                 decryptedURL = url
                 decryptMessage = url.lastPathComponent
                 decryptOutcome = .completed
-                log.append("▸ DONE  \(url.lastPathComponent)", level: .success)
+                log.append("DONE  \(url.lastPathComponent)", level: .success)
                 await PostDecryptStoreCleanup.removeStoreApp(
                     bundleID: bundleID,
                     displayName: request.name,
@@ -2469,7 +2469,7 @@ struct DownloadCardView: SwiftUI.View {
             } catch let ctl as AppStoreCtlError where ctl.allowsFairPlayFallback {
                 // CTL spawn EPERM / missing deps — FairPlay mremap on the already-downloaded IPA.
                 decryptTerminalCommand = ctl.terminalCommand
-                log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
+                log.append("FAIL  \(ctl.localizedDescription)", level: .failure)
                 log.append("note   falling back to FairPlay on the library IPA", level: .warning)
                 handOffToFairPlay = true
                 DecryptCoordinator.shared.finish(requestID: request.id)
@@ -2480,7 +2480,7 @@ struct DownloadCardView: SwiftUI.View {
                 decryptOutcome = .failed
                 decryptMessage = ctl.localizedDescription
                 decryptTerminalCommand = ctl.terminalCommand
-                log.append("▸ FAIL  \(ctl.localizedDescription)", level: .failure)
+                log.append("FAIL  \(ctl.localizedDescription)", level: .failure)
                 log.append("tip    \(AppStoreCtl.spawnBlockedTip())", level: .warning)
                 log.finish()
                 isDecrypting = false
@@ -2501,7 +2501,7 @@ struct DownloadCardView: SwiftUI.View {
                 if let ctl = error as? AppStoreCtlError {
                     decryptTerminalCommand = ctl.terminalCommand
                 }
-                log.append("▸ FAIL  \(error.localizedDescription)", level: .failure)
+                log.append("FAIL  \(error.localizedDescription)", level: .failure)
                 log.finish()
                 isDecrypting = false
                 ActivityLogStore.shared.decryptFinished(

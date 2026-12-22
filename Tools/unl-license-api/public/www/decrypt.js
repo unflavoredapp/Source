@@ -3047,7 +3047,7 @@ body {
     const totalFmt = d.total != null ? formatStageSeconds(d.total) : null;
     appendLogLines([{
       at: new Date().toISOString(),
-      message: '⏱ ' + parts.join(' · ') + (totalFmt ? (' · Total ' + totalFmt) : '')
+      message: parts.join(' · ') + (totalFmt ? (' · Total ' + totalFmt) : '')
     }]);
   }
 

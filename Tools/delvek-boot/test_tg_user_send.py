@@ -119,6 +119,29 @@ class TgUserSendTests(unittest.TestCase):
 
                 log_id = save_decrypt_log(Path(td), "Download app\nDecrypt finished")
                 self.assertEqual(load_decrypt_log(Path(td), log_id), "Download app\nDecrypt finished")
+                from delvek_boot.tgstore import redact_decrypt_log
+                cleaned = redact_decrypt_log(
+                    "job:job_abc123\n"
+                    "Claimed by phone · IL-AD7B1E-8A\n"
+                    "root    /private/var/mobile/Containers/Data/Application/ABC/tmp\n"
+                    "source  job_abc123.encrypted.ipa\n"
+                    "— diagnostics —\n"
+                    "📱 iPhone14,5 · iOS 27.0.1 · 4 GB · 6 cores\n"
+                    "Decrypt finished"
+                )
+                self.assertNotIn("job_abc123", cleaned)
+                self.assertNotIn("IL-AD7B1E-8A", cleaned)
+                self.assertNotIn("/private/var/mobile", cleaned)
+                self.assertNotIn("iPhone14,5", cleaned)
+                self.assertNotIn("diagnostics", cleaned)
+                self.assertIn("Decrypt finished", cleaned)
+                repeated = redact_decrypt_log(
+                    "⏱ FairPlay 8.1s · Total 17.8s\n📊 42 decrypted\n⏱ FairPlay 8.1s · Total 17.8s\n📊 42 decrypted"
+                )
+                self.assertEqual(repeated.count("FairPlay 8.1s"), 1)
+                self.assertEqual(repeated.count("42 decrypted"), 1)
+                plain = redact_decrypt_log("▸ EXTRACT\n⏱ FairPlay 8.1s · Total 17.8s\n📊 42 decrypted · 41 binaries\n📦 615.5 MB → 705.8 MB")
+                self.assertEqual(plain, "EXTRACT\nFairPlay 8.1s · Total 17.8s\n42 decrypted · 41 binaries\n615.5 MB -> 705.8 MB")
                 with mock.patch("delvek_boot.tgstore.fetch_device_decrypt_log", return_value="FairPlay 365ms\nDecrypt finished"):
                     device_id = save_decrypt_log(Path(td), "bot progress", "job_abc123")
                     self.assertIn("FairPlay 365ms", load_decrypt_log(Path(td), device_id))
