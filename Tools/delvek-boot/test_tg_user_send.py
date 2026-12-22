@@ -97,6 +97,14 @@ class TgUserSendTests(unittest.TestCase):
         )
         self.assertIn("tvOS", tv_caption)
         self.assertIn("App Store Link", caption)
+        tf_caption = result_card_caption(
+            bundle_id="com.example.coreview",
+            version="TestFlight beta",
+            min_os="",
+            store_url="https://testflight.apple.com/join/abcd1234",
+        )
+        self.assertIn("TestFlight Link", tf_caption)
+        self.assertNotIn("App Store Link", tf_caption)
         self.assertIn("🕐", caption)
         self.assertIn("📺 tvOS", tv_caption)
         with mock.patch.dict(
