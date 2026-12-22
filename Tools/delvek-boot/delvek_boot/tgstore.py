@@ -359,7 +359,7 @@ def branded_ipa_name(*, app_name: str, version: str, fallback: str, platform: st
 
 def platform_from_text(text: str) -> str:
     """tvOS or visionOS when the link or inline query asks for that build."""
-    raw = str(text or "").strip().lower()
+    raw = normalize_bot_command(text).lower()
     if (
         raw.startswith("tv ")
         or raw.startswith("/tv ")
@@ -382,6 +382,14 @@ def strip_bot_mention(text: str) -> str:
     raw = str(text or "").strip()
     if raw.lower().startswith("@ifetch_bot"):
         return raw.split(None, 1)[1].strip() if " " in raw else ""
+    return raw
+
+
+def normalize_bot_command(text: str) -> str:
+    """Accept `/ tf tv` the same way as `/tf tv`."""
+    raw = str(text or "").strip()
+    if raw.startswith("/"):
+        return "/" + raw[1:].lstrip()
     return raw
 
 
@@ -1477,7 +1485,7 @@ class StoreBot:
         ))
 
     def handle(self, msg: Incoming) -> None:
-        text = strip_bot_mention(msg.text or "")
+        text = normalize_bot_command(strip_bot_mention(msg.text or ""))
         chat = msg.chat_id
         who = int(msg.user_id or chat)
         if not text:

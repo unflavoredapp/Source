@@ -426,14 +426,16 @@ final class TestFlightDownloadManager: ObservableObject {
             transport.logStage("Settings bridge: invalid guid")
             throw TestFlightHTTPError.invalidAccount
         }
-        transport.logStage("Settings bridge: guid \(guid), cookies \(account.cookies.count)")
+        AuthenticationManager.shared.hydrateCookies(for: account)
+        let refreshed = AuthenticationManager.shared.refreshCookies(for: account)
+        transport.logStage("Settings bridge: guid \(guid), cookies \(refreshed.cookies.count)")
         guard let proof = try await SAPSigner.shared.storeProofHeaders(guid: guid, useCache: true),
               let amdM = proof["X-Apple-AMD-M"], !amdM.isEmpty else {
             transport.logStage("Settings bridge: AMD-M proof unavailable")
             throw TestFlightHTTPError.missingProof
         }
         var cookies: [String: String] = [:]
-        for raw in account.cookies {
+        for raw in refreshed.cookies {
             let fields = raw.components(separatedBy: ";")
             guard let first = fields.first else { continue }
             let pair = first.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
@@ -442,18 +444,28 @@ final class TestFlightDownloadManager: ObservableObject {
             let value = pair[1].trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty, !value.isEmpty else { continue }
             if name == "X-Dsid" {
-                cookies[name] = account.dsPersonId
+                cookies[name] = refreshed.dsPersonId
                 continue
             }
             if let suffix = name.split(separator: "-").last,
                suffix.count >= 6, suffix.allSatisfy({ $0.isNumber }),
-               String(suffix) != account.dsPersonId {
+               String(suffix) != refreshed.dsPersonId {
                 continue
             }
             cookies[name] = value
         }
-        if cookies["X-Dsid"] == nil { cookies["X-Dsid"] = account.dsPersonId }
+        for base in ["mt-tkn", "mz_at0", "mz_at_mau", "mz_at_ssl"] {
+            let keyed = base + "-" + refreshed.dsPersonId
+            if cookies[keyed] == nil, let value = cookies[base], !value.isEmpty {
+                cookies[keyed] = value
+            }
+        }
+        if cookies["X-Dsid"] == nil { cookies["X-Dsid"] = refreshed.dsPersonId }
+        let missing = ["mt-tkn", "mz_at0", "mz_at_mau", "mz_at_ssl"].filter { cookies[$0 + "-" + refreshed.dsPersonId] == nil }
         transport.logStage("Settings bridge: cookie names \(cookies.keys.sorted().joined(separator: ","))")
+        if !missing.isEmpty {
+            transport.logStage("Settings bridge: missing TestFlight cookies \(missing.joined(separator: ","))")
+        }
         guard !cookies.isEmpty else {
             transport.logStage("Settings bridge: no cookies")
             throw TestFlightHTTPError.missingCookies
@@ -465,20 +477,20 @@ final class TestFlightDownloadManager: ObservableObject {
             _ = SecRandomCopyBytes(kSecRandomDefault, buffer.count, base)
         }
         let udid = bytes.map { String(format: "%02x", $0) }.joined()
-        let storeFront = account.storeResponse.storeFront.isEmpty ? "143441-1,29" : account.storeResponse.storeFront
+        let storeFront = refreshed.storeResponse.storeFront.isEmpty ? "143441-1,29" : refreshed.storeResponse.storeFront
         let headers: [String: String] = [
-            "User-Agent": "Oasis/4.3.0 OasisBuild/659.1 iOS/17.6.1 model/iPhone12,1 hwp/t8030 build/21G101 (6; dt:189) AMS/1 TSE/0",
+            "User-Agent": TFConstants.storeUserAgent,
             "X-Apple-AMD": proof["X-Apple-AMD"] ?? "",
             "X-Apple-AMD-M": amdM,
-            "X-Token": account.storeResponse.passwordToken,
+            "X-Token": refreshed.storeResponse.passwordToken,
             "X-Apple-Store-Front": storeFront,
-            "X-Apple-Device-Model": "iPhone17,2",
-            "X-Apple-TA-Device": "iPhone17,2",
-            "X-Apple-TestFlight-iOS": "1",
+            "X-Apple-Device-Model": TFConstants.macModel,
+            "X-Apple-TA-Device": TFConstants.macModel,
+            "X-Apple-TestFlight-iOS": "0",
             "X-Apple-Rosetta-Available": "0"
         ]
         let context: [String: Any] = [
-            "dsid": account.dsPersonId,
+            "dsid": refreshed.dsPersonId,
             "udid": udid,
             "storeCookies": cookies,
             "headers": headers
@@ -794,7 +806,12 @@ final class TestFlightDownloadManager: ObservableObject {
         }
         error = nil
         lastOutput = nil
-        await download(app: app, buildID: match.id, versionLabel: match.shortVersion)
+        await download(
+            app: app,
+            buildID: match.id,
+            versionLabel: match.shortVersion,
+            platform: wantTV ? "appletvos" : "ios"
+        )
         if let output = lastOutput, FileManager.default.fileExists(atPath: output.path) {
             return output
         }
@@ -808,7 +825,7 @@ final class TestFlightDownloadManager: ObservableObject {
         Task { await download(app: app, buildID: buildID, versionLabel: version) }
     }
 
-    func download(app: TestFlightApp, buildID: String? = nil, versionLabel: String? = nil) async {
+    func download(app: TestFlightApp, buildID: String? = nil, versionLabel: String? = nil, platform: String = "ios") async {
         guard let appID = app.appID, let session = tfSession else {
             error = "testflight_login_required".localized
             return
@@ -839,7 +856,7 @@ final class TestFlightDownloadManager: ObservableObject {
         if app.iconURL == nil {
             await loadIcon(for: app)
         }
-        await download(bundle: bundle, buildID: buildID, versionLabel: versionLabel)
+        await download(bundle: bundle, buildID: buildID, versionLabel: versionLabel, platform: platform)
     }
 
     func startDownloadFromUI(bundle: String, buildID: String? = nil) {
@@ -898,7 +915,7 @@ final class TestFlightDownloadManager: ObservableObject {
         }
     }
 
-    func download(bundle: String, buildID requestedBuildID: String? = nil, versionLabel: String? = nil) async {
+    func download(bundle: String, buildID requestedBuildID: String? = nil, versionLabel: String? = nil, platform: String = "ios") async {
         let bundle = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
         transport.logStage("download call bundle=\(bundle) build=\(requestedBuildID ?? "latest") tfContext=\(tfContext != nil) tfSession=\(tfSession != nil)")
         guard !bundle.isEmpty else {
@@ -978,7 +995,7 @@ final class TestFlightDownloadManager: ObservableObject {
                     buildID = requestedBuildID
                     downloadingBuildID = requestedBuildID
                 } else {
-                    buildID = try await TFAPI.buildID(appID: appID, platform: "ios",
+                    buildID = try await TFAPI.buildID(appID: appID, platform: platform,
                                                      session: session, log: log)
                     downloadingBuildID = buildID
                 }
@@ -1001,7 +1018,7 @@ final class TestFlightDownloadManager: ObservableObject {
                     metadata: metadata,
                     buildID: buildID,
                     versionLabel: versionLabel ?? app.version,
-                    platform: "ios",
+                    platform: platform,
                     handle: transferHandle,
                     maxConnections: unifiedMaxConnections,
                     progress: { [weak self] done, total in
@@ -1230,12 +1247,24 @@ final class TestFlightDownloadManager: ObservableObject {
             try await Task.sleep(nanoseconds: 250_000_000)
             account = AppStore.this.selectedAccount
         }
-        guard let account else {
+        guard var account else {
             throw TFError.noAccount
         }
         transport.logStage("TestFlight invite sign-in from Account \(account.email)")
         do {
-            let data = try await makeTestFlightContext(from: account)
+            if let fresh = try? await AppStore.this.ensureFreshStoreSession() {
+                account = fresh
+            }
+            var data = try await makeTestFlightContext(from: account)
+            let session: SwiftTestFlightSession
+            do {
+                session = try await SwiftTestFlightSession.create(context: data, transport: transport)
+            } catch TestFlightSessionError.http(let status) where status == 401 {
+                transport.logStage("TestFlight invite sign-in got 401, refreshing the App Store session")
+                account = try await AppStore.this.ensureFreshStoreSession(force: true)
+                data = try await makeTestFlightContext(from: account)
+                session = try await SwiftTestFlightSession.create(context: data, transport: transport)
+            }
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let dsid = object["dsid"] as? String, !dsid.isEmpty,
                   let udid = object["udid"] as? String,
@@ -1244,7 +1273,6 @@ final class TestFlightDownloadManager: ObservableObject {
                   let hardware = Self.hardwareBytes(udid) else {
                 throw TFError.malformed("Account TestFlight context is incomplete")
             }
-            let session = try await SwiftTestFlightSession.create(context: data, transport: transport)
             let storefront = headers["X-Apple-Store-Front"] ?? TFStoreCapture.defaultStoreFront
             tfContext = TFContext(
                 body: data,

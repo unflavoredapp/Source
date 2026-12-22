@@ -23,10 +23,10 @@ struct SwiftTestFlightSession: Sendable {
               !dsid.isEmpty, !udid.isEmpty, !cookies.isEmpty else {
             throw TestFlightHTTPError.invalidAccount
         }
-        let deviceModel = headers["X-Apple-Device-Model"] ?? "iPhone12,1"
+        let deviceModel = headers["X-Apple-Device-Model"] ?? "MacBookPro18,3"
         let storeFront = headers["X-Apple-Store-Front"] ?? "143441-1,29"
         let amdM = headers["X-Apple-AMD-M"] ?? ""
-        let userAgent = headers["User-Agent"] ?? "TestFlight/4.4.0 (Macintosh; macOS 27.2)"
+        let userAgent = headers["User-Agent"] ?? "MacAppStore/3.0 TestFlight/4.4.0 (Macintosh; OS X 15.6; 24G84) AppleWebKit/8614.3.7.1.5 AMS/1 (dt:1)"
         let amd = headers["X-Apple-AMD"] ?? ""
         guard !amdM.isEmpty else { throw TestFlightHTTPError.missingProof }
 
@@ -34,12 +34,17 @@ struct SwiftTestFlightSession: Sendable {
         requestHeaders["Accept"] = "application/json"
         requestHeaders["Content-Type"] = "application/json"
         requestHeaders["Accept-Language"] = "en-US"
+        requestHeaders["User-Agent"] = userAgent
+        requestHeaders["X-Apple-Device-Model"] = deviceModel
+        requestHeaders["X-Apple-TA-Device"] = headers["X-Apple-TA-Device"] ?? deviceModel
+        requestHeaders["X-Apple-TestFlight-iOS"] = headers["X-Apple-TestFlight-iOS"] ?? "0"
 
+        let vendor = udid.count >= 32 ? String(udid.prefix(32)).uppercased() : udid.uppercased()
         let body: [String: Any] = [
             "deviceModel": deviceModel,
-            "deviceName": "TestFlight",
+            "deviceName": "iPadn",
             "dsId": Int64(dsid) ?? 0,
-            "deviceVendorId": UUID().uuidString,
+            "deviceVendorId": vendor,
             "storeFrontIdentifier": storeFront.components(separatedBy: ",").first ?? storeFront,
             "storeCookies": cookies
         ]

@@ -876,6 +876,7 @@ class TgStoreTests(unittest.TestCase):
 
         self.assertEqual(platform_from_text("/tv https://apps.apple.com/app/id1"), "appletv")
         self.assertEqual(platform_from_text("/tf tv https://testflight.apple.com/join/abcd"), "appletv")
+        self.assertEqual(platform_from_text("/ tf tv https://testflight.apple.com/join/abcd"), "appletv")
         self.assertEqual(platform_from_text("https://apps.apple.com/app/id1?platform=tv"), "appletv")
         self.assertEqual(platform_from_text("vision 544007664"), "visionos")
         self.assertEqual(platform_from_text("544007664"), "iphone")
