@@ -590,6 +590,8 @@ def decrypt(
     version_string: str | None = None,
     bundle_id: str | None = None,
     decrypt_via: str | None = None,
+    testflight_invite: str | None = None,
+    platform: str | None = None,
     code: str | None = None,
     meta_out: dict | None = None,
 ) -> Path:
@@ -608,7 +610,13 @@ def decrypt(
     via = (decrypt_via or "").strip().lower()
     if via in ("ctl", "jb", "jailbreak", "jbctl"):
         via = "appstorectl"
+    if via in ("tf",):
+        via = "testflight"
     ctl = via == "appstorectl"
+    testflight = via == "testflight"
+    invite = str(testflight_invite or "").strip()
+    if testflight and "testflight.apple.com/join/" not in invite.lower():
+        raise StoreFetchError("TestFlight decrypt needs the invite link")
     bid = str(bundle_id or "").strip()
     if ctl and not bid:
         raise StoreFetchError(
@@ -620,7 +628,9 @@ def decrypt(
     if not vstr and ipa_version:
         # Keep the version inside the IPA. The iPhone catalog version is often different.
         vstr = ipa_version
-    if not evid and not ctl and not ipa_version:
+    if testflight and not evid:
+        evid = "testflight"
+    if not evid and not ctl and not testflight and not ipa_version:
         evid, latest_label = latest_version(adam, code=license_code)
         if not vstr:
             vstr = latest_label
@@ -629,9 +639,11 @@ def decrypt(
         evid = "ctl"
     vps_owned = encrypted_ipa is not None and Path(encrypted_ipa).is_file()
     # CTL always delivers through the VPS Library pull (no phone-initiated upload).
-    pull_delivery = vps_owned or ctl
+    pull_delivery = vps_owned or ctl or testflight
     if progress:
-        if ctl:
+        if testflight:
+            kind = "TestFlight beta → phone decrypt"
+        elif ctl:
             kind = "AppStoreCTL (JB) → VPS grab"
         elif vps_owned:
             kind = "VPS IPA → phone decrypt"
@@ -656,6 +668,8 @@ def decrypt(
             encrypted_ipa_url=None,
             vps_owned=pull_delivery,
             decrypt_via=via or None,
+            testflight_invite=invite or None,
+            platform=(platform or "").strip() or None,
         )
 
     try:
@@ -677,7 +691,9 @@ def decrypt(
         stage_encrypted(job_id, Path(encrypted_ipa), progress=progress)
 
     if progress:
-        if ctl:
+        if testflight:
+            progress(f"Job {job_id} — waiting for phone TestFlight download…")
+        elif ctl:
             progress(f"Job {job_id} — waiting for JB AppStoreCTL…")
         elif vps_owned:
             progress(f"Job {job_id} — waiting for phone FairPlay…")

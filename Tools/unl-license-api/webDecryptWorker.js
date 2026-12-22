@@ -1029,8 +1029,11 @@ module.exports = function mountWebDecryptWorker(deps) {
         message: copy.needCode
       });
     }
+    const inviteHint = String(body.testflightInvite || body.invite || body.url || '');
+    const inviteMatch = inviteHint.match(/testflight\.apple\.com\/join\/([A-Za-z0-9]+)/i);
     const adamId = storeCatalog.extractAdamID(body.adamId || body.id || body.url || '')
-      || String(body.adamId || body.id || '').trim();
+      || String(body.adamId || body.id || '').trim()
+      || (inviteMatch ? ('tf-' + inviteMatch[1]) : '');
     if (!adamId) {
       const rejected = loadDb();
       recordWebDecryptLog(rejected, req, { action: 'rejected', reason: 'missing_adam_id' });
@@ -1084,10 +1087,18 @@ module.exports = function mountWebDecryptWorker(deps) {
       || decryptViaRaw === 'jb'
       || decryptViaRaw === 'jailbreak'
       || decryptViaRaw === 'jbctl'
-    ) ? 'appstorectl' : (decryptViaRaw || null);
+    ) ? 'appstorectl' : (
+      decryptViaRaw === 'testflight' || decryptViaRaw === 'tf' ? 'testflight' : (decryptViaRaw || null)
+    );
+    const testflightInvite = body.testflightInvite != null
+      ? String(body.testflightInvite).trim()
+      : (body.invite != null ? String(body.invite).trim() : '');
     // AppStoreCTL installs from the device App Store — evid is optional.
     if (!versionId && decryptVia === 'appstorectl') {
       versionId = 'ctl';
+    }
+    if (!versionId && decryptVia === 'testflight') {
+      versionId = 'testflight';
     }
     if (!versionId) {
       return res.status(400).json({
@@ -1101,20 +1112,29 @@ module.exports = function mountWebDecryptWorker(deps) {
         message: 'AppStoreCTL decrypt needs a bundleId'
       });
     }
+    if (decryptVia === 'testflight' && !/testflight\.apple\.com\/join\/[A-Za-z0-9]+/i.test(testflightInvite)) {
+      return res.status(400).json({
+        error: 'missing_testflight_invite',
+        message: 'TestFlight decrypt needs the invite link'
+      });
+    }
     const encryptedIpaUrl = body.encryptedIpaUrl != null
       ? String(body.encryptedIpaUrl).trim()
       : (body.encryptedUrl != null ? String(body.encryptedUrl).trim() : '');
     const vpsOwned = body.vpsOwned === true || body.vpsOwned === '1'
       || body.delivery === 'vps' || Boolean(encryptedIpaUrl)
-      || decryptVia === 'appstorectl';
+      || decryptVia === 'appstorectl'
+      || decryptVia === 'testflight';
     // Website jobs download on the VPS first, same as the Telegram bot.
     // The phone must not claim until that encrypted IPA is staged.
-    const webVpsFetch = !vpsOwned && decryptVia !== 'appstorectl';
+    // TestFlight betas are joined and downloaded on the phone, not from the App Store.
+    const webVpsFetch = !vpsOwned && decryptVia !== 'appstorectl' && decryptVia !== 'testflight';
     const queueLabel = (webVpsFetch ? `VPS downloading · ${trackName || adamId}` : `Queued · ${trackName || adamId}`)
       + (versionString ? ` · ${versionString}` : '')
       + (versionId && versionId !== 'ctl' ? ` · evid ${versionId}` : '')
       + (decryptVia === 'appstorectl' ? ' · AppStoreCTL' : '')
-      + (vpsOwned && decryptVia !== 'appstorectl' ? ' · VPS IPA' : '')
+      + (decryptVia === 'testflight' ? ' · TestFlight' : '')
+      + (vpsOwned && decryptVia !== 'appstorectl' && decryptVia !== 'testflight' ? ' · VPS IPA' : '')
       + (decryptVia === 'appstorectl' ? ' · VPS grab' : '');
     const job = {
       id,
@@ -1135,6 +1155,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         encryptedIpaUrl: encryptedIpaUrl || null,
         vpsOwned: vpsOwned || null,
         decryptVia: decryptVia || null,
+        testflightInvite: decryptVia === 'testflight' ? testflightInvite : null,
         web: true,
         webVpsFetch: webVpsFetch || null
       },
