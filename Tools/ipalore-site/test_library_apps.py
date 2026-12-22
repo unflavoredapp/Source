@@ -179,6 +179,7 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertEqual(row["version"], "TestFlight beta")
         self.assertEqual(row["platform"], "iphone")
         self.assertTrue(row["testflight"])
+        self.assertEqual(app_server._library_platform(row), "iphone")
 
     def test_title_search_skips_apple_testflight_for_a_beta(self) -> None:
         payload = {

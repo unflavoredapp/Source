@@ -1243,7 +1243,11 @@ def _library_platform(row: dict) -> str:
     stored = _download_platform(row.get("platform") or "")
     if stored != "iphone":
         return stored
-    return _platform_from_name(f"{row.get('title') or ''} {row.get('name') or ''}")
+    named = _platform_from_name(f"{row.get('title') or ''} {row.get('name') or ''}")
+    # A TestFlight filename still belongs to the IPA's device platform.
+    if named == "testflight":
+        return "iphone"
+    return named
 
 
 def _platform_from_name(name: str) -> str:
@@ -3204,7 +3208,9 @@ def library_apps() -> list:
     # title, so collapsing on title alone misses the matching web decrypt row.
     for row in merged:
         _apply_store(row, cache)
-        row["platform"] = _library_platform(row)
+        current = str(row.get("platform") or "").strip().lower()
+        if current not in ("appletv", "visionos", "ipad", "watchos", "iphone"):
+            row["platform"] = _library_platform(row)
         if not row.get("icon"):
             row["icon"] = ""
     picked = {}
