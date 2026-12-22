@@ -765,7 +765,7 @@ final class TestFlightDownloadManager: ObservableObject {
         saveStoredSession()
     }
 
-    /// Join a public invite and download the latest beta for `platform` (`iphone` or `appletv`).
+    /// Join a public invite and download the latest beta for `platform` (`iphone`, `appletv`, or `visionos`).
     func downloadInvite(code: String, platform: String) async throws -> URL {
         try await prepareInviteSession()
         let joined = try await joinPublicInvite(code: code)
@@ -795,13 +795,18 @@ final class TestFlightDownloadManager: ObservableObject {
         }
         await loadBuilds(for: app)
         let wantTV = platform == "appletv" || platform == "tvos"
+        let wantVision = platform == "visionos" || platform == "vision" || platform == "xros"
         let match = builds.first(where: { build in
             guard !build.isExpired else { return false }
-            let isTV = build.platform.lowercased().contains("tv")
-            return wantTV ? isTV : !isTV
+            let name = build.platform.lowercased()
+            let isTV = name.contains("tv")
+            let isVision = name == "xros" || name.contains("vision")
+            if wantTV { return isTV }
+            if wantVision { return isVision }
+            return !isTV && !isVision
         })
         guard let match else {
-            let label = wantTV ? "tvOS" : "iOS"
+            let label = wantTV ? "tvOS" : (wantVision ? "visionOS" : "iOS")
             throw TFError.malformed(buildError ?? "No \(label) TestFlight build is available for that invite")
         }
         error = nil
@@ -810,7 +815,7 @@ final class TestFlightDownloadManager: ObservableObject {
             app: app,
             buildID: match.id,
             versionLabel: match.shortVersion,
-            platform: wantTV ? "appletvos" : "ios"
+            platform: wantTV ? "appletvos" : (wantVision ? "xros" : "ios")
         )
         if let output = lastOutput, FileManager.default.fileExists(atPath: output.path) {
             return output

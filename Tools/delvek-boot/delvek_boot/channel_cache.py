@@ -40,8 +40,14 @@ def cache_path(root: Path | None = None) -> Path:
 
 
 def cache_key(adam: str, version: str) -> str:
-    adam_digits = "".join(ch for ch in str(adam or "") if ch.isdigit())
+    raw = str(adam or "").strip()
     ver = str(version or "").strip()
+    # TestFlight jobs use tf-<invite>. Stripping to digits turns tf-dkujmNW6 and
+    # tf-CY6uMBDF into the same key, "6".
+    if raw.lower().startswith("tf-"):
+        token = "".join(ch for ch in raw[3:] if ch.isalnum())
+        return f"tf-{token}|{ver}"
+    adam_digits = "".join(ch for ch in raw if ch.isdigit())
     return f"{adam_digits}|{ver}"
 
 
@@ -79,8 +85,8 @@ def lookup(adam: str, version: str, *, root: Path | None = None) -> dict[str, An
     key = cache_key(adam, version)
     if not key.endswith("|") and "|" in key:
         pass
-    adam_digits, _, ver = key.partition("|")
-    if not adam_digits or not ver:
+    identity, _, ver = key.partition("|")
+    if not identity or not ver:
         return None
     with _LOCK:
         data = _load(root)
@@ -107,12 +113,12 @@ def store(
     root: Path | None = None,
 ) -> dict[str, Any]:
     key = cache_key(adam, version)
-    adam_digits, _, ver = key.partition("|")
-    if not adam_digits or not ver:
+    identity, _, ver = key.partition("|")
+    if not identity or not ver:
         raise ValueError("adam and version required for channel cache")
     row = {
         "key": key,
-        "adamId": adam_digits,
+        "adamId": identity,
         "version": ver,
         "evid": str(evid or ""),
         "channelId": channel_id,

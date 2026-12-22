@@ -172,7 +172,9 @@
     var os = uiPlatform(params().get("os") || "");
     var wantOs = params().get("os") ? os : "";
     return apps.filter(function (app) {
-      if (wantOs && appPlatform(app) !== wantOs) return false;
+      if (wantOs === "testflight") {
+        if (!app.testflight && String(app.version || "") !== "TestFlight beta" && appPlatform(app) !== "testflight") return false;
+      } else if (wantOs && appPlatform(app) !== wantOs) return false;
       if (want && genreKey(genreGroup(app.genre)) !== want && genreKey(app.genre) !== want) return false;
       return matchesQuery(app, q);
     });
@@ -1407,11 +1409,15 @@
       });
     }
     if (requestPlatform === "testflight") {
-      if (label) label.textContent = testflightOs === "appletv" ? "TestFlight tvOS link" : "TestFlight link";
+      if (label) label.textContent = testflightOs === "appletv"
+        ? "TestFlight tvOS link"
+        : (testflightOs === "visionos" ? "TestFlight visionOS link" : "TestFlight link");
       if (input) input.placeholder = "https://testflight.apple.com/join/…";
       if (example) example.textContent = testflightOs === "appletv"
         ? "Example: a TestFlight invite for an Apple TV beta"
-        : "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID";
+        : (testflightOs === "visionos"
+          ? "Example: a TestFlight invite for a visionOS beta"
+          : "Example: https://testflight.apple.com/join/abcd1234 or a Bundle ID");
     } else if (requestPlatform === "appletv") {
       if (label) label.textContent = "Apple TV app";
       if (input) input.placeholder = "Youtube";

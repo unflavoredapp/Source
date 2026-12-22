@@ -1120,13 +1120,57 @@ def _bundle_from_library_ipa(row: dict) -> str:
     return str(_library_ipa_info(row).get("bundleId") or "")
 
 
-def _row_names_testflight_beta(row: dict) -> bool:
-    text = f"{row.get('title') or ''} {row.get('name') or ''} {row.get('version') or ''}"
-    if not re.search(r"testflight", text, re.I):
+def _testflight_job_matches(bundle: str, size: int) -> bool:
+    bundle = str(bundle or "").strip().lower()
+    if not bundle or size <= 0:
         return False
+    try:
+        db = json.loads(LICENSE_DB.read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    jobs = db.get("jobs") if isinstance(db, dict) else None
+    if not isinstance(jobs, dict):
+        return False
+    for job in jobs.values():
+        if not isinstance(job, dict) or job.get("status") != "completed":
+            continue
+        meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+        if str(meta.get("decryptVia") or "").strip().lower() != "testflight":
+            continue
+        job_bundle = str(meta.get("bundleId") or "").strip().lower()
+        job_id = str(job.get("id") or "").strip()
+        if not job_bundle:
+            artifact = ARTIFACTS_DIR / f"{job_id}.ipa"
+            job_bundle = str(_library_ipa_info({"file": f"/v1/web/decrypt/{job_id}/download"}).get("bundleId") or "").strip().lower()
+            if not artifact.is_file():
+                continue
+        try:
+            job_size = int(meta.get("fileSize") or meta.get("fileBytes") or 0)
+        except (TypeError, ValueError):
+            job_size = 0
+        if job_size <= 0 and job_id:
+            try:
+                job_size = (ARTIFACTS_DIR / f"{job_id}.ipa").stat().st_size
+            except OSError:
+                job_size = 0
+        if job_bundle == bundle and job_size == size:
+            return True
+    return False
+
+
+def _row_names_testflight_beta(row: dict) -> bool:
     bundle = str(row.get("bundleId") or "").strip().lower()
     title = _display_title(str(row.get("title") or ""), str(row.get("name") or "")).lower()
-    return bundle != "com.apple.testflight" and title != "testflight"
+    if bundle == "com.apple.testflight" or title == "testflight":
+        return False
+    text = f"{row.get('title') or ''} {row.get('name') or ''} {row.get('version') or ''}"
+    if re.search(r"testflight", text, re.I):
+        return True
+    try:
+        size = int(row.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    return _testflight_job_matches(bundle, size)
 
 
 def _prepare_library_row(row: dict) -> dict:
@@ -1147,9 +1191,13 @@ def _prepare_library_row(row: dict) -> dict:
     else:
         row["version"] = named
     row["title"] = _display_title(str(row.get("title") or ""), str(row.get("name") or ""))
-    if info.get("platform") and _library_platform(row) == "iphone":
-        row["platform"] = info.get("platform")
-    row["platform"] = _library_platform(row)
+    ipa_platform = str(info.get("platform") or "").strip()
+    if ipa_platform:
+        row["platform"] = ipa_platform
+    else:
+        row["platform"] = _library_platform(row)
+    if str(row.get("version") or "") == "TestFlight beta":
+        row["testflight"] = True
     row.setdefault("icon", "")
     row.setdefault("bundleId", "")
     return row
@@ -1826,7 +1874,7 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
             continue
         version = str(row.get("version") or "").strip()
         file_url = str(row.get("file") or "").strip()
-        row_platform = _library_platform(row)
+        row_platform = _download_platform(row.get("platform") or _library_platform(row))
         if row_platform != platform:
             continue
         if not version or not file_url or version in found:

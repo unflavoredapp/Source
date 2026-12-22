@@ -41,6 +41,29 @@ class ChannelCacheTests(unittest.TestCase):
             self.assertEqual(again["hits"], 1)
             self.assertIsNone(channel_cache.lookup("389801252", "9.9.9", root=root))
 
+    def test_testflight_invites_do_not_share_a_digit_key(self) -> None:
+        self.assertEqual(
+            channel_cache.cache_key("tf-dkujmNW6", "TestFlight beta"),
+            "tf-dkujmNW6|TestFlight beta",
+        )
+        self.assertNotEqual(
+            channel_cache.cache_key("tf-dkujmNW6", "TestFlight beta"),
+            channel_cache.cache_key("tf-CY6uMBDF", "TestFlight beta"),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            channel_cache.store(
+                adam="tf-CY6uMBDF",
+                version="TestFlight beta",
+                channel_id=-100123,
+                message_id=120,
+                bundle_id="com.zerodivide.iris",
+                root=root,
+            )
+            hit = channel_cache.lookup("tf-CY6uMBDF", "TestFlight beta", root=root)
+            self.assertIsNotNone(hit)
+            self.assertIsNone(channel_cache.lookup("tf-dkujmNW6", "TestFlight beta", root=root))
+
 
 if __name__ == "__main__":
     unittest.main()
