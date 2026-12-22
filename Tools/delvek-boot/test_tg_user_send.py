@@ -119,6 +119,22 @@ class TgUserSendTests(unittest.TestCase):
 
                 log_id = save_decrypt_log(Path(td), "Download app\nDecrypt finished")
                 self.assertEqual(load_decrypt_log(Path(td), log_id), "Download app\nDecrypt finished")
+                from delvek_boot.tgstore import redact_decrypt_log
+                cleaned = redact_decrypt_log(
+                    "job:job_abc123\n"
+                    "Claimed by phone · IL-AD7B1E-8A\n"
+                    "root    /private/var/mobile/Containers/Data/Application/ABC/tmp\n"
+                    "source  job_abc123.encrypted.ipa\n"
+                    "— diagnostics —\n"
+                    "📱 iPhone14,5 · iOS 27.0.1 · 4 GB · 6 cores\n"
+                    "Decrypt finished"
+                )
+                self.assertNotIn("job_abc123", cleaned)
+                self.assertNotIn("IL-AD7B1E-8A", cleaned)
+                self.assertNotIn("/private/var/mobile", cleaned)
+                self.assertNotIn("iPhone14,5", cleaned)
+                self.assertNotIn("diagnostics", cleaned)
+                self.assertIn("Decrypt finished", cleaned)
                 with mock.patch("delvek_boot.tgstore.fetch_device_decrypt_log", return_value="FairPlay 365ms\nDecrypt finished"):
                     device_id = save_decrypt_log(Path(td), "bot progress", "job_abc123")
                     self.assertIn("FairPlay 365ms", load_decrypt_log(Path(td), device_id))

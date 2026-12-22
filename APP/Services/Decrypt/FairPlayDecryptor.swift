@@ -187,8 +187,7 @@ enum FairPlayDecryptor {
 
         emit(.phase("EXTRACT"))
         stageClock.enter("Extract")
-        emit(.line("root    \(groupRoot.path)", .info))
-        emit(.line("source  \(ipaURL.lastPathComponent)  \(formatBytes(sourceSize))", .info))
+        emit(.line("source  encrypted IPA  \(formatBytes(sourceSize))", .info))
         if IPAUnpack.looksLikeMacPackage(ipaURL) {
             emit(.line("note: filename looks Mac-related — if unwrap is needed, use Mac StoreAgent path", .warning))
         }

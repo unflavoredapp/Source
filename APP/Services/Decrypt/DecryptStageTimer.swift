@@ -118,54 +118,6 @@ struct DecryptStageTimings: Sendable {
             lines.append(share)
         }
 
-        // —— Diagnostics ——
-        var diag: [String] = []
-        let fairplaySecs = seconds(for: "FairPlay")
-            ?? pipelineBuckets.seconds(for: "FairPlay")
-            ?? (total > 0 ? total : 0)
-        var throughputBits: [String] = []
-        if snap.bytes > 0, fairplaySecs > 0.0005 {
-            let avg = (Double(snap.bytes) / 1_048_576.0) / fairplaySecs
-            throughputBits.append(String(format: "%.1f MB/s avg", avg))
-        }
-        if let peak = snap.peakMbps, peak > 0 {
-            throughputBits.append(String(format: "peak %.1f MB/s", peak))
-        }
-        if !throughputBits.isEmpty {
-            diag.append("📈 " + throughputBits.joined(separator: " · "))
-        }
-        if let path = snap.slowestPath, let secs = snap.slowestSeconds, secs > 0.0005 {
-            let short = (path as NSString).lastPathComponent
-            let label = short.isEmpty ? path : short
-            diag.append("🐢 slowest: \(label) \(Self.format(secs))")
-        }
-        if snap.pagesTotal > 0 {
-            diag.append("📄 pages \(snap.pagesOk)/\(snap.pagesTotal) remapped")
-        }
-        if !snap.modeWins.isEmpty || snap.ledgerSliceCount > 0 {
-            let ranked = snap.modeWins.sorted {
-                if $0.value != $1.value { return $0.value > $1.value }
-                return $0.key < $1.key
-            }
-            let parts = ranked.map { "\($0.key) ×\($0.value)" }
-            var path = "🧬 won: " + (parts.isEmpty ? "—" : parts.joined(separator: " · "))
-            if snap.ledgerSliceCount > 0 {
-                path += " · \(snap.ledgerSliceCount) slice(s)"
-            }
-            // mode-fallbacks = prior attempts before a win (not failed slices).
-            path += " · mode-fallbacks \(max(0, snap.modeFallbacks))"
-            path += " · skipped \(max(0, snap.modeSkipped)) (not failures)"
-            diag.append(path)
-            diag.append("🧾 expand a binary → slice for raw attempt history")
-        }
-        if let device = snap.deviceLine, !device.isEmpty {
-            diag.append("📱 \(device)")
-        }
-        if !diag.isEmpty {
-            lines.append("— diagnostics —")
-            lines.append(contentsOf: diag)
-        }
-
         return lines
     }
 

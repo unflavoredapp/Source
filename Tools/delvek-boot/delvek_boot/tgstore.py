@@ -562,6 +562,26 @@ def fetch_device_decrypt_log(job_id: str) -> str:
     return "\n".join(lines)
 
 
+_LOG_JOB = re.compile(r"job_[A-Za-z0-9]+")
+_LOG_DEVICE = re.compile(r"\b(?:IL|DB|AS|UNL)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b", re.I)
+_LOG_CONTAINER = re.compile(r"(?:/private)?/var/mobile/Containers/\S+|/var/containers/Bundle/Application/\S+", re.I)
+_LOG_DIAG = re.compile(r"^(?:📈|🐢|📄|🧬|🧾|📱)\s")
+
+
+def redact_decrypt_log(text: str) -> str:
+    """Drop job ids, device ids, container paths, and the old diagnostics footer."""
+    out = []
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("job:") or line == "— diagnostics —" or _LOG_DIAG.match(line):
+            continue
+        line = _LOG_JOB.sub("[job]", line)
+        line = _LOG_DEVICE.sub("[device]", line)
+        line = _LOG_CONTAINER.sub("[container]", line)
+        out.append(line)
+    return "\n".join(out)
+
+
 def save_decrypt_log(root: Path, text: str, job_id: str = "") -> str:
     log_id = secrets.token_hex(8)
     path = _decrypt_log_path(root, log_id)
@@ -586,7 +606,7 @@ def load_decrypt_log(root: Path, log_id: str) -> str:
         job_id = first.split(":", 1)[1].strip()
         body = rest.strip()
     fresh = fetch_device_decrypt_log(job_id) if job_id else ""
-    return fresh or body
+    return redact_decrypt_log(fresh or body)
 
 
 def format_duration(seconds: float) -> str:

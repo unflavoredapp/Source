@@ -875,6 +875,18 @@ module.exports = function mountWebDecryptWorker(deps) {
     return out;
   }
 
+  function redactDecryptLogLine(message) {
+    let text = String(message || '');
+    if (!text) return '';
+    if (text === '— diagnostics —') return '';
+    if (/^(?:📈|🐢|📄|🧬|🧾|📱)\s/.test(text)) return '';
+    text = text.replace(/job_[A-Za-z0-9]+/g, '[job]');
+    text = text.replace(/\b(?:IL|DB|AS|UNL)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b/gi, '[device]');
+    text = text.replace(/(?:\/private)?\/var\/mobile\/Containers\/\S+/g, '[container]');
+    text = text.replace(/\/var\/containers\/Bundle\/Application\/\S+/gi, '[container]');
+    return text;
+  }
+
   function publicJobLogs(job) {
     const history = Array.isArray(job && job.history) ? job.history : [];
     return history.slice(-300).map((row) => {
@@ -887,6 +899,8 @@ module.exports = function mountWebDecryptWorker(deps) {
       if (job && job.source === 'web' && message) {
         message = rewriteBrandedIpaText(message, job);
       }
+      if (message) message = redactDecryptLogLine(message);
+      if (!message) return null;
       const percent = row && row.percent != null && Number.isFinite(Number(row.percent))
         ? Number(row.percent)
         : null;
@@ -894,7 +908,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         ? Number(row.uploadPercent)
         : null;
       return { at, phase, status, message, percent, uploadPercent };
-    });
+    }).filter(Boolean);
   }
 
   function appendHistoryMessages(job, now, messages, opts = {}) {

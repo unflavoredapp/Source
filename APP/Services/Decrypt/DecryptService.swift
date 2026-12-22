@@ -330,13 +330,6 @@ enum DecryptService {
             if outcome.heuristicRejected > 0 {
                 message += " · heuristic rejected \(outcome.heuristicRejected)"
             }
-            if !outcome.stageTimings.summaryLine.isEmpty {
-                // Ensure the summary is on the live log even if FairPlay emit was missed.
-                onEvent?(.line(outcome.stageTimings.summaryLine, .info))
-            }
-            for line in outcome.performanceLines where !line.isEmpty {
-                onEvent?(.line(line, .info))
-            }
             updated.message = message
         } catch {
             updated.status = .failed
