@@ -77,6 +77,7 @@ final class TestFlightDownloadManager: ObservableObject {
     private var tfContext: TFContext?
     private var tfSession: TFSession?
     private var settingsAutoAttempted = false
+    private var sessionRestoreFinished = false
     private var loadingIcons: Set<String> = []
     private let transport = TestFlightHTTPTransport()
 
@@ -754,13 +755,7 @@ final class TestFlightDownloadManager: ObservableObject {
 
     /// Join a public invite and download the latest beta for `platform` (`iphone` or `appletv`).
     func downloadInvite(code: String, platform: String) async throws -> URL {
-        for _ in 0..<80 {
-            if tfSession != nil, imported { break }
-            try await Task.sleep(nanoseconds: 250_000_000)
-        }
-        guard tfSession != nil, imported else {
-            throw TFError.noAccount
-        }
+        try await prepareInviteSession()
         let joined = try await joinPublicInvite(code: code)
         let appID = (joined.appID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let bundle = (joined.bundleID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1215,9 +1210,96 @@ final class TestFlightDownloadManager: ObservableObject {
         loadSavedAccountEmails()
     }
 
+    /// Website and Telegram decrypt jobs run without opening the TestFlight screen,
+    /// so restore the saved session or sign TestFlight in from the Account Apple ID.
+    private func prepareInviteSession() async throws {
+        for _ in 0..<80 {
+            if sessionRestoreFinished { break }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        if tfSession != nil, imported { return }
+        try await signInTestFlightFromStoreAccount()
+        guard tfSession != nil, imported else {
+            throw TFError.noAccount
+        }
+    }
+
+    private func signInTestFlightFromStoreAccount() async throws {
+        var account = AppStore.this.selectedAccount
+        for _ in 0..<40 where account == nil {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            account = AppStore.this.selectedAccount
+        }
+        guard let account else {
+            throw TFError.noAccount
+        }
+        let log: @Sendable (String) -> Void = { [weak self] line in
+            self?.transport.logStage(line)
+        }
+        transport.logStage("TestFlight invite sign-in from Account \(account.email)")
+        AuthenticationManager.shared.hydrateCookies(for: account)
+        let guid = account.deviceGUID
+        guard guid.count == 12, guid.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+            throw TFError.malformed("Account device id is missing, so TestFlight cannot sign in")
+        }
+        guard let proof = try await SAPSigner.shared.storeProofHeaders(guid: guid, useCache: true),
+              let amdM = proof["X-Apple-AMD-M"], !amdM.isEmpty else {
+            throw TFError.malformed("Account proof is missing, so TestFlight cannot sign in")
+        }
+        var cookies: [String: String] = [:]
+        for raw in account.cookies {
+            let fields = raw.components(separatedBy: ";")
+            guard let first = fields.first else { continue }
+            let pair = first.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2 else { continue }
+            let name = pair[0].trimmingCharacters(in: .whitespaces)
+            let value = pair[1].trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, !value.isEmpty else { continue }
+            if name == "X-Dsid" {
+                cookies[name] = account.dsPersonId
+                continue
+            }
+            if let suffix = name.split(separator: "-").last,
+               suffix.count >= 6, suffix.allSatisfy({ $0.isNumber }),
+               String(suffix) != account.dsPersonId {
+                continue
+            }
+            cookies[name] = value
+        }
+        if cookies["X-Dsid"] == nil { cookies["X-Dsid"] = account.dsPersonId }
+        let storeFront = account.storeResponse.storeFront.isEmpty ? TFStoreCapture.defaultStoreFront : account.storeResponse.storeFront
+        TFStoreCapture.reset()
+        TFStoreCapture.amdm = amdM
+        TFStoreCapture.storeFront = storeFront
+        TFStoreCapture.cookies = cookies
+        do {
+            let context = try StoreContextBuilder.contextFromCookies(
+                dsid: account.dsPersonId,
+                macHeaders: macTestFlightHeaders,
+                log: log
+            )
+            let session = try await TFAPI.authenticate(context: context, log: log)
+            tfContext = context
+            tfSession = session
+            applyRegionToSession()
+            imported = true
+            appleIDLoggedIn = true
+            accountEmail = account.email
+            UserDefaults.standard.set(account.email, forKey: lastAccountKey)
+            saveStoredSession()
+            await refreshCatalog()
+            transport.logStage("TestFlight invite session ready")
+        } catch {
+            transport.logStage("TestFlight invite sign-in failed: \(error.localizedDescription)")
+            throw error
+        }
+    }
+
     private func restoreSession() async {
+        defer { sessionRestoreFinished = true }
         loadSavedAccountEmails()
         if restoreStoredSession() {
+            sessionRestoreFinished = true
             if !ProcessInfo.processInfo.arguments.contains("-noCatalogRefresh") {
                 await refreshCatalog()
             }
@@ -1225,6 +1307,7 @@ final class TestFlightDownloadManager: ObservableObject {
         }
         if let email = UserDefaults.standard.string(forKey: lastAccountKey),
            savedAccountEmails.contains(email.lowercased()) {
+            sessionRestoreFinished = true
             await switchAccount(email: email.lowercased(), saveCurrent: false)
             return
         }
@@ -1233,6 +1316,7 @@ final class TestFlightDownloadManager: ObservableObject {
             let client = try await makeClient(from: data)
             self.client = client
             imported = true
+            sessionRestoreFinished = true
             await refreshCatalog()
         } catch {
             try? FileManager.default.removeItem(at: sessionFileURL)
