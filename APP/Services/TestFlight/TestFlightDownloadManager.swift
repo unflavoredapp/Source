@@ -1230,7 +1230,7 @@ final class TestFlightDownloadManager: ObservableObject {
             try await Task.sleep(nanoseconds: 250_000_000)
             account = AppStore.this.selectedAccount
         }
-        guard let account else {
+        guard var account else {
             throw TFError.noAccount
         }
         let log: @Sendable (String) -> Void = { [weak self] line in
@@ -1238,6 +1238,21 @@ final class TestFlightDownloadManager: ObservableObject {
         }
         transport.logStage("TestFlight invite sign-in from Account \(account.email)")
         AuthenticationManager.shared.hydrateCookies(for: account)
+        var cookies = collectedStoreCookies(for: account)
+        var missing = missingTestFlightCookies(cookies, dsid: account.dsPersonId)
+        if !missing.isEmpty {
+            transport.logStage("TestFlight cookies missing \(missing.joined(separator: ",")); refreshing the Account session")
+            if let fresh = try? await AppStore.this.ensureFreshStoreSession(force: true) {
+                account = fresh
+                AuthenticationManager.shared.hydrateCookies(for: account)
+                cookies = collectedStoreCookies(for: account)
+                missing = missingTestFlightCookies(cookies, dsid: account.dsPersonId)
+            }
+        }
+        if !missing.isEmpty {
+            try await signInTestFlightWithStoredPassword(account: account, log: log)
+            return
+        }
         let guid = account.deviceGUID
         guard guid.count == 12, guid.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
             throw TFError.malformed("Account device id is missing, so TestFlight cannot sign in")
@@ -1246,27 +1261,6 @@ final class TestFlightDownloadManager: ObservableObject {
               let amdM = proof["X-Apple-AMD-M"], !amdM.isEmpty else {
             throw TFError.malformed("Account proof is missing, so TestFlight cannot sign in")
         }
-        var cookies: [String: String] = [:]
-        for raw in account.cookies {
-            let fields = raw.components(separatedBy: ";")
-            guard let first = fields.first else { continue }
-            let pair = first.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            guard pair.count == 2 else { continue }
-            let name = pair[0].trimmingCharacters(in: .whitespaces)
-            let value = pair[1].trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty, !value.isEmpty else { continue }
-            if name == "X-Dsid" {
-                cookies[name] = account.dsPersonId
-                continue
-            }
-            if let suffix = name.split(separator: "-").last,
-               suffix.count >= 6, suffix.allSatisfy({ $0.isNumber }),
-               String(suffix) != account.dsPersonId {
-                continue
-            }
-            cookies[name] = value
-        }
-        if cookies["X-Dsid"] == nil { cookies["X-Dsid"] = account.dsPersonId }
         let storeFront = account.storeResponse.storeFront.isEmpty ? TFStoreCapture.defaultStoreFront : account.storeResponse.storeFront
         TFStoreCapture.reset()
         TFStoreCapture.amdm = amdM
@@ -1278,21 +1272,101 @@ final class TestFlightDownloadManager: ObservableObject {
                 macHeaders: macTestFlightHeaders,
                 log: log
             )
-            let session = try await TFAPI.authenticate(context: context, log: log)
-            tfContext = context
-            tfSession = session
-            applyRegionToSession()
-            imported = true
-            appleIDLoggedIn = true
-            accountEmail = account.email
-            UserDefaults.standard.set(account.email, forKey: lastAccountKey)
-            saveStoredSession()
-            await refreshCatalog()
-            transport.logStage("TestFlight invite session ready")
+            try await finishTestFlightSession(context: context, email: account.email, log: log)
         } catch {
             transport.logStage("TestFlight invite sign-in failed: \(error.localizedDescription)")
             throw error
         }
+    }
+
+    private func signInTestFlightWithStoredPassword(
+        account: Account,
+        log: @escaping @Sendable (String) -> Void
+    ) async throws {
+        guard let password = StoreRequest.shared.storedPassword(for: account.email), !password.isEmpty else {
+            throw TFError.malformed("Account cookies are missing TestFlight tokens, and no saved Apple ID password is available")
+        }
+        transport.logStage("TestFlight invite password sign-in \(account.email)")
+        final class RelayBox: @unchecked Sendable {
+            var relay: TFLogin.CodeRelay?
+        }
+        let box = RelayBox()
+        let relay = TFLogin.CodeRelay(onRequest: {
+            Task { await box.relay?.cancel() }
+        })
+        box.relay = relay
+        do {
+            let context = try await TFLogin.signIn(
+                email: account.email,
+                password: password,
+                relay: relay,
+                log: log
+            )
+            try await finishTestFlightSession(context: context, email: account.email, log: log)
+        } catch {
+            if let tfError = error as? TFError, case .cancelled = tfError {
+                throw TFError.malformed("TestFlight sign-in needs the Apple ID verification code. Open TestFlight and sign in once.")
+            }
+            transport.logStage("TestFlight password sign-in failed: \(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    private func finishTestFlightSession(
+        context: TFContext,
+        email: String,
+        log: @escaping @Sendable (String) -> Void
+    ) async throws {
+        let session = try await TFAPI.authenticate(context: context, log: log)
+        tfContext = context
+        tfSession = session
+        applyRegionToSession()
+        imported = true
+        appleIDLoggedIn = true
+        accountEmail = email
+        UserDefaults.standard.set(email, forKey: lastAccountKey)
+        saveStoredSession()
+        await refreshCatalog()
+        transport.logStage("TestFlight invite session ready")
+    }
+
+    private func collectedStoreCookies(for account: Account) -> [String: String] {
+        var cookies: [String: String] = [:]
+        func absorb(_ raw: String) {
+            for component in raw.components(separatedBy: ";") {
+                let pair = component.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                guard pair.count == 2 else { continue }
+                let name = pair[0].trimmingCharacters(in: .whitespaces)
+                let value = pair[1].trimmingCharacters(in: .whitespaces)
+                let lowered = name.lowercased()
+                if lowered == "domain" || lowered == "path" || lowered == "secure" || lowered == "httponly" || lowered == "expires" {
+                    continue
+                }
+                guard !name.isEmpty, !value.isEmpty else { continue }
+                if name == "X-Dsid" {
+                    cookies[name] = account.dsPersonId
+                    continue
+                }
+                if let suffix = name.split(separator: "-").last,
+                   suffix.count >= 6, suffix.allSatisfy({ $0.isNumber }),
+                   String(suffix) != account.dsPersonId {
+                    continue
+                }
+                cookies[name] = value
+            }
+        }
+        for raw in account.cookies { absorb(raw) }
+        for cookie in HTTPCookieStorage.shared.cookies ?? [] where cookie.domain.contains("apple.com") {
+            absorb("\(cookie.name)=\(cookie.value)")
+        }
+        for raw in AuthCookieCache.shared.get(dsid: account.dsPersonId) { absorb(raw) }
+        if let cached = AuthCookieCache.persistedCookie(for: account.dsPersonId) { absorb(cached) }
+        if cookies["X-Dsid"] == nil { cookies["X-Dsid"] = account.dsPersonId }
+        return cookies
+    }
+
+    private func missingTestFlightCookies(_ cookies: [String: String], dsid: String) -> [String] {
+        StoreContextBuilder.allowedNames(dsid: dsid).filter { (cookies[$0] ?? "").isEmpty }
     }
 
     private func restoreSession() async {
