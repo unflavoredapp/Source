@@ -1915,6 +1915,9 @@
       if (empty) empty.textContent = "Library unavailable.";
     });
     fetch("/api/hit", { method: "POST" }).catch(function () {});
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") closePagePopup();
+    });
   }
 
   function renderDiagnostics() {
@@ -1939,7 +1942,7 @@
   function paintDiagnostics(data) {
     var root = $("diagnostics");
     var binaries = Array.isArray(data.binaries) ? data.binaries : [];
-    var state = { binary: 0, slice: 0, page: 0, failedOnly: false };
+    var state = { binary: 0, slice: 0, page: 0, failedOnly: false, openPage: -1 };
     var crumbs = $("crumbs");
     if (crumbs) {
       crumbs.innerHTML = "<a href=\"/\" aria-label=\"Home\">Home</a><span>›</span><span class=\"here\">Decrypt diagnostics</span>";
@@ -1954,7 +1957,15 @@
       for (var i = 0; i < total; i++) {
         var off = start + i * size;
         var failed = failKr !== 0 && failOff >= off && failOff < off + size;
-        rows.push({ index: i, offset: off, failed: failed, kr: failed ? failKr : 0 });
+        var end = Math.min(off + size, start + Number(slice.cryptsize || 0));
+        rows.push({
+          index: i,
+          offset: off,
+          end: end,
+          bytes: Math.max(0, end - off),
+          failed: failed,
+          kr: failed ? failKr : 0
+        });
       }
       return rows;
     }
@@ -1988,9 +1999,9 @@
             "<button type=\"button\" data-filter=\"failed\"" + (state.failedOnly ? " class=\"on\"" : "") + ">Failed pages</button>" +
           "</div>" +
           "<div class=\"diag-pages\">" + (shown.length ? shown.map(function (row) {
-            return "<div class=\"diag-pagecell" + (row.failed ? " fail" : "") + "\">page " + row.index +
+            return "<button type=\"button\" class=\"diag-pagecell" + (row.failed ? " fail" : "") + "\" data-page-index=\"" + row.index + "\">page " + row.index +
               "<br>0x" + row.offset.toString(16) +
-              "<br>" + (row.failed ? "fail kr " + row.kr : "ok") + "</div>";
+              "<br>" + (row.failed ? "fail kr " + row.kr : "ok") + "</button>";
           }).join("") : "<p class=\"hint left\">No failed pages.</p>") + "</div>" +
           "<div class=\"diag-pager\">" +
             "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"-1\">Previous</button>" +
@@ -2019,8 +2030,85 @@
           paint();
         });
       });
+      root.querySelectorAll("[data-page-index]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          var index = Number(button.getAttribute("data-page-index") || 0);
+          var row = slicePages(slice).filter(function (item) { return item.index === index; })[0];
+          if (row) openPagePopup(data, binary, slice, row);
+        });
+      });
     }
     paint();
+  }
+
+  function closePagePopup() {
+    var open = document.querySelector(".diag-modal");
+    if (open) open.remove();
+    document.body.classList.remove("diag-lock");
+  }
+
+  function popupRow(label, value) {
+    if (value === "" || value === null || value === undefined) return "";
+    return "<div><dt>" + esc(label) + "</dt><dd>" + esc(String(value)) + "</dd></div>";
+  }
+
+  function openPagePopup(data, binary, slice, row) {
+    closePagePopup();
+    var hex = function (value) { return "0x" + Number(value || 0).toString(16); };
+    var modal = document.createElement("div");
+    modal.className = "diag-modal";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.innerHTML =
+      "<div class=\"diag-sheet\">" +
+        "<div class=\"diag-sheet-head\">" +
+          "<h2>Page " + esc(String(row.index)) + "</h2>" +
+          "<button type=\"button\" class=\"diag-close\" aria-label=\"Close\">Close</button>" +
+        "</div>" +
+        "<dl class=\"diag-data\">" +
+          popupRow("App", data.title || "") +
+          popupRow("Version", data.version || "") +
+          popupRow("Binary", binary.name || "") +
+          popupRow("Binary status", binary.status || "") +
+          popupRow("Slice", slice.index) +
+          popupRow("Page", row.index) +
+          popupRow("Status", row.failed ? "fail" : "ok") +
+          popupRow("File offset", hex(row.offset)) +
+          popupRow("End offset", hex(row.end)) +
+          popupRow("Bytes on this page", row.bytes) +
+          popupRow("Page size", slice.pageSize) +
+          popupRow("Kern return", row.failed ? row.kr : 0) +
+          popupRow("CPU", slice.cpu || "") +
+          popupRow("CPU subtype", slice.cpuSubtype || "") +
+          popupRow("Crypt offset", hex(slice.cryptoff)) +
+          popupRow("Crypt size", hex(slice.cryptsize)) +
+          popupRow("Crypt ID", slice.cryptid) +
+          popupRow("Code signature", (slice.codeSignOff && slice.codeSignSize) ? (slice.codeSignOff + " + " + slice.codeSignSize) : "") +
+          popupRow("Mode", slice.mode || "") +
+          popupRow("Signature", slice.sig || "") +
+          popupRow("mmap", slice.mmap || "") +
+          popupRow("mremap", slice.mremap === "" ? "" : slice.mremap) +
+          popupRow("mremap errno", slice.mremapErrno || "") +
+          popupRow("Pages", String(slice.pagesOk || 0) + "/" + String(slice.pagesTotal || 0)) +
+          popupRow("First failure", slice.firstFailKr ? ("kr " + slice.firstFailKr + " at " + hex(slice.firstFailOff)) : "none") +
+          popupRow("Changed", slice.changed === "" ? "" : slice.changed) +
+          popupRow("Code words", (slice.codeWordsBefore === "" ? "" : slice.codeWordsBefore + " to " + slice.codeWordsAfter)) +
+          popupRow("Entropy", (slice.entropyBefore || slice.entropyAfter) ? (slice.entropyBefore + " to " + slice.entropyAfter) : "") +
+          popupRow("Time", slice.ms ? (slice.ms + " ms") : "") +
+          popupRow("Verdict", slice.verdict || "") +
+          popupRow("Legacy verdict", slice.legacyVerdict || "") +
+          popupRow("Attempts", slice.attempted || "") +
+          popupRow("Fallbacks", slice.fallbacks || "") +
+          popupRow("Skipped", slice.skipped || "") +
+        "</dl>" +
+      "</div>";
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal || (event.target && event.target.classList.contains("diag-close"))) closePagePopup();
+    });
+    document.body.appendChild(modal);
+    document.body.classList.add("diag-lock");
+    var close = modal.querySelector(".diag-close");
+    if (close) close.focus();
   }
 
   boot();

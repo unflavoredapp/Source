@@ -5097,12 +5097,17 @@ CHANNEL_CACHE_FILE = Path(
     os.environ.get("IPALORE_CHANNEL_CACHE") or "/var/lib/ipalore-store-bot/xip/channel_cache.json"
 )
 _SLICE_HEAD = re.compile(
-    r"slice\[(\d+)\].*?cryptoff=(0x[0-9a-fA-F]+|\d+).*?cryptsize=(0x[0-9a-fA-F]+|\d+)",
+    r"slice\[(\d+)\](?:\s+cpu=(0x[0-9a-fA-F]+)/(0x[0-9a-fA-F]+))?.*?cryptoff=(0x[0-9a-fA-F]+|\d+).*?cryptsize=(0x[0-9a-fA-F]+|\d+)"
+    r"(?:.*?cryptid=(\d+))?(?:.*?cs=(0x[0-9a-fA-F]+)\+(0x[0-9a-fA-F]+))?",
     re.I,
 )
 _SLICE_RESULT = re.compile(
     r"slice\[(\d+)\].*?pages=(\d+)/(\d+).*?firstfail=kr(-?\d+)@(0x[0-9a-fA-F]+|\d+)"
-    r".*?entropy\s+([0-9.]+)->([0-9.]+).*?\((\d+)\s*ms\).*?verdict\s+new=([^\s/]+)",
+    r".*?entropy\s+([0-9.]+)->([0-9.]+).*?\((\d+)\s*ms\).*?verdict\s+new=([^\s/]+)(?:/legacy=([^\s]+))?",
+    re.I,
+)
+_SLICE_LEDGER = re.compile(
+    r"slice\[(\d+)\]\s+ledger:\s+won\s+(\S+).*?attempted\s+(\d+).*?fallbacks\s+(\d+).*?skipped\s+(\d+)",
     re.I,
 )
 _BINARY_STATUS = re.compile(r"^binary:\s*(.+?)\s*·\s*status\s+(\S+)", re.I)
@@ -5162,8 +5167,13 @@ def parse_decrypt_diagnostics(text: str) -> dict:
             assert current is not None
             current["slices"].append({
                 "index": int(head.group(1)),
-                "cryptoff": _parse_int(head.group(2)),
-                "cryptsize": _parse_int(head.group(3)),
+                "cpu": head.group(2) or "",
+                "cpuSubtype": head.group(3) or "",
+                "cryptoff": _parse_int(head.group(4)),
+                "cryptsize": _parse_int(head.group(5)),
+                "cryptid": int(head.group(6) or 0),
+                "codeSignOff": head.group(7) or "",
+                "codeSignSize": head.group(8) or "",
                 "pagesOk": 0,
                 "pagesTotal": 0,
                 "pageSize": 16384,
@@ -5173,6 +5183,18 @@ def parse_decrypt_diagnostics(text: str) -> dict:
                 "entropyAfter": 0,
                 "ms": 0,
                 "verdict": "",
+                "legacyVerdict": "",
+                "mode": "",
+                "sig": "",
+                "mmap": "",
+                "mremap": "",
+                "mremapErrno": "",
+                "changed": "",
+                "codeWordsBefore": "",
+                "codeWordsAfter": "",
+                "attempted": "",
+                "fallbacks": "",
+                "skipped": "",
             })
             continue
         result = _SLICE_RESULT.search(line)
@@ -5187,7 +5209,37 @@ def parse_decrypt_diagnostics(text: str) -> dict:
             slice_row["entropyAfter"] = float(result.group(7))
             slice_row["ms"] = int(result.group(8))
             slice_row["verdict"] = result.group(9)
+            slice_row["legacyVerdict"] = result.group(10) or ""
             slice_row["pageSize"] = _page_size_for(int(slice_row["cryptsize"]), int(slice_row["pagesTotal"]))
+            mode = re.search(r"\[DECRYPTED\]\s+(\S+)", line)
+            sig = re.search(r"sig=(\S+)", line)
+            mmap = re.search(r"mmap=(\S+)", line)
+            remap = re.search(r"mremap=(-?\d+)\(errno\s+(-?\d+)\s+([^)]+)\)", line)
+            changed = re.search(r"changed=(\d+)", line)
+            words = re.search(r"code-words\s+(\d+)->(\d+)", line)
+            if mode:
+                slice_row["mode"] = mode.group(1).rstrip(":")
+            if sig:
+                slice_row["sig"] = sig.group(1)
+            if mmap:
+                slice_row["mmap"] = mmap.group(1)
+            if remap:
+                slice_row["mremap"] = remap.group(1)
+                slice_row["mremapErrno"] = remap.group(2) + " " + remap.group(3)
+            if changed:
+                slice_row["changed"] = changed.group(1)
+            if words:
+                slice_row["codeWordsBefore"] = words.group(1)
+                slice_row["codeWordsAfter"] = words.group(2)
+            continue
+        ledger = _SLICE_LEDGER.search(line)
+        if ledger and current and current["slices"]:
+            index = int(ledger.group(1))
+            slice_row = next((item for item in current["slices"] if item["index"] == index), current["slices"][-1])
+            slice_row["mode"] = slice_row.get("mode") or ledger.group(2)
+            slice_row["attempted"] = ledger.group(3)
+            slice_row["fallbacks"] = ledger.group(4)
+            slice_row["skipped"] = ledger.group(5)
             continue
         if line in ("DECRYPT", "VERIFY", "PACK", "DONE", "EXTRACT", "SINF") or line.startswith((
             "job:", "app:", "version:", "requester:", "ip:", "Queued", "Claimed", "slice[", "path:", "verify:",
