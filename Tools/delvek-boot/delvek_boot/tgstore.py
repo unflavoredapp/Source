@@ -824,18 +824,18 @@ def result_card_keyboard(
         if premium:
             row.append(tg_status.premium_button("Patch Help", emoji="spark", style="primary", url=patch))
         else:
-            row.append({"text": "✨ Patch Help", "url": patch})
+            row.append({"text": "✨ Patch Help", "url": patch, "style": "primary"})
     token = "".join(ch for ch in str(log_id or "") if ch.isalnum())[:24] or "none"
     diagnostics = f"https://ipalore.com/diagnostics?log={token}" if token != "none" else ""
     if diagnostics:
         if premium:
-            row.append(tg_status.premium_button("Logs", emoji="note", url=diagnostics))
+            row.append(tg_status.premium_button("Logs", emoji="note", style="success", url=diagnostics))
         else:
-            row.append({"text": "Logs", "url": diagnostics})
+            row.append({"text": "Logs", "url": diagnostics, "style": "success"})
     elif premium:
-        row.append(tg_status.premium_button("Logs", emoji="note", callback_data="log:none"))
+        row.append(tg_status.premium_button("Logs", emoji="note", style="success", callback_data="log:none"))
     else:
-        row.append({"text": "Logs", "callback_data": "log:none"})
+        row.append({"text": "Logs", "callback_data": "log:none", "style": "success"})
     return {"inline_keyboard": [row]}
 
 
