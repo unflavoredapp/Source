@@ -247,6 +247,44 @@ def sync_latest_from_channel(*, token: str, bot_root: Path, limit: int = 40) -> 
     return saved
 
 
+def refresh_app_post_buttons(bot_root: Path, edit_markup) -> int:
+    """Point Patch Help on existing IPA posts at the file link. Leave /start alone."""
+    from . import channel_cache
+    from .tgstore import result_card_keyboard
+
+    data = channel_cache._load(bot_root)
+    items = data.get("items") if isinstance(data, dict) else {}
+    if not isinstance(items, dict):
+        return 0
+    seen: set[tuple[str, int]] = set()
+    updated = 0
+    for row in items.values():
+        if not isinstance(row, dict):
+            continue
+        try:
+            message_id = int(row.get("messageId") or 0)
+        except (TypeError, ValueError):
+            continue
+        chat_id = row.get("channelId")
+        key = (str(chat_id or ""), message_id)
+        if not chat_id or message_id <= 0 or key in seen:
+            continue
+        seen.add(key)
+        keyboard = result_card_keyboard(
+            store_url=str(row.get("trackViewUrl") or ""),
+            log_id=str(row.get("logId") or ""),
+            premium=True,
+        )
+        try:
+            edit_markup(chat_id, message_id, keyboard)
+            updated += 1
+        except Exception as exc:  # noqa: BLE001 — keep updating the other posts
+            print(f"Patch Help button refresh {message_id}: {exc}", flush=True)
+        time.sleep(0.05)
+    print(f"refreshed Patch Help on {updated} app posts", flush=True)
+    return updated
+
+
 def start_sync(*, token: str, bot_root: Path) -> None:
     global _SYNC_STARTED
     if _SYNC_STARTED:

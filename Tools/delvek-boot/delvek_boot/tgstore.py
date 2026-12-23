@@ -1714,8 +1714,6 @@ class StoreBot:
             tg_status.premium_button(language, emoji="language", callback_data="m:lang"),
             tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
         ]]
-        if joined:
-            rows.append([tg_status.premium_button("Patch Help", emoji="spark", style="primary", callback_data="m:patchhelp")])
         if not joined:
             invite = channel_invite_url()
             join_row = []
@@ -2161,12 +2159,6 @@ class StoreBot:
             return
         if data.startswith("log:"):
             self._send_decrypt_log(chat, who, data.split(":", 1)[1])
-            return
-        if data == "m:patchhelp":
-            if not self._member_ok(chat, user_id=who):
-                self._emit_welcome(chat, for_start=True)
-                return
-            self._send_patch_help(chat)
             return
         if data == "m:joined":
             if self._member_ok(chat, refresh=True, user_id=who):
