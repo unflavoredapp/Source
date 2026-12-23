@@ -2397,14 +2397,25 @@ def _testflight_invite_for_row(row: dict) -> str:
         meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
         if str(meta.get("decryptVia") or "").strip().lower() != "testflight":
             continue
-        if str(meta.get("bundleId") or "").strip().lower() != bundle:
+        job_id = str(job.get("id") or "").strip()
+        job_bundle = str(meta.get("bundleId") or "").strip().lower()
+        if not job_bundle and job_id:
+            job_bundle = str(_library_ipa_info({
+                "file": f"/v1/web/decrypt/{job_id}/download",
+            }).get("bundleId") or "").strip().lower()
+        try:
+            meta_size = int(meta.get("fileSize") or meta.get("fileBytes") or 0)
+        except (TypeError, ValueError):
+            meta_size = 0
+        if job_bundle and job_bundle != bundle:
+            continue
+        if not job_bundle and not (size > 0 and meta_size == size):
             continue
         invite = str(meta.get("testflightInvite") or meta.get("storeUrl") or "").strip()
         if invite and not invite.lower().startswith("http"):
             invite = "https://" + invite
         if not invite.lower().startswith("https://testflight.apple.com/join/"):
             continue
-        job_id = str(job.get("id") or "").strip()
         job_size = 0
         if job_id:
             try:

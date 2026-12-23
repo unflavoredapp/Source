@@ -189,7 +189,7 @@ class LibraryAppsTest(unittest.TestCase):
                     "status": "completed",
                     "meta": {
                         "decryptVia": "testflight",
-                        "bundleId": "com.zerodivide.iris",
+                        "fileSize": 92,
                         "testflightInvite": "https://testflight.apple.com/join/CY6uMBDF",
                     },
                 }
