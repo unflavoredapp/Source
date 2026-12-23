@@ -69,6 +69,32 @@ class WebChannelUploadTests(unittest.TestCase):
         self.assertEqual(result["status"], "cached")
         self.assertEqual(result["messageId"], 44)
 
+    def test_deleted_channel_post_is_uploaded_again(self) -> None:
+        channel_cache.store(
+            adam="544007664",
+            version="19.1",
+            channel_id=-1001,
+            message_id=44,
+            root=self.root,
+        )
+        job = json.loads(self.db.read_text())["jobs"][self.job_id]
+        with mock.patch.object(web_channel_upload, "_artifacts_dir", return_value=self.artifacts), mock.patch.object(
+            web_channel_upload.tg_user_send, "channel_message_present", return_value=False
+        ), mock.patch.object(
+            web_channel_upload.tg_user_send, "available", return_value=True
+        ), mock.patch.object(
+            web_channel_upload.tg_user_send, "max_attach_bytes", return_value=10_000_000
+        ), mock.patch.object(
+            web_channel_upload.tg_user_send, "upload_to_channel", return_value=(-1004317220426, 91)
+        ) as upload, mock.patch.object(web_channel_upload, "_paint"):
+            result = web_channel_upload.upload_one(job, root=self.root, token="1:token")
+        upload.assert_called_once()
+        self.assertEqual(result["status"], "uploaded")
+        self.assertEqual(result["messageId"], 91)
+        cached = channel_cache.lookup("544007664", "19.1", root=self.root)
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached["messageId"], 91)
+
     def test_new_web_decrypt_uploads_and_is_cached(self) -> None:
         job = json.loads(self.db.read_text())["jobs"][self.job_id]
         with mock.patch.object(web_channel_upload, "_artifacts_dir", return_value=self.artifacts), mock.patch.object(

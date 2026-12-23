@@ -63,6 +63,8 @@ class ChannelCacheTests(unittest.TestCase):
             hit = channel_cache.lookup("tf-CY6uMBDF", "TestFlight beta", root=root)
             self.assertIsNotNone(hit)
             self.assertIsNone(channel_cache.lookup("tf-dkujmNW6", "TestFlight beta", root=root))
+            self.assertTrue(channel_cache.drop("tf-CY6uMBDF", "TestFlight beta", root=root))
+            self.assertIsNone(channel_cache.lookup("tf-CY6uMBDF", "TestFlight beta", root=root))
 
 
 if __name__ == "__main__":
