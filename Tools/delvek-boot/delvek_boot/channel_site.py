@@ -67,6 +67,33 @@ def _save_apps(root: Path, apps: list) -> None:
     tmp.replace(path)
 
 
+def _caption_metadata_title(title: str) -> bool:
+    low = str(title or "").strip().lower()
+    return (
+        low == "bundle id"
+        or low.startswith("bundle id:")
+        or low.startswith("version:")
+        or low.startswith("build number:")
+        or low.startswith("build id:")
+        or low.startswith("patched:")
+    )
+
+
+def _title_from_caption(caption: str) -> str:
+    first = str(caption or "").split("\n", 1)[0].strip()[:120]
+    if not first or _caption_metadata_title(first):
+        return ""
+    return first
+
+
+def _caption_field(caption: str, label: str) -> str:
+    prefix = label.lower() + ":"
+    for line in str(caption or "").splitlines():
+        if line.lower().startswith(prefix):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
 def publish_file(
     *,
     chat_id: str,
@@ -99,10 +126,16 @@ def publish_file(
         tmp.replace(dest)
     caption = str(caption or "").strip()
     track = "".join(ch for ch in str(track_id or "") if ch.isdigit())
+    previous = next((row for row in _load_apps(root) if isinstance(row, dict) and row.get("id") == app_id), {})
+    chosen_title = str(title or "").strip() or _title_from_caption(caption) or str(previous.get("title") or "").strip() or Path(file_name).stem
+    if _caption_metadata_title(chosen_title):
+        chosen_title = str(previous.get("title") or "").strip()
+        if _caption_metadata_title(chosen_title):
+            chosen_title = Path(file_name).stem
     entry = {
         "id": app_id,
         "name": file_name,
-        "title": (str(title or "").strip() or (caption.split("\n")[0][:120] if caption else Path(file_name).stem)),
+        "title": chosen_title,
         "caption": caption,
         "size": dest.stat().st_size,
         "file": f"/files/{dest.name}",
@@ -112,10 +145,14 @@ def publish_file(
         "date": int(date or time.time()),
         "source": "telegram",
     }
+    version = str(version or previous.get("version") or _caption_field(caption, "Version")).strip()
+    bundle_id = str(bundle_id or previous.get("bundleId") or _caption_field(caption, "Bundle ID")).strip()
+    if not track and previous.get("trackId"):
+        track = "".join(ch for ch in str(previous.get("trackId")) if ch.isdigit())
     if version:
-        entry["version"] = str(version).strip()
+        entry["version"] = version
     if bundle_id:
-        entry["bundleId"] = str(bundle_id).strip()
+        entry["bundleId"] = bundle_id
     if track:
         entry["trackId"] = int(track)
     with _LOCK:

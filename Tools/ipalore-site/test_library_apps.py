@@ -107,6 +107,13 @@ class LibraryAppsTest(unittest.TestCase):
             ),
             "CoreView for IP Cameras (tvOS)",
         )
+        self.assertEqual(
+            app_server._display_title(
+                "Bundle ID: com.textmeinc.textme2",
+                "Text_Me_-_Phone_Call_Texting_v3.58.0-[iFetch_Bot].ipa",
+            ),
+            "Text Me - Phone Call Texting",
+        )
 
     def test_testflight_beta_row_uses_the_ipa_bundle(self) -> None:
         info = {"bundleId": "com.acgao.CoreView", "version": "2026.12.14", "platform": "appletv"}

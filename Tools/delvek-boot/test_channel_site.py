@@ -79,6 +79,30 @@ class ChannelSiteTests(unittest.TestCase):
         self.assertEqual(apps[0]["caption"], "YouTube updated")
         self.assertEqual(apps[0]["title"], "YouTube updated")
 
+    def test_flat_caption_does_not_replace_the_app_name(self) -> None:
+        channel_site.publish_file(
+            chat_id="-1001",
+            message_id=90,
+            file_name="Text_Me_-_Phone_Call_Texting_v3.58.0-[iFetch_Bot].ipa",
+            source=self.source,
+            title="Text Me - Phone Call Texting",
+            version="3.58.0",
+            bundle_id="com.textmeinc.textme2",
+            site_root=self.site,
+        )
+        channel_site.publish_file(
+            chat_id="-1001",
+            message_id=90,
+            file_name="Text_Me_-_Phone_Call_Texting_v3.58.0-[iFetch_Bot].ipa",
+            source=self.source,
+            caption="Bundle ID: com.textmeinc.textme2\nVersion: 3.58.0\nPatched: no",
+            site_root=self.site,
+        )
+        apps = json.loads((self.site / "data" / "apps.json").read_text())["apps"]
+        self.assertEqual(apps[0]["title"], "Text Me - Phone Call Texting")
+        self.assertEqual(apps[0]["bundleId"], "com.textmeinc.textme2")
+        self.assertEqual(apps[0]["version"], "3.58.0")
+
 
 if __name__ == "__main__":
     unittest.main()
