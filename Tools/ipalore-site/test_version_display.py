@@ -90,6 +90,40 @@ class VersionDisplayTest(unittest.TestCase):
         self.assertEqual(members[0], "Payload/Facebook.app/Icon-Production-Any-1024x1024.png")
         self.assertNotIn("Payload/Facebook.app/AltAppIconFab@3x.png", members)
 
+    def test_version_icon_reads_assets_car_when_no_png(self) -> None:
+        import struct
+        import zlib
+
+        width = height = 40
+        pixels = bytearray()
+        for _y in range(height):
+            for _x in range(width):
+                pixels.extend((20, 180, 40, 255))
+        packed = zlib.compress(bytes(pixels), 9)
+        payload = bytearray(b"MLEC")
+        payload += struct.pack("<3I", 0, 2, len(packed))
+        payload += packed
+        header = bytearray(184)
+        header[0:4] = b"ISTC"
+        struct.pack_into("<I", header, 4, 1)
+        struct.pack_into("<3I", header, 12, width, height, 100)
+        header[24:28] = b"BGRA"
+        header[40:40 + len(b"ZZZZFlattenedImage")] = b"ZZZZFlattenedImage"
+        struct.pack_into("<4I", header, 168, 0, 1, 0, len(payload))
+        car = b"BOMStore" + bytes(header) + bytes(payload)
+        artifacts = TMP_PATH / "artifacts-car"
+        artifacts.mkdir(exist_ok=True)
+        job = "job_caricon"
+        with zipfile.ZipFile(artifacts / f"{job}.ipa", "w") as archive:
+            archive.writestr("Payload/Demo.app/Assets.car", car)
+        previous = app_server.ARTIFACTS_DIR
+        app_server.ARTIFACTS_DIR = artifacts
+        try:
+            png = app_server.version_icon_png(job)
+        finally:
+            app_server.ARTIFACTS_DIR = previous
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+
     def test_version_icon_reads_the_plist_icon(self) -> None:
         artifacts = TMP_PATH / "artifacts"
         artifacts.mkdir(exist_ok=True)

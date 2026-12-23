@@ -1209,6 +1209,38 @@ class TgStoreTests(unittest.TestCase):
             self.assertIsNotNone(got)
             self.assertTrue(got.is_file())
 
+    def test_ipa_icon_reads_assets_car_when_no_png(self) -> None:
+        import struct
+        import zipfile
+        import zlib
+        from delvek_boot.tgstore import ipa_icon_file
+
+        width = height = 40
+        pixels = bytearray()
+        for _y in range(height):
+            for _x in range(width):
+                pixels.extend((20, 180, 40, 255))
+        packed = zlib.compress(bytes(pixels), 9)
+        payload = bytearray(b"MLEC")
+        payload += struct.pack("<3I", 0, 2, len(packed))
+        payload += packed
+        header = bytearray(184)
+        header[0:4] = b"ISTC"
+        struct.pack_into("<I", header, 4, 1)
+        struct.pack_into("<3I", header, 12, width, height, 100)
+        header[24:28] = b"BGRA"
+        header[40:40 + len(b"ZZZZFlattenedImage")] = b"ZZZZFlattenedImage"
+        struct.pack_into("<4I", header, 168, 0, 1, 0, len(payload))
+        car = b"BOMStore" + bytes(header) + bytes(payload)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ipa = root / "car.ipa"
+            with zipfile.ZipFile(ipa, "w") as archive:
+                archive.writestr("Payload/Demo.app/Assets.car", car)
+            got = ipa_icon_file(ipa, root / "icon.png")
+            self.assertIsNotNone(got)
+            self.assertEqual(got.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
     def test_ipa_icon_reads_primary_icon_files(self) -> None:
         import plistlib
         import zipfile

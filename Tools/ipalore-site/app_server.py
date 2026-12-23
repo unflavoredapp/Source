@@ -11,9 +11,12 @@ import os
 import plistlib
 import re
 import secrets
+import shutil
 import socket
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -2316,6 +2319,159 @@ def _primary_icon_members(archive: zipfile.ZipFile) -> list[str]:
     return matched
 
 
+def _lzfse_decompress(data: bytes) -> bytes:
+    tool = shutil.which("lzfse") or "/usr/local/bin/lzfse"
+    if not Path(tool).is_file() or not data:
+        return b""
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "in.bvx"
+        dest = Path(td) / "out.raw"
+        src.write_bytes(data)
+        try:
+            subprocess.run(
+                [tool, "-decode", "-i", str(src), "-o", str(dest)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=20,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return b""
+        try:
+            return dest.read_bytes()
+        except OSError:
+            return b""
+
+
+def _decode_car_chunk(compression: int, data: bytes) -> bytes:
+    if compression == 0:
+        return data
+    if compression == 2:
+        try:
+            return zlib.decompress(data)
+        except zlib.error:
+            return b""
+    if compression == 4:
+        return _lzfse_decompress(data)
+    return b""
+
+
+def _car_payload_pixels(payload: bytes) -> tuple[int, bytes]:
+    if len(payload) < 16 or payload[:4] != b"MLEC":
+        return 0, b""
+    version, compression, raw_len = struct.unpack_from("<3I", payload, 4)
+    chunks: list[tuple[int, bytes]] = []
+    pos = 16
+    if version in (0, 2):
+        decoded = _decode_car_chunk(compression, payload[pos:pos + raw_len])
+        return (-1 if decoded else 0), decoded
+    elif version in (1, 3):
+        for _ in range(raw_len):
+            if pos + 20 > len(payload):
+                return 0, b""
+            _tag, _a, _b, height, chunk_len = struct.unpack_from("<5I", payload, pos)
+            pos += 20
+            chunks.append((height, payload[pos:pos + chunk_len]))
+            pos += chunk_len
+    else:
+        return 0, b""
+    pixels = bytearray()
+    rows = 0
+    for height, chunk in chunks:
+        decoded = _decode_car_chunk(compression, chunk)
+        if not decoded:
+            return 0, b""
+        pixels.extend(decoded)
+        rows += height
+    return rows, bytes(pixels)
+
+
+def _rgba_png(width: int, height: int, pixels: bytes, stride: int, encoding: bytes) -> bytes:
+    if width <= 0 or height <= 0 or stride < width * 4 or len(pixels) < stride * height:
+        return b""
+    rows = []
+    for y in range(height):
+        row = bytearray(b"\x00")
+        base = y * stride
+        for x in range(width):
+            sample = pixels[base + x * 4:base + x * 4 + 4]
+            if encoding == b"ARGB":
+                a, r, g, b = sample
+            else:
+                b, g, r, a = sample
+            row.extend((r, g, b, a))
+        rows.append(bytes(row))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
+
+
+def car_icon_png(car: bytes) -> bytes:
+    """Read the flattened app icon from a compiled Assets.car catalog."""
+    if not car.startswith(b"BOMStore"):
+        return b""
+    best: tuple[int, bytes] | None = None
+    idx = 0
+    while True:
+        pos = car.find(b"ISTC", idx)
+        if pos < 0 or pos + 184 > len(car):
+            break
+        idx = pos + 4
+        width, height, _scale = struct.unpack_from("<3I", car, pos + 12)
+        encoding = car[pos + 24:pos + 28]
+        name = car[pos + 40:pos + 168].split(b"\x00", 1)[0].decode("utf-8", "replace")
+        tvl, _count, _zero, rendition_len = struct.unpack_from("<4I", car, pos + 168)
+        if width < 40 or height < 40 or width != height or encoding not in (b"BGRA", b"ARGB"):
+            continue
+        tlv_blob = car[pos + 184:pos + 184 + tvl]
+        stride = width * 4
+        tlv_at = 0
+        while tlv_at + 8 <= len(tlv_blob):
+            tag, length = struct.unpack_from("<II", tlv_blob, tlv_at)
+            body = tlv_blob[tlv_at + 8:tlv_at + 8 + length]
+            if tag == 1007 and len(body) >= 4:
+                stride = struct.unpack_from("<I", body, 0)[0] or stride
+            tlv_at += 8 + length
+        payload = car[pos + 184 + tvl:pos + 184 + tvl + rendition_len]
+        rows, pixels = _car_payload_pixels(payload)
+        if rows < 0 and stride:
+            rows = len(pixels) // stride
+        if rows != height:
+            continue
+        png = _rgba_png(width, height, pixels, stride, encoding)
+        if len(png) < 64:
+            continue
+        score = width
+        if name.startswith("ZZZZFlattenedImage"):
+            score += 100000
+        elif "appicon" in name.lower():
+            score += 10000
+        if best is None or score > best[0]:
+            best = (score, png)
+    return best[1] if best else b""
+
+
+def _ipa_catalog_icon(archive: zipfile.ZipFile) -> bytes:
+    names = [
+        name for name in archive.namelist()
+        if name.startswith("Payload/")
+        and name.endswith(".app/Assets.car")
+        and name.count("/") == 2
+        and "__MACOSX" not in name
+    ]
+    for name in names:
+        try:
+            png = car_icon_png(archive.read(name))
+        except (OSError, KeyError, struct.error, ValueError):
+            png = b""
+        if png:
+            return png
+    return b""
+
+
 def _icon_cache_name(key: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", key)[:180]
 
@@ -2353,6 +2509,8 @@ def version_icon_png(job_id: str) -> bytes:
                 png = cgbi_png_to_png(archive.read(name))
                 if png:
                     break
+            if not png:
+                png = _ipa_catalog_icon(archive)
     except (OSError, zipfile.BadZipFile, KeyError):
         return b""
     if not png:
