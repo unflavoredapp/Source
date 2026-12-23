@@ -383,7 +383,13 @@ def _emit_telegram(token: str, msg: Outgoing) -> int | None:
                     break
                 wait = 0
                 if "retry after" in err.lower():
-                    digits = "".join(ch for ch in err.split("retry after", 1)[-1] if ch.isdigit())
+                    tail = err.lower().split("retry after", 1)[-1]
+                    digits = ""
+                    for ch in tail:
+                        if ch.isdigit():
+                            digits += ch
+                        elif digits:
+                            break
                     wait = int(digits or "6")
                 if wait and attempt < 3:
                     time.sleep(wait + 1)

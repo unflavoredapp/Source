@@ -28,6 +28,7 @@ from delvek_boot.tgstore import (  # noqa: E402
     VERSION_PAGE_SIZE,
     format_duration,
     format_versions_block,
+    versions_match,
     parse_version_page_callback,
     parse_version_pick_callback,
     version_page_callback_data,
@@ -49,6 +50,11 @@ class TgStoreTests(unittest.TestCase):
         )
         self._safety_env.start()
         self.addCleanup(self._safety_env.stop)
+
+    def test_versions_match_ignores_leading_v(self) -> None:
+        self.assertTrue(versions_match("3.1.8", "v3.1.8"))
+        self.assertTrue(versions_match("v3.1.8", "3.1.8"))
+        self.assertFalse(versions_match("3.1.8", "v3.1.9"))
 
     def test_format_duration(self) -> None:
         self.assertEqual(format_duration(2.4), "2s")

@@ -275,6 +275,7 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
             display_name=display,
             thumb=icon,
             root=root,
+            caption=caption,
         )
         try:
             from .channel_site import publish_file
