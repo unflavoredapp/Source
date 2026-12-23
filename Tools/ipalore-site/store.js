@@ -1969,7 +1969,7 @@
       var shown = pages.slice(state.page * pageSize, state.page * pageSize + pageSize);
       root.innerHTML =
         "<h1>" + esc(data.title || "Decrypt diagnostics") + "</h1>" +
-        "<p class=\"diag-summary\">" + esc(data.version || "Decrypt") + " · " + esc(String(data.pagesOk || 0)) + "/" + esc(String(data.pagesTotal || 0)) + " pages · " + esc(String(data.binaryCount || binaries.length)) + " binaries</p>" +
+        "<p class=\"diag-summary\">" + esc(data.version || "Decrypt") + " · " + esc(String(data.pagesOk || 0)) + "/" + esc(String(data.pagesTotal || 0)) + " pages · " + esc(String(data.binaryCount || binaries.length)) + ((data.binaryCount || binaries.length) === 1 ? " binary" : " binaries") + "</p>" +
         "<div class=\"diag-binaries\">" + binaries.map(function (row, index) {
           var slice0 = (row.slices && row.slices[0]) || {};
           return "<button type=\"button\" class=\"diag-binary" + (index === state.binary ? " on" : "") + "\" data-binary=\"" + index + "\">" +
