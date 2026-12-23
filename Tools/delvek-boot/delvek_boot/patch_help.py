@@ -1,0 +1,262 @@
+"""Keep the latest non-IPA channel file for the Patch Help button."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+
+from . import channel_site
+from . import tg_user_send
+
+_LOCK = threading.Lock()
+_BOT_DOWNLOAD_LIMIT = 20 * 1024 * 1024
+_SYNC_STARTED = False
+
+
+def help_dir(root: Path) -> Path:
+    return Path(root) / "patch-help"
+
+
+def _meta_path(root: Path) -> Path:
+    return help_dir(root) / "current.json"
+
+
+def is_library_package(file_name: str, mime: str = "") -> bool:
+    lower = str(file_name or "").lower()
+    mime = str(mime or "").lower()
+    return lower.endswith((".ipa", ".tipa", ".zip")) or "ipa" in mime
+
+
+def is_patch_help_document(file_name: str, mime: str = "") -> bool:
+    name = str(file_name or "").strip()
+    return bool(name) and not is_library_package(name, mime)
+
+
+def _same_channel(chat_id: object, root: Path | None) -> bool:
+    configured = tg_user_send.channel_ref(root)
+    if not configured or configured.startswith("@") or "t.me/" in configured.lower():
+        return True
+    got = tg_user_send.normalize_channel_ref(str(chat_id or ""))
+    want = tg_user_send.normalize_channel_ref(configured)
+    return bool(got) and got == want
+
+
+def current_file(root: Path) -> Path | None:
+    meta = load_meta(root)
+    if not meta:
+        return None
+    stored = str(meta.get("storedName") or "").strip()
+    if not stored or "/" in stored or stored in (".", ".."):
+        return None
+    path = help_dir(root) / stored
+    return path if path.is_file() else None
+
+
+def current_name(root: Path) -> str:
+    meta = load_meta(root) or {}
+    name = str(meta.get("fileName") or "").strip()
+    path = current_file(root)
+    if name:
+        return name
+    return path.name if path else ""
+
+
+def load_meta(root: Path) -> dict | None:
+    path = _meta_path(root)
+    try:
+        blob = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return blob if isinstance(blob, dict) else None
+
+
+def _write_meta(root: Path, meta: dict) -> None:
+    folder = help_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = _meta_path(root).with_suffix(".tmp")
+    tmp.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(_meta_path(root))
+
+
+def remember_download(
+    root: Path,
+    *,
+    file_name: str,
+    source: Path,
+    chat_id: str,
+    message_id: int,
+) -> Path:
+    folder = help_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    stored = channel_site._safe_name(file_name)
+    dest = folder / stored
+    if source.resolve() != dest.resolve():
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        tmp.write_bytes(source.read_bytes())
+        tmp.replace(dest)
+    for old in folder.iterdir():
+        if old.name in ("current.json", stored) or old.name.endswith(".tmp") or old.name.endswith(".part"):
+            continue
+        if old.is_file():
+            old.unlink()
+    _write_meta(
+        root,
+        {
+            "fileName": file_name,
+            "storedName": stored,
+            "chatId": str(chat_id),
+            "messageId": int(message_id),
+            "size": dest.stat().st_size,
+            "savedAt": int(time.time()),
+        },
+    )
+    return dest
+
+
+def remember_channel_post(token: str, post: dict, *, bot_root: Path) -> Path | None:
+    """Download a channel document that is not an IPA and keep it for Patch Help."""
+    doc = post.get("document")
+    if not isinstance(doc, dict):
+        return None
+    file_name = str(doc.get("file_name") or "").strip()
+    mime = str(doc.get("mime_type") or "")
+    if not is_patch_help_document(file_name, mime):
+        return None
+    chat = post.get("chat") if isinstance(post.get("chat"), dict) else {}
+    chat_id = str(chat.get("id") or "")
+    message_id = int(post.get("message_id") or 0)
+    if not chat_id or message_id <= 0 or not _same_channel(chat_id, bot_root):
+        return None
+    file_size = int(doc.get("file_size") or 0)
+    file_id = str(doc.get("file_id") or "")
+    folder = help_dir(bot_root)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / "download.part"
+    with _LOCK:
+        try:
+            if file_size and file_size <= _BOT_DOWNLOAD_LIMIT and file_id:
+                channel_site._bot_download(token, file_id, tmp)
+            else:
+                channel_site.download_channel_document(message_id, tmp, root=bot_root)
+            saved = remember_download(
+                bot_root,
+                file_name=file_name,
+                source=tmp,
+                chat_id=chat_id,
+                message_id=message_id,
+            )
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+    print(f"saved Patch Help file {file_name} from channel message {message_id}", flush=True)
+    return saved
+
+
+def _telethon_file_name(message) -> str:
+    file_obj = getattr(message, "file", None)
+    name = str(getattr(file_obj, "name", "") or "").strip()
+    if name:
+        return name
+    document = getattr(message, "document", None)
+    for attr in getattr(document, "attributes", None) or []:
+        candidate = str(getattr(attr, "file_name", "") or "").strip()
+        if candidate:
+            return candidate
+    return ""
+
+
+def sync_latest_from_channel(*, token: str, bot_root: Path, limit: int = 40) -> Path | None:
+    """Pick up a Patch Help file that was posted before this bot version started."""
+    if current_file(bot_root) is not None:
+        return current_file(bot_root)
+    if not tg_user_send.available(bot_root):
+        print("Patch Help channel sync skipped: Telegram user session is not ready", flush=True)
+        return None
+    creds = tg_user_send.api_credentials(bot_root)
+    channel = tg_user_send.channel_ref(bot_root)
+    if creds is None or not channel:
+        return None
+    api_id, api_hash = creds
+    lock_path = tg_user_send._session_lock_path(bot_root)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.time() + 120.0
+    with open(lock_path, "a+", encoding="utf-8") as lock_file:
+        while True:
+            try:
+                import fcntl
+
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    raise RuntimeError("Telegram session busy — Patch Help sync waited too long")
+                time.sleep(0.4)
+        try:
+            import asyncio
+
+            client = tg_user_send._client(api_id, api_hash, bot_root)
+
+            async def _run():
+                await client.connect()
+                try:
+                    if not await client.is_user_authorized():
+                        raise RuntimeError("Telegram user session not authorized")
+                    entity = await tg_user_send.resolve_channel_entity(client, channel, bot_root)
+                    messages = await client.get_messages(entity, limit=limit)
+                    folder = help_dir(bot_root)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    tmp = folder / "download.part"
+                    for message in messages or []:
+                        name = _telethon_file_name(message)
+                        mime = ""
+                        document = getattr(message, "document", None)
+                        if document is not None:
+                            mime = str(getattr(document, "mime_type", "") or "")
+                        if not is_patch_help_document(name, mime):
+                            continue
+                        saved = await client.download_media(message, file=str(tmp))
+                        if not saved or not tmp.is_file():
+                            raise RuntimeError(f"Patch Help download failed for {name}")
+                        chat_id = str(getattr(getattr(message, "peer_id", None), "channel_id", "") or channel)
+                        return remember_download(
+                            bot_root,
+                            file_name=name,
+                            source=tmp,
+                            chat_id=chat_id,
+                            message_id=int(getattr(message, "id", 0) or 0),
+                        )
+                    return None
+                finally:
+                    await client.disconnect()
+                    tmp = help_dir(bot_root) / "download.part"
+                    if tmp.exists():
+                        tmp.unlink()
+
+            with _LOCK:
+                saved = asyncio.run(_run())
+        finally:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    if saved is not None:
+        print(f"synced Patch Help file {current_name(bot_root)} from the channel", flush=True)
+    else:
+        print("no Patch Help file found in recent channel posts", flush=True)
+    return saved
+
+
+def start_sync(*, token: str, bot_root: Path) -> None:
+    global _SYNC_STARTED
+    if _SYNC_STARTED:
+        return
+    _SYNC_STARTED = True
+
+    def _run() -> None:
+        try:
+            sync_latest_from_channel(token=token, bot_root=bot_root)
+        except Exception as exc:  # noqa: BLE001 — bot should keep serving IPAs
+            print(f"Patch Help sync: {exc}", flush=True)
+
+    threading.Thread(target=_run, name="patch-help-sync", daemon=True).start()
