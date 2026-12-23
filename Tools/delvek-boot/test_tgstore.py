@@ -1209,6 +1209,26 @@ class TgStoreTests(unittest.TestCase):
             self.assertIsNotNone(got)
             self.assertTrue(got.is_file())
 
+    def test_ipa_icon_reads_primary_icon_files(self) -> None:
+        import plistlib
+        import zipfile
+        from delvek_boot.tgstore import ipa_icon_file
+
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 80
+        info = plistlib.dumps({
+            "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["iris60x60"]}},
+        })
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ipa = root / "iris.ipa"
+            with zipfile.ZipFile(ipa, "w") as archive:
+                archive.writestr("Payload/Iris.app/Info.plist", info)
+                archive.writestr("Payload/Iris.app/iris60x60@2x.png", png)
+                archive.writestr("Payload/Iris.app/black-Icon-60x60@3x.png", png + b"x")
+            got = ipa_icon_file(ipa, root / "icon.png")
+            self.assertIsNotNone(got)
+            self.assertEqual(got.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
     def test_map_progress_hides_vps_grab_retry(self) -> None:
         self.assertEqual(tg_status.map_progress_to_step("VPS grab retry: request-pull failed"), (None, ""))
         self.assertEqual(

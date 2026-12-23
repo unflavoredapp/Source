@@ -1071,6 +1071,37 @@ def cgbi_png_to_png(data: bytes) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
 
 
+def _primary_icon_pngs(archive: zipfile.ZipFile) -> list[str]:
+    """Find the primary icon PNGs when the app does not ship an AppIcon file name."""
+    stems = []
+    for name in archive.namelist():
+        if not (name.startswith("Payload/") and name.endswith(".app/Info.plist") and name.count("/") == 2):
+            continue
+        try:
+            info = plistlib.loads(archive.read(name))
+        except Exception:
+            continue
+        icons = info.get("CFBundleIcons") if isinstance(info, dict) else None
+        primary = icons.get("CFBundlePrimaryIcon") if isinstance(icons, dict) else None
+        files = primary.get("CFBundleIconFiles") if isinstance(primary, dict) else None
+        if isinstance(files, list):
+            stems.extend(str(item).strip() for item in files if str(item).strip())
+        legacy = info.get("CFBundleIconFiles") if isinstance(info, dict) else None
+        if isinstance(legacy, list):
+            stems.extend(str(item).strip() for item in legacy if str(item).strip())
+    if not stems:
+        return []
+    wanted = []
+    for name in archive.namelist():
+        if not (name.startswith("Payload/") and name.count("/") == 2 and name.lower().endswith(".png")):
+            continue
+        base = name.rsplit("/", 1)[-1]
+        stem = base[:-4]
+        if any(stem == item or stem.startswith(item + "@") or stem.startswith(item + "~") for item in stems):
+            wanted.append(name)
+    return wanted
+
+
 def ipa_icon_file(ipa: Path, dest: Path) -> Path | None:
     """Write the app icon from an IPA when the App Store card has no artwork."""
     try:
@@ -1083,6 +1114,8 @@ def ipa_icon_file(ipa: Path, dest: Path) -> Path | None:
                 and "appicon" in name.rsplit("/", 1)[-1].lower()
                 and "__MACOSX" not in name
             ]
+            if not names:
+                names = _primary_icon_pngs(archive)
             if not names:
                 return None
             names.sort(key=lambda name: archive.getinfo(name).file_size, reverse=True)
@@ -2694,6 +2727,10 @@ class StoreBot:
                 adam = _adam_from_beta_name(name)
         except Exception:
             adam = _adam_from_testflight(invite_url)
+        if not str(adam or "").isdigit():
+            code = re.search(r"join/([A-Za-z0-9]+)", invite_url, re.I)
+            if code:
+                adam = "tf-" + code.group(1)
         dest = self.out_dir / f"tf-{chat}-{int(started_at)}.ipa"
         status = tg_status.StatusPanel(chat, self.emit, steps=["Download app", "Decrypt", "Upload"])
         status.start(name)
