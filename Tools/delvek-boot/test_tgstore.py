@@ -1182,15 +1182,17 @@ class TgStoreTests(unittest.TestCase):
             self.assertTrue(any(m.edit_message_id for m in out))
             self.assertTrue(any(m.document for m in out))
             logs = [
-                button.get("callback_data")
+                button.get("url") or button.get("callback_data")
                 for msg in out
                 if isinstance(msg.reply_markup, dict)
                 for row in msg.reply_markup.get("inline_keyboard") or []
                 for button in row
-                if str(button.get("callback_data") or "").startswith("log:")
+                if "diagnostics?log=" in str(button.get("url") or "")
+                or str(button.get("callback_data") or "").startswith("log:")
             ]
             self.assertTrue(logs)
             self.assertFalse(any(token == "log:none" for token in logs))
+            self.assertTrue(any(str(token).startswith("https://ipalore.com/diagnostics?log=") for token in logs))
 
     def test_ipa_icon_reads_app_icon(self) -> None:
         import zipfile
