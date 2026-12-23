@@ -2052,57 +2052,104 @@
     return "<div><dt>" + esc(label) + "</dt><dd>" + esc(String(value)) + "</dd></div>";
   }
 
+  function pagesForSlice(slice) {
+    var total = Number(slice.pagesTotal || 0);
+    var size = Number(slice.pageSize || 16384);
+    var start = Number(slice.cryptoff || 0);
+    var failOff = Number(slice.firstFailOff || 0);
+    var failKr = Number(slice.firstFailKr || 0);
+    var rows = [];
+    for (var i = 0; i < total; i++) {
+      var off = start + i * size;
+      var end = Math.min(off + size, start + Number(slice.cryptsize || 0));
+      var failed = failKr !== 0 && failOff >= off && failOff < off + size;
+      rows.push({
+        index: i,
+        offset: off,
+        end: end,
+        bytes: Math.max(0, end - off),
+        failed: failed,
+        kr: failed ? failKr : 0
+      });
+    }
+    return rows;
+  }
+
   function openPagePopup(data, binary, slice, row) {
     closePagePopup();
     var hex = function (value) { return "0x" + Number(value || 0).toString(16); };
+    var pages = pagesForSlice(slice);
     var modal = document.createElement("div");
     modal.className = "diag-modal";
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "diagPageTitle");
     modal.innerHTML =
       "<div class=\"diag-sheet\">" +
         "<div class=\"diag-sheet-head\">" +
-          "<h2>Page " + esc(String(row.index)) + "</h2>" +
+          "<div>" +
+            "<h2 id=\"diagPageTitle\">Page " + esc(String(row.index)) + "</h2>" +
+            "<p class=\"diag-sheet-sub\">" + esc(binary.name || "binary") + " · slice " + esc(String(slice.index || 0)) + "</p>" +
+          "</div>" +
+          "<span class=\"diag-status" + (row.failed ? " fail" : "") + "\">" + (row.failed ? "fail" : "ok") + "</span>" +
           "<button type=\"button\" class=\"diag-close\" aria-label=\"Close\">Close</button>" +
         "</div>" +
-        "<dl class=\"diag-data\">" +
-          popupRow("App", data.title || "") +
-          popupRow("Version", data.version || "") +
-          popupRow("Binary", binary.name || "") +
-          popupRow("Binary status", binary.status || "") +
-          popupRow("Slice", slice.index) +
-          popupRow("Page", row.index) +
-          popupRow("Status", row.failed ? "fail" : "ok") +
-          popupRow("File offset", hex(row.offset)) +
-          popupRow("End offset", hex(row.end)) +
-          popupRow("Bytes on this page", row.bytes) +
-          popupRow("Page size", slice.pageSize) +
-          popupRow("Kern return", row.failed ? row.kr : 0) +
-          popupRow("CPU", slice.cpu || "") +
-          popupRow("CPU subtype", slice.cpuSubtype || "") +
-          popupRow("Crypt offset", hex(slice.cryptoff)) +
-          popupRow("Crypt size", hex(slice.cryptsize)) +
-          popupRow("Crypt ID", slice.cryptid) +
-          popupRow("Code signature", (slice.codeSignOff && slice.codeSignSize) ? (slice.codeSignOff + " + " + slice.codeSignSize) : "") +
-          popupRow("Mode", slice.mode || "") +
-          popupRow("Signature", slice.sig || "") +
-          popupRow("mmap", slice.mmap || "") +
-          popupRow("mremap", slice.mremap === "" ? "" : slice.mremap) +
-          popupRow("mremap errno", slice.mremapErrno || "") +
-          popupRow("Pages", String(slice.pagesOk || 0) + "/" + String(slice.pagesTotal || 0)) +
-          popupRow("First failure", slice.firstFailKr ? ("kr " + slice.firstFailKr + " at " + hex(slice.firstFailOff)) : "none") +
-          popupRow("Changed", slice.changed === "" ? "" : slice.changed) +
-          popupRow("Code words", (slice.codeWordsBefore === "" ? "" : slice.codeWordsBefore + " to " + slice.codeWordsAfter)) +
-          popupRow("Entropy", (slice.entropyBefore || slice.entropyAfter) ? (slice.entropyBefore + " to " + slice.entropyAfter) : "") +
-          popupRow("Time", slice.ms ? (slice.ms + " ms") : "") +
-          popupRow("Verdict", slice.verdict || "") +
-          popupRow("Legacy verdict", slice.legacyVerdict || "") +
-          popupRow("Attempts", slice.attempted || "") +
-          popupRow("Fallbacks", slice.fallbacks || "") +
-          popupRow("Skipped", slice.skipped || "") +
-        "</dl>" +
+        "<div class=\"diag-sheet-body\">" +
+          "<div class=\"diag-facts\">" +
+            "<div><small>Range</small><strong>" + hex(row.offset) + " to " + hex(row.end) + "</strong></div>" +
+            "<div><small>Bytes</small><strong>" + esc(String(row.bytes)) + "</strong></div>" +
+            "<div><small>Kern return</small><strong>" + esc(String(row.failed ? row.kr : 0)) + "</strong></div>" +
+          "</div>" +
+          "<h3>This page</h3>" +
+          "<dl class=\"diag-data\">" +
+            popupRow("Page", row.index + " of " + pages.length) +
+            popupRow("File offset", hex(row.offset)) +
+            popupRow("End offset", hex(row.end)) +
+            popupRow("Bytes on this page", row.bytes) +
+            popupRow("Page size", slice.pageSize) +
+            popupRow("Status", row.failed ? "fail" : "ok") +
+          "</dl>" +
+          "<h3>Slice result</h3>" +
+          "<dl class=\"diag-data\">" +
+            popupRow("App", data.title || "") +
+            popupRow("Version", data.version || "") +
+            popupRow("Binary status", binary.status || "") +
+            popupRow("CPU", slice.cpu || "") +
+            popupRow("CPU subtype", slice.cpuSubtype || "") +
+            popupRow("Crypt offset", hex(slice.cryptoff)) +
+            popupRow("Crypt size", hex(slice.cryptsize)) +
+            popupRow("Crypt ID", slice.cryptid) +
+            popupRow("Code signature", (slice.codeSignOff && slice.codeSignSize) ? (slice.codeSignOff + " + " + slice.codeSignSize) : "") +
+            popupRow("Mode", slice.mode || "") +
+            popupRow("Signature", slice.sig || "") +
+            popupRow("mmap", slice.mmap || "") +
+            popupRow("mremap", slice.mremap === "" ? "" : slice.mremap) +
+            popupRow("mremap errno", slice.mremapErrno || "") +
+            popupRow("Pages", String(slice.pagesOk || 0) + "/" + String(slice.pagesTotal || 0)) +
+            popupRow("First failure", slice.firstFailKr ? ("kr " + slice.firstFailKr + " at " + hex(slice.firstFailOff)) : "none") +
+            popupRow("Changed", slice.changed === "" ? "" : slice.changed) +
+            popupRow("Code words", (slice.codeWordsBefore === "" ? "" : slice.codeWordsBefore + " to " + slice.codeWordsAfter)) +
+            popupRow("Entropy", (slice.entropyBefore || slice.entropyAfter) ? (slice.entropyBefore + " to " + slice.entropyAfter) : "") +
+            popupRow("Time", slice.ms ? (slice.ms + " ms") : "") +
+            popupRow("Verdict", slice.verdict || "") +
+            popupRow("Legacy verdict", slice.legacyVerdict || "") +
+            popupRow("Attempts", slice.attempted || "") +
+            popupRow("Fallbacks", slice.fallbacks || "") +
+            popupRow("Skipped", slice.skipped || "") +
+          "</dl>" +
+        "</div>" +
+        "<div class=\"diag-sheet-nav\">" +
+          "<button type=\"button\" class=\"diag-pagebtn\" data-popup-step=\"-1\"" + (row.index <= 0 ? " disabled" : "") + ">Previous page</button>" +
+          "<button type=\"button\" class=\"diag-pagebtn\" data-popup-step=\"1\"" + (row.index >= pages.length - 1 ? " disabled" : "") + ">Next page</button>" +
+        "</div>" +
       "</div>";
     modal.addEventListener("click", function (event) {
+      var step = event.target && event.target.getAttribute && event.target.getAttribute("data-popup-step");
+      if (step) {
+        var next = pages[row.index + Number(step)];
+        if (next) openPagePopup(data, binary, slice, next);
+        return;
+      }
       if (event.target === modal || (event.target && event.target.classList.contains("diag-close"))) closePagePopup();
     });
     document.body.appendChild(modal);
