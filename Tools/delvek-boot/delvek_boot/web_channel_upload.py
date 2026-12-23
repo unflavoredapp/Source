@@ -289,6 +289,11 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
             )
         except Exception as exc:  # noqa: BLE001 — channel upload already succeeded
             print(f"website publish failed for {job_id}: {exc}", flush=True)
+        keyboard = result_card_keyboard(
+            store_url=store_url,
+            log_id=log_id or job_id,
+            patch_message_id=int(message_id),
+        )
         try:
             _paint(token, channel_id, int(message_id), caption, keyboard)
         except Exception as exc:  # noqa: BLE001 — the file is already in the channel

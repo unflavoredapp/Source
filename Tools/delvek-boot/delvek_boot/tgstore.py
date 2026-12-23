@@ -553,19 +553,28 @@ def open_decrypt_mode() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
-def patch_help_url() -> str:
-    """Open the bot so it can send the channel Patch Help file."""
+def patch_help_url(message_id: int = 0) -> str:
+    """Open the bot so it can put the patch dylib into this app post's IPA."""
     raw = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip()
     if raw.lower() in ("0", "off", "false", "none"):
         return ""
     bare = raw.rstrip("/")
     if not raw or bare in ("https://t.me/iFetch_Bot", "http://t.me/iFetch_Bot"):
+        mid = int(message_id or 0)
+        if mid > 0:
+            return f"https://t.me/iFetch_Bot?start=ph_{mid}"
         return "https://t.me/iFetch_Bot?start=patchhelp"
     return raw
 
 
-def result_card_keyboard(*, store_url: str = "", log_id: str = "", premium: bool = False) -> dict:
-    patch = patch_help_url()
+def result_card_keyboard(
+    *,
+    store_url: str = "",
+    log_id: str = "",
+    premium: bool = False,
+    patch_message_id: int = 0,
+) -> dict:
+    patch = patch_help_url(patch_message_id)
     row: list[dict] = []
     if patch:
         if premium:
@@ -1882,8 +1891,9 @@ class StoreBot:
             if payload.startswith("vision_") and payload[7:].isdigit():
                 self._offer_versions(chat, payload[7:], country="US", source_url=payload, platform="visionos")
                 return
-            if payload == "patchhelp":
-                self._send_patch_help(chat)
+            if payload == "patchhelp" or payload.startswith("ph_"):
+                message_id = payload[3:] if payload.startswith("ph_") else ""
+                self._run(lambda mid=message_id: self._patch_help_ipa(chat, mid))
                 return
             if payload:
                 self._link_lore_from_payload(chat, payload)
@@ -3065,15 +3075,54 @@ class StoreBot:
         caption = "\n".join(lines)
         return caption[:1024]
 
-    def _send_patch_help(self, chat: int) -> None:
+    def _patch_help_ipa(self, chat: int, message_id: str) -> None:
+        from . import ipa_inject
         from . import patch_help
 
-        path = patch_help.current_file(self.data_root)
-        if path is None:
+        if not str(message_id or "").isdigit():
+            self.emit(Outgoing(chat, "Tap Patch Help on the app message to put the patch into that IPA."))
+            return
+        dylib = patch_help.current_file(self.data_root)
+        if dylib is None:
             self.emit(Outgoing(chat, "No Patch Help file has been uploaded to the channel yet."))
             return
-        name = patch_help.current_name(self.data_root) or path.name
-        self.emit(Outgoing(chat, name, document=path))
+        self.emit(Outgoing(chat, "Putting the patch into this IPA."))
+        try:
+            source = patch_help.channel_ipa(int(message_id), self.data_root)
+            out_dir = self.out_dir / "patch-help"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            dest = out_dir / f"{source.stem}-patched.ipa"
+            ipa_inject.inject_ipa(source, dylib, dest)
+        except Exception as exc:  # noqa: BLE001 — tell the user and keep the bot up
+            self.emit(Outgoing(chat, f"Could not put the patch into this IPA: {exc}"))
+            return
+        self._send_patched_ipa(chat, dest)
+
+    def _send_patched_ipa(self, chat: int, dest: Path) -> None:
+        size = dest.stat().st_size if dest.is_file() else 0
+        if size <= 0:
+            self.emit(Outgoing(chat, "Patched IPA is missing."))
+            return
+        if size <= 49 * 1024 * 1024 or not tg_user_send.available(self.data_root):
+            if size > 49 * 1024 * 1024:
+                self.emit(Outgoing(chat, "Patched IPA is too large to send."))
+                return
+            self.emit(Outgoing(chat, dest.name, document=dest))
+            return
+        try:
+            channel_id, message_id = tg_user_send.upload_to_channel(
+                dest,
+                display_name=dest.name,
+                root=self.data_root,
+            )
+            self.emit(Outgoing(
+                chat,
+                dest.name,
+                copy_from_chat_id=channel_id,
+                copy_message_id=int(message_id),
+            ))
+        except Exception as exc:  # noqa: BLE001
+            self.emit(Outgoing(chat, f"Could not send the patched IPA: {exc}"))
 
     def _send_decrypt_log(self, chat: int, user_id: int, log_id: str) -> None:
         text = load_decrypt_log(self.data_root, log_id)
@@ -3141,7 +3190,12 @@ class StoreBot:
             elapsed_s=elapsed,
             platform=platform,
         )
-        keyboard = result_card_keyboard(store_url=store_url, log_id=str(cached.get("logId") or ""))
+        cached_mid = int(cached.get("messageId") or 0)
+        keyboard = result_card_keyboard(
+            store_url=store_url,
+            log_id=str(cached.get("logId") or ""),
+            patch_message_id=cached_mid,
+        )
         self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), caption, keyboard)
         user_caption = result_card_caption(
             bundle_id=bundle_id,
@@ -3156,6 +3210,7 @@ class StoreBot:
             store_url=store_url,
             log_id=str(cached.get("logId") or ""),
             premium=True,
+            patch_message_id=cached_mid,
         )
         try:
             channel_cache.bump_hit(adam, version, root=self.data_root)
@@ -3300,12 +3355,24 @@ class StoreBot:
                     cached = tg_user_send.posted_channel_cache(adam, version, root=self.data_root) if adam and version else None
                     if cached:
                         channel_cache.bump_hit(adam, version, root=self.data_root)
+                        cached_mid = int(cached.get("messageId") or 0)
+                        keyboard = result_card_keyboard(
+                            store_url=store_url,
+                            log_id=log_id,
+                            patch_message_id=cached_mid,
+                        )
+                        user_keyboard = result_card_keyboard(
+                            store_url=store_url,
+                            log_id=log_id,
+                            premium=True,
+                            patch_message_id=cached_mid,
+                        )
                         self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), card_caption, keyboard)
                         self.emit(Outgoing(
                             chat,
                             user_caption,
                             copy_from_chat_id=cached.get("channelId"),
-                            copy_message_id=int(cached.get("messageId") or 0),
+                            copy_message_id=cached_mid,
                             parse_mode="HTML",
                             reply_markup=user_keyboard,
                         ))
@@ -3332,6 +3399,17 @@ class StoreBot:
                         )
                     except Exception as exc:  # noqa: BLE001 — the channel upload already succeeded
                         print(f"website publish failed: {exc}", flush=True)
+                    keyboard = result_card_keyboard(
+                        store_url=store_url,
+                        log_id=log_id,
+                        patch_message_id=int(message_id),
+                    )
+                    user_keyboard = result_card_keyboard(
+                        store_url=store_url,
+                        log_id=log_id,
+                        premium=True,
+                        patch_message_id=int(message_id),
+                    )
                     self._paint_channel_post(channel_id, message_id, card_caption, keyboard)
                     if adam and version:
                         channel_cache.store(
