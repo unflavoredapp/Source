@@ -94,6 +94,15 @@ class PatchHelpTests(unittest.TestCase):
             self.assertTrue(labels)
             self.assertFalse(any("Patch Help" in str(label) for label in labels))
 
+    def test_patched_ipa_uses_the_app_filename(self) -> None:
+        from delvek_boot.tgstore import _patched_ipa_name
+
+        name = _patched_ipa_name(
+            {"displayName": "Swipewipe_Photo_Cleaner_v3.5.6-[iFetch_Bot].ipa"},
+            Path("-1004317220426_140_Swipewipe_Photo_Cleaner_v3.5.6-_iFetch_Bot_.ipa"),
+        )
+        self.assertEqual(name, "Swipewipe_Photo_Cleaner_v3.5.6-[iFetch_Bot]-patched.ipa")
+
     def test_patch_help_button_opens_the_file_link(self) -> None:
         with mock.patch.dict(os.environ, {"STORE_BOT_PATCH_HELP_URL": ""}, clear=False):
             kb = result_card_keyboard()

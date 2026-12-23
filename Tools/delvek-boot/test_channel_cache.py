@@ -40,6 +40,10 @@ class ChannelCacheTests(unittest.TestCase):
             assert again is not None
             self.assertEqual(again["hits"], 1)
             self.assertIsNone(channel_cache.lookup("389801252", "9.9.9", root=root))
+            by_message = channel_cache.row_for_message(42, root=root)
+            self.assertIsNotNone(by_message)
+            assert by_message is not None
+            self.assertEqual(by_message["displayName"], "StarDesk_v1.6.1-[XIPAgent].ipa")
 
     def test_testflight_invites_do_not_share_a_digit_key(self) -> None:
         self.assertEqual(

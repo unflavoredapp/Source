@@ -344,6 +344,24 @@ def brand_tag() -> str:
     return (os.environ.get("STORE_BOT_BRAND") or "XIPAgent").strip() or "XIPAgent"
 
 
+def _patched_ipa_name(card: dict, source: Path) -> str:
+    """Name the patched IPA after the app, not the stored channel filename."""
+    display = str(card.get("displayName") or "").strip()
+    if display.lower().endswith(".ipa"):
+        return display[:-4] + "-patched.ipa"
+    app_name = str(card.get("trackName") or "").strip()
+    version = str(card.get("version") or "").strip()
+    branded = branded_ipa_name(
+        app_name=app_name,
+        version=version,
+        fallback=source.name,
+        platform="",
+    )
+    if branded.lower().endswith(".ipa"):
+        return branded[:-4] + "-patched.ipa"
+    return branded + "-patched.ipa"
+
+
 def branded_ipa_name(*, app_name: str, version: str, fallback: str, platform: str = "") -> str:
     stem = "".join(ch for ch in (app_name or "") if ch.isalnum() or ch in (" ", "-", "_"))
     stem = "_".join(stem.split()) or Path(fallback).stem
@@ -3091,35 +3109,70 @@ class StoreBot:
             source = patch_help.channel_ipa(int(message_id), self.data_root)
             out_dir = self.out_dir / "patch-help"
             out_dir.mkdir(parents=True, exist_ok=True)
-            dest = out_dir / f"{source.stem}-patched.ipa"
+            card = channel_cache.row_for_message(int(message_id), root=self.data_root) or {}
+            display = _patched_ipa_name(card, source)
+            dest = out_dir / display
             ipa_inject.inject_ipa(source, dylib, dest)
         except Exception as exc:  # noqa: BLE001 — tell the user and keep the bot up
             self.emit(Outgoing(chat, f"Could not put the patch into this IPA: {exc}"))
             return
-        self._send_patched_ipa(chat, dest)
+        self._send_patched_ipa(chat, dest, card)
 
-    def _send_patched_ipa(self, chat: int, dest: Path) -> None:
+    def _send_patched_ipa(self, chat: int, dest: Path, card: dict) -> None:
         size = dest.stat().st_size if dest.is_file() else 0
         if size <= 0:
             self.emit(Outgoing(chat, "Patched IPA is missing."))
             return
+        icon_path = ipa_icon_file(dest, self.out_dir / "icons" / f"patch-{dest.stem}.png")
+        bundle_id = str(card.get("bundleId") or "").strip()
+        version = str(card.get("version") or "").strip()
+        store_url = str(card.get("trackViewUrl") or "").strip()
+        min_os = str(card.get("minimumOsVersion") or "").strip()
+        display_name = str(card.get("displayName") or "")
+        platform = "tvOS" if "(tvOS)" in display_name else ("visionOS" if "(visionOS)" in display_name else "")
+        channel_caption = result_card_caption(
+            bundle_id=bundle_id,
+            version=version,
+            min_os=min_os,
+            store_url=store_url,
+            platform=platform,
+        )
+        user_caption = result_card_caption(
+            bundle_id=bundle_id,
+            version=version,
+            min_os=min_os,
+            store_url=store_url,
+            platform=platform,
+            premium=True,
+        )
         if size <= 49 * 1024 * 1024 or not tg_user_send.available(self.data_root):
             if size > 49 * 1024 * 1024:
                 self.emit(Outgoing(chat, "Patched IPA is too large to send."))
                 return
-            self.emit(Outgoing(chat, dest.name, document=dest))
-            return
-        try:
-            channel_id, message_id = tg_user_send.upload_to_channel(
-                dest,
-                display_name=dest.name,
-                root=self.data_root,
-            )
+            if icon_path and icon_path.is_file():
+                self.emit(Outgoing(chat, "", photo=icon_path))
             self.emit(Outgoing(
                 chat,
-                dest.name,
+                user_caption or dest.name,
+                document=dest,
+                parse_mode="HTML",
+            ))
+            return
+        try:
+            channel_id, posted_id = tg_user_send.upload_to_channel(
+                dest,
+                display_name=dest.name,
+                thumb=icon_path,
+                root=self.data_root,
+            )
+            if channel_caption:
+                self._paint_channel_post(channel_id, posted_id, channel_caption, {"inline_keyboard": []})
+            self.emit(Outgoing(
+                chat,
+                user_caption or dest.name,
                 copy_from_chat_id=channel_id,
-                copy_message_id=int(message_id),
+                copy_message_id=int(posted_id),
+                parse_mode="HTML",
             ))
         except Exception as exc:  # noqa: BLE001
             self.emit(Outgoing(chat, f"Could not send the patched IPA: {exc}"))
