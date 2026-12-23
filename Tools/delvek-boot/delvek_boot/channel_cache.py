@@ -81,6 +81,19 @@ def _write(data: dict[str, Any], root: Path | None = None) -> None:
     tmp.replace(path)
 
 
+def row_for_message(message_id: int, *, root: Path | None = None) -> dict[str, Any] | None:
+    """Return the cached channel post for one message id."""
+    want = int(message_id or 0)
+    if want <= 0:
+        return None
+    with _LOCK:
+        data = _load(root)
+        for row in data["items"].values():
+            if isinstance(row, dict) and int(row.get("messageId") or 0) == want:
+                return dict(row)
+    return None
+
+
 def lookup(adam: str, version: str, *, root: Path | None = None) -> dict[str, Any] | None:
     key = cache_key(adam, version)
     if not key.endswith("|") and "|" in key:
