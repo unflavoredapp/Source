@@ -275,6 +275,12 @@ def _worker() -> None:
     while True:
         token, post, bot_root = _QUEUE.get()
         try:
+            from . import patch_help
+
+            patch_help.remember_channel_post(token, post, bot_root=bot_root)
+        except Exception as exc:  # noqa: BLE001 — keep later channel posts moving
+            print(f"Patch Help save: {exc}", flush=True)
+        try:
             ingest_channel_post(token, post, bot_root=bot_root)
         except Exception as exc:  # noqa: BLE001 — keep later channel posts moving
             print(f"channel ingest: {exc}", flush=True)

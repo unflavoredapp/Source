@@ -553,10 +553,21 @@ def open_decrypt_mode() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def patch_help_url() -> str:
+    """Open the bot so it can send the channel Patch Help file."""
+    raw = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip()
+    if raw.lower() in ("0", "off", "false", "none"):
+        return ""
+    bare = raw.rstrip("/")
+    if not raw or bare in ("https://t.me/iFetch_Bot", "http://t.me/iFetch_Bot"):
+        return "https://t.me/iFetch_Bot?start=patchhelp"
+    return raw
+
+
 def result_card_keyboard(*, store_url: str = "", log_id: str = "", premium: bool = False) -> dict:
-    patch = (os.environ.get("STORE_BOT_PATCH_HELP_URL") or "").strip() or "https://t.me/iFetch_Bot"
+    patch = patch_help_url()
     row: list[dict] = []
-    if patch.lower() not in ("0", "off", "false", "none"):
+    if patch:
         if premium:
             row.append(tg_status.premium_button("Patch Help", emoji="spark", style="primary", url=patch))
         else:
@@ -1703,6 +1714,8 @@ class StoreBot:
             tg_status.premium_button(language, emoji="language", callback_data="m:lang"),
             tg_status.premium_button(quota, emoji="quota", style="primary", callback_data="m:quota"),
         ]]
+        if joined:
+            rows.append([tg_status.premium_button("Patch Help", emoji="spark", style="primary", callback_data="m:patchhelp")])
         if not joined:
             invite = channel_invite_url()
             join_row = []
@@ -1870,6 +1883,9 @@ class StoreBot:
                 return
             if payload.startswith("vision_") and payload[7:].isdigit():
                 self._offer_versions(chat, payload[7:], country="US", source_url=payload, platform="visionos")
+                return
+            if payload == "patchhelp":
+                self._send_patch_help(chat)
                 return
             if payload:
                 self._link_lore_from_payload(chat, payload)
@@ -2145,6 +2161,12 @@ class StoreBot:
             return
         if data.startswith("log:"):
             self._send_decrypt_log(chat, who, data.split(":", 1)[1])
+            return
+        if data == "m:patchhelp":
+            if not self._member_ok(chat, user_id=who):
+                self._emit_welcome(chat, for_start=True)
+                return
+            self._send_patch_help(chat)
             return
         if data == "m:joined":
             if self._member_ok(chat, refresh=True, user_id=who):
@@ -3050,6 +3072,16 @@ class StoreBot:
             lines.append(link)
         caption = "\n".join(lines)
         return caption[:1024]
+
+    def _send_patch_help(self, chat: int) -> None:
+        from . import patch_help
+
+        path = patch_help.current_file(self.data_root)
+        if path is None:
+            self.emit(Outgoing(chat, "No Patch Help file has been uploaded to the channel yet."))
+            return
+        name = patch_help.current_name(self.data_root) or path.name
+        self.emit(Outgoing(chat, name, document=path))
 
     def _send_decrypt_log(self, chat: int, user_id: int, log_id: str) -> None:
         text = load_decrypt_log(self.data_root, log_id)

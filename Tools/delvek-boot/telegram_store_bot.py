@@ -465,6 +465,9 @@ def main() -> int:
 
     channel_site.start_background(bot_root=root)
     web_channel_upload.start_background(root=root, token=token)
+    from delvek_boot import patch_help  # noqa: WPS433
+
+    patch_help.start_sync(token=token, bot_root=root)
     try:
         recovered = phone_decrypt.recover_ready_pulls(
             progress=lambda msg: print(msg, flush=True)
