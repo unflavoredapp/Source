@@ -247,7 +247,10 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
         )
         bundle_id = str(meta.get("bundleId") or "").strip() or _ipa_bundle(artifact)
         store_url = str(meta.get("storeUrl") or "").strip()
-        if adam and not store_url:
+        invite = str(meta.get("testflightInvite") or "").strip()
+        if invite and not store_url:
+            store_url = invite if invite.lower().startswith("http") else "https://" + invite
+        elif adam and not adam.lower().startswith("tf-") and not store_url:
             store_url = f"https://apps.apple.com/app/id{adam}"
         caption = result_card_caption(
             bundle_id=bundle_id,
@@ -260,6 +263,10 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
         log_id = save_web_decrypt_log(root, job)
         keyboard = result_card_keyboard(store_url=store_url, log_id=log_id or job_id)
         icon = fetch_app_icon(_artwork_url(meta), Path(root) / "out" / "icons" / f"{adam or job_id}.jpg")
+        if icon is None:
+            from .tgstore import ipa_icon_file
+
+            icon = ipa_icon_file(artifact, Path(root) / "out" / "icons" / f"{adam or job_id}.png")
         channel_id, message_id = tg_user_send.upload_to_channel(
             artifact,
             display_name=display,
