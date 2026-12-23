@@ -302,7 +302,7 @@ def refresh_app_post_buttons(bot_root: Path, edit_markup) -> int:
             updated += 1
         except Exception as exc:  # noqa: BLE001 — keep updating the other posts
             print(f"Patch Help button refresh {message_id}: {exc}", flush=True)
-        time.sleep(0.05)
+        time.sleep(0.4)
     print(f"refreshed Patch Help on {updated} app posts", flush=True)
     return updated
 

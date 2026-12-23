@@ -107,6 +107,15 @@ class TgUserSendTests(unittest.TestCase):
         self.assertNotIn("App Store Link", tf_caption)
         self.assertIn("🕐", caption)
         self.assertIn("📺 tvOS", tv_caption)
+        self.assertIn("Patched: no", caption)
+        patched_caption = result_card_caption(
+            bundle_id="com.stardesk",
+            version="1.6.1",
+            min_os="",
+            store_url="",
+            patched=True,
+        )
+        self.assertIn("Patched: yes", patched_caption)
         with mock.patch.dict(
             os.environ,
             {

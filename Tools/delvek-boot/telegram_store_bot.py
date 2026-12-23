@@ -373,11 +373,23 @@ def _emit_telegram(token: str, msg: Outgoing) -> int | None:
             payload["parse_mode"] = msg.parse_mode
         if msg.reply_markup:
             payload["reply_markup"] = msg.reply_markup
-        try:
-            _json_call(token, "editMessageCaption", payload)
-        except RuntimeError as e:
-            if "message is not modified" not in str(e).lower():
+        for attempt in range(4):
+            try:
+                _json_call(token, "editMessageCaption", payload)
+                break
+            except RuntimeError as e:
+                err = str(e)
+                if "message is not modified" in err.lower():
+                    break
+                wait = 0
+                if "retry after" in err.lower():
+                    digits = "".join(ch for ch in err.split("retry after", 1)[-1] if ch.isdigit())
+                    wait = int(digits or "6")
+                if wait and attempt < 3:
+                    time.sleep(wait + 1)
+                    continue
                 print(f"channel caption edit failed: {e}", flush=True)
+                break
         return int(msg.edit_message_id)
     if msg.text:
         payload = {

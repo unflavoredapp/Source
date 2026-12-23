@@ -522,6 +522,7 @@ def result_card_caption(
     elapsed_s: float | None = None,
     platform: str = "",
     premium: bool = False,
+    patched: bool = False,
 ) -> str:
     """HTML caption matching the FastDecrypt-style IPA card.
 
@@ -562,6 +563,7 @@ def result_card_caption(
         lines.append(f'{link} <a href="{store_url}">{label}</a>')
     if elapsed_s is not None:
         lines.append(f"{clock} {format_duration(elapsed_s)}")
+    lines.append("Patched: yes" if patched else "Patched: no")
     return "\n".join(lines)
 
 
@@ -3116,14 +3118,18 @@ class StoreBot:
         except Exception as exc:  # noqa: BLE001 — tell the user and keep the bot up
             self.emit(Outgoing(chat, f"Could not put the patch into this IPA: {exc}"))
             return
-        self._send_patched_ipa(chat, dest, card)
+        self._send_patched_ipa(chat, dest, card, int(message_id))
 
-    def _send_patched_ipa(self, chat: int, dest: Path, card: dict) -> None:
+    def _send_patched_ipa(self, chat: int, dest: Path, card: dict, source_message_id: int) -> None:
         size = dest.stat().st_size if dest.is_file() else 0
         if size <= 0:
             self.emit(Outgoing(chat, "Patched IPA is missing."))
             return
-        icon_path = ipa_icon_file(dest, self.out_dir / "icons" / f"patch-{dest.stem}.png")
+        icon_path = self.out_dir / "icons" / f"patch-{source_message_id}.jpg"
+        try:
+            tg_user_send.download_channel_thumb(source_message_id, icon_path, root=self.data_root)
+        except Exception:
+            icon_path = ipa_icon_file(dest, self.out_dir / "icons" / f"patch-{dest.stem}.png")
         bundle_id = str(card.get("bundleId") or "").strip()
         version = str(card.get("version") or "").strip()
         store_url = str(card.get("trackViewUrl") or "").strip()
@@ -3136,6 +3142,7 @@ class StoreBot:
             min_os=min_os,
             store_url=store_url,
             platform=platform,
+            patched=True,
         )
         user_caption = result_card_caption(
             bundle_id=bundle_id,
@@ -3144,6 +3151,7 @@ class StoreBot:
             store_url=store_url,
             platform=platform,
             premium=True,
+            patched=True,
         )
         if size <= 49 * 1024 * 1024 or not tg_user_send.available(self.data_root):
             if size > 49 * 1024 * 1024:
@@ -3164,6 +3172,7 @@ class StoreBot:
                 display_name=dest.name,
                 thumb=icon_path,
                 root=self.data_root,
+                caption=channel_caption,
             )
             if channel_caption:
                 self._paint_channel_post(channel_id, posted_id, channel_caption, {"inline_keyboard": []})
