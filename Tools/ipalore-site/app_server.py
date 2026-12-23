@@ -255,7 +255,22 @@ def _version_from_name(name: str) -> str:
     return match.group(1) if match else ""
 
 
+def _caption_metadata_title(title: str) -> bool:
+    raw = str(title or "").strip()
+    low = raw.lower()
+    return (
+        low == "bundle id"
+        or low.startswith("bundle id:")
+        or low.startswith("version:")
+        or low.startswith("build number:")
+        or low.startswith("build id:")
+        or low.startswith("patched:")
+    )
+
+
 def _display_title(title: str, name: str) -> str:
+    if _caption_metadata_title(title):
+        title = ""
     raw = (title or name or "App").strip()
     raw = re.sub(r"\.(ipa|tipa)$", "", raw, flags=re.I)
     raw = re.sub(r"\[(?:ipaLore|iFetch_Bot|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
