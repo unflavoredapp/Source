@@ -145,6 +145,50 @@ def _session_lock_path(root: Path | None = None) -> Path:
     return session_path(root).with_suffix(session_path(root).suffix + ".lock")
 
 
+def download_channel_thumb(message_id: int, dest: Path, *, root: Path | None = None) -> Path:
+    """Save the channel post thumbnail so a patched IPA can reuse the app icon."""
+    creds = api_credentials(root)
+    channel = channel_ref(root)
+    if creds is None or not channel:
+        raise RuntimeError("Telegram channel download is not configured")
+    api_id, api_hash = creds
+    lock_path = _session_lock_path(root)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.time() + 120.0
+    with open(lock_path, "a+", encoding="utf-8") as lock_file:
+        while True:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    raise RuntimeError("Telegram session busy — icon download waited too long")
+                time.sleep(0.4)
+        try:
+            client = _client(api_id, api_hash, root)
+
+            async def _run() -> Path:
+                await client.connect()
+                try:
+                    if not await client.is_user_authorized():
+                        raise RuntimeError("Telegram user session not authorized")
+                    entity = await resolve_channel_entity(client, channel, root)
+                    message = await client.get_messages(entity, ids=int(message_id))
+                    if message is None:
+                        raise RuntimeError(f"channel message {message_id} not found")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    saved = await client.download_media(message, file=str(dest), thumb=-1)
+                    if not saved or not dest.is_file() or dest.stat().st_size < 32:
+                        raise RuntimeError("channel thumbnail download failed")
+                    return dest
+                finally:
+                    await client.disconnect()
+
+            return asyncio.run(_run())
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def document_thumb(thumb: Path | None) -> Path | None:
     """Telegram document thumbnails must be JPEG. IPA icons are often PNG."""
     if thumb is None:
@@ -240,6 +284,7 @@ def upload_to_channel(
     display_name: str,
     thumb: Path | None = None,
     root: Path | None = None,
+    caption: str = "",
 ) -> tuple[int | str, int]:
     """Upload IPA to the staging channel as the Premium user.
 
@@ -287,6 +332,7 @@ def upload_to_channel(
                 display_name=display_name,
                 thumb=thumb,
                 root=root,
+                caption=caption,
                 api_id=api_id,
                 api_hash=api_hash,
                 channel=channel,
@@ -306,6 +352,7 @@ def _upload_to_channel_locked(
     api_hash: str,
     channel: str,
     Channel: type,
+    caption: str = "",
 ) -> tuple[int | str, int]:
     thumb_path = document_thumb(thumb)
     last_err: Exception | None = None
@@ -351,7 +398,8 @@ def _upload_to_channel_locked(
                     message = await client.send_file(
                         entity,
                         uploaded,
-                        caption=None,
+                        caption=(caption or None),
+                        parse_mode="html" if caption else None,
                         force_document=True,
                         allow_cache=False,
                         thumb=str(thumb_path) if thumb_path else None,
@@ -361,7 +409,8 @@ def _upload_to_channel_locked(
                     message = await client.send_file(
                         entity,
                         str(upload_path),
-                        caption=None,
+                        caption=(caption or None),
+                        parse_mode="html" if caption else None,
                         force_document=True,
                         allow_cache=False,
                         thumb=str(thumb_path) if thumb_path else None,
