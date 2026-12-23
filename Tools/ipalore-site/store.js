@@ -1939,9 +1939,31 @@
       });
   }
 
+  function validationLabel(status) {
+    if (status === "clean") return "passed";
+    if (status === "failed") return "failed";
+    if (status === "skipped") return "skipped";
+    if (status === "usable") return "usable";
+    if (status === "not usable") return "not usable";
+    if (status === "not established") return "not established";
+    return "not recorded";
+  }
+
+  function validationCard(kind, title, meaning, status, rows) {
+    var tone = status === "clean" || status === "usable" ? " pass" : (status === "failed" || status === "not usable" ? " fail" : "");
+    return "<section class=\"diag-check diag-check-" + kind + "\">" +
+      "<div class=\"diag-check-head\"><h2>" + esc(title) + "</h2><span class=\"diag-status" + tone + "\">" + esc(validationLabel(status)) + "</span></div>" +
+      "<p class=\"diag-note\">" + esc(meaning) + "</p>" +
+      "<dl class=\"diag-data\">" + rows + "</dl>" +
+    "</section>";
+  }
+
   function paintDiagnostics(data) {
     var root = $("diagnostics");
     var binaries = Array.isArray(data.binaries) ? data.binaries : [];
+    var phone = data.phoneValidation || {};
+    var host = data.hostValidation || {};
+    var acceptance = data.acceptance || {};
     var state = { binary: 0, slice: 0, page: 0, failedOnly: false, openPage: -1 };
     var crumbs = $("crumbs");
     if (crumbs) {
@@ -1980,35 +2002,76 @@
       var shown = pages.slice(state.page * pageSize, state.page * pageSize + pageSize);
       root.innerHTML =
         "<h1>" + esc(data.title || "Decrypt diagnostics") + "</h1>" +
-        "<p class=\"diag-summary\">" + esc(data.version || "Decrypt") + " · " + esc(String(data.pagesOk || 0)) + "/" + esc(String(data.pagesTotal || 0)) + " pages · " + esc(String(data.binaryCount || binaries.length)) + ((data.binaryCount || binaries.length) === 1 ? " binary" : " binaries") + "</p>" +
+        "<p class=\"diag-summary\">" + esc(data.version || "Decrypt") + " · " + esc(String(data.binaryCount || binaries.length)) + ((data.binaryCount || binaries.length) === 1 ? " binary" : " binaries") + "</p>" +
+        "<p class=\"diag-lead\">Diagnostics explain how decryption behaved. Verification establishes whether the resulting IPA is usable.</p>" +
+        validationCard(
+          "acceptance",
+          "Final acceptance",
+          "The package is usable only after the phone and host cryptid checks both succeed.",
+          acceptance.status || "not established",
+          popupRow("Result", acceptance.detail || "Slice diagnostics describe decryption. Usability waits on both cryptid checks.")
+        ) +
         "<div class=\"diag-binaries\">" + binaries.map(function (row, index) {
           var slice0 = (row.slices && row.slices[0]) || {};
           return "<button type=\"button\" class=\"diag-binary" + (index === state.binary ? " on" : "") + "\" data-binary=\"" + index + "\">" +
             esc(row.name || "binary") +
-            "<small>" + esc(String(slice0.pagesOk || 0)) + "/" + esc(String(slice0.pagesTotal || 0)) + " pages · " + esc(row.status || "ok") + "</small></button>";
+            "<small>" + esc(String(slice0.pagesOk || 0)) + "/" + esc(String(slice0.pagesTotal || 0)) + " slice pages · processing " + esc(row.status || "recorded") + "</small></button>";
         }).join("") + "</div>" +
         "<section class=\"diag-slice\">" +
-          "<h2>" + esc(binary.name || "binary") + " · slice " + esc(String(slice.index || 0)) + "</h2>" +
-          "<p class=\"diag-meta\">cryptoff 0x" + Number(slice.cryptoff || 0).toString(16) +
-            " · cryptsize 0x" + Number(slice.cryptsize || 0).toString(16) +
-            " · " + esc(String(slice.pagesOk || 0)) + "/" + esc(String(slice.pagesTotal || 0)) + " pages" +
-            " · entropy " + esc(String(slice.entropyBefore || 0)) + " to " + esc(String(slice.entropyAfter || 0)) +
-            " · " + esc(String(slice.ms || 0)) + " ms · " + esc(slice.verdict || "") + "</p>" +
+          "<h2>Slice diagnostics</h2>" +
+          "<p class=\"diag-note\">Recorded processing evidence for " + esc(binary.name || "binary") + " · slice " + esc(String(slice.index || 0)) + ".</p>" +
+          "<dl class=\"diag-data\">" +
+            popupRow("Pages processed", String(slice.pagesOk || 0) + "/" + String(slice.pagesTotal || 0)) +
+            popupRow("First kernel failure", slice.firstFailKr ? ("kr " + slice.firstFailKr + " at 0x" + Number(slice.firstFailOff || 0).toString(16)) : "none") +
+            popupRow("mmap", slice.mmap || "") +
+            popupRow("mremap", slice.mremap === "" || slice.mremap == null ? "" : String(slice.mremap)) +
+            popupRow("Entropy", (slice.entropyBefore || slice.entropyAfter) ? (slice.entropyBefore + " to " + slice.entropyAfter) : "") +
+            popupRow("Code words", (slice.codeWordsBefore === "" || slice.codeWordsBefore == null ? "" : slice.codeWordsBefore + " to " + slice.codeWordsAfter)) +
+            popupRow("Verdict", slice.verdict || "") +
+            popupRow("Legacy verdict", slice.legacyVerdict || "") +
+            popupRow("Mode", slice.mode || "") +
+          "</dl>" +
+        "</section>" +
+        "<section class=\"diag-slice\">" +
+          "<h2>Page grid</h2>" +
+          "<p class=\"diag-note\">Derived visualization of the slice totals. The log does not store a separate result for each page. A tile marks the recorded first failure when that offset falls inside the page.</p>" +
           "<div class=\"diag-filter\">" +
             "<button type=\"button\" data-filter=\"all\"" + (!state.failedOnly ? " class=\"on\"" : "") + ">All pages</button>" +
-            "<button type=\"button\" data-filter=\"failed\"" + (state.failedOnly ? " class=\"on\"" : "") + ">Failed pages</button>" +
+            "<button type=\"button\" data-filter=\"failed\"" + (state.failedOnly ? " class=\"on\"" : "") + ">Recorded failure</button>" +
           "</div>" +
           "<div class=\"diag-pages\">" + (shown.length ? shown.map(function (row) {
             return "<button type=\"button\" class=\"diag-pagecell" + (row.failed ? " fail" : "") + "\" data-page-index=\"" + row.index + "\">page " + row.index +
               "<br>0x" + row.offset.toString(16) +
-              "<br>" + (row.failed ? "fail kr " + row.kr : "ok") + "</button>";
-          }).join("") : "<p class=\"hint left\">No failed pages.</p>") + "</div>" +
+              "<br>" + (row.failed ? "recorded fail kr " + row.kr : "from slice total") + "</button>";
+          }).join("") : "<p class=\"hint left\">No recorded page failure in this slice.</p>") + "</div>" +
           "<div class=\"diag-pager\">" +
             "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"-1\">Previous</button>" +
             "<span class=\"hint\">Page " + (state.page + 1) + " of " + pageCount + "</span>" +
             "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"1\">Next</button>" +
           "</div>" +
-        "</section>";
+        "</section>" +
+        validationCard(
+          "phone",
+          "Phone validation",
+          "Unpacked-tree cryptid check. Packaging stops if encrypted binaries remain or plaintext verification fails.",
+          phone.status || "not recorded",
+          popupRow("Summary", phone.summary || "No unpacked-tree check is saved in this log.") +
+            popupRow("Mach-O", phone.machO == null ? "" : phone.machO) +
+            popupRow("Decrypted", phone.decrypted == null ? "" : phone.decrypted) +
+            popupRow("Encrypted remaining", phone.encryptedRemaining == null ? "" : phone.encryptedRemaining) +
+            popupRow("Entropy", phone.entropy || "") +
+            popupRow("Failures", Array.isArray(phone.failures) && phone.failures.length ? phone.failures.join(" · ") : "")
+        ) +
+        validationCard(
+          "host",
+          "Host validation",
+          "Final IPA cryptid check after upload. The job fails if any Mach-O remains encrypted.",
+          host.status || "not recorded",
+          popupRow("Summary", host.summary || "No host IPA check is saved for this decrypt.") +
+            popupRow("Plain", host.plain == null ? "" : host.plain) +
+            popupRow("Encrypted", host.encrypted == null ? "" : host.encrypted) +
+            popupRow("Mach-O", host.machO == null ? "" : host.machO)
+        );
       root.querySelectorAll("[data-binary]").forEach(function (button) {
         button.addEventListener("click", function () {
           state.binary = Number(button.getAttribute("data-binary") || 0);
@@ -2099,16 +2162,17 @@
             "<h2 id=\"diagPageTitle\">Page " + esc(String(row.index)) + "</h2>" +
             "<p class=\"diag-sheet-sub\">" + esc(binary.name || "binary") + " · slice " + esc(String(slice.index || 0)) + "</p>" +
           "</div>" +
-          "<span class=\"diag-status" + (row.failed ? " fail" : "") + "\">" + (row.failed ? "fail" : "ok") + "</span>" +
+          "<span class=\"diag-status" + (row.failed ? " fail" : " derived") + "\">" + (row.failed ? "recorded fail" : "derived") + "</span>" +
           "<button type=\"button\" class=\"diag-close\" aria-label=\"Close\">Close</button>" +
         "</div>" +
         "<div class=\"diag-sheet-body\">" +
           "<section class=\"diag-group diag-group-page\">" +
-            "<h3>Page-specific fields</h3>" +
+            "<h3>Derived page range</h3>" +
+            "<p class=\"diag-note\">This range is drawn from the slice crypt offset, crypt size, and page total. It is not a separate page record.</p>" +
             "<div class=\"diag-facts\">" +
               "<div><small>Range</small><strong>" + hex(row.offset) + " to " + hex(row.end) + "</strong></div>" +
               "<div><small>Bytes</small><strong>" + esc(String(row.bytes)) + "</strong></div>" +
-              "<div><small>Kern return</small><strong>" + esc(String(row.failed ? row.kr : 0)) + "</strong></div>" +
+              "<div><small>Recorded failure</small><strong>" + esc(row.failed ? ("kr " + row.kr) : "none on this range") + "</strong></div>" +
             "</div>" +
             "<dl class=\"diag-data\">" +
               popupRow("Page", row.index + " of " + pages.length) +
@@ -2116,7 +2180,8 @@
               popupRow("End offset", hex(row.end)) +
               popupRow("Bytes on this page", row.bytes) +
               popupRow("Page size", slice.pageSize) +
-              popupRow("Status", row.failed ? "fail" : "ok") +
+              popupRow("Source", "Slice totals") +
+              popupRow("Recorded failure", row.failed ? ("kr " + row.kr) : "none") +
             "</dl>" +
           "</section>" +
           "<section class=\"diag-group diag-group-binary" + (diagGroupOpen.binary === false ? " collapsed" : "") + "\">" +
