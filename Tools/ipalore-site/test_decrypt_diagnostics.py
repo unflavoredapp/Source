@@ -90,13 +90,17 @@ class DecryptDiagnosticsTests(unittest.TestCase):
             db.write_text(json.dumps({
                 "jobs": {
                     "job_4dgbtest": {
+                        "status": "completed",
                         "meta": {
+                            "artifactReady": True,
                             "verification": "clean",
                             "verificationSummary": "summary: 1 plain, 0 encrypted, 1 Mach-O",
                         },
                         "history": [
                             {"at": "2026-12-23T01:36:56.501Z", "message": "verify: Mach-O 1, decrypted 1, encrypted remaining 0 · entropy 6.85"},
+                            {"at": "2026-12-23T01:36:56.830Z", "message": "VPS fetching 4DGB.ipa from the phone"},
                             {"at": "2026-12-23T01:37:00.114Z", "message": "VPS fetched 4DGB.ipa · 10834142 bytes"},
+                            {"at": "2026-12-23T01:37:00.206Z", "message": "uploaded · completed"},
                             {"at": "2026-12-23T01:37:00.250Z", "message": "VPS pull 3.5s"},
                         ],
                     },
@@ -114,6 +118,7 @@ class DecryptDiagnosticsTests(unittest.TestCase):
                 host = app_server.host_ipa_validation("job_4dgbtest")
                 phone_only = app_server.host_ipa_validation("job_phoneonly")
                 phone_at = app_server._phone_checked_at(app_server._job_for_validation("job_4dgbtest"))
+                timeline = app_server.validation_timeline("job_4dgbtest")
             finally:
                 app_server.LICENSE_DB = previous
         self.assertEqual(host["status"], "clean")
@@ -121,6 +126,12 @@ class DecryptDiagnosticsTests(unittest.TestCase):
         self.assertEqual(host["raw"], "summary: 1 plain, 0 encrypted, 1 Mach-O")
         self.assertEqual(host["checkedAt"], "2026-12-23T01:37:00.114Z")
         self.assertEqual(phone_at, "2026-12-23T01:36:56.501Z")
+        self.assertEqual([stage["at"] for stage in timeline], [
+            "2026-12-23T01:36:56.501Z",
+            "2026-12-23T01:37:00.114Z",
+            "2026-12-23T01:37:00.114Z",
+            "2026-12-23T01:37:00.206Z",
+        ])
         self.assertFalse(phone_only["recorded"])
         self.assertEqual(phone_only["status"], "not recorded")
 

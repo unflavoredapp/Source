@@ -1955,7 +1955,17 @@
     if (!value) return "";
     var date = new Date(value);
     if (isNaN(date.getTime())) return String(value);
-    return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+    return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium", timeZoneName: "short" });
+  }
+
+  function validationTimeline(stages) {
+    var rows = Array.isArray(stages) ? stages : [];
+    if (!rows.length) return "";
+    return "<ol class=\"diag-timeline\">" + rows.map(function (stage, index) {
+      var when = formatCheckedAt(stage.at) || "Not recorded";
+      return "<li><span class=\"diag-timeline-label\">" + esc(stage.label || "") + "</span><time datetime=\"" + esc(stage.at || "") + "\">" + esc(when) + "</time></li>" +
+        (index < rows.length - 1 ? "<li class=\"diag-timeline-arrow\" aria-hidden=\"true\">→</li>" : "");
+    }).join("") + "</ol>";
   }
 
   function rawSummary(kind, summary, raw) {
@@ -2024,6 +2034,7 @@
         "<h1>" + esc(data.title || "Decrypt diagnostics") + "</h1>" +
         "<p class=\"diag-summary\">" + esc(data.version || "Decrypt") + " · " + esc(String(data.binaryCount || binaries.length)) + ((data.binaryCount || binaries.length) === 1 ? " binary" : " binaries") + "</p>" +
         "<p class=\"diag-lead\">Diagnostics explain how decryption behaved. Verification establishes whether the resulting IPA is usable.</p>" +
+        validationTimeline(data.timeline) +
         validationCard(
           "acceptance",
           "Final acceptance",

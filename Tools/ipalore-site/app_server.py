@@ -5479,6 +5479,53 @@ def package_acceptance(phone: dict, host: dict) -> dict:
     }
 
 
+def validation_timeline(job_id: str) -> list[dict]:
+    """Recorded times for phone check, VPS upload, host check, and package acceptance."""
+    stages = [
+        {"id": "phone", "label": "Phone check", "at": ""},
+        {"id": "upload", "label": "VPS upload", "at": ""},
+        {"id": "host", "label": "Host check", "at": ""},
+        {"id": "accepted", "label": "Package accepted", "at": ""},
+    ]
+    job = _job_for_validation(job_id)
+    if not job:
+        return stages
+    phone_at = ""
+    upload_start = ""
+    upload_done = ""
+    host_at = ""
+    accepted_at = ""
+    for row in _history_rows(job):
+        message = str(row.get("message") or "").strip()
+        phase = str(row.get("phase") or "")
+        at = str(row.get("at") or "")
+        if not at:
+            continue
+        if message.startswith(("verify:", "verify failed:", "verify skipped:")):
+            phone_at = at
+        if message.startswith(("VPS fetching", "VPS grabbing")):
+            upload_start = at
+        if message.startswith(("Verifying uploaded IPA", "Assembling IPA")):
+            upload_done = at
+        if message.startswith("VPS fetched"):
+            upload_done = upload_done or at
+            host_at = at
+        if message.startswith("IPA ready"):
+            host_at = at
+            accepted_at = at
+        if message.startswith("Host verification failed") or phase == "verify_failed":
+            host_at = at
+        if message.startswith("uploaded · completed"):
+            accepted_at = at
+    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+    accepted = job.get("status") == "completed" and meta.get("artifactReady") is True
+    stages[0]["at"] = phone_at
+    stages[1]["at"] = upload_done or upload_start
+    stages[2]["at"] = host_at
+    stages[3]["at"] = accepted_at if accepted else ""
+    return stages
+
+
 def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
     token = _decrypt_log_token(log_id) or _log_token_for_app(app_id)
     path = _log_path_for_token(token)
@@ -5512,6 +5559,7 @@ def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
         **parsed,
         "hostValidation": host,
         "acceptance": package_acceptance(phone, host),
+        "timeline": validation_timeline(job_id),
     }
 
 
