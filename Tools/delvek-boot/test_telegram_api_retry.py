@@ -16,6 +16,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import telegram_store_bot as bot  # noqa: E402
+from delvek_boot.tgstore import Outgoing  # noqa: E402
 
 
 class TelegramApiRetryTests(unittest.TestCase):
@@ -50,6 +51,19 @@ class TelegramApiRetryTests(unittest.TestCase):
                 data = bot._api("TOKEN", "copyMessage", body=b"{}", content_type="application/json")
         self.assertEqual(calls["n"], 3)
         self.assertEqual(data["result"]["message_id"], 9)
+
+    def test_document_multipart_includes_thumb(self) -> None:
+        body, _ctype = bot._multipart(
+            {"chat_id": "1", "thumb": "attach://thumb"},
+            "document",
+            "App-patched.ipa",
+            b"ipa",
+            extra_files=[("thumb", "thumb.jpg", b"\xff\xd8\xffjpeg")],
+        )
+        self.assertIn(b'name="thumb"; filename="thumb.jpg"', body)
+        self.assertIn(b"attach://thumb", body)
+        plain = bot._plain_outgoing(Outgoing(1, "caption", document=Path("App.ipa"), thumb=Path("icon.jpg")))
+        self.assertEqual(plain.thumb, Path("icon.jpg"))
 
 
 if __name__ == "__main__":

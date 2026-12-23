@@ -325,6 +325,7 @@ class Outgoing:
     delete_message_id: int | None = None
     document: Path | None = None
     photo: Path | None = None
+    thumb: Path | None = None
     # Channel staging → bot copyMessage (Premium large IPA card).
     copy_from_chat_id: int | str | None = None
     copy_message_id: int | None = None
@@ -3399,12 +3400,12 @@ class StoreBot:
             if size > 49 * 1024 * 1024:
                 self.emit(Outgoing(chat, "Patched IPA is too large to send."))
                 return
-            if icon_path and icon_path.is_file():
-                self.emit(Outgoing(chat, "", photo=icon_path))
+            thumb = icon_path if icon_path and icon_path.is_file() else None
             self.emit(Outgoing(
                 chat,
                 user_caption or dest.name,
                 document=dest,
+                thumb=thumb,
                 parse_mode="HTML",
             ))
             return
