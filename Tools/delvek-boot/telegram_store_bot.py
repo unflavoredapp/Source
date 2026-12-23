@@ -147,7 +147,13 @@ def _welcome_sticker_id(token: str) -> str:
     return ""
 
 
-def _multipart(fields: dict[str, str], file_field: str, filename: str, data: bytes) -> tuple[bytes, str]:
+def _multipart(
+    fields: dict[str, str],
+    file_field: str,
+    filename: str,
+    data: bytes,
+    extra_files: list[tuple[str, str, bytes]] | None = None,
+) -> tuple[bytes, str]:
     boundary = uuid.uuid4().hex
     chunks: list[bytes] = []
     for key, value in fields.items():
@@ -167,6 +173,16 @@ def _multipart(fields: dict[str, str], file_field: str, filename: str, data: byt
         + data
         + b"\r\n"
     )
+    for name, extra_name, extra_data in extra_files or []:
+        chunks.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{name}"; filename="{extra_name}"\r\n'
+                f"Content-Type: image/jpeg\r\n\r\n"
+            ).encode()
+            + extra_data
+            + b"\r\n"
+        )
     chunks.append(f"--{boundary}--\r\n".encode())
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
@@ -206,6 +222,7 @@ def _plain_outgoing(msg: Outgoing) -> Outgoing:
         delete_message_id=msg.delete_message_id,
         document=msg.document,
         photo=msg.photo,
+        thumb=msg.thumb,
         copy_from_chat_id=msg.copy_from_chat_id,
         copy_message_id=msg.copy_message_id,
         parse_mode=msg.parse_mode,
@@ -352,11 +369,20 @@ def _emit_telegram(token: str, msg: Outgoing) -> int | None:
         if msg.reply_markup:
             fields["reply_markup"] = json.dumps(msg.reply_markup)
         raw = msg.document.read_bytes()
+        extra_files = []
+        if msg.thumb and msg.thumb.is_file():
+            from delvek_boot.tg_user_send import document_thumb
+
+            thumb_path = document_thumb(msg.thumb)
+            if thumb_path and thumb_path.is_file():
+                fields["thumb"] = "attach://thumb"
+                extra_files.append(("thumb", "thumb.jpg", thumb_path.read_bytes()))
         body, ctype = _multipart(
             fields,
             "document",
             msg.document.name,
             raw,
+            extra_files=extra_files,
         )
         data = _api(token, "sendDocument", body=body, content_type=ctype)
         result = data.get("result") if isinstance(data, dict) else None
