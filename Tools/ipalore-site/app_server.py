@@ -5310,6 +5310,263 @@ def _log_token_for_app(app_id: str) -> str:
     return direct.stem if direct else ""
 
 
+_MACHO_MAGICS = {
+    0xFEEDFACE,
+    0xFEEDFACF,
+    0xCEFAEDFE,
+    0xCFFAEDFE,
+    0xCAFEBABE,
+    0xBEBAFECA,
+    0xCAFEBABF,
+    0xBFBAFECA,
+}
+_IPA_PAGE = 16384
+
+
+def _empty_slice(index: int) -> dict:
+    return {
+        "index": index,
+        "cpu": "",
+        "cpuSubtype": "",
+        "cryptoff": 0,
+        "cryptsize": 0,
+        "cryptid": 0,
+        "codeSignOff": "",
+        "codeSignSize": "",
+        "pagesOk": 0,
+        "pagesTotal": 0,
+        "pageSize": _IPA_PAGE,
+        "firstFailKr": 0,
+        "firstFailOff": 0,
+        "entropyBefore": 0,
+        "entropyAfter": 0,
+        "ms": 0,
+        "verdict": "",
+        "legacyVerdict": "",
+        "mode": "",
+        "sig": "",
+        "mmap": "",
+        "mremap": "",
+        "mremapErrno": "",
+        "changed": "",
+        "codeWordsBefore": "",
+        "codeWordsAfter": "",
+        "attempted": "",
+        "fallbacks": "",
+        "skipped": "",
+    }
+
+
+def _macho_slices(data: bytes) -> list[dict]:
+    """Read FairPlay slice headers from one Mach-O or fat binary."""
+    if len(data) < 8:
+        return []
+    magic_be = struct.unpack_from(">I", data, 0)[0]
+    fat: list[tuple[int, int]] = []
+    if magic_be in (0xCAFEBABE, 0xCAFEBABF):
+        count = struct.unpack_from(">I", data, 4)[0]
+        wide = magic_be == 0xCAFEBABF
+        cursor = 8
+        step = 32 if wide else 20
+        for index in range(count):
+            if cursor + step > len(data):
+                break
+            if wide:
+                offset = struct.unpack_from(">Q", data, cursor + 8)[0]
+            else:
+                offset = struct.unpack_from(">I", data, cursor + 8)[0]
+            fat.append((index, int(offset)))
+            cursor += step
+    else:
+        fat.append((0, 0))
+    slices = []
+    for index, offset in fat:
+        if offset < 0 or offset + 28 > len(data):
+            continue
+        magic = struct.unpack_from("<I", data, offset)[0]
+        if magic == 0xFEEDFACF:
+            header = 32
+        elif magic == 0xFEEDFACE:
+            header = 28
+        else:
+            continue
+        cpu = struct.unpack_from("<i", data, offset + 4)[0]
+        subtype = struct.unpack_from("<i", data, offset + 8)[0]
+        ncmds = struct.unpack_from("<I", data, offset + 16)[0]
+        cursor = offset + header
+        crypt = None
+        codesign = None
+        for _ in range(ncmds):
+            if cursor + 8 > len(data):
+                break
+            cmd, cmdsize = struct.unpack_from("<II", data, cursor)
+            if cmdsize < 8 or cursor + cmdsize > len(data):
+                break
+            if cmd in (0x21, 0x2C) and cmdsize >= 20:
+                crypt = struct.unpack_from("<III", data, cursor + 8)
+            elif cmd == 0x1D and cmdsize >= 16:
+                codesign = struct.unpack_from("<II", data, cursor + 8)
+            cursor += cmdsize
+        row = _empty_slice(index)
+        row["cpu"] = f"0x{cpu & 0xFFFFFFFF:x}"
+        row["cpuSubtype"] = f"0x{subtype & 0xFFFFFFFF:x}"
+        if crypt:
+            cryptoff, cryptsize, cryptid = crypt
+            pages = (cryptsize + _IPA_PAGE - 1) // _IPA_PAGE if cryptsize else 0
+            row["cryptoff"] = int(cryptoff)
+            row["cryptsize"] = int(cryptsize)
+            row["cryptid"] = int(cryptid)
+            row["pagesTotal"] = pages
+            row["pagesOk"] = pages if cryptid == 0 else 0
+            row["pageSize"] = _IPA_PAGE
+        if codesign:
+            row["codeSignOff"] = f"0x{codesign[0]:x}"
+            row["codeSignSize"] = f"0x{codesign[1]:x}"
+        slices.append(row)
+    return slices
+
+
+def _ipa_diagnostics_binaries(ipa_path: Path) -> list[dict]:
+    """Build binary and slice rows from the finished IPA."""
+    binaries = []
+    try:
+        archive = zipfile.ZipFile(ipa_path)
+    except (OSError, zipfile.BadZipFile):
+        return []
+    with archive:
+        app_prefix = ""
+        for name in archive.namelist():
+            if name.startswith("Payload/") and ".app/" in name:
+                app_prefix = name.split(".app/", 1)[0] + ".app/"
+                break
+        if not app_prefix:
+            return []
+        for info in archive.infolist():
+            name = info.filename
+            if not name.startswith(app_prefix) or name.endswith("/") or info.file_size < 28:
+                continue
+            try:
+                with archive.open(name) as handle:
+                    head = handle.read(4)
+            except (OSError, zipfile.BadZipFile, RuntimeError):
+                continue
+            if len(head) < 4:
+                continue
+            magic_le = struct.unpack_from("<I", head, 0)[0]
+            magic_be = struct.unpack_from(">I", head, 0)[0]
+            if magic_le not in _MACHO_MAGICS and magic_be not in _MACHO_MAGICS:
+                continue
+            try:
+                data = archive.read(name)
+            except (OSError, zipfile.BadZipFile, RuntimeError):
+                continue
+            slices = _macho_slices(data)
+            if not slices:
+                continue
+            encrypted = any(int(item.get("cryptsize") or 0) > 0 for item in slices)
+            remaining = any(int(item.get("cryptid") or 0) != 0 for item in slices)
+            if not encrypted:
+                status = "plain"
+            elif remaining:
+                status = "encrypted"
+            else:
+                status = "ok"
+            binaries.append({
+                "name": name[len(app_prefix):],
+                "status": status,
+                "slices": slices,
+            })
+    binaries.sort(key=lambda row: (
+        0 if any(int(item.get("pagesTotal") or 0) > 0 for item in row["slices"]) else 1,
+        str(row.get("name") or ""),
+    ))
+    return binaries
+
+
+def _channel_row_for_log(token: str) -> dict:
+    clean = _decrypt_log_token(token)
+    if not clean:
+        return {}
+    try:
+        cache = json.loads(CHANNEL_CACHE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    items = cache.get("items") if isinstance(cache, dict) else None
+    if not isinstance(items, dict):
+        return {}
+    for row in items.values():
+        if isinstance(row, dict) and _decrypt_log_token(str(row.get("logId") or "")) == clean:
+            return row
+    return {}
+
+
+def _ipa_path_for_diagnostics(token: str, text: str) -> Path | None:
+    names = []
+    row = _channel_row_for_log(token)
+    message_id = int(row.get("messageId") or 0) if row else 0
+    if message_id:
+        names.extend(sorted(FILES_DIR.glob(f"*_{message_id}_*.ipa")))
+    job = ""
+    for line in str(text or "").splitlines():
+        if line.startswith("job:"):
+            job = line.split(":", 1)[1].strip()
+            break
+    if job.startswith("job_"):
+        names.extend(sorted(FILES_DIR.glob(f"*{job}*.ipa")))
+    seen = set()
+    found = []
+    for path in names:
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        found.append(path)
+    if not found:
+        return None
+    found.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    return found[0]
+
+
+def _diagnostics_need_ipa(parsed: dict) -> bool:
+    binaries = parsed.get("binaries") if isinstance(parsed, dict) else None
+    if not isinstance(binaries, list) or not binaries:
+        return False
+    if int(parsed.get("pagesTotal") or 0) > 0:
+        return False
+    return not any(binary.get("slices") for binary in binaries if isinstance(binary, dict))
+
+
+def _fill_diagnostics_from_ipa(parsed: dict, ipa_path: Path) -> dict:
+    """Restore slice and page coverage when the saved log dropped those lines."""
+    recovered = _ipa_diagnostics_binaries(ipa_path)
+    if not recovered:
+        return parsed
+    by_name = {str(row.get("name") or ""): row for row in parsed.get("binaries") or [] if isinstance(row, dict)}
+    merged = []
+    seen = set()
+    for row in recovered:
+        name = str(row.get("name") or "")
+        seen.add(name)
+        previous = by_name.get(name)
+        if previous and previous.get("status") and row.get("status") == "plain":
+            row = {**row, "status": previous.get("status")}
+        merged.append(row)
+    for name, row in by_name.items():
+        if name not in seen:
+            merged.append(row)
+    pages_ok = 0
+    pages_total = 0
+    for binary in merged:
+        for slice_row in binary.get("slices") or []:
+            pages_ok += int(slice_row.get("pagesOk") or 0)
+            pages_total += int(slice_row.get("pagesTotal") or 0)
+    return {
+        "binaries": merged,
+        "pagesOk": pages_ok,
+        "pagesTotal": pages_total,
+        "binaryCount": len(merged),
+    }
+
+
 def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
     token = _decrypt_log_token(log_id) or _log_token_for_app(app_id)
     path = _log_path_for_token(token)
@@ -5322,6 +5579,10 @@ def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
     except OSError:
         return 404, {"error": "No decryption diagnostics are saved for this app."}
     parsed = parse_decrypt_diagnostics(text)
+    if _diagnostics_need_ipa(parsed):
+        ipa_path = _ipa_path_for_diagnostics(path.stem, text)
+        if ipa_path is not None:
+            parsed = _fill_diagnostics_from_ipa(parsed, ipa_path)
     if not parsed["binaries"]:
         return 404, {"error": "This decrypt log has no page diagnostics."}
     title = ""
@@ -5331,12 +5592,149 @@ def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
             title = line.split(":", 1)[1].strip()
         elif line.startswith("version:"):
             version = line.split(":", 1)[1].strip()
-    return 200, {
+    if not title or not version:
+        row = _channel_row_for_log(path.stem)
+        if not title:
+            title = str(row.get("trackName") or row.get("title") or row.get("displayName") or "").strip()
+        if not version:
+            version = str(row.get("version") or "").strip()
+    payload = {
         "ok": True,
         "title": title,
         "version": version,
         "logId": path.stem,
         **parsed,
+    }
+    payload.update(_diagnostics_validation(text, path.stem))
+    return 200, payload
+
+
+_VERIFY_LINE = re.compile(
+    r"verify:\s*Mach-O\s+(\d+),\s*decrypted\s+(\d+),\s*encrypted remaining\s+(\d+)"
+    r"(?:\s*·\s*entropy\s+(\S+))?",
+    re.I,
+)
+_HOST_SUMMARY = re.compile(
+    r"summary:\s*(\d+)\s+plain,\s*(\d+)\s+encrypted,\s*(\d+)\s+Mach-O",
+    re.I,
+)
+
+
+def _job_id_from_log(text: str) -> str:
+    for line in str(text or "").splitlines():
+        if line.startswith("job:"):
+            job = line.split(":", 1)[1].strip()
+            if job.startswith("job_"):
+                return job
+    return ""
+
+
+def _license_job(job_id: str) -> dict:
+    if not job_id.startswith("job_"):
+        return {}
+    try:
+        db = json.loads(LICENSE_DB.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    jobs = db.get("jobs") if isinstance(db, dict) else None
+    if isinstance(jobs, dict) and isinstance(jobs.get(job_id), dict):
+        return jobs[job_id]
+    return {}
+
+
+def _history_time(job: dict, prefix: str) -> str:
+    for row in job.get("history") or []:
+        if not isinstance(row, dict):
+            continue
+        message = str(row.get("message") or "")
+        if message.startswith(prefix) or prefix in message:
+            return str(row.get("at") or "")
+    return ""
+
+
+def _diagnostics_validation(text: str, token: str) -> dict:
+    """Phone verify, host cryptid check, and acceptance for the diagnostics cards."""
+    job = _license_job(_job_id_from_log(text))
+    phone = {
+        "status": "not recorded",
+        "checkedAt": "",
+        "summary": "",
+        "raw": "",
+        "machO": None,
+        "decrypted": None,
+        "encryptedRemaining": None,
+        "entropy": "",
+        "failures": [],
+    }
+    for line in str(text or "").splitlines():
+        match = _VERIFY_LINE.search(line)
+        if not match:
+            continue
+        remaining = int(match.group(3))
+        phone = {
+            "status": "clean" if remaining == 0 else "failed",
+            "checkedAt": _history_time(job, "verify:"),
+            "summary": line.strip(),
+            "raw": line.strip(),
+            "machO": int(match.group(1)),
+            "decrypted": int(match.group(2)),
+            "encryptedRemaining": remaining,
+            "entropy": match.group(4) or "",
+            "failures": [],
+        }
+        break
+    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+    host_raw = str(meta.get("verificationSummary") or "").strip()
+    host_match = _HOST_SUMMARY.search(host_raw)
+    host = {
+        "status": "not recorded",
+        "checkedAt": "",
+        "summary": "",
+        "raw": "",
+        "plain": None,
+        "encrypted": None,
+        "machO": None,
+    }
+    if host_match:
+        encrypted = int(host_match.group(2))
+        host = {
+            "status": "clean" if encrypted == 0 and str(meta.get("verification") or "") != "failed" else "failed",
+            "checkedAt": _history_time(job, "VPS fetched") or str(job.get("updatedAt") or ""),
+            "summary": host_raw,
+            "raw": host_raw,
+            "plain": int(host_match.group(1)),
+            "encrypted": encrypted,
+            "machO": int(host_match.group(3)),
+        }
+    elif str(meta.get("verification") or "") == "clean":
+        host["status"] = "clean"
+        host["summary"] = str(meta.get("verificationSummary") or "Host cryptid check passed")
+        host["raw"] = host["summary"]
+        host["checkedAt"] = str(job.get("updatedAt") or "")
+    phone_ok = phone.get("status") == "clean"
+    host_ok = host.get("status") == "clean"
+    if phone_ok and host_ok:
+        acceptance = {"status": "usable", "detail": "Phone and host cryptid checks both succeeded."}
+    elif phone.get("status") == "failed" or host.get("status") == "failed":
+        acceptance = {"status": "not usable", "detail": "A cryptid check reported encrypted code."}
+    else:
+        acceptance = {"status": "not established", "detail": "Slice diagnostics describe decryption. Usability waits on both cryptid checks."}
+    timeline = []
+    if phone.get("checkedAt"):
+        timeline.append({"label": "Phone check", "at": phone["checkedAt"]})
+    upload_at = _history_time(job, "VPS fetched") or _history_time(job, "uploaded")
+    if upload_at:
+        timeline.append({"label": "VPS upload", "at": upload_at})
+    if host.get("checkedAt"):
+        timeline.append({"label": "Host check", "at": host["checkedAt"]})
+    accepted_at = _history_time(job, "uploaded · completed") or (str(job.get("updatedAt") or "") if acceptance["status"] == "usable" else "")
+    if accepted_at:
+        timeline.append({"label": "Package accepted", "at": accepted_at})
+    return {
+        "phoneValidation": phone,
+        "hostValidation": host,
+        "acceptance": acceptance,
+        "timeline": timeline,
     }
 
 

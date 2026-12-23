@@ -39,7 +39,7 @@ final class DecryptLog: ObservableObject, @unchecked Sendable {
 
     private var startedAt: Date?
     private var ticker: Timer?
-    private let maxLines = 1200
+    private let maxLines = 8000
 
     /// Full monospaced dump for activity / support export — never truncated for privacy.
     var transcriptText: String {

@@ -788,7 +788,7 @@ module.exports = function mountWebDecryptWorker(deps) {
         uploadPercent: uploadFill
       });
     }
-    if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
+    if (liveJob.history.length > 8000) liveJob.history = liveJob.history.slice(-8000);
     return true;
   }
 
@@ -903,7 +903,7 @@ module.exports = function mountWebDecryptWorker(deps) {
   function publicJobLogs(job) {
     const history = Array.isArray(job && job.history) ? job.history : [];
     const seenSummary = new Set();
-    return history.slice(-300).map((row) => {
+    return history.slice(-8000).map((row) => {
       const at = row && row.at ? String(row.at) : null;
       const phase = row && row.phase != null ? String(row.phase) : null;
       const status = row && row.status != null ? String(row.status) : null;
@@ -954,7 +954,7 @@ module.exports = function mountWebDecryptWorker(deps) {
       });
       added += 1;
     }
-    if (job.history.length > 500) job.history = job.history.slice(-500);
+    if (job.history.length > 8000) job.history = job.history.slice(-8000);
     return added;
   }
 
@@ -2754,7 +2754,7 @@ module.exports = function mountWebDecryptWorker(deps) {
                 uploadPercent: uploadFill
               });
             }
-            if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
+            if (liveJob.history.length > 8000) liveJob.history = liveJob.history.slice(-8000);
             liveDb.jobs[id] = liveJob;
             saveDb(liveDb);
           } catch (_) {}
@@ -3640,7 +3640,7 @@ module.exports = function mountWebDecryptWorker(deps) {
       percent: 99,
       uploadPercent: 100
     });
-    if (liveJob.history.length > 500) liveJob.history = liveJob.history.slice(-500);
+    if (liveJob.history.length > 8000) liveJob.history = liveJob.history.slice(-8000);
     liveDb.jobs[id] = liveJob;
     saveDb(liveDb);
     writeUploadProgressMonotonic(id, {
