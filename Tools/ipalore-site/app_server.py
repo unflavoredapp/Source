@@ -2316,17 +2316,36 @@ def _primary_icon_members(archive: zipfile.ZipFile) -> list[str]:
     return matched
 
 
+def _icon_cache_name(key: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", key)[:180]
+
+
+def _icon_ipa_path(key: str) -> Path | None:
+    key = str(key or "").strip()
+    if re.fullmatch(r"job_[A-Za-z0-9]+", key):
+        return ARTIFACTS_DIR / f"{key}.ipa"
+    if not re.fullmatch(r"-?[0-9]+_[0-9]+", key):
+        return None
+    for row in load_apps():
+        if not isinstance(row, dict) or str(row.get("id") or "") != key:
+            continue
+        path = _library_ipa_path(row)
+        if path is not None:
+            return path
+    return None
+
+
 def version_icon_png(job_id: str) -> bytes:
     job_id = str(job_id or "").strip()
-    if not re.fullmatch(r"job_[A-Za-z0-9]+", job_id):
+    artifact = _icon_ipa_path(job_id)
+    if artifact is None:
         return b""
-    cached = VERSION_ICON_DIR / f"{job_id}.png"
+    cached = VERSION_ICON_DIR / f"{_icon_cache_name(job_id)}.png"
     try:
         if cached.is_file() and cached.stat().st_size > 32:
             return cached.read_bytes()
     except OSError:
         pass
-    artifact = ARTIFACTS_DIR / f"{job_id}.ipa"
     png = b""
     try:
         with zipfile.ZipFile(artifact) as archive:
@@ -2344,6 +2363,69 @@ def version_icon_png(job_id: str) -> bytes:
     except OSError:
         pass
     return png
+
+
+def _library_ipa_icon_url(row: dict) -> str:
+    key = str(row.get("id") or "").strip()
+    if not key or _icon_ipa_path(key) is None:
+        return ""
+    path = _icon_ipa_path(key)
+    if path is None or not path.is_file():
+        return ""
+    return "/api/app/version-icon?job=" + urllib.parse.quote(key)
+
+
+def _testflight_invite_for_row(row: dict) -> str:
+    bundle = str(row.get("bundleId") or "").strip().lower()
+    try:
+        size = int(row.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if not bundle:
+        return ""
+    try:
+        db = json.loads(LICENSE_DB.read_text())
+    except (OSError, json.JSONDecodeError):
+        return ""
+    jobs = db.get("jobs") if isinstance(db, dict) else None
+    if not isinstance(jobs, dict):
+        return ""
+    fallback = ""
+    for job in jobs.values():
+        if not isinstance(job, dict) or job.get("status") != "completed":
+            continue
+        meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+        if str(meta.get("decryptVia") or "").strip().lower() != "testflight":
+            continue
+        job_id = str(job.get("id") or "").strip()
+        job_bundle = str(meta.get("bundleId") or "").strip().lower()
+        if not job_bundle and job_id:
+            job_bundle = str(_library_ipa_info({
+                "file": f"/v1/web/decrypt/{job_id}/download",
+            }).get("bundleId") or "").strip().lower()
+        try:
+            meta_size = int(meta.get("fileSize") or meta.get("fileBytes") or 0)
+        except (TypeError, ValueError):
+            meta_size = 0
+        if job_bundle and job_bundle != bundle:
+            continue
+        if not job_bundle and not (size > 0 and meta_size == size):
+            continue
+        invite = str(meta.get("testflightInvite") or meta.get("storeUrl") or "").strip()
+        if invite and not invite.lower().startswith("http"):
+            invite = "https://" + invite
+        if not invite.lower().startswith("https://testflight.apple.com/join/"):
+            continue
+        job_size = 0
+        if job_id:
+            try:
+                job_size = (ARTIFACTS_DIR / f"{job_id}.ipa").stat().st_size
+            except OSError:
+                job_size = 0
+        if size > 0 and job_size == size:
+            return invite
+        fallback = fallback or invite
+    return fallback
 
 
 def _parse_size(value: object) -> int:
@@ -3228,7 +3310,12 @@ def library_apps() -> list:
         if current not in ("appletv", "visionos", "ipad", "watchos", "iphone"):
             row["platform"] = _library_platform(row)
         if not row.get("icon"):
-            row["icon"] = ""
+            row["icon"] = _library_ipa_icon_url(row)
+        if row.get("testflight") and not str(row.get("storeUrl") or "").strip():
+            invite = _testflight_invite_for_row(row)
+            if invite:
+                row["storeUrl"] = invite
+                row["testflightInvite"] = invite
     picked = {}
     order = []
     alias = {}
