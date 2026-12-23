@@ -452,6 +452,7 @@
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
         "<p><small>Compatibility</small><strong id=\"detailCompat\">" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
+        "<p><a class=\"diag-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">Decrypt diagnostics</a></p>" +
       "</div>" +
 ""
     bindIconFallback(root);
@@ -1865,6 +1866,7 @@
     paintPageIcons(page);
     paintRegisteredUsers();
     if (page === "request") renderRequest();
+    if (page === "diagnostics") renderDiagnostics();
     if (page === "library") renderLibrary();
     if (page === "requests") renderRequests();
     if (page === "settings" || page === "password" || page === "redeem") requireAccount(function () {});
@@ -1913,6 +1915,112 @@
       if (empty) empty.textContent = "Library unavailable.";
     });
     fetch("/api/hit", { method: "POST" }).catch(function () {});
+  }
+
+  function renderDiagnostics() {
+    var root = $("diagnostics");
+    if (!root) return;
+    var query = params();
+    var id = query.get("id") || "";
+    var log = query.get("log") || "";
+    var url = "/api/decrypt-diagnostics?" + (log ? "log=" + encodeURIComponent(log) : "id=" + encodeURIComponent(id));
+    fetch(url, { credentials: "same-origin" })
+      .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+      .then(function (result) {
+        var data = result.body || {};
+        if (!result.ok) throw new Error(data.error || "No decryption diagnostics are saved for this app.");
+        paintDiagnostics(data);
+      })
+      .catch(function (err) {
+        root.innerHTML = "<h1>Decrypt diagnostics</h1><p class=\"hint left\">" + esc(err.message || "No decryption diagnostics are saved for this app.") + "</p>";
+      });
+  }
+
+  function paintDiagnostics(data) {
+    var root = $("diagnostics");
+    var binaries = Array.isArray(data.binaries) ? data.binaries : [];
+    var state = { binary: 0, slice: 0, page: 0, failedOnly: false };
+    var crumbs = $("crumbs");
+    if (crumbs) {
+      crumbs.innerHTML = "<a href=\"/\" aria-label=\"Home\">Home</a><span>›</span><span class=\"here\">Decrypt diagnostics</span>";
+    }
+    function slicePages(slice) {
+      var total = Number(slice.pagesTotal || 0);
+      var size = Number(slice.pageSize || 16384);
+      var start = Number(slice.cryptoff || 0);
+      var failOff = Number(slice.firstFailOff || 0);
+      var failKr = Number(slice.firstFailKr || 0);
+      var rows = [];
+      for (var i = 0; i < total; i++) {
+        var off = start + i * size;
+        var failed = failKr !== 0 && failOff >= off && failOff < off + size;
+        rows.push({ index: i, offset: off, failed: failed, kr: failed ? failKr : 0 });
+      }
+      return rows;
+    }
+    function paint() {
+      var binary = binaries[state.binary] || { name: "binary", slices: [] };
+      var slices = Array.isArray(binary.slices) ? binary.slices : [];
+      var slice = slices[state.slice] || slices[0] || {};
+      var pages = slicePages(slice).filter(function (row) { return !state.failedOnly || row.failed; });
+      var pageSize = 48;
+      var pageCount = Math.max(1, Math.ceil(pages.length / pageSize));
+      if (state.page >= pageCount) state.page = pageCount - 1;
+      var shown = pages.slice(state.page * pageSize, state.page * pageSize + pageSize);
+      root.innerHTML =
+        "<h1>" + esc(data.title || "Decrypt diagnostics") + "</h1>" +
+        "<p class=\"diag-summary\">" + esc(data.version || "Decrypt") + " · " + esc(String(data.pagesOk || 0)) + "/" + esc(String(data.pagesTotal || 0)) + " pages · " + esc(String(data.binaryCount || binaries.length)) + " binaries</p>" +
+        "<div class=\"diag-binaries\">" + binaries.map(function (row, index) {
+          var slice0 = (row.slices && row.slices[0]) || {};
+          return "<button type=\"button\" class=\"diag-binary" + (index === state.binary ? " on" : "") + "\" data-binary=\"" + index + "\">" +
+            esc(row.name || "binary") +
+            "<small>" + esc(String(slice0.pagesOk || 0)) + "/" + esc(String(slice0.pagesTotal || 0)) + " pages · " + esc(row.status || "ok") + "</small></button>";
+        }).join("") + "</div>" +
+        "<section class=\"diag-slice\">" +
+          "<h2>" + esc(binary.name || "binary") + " · slice " + esc(String(slice.index || 0)) + "</h2>" +
+          "<p class=\"diag-meta\">cryptoff 0x" + Number(slice.cryptoff || 0).toString(16) +
+            " · cryptsize 0x" + Number(slice.cryptsize || 0).toString(16) +
+            " · " + esc(String(slice.pagesOk || 0)) + "/" + esc(String(slice.pagesTotal || 0)) + " pages" +
+            " · entropy " + esc(String(slice.entropyBefore || 0)) + " to " + esc(String(slice.entropyAfter || 0)) +
+            " · " + esc(String(slice.ms || 0)) + " ms · " + esc(slice.verdict || "") + "</p>" +
+          "<div class=\"diag-filter\">" +
+            "<button type=\"button\" data-filter=\"all\"" + (!state.failedOnly ? " class=\"on\"" : "") + ">All pages</button>" +
+            "<button type=\"button\" data-filter=\"failed\"" + (state.failedOnly ? " class=\"on\"" : "") + ">Failed pages</button>" +
+          "</div>" +
+          "<div class=\"diag-pages\">" + (shown.length ? shown.map(function (row) {
+            return "<div class=\"diag-pagecell" + (row.failed ? " fail" : "") + "\">page " + row.index +
+              "<br>0x" + row.offset.toString(16) +
+              "<br>" + (row.failed ? "fail kr " + row.kr : "ok") + "</div>";
+          }).join("") : "<p class=\"hint left\">No failed pages.</p>") + "</div>" +
+          "<div class=\"diag-pager\">" +
+            "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"-1\">Previous</button>" +
+            "<span class=\"hint\">Page " + (state.page + 1) + " of " + pageCount + "</span>" +
+            "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"1\">Next</button>" +
+          "</div>" +
+        "</section>";
+      root.querySelectorAll("[data-binary]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          state.binary = Number(button.getAttribute("data-binary") || 0);
+          state.slice = 0;
+          state.page = 0;
+          paint();
+        });
+      });
+      root.querySelectorAll("[data-filter]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          state.failedOnly = button.getAttribute("data-filter") === "failed";
+          state.page = 0;
+          paint();
+        });
+      });
+      root.querySelectorAll("[data-page-step]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          state.page = Math.max(0, Math.min(pageCount - 1, state.page + Number(button.getAttribute("data-page-step") || 0)));
+          paint();
+        });
+      });
+    }
+    paint();
   }
 
   boot();

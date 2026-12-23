@@ -562,10 +562,16 @@ def result_card_keyboard(*, store_url: str = "", log_id: str = "", premium: bool
         else:
             row.append({"text": "✨ Patch Help", "url": patch})
     token = "".join(ch for ch in str(log_id or "") if ch.isalnum())[:24] or "none"
-    if premium:
-        row.append(tg_status.premium_button("Logs", emoji="note", callback_data=f"log:{token}"))
+    diagnostics = f"https://ipalore.com/diagnostics?log={token}" if token != "none" else ""
+    if diagnostics:
+        if premium:
+            row.append(tg_status.premium_button("Logs", emoji="note", url=diagnostics))
+        else:
+            row.append({"text": "Logs", "url": diagnostics})
+    elif premium:
+        row.append(tg_status.premium_button("Logs", emoji="note", callback_data="log:none"))
     else:
-        row.append({"text": "📄 Logs", "callback_data": f"log:{token}"})
+        row.append({"text": "Logs", "callback_data": "log:none"})
     return {"inline_keyboard": [row]}
 
 

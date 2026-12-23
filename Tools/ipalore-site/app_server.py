@@ -4306,6 +4306,7 @@ HUMAN_VISITOR_FILE = Path(os.environ.get("IPALORE_HUMAN_VISITORS") or (DATA / "h
 _PAGE_PATHS = {
     "/", "/app", "/apps", "/login", "/request", "/library", "/requests",
     "/settings", "/password", "/upgrade", "/redeem", "/decrypted", "/admin",
+    "/diagnostics",
 }
 _BOT_UA = re.compile(
     r"bot|crawl|spider|slurp|curl|wget|python|go-http|scrapy|facebookexternalhit|preview|monitor|httpclient|java/",
@@ -5089,6 +5090,189 @@ def handle_channel_post(post: dict) -> None:
     upsert_app(entry)
 
 
+DECRYPT_LOG_DIR = Path(
+    os.environ.get("IPALORE_DECRYPT_LOGS") or "/var/lib/ipalore-store-bot/decrypt-logs"
+)
+CHANNEL_CACHE_FILE = Path(
+    os.environ.get("IPALORE_CHANNEL_CACHE") or "/var/lib/ipalore-store-bot/xip/channel_cache.json"
+)
+_SLICE_HEAD = re.compile(
+    r"slice\[(\d+)\].*?cryptoff=(0x[0-9a-fA-F]+|\d+).*?cryptsize=(0x[0-9a-fA-F]+|\d+)",
+    re.I,
+)
+_SLICE_RESULT = re.compile(
+    r"slice\[(\d+)\].*?pages=(\d+)/(\d+).*?firstfail=kr(-?\d+)@(0x[0-9a-fA-F]+|\d+)"
+    r".*?entropy\s+([0-9.]+)->([0-9.]+).*?\((\d+)\s*ms\).*?verdict\s+new=([^\s/]+)",
+    re.I,
+)
+_BINARY_STATUS = re.compile(r"^binary:\s*(.+?)\s*·\s*status\s+(\S+)", re.I)
+
+
+def _parse_int(value: str) -> int:
+    text = str(value or "").strip().lower()
+    if text.startswith("0x"):
+        return int(text, 16)
+    return int(text or 0)
+
+
+def _page_size_for(cryptsize: int, pages_total: int) -> int:
+    if pages_total <= 0 or cryptsize <= 0:
+        return 16384
+    if cryptsize % pages_total == 0:
+        size = cryptsize // pages_total
+        if size in (4096, 16384):
+            return size
+    for size in (16384, 4096):
+        if (pages_total - 1) * size < cryptsize <= pages_total * size:
+            return size
+    return 16384
+
+
+def parse_decrypt_diagnostics(text: str) -> dict:
+    """Turn a saved decrypt log into binaries, slices, and page counts."""
+    binaries: list[dict] = []
+    current: dict | None = None
+    pending_name = ""
+
+    def ensure(name: str) -> dict:
+        nonlocal current
+        label = str(name or "").strip() or "binary"
+        if current and current.get("name") == label:
+            return current
+        current = {"name": label, "status": "", "slices": []}
+        binaries.append(current)
+        return current
+
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        status = _BINARY_STATUS.match(line)
+        if status:
+            row = ensure(status.group(1))
+            row["status"] = status.group(2)
+            pending_name = ""
+            continue
+        head = _SLICE_HEAD.search(line)
+        if head and "pages=" not in line:
+            if pending_name:
+                ensure(pending_name)
+            elif current is None:
+                ensure("binary")
+            assert current is not None
+            current["slices"].append({
+                "index": int(head.group(1)),
+                "cryptoff": _parse_int(head.group(2)),
+                "cryptsize": _parse_int(head.group(3)),
+                "pagesOk": 0,
+                "pagesTotal": 0,
+                "pageSize": 16384,
+                "firstFailKr": 0,
+                "firstFailOff": 0,
+                "entropyBefore": 0,
+                "entropyAfter": 0,
+                "ms": 0,
+                "verdict": "",
+            })
+            continue
+        result = _SLICE_RESULT.search(line)
+        if result and current and current["slices"]:
+            index = int(result.group(1))
+            slice_row = next((item for item in current["slices"] if item["index"] == index), current["slices"][-1])
+            slice_row["pagesOk"] = int(result.group(2))
+            slice_row["pagesTotal"] = int(result.group(3))
+            slice_row["firstFailKr"] = int(result.group(4))
+            slice_row["firstFailOff"] = _parse_int(result.group(5))
+            slice_row["entropyBefore"] = float(result.group(6))
+            slice_row["entropyAfter"] = float(result.group(7))
+            slice_row["ms"] = int(result.group(8))
+            slice_row["verdict"] = result.group(9)
+            slice_row["pageSize"] = _page_size_for(int(slice_row["cryptsize"]), int(slice_row["pagesTotal"]))
+            continue
+        if line in ("DECRYPT", "VERIFY", "PACK", "DONE", "EXTRACT", "SINF") or line.startswith((
+            "job:", "app:", "version:", "requester:", "ip:", "Queued", "Claimed", "slice[", "path:", "verify:",
+        )):
+            continue
+        if re.fullmatch(r"[A-Za-z0-9_./+-]+", line) and line not in ("DECRYPT", "VERIFY", "PACK", "DONE", "EXTRACT", "SINF"):
+            pending_name = line
+    pages_ok = 0
+    pages_total = 0
+    for binary in binaries:
+        for slice_row in binary["slices"]:
+            pages_ok += int(slice_row.get("pagesOk") or 0)
+            pages_total += int(slice_row.get("pagesTotal") or 0)
+    return {
+        "binaries": binaries,
+        "pagesOk": pages_ok,
+        "pagesTotal": pages_total,
+        "binaryCount": len(binaries),
+    }
+
+
+def _decrypt_log_token(value: str) -> str:
+    return "".join(ch for ch in str(value or "") if ch.isalnum())[:40]
+
+
+def _log_path_for_token(token: str) -> Path | None:
+    clean = _decrypt_log_token(token)
+    if not clean:
+        return None
+    path = DECRYPT_LOG_DIR / f"{clean}.txt"
+    return path if path.is_file() else None
+
+
+def _log_token_for_app(app_id: str) -> str:
+    raw = str(app_id or "").strip()
+    if raw.startswith("job_"):
+        return _decrypt_log_token(raw)
+    match = re.fullmatch(r"(-?\d+)_(\d+)", raw)
+    if not match:
+        return ""
+    message_id = int(match.group(2))
+    try:
+        cache = json.loads(CHANNEL_CACHE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    items = cache.get("items") if isinstance(cache, dict) else None
+    if not isinstance(items, dict):
+        return ""
+    for row in items.values():
+        if isinstance(row, dict) and int(row.get("messageId") or 0) == message_id:
+            return _decrypt_log_token(str(row.get("logId") or ""))
+    direct = _log_path_for_token(raw.replace("-", ""))
+    return direct.stem if direct else ""
+
+
+def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
+    token = _decrypt_log_token(log_id) or _log_token_for_app(app_id)
+    path = _log_path_for_token(token)
+    if path is None and app_id:
+        path = _log_path_for_token(_log_token_for_app(app_id))
+    if path is None:
+        return 404, {"error": "No decryption diagnostics are saved for this app."}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return 404, {"error": "No decryption diagnostics are saved for this app."}
+    parsed = parse_decrypt_diagnostics(text)
+    if not parsed["binaries"]:
+        return 404, {"error": "This decrypt log has no page diagnostics."}
+    title = ""
+    version = ""
+    for line in text.splitlines():
+        if line.startswith("app:"):
+            title = line.split(":", 1)[1].strip()
+        elif line.startswith("version:"):
+            version = line.split(":", 1)[1].strip()
+    return 200, {
+        "ok": True,
+        "title": title,
+        "version": version,
+        "logId": path.stem,
+        **parsed,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         return
@@ -5147,6 +5331,13 @@ class Handler(BaseHTTPRequestHandler):
             })
         if path in ("/api/hit", "/hit"):
             return self._record_hit()
+        if path in ("/api/decrypt-diagnostics",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            status, payload = decrypt_diagnostics(
+                qs.get("id", [""])[0],
+                qs.get("log", [""])[0],
+            )
+            return self._json(status, payload)
         if path in ("/api/apps", "/apps"):
             apps = library_apps()
             return self._json(200, {"apps": apps, "count": len(apps)})

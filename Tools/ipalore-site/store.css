@@ -983,6 +983,29 @@ button.download { width: 100%; border: 0; cursor: pointer; }
   white-space: pre-wrap;
 }
 .decrypt-ready { margin: 14px 0 0; color: #fff; font-size: 15px; }
+.diag-page { max-width: 1080px; margin: 0 auto; padding: 8px var(--pad) 40px; }
+.diag-page h1 { font-size: 28px; font-weight: 650; margin: 8px 0; }
+.diag-summary { color: var(--muted); margin: 0 0 16px; }
+.diag-binaries { display: grid; gap: 8px; margin: 0 0 18px; }
+.diag-binary, .diag-pagebtn, .diag-filter button {
+  border: 0;
+  background: var(--card);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.diag-binary.on, .diag-filter button.on { outline: 1px solid var(--blue); }
+.diag-binary small { display: block; color: var(--muted); margin-top: 4px; }
+.diag-slice { background: var(--card); border-radius: 14px; padding: 14px; margin: 0 0 12px; }
+.diag-slice h2 { font-size: 16px; margin: 0 0 6px; }
+.diag-meta { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.diag-filter, .diag-pager { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.diag-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
+.diag-pagecell { border-radius: 8px; padding: 8px; background: #142016; color: #d7f5dd; font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.diag-pagecell.fail { background: #2a1414; color: #ffb4b4; }
+.diag-link { color: var(--blue); text-decoration: none; }
 .decrypt-run .download { margin-top: 14px; }
 .decrypt-run .app-open { display: block; margin-top: 10px; color: var(--blue); text-align: center; }
 .rules { margin-top: 28px; }
