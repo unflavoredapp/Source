@@ -1949,6 +1949,26 @@
     return "not recorded";
   }
 
+  var diagRawOpen = { phone: false, host: false };
+
+  function formatCheckedAt(value) {
+    if (!value) return "";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  }
+
+  function rawSummary(kind, summary, raw) {
+    var text = String(summary || "");
+    var output = String(raw || text || "");
+    if (!text && !output) return "";
+    var open = diagRawOpen[kind] ? " open" : "";
+    return "<details class=\"diag-raw\" data-raw=\"" + esc(kind) + "\"" + open + ">" +
+      "<summary><span>Summary</span><span>" + esc(text || "Raw validation output") + "</span></summary>" +
+      "<pre>" + esc(output) + "</pre>" +
+    "</details>";
+  }
+
   function validationCard(kind, title, meaning, status, rows) {
     var tone = status === "clean" || status === "usable" ? " pass" : (status === "failed" || status === "not usable" ? " fail" : "");
     return "<section class=\"diag-check diag-check-" + kind + "\">" +
@@ -2016,7 +2036,8 @@
           "Phone validation",
           "Unpacked-tree cryptid check. Packaging stops if encrypted binaries remain or plaintext verification fails.",
           phone.status || "not recorded",
-          popupRow("Summary", phone.summary || "No unpacked-tree check is saved in this log.") +
+          popupRow("Checked", formatCheckedAt(phone.checkedAt)) +
+            rawSummary("phone", phone.summary || "No unpacked-tree check is saved in this log.", phone.raw || phone.summary || "") +
             popupRow("Mach-O", phone.machO == null ? "" : phone.machO) +
             popupRow("Decrypted", phone.decrypted == null ? "" : phone.decrypted) +
             popupRow("Encrypted remaining", phone.encryptedRemaining == null ? "" : phone.encryptedRemaining) +
@@ -2028,7 +2049,8 @@
           "Host validation",
           "Final IPA cryptid check after upload. The job fails if any Mach-O remains encrypted.",
           host.status || "not recorded",
-          popupRow("Summary", host.summary || "No host IPA check is saved for this decrypt.") +
+          popupRow("Checked", formatCheckedAt(host.checkedAt)) +
+            rawSummary("host", host.summary || "No host IPA check is saved for this decrypt.", host.raw || host.summary || "") +
             popupRow("Plain", host.plain == null ? "" : host.plain) +
             popupRow("Encrypted", host.encrypted == null ? "" : host.encrypted) +
             popupRow("Mach-O", host.machO == null ? "" : host.machO)
@@ -2037,7 +2059,7 @@
           var slice0 = (row.slices && row.slices[0]) || {};
           return "<button type=\"button\" class=\"diag-binary" + (index === state.binary ? " on" : "") + "\" data-binary=\"" + index + "\">" +
             esc(row.name || "binary") +
-            "<small>" + esc(String(slice0.pagesOk || 0)) + "/" + esc(String(slice0.pagesTotal || 0)) + " slice pages · decrypt " + esc(row.status || "recorded") + "</small></button>";
+            "<small>" + esc(String(slice0.pagesOk || 0)) + "/" + esc(String(slice0.pagesTotal || 0)) + " slice page coverage · decrypt " + esc(row.status || "recorded") + "</small></button>";
         }).join("") + "</div>" +
         "<section class=\"diag-slice\">" +
           "<h2>Slice diagnostics</h2>" +
@@ -2091,6 +2113,12 @@
         button.addEventListener("click", function () {
           state.page = Math.max(0, Math.min(pageCount - 1, state.page + Number(button.getAttribute("data-page-step") || 0)));
           paint();
+        });
+      });
+      root.querySelectorAll("[data-raw]").forEach(function (details) {
+        details.addEventListener("toggle", function () {
+          var key = details.getAttribute("data-raw") || "";
+          if (key) diagRawOpen[key] = details.open;
         });
       });
       root.querySelectorAll("[data-page-index]").forEach(function (button) {

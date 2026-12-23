@@ -1041,6 +1041,14 @@ body.diag-lock { overflow: hidden; }
 .diag-group.collapsed { padding-bottom: 8px; }
 .diag-group.collapsed .diag-data { display: none; }
 .diag-group.collapsed .diag-group-toggle { padding-bottom: 2px; }
+.diag-raw { border-top: 1px solid rgba(255,255,255,.06); padding: 8px 0; }
+.diag-raw summary { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 8px; cursor: pointer; list-style: none; }
+.diag-raw summary::-webkit-details-marker { display: none; }
+.diag-raw summary span:first-child { color: var(--muted); font-size: 12px; }
+.diag-raw summary span:last-child { font: 13px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.diag-raw summary span:last-child::after { content: " · Show raw"; color: var(--muted); font-family: inherit; font-size: 12px; }
+.diag-raw[open] summary span:last-child::after { content: " · Hide raw"; }
+.diag-raw pre { margin: 8px 0 0; padding: 10px; border-radius: 10px; background: rgba(0,0,0,.28); color: #d1d1d6; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .diag-data { margin: 0; }
 .diag-data div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 8px; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.06); }
 .diag-data dt { color: var(--muted); font-size: 12px; }
@@ -1064,7 +1072,8 @@ body.diag-lock { overflow: hidden; }
   .diag-sheet-head, .diag-sheet-body, .diag-sheet-nav { padding-left: 14px; padding-right: 14px; }
   .diag-sheet-nav { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .diag-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .diag-data div { grid-template-columns: 118px minmax(0, 1fr); gap: 8px; }
+  .diag-data div, .diag-raw summary { grid-template-columns: 118px minmax(0, 1fr); gap: 8px; }
+  .diag-raw summary { min-height: 44px; align-items: center; }
   .diag-filter button, .diag-pagebtn, .diag-close, .diag-sheet-nav .diag-pagebtn, .diag-group-toggle { min-height: 44px; }
 }
 .decrypt-run .download { margin-top: 14px; }

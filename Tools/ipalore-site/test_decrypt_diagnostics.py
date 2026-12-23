@@ -49,6 +49,7 @@ class DecryptDiagnosticsTests(unittest.TestCase):
         self.assertEqual(phone["status"], "clean")
         self.assertEqual(phone["encryptedRemaining"], 0)
         self.assertEqual(phone["machO"], 1)
+        self.assertEqual(phone["raw"], "verify: Mach-O 1, decrypted 1, encrypted remaining 0 · entropy 6.85")
 
     def test_failed_page_keeps_the_first_failure(self) -> None:
         text = SAMPLE.replace("pages=197/197 firstfail=kr0@0x0", "pages=196/197 firstfail=kr1@0x8000")
@@ -92,7 +93,12 @@ class DecryptDiagnosticsTests(unittest.TestCase):
                         "meta": {
                             "verification": "clean",
                             "verificationSummary": "summary: 1 plain, 0 encrypted, 1 Mach-O",
-                        }
+                        },
+                        "history": [
+                            {"at": "2026-12-23T01:36:56.501Z", "message": "verify: Mach-O 1, decrypted 1, encrypted remaining 0 · entropy 6.85"},
+                            {"at": "2026-12-23T01:37:00.114Z", "message": "VPS fetched 4DGB.ipa · 10834142 bytes"},
+                            {"at": "2026-12-23T01:37:00.250Z", "message": "VPS pull 3.5s"},
+                        ],
                     },
                     "job_phoneonly": {
                         "meta": {
@@ -107,10 +113,14 @@ class DecryptDiagnosticsTests(unittest.TestCase):
             try:
                 host = app_server.host_ipa_validation("job_4dgbtest")
                 phone_only = app_server.host_ipa_validation("job_phoneonly")
+                phone_at = app_server._phone_checked_at(app_server._job_for_validation("job_4dgbtest"))
             finally:
                 app_server.LICENSE_DB = previous
         self.assertEqual(host["status"], "clean")
         self.assertEqual(host["encrypted"], 0)
+        self.assertEqual(host["raw"], "summary: 1 plain, 0 encrypted, 1 Mach-O")
+        self.assertEqual(host["checkedAt"], "2026-12-23T01:37:00.114Z")
+        self.assertEqual(phone_at, "2026-12-23T01:36:56.501Z")
         self.assertFalse(phone_only["recorded"])
         self.assertEqual(phone_only["status"], "not recorded")
 
