@@ -35,6 +35,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -468,6 +469,29 @@ def main() -> int:
     from delvek_boot import patch_help  # noqa: WPS433
 
     patch_help.start_sync(token=token, bot_root=root)
+
+    def _edit_app_post_buttons(chat_id, message_id, keyboard) -> None:
+        payload = {
+            "chat_id": chat_id,
+            "message_id": int(message_id),
+            "reply_markup": keyboard,
+        }
+        try:
+            _json_call(token, "editMessageReplyMarkup", payload)
+        except RuntimeError as exc:
+            if not _premium_rejected(str(exc)):
+                if "message is not modified" in str(exc).lower():
+                    return
+                raise
+            payload["reply_markup"] = _plain_markup(keyboard)
+            _json_call(token, "editMessageReplyMarkup", payload)
+
+    threading.Thread(
+        target=patch_help.refresh_app_post_buttons,
+        kwargs={"bot_root": root, "edit_markup": _edit_app_post_buttons},
+        name="patch-help-buttons",
+        daemon=True,
+    ).start()
     try:
         recovered = phone_decrypt.recover_ready_pulls(
             progress=lambda msg: print(msg, flush=True)

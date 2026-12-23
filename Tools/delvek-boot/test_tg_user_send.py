@@ -121,6 +121,8 @@ class TgUserSendTests(unittest.TestCase):
             self.assertEqual(kb["inline_keyboard"][0][0]["text"], "✨ Patch Help")
             self.assertEqual(kb["inline_keyboard"][0][1]["text"], "Logs")
             self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/iFetch_Bot?start=patchhelp")
+            linked = result_card_keyboard(patch_message_id=136)
+            self.assertEqual(linked["inline_keyboard"][0][0]["url"], "https://t.me/iFetch_Bot?start=ph_136")
             self.assertEqual(kb["inline_keyboard"][0][1]["callback_data"], "log:none")
             with tempfile.TemporaryDirectory() as td:
                 from delvek_boot.tgstore import load_decrypt_log, save_decrypt_log

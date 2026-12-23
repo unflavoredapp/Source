@@ -69,49 +69,37 @@ class PatchHelpTests(unittest.TestCase):
                 self.assertIsNone(patch_help.remember_channel_post("token", ipa_post, bot_root=root))
             self.assertEqual(patch_help.current_name(root), "FairDumpPatch 2.dylib")
 
-    def test_start_patchhelp_sends_the_saved_file(self) -> None:
+    def test_start_patchhelp_asks_for_an_app_post(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            source = root / "FairDumpPatch 2.dylib"
-            source.write_bytes(b"payload")
-            patch_help.remember_download(
-                root,
-                file_name="FairDumpPatch 2.dylib",
-                source=source,
-                chat_id="-1001",
-                message_id=91,
-            )
             out: list[Outgoing] = []
             bot = StoreBot(SessionBook(root / "sessions"), out.append, spawn=False, data_root=root)
             bot.handle(Incoming(9, 1, "/start patchhelp"))
-            docs = [msg for msg in out if msg.document]
-            self.assertEqual(len(docs), 1)
-            self.assertEqual(docs[0].document.read_bytes(), b"payload")
-            self.assertEqual(docs[0].text, "FairDumpPatch 2.dylib")
+            self.assertTrue(any("Tap Patch Help on the app message" in (msg.text or "") for msg in out))
+            self.assertFalse(any(msg.document for msg in out))
 
-    def test_welcome_patch_help_button_sends_the_saved_file(self) -> None:
+    def test_start_does_not_show_patch_help(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            source = root / "help.txt"
-            source.write_text("steps\n", encoding="utf-8")
-            patch_help.remember_download(
-                root,
-                file_name="help.txt",
-                source=source,
-                chat_id="-1001",
-                message_id=7,
-            )
             out: list[Outgoing] = []
             bot = StoreBot(SessionBook(root / "sessions"), out.append, spawn=False, data_root=root)
-            bot.handle_callback(Incoming(9, 1, "", callback_data="m:patchhelp", user_id=9))
-            docs = [msg for msg in out if msg.document]
-            self.assertEqual(len(docs), 1)
-            self.assertEqual(docs[0].text, "help.txt")
+            bot.handle(Incoming(9, 1, "/start"))
+            labels = [
+                btn.get("text")
+                for msg in out
+                if isinstance(msg.reply_markup, dict)
+                for row in msg.reply_markup.get("inline_keyboard") or []
+                for btn in row
+            ]
+            self.assertTrue(labels)
+            self.assertFalse(any("Patch Help" in str(label) for label in labels))
 
     def test_patch_help_button_opens_the_file_link(self) -> None:
         with mock.patch.dict(os.environ, {"STORE_BOT_PATCH_HELP_URL": ""}, clear=False):
             kb = result_card_keyboard()
             self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/iFetch_Bot?start=patchhelp")
+            linked = result_card_keyboard(patch_message_id=136)
+            self.assertEqual(linked["inline_keyboard"][0][0]["url"], "https://t.me/iFetch_Bot?start=ph_136")
 
 
 if __name__ == "__main__":
