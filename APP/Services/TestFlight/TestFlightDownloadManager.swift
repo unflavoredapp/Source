@@ -584,7 +584,16 @@ final class TestFlightDownloadManager: ObservableObject {
             || status.status.caseInsensitiveCompare("COMPLETE") == .orderedSame {
             throw TFError.malformed(status.message ?? status.status)
         }
-        let result = try await TFAPI.acceptInvite(code: trimmed, session: session, log: log)
+        var result = try await TFAPI.acceptInvite(code: trimmed, session: session, log: log)
+        if (result.appID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let joined = try await TFAPI.inviteStatus(code: trimmed, session: session, log: log)
+            result = TFInviteAcceptResult(
+                code: trimmed,
+                appName: result.appName ?? joined.appName,
+                bundleID: result.bundleID ?? joined.bundleID,
+                appID: joined.appID
+            )
+        }
         await refreshCatalog()
         return result
     }
@@ -771,20 +780,34 @@ final class TestFlightDownloadManager: ObservableObject {
         let joined = try await joinPublicInvite(code: code)
         let appID = (joined.appID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let bundle = (joined.bundleID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var resolvedID = appID
         var app = apps.first(where: {
-            (!appID.isEmpty && $0.appID == appID) || (!bundle.isEmpty && $0.bundle == bundle)
+            (!resolvedID.isEmpty && $0.appID == resolvedID) || (!bundle.isEmpty && $0.bundle == bundle)
         }) ?? apps.first(where: { $0.name == (joined.appName ?? "") })
-        if app == nil, !appID.isEmpty {
+        if app == nil {
             await refreshCatalog()
             app = apps.first(where: {
-                $0.appID == appID || (!bundle.isEmpty && $0.bundle == bundle)
-            })
+                (!resolvedID.isEmpty && $0.appID == resolvedID) || (!bundle.isEmpty && $0.bundle == bundle)
+            }) ?? apps.first(where: { $0.name == (joined.appName ?? "") })
         }
-        if app == nil, !appID.isEmpty {
+        if app == nil, let session = tfSession {
+            let raw = (try? await TFAPI.catalog(session: session, log: { [weak self] line in
+                self?.transport.logStage(line)
+            })) ?? []
+            if let hit = raw.first(where: {
+                (!resolvedID.isEmpty && $0.id == resolvedID)
+                    || (!bundle.isEmpty && $0.bundleID == bundle)
+                    || (!(joined.appName ?? "").isEmpty && $0.name == joined.appName)
+            }) {
+                resolvedID = hit.id
+                app = TestFlightApp(bundle: hit.bundleID, name: hit.name, appID: hit.id, version: hit.latestVersion)
+            }
+        }
+        if app == nil, !resolvedID.isEmpty {
             app = TestFlightApp(
                 bundle: bundle,
                 name: (joined.appName ?? "").isEmpty ? "TestFlight beta" : (joined.appName ?? "TestFlight beta"),
-                appID: appID
+                appID: resolvedID
             )
         }
         guard let app else {
@@ -1432,9 +1455,15 @@ final class TestFlightDownloadManager: ObservableObject {
         let kept = list.filter { app in
             guard let appID = app.appID, let detail = details[appID] else { return false }
             let builds = detail.platformBuilds ?? []
-            return builds.contains { $0.platform.lowercased().contains("ios") }
+            return builds.contains { build in
+                let platform = build.platform.lowercased()
+                return platform.contains("ios")
+                    || platform.contains("tv")
+                    || platform == "xros"
+                    || platform.contains("vision")
+            }
         }
-        transport.logStage("availability: \(kept.count)/\(list.count) apps have an iOS build")
+        transport.logStage("availability: \(kept.count)/\(list.count) apps have a downloadable build")
         return kept
     }
 

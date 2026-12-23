@@ -760,8 +760,10 @@ public enum TFAPI {
         let name = firstString(in: app, keys: ["name", "appName"])
             ?? firstString(in: payload, keys: ["name", "appName"])
         let bundle = firstString(in: app, keys: ["bundleId", "bundleID"])
+            ?? firstString(in: payload, keys: ["bundleId", "bundleID"])
         let appID = firstString(in: app, keys: ["adamId", "appId", "id"])
-        log("invite \(code): status=\(status.isEmpty ? "-" : status) name=\(name ?? "-")")
+            ?? firstString(in: payload, keys: ["adamId", "appId"])
+        log("invite \(code): status=\(status.isEmpty ? "-" : status) name=\(name ?? "-") id=\(appID ?? "-")")
         return TFInviteStatus(
             code: code,
             status: status,
