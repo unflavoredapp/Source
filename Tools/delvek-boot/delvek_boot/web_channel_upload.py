@@ -226,7 +226,7 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
     if lock:
         lock.acquire()
     try:
-        cached = channel_cache.lookup(adam, version, root=root) if adam and version else None
+        cached = tg_user_send.posted_channel_cache(adam, version, root=root) if adam and version else None
         if cached:
             return {
                 "status": "cached",

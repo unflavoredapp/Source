@@ -143,6 +143,21 @@ def store(
     return row
 
 
+def drop(adam: str, version: str, *, root: Path | None = None) -> bool:
+    """Forget a cached channel post so the next decrypt uploads it again."""
+    key = cache_key(adam, version)
+    identity, _, ver = key.partition("|")
+    if not identity or not ver:
+        return False
+    with _LOCK:
+        data = _load(root)
+        if key not in data["items"]:
+            return False
+        del data["items"][key]
+        _write(data, root)
+    return True
+
+
 def bump_hit(adam: str, version: str, *, root: Path | None = None) -> None:
     key = cache_key(adam, version)
     with _LOCK:

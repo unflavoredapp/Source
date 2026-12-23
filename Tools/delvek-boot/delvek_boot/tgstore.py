@@ -2933,7 +2933,7 @@ class StoreBot:
         country: str = "",
     ) -> bool:
         """If this adam+version is already on the channel, copy it and return True."""
-        cached = channel_cache.lookup(adam, version, root=self.data_root)
+        cached = tg_user_send.posted_channel_cache(adam, version, root=self.data_root)
         if not cached:
             return False
         app_name = str(card.get("trackName") or cached.get("trackName") or "").strip()
@@ -3109,7 +3109,7 @@ class StoreBot:
                 if upload_guard:
                     upload_guard.acquire()
                 try:
-                    cached = channel_cache.lookup(adam, version, root=self.data_root) if adam and version else None
+                    cached = tg_user_send.posted_channel_cache(adam, version, root=self.data_root) if adam and version else None
                     if cached:
                         channel_cache.bump_hit(adam, version, root=self.data_root)
                         self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), card_caption, keyboard)
