@@ -73,7 +73,8 @@
   }
   function storeIconOf(app) {
     var icon = String((app && app.icon) || "");
-    return icon.indexOf("https://") === 0 ? icon : "";
+    if (icon.indexOf("https://") === 0 || icon.indexOf("/api/app/version-icon?") === 0) return icon;
+    return "";
   }
   function iconOf(app) {
     return storeIconOf(app) || "/ipalore-icon.png";
@@ -401,8 +402,9 @@
     }) : [];
     var wash = (Array.isArray(app.screenshots) && app.screenshots[0]) || iconOf(app);
     var file = safeFile(app.file);
-    var store = String(app.storeUrl || "");
+    var store = String(app.storeUrl || app.testflightInvite || "");
     if (store.indexOf("https://") !== 0) store = "";
+    var storeName = store.indexOf("testflight.apple.com/join/") !== -1 ? "TestFlight" : "Apple";
     var compat = app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS";
     root.innerHTML =
       "<section class=\"banner\">" +
@@ -441,7 +443,7 @@
       "<div class=\"facts\">" +
         "<div class=\"fact\"><b>REGIONS</b><strong>US</strong><span>App Store</span></div>" +
         "<div class=\"fact\"><b>SIZE</b><strong id=\"detailSize\">" + esc(mb(app.size || app.storeSize)) + "</strong><span>MB</span></div>" +
-        "<div class=\"fact\"><b>STORE</b><strong>Apple</strong>" +
+        "<div class=\"fact\"><b>STORE</b><strong>" + storeName + "</strong>" +
           (store ? "<a class=\"fact-link\" href=\"" + esc(store) + "\" rel=\"noopener\">" + uiIcon("open") + "<span>Link</span></a>" : "<span>Link</span>") +
         "</div>" +
       "</div>" +

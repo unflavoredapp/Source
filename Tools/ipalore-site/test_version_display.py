@@ -10,6 +10,7 @@ import unittest
 import zipfile
 import zlib
 from pathlib import Path
+from unittest import mock
 
 TMP = tempfile.TemporaryDirectory()
 TMP_PATH = Path(TMP.name)
@@ -112,6 +113,35 @@ class VersionDisplayTest(unittest.TestCase):
             self.assertEqual(app_server.version_icon_png(job), primary)
         finally:
             app_server.ARTIFACTS_DIR = previous
+
+    def test_channel_library_icon_reads_the_published_ipa(self) -> None:
+        files = TMP_PATH / "files"
+        files.mkdir(exist_ok=True)
+        channel_id = "-1004317220426_132"
+        primary = _png(36)
+        plist = plistlib.dumps({
+            "CFBundleIcons": {
+                "CFBundlePrimaryIcon": {"CFBundleIconFiles": ["iris60x60"]},
+            }
+        })
+        ipa = files / "iris.ipa"
+        with zipfile.ZipFile(ipa, "w") as archive:
+            archive.writestr("Payload/Iris.app/Info.plist", plist)
+            archive.writestr("Payload/Iris.app/iris60x60@2x.png", primary)
+        previous_root = app_server.ROOT
+        app_server.ROOT = TMP_PATH
+        try:
+            with mock.patch.object(app_server, "load_apps", return_value=[{
+                "id": channel_id,
+                "file": "/files/iris.ipa",
+            }]):
+                self.assertEqual(app_server.version_icon_png(channel_id), primary)
+                self.assertEqual(
+                    app_server._library_ipa_icon_url({"id": channel_id, "file": "/files/iris.ipa"}),
+                    "/api/app/version-icon?job=" + channel_id,
+                )
+        finally:
+            app_server.ROOT = previous_root
 
 
 if __name__ == "__main__":

@@ -181,6 +181,37 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertTrue(row["testflight"])
         self.assertEqual(app_server._library_platform(row), "iphone")
 
+    def test_testflight_row_uses_the_invite_link(self) -> None:
+        licenses = {
+            "jobs": {
+                "job_irisbeta": {
+                    "id": "job_irisbeta",
+                    "status": "completed",
+                    "meta": {
+                        "decryptVia": "testflight",
+                        "bundleId": "com.zerodivide.iris",
+                        "testflightInvite": "https://testflight.apple.com/join/CY6uMBDF",
+                    },
+                }
+            }
+        }
+        artifact = ARTIFACTS / "job_irisbeta.ipa"
+        artifact.write_bytes(b"PK" + b"\0" * 90)
+        previous = app_server.LICENSE_DB
+        previous_text = LICENSES.read_text()
+        app_server.LICENSE_DB = LICENSES
+        LICENSES.write_text(json.dumps(licenses))
+        try:
+            invite = app_server._testflight_invite_for_row({
+                "bundleId": "com.zerodivide.iris",
+                "size": artifact.stat().st_size,
+                "testflight": True,
+            })
+        finally:
+            app_server.LICENSE_DB = previous
+            LICENSES.write_text(previous_text)
+        self.assertEqual(invite, "https://testflight.apple.com/join/CY6uMBDF")
+
     def test_missing_store_lookup_is_not_repeated(self) -> None:
         cache = {}
         row = {"title": "Iris for YouTube", "bundleId": "com.zerodivide.iris", "trackId": 0}
