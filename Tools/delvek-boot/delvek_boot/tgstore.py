@@ -625,7 +625,7 @@ def store_caption_fields(adam: str, version: str, evid: str = "") -> dict[str, s
             if want_evid and row_evid == want_evid:
                 matched = raw
                 break
-            if not want_evid and want_version and row_version == want_version and matched is None:
+            if not want_evid and want_version and versions_match(row_version, want_version) and matched is None:
                 matched = raw
         if matched is None and want_version:
             for raw in rows:
@@ -634,7 +634,7 @@ def store_caption_fields(adam: str, version: str, evid: str = "") -> dict[str, s
                 row_version = str(
                     raw.get("versionString") or raw.get("version") or raw.get("bundleVersion") or ""
                 ).strip()
-                if row_version == want_version:
+                if versions_match(row_version, want_version):
                     matched = raw
                     break
     if isinstance(matched, dict):
@@ -658,7 +658,7 @@ def store_caption_fields(adam: str, version: str, evid: str = "") -> dict[str, s
             row = None
         if isinstance(row, dict):
             store_version = str(row.get("version") or "").strip()
-            if not want_version or not store_version or store_version == want_version:
+            if not want_version or not store_version or versions_match(store_version, want_version):
                 fields["release_date"] = _caption_date(
                     row.get("currentVersionReleaseDate") or row.get("releaseDate")
                 )
@@ -929,6 +929,18 @@ def load_decrypt_log(root: Path, log_id: str) -> str:
         body = rest.strip()
     fresh = fetch_device_decrypt_log(job_id) if job_id else ""
     return redact_decrypt_log(fresh or body)
+
+
+def normalize_version(value: str) -> str:
+    """Drop a leading v so catalog labels like v3.1.8 match the IPA version."""
+    text = str(value or "").strip()
+    if len(text) > 1 and text[0] in "vV" and (text[1].isdigit() or text[1] == "."):
+        return text[1:]
+    return text
+
+
+def versions_match(left: str, right: str) -> bool:
+    return bool(normalize_version(left)) and normalize_version(left) == normalize_version(right)
 
 
 def format_duration(seconds: float) -> str:
@@ -3687,6 +3699,7 @@ class StoreBot:
                         display_name=display,
                         thumb=icon_path,
                         root=self.data_root,
+                        caption=card_caption,
                     )
                     try:
                         from .channel_site import publish_file
@@ -4105,7 +4118,7 @@ class StoreBot:
             if used is None:
                 raise last_error or StoreFetchError("no storefront Apple ID could download")
             ipa_version = phone_decrypt._ipa_version(dest)
-            if ipa_version and version and ipa_version != version:
+            if ipa_version and version and not versions_match(ipa_version, version):
                 raise StoreFetchError(
                     f"Downloaded {ipa_version} but requested {version}."
                 )
