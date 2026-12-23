@@ -991,7 +991,7 @@ button.download { width: 100%; border: 0; cursor: pointer; }
 .diag-timeline li { background: #1c1c22; border-radius: 12px; padding: 10px 12px; min-width: 0; flex: 1 1 140px; }
 .diag-timeline-label { display: block; color: var(--muted); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
 .diag-timeline time { display: block; margin-top: 4px; font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-.diag-timeline-arrow { flex: 0 0 auto; background: transparent; padding: 10px 0; color: var(--muted); align-self: center; }
+.diag-timeline li.diag-timeline-arrow { flex: 0 0 auto; background: transparent; border-radius: 0; padding: 0 2px; color: var(--muted); align-self: center; }
 .diag-check { background: var(--card); border-radius: 14px; padding: 14px; margin: 0 0 12px; }
 .diag-check-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 6px; }
 .diag-check h2 { font-size: 16px; margin: 0; }
