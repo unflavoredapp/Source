@@ -181,6 +181,15 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertTrue(row["testflight"])
         self.assertEqual(app_server._library_platform(row), "iphone")
 
+    def test_missing_store_lookup_is_not_repeated(self) -> None:
+        cache = {}
+        row = {"title": "Iris for YouTube", "bundleId": "com.zerodivide.iris", "trackId": 0}
+        with mock.patch.object(app_server, "_itunes_result", return_value={}) as lookup:
+            self.assertEqual(app_server._store_for(row, cache), {})
+            self.assertEqual(app_server._store_for(row, cache), {})
+        self.assertEqual(lookup.call_count, 1)
+        self.assertTrue(cache["com.zerodivide.iris"]["miss"])
+
     def test_title_search_skips_apple_testflight_for_a_beta(self) -> None:
         payload = {
             "results": [

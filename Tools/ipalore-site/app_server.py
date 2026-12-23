@@ -324,6 +324,7 @@ def _dedupe_aliases(row: dict) -> list[str]:
 
 
 ICON_CACHE = DATA / "icon-cache.json"
+STORE_MISS_TTL_S = 6 * 3600
 WEB_LOGIN_FILE = Path(os.environ.get("IPALORE_WEB_LOGIN") or (DATA / "web-login.json"))
 AVATAR_DIR = Path(os.environ.get("IPALORE_AVATARS") or (DATA / "avatars"))
 AVATAR_TTL_S = 24 * 3600
@@ -3152,6 +3153,8 @@ def _store_for(row: dict, cache: dict) -> dict:
     if not key:
         return {}
     cached = cache.get(key)
+    if isinstance(cached, dict) and cached.get("miss") and time.time() - float(cached.get("at") or 0) < STORE_MISS_TTL_S:
+        return {}
     if isinstance(cached, dict) and (cached.get("trackId") or cached.get("genre") or cached.get("seller")) and "releaseNotes" in cached:
         cached_is_testflight = _is_apple_testflight_store(cached)
         if cached_is_testflight and not _row_is_apple_testflight(row):
@@ -3171,6 +3174,10 @@ def _store_for(row: dict, cache: dict) -> dict:
         alias = str(record.get("bundleId") or "").strip()
         if alias and alias != key:
             cache[alias] = record
+    else:
+        # A TestFlight-only app has no App Store record. Remember the miss so
+        # every library request does not wait on the same empty lookup again.
+        cache[key] = {"miss": True, "at": time.time()}
     return record
 
 
