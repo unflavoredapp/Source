@@ -2041,10 +2041,18 @@
     paint();
   }
 
+  var diagGroupOpen = { binary: true, exec: true };
+
   function closePagePopup() {
     var open = document.querySelector(".diag-modal");
     if (open) open.remove();
     document.body.classList.remove("diag-lock");
+  }
+
+  function groupToggle(key, title) {
+    var open = diagGroupOpen[key] !== false;
+    return "<button type=\"button\" class=\"diag-group-toggle\" data-group-toggle=\"" + key + "\" aria-expanded=\"" + (open ? "true" : "false") + "\">" +
+      "<span>" + esc(title) + "</span><span class=\"diag-group-state\">" + (open ? "Hide" : "Show") + "</span></button>";
   }
 
   function popupRow(label, value) {
@@ -2111,8 +2119,8 @@
               popupRow("Status", row.failed ? "fail" : "ok") +
             "</dl>" +
           "</section>" +
-          "<section class=\"diag-group diag-group-binary\">" +
-            "<h3>Binary metadata</h3>" +
+          "<section class=\"diag-group diag-group-binary" + (diagGroupOpen.binary === false ? " collapsed" : "") + "\">" +
+            groupToggle("binary", "Binary metadata") +
             "<dl class=\"diag-data\">" +
               popupRow("App", data.title || "") +
               popupRow("Version", data.version || "") +
@@ -2127,8 +2135,8 @@
               popupRow("Code signature", (slice.codeSignOff && slice.codeSignSize) ? (slice.codeSignOff + " + " + slice.codeSignSize) : "") +
             "</dl>" +
           "</section>" +
-          "<section class=\"diag-group diag-group-exec\">" +
-            "<h3>Decryption execution results</h3>" +
+          "<section class=\"diag-group diag-group-exec" + (diagGroupOpen.exec === false ? " collapsed" : "") + "\">" +
+            groupToggle("exec", "Decryption execution results") +
             "<dl class=\"diag-data\">" +
               popupRow("Mode", slice.mode || "") +
               popupRow("Signature", slice.sig || "") +
@@ -2155,6 +2163,18 @@
         "</div>" +
       "</div>";
     modal.addEventListener("click", function (event) {
+      var toggle = event.target && event.target.closest ? event.target.closest("[data-group-toggle]") : null;
+      if (toggle) {
+        var key = toggle.getAttribute("data-group-toggle") || "";
+        diagGroupOpen[key] = diagGroupOpen[key] === false;
+        var section = toggle.closest(".diag-group");
+        var open = diagGroupOpen[key] !== false;
+        if (section) section.classList.toggle("collapsed", !open);
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        var stateLabel = toggle.querySelector(".diag-group-state");
+        if (stateLabel) stateLabel.textContent = open ? "Hide" : "Show";
+        return;
+      }
       var step = event.target && event.target.getAttribute && event.target.getAttribute("data-popup-step");
       if (step) {
         var next = pages[row.index + Number(step)];
