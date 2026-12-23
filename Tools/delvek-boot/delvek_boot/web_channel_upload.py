@@ -18,7 +18,7 @@ from .tgstore import (
     fetch_app_icon,
     ipa_platform_label,
     lookup_app_card,
-    result_card_caption,
+    build_result_caption,
     result_card_keyboard,
 )
 
@@ -252,13 +252,16 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
             store_url = invite if invite.lower().startswith("http") else "https://" + invite
         elif adam and not adam.lower().startswith("tf-") and not store_url:
             store_url = f"https://apps.apple.com/app/id{adam}"
-        caption = result_card_caption(
+        caption = build_result_caption(
             bundle_id=bundle_id,
             version=version,
             min_os=str(meta.get("minimumOsVersion") or meta.get("minOs") or "").strip(),
             store_url=store_url,
             elapsed_s=_elapsed_s(job),
             platform=platform,
+            ipa=artifact,
+            adam=adam,
+            evid=str(meta.get("versionId") or meta.get("evid") or ""),
         )
         log_id = save_web_decrypt_log(root, job)
         keyboard = result_card_keyboard(store_url=store_url, log_id=log_id or job_id)

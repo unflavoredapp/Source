@@ -513,6 +513,210 @@ def ipa_platform_label(path: Path) -> str:
     return ""
 
 
+def _caption_date(value: object) -> str:
+    if hasattr(value, "strftime"):
+        try:
+            return value.strftime("%Y-%m-%d")
+        except Exception:
+            return ""
+    text = str(value or "").strip()
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        return text[:10]
+    return ""
+
+
+def _caption_id(value: object) -> str:
+    text = str(value or "").strip()
+    if text.isdigit() and text != "0":
+        return text
+    return ""
+
+
+def ipa_caption_fields(ipa: Path | None) -> dict[str, str]:
+    """Read flat card fields from a decrypted IPA."""
+    fields = {
+        "bundle_id": "",
+        "version": "",
+        "build_number": "",
+        "build_id": "",
+        "adam_id": "",
+        "expiration_date": "",
+    }
+    if ipa is None or not Path(ipa).is_file():
+        return fields
+    try:
+        with zipfile.ZipFile(ipa) as archive:
+            names = archive.namelist()
+            plist_name = next(
+                (
+                    name for name in names
+                    if name.startswith("Payload/")
+                    and name.count("/") == 2
+                    and name.endswith(".app/Info.plist")
+                ),
+                "",
+            )
+            if plist_name:
+                info = plistlib.loads(archive.read(plist_name))
+                if isinstance(info, dict):
+                    fields["bundle_id"] = str(info.get("CFBundleIdentifier") or "").strip()
+                    fields["version"] = str(info.get("CFBundleShortVersionString") or "").strip()
+                    fields["build_number"] = str(info.get("CFBundleVersion") or "").strip()
+            if "iTunesMetadata.plist" in names:
+                meta = plistlib.loads(archive.read("iTunesMetadata.plist"))
+                if isinstance(meta, dict):
+                    fields["bundle_id"] = fields["bundle_id"] or str(
+                        meta.get("softwareVersionBundleId") or meta.get("bundleId") or ""
+                    ).strip()
+                    fields["version"] = fields["version"] or str(
+                        meta.get("bundleShortVersionString") or ""
+                    ).strip()
+                    fields["build_number"] = fields["build_number"] or str(
+                        meta.get("bundleVersion") or ""
+                    ).strip()
+                    fields["build_id"] = _caption_id(meta.get("softwareVersionExternalIdentifier"))
+                    fields["adam_id"] = _caption_id(meta.get("itemId"))
+            provision = next((name for name in names if name.endswith("embedded.mobileprovision")), "")
+            if provision:
+                raw = archive.read(provision)
+                start = raw.find(b"<?xml")
+                end = raw.find(b"</plist>")
+                if start >= 0 and end > start:
+                    profile = plistlib.loads(raw[start : end + len(b"</plist>")])
+                    if isinstance(profile, dict):
+                        fields["expiration_date"] = _caption_date(profile.get("ExpirationDate"))
+    except (OSError, zipfile.BadZipFile, ValueError, plistlib.InvalidFileException, StopIteration):
+        return fields
+    return fields
+
+
+_STORE_CAPTION_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, str]]] = {}
+
+
+def store_caption_fields(adam: str, version: str, evid: str = "") -> dict[str, str]:
+    """Build ID and release date for the posted App Store version."""
+    fields = {"build_id": _caption_id(evid), "release_date": ""}
+    adam_digits = _caption_id(adam)
+    if not adam_digits:
+        return fields
+    cache_key = (adam_digits, str(version or "").strip(), fields["build_id"])
+    cached = _STORE_CAPTION_CACHE.get(cache_key)
+    if cached and time.time() - cached[0] < 600:
+        return dict(cached[1])
+
+    want_version = str(version or "").strip()
+    want_evid = fields["build_id"]
+    matched: dict | None = None
+    try:
+        from . import api
+
+        payload = api.store_versions(adam_digits, country="us")
+    except Exception:
+        payload = {}
+    rows = payload.get("versions") if isinstance(payload, dict) else None
+    if isinstance(rows, list):
+        for raw in rows:
+            if not isinstance(raw, dict):
+                continue
+            row_evid = _caption_id(raw.get("versionId") or raw.get("evid") or raw.get("externalId"))
+            row_version = str(
+                raw.get("versionString") or raw.get("version") or raw.get("bundleVersion") or ""
+            ).strip()
+            if want_evid and row_evid == want_evid:
+                matched = raw
+                break
+            if not want_evid and want_version and row_version == want_version and matched is None:
+                matched = raw
+        if matched is None and want_version:
+            for raw in rows:
+                if not isinstance(raw, dict):
+                    continue
+                row_version = str(
+                    raw.get("versionString") or raw.get("version") or raw.get("bundleVersion") or ""
+                ).strip()
+                if row_version == want_version:
+                    matched = raw
+                    break
+    if isinstance(matched, dict):
+        fields["build_id"] = fields["build_id"] or _caption_id(
+            matched.get("versionId") or matched.get("evid") or matched.get("externalId")
+        )
+        fields["release_date"] = _caption_date(
+            matched.get("releaseDate") or matched.get("createdAt") or matched.get("created_at")
+        )
+
+    if not fields["release_date"]:
+        row = None
+        try:
+            url = f"https://itunes.apple.com/lookup?id={adam_digits}&country=us"
+            with urllib.request.urlopen(url, timeout=15) as resp:
+                blob = json.loads(resp.read().decode("utf-8"))
+            results = blob.get("results") if isinstance(blob, dict) else None
+            if isinstance(results, list) and results and isinstance(results[0], dict):
+                row = results[0]
+        except Exception:
+            row = None
+        if isinstance(row, dict):
+            store_version = str(row.get("version") or "").strip()
+            if not want_version or not store_version or store_version == want_version:
+                fields["release_date"] = _caption_date(
+                    row.get("currentVersionReleaseDate") or row.get("releaseDate")
+                )
+
+    _STORE_CAPTION_CACHE[cache_key] = (time.time(), dict(fields))
+    return fields
+
+
+def local_ipa_for_message(message_id: int) -> Path | None:
+    """Return the saved channel IPA for a message, if the website copy is present."""
+    try:
+        mid = int(message_id)
+    except (TypeError, ValueError):
+        return None
+    if mid <= 0:
+        return None
+    try:
+        from .channel_site import ingest_root
+
+        root = ingest_root()
+    except Exception:
+        root = None
+    if root is None:
+        root = Path("/var/www/ipalore")
+    files = Path(root) / "files"
+    if not files.is_dir():
+        return None
+    matches = sorted(files.glob(f"*_{mid}_*.ipa"))
+    return matches[0] if matches else None
+
+
+def card_caption_fields(
+    *,
+    ipa: Path | None = None,
+    bundle_id: str = "",
+    version: str = "",
+    adam: str = "",
+    evid: str = "",
+) -> dict[str, str]:
+    """Merge IPA metadata with App Store version history."""
+    ipa_fields = ipa_caption_fields(ipa)
+    ipa_version = ipa_fields.get("version") or ""
+    shown_version = ipa_version or str(version or "").strip()
+    if shown_version == "TestFlight beta" and ipa_version:
+        shown_version = ipa_version
+    build_id = ipa_fields.get("build_id") or _caption_id(evid)
+    adam_id = ipa_fields.get("adam_id") or _caption_id(adam)
+    store = store_caption_fields(adam_id, shown_version, evid=build_id)
+    return {
+        "bundle_id": ipa_fields.get("bundle_id") or str(bundle_id or "").strip(),
+        "version": shown_version if shown_version != "TestFlight beta" else (ipa_version or shown_version),
+        "build_number": ipa_fields.get("build_number") or "",
+        "build_id": build_id or store.get("build_id") or "",
+        "release_date": store.get("release_date") or "",
+        "expiration_date": ipa_fields.get("expiration_date") or "",
+    }
+
+
 def result_card_caption(
     *,
     bundle_id: str,
@@ -523,48 +727,68 @@ def result_card_caption(
     platform: str = "",
     premium: bool = False,
     patched: bool = False,
+    build_number: str = "",
+    build_id: str = "",
+    release_date: str = "",
+    expiration_date: str = "",
 ) -> str:
-    """HTML caption matching the FastDecrypt-style IPA card.
-
-    Channel posts stay on unicode marks. Private copies can use custom emoji.
-    """
-    folder = tg_status.custom_emoji("folder") if premium else "📁"
-    gear = tg_status.custom_emoji("gear") if premium else "⚙️"
-    link = tg_status.custom_emoji("link") if premium else "🔗"
-    clock = tg_status.custom_emoji("clock") if premium else "🕐"
+    """Flat English IPA card. No emoji and no markup."""
+    del min_os, store_url, platform, premium
     lines: list[str] = []
     if bundle_id:
-        lines.append(f"{folder} <code>{bundle_id}</code>")
-    if platform == "tvOS":
-        mark = tg_status.custom_emoji("tv") if premium else "📺"
-        lines.append(f"{mark} tvOS")
-    elif platform == "visionOS":
-        mark = tg_status.custom_emoji("vision") if premium else "🥽"
-        lines.append(f"{mark} visionOS")
-    elif platform == "iPadOS":
-        mark = tg_status.custom_emoji("ipad") if premium else "📱"
-        lines.append(f"{mark} iPadOS")
-    elif platform == "watchOS":
-        mark = tg_status.custom_emoji("watch") if premium else "⌚"
-        lines.append(f"{mark} watchOS")
-    elif platform == "TestFlight":
-        lines.append("✈️ TestFlight")
-    elif platform:
-        lines.append(platform)
-    ver_bits = []
+        lines.append(f"Bundle ID: {bundle_id}")
     if version:
-        ver_bits.append(f"Version: {version}")
-    if min_os:
-        ver_bits.append(f"{min_os}+")
-    if ver_bits:
-        lines.append(f"{gear} " + " · ".join(ver_bits))
-    if store_url:
-        label = "TestFlight Link" if "testflight.apple.com/join/" in store_url.lower() else "App Store Link"
-        lines.append(f'{link} <a href="{store_url}">{label}</a>')
+        lines.append(f"Version: {version}")
+    if build_number:
+        lines.append(f"Build number: {build_number}")
+    if build_id:
+        lines.append(f"Build ID: {build_id}")
+    if release_date:
+        lines.append(f"Release date: {release_date}")
+    if expiration_date:
+        lines.append(f"Expiration date: {expiration_date}")
     if elapsed_s is not None:
-        lines.append(f"{clock} {format_duration(elapsed_s)}")
+        lines.append(f"Time: {format_duration(elapsed_s)}")
     lines.append("Patched: yes" if patched else "Patched: no")
     return "\n".join(lines)
+
+
+def build_result_caption(
+    *,
+    bundle_id: str = "",
+    version: str = "",
+    min_os: str = "",
+    store_url: str = "",
+    elapsed_s: float | None = None,
+    platform: str = "",
+    premium: bool = False,
+    patched: bool = False,
+    ipa: Path | None = None,
+    adam: str = "",
+    evid: str = "",
+) -> str:
+    """Caption for a delivered IPA, filled from the package when it is available."""
+    fields = card_caption_fields(
+        ipa=ipa,
+        bundle_id=bundle_id,
+        version=version,
+        adam=adam,
+        evid=evid,
+    )
+    return result_card_caption(
+        bundle_id=fields["bundle_id"],
+        version=fields["version"],
+        min_os=min_os,
+        store_url=store_url,
+        elapsed_s=elapsed_s,
+        platform=platform,
+        premium=premium,
+        patched=patched,
+        build_number=fields["build_number"],
+        build_id=fields["build_id"],
+        release_date=fields["release_date"],
+        expiration_date=fields["expiration_date"],
+    )
 
 
 def open_decrypt_mode() -> bool:
@@ -3136,15 +3360,18 @@ class StoreBot:
         min_os = str(card.get("minimumOsVersion") or "").strip()
         display_name = str(card.get("displayName") or "")
         platform = "tvOS" if "(tvOS)" in display_name else ("visionOS" if "(visionOS)" in display_name else "")
-        channel_caption = result_card_caption(
+        channel_caption = build_result_caption(
             bundle_id=bundle_id,
             version=version,
             min_os=min_os,
             store_url=store_url,
             platform=platform,
             patched=True,
+            ipa=dest,
+            adam=str(card.get("adamId") or ""),
+            evid=str(card.get("evid") or ""),
         )
-        user_caption = result_card_caption(
+        user_caption = build_result_caption(
             bundle_id=bundle_id,
             version=version,
             min_os=min_os,
@@ -3152,6 +3379,9 @@ class StoreBot:
             platform=platform,
             premium=True,
             patched=True,
+            ipa=dest,
+            adam=str(card.get("adamId") or ""),
+            evid=str(card.get("evid") or ""),
         )
         if size <= 49 * 1024 * 1024 or not tg_user_send.available(self.data_root):
             if size > 49 * 1024 * 1024:
@@ -3244,22 +3474,26 @@ class StoreBot:
         elapsed = max(0.0, time.time() - started_at)
         display_name = str(cached.get("displayName") or "")
         platform = "tvOS" if "(tvOS)" in display_name else ("visionOS" if "(visionOS)" in display_name else "")
-        caption = result_card_caption(
+        cached_mid = int(cached.get("messageId") or 0)
+        cached_ipa = local_ipa_for_message(cached_mid)
+        caption = build_result_caption(
             bundle_id=bundle_id,
             version=version,
             min_os=min_os,
             store_url=store_url,
             elapsed_s=elapsed,
             platform=platform,
+            ipa=cached_ipa,
+            adam=adam or str(cached.get("adamId") or ""),
+            evid=str(cached.get("evid") or ""),
         )
-        cached_mid = int(cached.get("messageId") or 0)
         keyboard = result_card_keyboard(
             store_url=store_url,
             log_id=str(cached.get("logId") or ""),
             patch_message_id=cached_mid,
         )
         self._paint_channel_post(cached.get("channelId"), cached.get("messageId"), caption, keyboard)
-        user_caption = result_card_caption(
+        user_caption = build_result_caption(
             bundle_id=bundle_id,
             version=version,
             min_os=min_os,
@@ -3267,6 +3501,9 @@ class StoreBot:
             elapsed_s=elapsed,
             platform=platform,
             premium=True,
+            ipa=cached_ipa,
+            adam=adam or str(cached.get("adamId") or ""),
+            evid=str(cached.get("evid") or ""),
         )
         user_keyboard = result_card_keyboard(
             store_url=store_url,
@@ -3390,16 +3627,19 @@ class StoreBot:
                 fallback=deliver.name,
                 platform=platform,
             )
-            card_caption = result_card_caption(
+            card_caption = build_result_caption(
                 bundle_id=bundle_id,
                 version=version,
                 min_os=min_os,
                 store_url=store_url,
                 elapsed_s=elapsed,
                 platform=platform,
+                ipa=deliver,
+                adam=adam,
+                evid=str(info.get("versionId") or info.get("evid") or ""),
             )
             keyboard = result_card_keyboard(store_url=store_url, log_id=log_id)
-            user_caption = result_card_caption(
+            user_caption = build_result_caption(
                 bundle_id=bundle_id,
                 version=version,
                 min_os=min_os,
@@ -3407,6 +3647,9 @@ class StoreBot:
                 elapsed_s=elapsed,
                 platform=platform,
                 premium=True,
+                ipa=deliver,
+                adam=adam,
+                evid=str(info.get("versionId") or info.get("evid") or ""),
             )
             user_keyboard = result_card_keyboard(store_url=store_url, log_id=log_id, premium=True)
             try:
@@ -3517,7 +3760,7 @@ class StoreBot:
             versions=versions,
             platform=platform,
         )
-        card_caption = result_card_caption(
+        card_caption = build_result_caption(
             bundle_id=bundle_id,
             version=version,
             min_os=min_os,
@@ -3525,6 +3768,9 @@ class StoreBot:
             elapsed_s=elapsed,
             platform=platform,
             premium=True,
+            ipa=deliver,
+            adam=adam,
+            evid=str(info.get("versionId") or info.get("evid") or ""),
         )
         keyboard = result_card_keyboard(store_url=store_url, log_id=log_id, premium=True)
         if icon_path and icon_path.is_file():

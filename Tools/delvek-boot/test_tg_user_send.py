@@ -15,7 +15,12 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from delvek_boot import tg_user_send  # noqa: E402
-from delvek_boot.tgstore import branded_ipa_name, result_card_caption, result_card_keyboard  # noqa: E402
+from delvek_boot.tgstore import (  # noqa: E402
+    branded_ipa_name,
+    ipa_caption_fields,
+    result_card_caption,
+    result_card_keyboard,
+)
 
 
 class TgUserSendTests(unittest.TestCase):
@@ -84,10 +89,28 @@ class TgUserSendTests(unittest.TestCase):
             min_os="15.0",
             store_url="https://apps.apple.com/app/id1",
             elapsed_s=12,
+            build_number="42",
+            build_id="262994418",
+            release_date="2026-12-08",
+            expiration_date="2027-03-08",
         )
-        self.assertIn("📁", caption)
-        self.assertIn("com.stardesk", caption)
-        self.assertIn("Version: 1.6.1 · 15.0+", caption)
+        self.assertEqual(
+            caption,
+            "\n".join(
+                [
+                    "Bundle ID: com.stardesk",
+                    "Version: 1.6.1",
+                    "Build number: 42",
+                    "Build ID: 262994418",
+                    "Release date: 2026-12-08",
+                    "Expiration date: 2027-03-08",
+                    "Time: 12s",
+                    "Patched: no",
+                ]
+            ),
+        )
+        self.assertNotIn("📁", caption)
+        self.assertNotIn("App Store Link", caption)
         tv_caption = result_card_caption(
             bundle_id="com.google.ios.youtube",
             version="4.54.01",
@@ -95,18 +118,16 @@ class TgUserSendTests(unittest.TestCase):
             store_url="",
             platform="tvOS",
         )
-        self.assertIn("tvOS", tv_caption)
-        self.assertIn("App Store Link", caption)
+        self.assertIn("Bundle ID: com.google.ios.youtube", tv_caption)
+        self.assertNotIn("tvOS", tv_caption)
         tf_caption = result_card_caption(
             bundle_id="com.example.coreview",
-            version="TestFlight beta",
+            version="1.0",
             min_os="",
             store_url="https://testflight.apple.com/join/abcd1234",
         )
-        self.assertIn("TestFlight Link", tf_caption)
-        self.assertNotIn("App Store Link", tf_caption)
-        self.assertIn("🕐", caption)
-        self.assertIn("📺 tvOS", tv_caption)
+        self.assertIn("Version: 1.0", tf_caption)
+        self.assertNotIn("TestFlight Link", tf_caption)
         self.assertIn("Patched: no", caption)
         patched_caption = result_card_caption(
             bundle_id="com.stardesk",
@@ -116,6 +137,36 @@ class TgUserSendTests(unittest.TestCase):
             patched=True,
         )
         self.assertIn("Patched: yes", patched_caption)
+
+    def test_ipa_caption_fields(self) -> None:
+        import plistlib
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ipa = Path(tmp) / "app.ipa"
+            info = {
+                "CFBundleIdentifier": "com.aoklab.fewerphotos",
+                "CFBundleShortVersionString": "3.5.6",
+                "CFBundleVersion": "7",
+            }
+            meta = {
+                "softwareVersionBundleId": "com.aoklab.fewerphotos",
+                "bundleShortVersionString": "3.5.6",
+                "bundleVersion": "7",
+                "softwareVersionExternalIdentifier": 896289177,
+                "itemId": 1583884012,
+                "releaseDate": "2022-03-05T08:00:00Z",
+            }
+            with zipfile.ZipFile(ipa, "w") as archive:
+                archive.writestr("Payload/App.app/Info.plist", plistlib.dumps(info))
+                archive.writestr("iTunesMetadata.plist", plistlib.dumps(meta))
+            fields = ipa_caption_fields(ipa)
+        self.assertEqual(fields["bundle_id"], "com.aoklab.fewerphotos")
+        self.assertEqual(fields["version"], "3.5.6")
+        self.assertEqual(fields["build_number"], "7")
+        self.assertEqual(fields["build_id"], "896289177")
+        self.assertEqual(fields["adam_id"], "1583884012")
+        self.assertEqual(fields["expiration_date"], "")
         with mock.patch.dict(
             os.environ,
             {
