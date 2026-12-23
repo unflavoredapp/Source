@@ -1013,7 +1013,7 @@ button.download { width: 100%; border: 0; cursor: pointer; }
 .diag-meta { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
 .diag-filter, .diag-pager { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
 .diag-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
-.diag-pagecell { border: 0; border-radius: 8px; padding: 8px; background: #1c1c22; color: #d1d1d6; font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: left; cursor: pointer; min-height: 64px; }
+.diag-pagecell { border: 0; border-radius: 8px; padding: 8px; background: #1c1c22; color: #d1d1d6; font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: left; cursor: pointer; min-height: 52px; }
 .diag-pagecell.fail { background: #2a1414; color: #ffb4b4; }
 .diag-link { color: var(--blue); text-decoration: none; }
 body.diag-lock { overflow: hidden; }
@@ -1057,7 +1057,7 @@ body.diag-lock { overflow: hidden; }
   .diag-meta { overflow-wrap: anywhere; }
   .diag-pages { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .diag-check-head { align-items: flex-start; }
-  .diag-pagecell { min-height: 72px; }
+  .diag-pagecell { min-height: 52px; }
   .diag-filter button, .diag-pagebtn, .diag-close { min-height: 44px; }
   .diag-modal { align-items: flex-end; padding: 0; }
   .diag-sheet { width: 100%; max-height: 88vh; border-radius: 16px 16px 0 0; }

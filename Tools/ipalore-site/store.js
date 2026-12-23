@@ -2011,11 +2011,33 @@
           acceptance.status || "not established",
           popupRow("Result", acceptance.detail || "Slice diagnostics describe decryption. Usability waits on both cryptid checks.")
         ) +
+        validationCard(
+          "phone",
+          "Phone validation",
+          "Unpacked-tree cryptid check. Packaging stops if encrypted binaries remain or plaintext verification fails.",
+          phone.status || "not recorded",
+          popupRow("Summary", phone.summary || "No unpacked-tree check is saved in this log.") +
+            popupRow("Mach-O", phone.machO == null ? "" : phone.machO) +
+            popupRow("Decrypted", phone.decrypted == null ? "" : phone.decrypted) +
+            popupRow("Encrypted remaining", phone.encryptedRemaining == null ? "" : phone.encryptedRemaining) +
+            popupRow("Entropy", phone.entropy || "") +
+            popupRow("Failures", Array.isArray(phone.failures) && phone.failures.length ? phone.failures.join(" · ") : "")
+        ) +
+        validationCard(
+          "host",
+          "Host validation",
+          "Final IPA cryptid check after upload. The job fails if any Mach-O remains encrypted.",
+          host.status || "not recorded",
+          popupRow("Summary", host.summary || "No host IPA check is saved for this decrypt.") +
+            popupRow("Plain", host.plain == null ? "" : host.plain) +
+            popupRow("Encrypted", host.encrypted == null ? "" : host.encrypted) +
+            popupRow("Mach-O", host.machO == null ? "" : host.machO)
+        ) +
         "<div class=\"diag-binaries\">" + binaries.map(function (row, index) {
           var slice0 = (row.slices && row.slices[0]) || {};
           return "<button type=\"button\" class=\"diag-binary" + (index === state.binary ? " on" : "") + "\" data-binary=\"" + index + "\">" +
             esc(row.name || "binary") +
-            "<small>" + esc(String(slice0.pagesOk || 0)) + "/" + esc(String(slice0.pagesTotal || 0)) + " slice pages · processing " + esc(row.status || "recorded") + "</small></button>";
+            "<small>" + esc(String(slice0.pagesOk || 0)) + "/" + esc(String(slice0.pagesTotal || 0)) + " slice pages · decrypt " + esc(row.status || "recorded") + "</small></button>";
         }).join("") + "</div>" +
         "<section class=\"diag-slice\">" +
           "<h2>Slice diagnostics</h2>" +
@@ -2042,36 +2064,14 @@
           "<div class=\"diag-pages\">" + (shown.length ? shown.map(function (row) {
             return "<button type=\"button\" class=\"diag-pagecell" + (row.failed ? " fail" : "") + "\" data-page-index=\"" + row.index + "\">page " + row.index +
               "<br>0x" + row.offset.toString(16) +
-              "<br>" + (row.failed ? "recorded fail kr " + row.kr : "from slice total") + "</button>";
+              (row.failed ? "<br>recorded fail kr " + row.kr : "") + "</button>";
           }).join("") : "<p class=\"hint left\">No recorded page failure in this slice.</p>") + "</div>" +
           "<div class=\"diag-pager\">" +
             "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"-1\">Previous</button>" +
             "<span class=\"hint\">Page " + (state.page + 1) + " of " + pageCount + "</span>" +
             "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"1\">Next</button>" +
           "</div>" +
-        "</section>" +
-        validationCard(
-          "phone",
-          "Phone validation",
-          "Unpacked-tree cryptid check. Packaging stops if encrypted binaries remain or plaintext verification fails.",
-          phone.status || "not recorded",
-          popupRow("Summary", phone.summary || "No unpacked-tree check is saved in this log.") +
-            popupRow("Mach-O", phone.machO == null ? "" : phone.machO) +
-            popupRow("Decrypted", phone.decrypted == null ? "" : phone.decrypted) +
-            popupRow("Encrypted remaining", phone.encryptedRemaining == null ? "" : phone.encryptedRemaining) +
-            popupRow("Entropy", phone.entropy || "") +
-            popupRow("Failures", Array.isArray(phone.failures) && phone.failures.length ? phone.failures.join(" · ") : "")
-        ) +
-        validationCard(
-          "host",
-          "Host validation",
-          "Final IPA cryptid check after upload. The job fails if any Mach-O remains encrypted.",
-          host.status || "not recorded",
-          popupRow("Summary", host.summary || "No host IPA check is saved for this decrypt.") +
-            popupRow("Plain", host.plain == null ? "" : host.plain) +
-            popupRow("Encrypted", host.encrypted == null ? "" : host.encrypted) +
-            popupRow("Mach-O", host.machO == null ? "" : host.machO)
-        );
+        "</section>";
       root.querySelectorAll("[data-binary]").forEach(function (button) {
         button.addEventListener("click", function () {
           state.binary = Number(button.getAttribute("data-binary") || 0);
