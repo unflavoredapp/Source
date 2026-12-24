@@ -822,7 +822,28 @@
       "</div>";
     var download = $("tweakDownload");
     var readyFile = "";
-    function startTweak(version) {
+    function showRepoChoices(sets, version) {
+      var line = $("tweakDylibs");
+      if (line) line.textContent = "Choose a repo set";
+      var box = document.createElement("div");
+      box.id = "tweakSets";
+      (sets || []).forEach(function (set) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "patch-ask";
+        button.textContent = (set.name || "Repo") + " · " + ((set.dylibs || []).length) + " dylibs";
+        button.addEventListener("click", function () {
+          box.remove();
+          tweaking = startTweak(version, set.id);
+          tweaking.catch(function (err) {
+            patchNotice(card, "Could not tweak this IPA", err.message || "The acquired dylibs could not be added to this version.");
+          });
+        });
+        box.appendChild(button);
+      });
+      if (line && line.parentNode) line.parentNode.appendChild(box);
+    }
+    function startTweak(version, setId) {
       return fetch("/api/app/tweak", {
         method: "POST",
         credentials: "same-origin",
@@ -830,12 +851,17 @@
         body: JSON.stringify({
           id: app.id || "",
           version: version,
-          platform: appVersionState.platform || "iphone"
+          platform: appVersionState.platform || "iphone",
+          set: setId || ""
         })
       }).then(function (res) {
-        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+        return res.json().then(function (body) { return { ok: res.ok, status: res.status, body: body }; });
       }).then(function (result) {
         var data = result.body || {};
+        if (!result.ok && data.sets && data.sets.length > 1) {
+          showRepoChoices(data.sets, version);
+          return "";
+        }
         if (!result.ok) throw new Error(data.error || "Could not tweak this IPA.");
         readyFile = data.file || "";
         if (download && readyFile) download.setAttribute("href", readyFile);
