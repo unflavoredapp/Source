@@ -152,6 +152,30 @@ class WebChannelUploadTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(sorted(row["status"] for row in results), ["cached", "uploaded"])
 
+    def test_upload_lock_blocks_another_process(self) -> None:
+        import subprocess
+        import sys
+
+        lock = channel_cache.upload_lock("1668705222", "0.9.88", root=self.root)
+        lock.acquire()
+        script = (
+            "import fcntl, sys\n"
+            "handle = open(sys.argv[1], 'a+')\n"
+            "try:\n"
+            "    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "except BlockingIOError:\n"
+            "    raise SystemExit(2)\n"
+            "raise SystemExit(0)\n"
+        )
+        lock_path = channel_cache.cache_path(self.root).parent / "channel-upload-1668705222_0.9.88.lock"
+        try:
+            blocked = subprocess.run([sys.executable, "-c", script, str(lock_path)], check=False)
+        finally:
+            lock.release()
+        self.assertEqual(blocked.returncode, 2)
+        free = subprocess.run([sys.executable, "-c", script, str(lock_path)], check=False)
+        self.assertEqual(free.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

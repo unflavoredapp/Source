@@ -3730,7 +3730,7 @@ class StoreBot:
             )
             user_keyboard = result_card_keyboard(store_url=store_url, log_id=log_id, premium=True)
             try:
-                upload_guard = channel_cache.upload_lock(adam, version) if adam and version else None
+                upload_guard = channel_cache.upload_lock(adam, version, root=self.data_root) if adam and version else None
                 if upload_guard:
                     upload_guard.acquire()
                 try:

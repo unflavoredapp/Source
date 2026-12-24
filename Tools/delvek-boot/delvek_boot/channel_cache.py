@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import threading
@@ -11,17 +12,44 @@ from typing import Any
 
 
 _LOCK = threading.Lock()
-_UPLOAD_LOCKS: dict[str, threading.Lock] = {}
+_UPLOAD_LOCKS: dict[str, "ChannelUploadLock"] = {}
 
 
-def upload_lock(adam: str, version: str) -> threading.Lock:
+class ChannelUploadLock:
+    """Cross-process lock so Telegram, Discord, and website uploads share one post."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._handle = None
+        self._thread = threading.Lock()
+
+    def acquire(self) -> None:
+        self._thread.acquire()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._handle = open(self.path, "a+", encoding="utf-8")
+        fcntl.flock(self._handle.fileno(), fcntl.LOCK_EX)
+
+    def release(self) -> None:
+        handle = self._handle
+        self._handle = None
+        if handle is not None:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                handle.close()
+        self._thread.release()
+
+
+def upload_lock(adam: str, version: str, root: Path | None = None) -> ChannelUploadLock:
     """Serialize channel posts for one app version across bot and website uploads."""
     key = cache_key(adam, version) or "unknown"
+    safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in key) or "unknown"
+    path = cache_path(root).parent / f"channel-upload-{safe}.lock"
     with _LOCK:
-        lock = _UPLOAD_LOCKS.get(key)
+        lock = _UPLOAD_LOCKS.get(str(path))
         if lock is None:
-            lock = threading.Lock()
-            _UPLOAD_LOCKS[key] = lock
+            lock = ChannelUploadLock(path)
+            _UPLOAD_LOCKS[str(path)] = lock
         return lock
 
 
