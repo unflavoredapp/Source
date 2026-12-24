@@ -117,6 +117,16 @@ export STORE_BOT_IPATOOL=~/.delvek-store-bot/bin/ipatool
 python3 Tools/delvek-boot/telegram_store_bot.py
 ```
 
+The Discord bot uses the same commands and welcome text:
+
+```bash
+export DISCORD_BOT_TOKEN=…
+export STORE_BOT_DIR=~/.delvek-store-bot
+python3 Tools/delvek-boot/discord_store_bot.py
+```
+
+`/start` shows the welcome. `/watch`, `/tv`, `/vision`, `/ipad`, `/tf`, and `/quota` match the Telegram bot. Keep the Discord token in the environment, not in the repo.
+
 **Egress proxies:** each pool Apple ID can bind a sticky `socks5://` / `http://` proxy so Store traffic is not all from the VPS IP. New accounts auto-pick the least-used proxy from `STORE_BOT_PROXIES` or `$STORE_BOT_DIR/proxies.txt`. Operator: `/proxies`, `/proxies assign`, `/setproxy email socks5://…`. On Apple lock, the bot can rotate that account to another proxy (`STORE_BOT_PROXY_ROTATE_ON_LOCK=1`, default on). Prefer residential/mobile exits.
 
 **Login safety lock:** `/addaccount` is rate-limited so a burst cannot lock the whole pool again. Defaults: require a proxy pool (`STORE_BOT_REQUIRE_PROXY=1`), min **20m** between logins, max **2/hour** and **4/day**. See `/safetylock`. Override only via env (`STORE_BOT_LOGIN_SAFETY=0`, `STORE_BOT_REQUIRE_PROXY=0`, etc.).
