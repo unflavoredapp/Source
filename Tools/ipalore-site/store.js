@@ -672,54 +672,122 @@
     button.addEventListener("click", function () { requestPatch(app); });
   }
 
+  function versionIsDecrypted(row, app) {
+    if (!row) return false;
+    var quota = appVersionState.quota || {};
+    var requests = quota.requests || [];
+    var mine = requests.filter(function (item) {
+      return String(item.versionId || "") === String(row.versionId || "")
+        && downloadPlatform(item.platform) === downloadPlatform(appVersionState.platform);
+    })[0];
+    if (mine && mine.ready && safeFile(mine.file)) return true;
+    if (row.decrypted && safeFile(row.file)) return true;
+    if (!row.versionId && safeFile(app.file) && String(row.versionString || "") === String(app.version || "")) return true;
+    return false;
+  }
+
+  function patchNotice(card, title, detail, icon) {
+    var mark = icon ? "<img class=\"patch-lock\" src=\"" + esc(icon) + "\" alt=\"\">" : "";
+    card.innerHTML = mark + "<div><strong>" + esc(title) + "</strong><p>" + esc(detail) + "</p></div>";
+  }
+
+  var decryptFirstDetail = "A patch can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Need a Patch again.";
+
+  function showDecryptFirst(card) {
+    patchNotice(card, "Decrypt this version first", decryptFirstDetail, "/icons/encrypted.png?v=2");
+  }
+
   function requestPatch(app) {
     var card = $("patchCard");
     var row = selectedVersion();
     if (!card) return;
     card.hidden = false;
-    if (!row && !appVersionState.versions.length) {
-      card.innerHTML = "<p>Loading versions.</p>";
-      var tries = 0;
-      var wait = setInterval(function () {
-        tries += 1;
-        if (selectedVersion() || tries > 20) {
-          clearInterval(wait);
-          requestPatch(app);
-        }
-      }, 250);
+    if (!row && appVersionState.versions.length) {
+      patchNotice(card, "Pick a version first", "Choose the version you want to patch from the version list.");
       return;
     }
-    if (!row) {
-      card.innerHTML = "<p>Pick a version first.</p>";
+    if (row && !versionIsDecrypted(row, app)) {
+      showDecryptFirst(card);
       return;
     }
-    card.innerHTML = "<p>Putting the patch into this IPA.</p>";
-    fetch("/api/app/patch", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: app.id || "",
-        version: row.versionString || "",
-        platform: appVersionState.platform || "iphone"
-      })
-    }).then(function (res) {
-      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
-    }).then(function (result) {
-      var data = result.body || {};
-      if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
-      var icon = data.icon || iconOf(app);
-      card.innerHTML =
-        "<img src=\"" + esc(icon) + "\" alt=\"\">" +
-        "<div><strong>" + esc(data.title || app.title || "App") + "</strong>" +
-        "<p>Version " + esc(data.version || row.versionString || "") + "</p>" +
-        (data.bundleId ? "<p>" + esc(data.bundleId) + "</p>" : "") +
-        "<p>Fixed: " + esc(data.fixed || "") + "</p>" +
-        "<p>" + esc(data.thanks || "Thanks mrzefv") + "</p>" +
-        (data.file ? "<a class=\"patch-download\" href=\"" + esc(data.file) + "\">Download patched IPA</a>" : "") +
-        "</div>";
-    }).catch(function (err) {
-      card.innerHTML = "<p>" + esc(err.message || "Could not patch this IPA.") + "</p>";
+    var versionLabel = $("detailVersion");
+    var versionText = (row && row.versionString) || (versionLabel && versionLabel.textContent) || app.version || "";
+    var icon = (row && row.icon) || iconOf(app);
+    card.innerHTML =
+      "<img src=\"" + esc(icon) + "\" alt=\"\">" +
+      "<div><strong>" + esc(app.title || "App") + "</strong>" +
+      "<p>Version " + esc(versionText) + "</p>" +
+      (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
+      "<p>Fixed: iCloud, app groups, Siri, and VPN</p>" +
+      "<p>Thanks mrzefv</p>" +
+      "<a class=\"patch-download\" href=\"#\" id=\"patchDownload\">Download patched IPA</a>" +
+      "</div>";
+    var download = $("patchDownload");
+    var readyFile = "";
+    function startPatch(version) {
+      return fetch("/api/app/patch", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: app.id || "",
+          version: version,
+          platform: appVersionState.platform || "iphone"
+        })
+      }).then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+      }).then(function (result) {
+        var data = result.body || {};
+        if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
+        readyFile = data.file || "";
+        if (download && readyFile) download.setAttribute("href", readyFile);
+        return readyFile;
+      });
+    }
+    var patching;
+    if (row) {
+      patching = startPatch(row.versionString || versionText);
+    } else {
+      patching = new Promise(function (resolve, reject) {
+        var tries = 0;
+        var wait = setInterval(function () {
+          tries += 1;
+          var ready = selectedVersion();
+          if (ready) {
+            clearInterval(wait);
+            if (!versionIsDecrypted(ready, app)) {
+              reject(new Error("decrypt-first"));
+              return;
+            }
+            startPatch(ready.versionString || versionText).then(resolve, reject);
+          } else if (tries > 40) {
+            clearInterval(wait);
+            reject(new Error("Could not patch this IPA."));
+          }
+        }, 100);
+      });
+    }
+    if (download) {
+      download.addEventListener("click", function (event) {
+        if (readyFile) return;
+        event.preventDefault();
+        patching.then(function (file) {
+          if (file) location.href = file;
+        }).catch(function (err) {
+          if (err && err.message === "decrypt-first") {
+            showDecryptFirst(card);
+            return;
+          }
+          patchNotice(card, "Could not patch this IPA", err.message || "The patch could not be added to this version.");
+        });
+      });
+    }
+    patching.catch(function (err) {
+      if (err && err.message === "decrypt-first") {
+        showDecryptFirst(card);
+        return;
+      }
+      patchNotice(card, "Could not patch this IPA", err.message || "The patch could not be added to this version.");
     });
   }
 
