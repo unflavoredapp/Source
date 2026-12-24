@@ -2265,7 +2265,8 @@
   function paintDiagnostics(data) {
     var root = $("diagnostics");
     var binaries = Array.isArray(data.binaries) ? data.binaries : [];
-    var state = { binary: 0, slice: 0, page: 0, failedOnly: false, openPage: -1 };
+    var firstWithSlices = binaries.findIndex(function (row) { return Array.isArray(row.slices) && row.slices.length; });
+    var state = { binary: firstWithSlices >= 0 ? firstWithSlices : 0, slice: 0, page: 0, failedOnly: false, openPage: -1 };
     var crumbs = $("crumbs");
     if (crumbs) {
       crumbs.innerHTML = "<a href=\"/\" aria-label=\"Home\">Home</a><span>›</span><span class=\"here\">Decrypt diagnostics</span>";
@@ -2292,50 +2293,97 @@
       }
       return rows;
     }
+    function shortName(name) {
+      var parts = String(name || "binary").split("/").filter(Boolean);
+      return parts.length ? parts[parts.length - 1] : "binary";
+    }
+    function pathHtml(name) {
+      return esc(name || "binary").replace(/\//g, "/<wbr>");
+    }
+    function statusTone(status) {
+      var value = String(status || "").toLowerCase();
+      if (value === "ok" || value === "pass") return "ok";
+      if (value.indexOf("fail") !== -1) return "fail";
+      return "plain";
+    }
+    function changeCard(label, before, after) {
+      return "<div class=\"diag-change\"><small>" + esc(label) + "</small><strong>" +
+        "<span class=\"diag-before\">" + esc(String(before)) + "</span>" +
+        "<span class=\"diag-arrow\">to</span>" +
+        "<span class=\"diag-after\">" + esc(String(after)) + "</span>" +
+        "</strong></div>";
+    }
     function paint() {
       var binary = binaries[state.binary] || { name: "binary", slices: [] };
       var slices = Array.isArray(binary.slices) ? binary.slices : [];
-      var slice = slices[state.slice] || slices[0] || {};
+      if (state.slice >= slices.length) state.slice = 0;
+      var slice = slices[state.slice] || {};
       var pages = slicePages(slice).filter(function (row) { return !state.failedOnly || row.failed; });
-      var pageSize = 48;
+      var pageSize = 60;
       var pageCount = Math.max(1, Math.ceil(pages.length / pageSize));
       if (state.page >= pageCount) state.page = pageCount - 1;
       var shown = pages.slice(state.page * pageSize, state.page * pageSize + pageSize);
+      var failedCount = slicePages(slice).filter(function (row) { return row.failed; }).length;
       root.innerHTML =
         "<h1>" + esc(data.title || "Decrypt diagnostics") + "</h1>" +
         "<p class=\"diag-summary\">" + esc(data.version || "Decrypt") + " · " + esc(String(data.pagesOk || 0)) + "/" + esc(String(data.pagesTotal || 0)) + " pages · " + esc(String(data.binaryCount || binaries.length)) + ((data.binaryCount || binaries.length) === 1 ? " binary" : " binaries") + "</p>" +
-        "<div class=\"diag-binaries\">" + binaries.map(function (row, index) {
-          var slice0 = (row.slices && row.slices[0]) || {};
-          return "<button type=\"button\" class=\"diag-binary" + (index === state.binary ? " on" : "") + "\" data-binary=\"" + index + "\">" +
-            esc(row.name || "binary") +
-            "<small>" + esc(String(slice0.pagesOk || 0)) + "/" + esc(String(slice0.pagesTotal || 0)) + " pages · " + esc(row.status || "ok") + "</small></button>";
-        }).join("") + "</div>" +
         "<section class=\"diag-slice\">" +
-          "<h2>" + esc(binary.name || "binary") + " · slice " + esc(String(slice.index || 0)) + "</h2>" +
-          "<p class=\"diag-meta\">cryptoff 0x" + Number(slice.cryptoff || 0).toString(16) +
-            " · cryptsize 0x" + Number(slice.cryptsize || 0).toString(16) +
-            " · " + esc(String(slice.pagesOk || 0)) + "/" + esc(String(slice.pagesTotal || 0)) + " pages" +
-            " · entropy " + esc(String(slice.entropyBefore || 0)) + " to " + esc(String(slice.entropyAfter || 0)) +
-            " · " + esc(String(slice.ms || 0)) + " ms · " + esc(slice.verdict || "") + "</p>" +
-          "<div class=\"diag-filter\">" +
-            "<button type=\"button\" data-filter=\"all\"" + (!state.failedOnly ? " class=\"on\"" : "") + ">All pages</button>" +
-            "<button type=\"button\" data-filter=\"failed\"" + (state.failedOnly ? " class=\"on\"" : "") + ">Failed pages</button>" +
-          "</div>" +
-          "<div class=\"diag-pages\">" + (shown.length ? shown.map(function (row) {
-            return "<button type=\"button\" class=\"diag-pagecell" + (row.failed ? " fail" : "") + "\" data-page-index=\"" + row.index + "\">page " + row.index +
-              "<br>0x" + row.offset.toString(16) +
-              "<br>" + (row.failed ? "fail kr " + row.kr : "ok") + "</button>";
-          }).join("") : "<p class=\"hint left\">No failed pages.</p>") + "</div>" +
-          "<div class=\"diag-pager\">" +
-            "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"-1\">Previous</button>" +
-            "<span class=\"hint\">Page " + (state.page + 1) + " of " + pageCount + "</span>" +
-            "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"1\">Next</button>" +
-          "</div>" +
-        "</section>";
+          "<div class=\"diag-slice-head\"><h2>" + esc(shortName(binary.name)) + "</h2>" +
+            "<span class=\"diag-pill " + statusTone(slice.verdict || binary.status) + "\">" + esc(slice.verdict || binary.status || "ok") + "</span></div>" +
+          "<p class=\"diag-path\">" + pathHtml(binary.name) + "</p>" +
+          (slices.length > 1 ? "<div class=\"diag-slices\">" + slices.map(function (item, index) {
+            return "<button type=\"button\" class=\"diag-slicebtn" + (index === state.slice ? " on" : "") + "\" data-slice=\"" + index + "\">Slice " + esc(String(item.index || index)) + "</button>";
+          }).join("") + "</div>" : "") +
+          (slices.length ? (
+            "<div class=\"diag-changes\">" +
+              changeCard("Entropy", slice.entropyBefore || 0, slice.entropyAfter || 0) +
+              changeCard("Code words", slice.codeWordsBefore === "" || slice.codeWordsBefore == null ? "0" : slice.codeWordsBefore, slice.codeWordsAfter === "" || slice.codeWordsAfter == null ? "0" : slice.codeWordsAfter) +
+              "<div class=\"diag-change\"><small>Pages</small><strong><span class=\"diag-after\">" + esc(String(slice.pagesOk || 0)) + "/" + esc(String(slice.pagesTotal || 0)) + "</span></strong></div>" +
+              "<div class=\"diag-change\"><small>Changed</small><strong><span class=\"" + (String(slice.changed) === "1" ? "diag-after" : "diag-plain") + "\">" + (String(slice.changed) === "1" ? "Yes" : "No") + "</span></strong></div>" +
+            "</div>" +
+            "<p class=\"diag-meta\">cryptoff 0x" + Number(slice.cryptoff || 0).toString(16) +
+              " · cryptsize 0x" + Number(slice.cryptsize || 0).toString(16) +
+              " · " + esc(String(slice.ms || 0)) + " ms</p>" +
+            "<div class=\"diag-filter\">" +
+              "<button type=\"button\" data-filter=\"all\"" + (!state.failedOnly ? " class=\"on\"" : "") + ">All pages</button>" +
+              "<button type=\"button\" data-filter=\"failed\"" + (state.failedOnly ? " class=\"on fail\"" : "") + ">Failed pages" + (failedCount ? " · " + failedCount : "") + "</button>" +
+            "</div>" +
+            "<div class=\"diag-legend\"><span class=\"ok\">Decrypted</span><span class=\"fail\">Failed</span></div>" +
+            "<div class=\"diag-pages\">" + (shown.length ? shown.map(function (row) {
+              return "<button type=\"button\" class=\"diag-pagecell " + (row.failed ? "fail" : "ok") + "\" data-page-index=\"" + row.index + "\" aria-label=\"Page " + row.index + ", " + (row.failed ? "failed" : "decrypted") + ", offset 0x" + row.offset.toString(16) + "\">" + row.index + "</button>";
+            }).join("") : "<p class=\"hint left\">" + (state.failedOnly ? "No failed pages." : "No pages in this slice.") + "</p>") + "</div>" +
+            "<div class=\"diag-pager\">" +
+              "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"-1\"" + (state.page <= 0 ? " disabled" : "") + ">Previous</button>" +
+              "<span class=\"hint\">Page " + (state.page + 1) + " of " + pageCount + "</span>" +
+              "<button type=\"button\" class=\"diag-pagebtn\" data-page-step=\"1\"" + (state.page >= pageCount - 1 ? " disabled" : "") + ">Next</button>" +
+            "</div>"
+          ) : "<p class=\"hint left\">No encrypted slices in this binary.</p>") +
+        "</section>" +
+        "<div class=\"diag-binaries\">" + binaries.map(function (row, index) {
+          var rowSlices = Array.isArray(row.slices) ? row.slices : [];
+          var pagesOk = 0;
+          var pagesTotal = 0;
+          rowSlices.forEach(function (item) {
+            pagesOk += Number(item.pagesOk || 0);
+            pagesTotal += Number(item.pagesTotal || 0);
+          });
+          var tone = statusTone(row.status);
+          return "<button type=\"button\" class=\"diag-binary" + (index === state.binary ? " on" : "") + "\" data-binary=\"" + index + "\">" +
+            "<span class=\"diag-binary-top\"><span class=\"diag-binary-name\">" + esc(shortName(row.name)) + "</span>" +
+            "<span class=\"diag-pill " + tone + "\">" + esc(row.status || "ok") + "</span></span>" +
+            "<small>" + esc(String(pagesOk)) + "/" + esc(String(pagesTotal)) + " pages · " + esc(String(rowSlices.length)) + (rowSlices.length === 1 ? " slice" : " slices") + "</small></button>";
+        }).join("") + "</div>";
       root.querySelectorAll("[data-binary]").forEach(function (button) {
         button.addEventListener("click", function () {
           state.binary = Number(button.getAttribute("data-binary") || 0);
           state.slice = 0;
+          state.page = 0;
+          paint();
+        });
+      });
+      root.querySelectorAll("[data-slice]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          state.slice = Number(button.getAttribute("data-slice") || 0);
           state.page = 0;
           paint();
         });
@@ -2349,6 +2397,7 @@
       });
       root.querySelectorAll("[data-page-step]").forEach(function (button) {
         button.addEventListener("click", function () {
+          if (button.disabled) return;
           state.page = Math.max(0, Math.min(pageCount - 1, state.page + Number(button.getAttribute("data-page-step") || 0)));
           paint();
         });
@@ -2372,7 +2421,9 @@
 
   function popupRow(label, value) {
     if (value === "" || value === null || value === undefined) return "";
-    return "<div><dt>" + esc(label) + "</dt><dd>" + esc(String(value)) + "</dd></div>";
+    var tone = "";
+    if (label === "Entropy" || label === "Code words" || label === "Changed") tone = " class=\"diag-change-row\"";
+    return "<div" + tone + "><dt>" + esc(label) + "</dt><dd>" + esc(String(value)) + "</dd></div>";
   }
 
   function pagesForSlice(slice) {
@@ -2412,7 +2463,7 @@
         "<div class=\"diag-sheet-head\">" +
           "<div>" +
             "<h2 id=\"diagPageTitle\">Page " + esc(String(row.index)) + "</h2>" +
-            "<p class=\"diag-sheet-sub\">" + esc(binary.name || "binary") + " · slice " + esc(String(slice.index || 0)) + "</p>" +
+            "<p class=\"diag-sheet-sub\">" + esc(binary.name || "binary").replace(/\//g, "/<wbr>") + " · slice " + esc(String(slice.index || 0)) + "</p>" +
           "</div>" +
           "<span class=\"diag-status" + (row.failed ? " fail" : "") + "\">" + (row.failed ? "fail" : "ok") + "</span>" +
           "<button type=\"button\" class=\"diag-close\" aria-label=\"Close\">Close</button>" +

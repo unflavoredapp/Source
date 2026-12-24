@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 import app_server
 
@@ -47,6 +48,16 @@ class DecryptDiagnosticsTests(unittest.TestCase):
         self.assertEqual(slice_row["pagesOk"], 196)
         self.assertEqual(slice_row["firstFailKr"], 1)
         self.assertEqual(slice_row["firstFailOff"], 0x8000)
+
+    def test_page_marks_before_and_after_changes(self) -> None:
+        script = Path(__file__).with_name("store.js").read_text(encoding="utf-8")
+        css = Path(__file__).with_name("store.css").read_text(encoding="utf-8")
+        self.assertIn("diag-before", script)
+        self.assertIn("diag-after", script)
+        self.assertIn("diag-changes", script)
+        self.assertIn(".diag-before", css)
+        self.assertIn(".diag-after", css)
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", css)
 
 
 if __name__ == "__main__":
