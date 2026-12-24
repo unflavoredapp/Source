@@ -51,6 +51,8 @@ class DylibLibraryTest(unittest.TestCase):
         script = Path(__file__).with_name("dylib-library.js").read_text(encoding="utf-8")
         self.assertIn('src="/dylib-library.js"', html)
         self.assertIn('value="dylibs.json"', script)
+        self.assertIn('id="file"', script)
+        self.assertIn('type="file"', script)
         self.assertIn("src.origin !== location.origin", script)
         self.assertIn("d.url.pathname.endsWith('.dylib')", script)
 

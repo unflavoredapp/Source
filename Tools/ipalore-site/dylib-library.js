@@ -7,6 +7,8 @@ body{font:16px -apple-system,system-ui,sans-serif;background:#121212;color:#eee;
   button,.dl{padding:12px 18px;border:0;border-radius:99px;background:#5289f5;color:#fff;font-size:16px;text-decoration:none}
   .card{background:#1e1e20;border-radius:12px;padding:14px;margin-top:10px;overflow-wrap:anywhere}
   .meta{color:#999;font-size:13px;margin:6px 0 12px}
+  .file{display:block;margin-top:10px;color:#999;font-size:13px}
+  #file{display:block;width:100%;margin-top:6px;box-sizing:border-box}
 </style>`);
 document.body.insertAdjacentHTML('beforeend', `
 <h1>Dylib library</h1>
@@ -14,6 +16,9 @@ document.body.insertAdjacentHTML('beforeend', `
   <input id="repo" value="dylibs.json" autocapitalize="off" autocorrect="off" required>
   <button>Import</button>
 </form>
+<label class="file">Import JSON file
+  <input id="file" type="file" accept="application/json,.json">
+</label>
 <p id="status"></p>
 <input id="filter" placeholder="Filter files..." style="width:100%;box-sizing:border-box">
 <div id="list"></div>
@@ -47,6 +52,19 @@ function render() {
     }));
 }
 
+function show(data, src) {
+  items = (data.dylibs || [])
+    .map(d => ({ ...d, url: new URL(d.url, src) }))
+    .filter(d => d.url.origin === location.origin && d.url.pathname.endsWith('.dylib'))
+    .map(d => ({
+      name: String(d.name), version: d.version || '?', size: d.size || 0,
+      license: d.license || 'No license listed',
+      digest: d.sha256 || 'No checksum available', url: d.url.href
+    }));
+  $('status').textContent = `${items.length} dylibs`;
+  render();
+}
+
 $('form').addEventListener('submit', async e => {
   e.preventDefault();
   items = [];
@@ -58,17 +76,20 @@ $('form').addEventListener('submit', async e => {
     if (src.origin !== location.origin) throw new Error('Use a JSON file hosted on this site');
     const res = await fetch(src);
     if (!res.ok) throw new Error('Server returned ' + res.status);
-    const data = await res.json();
-    items = (data.dylibs || [])
-      .map(d => ({ ...d, url: new URL(d.url, src) }))
-      .filter(d => d.url.origin === location.origin && d.url.pathname.endsWith('.dylib'))
-      .map(d => ({
-        name: String(d.name), version: d.version || '?', size: d.size || 0,
-        license: d.license || 'No license listed',
-        digest: d.sha256 || 'No checksum available', url: d.url.href
-      }));
-    $('status').textContent = `${items.length} dylibs`;
-    render();
+    show(await res.json(), src);
+  } catch (err) {
+    $('status').textContent = err.message;
+  }
+});
+
+$('file').addEventListener('change', async () => {
+  const file = $('file').files[0];
+  if (!file) return;
+  items = [];
+  render();
+  $('status').textContent = 'Loading...';
+  try {
+    show(JSON.parse(await file.text()), location.href);
   } catch (err) {
     $('status').textContent = err.message;
   }
