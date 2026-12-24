@@ -51,6 +51,27 @@ class IpaInjectTests(unittest.TestCase):
                 self.assertEqual(zin.read("Payload/App.app/Frameworks/FairDumpPatch.dylib"), b"dylib")
                 self.assertTrue(ipa_inject.macho_loads_patch(zin.read("Payload/App.app/App")))
 
+    def test_inject_ipa_dylibs_keeps_each_acquired_name(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ipa = root / "App.ipa"
+            first = root / "CrashFix.dylib"
+            second = root / "PREMiUM.dylib"
+            first.write_bytes(b"crash")
+            second.write_bytes(b"premium")
+            info = plistlib.dumps({"CFBundleExecutable": "App"})
+            with zipfile.ZipFile(ipa, "w") as zout:
+                zout.writestr("Payload/App.app/Info.plist", info)
+                zout.writestr("Payload/App.app/App", _macho_with_slack())
+            dest = root / "App-tweaked.ipa"
+            ipa_inject.inject_ipa_dylibs(ipa, [first, second], dest)
+            with zipfile.ZipFile(dest) as zin:
+                self.assertEqual(zin.read("Payload/App.app/Frameworks/CrashFix.dylib"), b"crash")
+                self.assertEqual(zin.read("Payload/App.app/Frameworks/PREMiUM.dylib"), b"premium")
+                macho = zin.read("Payload/App.app/App")
+                self.assertTrue(ipa_inject.macho_loads_patch(macho, "@rpath/CrashFix.dylib"))
+                self.assertTrue(ipa_inject.macho_loads_patch(macho, "@rpath/PREMiUM.dylib"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5674,6 +5674,57 @@ def extracted_dylib_file(token: str, name: str) -> Path | None:
     return path if path.is_file() else None
 
 
+def _folder_identity(folder: Path) -> tuple[str, str]:
+    name = ""
+    bundle = ""
+    meta_path = folder / "app.json"
+    if meta_path.is_file():
+        try:
+            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            loaded = {}
+        if isinstance(loaded, dict):
+            name = str(loaded.get("name") or "").strip()
+            bundle = str(loaded.get("bundleId") or "").strip()
+    if not name or not bundle:
+        match = re.fullmatch(r"(.+) \(([^)]+)\)", folder.name)
+        if match:
+            name = name or match.group(1).strip()
+            bundle = bundle or match.group(2).strip()
+    return name, bundle
+
+
+def acquired_dylibs_for_app(title: str, bundle_id: str) -> list[Path]:
+    want_title = str(title or "").strip().lower()
+    want_bundle = str(bundle_id or "").strip().lower()
+    if not want_title and not want_bundle:
+        return []
+    if not DYLIB_LIBRARY_DIR.is_dir():
+        return []
+    found: list[Path] = []
+    seen: set[str] = set()
+    for folder in sorted(DYLIB_LIBRARY_DIR.iterdir(), key=lambda item: item.name.lower()):
+        if not folder.is_dir():
+            continue
+        folder_name, folder_bundle = _folder_identity(folder)
+        matched = False
+        if want_bundle and folder_bundle.lower() == want_bundle:
+            matched = True
+        elif want_title and folder_name.lower() == want_title:
+            matched = True
+        if not matched:
+            continue
+        for child in sorted(folder.iterdir(), key=lambda item: item.name.lower()):
+            if not child.is_file() or not child.name.lower().endswith(".dylib"):
+                continue
+            key = child.name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(child)
+    return found
+
+
 def dylib_library_manifest() -> dict:
     rows = []
 
@@ -5786,6 +5837,60 @@ def patch_app_version(app_id: str, version: str, platform: str = "iphone") -> tu
         "icon": icon,
         "fixed": PATCH_FIXED,
         "thanks": "Thanks mrzefv",
+        "file": f"/files/{urllib.parse.quote(dest_name)}",
+        "size": dest.stat().st_size if dest.is_file() else 0,
+    }
+
+
+def tweak_app_version(app_id: str, version: str, platform: str = "iphone") -> tuple:
+    app = _library_row(app_id)
+    if not app:
+        return 404, {"error": "That IPA is not in the library."}
+    version = str(version or "").strip()
+    if not version:
+        return 400, {"error": "Pick a version first."}
+    status, payload = app_versions_payload(app_id, None, platform)
+    if status != 200:
+        return status, payload
+    row = None
+    for item in payload.get("versions") or []:
+        if str(item.get("versionString") or "") == version or str(item.get("versionId") or "") == version:
+            row = item
+            break
+    if not row or not row.get("decrypted") or not row.get("file"):
+        return 409, {"error": "That version is not decrypted yet."}
+    source = _ipa_path_for_file(str(row.get("file") or ""))
+    if source is None:
+        return 404, {"error": "The decrypted IPA file is missing."}
+    title = str(app.get("title") or "App").strip() or "App"
+    bundle_id = str(app.get("bundleId") or "").strip()
+    dylibs = acquired_dylibs_for_app(title, bundle_id)
+    if not dylibs:
+        return 404, {"error": "No acquired dylibs for this app name or bundle ID."}
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{title}_v{row.get('versionString') or version}").strip("_") or "app"
+    dest_name = f"{safe}-tweaked.ipa"
+    dest = FILES_DIR / dest_name
+    stamp_parts = [f"{source.stat().st_mtime_ns}:{source.stat().st_size}"]
+    for dylib in dylibs:
+        stamp_parts.append(f"{dylib.name}:{dylib.stat().st_mtime_ns}:{dylib.stat().st_size}")
+    stamp = "|".join(stamp_parts)
+    stamp_path = dest.with_suffix(".stamp")
+    with PATCH_LOCK:
+        fresh = dest.is_file() and stamp_path.is_file() and stamp_path.read_text(encoding="utf-8").strip() == stamp
+        if not fresh:
+            try:
+                _load_ipa_inject().inject_ipa_dylibs(source, dylibs, dest)
+            except Exception as exc:  # noqa: BLE001 — return the inject error to the page
+                return 500, {"error": f"Could not put the acquired dylibs into this IPA: {exc}"}
+            stamp_path.write_text(stamp + "\n", encoding="utf-8")
+    icon = str(row.get("icon") or app.get("icon") or "")
+    return 200, {
+        "ok": True,
+        "title": title,
+        "version": str(row.get("versionString") or version),
+        "bundleId": bundle_id,
+        "icon": icon,
+        "dylibs": [dylib.name for dylib in dylibs],
         "file": f"/files/{urllib.parse.quote(dest_name)}",
         "size": dest.stat().st_size if dest.is_file() else 0,
     }
@@ -6095,6 +6200,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/app/patch",):
             body = self._read_json() or {}
             status, payload = patch_app_version(
+                str(body.get("id") or ""),
+                str(body.get("version") or ""),
+                str(body.get("platform") or "iphone"),
+            )
+            return self._json(status, payload)
+        if path in ("/api/app/tweak",):
+            body = self._read_json() or {}
+            status, payload = tweak_app_version(
                 str(body.get("id") or ""),
                 str(body.get("version") or ""),
                 str(body.get("platform") or "iphone"),
