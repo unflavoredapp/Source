@@ -10,6 +10,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -23,6 +24,7 @@ os.environ["IPALORE_WEB_LOGIN_SECRET"] = str(TMP_PATH / "web-login-secret")
 os.environ["IPALORE_APPROVALS"] = str(TMP_PATH / "decrypt-approvals.json")
 os.environ["IPALORE_LICENSE_DB"] = str(TMP_PATH / "licenses.json")
 os.environ["IPALORE_ARTIFACTS"] = str(TMP_PATH / "artifacts")
+os.environ["IPALORE_DYLIB_INSPECT"] = str(TMP_PATH / "dylib-inspect")
 
 import app_server  # noqa: E402
 
@@ -58,6 +60,22 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn("url.pathname.toLowerCase().endsWith('.dylib')", script)
         self.assertIn("show(data, location.href, false);", script)
         self.assertIn("loadUrl();", script)
+        self.assertIn("/api/dylibs/inspect", script)
+        self.assertIn("Open IPA", script)
+
+    def test_reads_dylibs_from_inside_an_ipa(self) -> None:
+        ipa = TMP_PATH / "sample.ipa"
+        with zipfile.ZipFile(ipa, "w") as archive:
+            archive.writestr("Payload/App.app/App", b"binary")
+            archive.writestr("Payload/App.app/Frameworks/Patch.dylib", b"dylib-bytes")
+            archive.writestr("../escape.dylib", b"nope")
+        dest = TMP_PATH / "extracted"
+        rows = app_server.extract_ipa_dylibs(ipa, dest)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["name"], "Patch.dylib")
+        self.assertEqual(rows[0]["path"], "Payload/App.app/Frameworks/Patch.dylib")
+        self.assertEqual((dest / "Patch.dylib").read_bytes(), b"dylib-bytes")
+        self.assertFalse((TMP_PATH / "escape.dylib").exists())
 
 
 class DylibLibraryHTTPTest(unittest.TestCase):

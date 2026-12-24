@@ -4,7 +4,7 @@ document.head.insertAdjacentHTML('beforeend', `<meta name="viewport" content="wi
 body{font:16px -apple-system,system-ui,sans-serif;background:#121212;color:#eee;margin:0;padding:16px}
   form{display:flex;gap:8px}
   input{flex:1;min-width:0;padding:12px;border:0;border-radius:10px;background:#2a2a2c;color:#eee;font-size:16px}
-  button,.dl{padding:12px 18px;border:0;border-radius:99px;background:#5289f5;color:#fff;font-size:16px;text-decoration:none}
+  button,.dl,.open{padding:12px 18px;border:0;border-radius:99px;background:#5289f5;color:#fff;font-size:16px;text-decoration:none}
   .card{background:#1e1e20;border-radius:12px;padding:14px;margin-top:10px;overflow-wrap:anywhere}
   .meta{color:#999;font-size:13px;margin:6px 0 12px}
   .file{display:block;margin-top:10px;color:#999;font-size:13px}
@@ -27,6 +27,7 @@ document.body.insertAdjacentHTML('beforeend', `
 const $ = id => document.getElementById(id);
 let items = [];
 let loadId = 0;
+let view = 'dylibs';
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -41,6 +42,17 @@ function render() {
     .filter(i => i.name.toLowerCase().includes(q))
     .map(i => {
       const card = el('div', '', 'card');
+      if (i.kind === 'app') {
+        const open = el('button', 'Open IPA', 'open');
+        open.type = 'button';
+        open.addEventListener('click', () => openApp(i));
+        card.append(
+          el('strong', i.name),
+          el('div', `${i.version} · ${i.size >= 1024 * 1024 ? (i.size / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(i.size / 1024)) + ' KB'}`, 'meta'),
+          open
+        );
+        return card;
+      }
       const link = el('a', 'Download', 'dl');
       link.href = i.url;
       card.append(
@@ -75,8 +87,65 @@ function collect(data) {
   return found;
 }
 
+function collectApps(data, src) {
+  const rows = Array.isArray(data) ? data : (data && Array.isArray(data.apps) ? data.apps : []);
+  return rows.flatMap(row => {
+    if (!row || typeof row !== 'object') return [];
+    const raw = row.downloadURL || row.downloadUrl || row.url;
+    if (!raw) return [];
+    let url;
+    try {
+      url = new URL(String(raw), src);
+    } catch {
+      return [];
+    }
+    const path = url.pathname.toLowerCase();
+    if (!path.endsWith('.ipa') && !url.href.toLowerCase().includes('.ipa')) return [];
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return [];
+    return [{
+      kind: 'app',
+      name: String(row.name || 'App'),
+      version: row.version || '?',
+      size: row.size || 0,
+      url: url.href
+    }];
+  });
+}
+
+async function openApp(app) {
+  const id = ++loadId;
+  $('status').textContent = 'Downloading IPA...';
+  try {
+    const res = await fetch('/api/dylibs/inspect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: app.url })
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.error || ('Server returned ' + res.status));
+    if (id !== loadId) return;
+    view = 'dylibs';
+    items = (payload.dylibs || []).map(row => ({
+      kind: 'dylib',
+      name: String(row.name),
+      version: app.version || '?',
+      size: row.size || 0,
+      license: app.name,
+      digest: row.sha256 || row.path || 'No checksum available',
+      url: row.url
+    }));
+    $('status').textContent = items.length
+      ? `${items.length} dylibs in ${app.name}`
+      : `No dylibs in ${app.name}`;
+    render();
+  } catch (err) {
+    if (id !== loadId) return;
+    $('status').textContent = err.message;
+  }
+}
+
 function show(data, src, sameSiteOnly) {
-  items = collect(data).flatMap(row => {
+  const dylibs = collect(data).flatMap(row => {
     if (!row || typeof row !== 'object') return [];
     const raw = entryUrl(row);
     if (!raw) return [];
@@ -96,10 +165,19 @@ function show(data, src, sameSiteOnly) {
       size: row.size || 0,
       license: row.license || 'No license listed',
       digest: row.sha256 || 'No checksum available',
+      kind: 'dylib',
       url: url.href
     }];
   });
-  $('status').textContent = `${items.length} dylibs`;
+  if (dylibs.length) {
+    view = 'dylibs';
+    items = dylibs;
+    $('status').textContent = `${items.length} dylibs`;
+  } else {
+    view = 'apps';
+    items = collectApps(data, src);
+    $('status').textContent = items.length ? `${items.length} ${items.length === 1 ? 'app' : 'apps'}` : '0 dylibs';
+  }
   render();
 }
 
