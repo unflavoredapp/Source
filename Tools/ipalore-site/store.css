@@ -662,6 +662,65 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
   vertical-align: -3px;
   background: url("/icons/warning.png?v=1") center / contain no-repeat;
 }
+.action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+.action-stack { margin: 10px 0 0; }
+.action-row { margin: 0; }
+.action-stack > .action-decrypt { width: 100%; margin-top: 8px; }
+.action-row .action-decrypt,
+.action-row .action-share,
+.action-row .action-status { margin: 0; align-self: center; }
+.action-row .download {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+.action-decrypt,
+.action-share,
+.action-status {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+  border: 0;
+  border-radius: 12px;
+  background: #2c2c2e;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  min-height: 48px;
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.action-decrypt,
+.action-share { cursor: pointer; }
+.action-decrypt {
+  padding: 0 14px;
+  font-size: 16px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.action-status {
+  color: #d1d1d6;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 0 12px;
+}
+.action-share {
+  flex: 0 0 48px;
+  width: 48px;
+  padding: 0;
+}
+.action-decrypt:disabled { opacity: 0.6; }
 .download {
   display: flex;
   align-items: center;
@@ -1020,6 +1079,7 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
 .app-versions { margin-top: 8px; padding: 0 var(--pad); }
 .app-versions .download, .app-versions .hint, .app-versions .decrypt-ready { margin-left: 0; margin-right: 0; }
 .app-versions .download { margin-top: 14px; width: 100%; }
+.app-versions .action-row .download { margin-top: 0; width: auto; flex: 1 1 auto; }
 button.download { width: 100%; border: 0; cursor: pointer; }
 .app-versions { margin-top: 12px; }
 .decrypt-run { margin-top: 22px; }
