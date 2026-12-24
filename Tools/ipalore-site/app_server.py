@@ -5406,7 +5406,7 @@ def patch_app_version(app_id: str, version: str, platform: str = "iphone") -> tu
         if str(item.get("versionString") or "") == version or str(item.get("versionId") or "") == version:
             row = item
             break
-    if not row or not row.get("file"):
+    if not row or not row.get("decrypted") or not row.get("file"):
         return 409, {"error": "That version is not decrypted yet."}
     source = _ipa_path_for_file(str(row.get("file") or ""))
     if source is None:
