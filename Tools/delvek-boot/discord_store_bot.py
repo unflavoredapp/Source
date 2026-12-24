@@ -13,10 +13,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import shutil
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -31,7 +34,7 @@ API = "https://discord.com/api/v10"
 DISCORD_ID_FLAG = 1 << 62
 USER_AGENT = "FairDumpDiscordBot (https://fairdump.com, 1.0)"
 INTENTS = 1 | 512 | 4096 | 32768  # guilds, guild messages, DMs, message content
-MAX_UPLOAD = 25 * 1024 * 1024
+MAX_UPLOAD = 20 * 1024 * 1024
 
 PUBLIC_COMMANDS = [
     ("start", "Show how to decrypt an app"),
@@ -103,6 +106,93 @@ def _retry_after(detail: str, headers) -> float:
     if wait <= 0:
         wait = 1.0
     return min(max(wait, 0.2), 5.0)
+
+
+def _temp_download_allowed(path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    if not resolved.is_file():
+        return False
+    roots = [
+        Path(os.environ.get("STORE_BOT_DIR") or "/var/lib/ipalore-store-bot"),
+        Path("/var/www/ipalore/files"),
+        Path("/opt/unl-license-api/data"),
+        Path(os.environ.get("IPALORE_TEMP_DOWNLOADS") or "/var/lib/ipalore/temp-downloads"),
+    ]
+    for root in roots:
+        try:
+            resolved.relative_to(root.resolve())
+            return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def _publish_temp_download_locally(path: Path) -> str:
+    if not _temp_download_allowed(path):
+        raise RuntimeError("That file cannot be published.")
+    source = path.resolve()
+    token = secrets.token_urlsafe(18)
+    filename = source.name.replace('"', "") or "app.ipa"
+    folder = Path(os.environ.get("IPALORE_TEMP_DOWNLOADS") or "/var/lib/ipalore/temp-downloads") / token
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, folder / filename)
+    expires = time.time() + 300
+    (folder / "meta.json").write_text(
+        json.dumps({"filename": filename, "expires": expires}) + "\n",
+        encoding="utf-8",
+    )
+    try:
+        shutil.chown(folder, user="www-data", group="www-data")
+        shutil.chown(folder / filename, user="www-data", group="www-data")
+        shutil.chown(folder / "meta.json", user="www-data", group="www-data")
+    except (LookupError, OSError, PermissionError):
+        pass
+    quoted = urllib.parse.quote(filename)
+    return f"https://fairdump.com/t/{token}/{quoted}"
+
+
+def _publish_temp_download_api(path: Path) -> str:
+    payload = json.dumps({"path": str(path)}).encode()
+    req = urllib.request.Request(
+        "http://127.0.0.1:8787/api/temp-download",
+        data=payload,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=180) as res:
+            data = json.loads(res.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode()[:300]
+        except Exception:
+            detail = ""
+        raise RuntimeError(f"HTTP {exc.code} {detail}".strip()) from exc
+    url = str((data or {}).get("url") or "").strip()
+    if not url:
+        raise RuntimeError("Temporary download URL missing")
+    return url
+
+
+def publish_temp_download(path: Path) -> str:
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            return _publish_temp_download_api(path)
+        except Exception as exc:
+            last_error = exc
+            print(f"temp download api failed ({attempt + 1}/3) for {path}: {exc}", flush=True)
+            time.sleep(0.4)
+    try:
+        url = _publish_temp_download_locally(path)
+    except Exception as exc:
+        raise RuntimeError(f"Temporary download failed: {last_error}; local publish failed: {exc}") from exc
+    print(f"temp download hosted locally for {path.name}", flush=True)
+    return url
 
 
 def _copied_ipa(message_id: int) -> Path | None:
@@ -213,7 +303,12 @@ class DiscordBridge:
             if path.stat().st_size <= MAX_UPLOAD:
                 sent = self.api.upload(channel_id, text or path.name, path, components)
                 return _message_id(sent)
-            text = (text + "\n" if text else "") + f"{path.name} is too large for Discord."
+            try:
+                link = publish_temp_download(path)
+                text = (text + "\n" if text else "") + f"Download, expires in 5 minutes:\n{link}"
+            except Exception as exc:
+                print(f"temp download failed for {path}: {exc}", flush=True)
+                text = (text + "\n" if text else "") + f"{path.name} is too large for Discord."
         body = {"content": (text or " ")[:2000], "components": components}
         if msg.edit_message_id:
             try:
@@ -255,6 +350,33 @@ class DiscordBridge:
             callback_data=custom_id,
             callback_query_id=custom_id,
         ))
+
+
+def _temp_download_self_test(root: Path) -> None:
+    probe = root / "temp-download-self-test.ipa"
+    token = ""
+    try:
+        probe.write_bytes(b"fairdump-temp-download-self-test")
+        url = publish_temp_download(probe)
+        parts = urllib.parse.urlparse(url).path.strip("/").split("/")
+        if len(parts) != 3 or parts[0] != "t":
+            raise RuntimeError("self test URL was not a temporary download")
+        token = parts[1]
+        local = f"http://127.0.0.1:8787/t/{token}/{parts[2]}"
+        with urllib.request.urlopen(local, timeout=30) as res:
+            body = res.read()
+        if body != b"fairdump-temp-download-self-test":
+            raise RuntimeError("self test download did not match")
+        print("temp download ready", flush=True)
+    except Exception as exc:
+        print(f"temp download self test failed: {exc}", flush=True)
+    finally:
+        probe.unlink(missing_ok=True)
+        if token:
+            shutil.rmtree(
+                Path(os.environ.get("IPALORE_TEMP_DOWNLOADS") or "/var/lib/ipalore/temp-downloads") / token,
+                ignore_errors=True,
+            )
 
 
 def _admin_ids(api: DiscordAPI) -> set[int]:
@@ -316,6 +438,7 @@ def run() -> None:
         _register_commands(api, app_id)
     except RuntimeError as exc:
         print(f"slash commands: {exc}", flush=True)
+    _temp_download_self_test(root)
 
     book = SessionBook(root / "discord-sessions")
     bridge_holder: dict[str, DiscordBridge] = {}

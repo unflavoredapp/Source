@@ -6069,6 +6069,114 @@ def tweak_app_version(app_id: str, version: str, platform: str = "iphone", repo_
     }
 
 
+TEMP_DOWNLOAD_DIR = Path(os.environ.get("IPALORE_TEMP_DOWNLOADS") or "/var/lib/ipalore/temp-downloads")
+TEMP_DOWNLOAD_TTL_S = int(os.environ.get("IPALORE_TEMP_DOWNLOAD_TTL") or "300")
+TEMP_DOWNLOAD_PUBLIC = (os.environ.get("IPALORE_PUBLIC_BASE") or "https://fairdump.com").rstrip("/")
+_TEMP_DOWNLOAD_ACTIVE: dict[str, int] = {}
+_TEMP_DOWNLOAD_LOCK = threading.Lock()
+_TEMP_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+def _temp_download_roots() -> list[Path]:
+    roots = [
+        Path(os.environ.get("STORE_BOT_DIR") or "/var/lib/ipalore-store-bot"),
+        FILES_DIR,
+        Path(os.environ.get("IPALORE_ARTIFACTS") or "/opt/unl-license-api/data"),
+        TEMP_DOWNLOAD_DIR,
+    ]
+    extra = (os.environ.get("IPALORE_TEMP_DOWNLOAD_ROOTS") or "").strip()
+    for part in extra.split(":"):
+        if part.strip():
+            roots.append(Path(part.strip()))
+    return roots
+
+
+def _allowed_temp_source(path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    if not resolved.is_file():
+        return False
+    for root in _temp_download_roots():
+        try:
+            resolved.relative_to(root.resolve())
+            return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def publish_temp_download(source: Path) -> dict:
+    if not _allowed_temp_source(source):
+        raise ValueError("That file cannot be published.")
+    token = secrets.token_urlsafe(18)
+    filename = source.name.replace('"', "") or "app.ipa"
+    folder = TEMP_DOWNLOAD_DIR / token
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / filename
+    shutil.copyfile(source, dest)
+    expires = time.time() + max(1, TEMP_DOWNLOAD_TTL_S)
+    (folder / "meta.json").write_text(
+        json.dumps({"filename": filename, "expires": expires}) + "\n",
+        encoding="utf-8",
+    )
+    quoted = urllib.parse.quote(filename)
+    return {
+        "url": f"{TEMP_DOWNLOAD_PUBLIC}/t/{token}/{quoted}",
+        "expiresIn": max(1, TEMP_DOWNLOAD_TTL_S),
+        "token": token,
+    }
+
+
+def temp_download_file(token: str, filename: str) -> Path | None:
+    if not _TEMP_TOKEN_RE.fullmatch(token or ""):
+        return None
+    folder = TEMP_DOWNLOAD_DIR / token
+    meta_path = folder / "meta.json"
+    if not meta_path.is_file():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if time.time() >= float(meta.get("expires") or 0):
+        return None
+    stored = str(meta.get("filename") or "")
+    if urllib.parse.unquote(filename) != stored:
+        return None
+    path = folder / stored
+    return path if path.is_file() else None
+
+
+def sweep_temp_downloads() -> None:
+    if not TEMP_DOWNLOAD_DIR.is_dir():
+        return
+    now = time.time()
+    for folder in list(TEMP_DOWNLOAD_DIR.iterdir()):
+        if not folder.is_dir():
+            continue
+        meta_path = folder / "meta.json"
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+            expires = float(meta.get("expires") or 0)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            expires = 0
+        with _TEMP_DOWNLOAD_LOCK:
+            busy = _TEMP_DOWNLOAD_ACTIVE.get(folder.name, 0) > 0
+        if now >= expires and not busy:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _temp_download_sweeper() -> None:
+    while True:
+        try:
+            sweep_temp_downloads()
+        except Exception:
+            pass
+        time.sleep(15)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         return
@@ -6087,6 +6195,35 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_temp_download(self, token: str, filename: str) -> None:
+        path = temp_download_file(token, filename)
+        if path is None:
+            return self._json(410, {"error": "This download link has expired."})
+        with _TEMP_DOWNLOAD_LOCK:
+            _TEMP_DOWNLOAD_ACTIVE[token] = _TEMP_DOWNLOAD_ACTIVE.get(token, 0) + 1
+        try:
+            size = path.stat().st_size
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.send_header(
+                "Content-Disposition",
+                'attachment; filename="' + path.name.replace('"', "") + '"',
+            )
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with path.open("rb") as handle:
+                shutil.copyfileobj(handle, self.wfile)
+        finally:
+            with _TEMP_DOWNLOAD_LOCK:
+                left = _TEMP_DOWNLOAD_ACTIVE.get(token, 1) - 1
+                if left > 0:
+                    _TEMP_DOWNLOAD_ACTIVE[token] = left
+                else:
+                    _TEMP_DOWNLOAD_ACTIVE.pop(token, None)
+            sweep_temp_downloads()
 
     def _read_json(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -6203,6 +6340,9 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        temp_match = re.fullmatch(r"/t/([A-Za-z0-9_-]{16,64})/([^/]+)", path or "")
+        if temp_match:
+            return self._send_temp_download(temp_match.group(1), temp_match.group(2))
         if path in ("/dylibs.json", "/api/dylibs.json"):
             return self._json(200, dylib_library_manifest())
         if path.startswith("/dylibs/") and path.lower().endswith(".dylib"):
@@ -6380,6 +6520,20 @@ class Handler(BaseHTTPRequestHandler):
                 str(body.get("platform") or "iphone"),
             )
             return self._json(status, payload)
+        if path in ("/api/temp-download",):
+            forwarded = self.headers.get("X-Forwarded-For") or self.headers.get("X-Real-IP")
+            if forwarded or self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self._json(403, {"error": "forbidden"})
+            body = self._read_json() or {}
+            try:
+                payload = publish_temp_download(Path(str(body.get("path") or "")))
+            except ValueError as exc:
+                print(f"temp download rejected: {exc}", flush=True)
+                return self._json(400, {"error": str(exc)})
+            except OSError as exc:
+                print(f"temp download failed: {exc}", flush=True)
+                return self._json(502, {"error": "Could not publish that download."})
+            return self._json(200, payload)
         if path in ("/api/app/tweak",):
             body = self._read_json() or {}
             status, payload = tweak_app_version(
@@ -6593,6 +6747,7 @@ def main() -> None:
             save_json(STATS_FILE, {"hits": 0, "visitors": []})
         if not APPS_FILE.exists():
             save_apps([])
+    threading.Thread(target=_temp_download_sweeper, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.serve_forever()
 
