@@ -226,7 +226,7 @@
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul>" +
-        "<a class=\"foot-promo\" href=\"https://github.com/unflavoredapp/imsg\" rel=\"noopener\">" +
+        "<a class=\"foot-promo\" href=\"/imsg\">" +
           "<strong>imsg</strong>" +
           "<span>iMessage from Telegram</span>" +
         "</a></div>" +

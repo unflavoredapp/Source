@@ -834,6 +834,14 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
   font-size: 12px;
   line-height: 1.45;
 }
+.imsg-page { max-width: 720px; margin: 0 auto; padding: 8px var(--pad) 28px; }
+.imsg-page h1 { margin: 8px 0 10px; font-size: 28px; font-weight: 500; }
+.imsg-page h2 { margin: 22px 0 8px; font-size: 16px; font-weight: 600; }
+.imsg-page p, .imsg-page li { color: #d1d1d6; font-size: 15px; line-height: 1.5; }
+.imsg-page p { margin: 0 0 10px; }
+.imsg-page ul { margin: 0; padding-left: 18px; }
+.imsg-page li { margin: 0 0 8px; }
+.imsg-page code { color: #f5f5f7; font-size: 13px; }
 .copy {
   grid-column: 1 / -1;
   color: #636366;
