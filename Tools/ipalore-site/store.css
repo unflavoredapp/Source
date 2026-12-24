@@ -670,7 +670,7 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
 }
 .action-stack { margin: 10px 0 0; }
 .action-row { margin: 0; }
-.action-stack .action-decrypt { width: 100%; margin-top: 8px; }
+.action-stack > .action-decrypt { width: 100%; margin-top: 8px; }
 .action-row .download {
   flex: 1 1 auto;
   width: auto;
