@@ -96,4 +96,5 @@ $('file').addEventListener('change', async () => {
 });
 
 $('filter').addEventListener('input', render);
+$('form').requestSubmit();
 })();

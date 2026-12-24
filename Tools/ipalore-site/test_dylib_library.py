@@ -55,6 +55,7 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn('type="file"', script)
         self.assertIn("src.origin !== location.origin", script)
         self.assertIn("d.url.pathname.endsWith('.dylib')", script)
+        self.assertIn("$('form').requestSubmit();", script)
 
 
 class DylibLibraryHTTPTest(unittest.TestCase):
