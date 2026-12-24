@@ -6528,8 +6528,10 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 payload = publish_temp_download(Path(str(body.get("path") or "")))
             except ValueError as exc:
+                print(f"temp download rejected: {exc}", flush=True)
                 return self._json(400, {"error": str(exc)})
-            except OSError:
+            except OSError as exc:
+                print(f"temp download failed: {exc}", flush=True)
                 return self._json(502, {"error": "Could not publish that download."})
             return self._json(200, payload)
         if path in ("/api/app/tweak",):

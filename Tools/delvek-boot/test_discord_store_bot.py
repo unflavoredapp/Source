@@ -173,6 +173,36 @@ class DiscordStoreBotTest(unittest.TestCase):
         self.assertIn("https://fairdump.com/t/abc/Spotify.ipa", (api.last_post or {}).get("content") or "")
         self.assertIn("expires in 5 minutes", (api.last_post or {}).get("content") or "")
 
+    def test_temp_download_retries_then_hosts_locally(self) -> None:
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            downloads = root / "downloads"
+            downloads.mkdir()
+            ipa = root / "Spotify.ipa"
+            ipa.write_bytes(b"spotify-ipa")
+            with mock.patch.dict(
+                "os.environ",
+                {
+                    "STORE_BOT_DIR": str(root),
+                    "IPALORE_TEMP_DOWNLOADS": str(downloads),
+                },
+            ):
+                with mock.patch.object(
+                    discord_store_bot,
+                    "_publish_temp_download_api",
+                    side_effect=RuntimeError("api down"),
+                ):
+                    with mock.patch.object(discord_store_bot.time, "sleep"):
+                        url = discord_store_bot.publish_temp_download(ipa)
+            self.assertTrue(url.startswith("https://fairdump.com/t/"))
+            self.assertTrue(url.endswith("/Spotify.ipa"))
+            hosted = list(downloads.glob("*/Spotify.ipa"))
+            self.assertEqual(len(hosted), 1)
+            self.assertEqual(hosted[0].read_bytes(), b"spotify-ipa")
+
     def test_discord_ids_do_not_collide_with_telegram_ids(self) -> None:
         self.assertNotEqual(discord_store_bot.namespaced_id(8488643900), 8488643900)
         self.assertEqual(
