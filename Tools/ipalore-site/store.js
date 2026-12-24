@@ -66,7 +66,7 @@
     });
   }
   function uiIcon(name) {
-    return "<img class=\"ui-icon\" src=\"/icons/" + esc(name) + ".png?v=1\" alt=\"\" aria-hidden=\"true\">";
+    return "<img class=\"ui-icon\" src=\"/icons/" + esc(name) + ".png?v=2\" alt=\"\" aria-hidden=\"true\">";
   }
   function downloadLink(href, label) {
     return "<a class=\"download\" href=\"" + esc(href) + "\">" + uiIcon("download") + "<span>" + esc(label) + "</span></a>";
