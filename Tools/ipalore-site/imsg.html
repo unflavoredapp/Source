@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>imsg — FairDump</title>
+  <meta name="description" content="imsg is a private Telegram bot that sends and receives iMessage.">
+  <meta name="theme-color" content="#121212">
+  <link rel="icon" href="/fairdump-icon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/fairdump-icon.png">
+  <link rel="stylesheet" href="/store.css?v=57">
+</head>
+<body data-page="imsg">
+  <header class="top">
+    <form class="find" id="searchForm" role="search">
+      <input id="searchInput" name="q" type="search" placeholder="Find apps..." aria-label="Find apps" autocomplete="off" spellcheck="false">
+      <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15zm10 2-5.2-5.2"/></svg></button>
+    </form>
+    <a class="login" href="/login" aria-label="Login"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="10" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M6.8 18.2c1.4-2.2 3.1-3.2 5.2-3.2s3.8 1 5.2 3.2"/></svg></a>
+  </header>
+  <nav class="crumbs"><a href="/" aria-label="Home"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 11.5L12 4l8 7.5V20H4zM9.5 20v-6h5v6"/></svg></a><span>›</span><span class="here">imsg</span></nav>
+  <main class="imsg-page">
+    <h1>imsg</h1>
+    <p>imsg is a private Telegram bot for iMessage. It keeps one local conversation store and sends through a connected Apple Account. Only Telegram users on the allowlist can use it. Everyone else is ignored.</p>
+
+    <h2>Send</h2>
+    <ul>
+      <li>Send text to an iMessage phone number, email address, saved alias, or group.</li>
+      <li>A link in the text is sent with a link preview.</li>
+      <li>Send a photo or file by replying to a forwarded iMessage, or by captioning the file with the destination.</li>
+      <li><code>/group</code> sends one message to a comma-separated set of handles.</li>
+      <li>A number that is not on iMessage is rejected. imsg does not fall back to SMS.</li>
+    </ul>
+
+    <h2>Receive</h2>
+    <ul>
+      <li>An incoming iMessage is forwarded to the Telegram chat, with the sender and the text.</li>
+      <li>A group message includes the group and the sender.</li>
+      <li>Photos and files on that iMessage are sent to the same Telegram chat.</li>
+      <li>Delivery and read receipts are posted back to Telegram.</li>
+    </ul>
+
+    <h2>Reply</h2>
+    <ul>
+      <li>Reply to a forwarded iMessage and the reply goes to that same person or group.</li>
+      <li>Reply with <code>/react</code>, <code>/edit</code>, or <code>/unsend</code> to react to, edit, or unsend that iMessage.</li>
+      <li>Reply with a photo or file to send it to that same destination.</li>
+    </ul>
+
+    <h2>Chats and access</h2>
+    <ul>
+      <li><code>/alias</code> saves a short name for a phone number, email, or group. <code>/aliases</code> lists them.</li>
+      <li><code>/history</code> shows recent local messages for one chat. <code>/chats</code> lists recent chats.</li>
+      <li><code>/health</code> reports whether the iMessage session is healthy and how many registration days are left.</li>
+      <li><code>/allow</code> adds another Telegram user to the allowlist.</li>
+      <li>If setup is unhealthy, or registration is within 14 days of expiry, imsg alerts the Telegram chat.</li>
+      <li>Send <code>/start</code> to connect the Apple Account when it is not connected yet.</li>
+    </ul>
+  </main>
+  <div id="footer"></div>
+  <script src="/store.js?v=95"></script>
+</body>
+</html>

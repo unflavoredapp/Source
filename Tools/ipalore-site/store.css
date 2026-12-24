@@ -663,6 +663,18 @@ button, input { font: inherit; }
   object-fit: contain;
   background: transparent;
 }
+.patch-card p.patch-thanks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.patch-card img.mrzefv-mark {
+  width: auto;
+  height: 22px;
+  border-radius: 0;
+  object-fit: contain;
+  background: transparent;
+}
 .patch-card strong { display: block; font-size: 16px; }
 .patch-card p { margin: 4px 0 0; color: #d1d1d6; font-size: 13px; }
 .patch-download { display: inline-block; margin-top: 8px; color: var(--blue); font-size: 14px; text-decoration: none; }
@@ -804,6 +816,32 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
 .foot ul { list-style: none; margin: 0; padding: 0; }
 .foot li { margin: 0 0 6px; }
 .foot a { text-decoration: none; }
+.foot-promo {
+  display: block;
+  margin-top: 14px;
+  text-decoration: none;
+}
+.foot-promo strong {
+  display: block;
+  color: #f5f5f7;
+  font-size: 13px;
+  font-weight: 600;
+}
+.foot-promo span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.imsg-page { max-width: 720px; margin: 0 auto; padding: 8px var(--pad) 28px; }
+.imsg-page h1 { margin: 8px 0 10px; font-size: 28px; font-weight: 500; }
+.imsg-page h2 { margin: 22px 0 8px; font-size: 16px; font-weight: 600; }
+.imsg-page p, .imsg-page li { color: #d1d1d6; font-size: 15px; line-height: 1.5; }
+.imsg-page p { margin: 0 0 10px; }
+.imsg-page ul { margin: 0; padding-left: 18px; }
+.imsg-page li { margin: 0 0 8px; }
+.imsg-page code { color: #f5f5f7; font-size: 13px; }
 .copy {
   grid-column: 1 / -1;
   color: #636366;

@@ -121,6 +121,9 @@
     location = /request {
         try_files /request.html =404;
     }
+    location = /imsg {
+        try_files /imsg.html =404;
+    }
     location = /library {
         try_files /library.html =404;
     }

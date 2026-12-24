@@ -225,7 +225,11 @@
           "<li><a href=\"/request\">Request decrypt</a></li>" +
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
-        "</ul></div>" +
+        "</ul>" +
+        "<a class=\"foot-promo\" href=\"/imsg\">" +
+          "<strong>imsg</strong>" +
+          "<span>iMessage from Telegram</span>" +
+        "</a></div>" +
         "<p class=\"copy\">© " + new Date().getFullYear() + " FairDump. All rights reserved.</p>" +
       "</footer>"
     );
@@ -719,7 +723,7 @@
       "<p>Version " + esc(versionText) + "</p>" +
       (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
       "<p>Fixed: iCloud, app groups, Siri, and VPN</p>" +
-      "<p>Thanks mrzefv</p>" +
+      "<p class=\"patch-thanks\"><img class=\"mrzefv-mark\" src=\"/icons/mrzefv.png?v=1\" alt=\"\"> by MrZEfv</p>" +
       "<a class=\"patch-download\" href=\"#\" id=\"patchDownload\">Download patched IPA</a>" +
       "</div>";
     var download = $("patchDownload");
@@ -2017,7 +2021,7 @@
       if (page === "home") renderHome();
       else if (page === "apps") renderApps();
       else if (page === "app") renderApp();
-      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem") paintFooter(apps);
+      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg") paintFooter(apps);
     }).catch(function () {
       var empty = $("empty") || $("recent");
       if (empty) empty.textContent = "Library unavailable.";
