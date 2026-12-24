@@ -693,8 +693,19 @@
       card.innerHTML = "<p>Pick a version first.</p>";
       return;
     }
-    card.innerHTML = "<p>Putting the patch into this IPA.</p>";
-    fetch("/api/app/patch", {
+    var icon = row.icon || iconOf(app);
+    card.innerHTML =
+      "<img src=\"" + esc(icon) + "\" alt=\"\">" +
+      "<div><strong>" + esc(app.title || "App") + "</strong>" +
+      "<p>Version " + esc(row.versionString || "") + "</p>" +
+      (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
+      "<p>Fixed: iCloud, app groups, Siri, and VPN</p>" +
+      "<p>Thanks mrzefv</p>" +
+      "<a class=\"patch-download\" href=\"#\" id=\"patchDownload\">Download patched IPA</a>" +
+      "</div>";
+    var download = $("patchDownload");
+    var readyFile = "";
+    var patching = fetch("/api/app/patch", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -708,17 +719,22 @@
     }).then(function (result) {
       var data = result.body || {};
       if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
-      var icon = data.icon || iconOf(app);
-      card.innerHTML =
-        "<img src=\"" + esc(icon) + "\" alt=\"\">" +
-        "<div><strong>" + esc(data.title || app.title || "App") + "</strong>" +
-        "<p>Version " + esc(data.version || row.versionString || "") + "</p>" +
-        (data.bundleId ? "<p>" + esc(data.bundleId) + "</p>" : "") +
-        "<p>Fixed: " + esc(data.fixed || "") + "</p>" +
-        "<p>" + esc(data.thanks || "Thanks mrzefv") + "</p>" +
-        (data.file ? "<a class=\"patch-download\" href=\"" + esc(data.file) + "\">Download patched IPA</a>" : "") +
-        "</div>";
-    }).catch(function (err) {
+      readyFile = data.file || "";
+      if (download && readyFile) download.setAttribute("href", readyFile);
+      return readyFile;
+    });
+    if (download) {
+      download.addEventListener("click", function (event) {
+        if (readyFile) return;
+        event.preventDefault();
+        patching.then(function (file) {
+          if (file) location.href = file;
+        }).catch(function (err) {
+          card.innerHTML = "<p>" + esc(err.message || "Could not patch this IPA.") + "</p>";
+        });
+      });
+    }
+    patching.catch(function (err) {
       card.innerHTML = "<p>" + esc(err.message || "Could not patch this IPA.") + "</p>";
     });
   }
