@@ -54,6 +54,16 @@ class TempDownloadTest(unittest.TestCase):
         with urllib.request.urlopen(self.base + f"/t/{token}/Spotify.ipa") as res:
             self.assertEqual(res.read(), b"spotify-ipa")
             self.assertIn("Spotify.ipa", res.headers.get("Content-Disposition", ""))
+            self.assertEqual(res.headers.get("Accept-Ranges"), "bytes")
+        self.assertEqual(ipa.stat().st_ino, (DOWNLOADS / token / "Spotify.ipa").stat().st_ino)
+        ranged = urllib.request.Request(
+            self.base + f"/t/{token}/Spotify.ipa",
+            headers={"Range": "bytes=0-3"},
+        )
+        with urllib.request.urlopen(ranged) as res:
+            self.assertEqual(res.status, 206)
+            self.assertEqual(res.read(), b"spot")
+            self.assertEqual(res.headers.get("Content-Range"), "bytes 0-3/11")
         time.sleep(1.1)
         app_server.sweep_temp_downloads()
         with self.assertRaises(urllib.error.HTTPError) as raised:

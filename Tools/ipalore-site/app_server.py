@@ -6107,6 +6107,36 @@ def _allowed_temp_source(path: Path) -> bool:
     return False
 
 
+def _link_or_copy(source: Path, dest: Path) -> None:
+    try:
+        os.link(source, dest)
+    except OSError:
+        shutil.copyfile(source, dest)
+
+
+def _parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
+    raw = (header or "").strip()
+    if not raw.startswith("bytes=") or "," in raw or size <= 0:
+        return None
+    spec = raw[6:].strip()
+    start_s, _, end_s = spec.partition("-")
+    try:
+        if start_s == "":
+            length = int(end_s)
+            if length <= 0:
+                return None
+            start = max(0, size - length)
+            end = size - 1
+        else:
+            start = int(start_s)
+            end = int(end_s) if end_s else size - 1
+    except ValueError:
+        return None
+    if start < 0 or end < start or start >= size:
+        return None
+    return start, min(end, size - 1)
+
+
 def publish_temp_download(source: Path) -> dict:
     if not _allowed_temp_source(source):
         raise ValueError("That file cannot be published.")
@@ -6115,7 +6145,7 @@ def publish_temp_download(source: Path) -> dict:
     folder = TEMP_DOWNLOAD_DIR / token
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / filename
-    shutil.copyfile(source, dest)
+    _link_or_copy(source, dest)
     expires = time.time() + max(1, TEMP_DOWNLOAD_TTL_S)
     (folder / "meta.json").write_text(
         json.dumps({"filename": filename, "expires": expires}) + "\n",
@@ -6204,18 +6234,49 @@ class Handler(BaseHTTPRequestHandler):
             _TEMP_DOWNLOAD_ACTIVE[token] = _TEMP_DOWNLOAD_ACTIVE.get(token, 0) + 1
         try:
             size = path.stat().st_size
-            self.send_response(200)
+            disposition = 'attachment; filename="' + path.name.replace('"', "") + '"'
+            if (self.headers.get("X-FairDump-Accel") or "").strip() == "1":
+                self.send_response(200)
+                self._cors()
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", disposition)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header(
+                    "X-Accel-Redirect",
+                    "/internal-temp/" + token + "/" + urllib.parse.quote(path.name),
+                )
+                self.end_headers()
+                return
+            chosen = _parse_byte_range(self.headers.get("Range") or "", size)
+            if (self.headers.get("Range") or "").strip() and chosen is None:
+                self.send_response(416)
+                self._cors()
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                return
+            start, end = chosen if chosen else (0, size - 1)
+            length = end - start + 1
+            self.send_response(206 if chosen else 200)
             self._cors()
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(size))
-            self.send_header(
-                "Content-Disposition",
-                'attachment; filename="' + path.name.replace('"', "") + '"',
-            )
+            self.send_header("Content-Length", str(length))
+            self.send_header("Accept-Ranges", "bytes")
+            if chosen:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Disposition", disposition)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             with path.open("rb") as handle:
-                shutil.copyfileobj(handle, self.wfile)
+                handle.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = handle.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
         finally:
             with _TEMP_DOWNLOAD_LOCK:
                 left = _TEMP_DOWNLOAD_ACTIVE.get(token, 1) - 1
