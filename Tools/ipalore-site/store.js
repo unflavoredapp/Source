@@ -2084,6 +2084,7 @@
         empty.hidden = false;
         empty.textContent = "This repo app is not a stored FairDump IPA, so its files are not listed.";
       }
+      if ($("contentsDownload")) $("contentsDownload").hidden = true;
       if (appsBox) {
         appsBox.querySelectorAll("button").forEach(function (button) {
           button.classList.toggle("on", button.getAttribute("data-import") === String(app.bundleIdentifier || app.name || ""));
@@ -2096,6 +2097,18 @@
       if (version && title.indexOf(version) < 0) title += " " + version;
       if ($("contentsTitle")) $("contentsTitle").textContent = title;
       if ($("contentsCount")) $("contentsCount").textContent = "Loading files…";
+      var download = $("contentsDownload");
+      var downloadLink = $("contentsDownloadLink");
+      var fileUrl = String(app.file || "");
+      if (download && downloadLink && fileUrl.indexOf("/files/") === 0) {
+        download.hidden = false;
+        downloadLink.href = fileUrl;
+      } else if (download) {
+        download.hidden = true;
+      }
+      if (window.matchMedia && window.matchMedia("(max-width: 720px)").matches && $("contentsTitle")) {
+        $("contentsTitle").scrollIntoView({ block: "start" });
+      }
       files = [];
       paintFiles();
       if (appsBox) {
