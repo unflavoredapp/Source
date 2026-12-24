@@ -66,7 +66,7 @@
     });
   }
   function uiIcon(name) {
-    return "<img class=\"ui-icon\" src=\"/icons/" + esc(name) + ".png?v=1\" alt=\"\" aria-hidden=\"true\">";
+    return "<img class=\"ui-icon\" src=\"/icons/" + esc(name) + ".png?v=2\" alt=\"\" aria-hidden=\"true\">";
   }
   function downloadLink(href, label) {
     return "<a class=\"download\" href=\"" + esc(href) + "\">" + uiIcon("download") + "<span>" + esc(label) + "</span></a>";
@@ -522,28 +522,16 @@
     return downloadPlatform(raw);
   }
 
-  var DEVICE_ICONS = {
-    "iPhone": "M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 15h2",
-    "iPad": "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm5 15h2",
-    "iPod": "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zm1 3h6v7H9zm3 10.2a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2z",
-    "Apple TV": "M4 6h16v10H4zm5 12h6M12 16v2",
-    "Apple Vision": "M3 10c2.2-3 5-4.5 9-4.5S18.8 7 21 10c-1.2 3.2-3.4 5-6 5-1.2 0-2.2-.6-3-1.6C11.2 14.4 10.2 15 9 15c-2.6 0-4.8-1.8-6-5z",
-    "TestFlight": "M4 12l16-7-4 14-4-5-5-2zm8 2l2 5",
-    "Apple Watch": "M9 3h6l1 3v12l-1 3H9l-1-3V6zm2 6h2"
-  };
-
   function deviceIcon(name) {
     var image = name === "iPhone" ? "iphone"
       : name === "iPad" ? "ipad"
       : name === "Apple TV" ? "appletv"
       : name === "Apple Vision" ? "vision-ok"
       : name === "Apple Watch" ? "watch"
+      : name === "TestFlight" ? "testflight"
       : "";
-    if (image) {
-      return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
-    }
-    var path = DEVICE_ICONS[name] || DEVICE_ICONS.iPhone;
-    return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"" + path + "\"/></svg></span>";
+    if (!image) return "";
+    return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
   }
 
   function deviceIcons(names) {
@@ -570,7 +558,10 @@
         : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
         : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
     );
-    var deviceHtml = uiIcon("iphone-switch") + deviceIcons(devices);
+    if (app && app.testflight && devices.indexOf("TestFlight") < 0) {
+      devices = ["TestFlight"].concat(devices);
+    }
+    var deviceHtml = deviceIcons(devices);
     if ($("deviceLine") && $("deviceLine").getAttribute("data-painted") !== deviceHtml) {
       $("deviceLine").innerHTML = deviceHtml;
       $("deviceLine").setAttribute("data-painted", deviceHtml);
@@ -604,7 +595,7 @@
 
   function paintPlatformPick(root, platform, onPick) {
     if (!root) return;
-    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", watchos: "watch", testflight: "open" };
+    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", watchos: "watch", testflight: "testflight" };
     root.querySelectorAll("button").forEach(function (button) {
       var key = button.getAttribute("data-platform") || "iphone";
       if (!button.getAttribute("data-icon") && platformIcons[key]) {
@@ -648,7 +639,7 @@
     var marks = {
       requests: ["bell", "My Requests"],
       library: ["library", "My Library"],
-      upgrade: ["sparkle", "Upgrade account"],
+      upgrade: ["sparkle", "Upgrade"],
       password: ["pen", ""],
       settings: ["flash-off", ""],
       redeem: ["download", ""]
@@ -1812,15 +1803,22 @@
         var tokenValue = $("tokenValue");
         if (tokenValue && account.libraryToken) tokenValue.textContent = account.libraryToken;
         paintFooter(apps);
+      }).catch(function () {
+        if ($("libraryEmpty")) {
+          $("libraryEmpty").hidden = false;
+          $("libraryEmpty").textContent = "Could not load your library.";
+        }
       });
     });
     var tokenBtn = $("tokenBtn");
     if (tokenBtn) {
       tokenBtn.addEventListener("click", function () {
         fetch("/api/account/token", { method: "POST", credentials: "same-origin" })
-          .then(function (res) { return res.json(); })
-          .then(function (data) {
-            if ($("tokenValue")) $("tokenValue").textContent = data.token || "";
+          .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+          .then(function (result) {
+            if ($("tokenValue")) $("tokenValue").textContent = result.ok ? (result.body.token || "") : "Could not create a token.";
+          }).catch(function () {
+            if ($("tokenValue")) $("tokenValue").textContent = "Could not create a token.";
           });
       });
     }
@@ -1931,16 +1929,39 @@
           $("requestsEmpty").textContent = "No requests found.";
         }
         paintFooter(apps);
+      }).catch(function () {
+        if ($("requestsEmpty")) {
+          $("requestsEmpty").hidden = false;
+          $("requestsEmpty").textContent = "Could not load your requests.";
+        }
       });
     });
   }
 
   function renderSettings(user) {
     if ($("settingsUser")) $("settingsUser").textContent = loginLabel(user);
+    if ($("settingsLoginId") || $("settingsPassword") || $("settingsLibrary") || $("settingsRequests")) {
+      fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (account) {
+        account = account || {};
+        if ($("settingsLoginId")) $("settingsLoginId").textContent = account.loginId || "—";
+        if ($("settingsPassword")) $("settingsPassword").textContent = account.hasPassword ? "Set" : "Not set";
+        if ($("settingsLibrary")) $("settingsLibrary").textContent = String((account.library || []).length) + " apps";
+        if ($("settingsRequests")) $("settingsRequests").textContent = String((account.requests || []).length);
+      }).catch(function () {
+        if ($("settingsUser")) $("settingsUser").textContent = "Could not load account settings.";
+      });
+    }
     var form = $("passwordForm");
     if (!form) return;
+    fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (account) {
+      var loginId = account && account.loginId;
+      if ($("passwordHint") && loginId) {
+        $("passwordHint").textContent = "Use at least 8 characters. Then you can sign in with login ID " + loginId + " and this password.";
+      }
+    }).catch(function () {});
     form.addEventListener("submit", function (event) {
       event.preventDefault();
+      var status = $("passwordStatus");
       fetch("/api/account/password", {
         method: "POST",
         credentials: "same-origin",
@@ -1948,35 +1969,13 @@
         body: JSON.stringify({ password: ($("newPassword") || {}).value || "" })
       }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
         .then(function (result) {
-          if ($("passwordStatus")) {
-            $("passwordStatus").textContent = result.ok
-              ? "Password saved. You can sign in with your Telegram username."
-              : "Use at least 8 characters.";
-          }
-        });
-    });
-  }
-
-  function renderRedeem() {
-    var form = $("redeemForm");
-    if (!form) return;
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      fetch("/v1/grants/redeem", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code: ($("loreCode") || {}).value || "",
-          token: ($("grantToken") || {}).value || ""
-        })
-      }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
-        .then(function (result) {
-          if ($("redeemStatus")) {
-            $("redeemStatus").textContent = result.ok ? "Grant redeemed." : ((result.body && result.body.error) || "Redeem failed.");
-          }
-        })
-        .catch(function () {
-          if ($("redeemStatus")) $("redeemStatus").textContent = "Redeem failed.";
+          if (!status) return;
+          status.textContent = result.ok
+            ? "Password saved. You can sign in with your login ID and this password."
+            : "Use at least 8 characters.";
+          if (result.ok && $("newPassword")) $("newPassword").value = "";
+        }).catch(function () {
+          if (status) status.textContent = "Could not save that password.";
         });
     });
   }
@@ -2005,17 +2004,9 @@
     if (page === "diagnostics") renderDiagnostics();
     if (page === "library") renderLibrary();
     if (page === "requests") renderRequests();
-    if (page === "settings" || page === "password" || page === "redeem") requireAccount(function () {});
-    if (page === "upgrade") requireAccount(function () {
-      var pay = $("payBtn");
-      if (!pay) return;
-      pay.addEventListener("click", function () {
-        var status = $("payStatus");
-        if (!status) return;
-        status.hidden = false;
-        status.textContent = "Crypto payment is not connected yet.";
-      });
-    });
+    if (page === "settings" || page === "password") requireAccount(renderSettings);
+    if (page === "redeem") requireAccount(function () {});
+    if (page === "upgrade") requireAccount(function () {});
     fetch("/api/apps").then(function (res) { return res.json(); }).then(function (data) {
       apps = Array.isArray(data.apps) ? data.apps : [];
       if (page === "home") renderHome();

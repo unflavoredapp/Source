@@ -675,9 +675,10 @@ button, input { font: inherit; }
   object-fit: contain;
   background: transparent;
 }
-.patch-card strong { display: block; font-size: 16px; }
-.patch-card p { margin: 4px 0 0; color: #d1d1d6; font-size: 13px; }
-.patch-download { display: inline-block; margin-top: 8px; color: var(--blue); font-size: 14px; text-decoration: none; }
+.patch-card > div { min-width: 0; flex: 1 1 auto; }
+.patch-card strong { display: block; font-size: 16px; overflow-wrap: break-word; }
+.patch-card p { margin: 4px 0 0; color: #d1d1d6; font-size: 13px; overflow-wrap: break-word; }
+.patch-download { display: inline-block; margin-top: 8px; color: var(--blue); font-size: 14px; text-decoration: none; overflow-wrap: break-word; }
 .meta p { margin: 0 0 12px; }
 .meta small { display: block; color: var(--muted); font-size: 13px; }
 .meta strong { display: block; margin-top: 2px; font-size: 16px; font-weight: 500; }
@@ -900,6 +901,13 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
 .account-page { padding: 6px var(--pad) 8px; }
 .account-page h1 { margin: 10px 0 8px; font-size: 28px; font-weight: 500; }
 .account-empty { margin: 0; color: #d1d1d6; font-size: 14px; }
+.upgrade-free { margin: 12px 0 0; color: #f2f2f7; font-size: 16px; line-height: 1.45; max-width: 36rem; }
+.account-facts { margin: 16px 0 0; }
+.account-facts > div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid #2a2a2c; }
+.account-facts dt { color: var(--muted); font-size: 14px; }
+.account-facts dd { margin: 0; font-size: 14px; text-align: right; overflow-wrap: anywhere; }
+.account-links { display: flex; flex-wrap: wrap; gap: 14px; margin: 16px 0 0; }
+.account-links a { color: var(--blue); text-decoration: none; font-size: 14px; }
 .construction {
   display: flex;
   align-items: center;
