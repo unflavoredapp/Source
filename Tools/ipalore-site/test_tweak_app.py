@@ -82,6 +82,8 @@ class TweakAppTest(unittest.TestCase):
         self.assertIn('src=\\"/patch-icon.png\\"', script)
         self.assertIn('aria-label=\\"Tweak it\\"', script)
         self.assertIn('aria-label=\\"Need a Patch?\\"', script)
+        self.assertIn("<span>Tweak it</span>", script)
+        self.assertIn("<span>Need a Patch?</span>", script)
         self.assertIn("/api/app/tweak", script)
         self.assertIn("Choose a repo set", script)
         self.assertIn("Download tweaked IPA", script)

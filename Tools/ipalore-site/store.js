@@ -455,8 +455,8 @@
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
             "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
             "<div class=\"patch-actions\">" +
-              "<button class=\"patch-icon\" id=\"tweakAsk\" type=\"button\" aria-label=\"Tweak it\" title=\"Tweak it\"><img src=\"/tweak-icon.png\" alt=\"\"></button>" +
-              "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\" aria-label=\"Need a Patch?\" title=\"Need a Patch?\"><img src=\"/patch-icon.png\" alt=\"\"></button>" +
+              "<button class=\"patch-icon\" id=\"tweakAsk\" type=\"button\" aria-label=\"Tweak it\" title=\"Tweak it\"><img src=\"/tweak-icon.png\" alt=\"\"><span>Tweak it</span></button>" +
+              "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\" aria-label=\"Need a Patch?\" title=\"Need a Patch?\"><img src=\"/patch-icon.png\" alt=\"\"><span>Need a Patch?</span></button>" +
             "</div>" +
           "</div>" +
         "</div>" +

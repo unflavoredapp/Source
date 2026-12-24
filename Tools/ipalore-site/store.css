@@ -486,21 +486,27 @@ button, input { font: inherit; }
 }
 .patch-actions {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
   margin-top: 4px;
 }
 .patch-icon {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
+  justify-content: flex-start;
+  gap: 2px;
+  width: auto;
+  min-width: 28px;
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
+  color: #f2f2f7;
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.2;
   cursor: pointer;
 }
 .patch-icon img {
@@ -508,6 +514,9 @@ button, input { font: inherit; }
   width: 22px;
   height: 22px;
   object-fit: contain;
+}
+.patch-icon span {
+  white-space: nowrap;
 }
 .changelog {
   margin: 4px 0 10px;
