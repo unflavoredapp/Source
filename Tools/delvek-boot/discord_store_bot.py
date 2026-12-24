@@ -80,6 +80,21 @@ def keyboard_components(markup: dict | None) -> list[dict]:
     return components
 
 
+def _message_id(payload: dict | None) -> int | None:
+    if not isinstance(payload, dict):
+        return None
+    raw = str(payload.get("id") or "").strip()
+    return int(raw) if raw.isdigit() else None
+
+
+def _copied_ipa(message_id: int) -> Path | None:
+    try:
+        from delvek_boot.tgstore import local_ipa_for_message
+    except Exception:
+        return None
+    return local_ipa_for_message(message_id)
+
+
 def slash_text(name: str, options: list[dict] | None) -> str:
     command = "/" + str(name or "").strip().lstrip("/")
     values = []
@@ -152,34 +167,37 @@ class DiscordBridge:
     def remember(self, chat_id: int, channel_id: str) -> None:
         self.channels[int(chat_id)] = str(channel_id)
 
-    def emit(self, msg: Outgoing) -> None:
+    def emit(self, msg: Outgoing) -> int | None:
         channel_id = self.channels.get(int(msg.chat_id))
         if not channel_id:
-            return
+            return None
         if msg.delete_message_id:
             try:
                 self.api.call("DELETE", f"/channels/{channel_id}/messages/{int(msg.delete_message_id)}")
             except RuntimeError:
                 pass
-            if not msg.text and not msg.document and not msg.photo:
-                return
+            if not msg.text and not msg.document and not msg.photo and not msg.copy_message_id:
+                return None
         text = plain_text(msg.text)
         components = keyboard_components(msg.reply_markup)
         upload = msg.document or msg.photo
+        if (upload is None or not Path(upload).is_file()) and msg.copy_message_id:
+            upload = _copied_ipa(int(msg.copy_message_id))
         if upload and Path(upload).is_file():
             path = Path(upload)
             if path.stat().st_size <= MAX_UPLOAD:
-                self.api.upload(channel_id, text or path.name, path, components)
-                return
+                sent = self.api.upload(channel_id, text or path.name, path, components)
+                return _message_id(sent)
             text = (text + "\n" if text else "") + f"{path.name} is too large for Discord."
         body = {"content": (text or " ")[:2000], "components": components}
         if msg.edit_message_id:
             try:
                 self.api.call("PATCH", f"/channels/{channel_id}/messages/{int(msg.edit_message_id)}", body)
-                return
+                return int(msg.edit_message_id)
             except RuntimeError:
                 pass
-        self.api.call("POST", f"/channels/{channel_id}/messages", body)
+        sent = self.api.call("POST", f"/channels/{channel_id}/messages", body)
+        return _message_id(sent if isinstance(sent, dict) else None)
 
     def handle_text(self, *, channel_id: str, user: dict, text: str, message_id: str = "") -> None:
         user_id = namespaced_id(user.get("id") or 0)
