@@ -4414,7 +4414,7 @@ HUMAN_VISITOR_FILE = Path(os.environ.get("IPALORE_HUMAN_VISITORS") or (DATA / "h
 _PAGE_PATHS = {
     "/", "/app", "/apps", "/login", "/request", "/library", "/requests",
     "/settings", "/password", "/upgrade", "/redeem", "/decrypted", "/admin",
-    "/diagnostics", "/imsg",
+    "/diagnostics", "/imsg", "/contents",
 }
 _BOT_UA = re.compile(
     r"bot|crawl|spider|slurp|curl|wget|python|go-http|scrapy|facebookexternalhit|preview|monitor|httpclient|java/",
@@ -5451,6 +5451,44 @@ def _patch_dylib() -> Path | None:
     return path if path.is_file() else None
 
 
+CONTENTS_MAX_ENTRIES = 4000
+
+
+def app_contents(app_id: str) -> tuple:
+    """List file names inside a FairDump IPA already stored on this server."""
+    app = _library_row(app_id)
+    if not app:
+        return 404, {"error": "That IPA is not in the library."}
+    path = _ipa_path_for_file(str(app.get("file") or ""))
+    if path is None:
+        return 404, {"error": "The IPA file is missing."}
+    try:
+        with zipfile.ZipFile(path) as archive:
+            infos = archive.infolist()
+    except (zipfile.BadZipFile, OSError):
+        return 400, {"error": "That IPA could not be read."}
+    files = []
+    truncated = False
+    for info in infos:
+        name = str(info.filename or "")
+        if not name or name.endswith("/"):
+            continue
+        if len(files) >= CONTENTS_MAX_ENTRIES:
+            truncated = True
+            break
+        files.append({"path": name, "size": max(0, int(info.file_size or 0))})
+    files.sort(key=lambda row: row["path"].lower())
+    return 200, {
+        "ok": True,
+        "id": str(app.get("id") or ""),
+        "title": str(app.get("title") or "App"),
+        "version": str(app.get("version") or ""),
+        "count": len(files),
+        "truncated": truncated,
+        "files": files,
+    }
+
+
 def _ipa_path_for_file(file_url: str) -> Path | None:
     raw = str(file_url or "").strip()
     if raw.startswith("/files/"):
@@ -5595,6 +5633,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/apps", "/apps"):
             apps = library_apps()
             return self._json(200, {"apps": apps, "count": len(apps)})
+        if path in ("/api/app/contents",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            status, payload = app_contents(qs.get("id", [""])[0])
+            return self._json(status, payload)
         if path in ("/api/app/version-icon",):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             png = version_icon_png(qs.get("job", [""])[0])

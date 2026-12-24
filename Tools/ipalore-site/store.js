@@ -223,6 +223,7 @@
         "<div><h4>TRENDING IPAS</h4><ul>" + (trending || "<li>YouTube ipa</li>") + "</ul></div>" +
         "<div><h4>CONNECT</h4><ul>" +
           "<li><a href=\"/request\">Request decrypt</a></li>" +
+          "<li><a href=\"/contents\">App files</a></li>" +
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul>" +
@@ -2017,6 +2018,95 @@
       });
   }
 
+  function fileSizeLabel(bytes) {
+    var size = Number(bytes) || 0;
+    if (size < 1024) return size + " B";
+    if (size < 1024 * 1024) return (size / 1024).toFixed(1).replace(/\.0$/, "") + " KB";
+    return (size / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
+  }
+
+  function renderContents() {
+    var appsBox = $("contentsApps");
+    var list = $("contentsList");
+    var empty = $("contentsEmpty");
+    var filter = $("contentsFilter");
+    var files = [];
+    function paintFiles() {
+      if (!list) return;
+      var q = ((filter && filter.value) || "").trim().toLowerCase();
+      var rows = files.filter(function (row) {
+        return !q || String(row.path || "").toLowerCase().indexOf(q) >= 0;
+      });
+      list.innerHTML = rows.map(function (row) {
+        return "<li><span>" + esc(row.path || "") + "</span><small>" + esc(fileSizeLabel(row.size)) + "</small></li>";
+      }).join("");
+      if (empty) {
+        empty.hidden = rows.length > 0;
+        empty.textContent = files.length ? "No files match that filter." : "Choose an app.";
+      }
+    }
+    function showApp(app) {
+      if ($("contentsTitle")) $("contentsTitle").textContent = (app.title || "App") + (app.version ? " " + app.version : "");
+      if ($("contentsCount")) $("contentsCount").textContent = "Loading files…";
+      files = [];
+      paintFiles();
+      if (appsBox) {
+        appsBox.querySelectorAll("button").forEach(function (button) {
+          button.classList.toggle("on", button.getAttribute("data-id") === String(app.id || ""));
+        });
+      }
+      fetch("/api/app/contents?id=" + encodeURIComponent(app.id || ""))
+        .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (result) {
+          if (!result.ok) throw new Error((result.body && result.body.error) || "Could not read that IPA.");
+          files = Array.isArray(result.body.files) ? result.body.files : [];
+          if ($("contentsCount")) {
+            $("contentsCount").textContent = files.length + (files.length === 1 ? " file" : " files") + (result.body.truncated ? " shown" : "");
+          }
+          paintFiles();
+        }).catch(function (err) {
+          files = [];
+          if ($("contentsCount")) $("contentsCount").textContent = "";
+          if (empty) {
+            empty.hidden = false;
+            empty.textContent = err.message || "Could not read that IPA.";
+          }
+          if (list) list.innerHTML = "";
+        });
+    }
+    fetch("/api/apps").then(function (res) { return res.json(); }).then(function (data) {
+      apps = Array.isArray(data.apps) ? data.apps : [];
+      if (appsBox) {
+        appsBox.innerHTML = apps.map(function (app) {
+          return "<button type=\"button\" data-id=\"" + esc(app.id || "") + "\"><strong>" + esc(app.title || "App") + "</strong><small>" + esc(app.version || "") + "</small></button>";
+        }).join("");
+        appsBox.querySelectorAll("button").forEach(function (button) {
+          button.addEventListener("click", function () {
+            var id = button.getAttribute("data-id") || "";
+            var app = apps.filter(function (row) { return String(row.id) === id; })[0];
+            if (app) showApp(app);
+          });
+        });
+      }
+      paintFooter(apps);
+      var first = apps[0];
+      if (first) showApp(first);
+      else if (empty) {
+        empty.hidden = false;
+        empty.textContent = "No apps are in the library.";
+      }
+    }).catch(function () {
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = "Could not load apps.";
+      }
+    });
+    if (filter && !filter.getAttribute("data-bound")) {
+      filter.setAttribute("data-bound", "1");
+      filter.addEventListener("input", paintFiles);
+    }
+  }
+
   function renderSettings(user) {
     if ($("settingsUser")) $("settingsUser").textContent = loginLabel(user);
     if ($("settingsLoginId") || $("settingsPassword") || $("settingsLibrary") || $("settingsRequests")) {
@@ -2088,6 +2178,7 @@
     paintRegisteredUsers();
     if (page === "request") renderRequest();
     if (page === "diagnostics") renderDiagnostics();
+    if (page === "contents") renderContents();
     if (page === "library") renderLibrary();
     if (page === "requests") renderRequests();
     if (page === "settings" || page === "password") requireAccount(renderSettings);
@@ -2098,7 +2189,7 @@
       if (page === "home") renderHome();
       else if (page === "apps") renderApps();
       else if (page === "app") renderApp();
-      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg") paintFooter(apps);
+      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg" || page === "contents") paintFooter(apps);
     }).catch(function () {
       var empty = $("empty") || $("recent");
       if (empty) empty.textContent = "Library unavailable.";
