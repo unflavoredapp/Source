@@ -524,6 +524,7 @@
       : name === "Apple TV" ? "appletv"
       : name === "Apple Vision" ? "vision-ok"
       : name === "Apple Watch" ? "watch"
+      : name === "TestFlight" ? "testflight"
       : "";
     if (!image) return "";
     return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
@@ -553,7 +554,7 @@
         : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
         : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
     );
-    var deviceHtml = uiIcon("iphone-switch") + deviceIcons(devices);
+    var deviceHtml = deviceIcons(devices);
     if ($("deviceLine") && $("deviceLine").getAttribute("data-painted") !== deviceHtml) {
       $("deviceLine").innerHTML = deviceHtml;
       $("deviceLine").setAttribute("data-painted", deviceHtml);
@@ -587,7 +588,7 @@
 
   function paintPlatformPick(root, platform, onPick) {
     if (!root) return;
-    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", watchos: "watch", testflight: "open" };
+    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", watchos: "watch", testflight: "testflight" };
     root.querySelectorAll("button").forEach(function (button) {
       var key = button.getAttribute("data-platform") || "iphone";
       if (!button.getAttribute("data-icon") && platformIcons[key]) {
