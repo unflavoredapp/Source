@@ -7,7 +7,7 @@
   <meta name="description" content="See the files inside a FairDump IPA.">
   <meta name="theme-color" content="#121212">
   <link rel="icon" href="/fairdump-icon.png" type="image/png">
-  <link rel="stylesheet" href="/store.css?v=63">
+  <link rel="stylesheet" href="/store.css?v=64">
 </head>
 <body data-page="contents">
   <header class="top">
@@ -21,6 +21,14 @@
   <main class="contents-page">
     <h1>App files</h1>
     <p class="hint left">Choose a FairDump app to see the files inside its IPA.</p>
+    <form class="contents-import" id="repoImportForm">
+      <label for="repoImportUrl">Repo JSON URL</label>
+      <div class="contents-import-row">
+        <input id="repoImportUrl" type="url" placeholder="https://example.com/repo.json" autocomplete="off" spellcheck="false" required>
+        <button class="btn primary" type="submit">Import</button>
+      </div>
+      <p class="hint left" id="repoImportStatus"></p>
+    </form>
     <div class="contents-layout">
       <div class="contents-apps" id="contentsApps"></div>
       <section class="contents-files">
@@ -33,6 +41,6 @@
     </div>
   </main>
   <div id="footer"></div>
-  <script src="/store.js?v=100"></script>
+  <script src="/store.js?v=101"></script>
 </body>
 </html>

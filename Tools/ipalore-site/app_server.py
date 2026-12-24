@@ -5828,6 +5828,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._record_hit()
         if path in ("/api/telegram/webhook", "/telegram/webhook"):
             return self._telegram_webhook()
+        if path in ("/api/repo/import",):
+            body = self._read_json() or {}
+            url = str(body.get("url") or "").strip()
+            if not url:
+                return self._json(400, {"error": "Enter a repo JSON URL."})
+            try:
+                catalog = build_repo_catalog(url)
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(502, {"error": "Could not load that repo JSON."})
+            return self._json(200, catalog)
         if path in ("/api/login/start",):
             return self._json(200, start_web_login())
         if path in ("/api/login/logout",):

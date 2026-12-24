@@ -2070,6 +2070,26 @@
         empty.textContent = files.length ? "No files match that filter." : "Choose an app.";
       }
     }
+    function showImportedApp(app) {
+      var title = app.name || "App";
+      var version = String(app.version || "");
+      if (version && title.indexOf(version) < 0) title += " " + version;
+      if ($("contentsTitle")) $("contentsTitle").textContent = title;
+      files = [];
+      if (list) list.innerHTML = "";
+      if ($("contentsCount")) {
+        $("contentsCount").textContent = [app.developer, app.version, app.bundleIdentifier].filter(Boolean).join(" · ");
+      }
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = "This repo app is not a stored FairDump IPA, so its files are not listed.";
+      }
+      if (appsBox) {
+        appsBox.querySelectorAll("button").forEach(function (button) {
+          button.classList.toggle("on", button.getAttribute("data-import") === String(app.bundleIdentifier || app.name || ""));
+        });
+      }
+    }
     function showApp(app) {
       var title = app.title || "App";
       var version = String(app.version || "");
@@ -2132,6 +2152,41 @@
     if (filter && !filter.getAttribute("data-bound")) {
       filter.setAttribute("data-bound", "1");
       filter.addEventListener("input", paintFiles);
+    }
+    var importForm = $("repoImportForm");
+    if (importForm && !importForm.getAttribute("data-bound")) {
+      importForm.setAttribute("data-bound", "1");
+      importForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var url = (($("repoImportUrl") || {}).value || "").trim();
+        var status = $("repoImportStatus");
+        if (status) status.textContent = "Loading repo…";
+        fetch("/api/repo/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: url })
+        }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+          .then(function (result) {
+            if (!result.ok) throw new Error((result.body && result.body.error) || "Could not load that repo JSON.");
+            var rows = Array.isArray(result.body.apps) ? result.body.apps : [];
+            if (status) status.textContent = (result.body.name || "Repo") + " · " + rows.length + (rows.length === 1 ? " app" : " apps");
+            if (!appsBox) return;
+            appsBox.innerHTML = rows.map(function (app) {
+              var key = app.bundleIdentifier || app.name || "";
+              return "<button type=\"button\" data-import=\"" + esc(key) + "\"><strong>" + esc(app.name || "App") + "</strong><small>" + esc(app.version || "") + "</small></button>";
+            }).join("");
+            appsBox.querySelectorAll("button").forEach(function (button) {
+              button.addEventListener("click", function () {
+                var key = button.getAttribute("data-import") || "";
+                var app = rows.filter(function (row) { return String(row.bundleIdentifier || row.name || "") === key; })[0];
+                if (app) showImportedApp(app);
+              });
+            });
+            if (rows[0]) showImportedApp(rows[0]);
+          }).catch(function (err) {
+            if (status) status.textContent = err.message || "Could not load that repo JSON.";
+          });
+      });
     }
   }
 

@@ -910,6 +910,20 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
 .account-links a { color: var(--blue); text-decoration: none; font-size: 14px; }
 .contents-page { padding: 6px var(--pad) 8px; }
 .contents-page h1 { margin: 10px 0 8px; font-size: 28px; font-weight: 500; }
+.contents-import { margin-top: 16px; max-width: 640px; }
+.contents-import label { display: block; margin-bottom: 8px; font-size: 14px; }
+.contents-import-row { display: flex; gap: 8px; }
+.contents-import input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  border: 0;
+  border-radius: 10px;
+  background: #2a2a2c;
+  color: #fff;
+  padding: 0 12px;
+}
+.contents-import .btn { height: 42px; padding: 0 16px; }
 .contents-layout { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
 .contents-apps { display: flex; flex-direction: column; gap: 6px; max-height: 70vh; overflow: auto; }
 .contents-apps button {
