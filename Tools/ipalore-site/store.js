@@ -2019,10 +2019,18 @@
     paint();
   }
 
+  var diagGroupOpen = { binary: true, exec: true };
+
   function closePagePopup() {
     var open = document.querySelector(".diag-modal");
     if (open) open.remove();
     document.body.classList.remove("diag-lock");
+  }
+
+  function groupToggle(key, title) {
+    var open = diagGroupOpen[key] !== false;
+    return "<button type=\"button\" class=\"diag-group-toggle\" data-group-toggle=\"" + key + "\" aria-expanded=\"" + (open ? "true" : "false") + "\">" +
+      "<span>" + esc(title) + "</span><span class=\"diag-group-state\">" + (open ? "Hide" : "Show") + "</span></button>";
   }
 
   function popupRow(label, value) {
@@ -2073,48 +2081,59 @@
           "<button type=\"button\" class=\"diag-close\" aria-label=\"Close\">Close</button>" +
         "</div>" +
         "<div class=\"diag-sheet-body\">" +
-          "<div class=\"diag-facts\">" +
-            "<div><small>Range</small><strong>" + hex(row.offset) + " to " + hex(row.end) + "</strong></div>" +
-            "<div><small>Bytes</small><strong>" + esc(String(row.bytes)) + "</strong></div>" +
-            "<div><small>Kern return</small><strong>" + esc(String(row.failed ? row.kr : 0)) + "</strong></div>" +
-          "</div>" +
-          "<h3>This page</h3>" +
-          "<dl class=\"diag-data\">" +
-            popupRow("Page", row.index + " of " + pages.length) +
-            popupRow("File offset", hex(row.offset)) +
-            popupRow("End offset", hex(row.end)) +
-            popupRow("Bytes on this page", row.bytes) +
-            popupRow("Page size", slice.pageSize) +
-            popupRow("Status", row.failed ? "fail" : "ok") +
-          "</dl>" +
-          "<h3>Slice result</h3>" +
-          "<dl class=\"diag-data\">" +
-            popupRow("App", data.title || "") +
-            popupRow("Version", data.version || "") +
-            popupRow("Binary status", binary.status || "") +
-            popupRow("CPU", slice.cpu || "") +
-            popupRow("CPU subtype", slice.cpuSubtype || "") +
-            popupRow("Crypt offset", hex(slice.cryptoff)) +
-            popupRow("Crypt size", hex(slice.cryptsize)) +
-            popupRow("Crypt ID", slice.cryptid) +
-            popupRow("Code signature", (slice.codeSignOff && slice.codeSignSize) ? (slice.codeSignOff + " + " + slice.codeSignSize) : "") +
-            popupRow("Mode", slice.mode || "") +
-            popupRow("Signature", slice.sig || "") +
-            popupRow("mmap", slice.mmap || "") +
-            popupRow("mremap", slice.mremap === "" ? "" : slice.mremap) +
-            popupRow("mremap errno", slice.mremapErrno || "") +
-            popupRow("Pages", String(slice.pagesOk || 0) + "/" + String(slice.pagesTotal || 0)) +
-            popupRow("First failure", slice.firstFailKr ? ("kr " + slice.firstFailKr + " at " + hex(slice.firstFailOff)) : "none") +
-            popupRow("Changed", slice.changed === "" ? "" : slice.changed) +
-            popupRow("Code words", (slice.codeWordsBefore === "" ? "" : slice.codeWordsBefore + " to " + slice.codeWordsAfter)) +
-            popupRow("Entropy", (slice.entropyBefore || slice.entropyAfter) ? (slice.entropyBefore + " to " + slice.entropyAfter) : "") +
-            popupRow("Time", slice.ms ? (slice.ms + " ms") : "") +
-            popupRow("Verdict", slice.verdict || "") +
-            popupRow("Legacy verdict", slice.legacyVerdict || "") +
-            popupRow("Attempts", slice.attempted || "") +
-            popupRow("Fallbacks", slice.fallbacks || "") +
-            popupRow("Skipped", slice.skipped || "") +
-          "</dl>" +
+          "<section class=\"diag-group diag-group-page\">" +
+            "<h3>Page-specific fields</h3>" +
+            "<div class=\"diag-facts\">" +
+              "<div><small>Range</small><strong>" + hex(row.offset) + " to " + hex(row.end) + "</strong></div>" +
+              "<div><small>Bytes</small><strong>" + esc(String(row.bytes)) + "</strong></div>" +
+              "<div><small>Kern return</small><strong>" + esc(String(row.failed ? row.kr : 0)) + "</strong></div>" +
+            "</div>" +
+            "<dl class=\"diag-data\">" +
+              popupRow("Page", row.index + " of " + pages.length) +
+              popupRow("File offset", hex(row.offset)) +
+              popupRow("End offset", hex(row.end)) +
+              popupRow("Bytes on this page", row.bytes) +
+              popupRow("Page size", slice.pageSize) +
+              popupRow("Status", row.failed ? "fail" : "ok") +
+            "</dl>" +
+          "</section>" +
+          "<section class=\"diag-group diag-group-binary" + (diagGroupOpen.binary === false ? " collapsed" : "") + "\">" +
+            groupToggle("binary", "Binary metadata") +
+            "<dl class=\"diag-data\">" +
+              popupRow("App", data.title || "") +
+              popupRow("Version", data.version || "") +
+              popupRow("Binary", binary.name || "") +
+              popupRow("Binary status", binary.status || "") +
+              popupRow("Slice", slice.index) +
+              popupRow("CPU", slice.cpu || "") +
+              popupRow("CPU subtype", slice.cpuSubtype || "") +
+              popupRow("Crypt offset", hex(slice.cryptoff)) +
+              popupRow("Crypt size", hex(slice.cryptsize)) +
+              popupRow("Crypt ID", slice.cryptid) +
+              popupRow("Code signature", (slice.codeSignOff && slice.codeSignSize) ? (slice.codeSignOff + " + " + slice.codeSignSize) : "") +
+            "</dl>" +
+          "</section>" +
+          "<section class=\"diag-group diag-group-exec" + (diagGroupOpen.exec === false ? " collapsed" : "") + "\">" +
+            groupToggle("exec", "Decryption execution results") +
+            "<dl class=\"diag-data\">" +
+              popupRow("Mode", slice.mode || "") +
+              popupRow("Signature", slice.sig || "") +
+              popupRow("mmap", slice.mmap || "") +
+              popupRow("mremap", slice.mremap === "" ? "" : slice.mremap) +
+              popupRow("mremap errno", slice.mremapErrno || "") +
+              popupRow("Pages", String(slice.pagesOk || 0) + "/" + String(slice.pagesTotal || 0)) +
+              popupRow("First failure", slice.firstFailKr ? ("kr " + slice.firstFailKr + " at " + hex(slice.firstFailOff)) : "none") +
+              popupRow("Changed", slice.changed === "" ? "" : slice.changed) +
+              popupRow("Code words", (slice.codeWordsBefore === "" ? "" : slice.codeWordsBefore + " to " + slice.codeWordsAfter)) +
+              popupRow("Entropy", (slice.entropyBefore || slice.entropyAfter) ? (slice.entropyBefore + " to " + slice.entropyAfter) : "") +
+              popupRow("Time", slice.ms ? (slice.ms + " ms") : "") +
+              popupRow("Verdict", slice.verdict || "") +
+              popupRow("Legacy verdict", slice.legacyVerdict || "") +
+              popupRow("Attempts", slice.attempted || "") +
+              popupRow("Fallbacks", slice.fallbacks || "") +
+              popupRow("Skipped", slice.skipped || "") +
+            "</dl>" +
+          "</section>" +
         "</div>" +
         "<div class=\"diag-sheet-nav\">" +
           "<button type=\"button\" class=\"diag-pagebtn\" data-popup-step=\"-1\"" + (row.index <= 0 ? " disabled" : "") + ">Previous page</button>" +
@@ -2122,6 +2141,18 @@
         "</div>" +
       "</div>";
     modal.addEventListener("click", function (event) {
+      var toggle = event.target && event.target.closest ? event.target.closest("[data-group-toggle]") : null;
+      if (toggle) {
+        var key = toggle.getAttribute("data-group-toggle") || "";
+        diagGroupOpen[key] = diagGroupOpen[key] === false;
+        var section = toggle.closest(".diag-group");
+        var open = diagGroupOpen[key] !== false;
+        if (section) section.classList.toggle("collapsed", !open);
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        var stateLabel = toggle.querySelector(".diag-group-state");
+        if (stateLabel) stateLabel.textContent = open ? "Hide" : "Show";
+        return;
+      }
       var step = event.target && event.target.getAttribute && event.target.getAttribute("data-popup-step");
       if (step) {
         var next = pages[row.index + Number(step)];
