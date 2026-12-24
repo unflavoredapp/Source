@@ -908,6 +908,29 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
 .account-facts dd { margin: 0; font-size: 14px; text-align: right; overflow-wrap: anywhere; }
 .account-links { display: flex; flex-wrap: wrap; gap: 14px; margin: 16px 0 0; }
 .account-links a { color: var(--blue); text-decoration: none; font-size: 14px; }
+.staff-requests { margin-top: 28px; }
+.staff-requests h2 { margin: 0 0 8px; font-size: 20px; font-weight: 500; }
+.staff-request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 12px;
+  border-radius: 14px;
+  background: #1c1c1e;
+}
+.staff-request strong, .staff-request small { display: block; overflow-wrap: anywhere; }
+.staff-request small { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.staff-actions { display: flex; gap: 8px; }
+.staff-actions button {
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 13px;
+}
+.staff-actions button.deny { background: #2c2c2e; color: #f2f2f7; }
 .construction {
   display: flex;
   align-items: center;

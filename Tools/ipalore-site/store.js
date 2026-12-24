@@ -1942,15 +1942,97 @@
     });
   }
 
+  function settingsRole(status) {
+    if (status && status.founder) return "Admin";
+    if (status && status.staff) return "Staff";
+    return "User";
+  }
+
+  function settingsQuota(status) {
+    status = status || {};
+    if (status.unlimited) return "Unlimited";
+    var left = Number(status.freeDecryptsLeft || 0);
+    var total = Number(status.freeDecrypts || 0);
+    var bytes = Number(status.freeBytesLeft || 0);
+    var gb = (bytes / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, "");
+    return left + " of " + total + " decrypts left · " + gb + " GB left · 24 hours";
+  }
+
+  function renderStaffRequests() {
+    var section = $("staffRequests");
+    var list = $("staffRequestList");
+    if (!section || !list) return;
+    fetch("/api/account/user-requests", { credentials: "same-origin" })
+      .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+      .then(function (result) {
+        if (!result.ok) {
+          section.hidden = true;
+          return;
+        }
+        var rows = (result.body && result.body.requests) || [];
+        section.hidden = false;
+        list.innerHTML = rows.map(function (row) {
+          var who = row.guestId ? ("Guest" + (row.ip ? " · " + row.ip : "")) : (row.username ? ("@" + row.username) : ("User " + (row.userId || "")));
+          var meta = [who, row.versionString, platformLabel(row.platform), ago(row.at)].filter(Boolean).join(" · ");
+          return "<div class=\"staff-request\">" +
+            "<span><strong>" + esc(row.trackName || "App") + "</strong><small>" + esc(meta) + "</small></span>" +
+            "<span class=\"staff-actions\">" +
+              "<button type=\"button\" data-approve=\"" + esc(row.id || "") + "\">Approve</button>" +
+              "<button class=\"deny\" type=\"button\" data-deny=\"" + esc(row.id || "") + "\">Deny</button>" +
+            "</span>" +
+          "</div>";
+        }).join("");
+        if ($("staffRequestsEmpty")) $("staffRequestsEmpty").hidden = rows.length > 0;
+        list.querySelectorAll("[data-approve], [data-deny]").forEach(function (button) {
+          button.addEventListener("click", function () {
+            var approve = button.hasAttribute("data-approve");
+            button.disabled = true;
+            fetch("/api/account/user-requests", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                id: button.getAttribute(approve ? "data-approve" : "data-deny") || "",
+                action: approve ? "approve" : "deny"
+              })
+            }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+              .then(function (saved) {
+                if (!saved.ok) {
+                  button.disabled = false;
+                  if ($("staffRequestsEmpty")) {
+                    $("staffRequestsEmpty").hidden = false;
+                    $("staffRequestsEmpty").textContent = (saved.body && saved.body.error) || "Could not update that request.";
+                  }
+                  return;
+                }
+                if ($("staffRequestsEmpty")) $("staffRequestsEmpty").textContent = "No user requests waiting.";
+                renderStaffRequests();
+              }).catch(function () {
+                button.disabled = false;
+              });
+          });
+        });
+      }).catch(function () {
+        section.hidden = true;
+      });
+  }
+
   function renderSettings(user) {
     if ($("settingsUser")) $("settingsUser").textContent = loginLabel(user);
     if ($("settingsLoginId") || $("settingsPassword") || $("settingsLibrary") || $("settingsRequests")) {
-      fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (account) {
-        account = account || {};
+      Promise.all([
+        fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }),
+        fetch("/api/account/request-status", { credentials: "same-origin" }).then(function (res) { return res.json(); })
+      ]).then(function (pair) {
+        var account = pair[0] || {};
+        var status = pair[1] || {};
         if ($("settingsLoginId")) $("settingsLoginId").textContent = account.loginId || "—";
+        if ($("settingsRole")) $("settingsRole").textContent = settingsRole(status);
+        if ($("settingsQuota")) $("settingsQuota").textContent = settingsQuota(status);
         if ($("settingsPassword")) $("settingsPassword").textContent = account.hasPassword ? "Set" : "Not set";
         if ($("settingsLibrary")) $("settingsLibrary").textContent = String((account.library || []).length) + " apps";
         if ($("settingsRequests")) $("settingsRequests").textContent = String((account.requests || []).length);
+        if (status.staff || status.founder) renderStaffRequests();
       }).catch(function () {
         if ($("settingsUser")) $("settingsUser").textContent = "Could not load account settings.";
       });

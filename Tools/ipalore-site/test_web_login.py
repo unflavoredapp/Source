@@ -96,6 +96,11 @@ class WebLoginTest(unittest.TestCase):
         self.assertTrue(app_server.is_site_staff(staff))
         self.assertFalse(app_server.is_site_admin(staff))
         self.assertTrue(app_server.request_status(staff)["unlimited"])
+        self.assertTrue(app_server.request_status(admin)["founder"])
+        self.assertTrue(app_server.request_status(staff)["staff"])
+        self.assertFalse(app_server.request_status(staff)["founder"])
+        self.assertEqual(app_server.request_status(guest)["freeDecrypts"], 15)
+        self.assertFalse(app_server.is_site_staff(guest))
 
 
 if __name__ == "__main__":

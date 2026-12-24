@@ -6,7 +6,7 @@
   <title>Settings — FairDump</title>
   <meta name="theme-color" content="#121212">
   <link rel="icon" href="/fairdump-icon.png" type="image/png">
-  <link rel="stylesheet" href="/store.css?v=60">
+  <link rel="stylesheet" href="/store.css?v=61">
 </head>
 <body data-page="settings">
   <header class="top">
@@ -22,6 +22,8 @@
     <p class="hint left" id="settingsUser"></p>
     <dl class="account-facts">
       <div><dt>Login ID</dt><dd id="settingsLoginId">—</dd></div>
+      <div><dt>Role</dt><dd id="settingsRole">—</dd></div>
+      <div><dt>Quota</dt><dd id="settingsQuota">—</dd></div>
       <div><dt>Password</dt><dd id="settingsPassword">—</dd></div>
       <div><dt>Library</dt><dd id="settingsLibrary">—</dd></div>
       <div><dt>Requests</dt><dd id="settingsRequests">—</dd></div>
@@ -31,8 +33,13 @@
       <a href="/library">My Library</a>
       <a href="/requests">My requests</a>
     </p>
+    <section class="staff-requests" id="staffRequests" hidden>
+      <h2>User requests</h2>
+      <div class="request-list" id="staffRequestList"></div>
+      <p class="account-empty" id="staffRequestsEmpty">No user requests waiting.</p>
+    </section>
   </main>
   <div id="footer"></div>
-  <script src="/store.js?v=97"></script>
+  <script src="/store.js?v=98"></script>
 </body>
 </html>

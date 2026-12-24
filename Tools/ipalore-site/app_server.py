@@ -5703,6 +5703,13 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self._json(401, {"error": "Please log in first."})
             return self._json(200, request_status(user))
+        if path in ("/api/account/user-requests",):
+            user = current_web_user(self)
+            if not user:
+                return self._json(401, {"error": "Please log in first."})
+            if not is_site_staff(user):
+                return self._json(403, {"error": "Staff only."})
+            return self._json(200, {"requests": list_decrypt_approvals()})
         if path in ("/api/account/job",):
             user = current_web_user(self)
             if not user:
@@ -5802,6 +5809,15 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/account/password":
                     set_account_password(user, body.get("password"))
                     return self._json(200, {"ok": True})
+                if path == "/api/account/user-requests":
+                    if not is_site_staff(user):
+                        return self._json(403, {"error": "Staff only."})
+                    action = str(body.get("action") or "").strip()
+                    if action not in ("approve", "deny"):
+                        return self._json(400, {"error": "Choose approve or deny."})
+                    set_decrypt_requester(self, user)
+                    status, payload = decide_decrypt_approval(body.get("id"), action == "approve")
+                    return self._json(status, payload)
             except ValueError as exc:
                 return self._json(400, {"error": str(exc)})
             return self._json(404, {"error": "not found"})
