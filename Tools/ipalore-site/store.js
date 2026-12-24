@@ -691,31 +691,21 @@
     var row = selectedVersion();
     if (!card) return;
     card.hidden = false;
-    if (!row && !appVersionState.versions.length) {
-      card.innerHTML = "<p>Loading versions.</p>";
-      var tries = 0;
-      var wait = setInterval(function () {
-        tries += 1;
-        if (selectedVersion() || tries > 20) {
-          clearInterval(wait);
-          requestPatch(app);
-        }
-      }, 250);
-      return;
-    }
-    if (!row) {
+    if (!row && appVersionState.versions.length) {
       card.innerHTML = "<p>Pick a version first.</p>";
       return;
     }
-    if (!versionIsDecrypted(row, app)) {
+    if (row && !versionIsDecrypted(row, app)) {
       card.innerHTML = "<p>This version is not decrypted yet.</p>";
       return;
     }
-    var icon = row.icon || iconOf(app);
+    var versionLabel = $("detailVersion");
+    var versionText = (row && row.versionString) || (versionLabel && versionLabel.textContent) || app.version || "";
+    var icon = (row && row.icon) || iconOf(app);
     card.innerHTML =
       "<img src=\"" + esc(icon) + "\" alt=\"\">" +
       "<div><strong>" + esc(app.title || "App") + "</strong>" +
-      "<p>Version " + esc(row.versionString || "") + "</p>" +
+      "<p>Version " + esc(versionText) + "</p>" +
       (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
       "<p>Fixed: iCloud, app groups, Siri, and VPN</p>" +
       "<p>Thanks mrzefv</p>" +
@@ -723,24 +713,49 @@
       "</div>";
     var download = $("patchDownload");
     var readyFile = "";
-    var patching = fetch("/api/app/patch", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: app.id || "",
-        version: row.versionString || "",
-        platform: appVersionState.platform || "iphone"
-      })
-    }).then(function (res) {
-      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
-    }).then(function (result) {
-      var data = result.body || {};
-      if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
-      readyFile = data.file || "";
-      if (download && readyFile) download.setAttribute("href", readyFile);
-      return readyFile;
-    });
+    function startPatch(version) {
+      return fetch("/api/app/patch", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: app.id || "",
+          version: version,
+          platform: appVersionState.platform || "iphone"
+        })
+      }).then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+      }).then(function (result) {
+        var data = result.body || {};
+        if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
+        readyFile = data.file || "";
+        if (download && readyFile) download.setAttribute("href", readyFile);
+        return readyFile;
+      });
+    }
+    var patching;
+    if (row) {
+      patching = startPatch(row.versionString || versionText);
+    } else {
+      patching = new Promise(function (resolve, reject) {
+        var tries = 0;
+        var wait = setInterval(function () {
+          tries += 1;
+          var ready = selectedVersion();
+          if (ready) {
+            clearInterval(wait);
+            if (!versionIsDecrypted(ready, app)) {
+              reject(new Error("This version is not decrypted yet."));
+              return;
+            }
+            startPatch(ready.versionString || versionText).then(resolve, reject);
+          } else if (tries > 40) {
+            clearInterval(wait);
+            reject(new Error("Could not patch this IPA."));
+          }
+        }, 100);
+      });
+    }
     if (download) {
       download.addEventListener("click", function (event) {
         if (readyFile) return;
